@@ -168,6 +168,18 @@
   color: var(--ink-muted);
 }
 
+/* The pressed (selected) empty row keeps the primary ink: the muted
+   tone is tuned against the page (4.55:1 light / 7.30:1 dark) and
+   still passes on the light pressed fill (4.51:1), but on the dark
+   accent-soft it falls to 3.79:1 — under AA. The pressed fill is the
+   selected variant's, and the create-mode default is exactly this
+   state (an empty Main, selected first). The state does not lean on
+   the color: the dashed mark and the sr-only "(empty variant)" suffix
+   carry it (NFR-020). */
+.ie-variant-empty[aria-pressed='true'] .ie-variant-label {
+  color: var(--ink);
+}
+
 /* "Main" badge (LIB-021: "Make main" moves it) */
 .ie-main-badge {
   font-size: 10.5px;

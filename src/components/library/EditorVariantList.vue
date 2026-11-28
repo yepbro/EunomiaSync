@@ -4,10 +4,17 @@
 // with the variant rows app.js builds in renderVariantList
 // (app.js ~1785–1860). Every row state is data-derived: the main
 // variant first with its badge (LIB-021), an empty body marked with
-// the matrix's dashed .empty-mark and a dimmed name (LIB-014/D-13);
+// the matrix's dashed .empty-mark and a dimmed name (LIB-014/D-13,
+// T-191) whose state also rides the accessibility tree — the mark is
+// aria-hidden decoration and a title attribute alone is not a
+// reliable announcement, so the empty row's button carries a
+// visually-hidden "(empty variant)" suffix (the MAIN-006 matrix-row
+// idiom); the row itself stays enabled — an empty variant can be
+// assigned (LIB-015, D-13: it counts as assigned);
 // the "Make main" star is disabled for the current main and for a
-// variant with no name or no body, with the reason as its tooltip
-// (LIB-036's UI gate); Delete is disabled for the main variant with
+// variant with no name or no body — the body emptiness consumed from
+// the row's own flag, never re-derived from the text (LIB-036's UI
+// gate); Delete is disabled for the main variant with
 // the "Make another variant main first" hint (LIB-024) — and that
 // hint is NOT rendered when the instruction has only the main variant
 // (the owner ruling D-207: no alternative text, the button stays
@@ -43,9 +50,14 @@ const { t } = useI18n()
 const listLabelId = useId()
 const addLabelId = useId()
 
-/** LIB-036: a variant with no name or no body cannot become main. */
+/** LIB-036: a variant with no name or no body cannot become main.
+ * The body emptiness is the row's D-13 flag — the same fact the row
+ * displays — so the gate consumes the flag and cannot drift from it
+ * into a second local derivation (round-1 review: `row.text === ''`
+ * here would fork the emptiness semantics; the flag is the one source
+ * the dialog derives). */
 const isStarBlocked = (row: EditorVariantRow): boolean =>
-  row.main || row.name.trim() === '' || row.text === ''
+  row.main || row.name.trim() === '' || row.isEmpty
 
 /** The star's tooltip/accessible name: the current main keeps its
  * badge (the demo's "Already the main variant"), an empty variant
@@ -90,8 +102,14 @@ const isDeleteDisabled = (row: EditorVariantRow): boolean => row.main || props.v
         >
           <span v-if="row.isEmpty" class="empty-mark" aria-hidden="true"></span>
           <span class="ie-variant-label">{{ row.name }}</span>
-          <span v-if="row.main" class="ie-main-badge">{{
+          <!-- The badge's text duplicates the main row's fixed "Main"
+               label in the accessibility tree ("Main Main"); the name
+               is the accessible fact, the badge the visual one. -->
+          <span v-if="row.main" class="ie-main-badge" aria-hidden="true">{{
             t('library.editor.mainVariantName')
+          }}</span>
+          <span v-if="row.isEmpty" class="visually-hidden">{{
+            t('library.editor.variantEmptyMark')
           }}</span>
         </button>
         <button

@@ -6,6 +6,7 @@
       "mainVariantName": "Main",
       "variantsLabel": "Variants",
       "variantEmptyTitle": "Empty variant — outputs no text, can be assigned (D-13)",
+      "variantEmptyMark": "(empty variant)",
       "makeMain": "Make main — {name}",
       "makeMainAlready": "Already the main variant",
       "makeMainEmpty": "An empty variant — no name or no text — cannot be made main",

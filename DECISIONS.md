@@ -36174,3 +36174,186 @@ passed, 0 failed — the new pin is the +1); `cargo test --doc
 --workspace` (87 + 12). The mutations were applied and restored
 byte-for-byte (sha1-verified); M3' ran 3/3 red as recorded. No second
 review round (the session rule for flash tasks).
+
+### D-269 — T-191: the editor's empty variant stays marked and assignable — the display test, the sr-only status suffix, and the derivation split recorded — 2026-11-28
+
+The requirement (LIB-014/LIB-015, D-13): "An empty variant is marked
+with an icon and a dimmed style (LIB-014) and can be assigned
+(LIB-015)."
+
+Readings (rule 1, taken before implementation):
+
+1. **The marking existed; the card's deliverable is its proof.** The
+   T-365 skeleton already renders the LIB-014 pair data-derived
+   (EditorVariantList.vue): the row's `isEmpty` flag drives the
+   matrix's dashed `.empty-mark` (aria-hidden) and the
+   `.ie-variant-empty` dimming (`color: var(--ink-muted)`,
+   instruction-editor.css; the visual source is the mock-up's
+   renderVariantList, app.js ~1785–1860). T-191 lands the component
+   display test (the card's "готово, когда": EditorVariantList.spec.ts,
+   five tests) and one a11y completion (reading 3) — not a second
+   marking.
+2. **"Can be assigned" (LIB-015) in the list = the row stays a live
+   target.** Assignment itself is the matrix's act (D-13: an empty
+   variant "counts as assigned"; the cell select carries it — the
+   spec's "Assigned, empty variant" row), so the editor list's own
+   obligation is to never gate the empty variant: verified the row
+   button's select emit is unconditional (the skeleton never disabled
+   it), now pinned by the assignability test — enabled, no
+   aria-disabled, click emits `select` with the empty row's index,
+   `aria-pressed` follows. The star's disable for a no-body variant is
+   LIB-036's separate UI gate (its tooltip names the reason), not an
+   assignment refusal — and that gate consumes the same flag
+   (round-1 review): `isStarBlocked` reads `row.isEmpty` for the body
+   arm, because a local `row.text === ''` would fork the emptiness
+   semantics this component displays. Under the dialog's current
+   derivation the two agree row-for-row (`isEmpty === (text === '')`
+   for every alternative; the main is blocked by `row.main` first), so
+   the change is behavior-identical today and correct once the
+   derivation is fixed — on dialog-derivable rows no mutation can
+   distinguish it; only the crossing fixtures of M5 can, and a
+   star-gate-only re-key reddens there (M6: `isStarBlocked` alone
+   re-keyed to `row.text === ''` → 1 red, Blank's disabled-star
+   assertion, "expected undefined to be defined"; round-2 review's
+   wording catch).
+3. **The a11y semantics: the state rides the button; the mark is
+   decoration.** The skeleton carried the empty state on `title`
+   alone — not a reliable announcement (vue-a11y); the house's
+   parallel pattern (MAIN-006's matrix row) adds an sr-only
+   "(empty instruction)". The editor row's button now carries a
+   visually-hidden "(empty variant)" suffix as its last child
+   (accessible name "Empty (empty variant)"); the dashed mark stays
+   aria-hidden; `title` keeps the pointer tooltip ("outputs no text,
+   can be assigned"). No announcement region: the state is static per
+   row, not a changing event (the T-152/D-259 split concerns dynamic
+   messages). One key added to the shared
+   src/locales/en/library.json — `library.editor.variantEmptyMark` —
+   no existing line touched (merge-safe for the parallel editor
+   tasks). The main row's "Main" badge is aria-hidden (round-1
+   review): its text duplicates the main row's fixed "Main" label in
+   the accessibility tree ("Main Main"); the name is the accessible
+   fact, the badge the visual one.
+4. **The emptiness derivation: the oracle, the existing near-twin
+   mirror, and the dialog's gap — a recorded follow-up.** D-13's
+   emptiness is ALG-002's normalize-emptiness, the backend oracle
+   `eunomia_core::normalize::variant_text(content).is_empty()`
+   (crates/eunomia-core/src/normalize.rs:77). Three facts pin any
+   frontend mirror (verified on the installed sources): the
+   whitespace class is ASCII-only (space, `\t`, `\n`, `\f`, `\r` —
+   normalize.rs:26-31, D-044), so NBSP U+00A0 is CONTENT and a
+   NBSP-only variant is NOT empty — a corollary of the edge rules
+   consuming only ASCII whitespace (normalize.rs:79, :118-140; the
+   named test :272 covers NBSP at the edges, not an NBSP-only body);
+   the BOM rule is positional — behind leading EMPTY LINES it is
+   removed (normalize.rs:48-52, test :183), behind the first line's
+   own indentation it is content (test :191); and a lone CR folds to
+   LF before the edge rules (normalize.rs:84-99). JS
+   `text.trim() === ''` is therefore wrong on all counts (trim treats
+   U+FEFF, NBSP and a lone CR as whitespace). The faithful mirror
+   already exists in-repo, as a NEAR twin: the mock layer's
+   `OUTPUTS_NO_TEXT = /^(\u{FEFF}|[ \t\f\r ]*\n)*[ \t\f\r ]*$/u` /
+   `outputsNoText` (src/ipc/mock/commands.ts:1109-1112, the T-358
+   ALG-002 twin), pinned by the mock battery ("whitespace-only
+   outputs no text (D-13)", commands.spec.ts:343). Its one boundary:
+   a lone CR is consumed as blank-line whitespace but not folded to a
+   line break first, so `"\r\u{FEFF}"` reads NOT-empty where the
+   backend answers empty (round-1 review, verified by running the
+   regex) — reachable only through import or older databases, since
+   the stores fold CRLF on save (commands.ts:2500); the boundary
+   rides with the follow-up. GAP (not fixed here — the file is
+   T-190's frozen zone this window): InstructionEditorDialog.vue's
+   `variantRows` derives `isEmpty` locally as `text === null` /
+   `text === ''`, missing whitespace-only and BOM-only bodies; the
+   seed payload type (`LibraryInstruction`, src/dev/seed/types.ts:87)
+   carries no flag to consume. Follow-up for the editor-dialog data
+   owner: lift the predicate into a shared non-mock module (importing
+   the mock's const would pin the mock layer into the production
+   graph — the import-time flag fold that drops it, src/ipc/index.ts's
+   inline `mocked` selection), or consume the wire flag once the
+   editor reads `library_get`'s tree — whose inline entries ALREADY
+   carry `is_empty` (src/bindings.ts:5109-5118, served at
+   commands.ts:1385); the seed-shaped payload (`Variant`,
+   src/dev/seed/types.ts:61-64) is the flag-less one. The flag is the
+   single source for everything this component renders — the marking
+   and the LIB-036 star gate alike; the dialog's derivation remains
+   the recorded gap. Pinned by the flag-driven test, whose fixtures
+   CROSS the flag with the raw text (a whitespace-only body flagged
+   empty must render marked; an empty string flagged NOT empty must
+   not — a component re-keying on `text === ''` reddens; round-1
+   review's catch, mutation M5).
+5. **The pressed empty row keeps the primary ink (round-1 review's
+   contrast catch).** The dim rule (T-365's) tunes `--ink-muted`
+   against the page — 4.55:1 light / 7.30:1 dark, computed here per
+   WCAG 2.x from theme.css's literals — and on a selected row's
+   `--accent-soft` fill the light pair still passes (4.51:1) but the
+   dark pair falls to 3.79:1, under AA for normal text. The pressed
+   fill is the selected variant's, and the create-mode default is
+   exactly that state (an empty `Main`, selected first). The
+   pressed arm therefore overrides to `var(--ink)` (15.74:1 light /
+   7.88:1 dark) in instruction-editor.css; the state does not lean on
+   the color (NFR-020) — the dashed mark and the sr-only suffix carry
+   it — and the pressed-pair rule joins the display test's CSS pins.
+   The token values stay untouched (theme.css is outside this task's
+   zone; the rule-level fix is the component family's own).
+6. **D-13's record location.** The card text points at "D-13 in
+   DECISIONS.md"; DECISIONS.md has no D-13 entry — D-13 resolves to
+   the spec's decision table (docs/spec.md:87, "Empty variant (15)");
+   this file's "D-13" mentions are the build-side consequences of it.
+
+Mutation battery (rule 4; each applied to EditorVariantList.vue, the
+spec reddened at the named tests, then reverted byte-identically —
+cmp-verified):
+
+- M1: the badge branch dropped (the `.empty-mark` span deleted) →
+  3 red (marking, a11y, flag-driven).
+- M2: the emptiness class arm inverted → 2 red (marking, flag-driven
+  — both arms observable).
+- M3: `:disabled="row.isEmpty"` on the row button → 1 red, exactly
+  the assignability test.
+- M4: the sr-only suffix deleted → 2 red (a11y, flag-driven).
+- M5 (round-1's catch made observable): the marking, suffix and
+  star-gate keys re-keyed to `row.text === ''` → 1 red, exactly the
+  flag-driven test (the Blank/Textless crossing arms; before M5's
+  fixtures no row contradicted a raw-`===` derivation — the reviewer
+  was right).
+- M6 (round-2's wording catch made precise): the star gate ALONE
+  re-keyed to `row.text === ''` → 1 red at Blank's disabled-star
+  assertion — the crossing fixtures distinguish the gate even though
+  the dialog-derivable rows cannot.
+
+Checks: eslint (exit 0; the 3 vue/one-component-per-file warnings are
+T-149's useDialogs.spec.ts, pre-existing), prettier --check,
+vue-tsc --noEmit, vitest 653 tests / 22 files — all exit 0. No cargo
+(this task touches no Rust); frozen zones untouched (the diff:
+EditorVariantList.vue, EditorVariantList.spec.ts, library.json,
+DECISIONS.md, instruction-editor.css).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict ACCEPT —
+no P0/P1; report /tmp/opencode/t-191/review-r1.md): all seven
+findings taken by this amend. P2-1 — the star gate now consumes the
+flag (reading 2's addendum; behavior-identical under the current
+dialog derivation, stated as such). P2-2 — the flag-driven test's
+fixtures now CROSS the flag with the raw text (Blank/Textless), M5
+red at the crossing. P2-3 — the pressed empty row keeps `--ink` (new
+reading 5, the ratios recomputed for this record: 3.79:1 dark muted
+pair → 7.88:1 with ink; rule-level fix in instruction-editor.css,
+theme.css untouched), the pressed-pair rule pinned in the display
+test. P3-1 — the mirror named a NEAR twin with the lone-CR boundary
+stated. P3-2 — the follow-up reworded (shared non-mock module or the
+wire flag; `library_get`'s inline entries already carry `is_empty`,
+bindings.ts:5109-5118 — only the seed-shaped payload lacks it).
+P3-3 — the citations corrected (:79 for the NBSP corollary, :183 vs
+:191 for the BOM's positional rule). P3-4 — the main badge
+aria-hidden (reading 3's addendum), pinned in the flag-driven test.
+
+Review round 2 (opencode-go/hy4-flash-free, verdict ACCEPT — one P3;
+report /tmp/opencode/t-191/review-r2.md): the P3 taken by this amend
+— reading 2's "no mutation can distinguish it" qualified (the claim
+holds only on dialog-derivable rows; the crossing fixtures of M5
+distinguish a star-gate re-key), the distinction proven by mutation
+M6 and recorded in the battery. All round-1 dispositions verified in
+place by the round-2 reviewer, including the contrast numbers
+recomputed from theme.css and the D-269 claims checked against the
+code (rule 11). Checked green after the fixes: lint, format:check,
+typecheck, vitest 653 tests / 22 files — all exit 0; frozen zones
+untouched.
