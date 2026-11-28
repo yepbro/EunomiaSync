@@ -43,7 +43,7 @@
       "projectsPreview": "File preview (MAIN-033)",
       "projectsPreviewHint": "The spec's build text — ALG-020 headings, no instruction names (ALG-022); not the demo's rendering.",
       "projectsArchived": "Archived projects (PRJ-013…018)",
-      "projectsArchivedHint": "The seed's demo list; Restore is inert — the restore flow is a behavior card's.",
+      "projectsArchivedHint": "The seed's demo list with the live restore flow (T-166): confirm, then project_restore — a confirmed restore removes the row and keeps the focus inside. The demo ids name no mock row, so here every restore shows the typed refusal in the error region.",
       "projectsExcluded": "Excluded paths (PRJ-013…018)",
       "projectsExcludedHint": "The seed's demo list; Remove is inert — the removal flow is a behavior card's.",
       "projectsArchive": "Archive confirmation (UI-010)",

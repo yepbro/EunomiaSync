@@ -1,7 +1,12 @@
 <script setup lang="ts">
-// DEV showcase (T-366): the archived-projects window (PRJ-013…018)
+// DEV showcase (T-366, T-166): the archived-projects window (PRJ-013…018)
 // with the seed's demo list — color dot, name, path, "Archived <date>"
-// and the origin wording, each row ending in the inert Restore action.
+// and the origin wording, each row ending in the live Restore action:
+// confirm, then project_restore — a confirmed restore removes the row
+// and keeps the focus inside. The demo ids name no mock fixture row, so
+// IN THIS GALLERY every restore lands the mock's typed unknown-id
+// refusal in the window's error region (the refusal surface is part of
+// the behavior; with real ids the happy path runs unchanged).
 import { useI18n } from 'vue-i18n'
 import ArchivedProjectsDialog from '../../components/projects/ArchivedProjectsDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'

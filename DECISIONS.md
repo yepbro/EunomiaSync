@@ -38499,3 +38499,201 @@ amended tree): `cargo fmt --all -- --check`; `cargo clippy
 --workspace --all-targets -- -D warnings`; `cargo test --workspace
 -- --test-threads=4`; `cargo test --doc --workspace` (D-195). No
 second review round (the session rule for flash tasks).
+
+### D-282 — T-166: the Archived-projects window goes live — Restore confirms through the owned `RestoreProjectDialog`, calls `project_restore` through the facade, removes the row by id, and keeps the focus inside — 2026-11-28
+
+Problem: the archived-projects window (D-10, PRJ-013…018) was the
+T-366 skeleton stage's inert list — the right rows, but the Restore
+button did nothing; this card lands the window's behavior: the UI-010
+confirmation, the `project_restore` call, the row's removal and the
+focus rule.
+
+Solution: the window keeps its owner-facing registry contract
+(`AppDialogOf<'projects.archived'>`) and gains the flow. Restore opens
+the local `RestoreProjectDialog` — the window is that dialog's owner
+(the T-149 owner rule; the confirm stays off the app registry), and it
+mounts inside the window's default slot AFTER the form (a dialog is
+flow content; nesting it in the window's `<form method="dialog">`
+would nest forms). BaseModal's module-level open registry gives the
+stacked semantics for free: while the confirm is open it is topmost,
+so Esc closes the confirm alone and the window's Tab trap is idle.
+Only the confirm's `'restore'` result sends the command — the window
+watches its own `restoreConfirm.open` flipping false and reads the
+typed result (the `useDialogs` close-watch idiom, local). A success
+removes the row from the window's LOCAL list (keyed and filtered by
+the row id, D-112) and hands focus to the first remaining `.ar-restore`
+button, or to Close when the list emptied — the demo's rule (app.js
+~4255), which is PRJ-013…018's "after a row is deleted, focus stays
+inside the dialog". Cancel/Esc send nothing; BaseModal's opener
+restore returns focus to the row's Restore button on its own (the row
+never moved). A refused restore keeps the row and renders the §7.10
+envelope in the window's error region (BaseModal's `error` prop — the
+T-149 point 3 region, UI-011), with NO context line — BaseModal's
+region has no `contextKey` passthrough (a frozen dependency; the
+passthrough is the recorded follow-up), so the alert's operation
+lead-in renders nothing; the next ask clears the region. Readings
+recorded (Rule 1):
+
+- **The seam is the FACADE call, no store action.** The rows are the
+  OWNER's payload data, not store state: the store (T-153) serves the
+  matrix's active columns, and its own header note defers the
+  `include_archived` widening to "the Archived projects screen's card".
+  That widening is blocked on a wire gap, not on this card: the
+  `projects_list` entry (bindings.ts `ProjectColumnEntry`) serves
+  id/name/label/color/state and the verdict flags, and NO `path`,
+  `archived_at` or `added_via` — the very facts the archived row
+  renders (PRJ-013…018's "path, 'Archived <date>', and the origin"). A
+  store archived view-model today could only fabricate them (rule 2).
+  So the window calls `ipc.commands.projectRestore(id)` directly and
+  renders the owner-supplied rows; when the backend widens the read,
+  the store gains the widened read + the restore action and this
+  window switches to it (the recorded follow-up). The D-277 posture
+  (the behavior card extends the store in the change that first calls
+  it) applies to cards whose domain state LIVES in the store — this
+  window's does not yet, and the zone guard froze the landed stores.
+- **The payload rows gain the id; the color becomes the DB-040
+  member.** `ArchivedProject` (the seed type, the payload's stand-in
+  per app-dialogs.ts's own note) gains `id: string` — the identity
+  `project_restore` addresses (D-112: every project command rides the
+  row id); the seed's demo rows carry UUIDv7-shaped ids that name NO
+  mock fixture row, so a restore in the dev gallery drives the real
+  command and lands the mock's typed unknown-id refusal in the error
+  region — the refusal surface is part of the behavior being shown.
+  `color` narrows to `ProjectColor` (T-146's member vocabulary — the
+  wire's stored spelling; the demo's raw hex values left with T-146).
+  `path`/`archivedAt`/`origin` stay the owner's display facts (the
+  wire gap above); `archivedAt` renders verbatim — the store
+  boundary's "stamps leave in display form" rule; the date module's
+  formatting belongs to the future owner card that maps a real
+  `archived_at` (none is served today). `app-dialogs.ts` is untouched.
+- **The dot consumes the palette TOKEN through the demo's `--c`
+  variable** (`var(--proj-<member>)` — theme-aware like every palette
+  consumer), not the `bg-proj-*` utilities: the unlayered `.proj-color`
+  rule (matrix-columns.css, a plain main.css import) beats the layered
+  utilities in the cascade, so a utility on the same element would
+  silently lose. The member is type-checked (`ProjectColor`), and the
+  T-146 "never build class strings" rule concerns Tailwind utilities —
+  a CSS custom property name is not scanned by Tailwind; the tokens
+  exist for all twelve members in all three theme blocks (the palette
+  spec's own pin).
+- **The opening focus stays BaseModal's contract, not the demo's.**
+  The frozen demo focuses Close on open (app.js ~4219); this window
+  keeps BaseModal's uniform opening hand-over (the dialog's first
+  focusable), which for this markup — the list leads the actions row —
+  is the FIRST ROW's Restore button, the primary action. Deviating for
+  one window would fork the landed contract; the reading is pinned.
+- **The result union stays `'close'`.** A restore keeps the window
+  open (several rows can restore in one session); the owner learns of
+  restores through its own next read. A union widening is the future
+  consumer card's (the D-280 posture).
+- **No in-flight posture.** `project_restore` converges (an active-row
+  re-send is the real command's no-op) and the modal flow serializes
+  one confirm per row, so no restoring flag is kept. A non-envelope
+  rejection is a wiring bug, not a presentable error — the guard (the
+  projects store's `asAppErrorWire` twin, the third copy of the line;
+  lifted into the facade when a fourth caller lands) answers null and
+  nothing renders, the stores' quiet posture.
+
+Showcase: `ArchivedShowcase.vue`'s comment and the
+`dev.showcase.projectsArchivedHint` key updated — the flow is live,
+and the wording is exact about the gallery: a confirmed restore
+removes the row and keeps the focus inside, while IN THE GALLERY
+every restore lands the typed refusal (the demo ids name no mock
+row). `projects.archived.*` and `projects.restore.*` copy untouched —
+no new keys.
+
+Tests: `ArchivedProjectsDialog.spec.ts`, 15 pins over the public
+contract against the REAL mock backend (vitest runs the mock IPC; the
+happy-path pins drive the real mock command — a spy only records the
+call, no mock implementation replaces it): the row facts (the dot
+carries the member's palette token, the name, the path, the
+"Archived <date>" stamp, the manual/scan origin wordings, the
+aria-label naming the project); the confirm gate (Restore opens the
+confirmation naming THAT row — pinned on the SECOND of two rows, so a
+first-row hardcode reddens — and sends no command; Esc in the
+confirmation sends nothing, keeps the window open and the row, and
+returns the focus to the row's button; cancel keeps the list and
+sends nothing); the results (a confirmed restore calls
+`project_restore` with the row id, the row leaves the list, the mock
+world flips — the row is `active` again and the mock's widened read,
+the test's own oracle call, serves it so; with two same-named rows
+exactly the addressed id's row leaves — the D-112 pin; an id the
+backend does not know is the typed refusal — the row stays, the
+region renders the §10 code with the title from the catalog, not the
+fallback, and the focus is back on the row's button; a spied
+`E_SYNC_RUNNING` refusal keeps the row and renders the envelope, the
+next ask clears it); the focus rule (after a removal the focus sits
+on the first remaining Restore button, inside the window element;
+restoring the last row hands focus to Close and shows the empty
+state — UI-012's toggling; opening hands the focus to the first row's
+Restore — BaseModal's contract, the recorded reading); the close
+contract (the window's Close closes with the canonical `'close'`).
+The refusal pins assert the CODE plus the not-the-fallback guard —
+the mock's message_key values are approximations (ipc/mock/errors.ts's
+own note), so their exact wording is not pinned. Mutation-verified
+(each reverted byte-for-byte, sha256-checked, suite green after
+restore; exit codes recorded): M1 the gate dropped (`askRestore` runs
+the restore directly) → 9 pins red, exit 1 (re-run against the
+amended 15-pin suite at round 1; was 8 on the 12-pin suite); M2 the
+command call skipped (a bare resolve) → 4 pins red, exit 1; M3 the
+removal dropped → 4 pins red, exit 1; M4 the focus hand-over dropped
+(the target computed but never focused) → exactly the 2 focus pins
+red, exit 1; M5 the removal matched by name instead of id → the
+D-112 pin red, exit 1; M6 the watcher widened to restore on any
+non-cancel result (the 'close' arm would send) → exactly the Esc pin
+red, exit 1; M7 the actions row moved before the list (the opening
+first-focusable changes) → the opening-focus pin plus the two
+focus-on-the-row's-button pins red, exit 1; M8 the window's close
+result mis-mapped (`hide('cancel')`) → exactly the Close pin red,
+exit 1.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, REQUEST CHANGES, 0×P0
+1×P1 3×P2 7×P3, report /tmp/opencode/t-166/review-r1.md): all eleven
+findings taken by amend. P1-1 (the record claimed the refusal renders
+"with `projects.restore.title` as the context key", but BaseModal's
+error region passes no contextKey — a rule-11 falsehood in D-282 and
+the commit message) → both corrected: the region renders with no
+context line, and the BaseModal contextKey passthrough is the
+recorded follow-up. P2-1 (the component comment cited "D-166" for the
+seam reading — the wrong decision id) → cites D-282. P2-2 (the
+confirm's Esc arm unpinned — a watcher that also restored on
+`'close'` would pass the whole suite) → the Esc pin (and mutation M6
+to prove it). P2-3 (the opening focus deviates from the demo's
+Close-on-open without a record or pin) → the recorded reading (the
+opening bullet) + the opening-focus pin (M7). P3-1 (the dev hint said
+"the row leaves" and, two sentences later, that every gallery restore
+is a refusal — self-contradictory) → reworded (the showcase comment
+too). P3-2 ("no spy at all" was false — three pins install a spy) →
+"the happy-path pins drive the real mock command — a spy only
+records" (spec header + this record). P3-3 ("the screen's own widened
+read" misattributed the read — the TEST calls it, the window never
+reads) → "the mock's widened read, the test's own oracle call". P3-4
+(the refusal pins asserted the mock's message_key wording, which
+ipc/mock/errors.ts itself calls an approximation) → the code pin plus
+the not-the-fallback guard, the wording unpinned. P3-5 ("names THE
+ROW's project" was exercised on a single-row payload only — a
+rows[0] hardcode would pass) → the gate test mounts two rows and
+clicks the second. P3-6 (RestoreProjectDialog.vue:24 still says "the
+restore flow is a behavior card's" — stale, but the file is a frozen
+dependency) → recorded as a follow-up, not edited. P3-7 (the window's
+own Close result unpinned) → the close-contract pin (M8). Rejected:
+none.
+
+Follow-ups (recorded): the backend widens the archived row's read
+(path/archived_at/added_via on the entry or a dedicated DTO), then
+the projects store gains the widened read + the restore action and
+this window switches from the payload rows to it; BaseModal's error
+region gains the contextKey passthrough (the frozen file); the
+RestoreProjectDialog.vue:24 stale sentence ("the restore flow is a
+behavior card's" — this card landed); the asAppErrorWire guard's
+third copy lifts into the facade when a fourth caller lands.
+
+Review round 2 (opencode-go/hy4-flash-free, APPROVE, 0×P0 0×P1 0×P2
+0×P3, report /tmp/opencode/t-166/review-r2.md; verdict text: all
+eleven round-1 fixes verified present and correct file-by-file, a
+fresh pass over the behavior, a11y focus paths, mutation claims, zone
+discipline and check results surfaced no new correctness or
+documentation-truthfulness issue): no findings, nothing to amend. The
+round verified the mutation counts against the 15 pins (M1 9, M2 4,
+M3 4, M4 2, M5 1, M6 1, M7 3, M8 1) and probed happy-dom's
+click-focus semantics read-only to confirm M7's three-pin claim.

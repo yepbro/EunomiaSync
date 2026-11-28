@@ -43,6 +43,8 @@ export type {
    vocabularies (ArchivedProject's origin, Settings' scheme defaults) —
    the names come from the store modules now. */
 import type { ExtraFilePosition, ProjectOrigin, ProjectScheme } from '../../stores/projects/types'
+/* ArchivedProject's `color` is the DB-040 member vocabulary (T-146). */
+import type { ProjectColor } from '../../lib/project-colors'
 
 /**
  * The operation recorded on a history revision (the demo's op vocabulary,
@@ -139,13 +141,24 @@ export type ScanSkipRow = {
 
 /**
  * One archived-project row of the Archived-projects screen (demo
- * ARCHIVED, app.js ~4164). `origin` drives the same wording the
- * settings modal's "Added" row uses. `color` is a DB-040 palette hex.
+ * ARCHIVED, app.js ~4164). T-166 widened the stand-in onto the facts
+ * the window's behavior consumes: `id` is the row identity
+ * `project_restore` addresses (D-112 — every project command rides the
+ * row id, DB-002 UUIDv7), and `color` is the DB-040 palette MEMBER the
+ * wire serves (the demo's raw hex left with T-146's palette). `origin`
+ * drives the same wording the settings modal's "Added" row uses;
+ * `path`/`archivedAt` stay the owner's display facts — the widened
+ * `projects_list` read serves neither yet (no `path`/`archived_at`/
+ * `added_via` on the wire entry), so the owner supplies them until the
+ * backend gap closes.
  */
 export type ArchivedProject = {
+  /** The row id — `project_restore`'s address (D-112). */
+  readonly id: string
   readonly name: string
   readonly path: string
-  readonly color: string
+  /** The palette color (DB-040), the stored member string. */
+  readonly color: ProjectColor
   /** The "Archived <date>" display stamp (the demo's rendered string). */
   readonly archivedAt: string
   readonly origin: ProjectOrigin
