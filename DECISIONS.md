@@ -33073,3 +33073,32 @@ Scope guards: no code change; no characterization pin — a
 method-level interleaving pin would test the implementation, not
 the behavior (the house test rule), and the limitation is already
 documented here and in D-210's addendum.
+
+### D-249 — T-130 ruling: the mid-copy kill window stays uninstrumented — the failure class is the covered copy-record twin's, and the orphaned partial copy is inert, invisible, and rare — 2026-11-28
+
+Problem: D-226 (round-1 P0, round-2 P2, commit d63e035) named the
+last NFR-024-adjacent window: a process kill landing in the middle
+of a backup copy's byte stream. The window is POSITIONAL, not a new
+failure class: the copy-record window is already covered by the
+fault-injection catalog (T-069's designed set), and a mid-stream
+kill differs only in the number of uncommitted bytes — the copy
+commits atomically at the end, so a partial file is garbage, never
+a corrupted record. Closing the window machine-wise means extending
+the T-069 catalog with a mid-copy pause point (an owner decision by
+the catalog's design). The sibling observation: an uncommitted copy
+is swept by nothing (D-088 sweeps target folders, retention cleans
+records, not files) — an inert orphan in the app's own backup tree.
+
+Ruling (owner, 2026-11-28; the follow-up card 6j5M7pFrWWHx4c4w
+closed on the board, no T-number): accept the boundary. The class
+is covered by its twin; the catalog models failure CLASSES, not
+every position inside a class, and extending it plus designing a
+sweep mechanism costs more than the residual risk. The orphaned
+partial file: one file per abnormal kill-mid-copy, no DB record,
+so invisible to `backups_list` (which reads records) — inert by
+construction, negligible volume over an app lifetime. If the
+garbage ever surfaces as a real complaint, the card is refiled
+with the signal in hand.
+
+Scope guards: nothing changes in code; the covered copy-record
+window and the D-088/retention behaviors stand unchanged.
