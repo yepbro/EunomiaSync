@@ -35367,3 +35367,178 @@ doc tests and the module suite) — findings processed:
   (isolated clone, red at site 1's probe assert, the upstream-catch
   pattern for site 2), and M-B1's bullet now states the disjunction
   explicitly (M-A1 is the literal red, M-B1 the provably-gone arm).
+
+### D-266 — T-168: the NFR-023 root-warning banner — the platform gate stays the backend's, the shell consumes one app_info fact, and the banner is a pure prop-driven strip — 2026-11-28
+
+The requirement (NFR-023, P0): "Linux: running as root shows a warning,
+because the created files will be owned by root." The card's stale last
+sentence ("work on IPC mocks until the backend is ready") is void: the
+flag landed with T-032 and is pinned by its ipc tests.
+
+Readings (rule 1, taken before implementation):
+
+1. **The Linux gate is the backend's, not the frontend's.** Verified on
+   the installed sources: `bindings.ts`'s `AppInfo.running_as_root` doc
+   states the fact is "`false` on every other platform: the spec
+   assigns the warning to Linux alone (the compile-time branch is
+   `running_as_root`)" — the Linux body reads the effective uid,
+   the non-Linux cfg twin returns `false` unconditionally
+   (src-tauri/src/commands.rs, the seam pair). The frontend therefore
+   carries NO platform condition: a userAgent/platform sniff would be
+   a second, weaker, spoofable gate, and platform facts live behind
+   gates (rule 3). The banner renders iff the wire flag is true —
+   both of the acceptance's arms are the flag's arms.
+2. **The wiring boundary: pure component, shell-owned fact.** The
+   banner is presentational (the AppErrorAlert shape, T-143): a
+   `runningAsRoot: boolean` prop in, `v-if` inside, no IPC, no store.
+   App.vue — the shell's owner — consumes `ipc.commands.appInfo()`
+   once on mount through the facade (D-003: never the generated
+   bindings) and feeds the ref to the banner mounted above the
+   toolbar. This ends App.vue's "no IPC" skeleton posture by exactly
+   one command: App.spec.ts's provisional "imports no IPC module" pin
+   — whose own header deferred to "T-212 wires app_info … back into
+   this window" — is replaced by the durable D-003 pin (App.vue
+   imports no `bindings` module), and the seed remains the shell's
+   only bulk data source (projects/library/matrix: still T-212's).
+   A failed app_info fetch leaves the banner hidden: the shell must
+   not break over a warning's fact, and the region-level error
+   surface is T-157's wiring, not this card's.
+3. **The frozen mock's fixed value.** The mock's `appInfo` arm serves
+   a fixed `running_as_root: false` (src/ipc/mock/commands.ts; T-372
+   owns `src/ipc/**` this window — not edited). Consequences taken:
+   DEV-mock never shows the banner; the component spec drives both
+   arms with controlled prop fixtures (the acceptance's "показ по
+   флагу"); the App spec takes the mock's false arm naturally and its
+   true arm through a runtime stub of `ipc.commands.appInfo` on the
+   facade object (the seam the architecture already provides; no
+   module mocks — the house has none). Follow-up card candidate: a
+   DEV-gallery screen with a forced-true fixture, so the banner is
+   visible in the gallery without a sudo launch.
+4. **aria semantics: one `role="alert"` region, the visible message
+   itself.** In production the banner mounts once, asynchronously,
+   after the app-info fact resolves; the house precedent
+   (AppErrorAlert, T-143) puts `role="alert"` on the message cluster
+   ("mounting the alert announces the error"). The honest shape
+   (corrected in review round 2, P2-1): the insertion is the
+   announcement's best-effort half — an insertion landing in the
+   app's first paint may be treated by some assistive technology as
+   initial content — while the guarantee is the other half: the
+   standing region in the accessibility tree and in reading order for
+   as long as the launch runs as root. The fact cannot flip
+   mid-launch (the uid is fixed), so there is no re-announcement risk
+   and no need for the T-152 persistent-live-region split — that
+   pattern serves rapidly-changing state text; this is a one-shot
+   standing warning. The real-root announcement half is a manual hand
+   check (the F2 hand-off below).
+5. **The text carries the spec's literals.** The catalog key
+   `shell.rootWarning.message` reads "EunomiaSync is running as root —
+   created files will be owned by root." — NFR-023's two substantive
+   phrases ("running as root", "owned by root"), through the i18n
+   catalog per UI-020; the spec pins both phrases on the rendered
+   text.
+6. **Both themes by construction, tokens only.** The stylesheet uses
+   the existing tokens — `--warning` text on `--surface-2`, the
+   `--border` divider — and nothing else: `theme.spec.ts` already
+   pins warning-on-surface/surface-2 ≥ 4.5:1 in BOTH themes, so the
+   banner is AA wherever it renders, and the component spec
+   source-pins the token usage plus the absence of hex literals and
+   CSS color functions (review round 2 P3-1 widened the ban; the
+   token contrast pins carry the value side) and the main.css import
+   route — presence only, the position in the import list being the
+   family's DOM-order convention, not a cascade fact (round 1 F4).
+   No authored motion (D-257's stylesheet gate remains the single
+   motion switch; a standing warning has none).
+
+Tests (all falsifiable, oracles independent of the implementation):
+`RootWarningBanner.spec.ts` pins the acceptance's both arms (the flag
+true → the region renders with `role="alert"`, the glyph's
+aria-hidden and NFR-023's two phrases on the text; the flag false →
+nothing renders), the live reactivity arms (a flip unmounts the
+region and a flip back remounts it — the v-if reads the value, not a
+mount-time snapshot), and the shipped stylesheet's two source pins
+(main.css's import, presence only — see reading 6's F4 note;
+token-only paint with no hex literal and no CSS color function, and
+no authored motion). `App.spec.ts` takes the mock's false arm
+naturally (the banner hidden), the true arm through the runtime stub
+of `ipc.commands.appInfo` — the stub's payload is the mock's canned
+shape with only the flag flipped — and the rejection arm (the
+round-1 F1 test: banner hidden, the three shell regions intact); the
+placement pin is behavioral (the banner's next sibling is the
+toolbar). The provisional "imports no IPC module" pin is replaced by
+the durable "imports no bindings module" one (reading 2).
+
+The mutation battery — each red, exit 1, reverted (verified by grep
+and a green re-run):
+
+- M1: the gate inverted (`v-if="!runningAsRoot"`) → the show/false/
+  reactivity tests red (3).
+- M2: the catalog interpolation dropped (an empty banner body) → the
+  show test's literal pins and the App true-arm pin red (2).
+- M3: `role="alert"` removed → the show test's role pin red (1).
+- M4: main.css's banner import deleted → the route pin red (1).
+- M5: the template prop hardcoded `:running-as-root="false"` → the
+  App true-arm test red (1).
+- M6: the `appInfo` fetch assignment dropped (the flag never leaves
+  false) → the App true-arm test red (1).
+
+Checked green after the battery: format, lint (the three pre-existing
+useDialogs.spec warnings are not this card's), typecheck, 646 tests
+across 21 files. Boundaries: the frozen zones untouched (no mock,
+bindings, Rust, dialog-infra, or editor/markdown edits — the diff is
+the banner component + its stylesheet, App.vue's mount, App.spec's
+contract update, the shell.json key, main.css's one import,
+ARCHITECTURE.md's App.vue line, this entry). No cargo run; no .rs in
+the diff.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict ACCEPT — no
+P0/P1) taken by amend. The P2s, both taken: F1 — the "failed fetch
+stays hidden" claim had no test (the battery's M1–M6 covered the
+resolving arms only); a third App arm now rejects `app_info` through
+the same seam and pins both halves — the banner hidden AND the three
+shell regions intact. F2 — NFR-023's unautomatable half (a real root
+launch rendering the banner in the real webview) belongs on the
+manual-smoke checklist (rule 11), but docs/manual-smoke.md is outside
+this task's zone, so no item is written here; the hand check is
+handed to the orchestrator as a follow-up (the D-259 precedent:
+smoke lines when the surface is reachable — this one is, in a
+packaged build). The P3s, all taken: F3 — the reactivity test's
+"unmounts and remounts" title now matches its assertions (the return
+leg added); F4 — the main.css import-order assertion dropped (the
+selectors never overlap, so order is a convention, not a cascade
+fact); only the import's presence stays pinned, the main.css comment
+reworded; F5 — the stylesheet's color ban widened from hex-only to
+the color functions and color-mix; F6 — the bindings pin now covers
+the dynamic-import shape too (the re-export and raw-invoke shapes
+remain the facade's own future ESLint line — noted at the pin);
+F7 — the announcement claim corrected to its honest shape: the
+insertion is the best-effort half (a first-paint insertion may read
+as initial content to some AT), the standing region in the a11y tree
+and reading order is the guarantee; F8 — the glyph's aria-hidden
+pinned; F9 — the stub seam's two invariants (sequential execution;
+the unbound call) stated at the stub; F10 — the dist/ mock-drop proof
+re-run on THIS commit (App.vue is the facade's first production value
+consumer): a production build's `dist/assets/*.js` contains
+`commands.appInfo()` (the minified facade call) and NO
+`mockCommands`/`VITE_IPC_MOCK` string — the inline flag-fold still
+drops the whole mock layer (index-*.js 216.16 kB, gzip 73.01 kB).
+
+Review round 2 (opencode-go/hy4-flash-free, verdict ACCEPT — no P0/
+P1; all round-1 dispositions verified in place) taken by amend. Two
+P2s, both taken: P2-1 — the round-1 F7 correction had reached the
+component comment and the round-1 log but not D-266's canonical
+reading 4 itself (rule 11: the design record must not lie) — reading
+4 now states the best-effort/guarantee split; P2-2 — the tests
+paragraph still described the pre-amend suite (the order pin, the
+unmount-only reactivity leg, the hex-only ban) — rewritten to the
+amended suite. Two P3s, both taken: P3-1 — the color ban's title and
+regex now agree (the CSS color-function family enumerated through
+light-dark/device-cmyk, case-insensitive; named colors stay outside
+the regex and the comment says the token pins carry the value side);
+P3-2 — the leftover toolbar-import assertion dropped from the
+banner's route test (it verified nothing about the banner). A new
+mutation run recorded: M9 — a `rgb()` line slipped into the banner
+stylesheet → the color-ban pin red, exit 1, reverted byte-for-byte.
+F2's residual (no follow-up card id for the manual-smoke hand-off)
+is the orchestrator's tracking. Checked green after the fixes:
+format, lint, typecheck, 647 tests across 21 files; frozen zones
+still untouched.

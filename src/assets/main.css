@@ -73,7 +73,12 @@
 /* ----- Component families: one import line per stylesheet, in the
    frozen mock-up's section order within each family. */
 
-/* The shell (T-363): toolbar, matrix frame, sync panel. */
+/* The shell (T-363): the root warning, toolbar, matrix frame, sync
+   panel. The banner's import sits first as the family's DOM-order
+   convention (App.vue mounts it above the toolbar) — the selectors
+   never overlap, so the order carries no cascade fact (review r1
+   F4). */
+@import '../components/shell/root-warning-banner.css';
 @import '../components/shell/toolbar.css';
 @import '../components/shell/matrix-frame.css';
 @import '../components/shell/sync-panel.css';

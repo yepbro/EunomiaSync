@@ -144,7 +144,7 @@ src/                      # Frontend
                            # screens.ts (the screen registry), DevGallery.vue + showcases/.
                            # Components take props; only App.vue imports seed VALUES,
                            # behind the DEV guard (working)
-  App.vue                  # Root view: toolbar + matrix frame + sync panel (working)
+  App.vue                  # Root view: root warning, toolbar + matrix frame + sync panel (working)
   stores/                  # Pinia stores                     (planned)
 ```
 

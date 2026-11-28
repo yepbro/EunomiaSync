@@ -1,0 +1,38 @@
+/*
+ * The NFR-023 root-warning banner (T-168): the strip App.vue mounts
+ * above the toolbar while the launch runs as root on Linux.
+ *
+ * Theme tokens only: the palette lives in src/assets/theme.css and
+ * src/styles/base.css, and the warning-on-surface-2 text pair is
+ * pinned AA in both themes by src/assets/theme.spec.ts — the banner
+ * is contrast-covered wherever it renders, and the component spec
+ * pins that no hex palette literal slips in. No authored motion:
+ * motion.css's universal reduce gate is the single motion switch
+ * (D-257), and a standing warning has none.
+ */
+
+.root-warning {
+  display: flex;
+  align-items: center;
+  /* The .app column scrolls the matrix between the fixed rows
+     (MAIN-025): a warning that scrolled away would not be a standing
+     one. */
+  flex: none;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border-block-end: 1px solid var(--border);
+  color: var(--warning);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.root-warning-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.root-warning-icon {
+  flex: none;
+}

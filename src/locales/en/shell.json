@@ -1,5 +1,8 @@
 {
   "shell": {
+    "rootWarning": {
+      "message": "EunomiaSync is running as root — created files will be owned by root."
+    },
     "toolbar": {
       "searchLabel": "Search by instruction name",
       "searchPlaceholder": "Search instructions…",

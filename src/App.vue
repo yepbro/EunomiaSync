@@ -6,12 +6,17 @@
 // panel is visible at every window size (MAIN-025; T-148's absorbed
 // criterion).
 //
-// No IPC here: the skeleton phase renders on mock data, and the seed
-// (src/dev/seed) reaches the shell ONLY through the DEV-guarded
-// dynamic import below — in a production build the guard is statically
-// false, the import is dead code, and the whole src/dev/ tree stays
-// out of the bundle (the build's dist/ grep is the standing proof;
-// T-212 wires the real `app_info`/`projects_list` data later).
+// No bulk IPC here: the skeleton phase renders the matrix's data on
+// the seed (src/dev/seed), which reaches the shell ONLY through the
+// DEV-guarded dynamic import below — in a production build the guard
+// is statically false, the import is dead code, and the whole
+// src/dev/ tree stays out of the bundle (the build's dist/ grep is
+// the standing proof; T-212 wires the real `projects_list` data
+// later). The ONE landed IPC consumption is the NFR-023 root
+// warning's fact (T-168): app_info's `running_as_root` read once on
+// mount — the backend owns the Linux-only gate (the flag is false off
+// Linux, D-266 reading 1), so the shell renders the banner purely on
+// the flag.
 //
 // All user-visible strings come from the i18n catalog (UI-020); the
 // shell's copy lives in src/locales/en/shell.json and the matrix's in
@@ -32,8 +37,10 @@
 import { defineAsyncComponent, onMounted, provide, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
+import { ipc } from './ipc'
 import AppToolbar from './components/shell/AppToolbar.vue'
 import MatrixFrame from './components/shell/MatrixFrame.vue'
+import RootWarningBanner from './components/shell/RootWarningBanner.vue'
 import SyncPanel from './components/shell/SyncPanel.vue'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
@@ -69,7 +76,23 @@ const library = shallowRef<readonly LibraryRow[]>([])
 /** The assignment cells, keyed by instruction then project name. */
 const assignments = shallowRef<AssignmentMatrix>({})
 
+/**
+ * The NFR-023 launch fact (T-168): this launch runs as root on Linux.
+ * Read once on mount from `app_info`; false until it resolves and on
+ * any platform the backend does not flag — the banner renders nothing.
+ */
+const runningAsRoot = ref(false)
+
 onMounted(async () => {
+  // The root warning's fact (T-168, NFR-023): the wire flag already
+  // carries the platform gate (D-266 reading 1). A failed fetch stays
+  // hidden — the shell must not break over a warning's fact, and the
+  // region-level error surface is T-157's wiring, not this card's.
+  try {
+    runningAsRoot.value = (await ipc.commands.appInfo()).running_as_root
+  } catch {
+    // Hidden stays the honest state: no fact, no warning.
+  }
   if (!import.meta.env.DEV) return
   const seed = await import('./dev/seed')
   projects.value = seed.projects
@@ -88,6 +111,11 @@ const SELECTED_ROWS = 0
 <template>
   <div class="app">
     <h1 class="visually-hidden">{{ t('app.title') }}</h1>
+
+    <!-- NFR-023 (T-168): the Linux root warning — the backend's
+         app_info flag carries the platform gate (D-266), the banner
+         renders nothing while the flag is false. -->
+    <RootWarningBanner :running-as-root="runningAsRoot" />
 
     <AppToolbar :projects="projects" :hidden-count="hiddenCount" :selected-count="SELECTED_ROWS" />
 
