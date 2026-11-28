@@ -2202,18 +2202,35 @@ describe('appInfo and the system commands', () => {
     await expect(commands.appOpenDataFolder()).resolves.toBeNull()
   })
 
-  it('updateCheck answers the up-to-date arm with the running version (T-134)', async () => {
+  it('updateCheck answers the completed up-to-date outcome (T-134/T-372)', async () => {
     // The mock twin's documented limit (no network, no feed — the
     // real command's substituted-endpoint battery is the Rust
     // suite's): the deterministic answer is the real command's
-    // up-to-date arm, the flat shape with the running version for
-    // the About line's chip. Every field pinned: a drift in the
-    // twin's shape fails the typecheck, but the VALUES need a test.
+    // up-to-date arm, now inside the explicit completed outcome.
     const answer = await commands.updateCheck()
-    expect(answer.available).toBe(false)
-    expect(answer.version).toBeNull()
-    expect(answer.notes).toBeNull()
-    expect(answer.current_version).toBe('0.1.0')
+    expect(answer).toEqual({
+      outcome: 'completed',
+      result: {
+        available: false,
+        current_version: '0.1.0',
+        version: null,
+        notes: null,
+      },
+    })
+  })
+
+  it('updateCancel is the idempotent no-op and startup status is network-free', async () => {
+    await expect(commands.updateCancel()).resolves.toBeNull()
+    await expect(commands.updateCancel()).resolves.toBeNull()
+    await expect(commands.updateStartupStatus()).resolves.toEqual({
+      status: 'completed',
+      result: {
+        available: false,
+        current_version: '0.1.0',
+        version: null,
+        notes: null,
+      },
+    })
   })
 
   it('updateInstall asks first and reports the confirmed installed arm (T-135)', async () => {

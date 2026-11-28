@@ -335,7 +335,8 @@ pub(crate) mod single_instance;
 // The update-feed module (UPD-003, NFR-012/NFR-013, SEC-004, REL-004,
 // D-229): the channel/endpoint truth the `plugins.updater` config is
 // pinned to, the `update_check` command with UPD-001's startup half
-// (T-134), and the confirmed `update_install` command (T-135) — every
+// (T-134), its real cancellation and startup-status surfaces (T-372),
+// and the confirmed `update_install` command (T-135) — every
 // updater-network call site of the app lives in this one module.
 // Needed on every platform, exactly like the plugin registered below.
 pub(crate) mod updater;
@@ -388,9 +389,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // on-demand half, `db_verify.rs`), and the System module's
         // `update_check` (T-134 — UPD-001/002's check half: the About
         // window's on-demand check plus the plugin-backed startup
-        // check, `updater.rs`), and `update_install` (T-135 —
-        // UPD-003/006's confirmed, sync-gated signed install). Every
-        // later command task lists its own §7.10 names here.
+        // check, `updater.rs`), `update_cancel` and
+        // `update_startup_status` (T-372 — real task cancellation and
+        // the network-free startup verdict), and `update_install`
+        // (T-135 — UPD-003/006's confirmed, sync-gated signed install).
+        // Every later command task lists its own §7.10 names here.
         // The commands are runtime-generic (the tauri-specta shape for
         // commands that take an `AppHandle`), so the registration pins
         // the concrete runtime of the shipped app; `markdown_preview`
@@ -447,8 +450,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             revisions::revisions_list::<tauri::Wry>,
             backups::backups_list::<tauri::Wry>,
             backups::backup_save::<tauri::Wry>,
+            updater::update_cancel::<tauri::Wry>,
             updater::update_check::<tauri::Wry>,
             updater::update_install::<tauri::Wry>,
+            updater::update_startup_status::<tauri::Wry>,
         ])
         // The registered §7.10 events: `state://project-availability`
         // (T-079, D-09/DB-032), `state://dirty` (T-101,
@@ -673,6 +678,14 @@ pub fn run() {
             // arrives when a recovery command reopens the database
             // and runs the shared tail, whose startup check finds it.
             app.manage(updater::PluginLive);
+
+            // T-372's updater cancellation and observability state. Both
+            // are infallible and managed in every mode before anything
+            // can fail: `update_cancel` must find an empty slot in
+            // recovery, and `update_startup_status` must answer
+            // `notStarted` there rather than panic or contact the feed.
+            app.manage(updater::UpdateCancelSlot::new());
+            app.manage(updater::UpdateStartupState::new());
 
             // The global sync-running flag (SYS-004/MAIN-030, T-105):
             // taken atomically by the sync pipeline's start

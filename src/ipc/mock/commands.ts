@@ -49,8 +49,10 @@ import type {
   SettingChange,
   SettingItem,
   ScanSkipWire,
+  UpdateCheckOutcomeWire,
   UpdateCheckResultWire,
   UpdateInstallOutcomeWire,
+  UpdateStartupStatusWire,
 } from '../contract'
 import type {
   SyncRunOutcome_Serialize,
@@ -1256,6 +1258,16 @@ function buildMockBody(state: MockState, projectId: string): string {
 function mockTargetPath(row: MockProjectRow): string {
   const fileName = row.scheme === 'C' ? row.baseName.replace(/\.md$/, '.project.md') : row.baseName
   return `${row.path.replace(/\/$/, '')}/${fileName}`
+}
+
+/** The mock's deterministic settled feed verdict (no network/feed). */
+function upToDateUpdate(): UpdateCheckResultWire {
+  return {
+    available: false,
+    current_version: appVersion,
+    version: null,
+    notes: null,
+  }
 }
 
 export const mockCommands: IpcCommands = {
@@ -2968,24 +2980,35 @@ export const mockCommands: IpcCommands = {
   },
 
   /**
-   * `update_check` (§7.10 System module, UPD-001/002; T-134): the
-   * About window's on-demand check. The mock layer has no network and
-   * no feed (its documented limit — the real command's
-   * substituted-endpoint battery lives in the Rust suite), so the
-   * honest deterministic answer is the UP-TO-DATE arm of the real
-   * command's three: `available: false` with the running version
-   * (`appInfo`'s canned version — package.json, which tauri.conf.json
-   * mirrors) and the flat `null` halves. A future update-card UI test
-   * that needs the available arm flips this twin's return, the same
-   * way the sync stand-in's state feeds its screens.
+   * `update_cancel` (§7.10, T-372): the mock has no in-flight request —
+   * `updateCheck` resolves immediately — so the honest twin is the real
+   * command's idempotent no-op. UI tests can still exercise a stale close
+   * without inventing an error or a cancellation state.
    */
-  async updateCheck(): Promise<UpdateCheckResultWire> {
-    return {
-      available: false,
-      current_version: appVersion,
-      version: null,
-      notes: null,
-    }
+  async updateCancel(): Promise<null> {
+    return null
+  },
+
+  /**
+   * `update_check` (§7.10 System module, UPD-001/002; T-134/T-372):
+   * the About window's on-demand check. The mock layer has no network and
+   * no feed, so the deterministic verdict is the real command's UP-TO-DATE
+   * arm, now carried by the explicit `completed` outcome. A future update
+   * card test that needs `available` changes this shared verdict helper.
+   */
+  async updateCheck(): Promise<UpdateCheckOutcomeWire> {
+    return { outcome: 'completed', result: upToDateUpdate() }
+  },
+
+  /**
+   * `update_startup_status` (§7.10, T-372): a settled deterministic
+   * startup verdict for the future About badge. Production starts at
+   * `notStarted` and publishes the real gate/check outcome; the mock has no
+   * startup task, so it serves the same network-free up-to-date hand as
+   * `updateCheck` without a second request.
+   */
+  async updateStartupStatus(): Promise<UpdateStartupStatusWire> {
+    return { status: 'completed', result: upToDateUpdate() }
   },
 
   /**

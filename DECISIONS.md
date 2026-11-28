@@ -34795,3 +34795,208 @@ M9: the uninstall dropped → red, exit 1, reverted byte-for-byte)
 beside the behavioral post-close-Esc assertion. Checked green after
 the amend: 615 tests across 17 files, typecheck, lint,
 format:clean; frozen zones still untouched.
+
+### D-254 — T-372: updater check cancellation and startup-verdict observability — 2026-11-28
+
+Problem: D-243 deferred two contract gaps. UPD-001 (§7.9) promises that
+closing About cancels a running check, but `update_check` currently awaits
+the plugin directly: abandoning the IPC answer only drops the caller's
+future, while the request survives until `REQUEST_TIMEOUT`. The successful
+startup check also logs nothing and caches nothing, so About must ask the
+feed again to learn a verdict the startup tail already obtained. T-372 owns
+both additions before the UI wave; T-135's `update_install` (D-245) is
+already merged and remains a separate, sync-gated operation.
+
+Readings chosen before implementation (Rule 1):
+
+1. **A status command, not a fire-and-forget event.** `update_startup_status`
+   returns the session's startup state from managed memory. An event could
+   be emitted before the webview subscribes and has no replay for an About
+   window opened later; a read is deterministic for a late consumer and
+   adds no request. The closed wire states are `notStarted`, `checking`,
+   `disabled`, `completed { result }`, `failed { error }`, and `cancelled`.
+   `completed` carries the existing `UpdateCheckResult` (the UI derives
+   up-to-date versus available from `available`); `failed` carries the same
+   §10 `AppError` the startup path logs. The state is session-only: a fresh
+   process has no verdict until its own gated startup check runs.
+2. **`update_check` gains an explicit outcome.** Its answer becomes
+   `UpdateCheckOutcome`: `completed { result }` or `cancelled`. A user
+   cancellation is not an `E_UPDATE_FAILED` transport failure and must not
+   be disguised as an up-to-date result. `check_release` and
+   `UpdateCheckResult` keep their existing shapes; the install command and
+   its `needsConfirmation`/`installed`/`upToDate` protocol are untouched.
+3. **Cancellation aborts the spawned check task.** The scan/sync idiom is
+   retained at the command boundary: a managed slot publishes a token
+   before work starts, `update_cancel` is an idempotent `Ok(())` when no
+   check is live, and missing managed state is the house typed wiring
+   refusal. The token carries a latched atomic plus the spawned task's
+   abort callback (from the installed Tauri `JoinHandle`'s Tokio handle);
+   cancelling drops the plugin's in-flight request future instead of
+   waiting for the 30-second timeout. No dependency or Cargo feature is
+   added. The slot holds every live check token, so an on-demand check and
+   the startup check may overlap without a new `E_SYNC_RUNNING` refusal;
+   closing About cancels all checks still live. `update_install`'s internal
+   re-check/download is deliberately NOT in this slot: cancelling a check
+   must never abort a confirmed, sync-gated installation.
+4. **The lifecycle has one linearization point.** A check unregisters its
+   token before publishing its terminal result. `update_cancel` drains AND
+   latches every token while it still holds the slot mutex, then invokes
+   the abort callbacks after releasing it; therefore `finish` cannot slip
+   between the drain and the latch. A cancel that wins the slot read aborts
+   the task and makes the command answer `cancelled`; a cancel after
+   unregister is the no-op of an already-finished check. The startup state
+   changes to `cancelled` only when the cancelled token was the startup
+   token. Registration precedes spawn and the token attaches the abort
+   callback afterward; a cancel in that gap stays latched and aborts the
+   task as soon as the callback is attached.
+
+Planned surfaces and docs: `updater.rs` (outcome/status DTOs, cancel slot
+and token, cancellable on-demand/startup task seams, `update_cancel` and
+`update_startup_status`), `lib.rs` (two registrations and infallible state
+management), spec §7.9/§7.10 (the literal cancellation and status
+contracts), ARCHITECTURE's updater/IPC paragraphs (the command-count
+sentence is a parallel frozen zone and is not touched), module/logging
+comments, manual-smoke's updater section, generated `src/bindings.ts`, and
+the TypeScript mock/mode mirrors.
+
+Planned falsifiable battery: a stalling loopback GET proves the spawned
+check stops and the peer observes EOF promptly (not merely an abandoned
+answer); pre-spawn and normal cancellation, no-op cancel, re-arm after
+cancel, overlapping checks, and install exclusion; startup available,
+up-to-date, disabled, failed and cancelled states through the real spawn
+seam; outcome/status serde literals; IPC success/refusal/missing-state and
+registration pins; bindings export plus mock/mode tests. Every new test is
+mutation-verified by breaking its claimed behavior and recording the red
+run before restoring the source byte-for-byte.
+
+Solution: `UpdateCancelSlot` holds one `Arc<UpdateCheckToken>` per live
+check. Each token latches an atomic before spawn and attaches the Tauri
+task's Tokio abort callback afterward under the same mutex the cancel path
+uses; `update_cancel` drains the set and aborts outside the lock. The check
+unregisters before publishing its answer, so a cancel after that point is
+the no-op for an already-finished check. An RAII lease clears the token on
+every other exit. The response travels over a bounded Tokio mpsc channel;
+`cargo tree -e features -i tokio` verified `sync` is already enabled by the
+installed Tauri/reqwest graph, so no dependency or Cargo feature changed.
+The startup task uses the same token/lease and publishes the closed status
+enum. `update_install_with` was extracted from the existing install body so
+the loopback D-245 exclusion test drives the real gate/confirmation path
+with a substituted release future; production still calls `live_updater` →
+`install_release`, and install never enters the check-cancel slot.
+
+Battery: fourteen new updater tests (real peer-EOF cancellation, the
+pre-attachment latch, idle/no-op and live-cancel re-arm, overlapping checks,
+signed-install exclusion, missing-slot refusals, startup available/
+up-to-date/disabled/failed/cancelled, and both wire enums), six IPC tests
+(idle null and unchanged status, cached status without the plugin,
+missing-state envelopes including the slot-only composition, and two
+registration pins), two logging pins, and the TypeScript mock/mode
+mirrors. The bindings export pin was red on stale committed output and green
+after regeneration (D-034).
+
+Mutation battery (every mutant restored byte-for-byte; SHA-256 before and
+after each restore matched; reports `/tmp/opencode/t-372/mutations.md` and
+`mutations-ts.md`): M1 abort callback disabled → both real cancellation
+tests red; M2 only the first overlapping token cancelled → overlap test
+red; M3 token cleanup dropped → idle/re-arm test red; M4 completed startup
+verdict replaced by disabled → available and up-to-date tests red; M5
+failed verdict replaced by cancelled → failure test red; M6 disabled
+replaced by notStarted → gate test red; M7 startup cancel published
+checking → cancellation test red; M8b outcome tag field renamed → wire test
+red; M9 status tag field renamed → wire test red; M10 install entered the
+cancel slot → D-245 exclusion test red; M11 idle cancel became an error →
+IPC no-op red; M12 status ignored cached state → IPC cached read red; M13
+missing-state code changed → exact IPC envelope red; M14a/M14b either
+registration removed → its registration pin red; M15/M16 either log lost
+its operation/effect words → its logging pin red. Frontend T1 dropped the
+completed outcome, T2 changed the cancel null, T3 replaced the settled
+status, and T4a/T4b removed either mode-surface name; each mock/mode run
+was red (exit 1) and restored.
+
+Two mutation attempts are retained because they exposed weak oracles,
+not hidden passes. M8 first changed only `rename_all` on the outcome enum;
+it stayed green because both one-word variants have the same snake_case
+and camelCase spelling. M8b changed the actual `outcome` tag field and
+reddened the test. M10 first mutated the lower installer seam (which the
+command-level test correctly did not drive), then drove the shared command
+body but asserted the slot only AFTER `update_cancel` had drained it; both
+stayed green. The final test asserts the slot is empty while the install is
+still stalled, and the final mutant reddens. The test deadline helper also
+needed its timeout created inside a spawned Tauri task: constructing
+`tokio::time::timeout` directly under the mock `block_on` raised "there is
+no reactor running". The final helper spawns the deadline waiter and bounds
+every new task wait, so cancellation mutants fail instead of parking the
+suite.
+
+Checks before the task commit (all exit 0, CARGO_BUILD_JOBS=2, memory
+checked at 17 GiB available): `cargo fmt --all -- --check`; `cargo clippy
+--workspace --all-targets -- -D warnings`; `cargo test --workspace
+--no-run`; `cargo test --workspace -- --test-threads=4` (1037 app tests
+plus every workspace integration suite); `cargo test --doc --workspace`
+(87 core + 12 fs doc-tests); `pnpm lint`; `pnpm format:check`; `pnpm
+typecheck`; `pnpm test` (13 files, 454 tests). The documented watcher
+flake did not occur. The first frontend format check flagged only the new
+spec paragraph; Prettier formatted `docs/spec.md`, and the rerun was green.
+The bindings export pin was red once on stale generated docs and green
+after regeneration.
+
+Round-1 review addendum (report `/tmp/opencode/t-372/review-r1.md`,
+deepseek-v4.1-flash, exit 0): APPROVE WITH NITS — 0×P0/P1, 1×P2, 5×P3;
+done-when and test audits PASS. All six findings were re-verified and
+accepted:
+
+- _P2 F1 (on-demand/idle cancellation had no post-cancel status assertion)_
+  TAKEN — the real-cancel, idle/stale-cancel, live-cancel re-arm and IPC
+  no-op tests now read `update_startup_status` and require `notStarted`.
+- _P3 F2 (drain and latch were separated, leaving a completion/cancel race)_
+  TAKEN — `cancel_all` now drains AND latches every token under the slot
+  mutex, then calls the abort callbacks after releasing it. `finish` cannot
+  slip between drain and latch, so a cancel that wins the slot cannot be
+  overwritten by a completed verdict.
+- _P3 F3 (the register-before-spawn gap had no falsifier)_ TAKEN — a
+  deterministic test holds a spawned task behind a channel, cancels its
+  token before attachment, attaches the abort callback, releases the gate,
+  and requires both the cancelled JoinError and an unrun task. The re-arm
+  test now performs a real live cancel before its next check, not only a
+  cancel after completion.
+- _P3 F4 (the `UpdateCancelSlotMissing` arms were not executed)_ TAKEN —
+  `update_check_with`, the startup spawn and `update_cancel` now each have
+  a missing-slot test with the exact `E_DB_LOCKED` /
+  `UpdateCancelSlotMissing` envelope (the startup branch publishes it as
+  `failed`).
+- _P3 F5 (production's startup `live_updater` → `run_startup_check` glue was
+  unpinned)_ TAKEN — the existing structure test now pins that exact closure
+  beside the on-demand glue.
+- _P3 F6 ("adds no work to the synchronous tail" was literally false)_
+  TAKEN — ARCHITECTURE now says "adds no blocking or network work"; the
+  O(1) publication/state operations are acknowledged rather than denied.
+
+Round-1-fix mutations (all restored byte-for-byte, all exit 101): R1 every
+token mislabeled startup → post-cancel status assertion red; R2 the
+pre-attachment abort branch ignored → gap witness red; R3a/R3b/R3c each
+missing-slot diagnostic drift → its exact new refusal test red; R4 the
+production startup glue replaced by a canned disabled answer → structure
+pin red; R5 live cancellation no longer aborts → cancel-then-rearm test hits
+its deadline and reds.
+
+Post-round-1 pre-amend re-check (all exit 0, CARGO_BUILD_JOBS=2): cargo fmt,
+clippy `--workspace --all-targets -- -D warnings`, `cargo test --workspace
+-- --test-threads=4` (1041 app tests plus every integration suite), D-195's
+`cargo test --doc --workspace` (87 + 12), `pnpm lint`, `pnpm format:check`,
+`pnpm typecheck`, and `pnpm test` (13 files, 454 tests). No watcher flake
+occurred.
+
+Round-2 review addendum (report `/tmp/opencode/t-372/review-r2.md`,
+hy4-flash-free, exit 0): APPROVE — 0×P0/P1/P2/P3. The reviewer independently
+re-derived F2's two lock orders (finish before drain keeps the genuine
+verdict; drain+latched before finish forces `Cancelled`), verified F1/F3/F4/
+F5/F6 as landed behavior or wiring rather than comments, re-ran the targeted
+and full suites, and found no new issue in caller-drop, panic/abort cleanup,
+double-abort, lock ordering, stale state, or D-245 composition. All six
+round-1 findings are VERIFIED FIXED; no finding was rejected and no third
+round is needed. The subsequent amend only appends this review record.
+
+Frozen zones: the two registrations grow the implemented set from 53 to
+55, but ARCHITECTURE's command-count sentence was not touched (T-374 owns
+its removal); manual-smoke edits stay inside the updater/About section
+(T-370 owns the editor checklist).

@@ -1357,11 +1357,27 @@ export const commands = {
 	 */
 	backupSave: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("backup_save", { id }, options),
 	/**
+	 *  UPD-001's backend cancellation surface (§7.10 `update_cancel`): aborts
+	 *  every live check task and answers the scan_cancel-style idempotent
+	 *  `Ok(())`. With no check live nothing is latched, so a stale window close
+	 *  cannot turn into an error or cancel a later check.
+	 * 
+	 *  No SYS-005 gate and no database: cancellation mutates no stored state.
+	 *  The confirmed install protocol is deliberately outside this slot.
+	 */
+	updateCancel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("update_cancel", undefined, options),
+	/**
 	 *  UPD-002's on-demand half — the "Check for updates" button's command
 	 *  (§7.10 System module `update_check`): one check against the stable
 	 *  feed through the plugin's own configuration, answering the version
 	 *  and the changelog from the release metadata for the About window's
 	 *  update card.
+	 * 
+	 *  The check runs in a spawned task whose token is published BEFORE
+	 *  spawn. `update_cancel` can therefore abort the actual plugin future;
+	 *  dropping this IPC answer is no longer the cancellation mechanism. The
+	 *  command answers [`UpdateCheckOutcome::Cancelled`] when cancellation
+	 *  wins, never an error envelope or a fabricated up-to-date verdict.
 	 * 
 	 *  No database, no journal: the check touches nothing stored (the
 	 *  request carries nothing of the app's, NFR-013), so there is no
@@ -1373,7 +1389,7 @@ export const commands = {
 	 *  `E_UPDATE_FAILED` … work continues" is this envelope, the app
 	 *  unaffected beyond the answer.
 	 */
-	updateCheck: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("update_check", undefined, options),
+	updateCheck: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckOutcome_Serialize>("update_check", undefined, options),
 	/**
 	 *  UPD-003/UPD-006's install half — the About window's confirmed
 	 *  "Download and install" command (§7.10 System module).
@@ -1398,6 +1414,13 @@ export const commands = {
 	 *  invalid, or the platform installer refuses the verified artifact.
 	 */
 	updateInstall: (confirmed: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<UpdateInstallOutcome>("update_install", { confirmed }, options),
+	/**
+	 *  Reads the startup verdict already obtained by the session tail
+	 *  (§7.10 `update_startup_status`). This command performs no plugin lookup,
+	 *  database read or network request, so About can render a badge without
+	 *  re-asking the feed.
+	 */
+	updateStartupStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStartupStatus_Serialize>("update_startup_status", undefined, options),
 };
 
 /** Events */
@@ -4769,9 +4792,54 @@ export type SyncStatus_Serialize = {
 };
 
 /**
- *  The `update_check` command's answer (§7.10 System module; UPD-001/
- *  UPD-002): the verdict of one check against the stable feed, in the
- *  shape the About window's update card renders.
+ *  The `update_check` command's terminal answer (T-372, UPD-001): a
+ *  completed feed verdict or the user's cancellation. Cancellation is a
+ *  protocol state, never an `E_UPDATE_FAILED` envelope and never a false
+ *  up-to-date result.
+ */
+export type UpdateCheckOutcome = UpdateCheckOutcome_Serialize | UpdateCheckOutcome_Deserialize;
+
+/**
+ *  The `update_check` command's terminal answer (T-372, UPD-001): a
+ *  completed feed verdict or the user's cancellation. Cancellation is a
+ *  protocol state, never an `E_UPDATE_FAILED` envelope and never a false
+ *  up-to-date result.
+ */
+export type UpdateCheckOutcome_Deserialize = 
+/**
+ *  The spawned check finished before cancellation won the slot race;
+ *  `result` is the same verdict [`check_release`] returns.
+ */
+{ outcome: "completed"; result: UpdateCheckResult_Deserialize } | 
+/**
+ *  `update_cancel` aborted the spawned task while it was live. No
+ *  verdict is claimed and no request is retried.
+ */
+{ outcome: "cancelled" };
+
+/**
+ *  The `update_check` command's terminal answer (T-372, UPD-001): a
+ *  completed feed verdict or the user's cancellation. Cancellation is a
+ *  protocol state, never an `E_UPDATE_FAILED` envelope and never a false
+ *  up-to-date result.
+ */
+export type UpdateCheckOutcome_Serialize = 
+/**
+ *  The spawned check finished before cancellation won the slot race;
+ *  `result` is the same verdict [`check_release`] returns.
+ */
+{ outcome: "completed"; result: UpdateCheckResult_Serialize } | 
+/**
+ *  `update_cancel` aborted the spawned task while it was live. No
+ *  verdict is claimed and no request is retried.
+ */
+{ outcome: "cancelled" };
+
+/**
+ *  One completed check's verdict against the stable feed (§7.10 System
+ *  module; UPD-001/UPD-002), carried by [`UpdateCheckOutcome::Completed`]
+ *  and [`UpdateStartupStatus::Completed`] in the shape the About window's
+ *  update card renders.
  * 
  *  The two-value halves (UPD-002: "The result (version chip, change
  *  list, 'Download and install') … is shown in About"): `version` is
@@ -4791,9 +4859,10 @@ export type SyncStatus_Serialize = {
 export type UpdateCheckResult = UpdateCheckResult_Serialize | UpdateCheckResult_Deserialize;
 
 /**
- *  The `update_check` command's answer (§7.10 System module; UPD-001/
- *  UPD-002): the verdict of one check against the stable feed, in the
- *  shape the About window's update card renders.
+ *  One completed check's verdict against the stable feed (§7.10 System
+ *  module; UPD-001/UPD-002), carried by [`UpdateCheckOutcome::Completed`]
+ *  and [`UpdateStartupStatus::Completed`] in the shape the About window's
+ *  update card renders.
  * 
  *  The two-value halves (UPD-002: "The result (version chip, change
  *  list, 'Download and install') … is shown in About"): `version` is
@@ -4837,9 +4906,10 @@ export type UpdateCheckResult_Deserialize = {
 };
 
 /**
- *  The `update_check` command's answer (§7.10 System module; UPD-001/
- *  UPD-002): the verdict of one check against the stable feed, in the
- *  shape the About window's update card renders.
+ *  One completed check's verdict against the stable feed (§7.10 System
+ *  module; UPD-001/UPD-002), carried by [`UpdateCheckOutcome::Completed`]
+ *  and [`UpdateStartupStatus::Completed`] in the shape the About window's
+ *  update card renders.
  * 
  *  The two-value halves (UPD-002: "The result (version chip, change
  *  list, 'Download and install') … is shown in About"): `version` is
@@ -4911,6 +4981,74 @@ export type UpdateInstallOutcome =
  *  was downloaded or installed, and the UI must not claim success.
  */
 { outcome: "upToDate" };
+
+/**
+ *  The session's startup-check state (T-372, §7.10
+ *  `update_startup_status`). A status command is used instead of a
+ *  fire-and-forget event so an About window opened after the startup tail
+ *  finished can still read the verdict without another network request.
+ */
+export type UpdateStartupStatus = UpdateStartupStatus_Serialize | UpdateStartupStatus_Deserialize;
+
+/**
+ *  The session's startup-check state (T-372, §7.10
+ *  `update_startup_status`). A status command is used instead of a
+ *  fire-and-forget event so an About window opened after the startup tail
+ *  finished can still read the verdict without another network request.
+ */
+export type UpdateStartupStatus_Deserialize = 
+/**
+ *  No startup task has been admitted in this process yet (also the
+ *  plugin-less mock composition, where production's startup step is
+ *  deliberately silent).
+ */
+{ status: "notStarted" } | 
+/**  The startup token is published and its gate/check is running. */
+{ status: "checking" } | 
+/**
+ *  §6.5's stored `update.check_on_start` value was false: no request
+ *  left the app and no verdict exists.
+ */
+{ status: "disabled" } | 
+/**  `update_cancel` aborted the live startup task. */
+{ status: "cancelled" } | 
+/**
+ *  The startup check completed; `result.available` distinguishes the
+ *  up-to-date and available arms without a second wire vocabulary.
+ */
+{ status: "completed"; result: UpdateCheckResult_Deserialize } | 
+/**  The startup task failed; `error` is the same §10 envelope it logged. */
+{ status: "failed"; error: AppError_Deserialize };
+
+/**
+ *  The session's startup-check state (T-372, §7.10
+ *  `update_startup_status`). A status command is used instead of a
+ *  fire-and-forget event so an About window opened after the startup tail
+ *  finished can still read the verdict without another network request.
+ */
+export type UpdateStartupStatus_Serialize = 
+/**
+ *  No startup task has been admitted in this process yet (also the
+ *  plugin-less mock composition, where production's startup step is
+ *  deliberately silent).
+ */
+{ status: "notStarted" } | 
+/**  The startup token is published and its gate/check is running. */
+{ status: "checking" } | 
+/**
+ *  §6.5's stored `update.check_on_start` value was false: no request
+ *  left the app and no verdict exists.
+ */
+{ status: "disabled" } | 
+/**  `update_cancel` aborted the live startup task. */
+{ status: "cancelled" } | 
+/**
+ *  The startup check completed; `result.available` distinguishes the
+ *  up-to-date and available arms without a second wire vocabulary.
+ */
+{ status: "completed"; result: UpdateCheckResult_Serialize } | 
+/**  The startup task failed; `error` is the same §10 envelope it logged. */
+{ status: "failed"; error: AppError_Serialize };
 
 /**
  *  The `variant_get` answer (§7.10, D-198): the stored row — the

@@ -81,7 +81,7 @@ use base64::Engine as _;
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tauri::Manager as _;
@@ -570,6 +570,81 @@ impl Drop for StallingInstallFeed {
     }
 }
 
+/// A manifest endpoint that accepts the real plugin GET and then withholds
+/// the response. The peer observes EOF when cancellation drops the request;
+/// after three seconds it answers anyway, so a broken cancel fails the test
+/// instead of leaving the suite parked until the plugin's longer timeout.
+struct StallingCheckFeed {
+    port: u16,
+    hits: Arc<AtomicUsize>,
+    request_seen: std::sync::mpsc::Receiver<()>,
+    peer_closed: std::sync::mpsc::Receiver<()>,
+}
+
+impl StallingCheckFeed {
+    fn serving() -> Self {
+        let (listener, port, hits) = LoopbackFeed::bound();
+        let (request_tx, request_rx) = std::sync::mpsc::channel();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+        let counter = hits.clone();
+        std::thread::spawn(move || {
+            let (mut stream, _) = match listener.accept() {
+                Ok(pair) => pair,
+                Err(_) => return,
+            };
+            counter.fetch_add(1, Ordering::SeqCst);
+            let mut sink = [0u8; 4096];
+            let _ = stream.read(&mut sink);
+            let _ = request_tx.send(());
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .expect("the test peer's read timeout must be settable");
+            let mut sink = [0u8; 1024];
+            match stream.read(&mut sink) {
+                Ok(0) => {
+                    let _ = closed_tx.send(());
+                    return;
+                }
+                Ok(_) => {}
+                Err(_) => {}
+            }
+            // The fail-safe answer for a mutant that leaves the request
+            // alive: the check completes, and the cancellation assertion
+            // fails rather than waiting for REQUEST_TIMEOUT.
+            let _ = stream.write_all(&FeedResponse::Manifest(NEWER_MANIFEST.to_owned()).bytes());
+            let _ = stream.flush();
+        });
+        Self {
+            port,
+            hits,
+            request_seen: request_rx,
+            peer_closed: closed_rx,
+        }
+    }
+
+    fn endpoint(&self) -> tauri::Url {
+        format!("http://127.0.0.1:{}/latest.json", self.port)
+            .parse()
+            .expect("the loopback URL must parse")
+    }
+
+    fn wait_for_request(&self) {
+        self.request_seen
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the plugin must reach the stalling endpoint");
+    }
+
+    fn wait_for_peer_close(&self) {
+        self.peer_closed
+            .recv_timeout(Duration::from_secs(2))
+            .expect("cancelling the task must drop the HTTP connection promptly");
+    }
+
+    fn hits(&self) -> usize {
+        self.hits.load(Ordering::SeqCst)
+    }
+}
+
 /// A port nothing listens on: bound, then released — the listener
 /// dropped and the OS reassigns ports round-robin, so an immediate
 /// reconnect is refused (the deterministic no-network endpoint).
@@ -626,6 +701,9 @@ fn check_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
     // pins the witness's positive invariant — present ⇒ the plugin's
     // state is there for `live_updater`.
     app.manage(crate::updater::PluginLive);
+    app.manage(crate::updater::UpdateCancelSlot::new());
+    app.manage(crate::updater::UpdateStartupState::new());
+    app.manage(crate::sync_running::SyncRunning::new());
     (temp, app)
 }
 
@@ -1126,39 +1204,634 @@ fn the_tail_spawns_the_startup_check_and_never_awaits_it() {
         "live_updater's construction must pass the bounded request \
          timeout (the plugin's default is unbounded)"
     );
-    // The spawn's two §10 logging edges (the round-1 P2-4 fix): the
-    // construction failure and the run failure both log through the
-    // one facade helper — deleting either arm stays green through no
-    // other test (the spawn's composition cannot be driven without
-    // contacting the real feed, the honest boundary D-243 records),
-    // so the edges are pinned here textually, in the wiring-pin
-    // style. Exactly two: the command's own logging edge is the
-    // `.inspect_err(logging::update_check_failed)` method reference,
-    // a different spelling this needle does not match.
+    // The startup path's three §10 logging edges: either missing
+    // managed-state refusal and the check/construction failure all log
+    // through the one facade helper. Exactly three explicit calls: the
+    // commands' own `.inspect_err(logging::update_check_failed)` method
+    // reference is a different spelling this needle does not match.
     assert_eq!(
         module
             .matches("logging::update_check_failed(&error);")
             .count(),
-        2,
-        "spawn_startup_check's construction-failure and run-failure \
-         arms must both log through the facade (§10's every-error \
-         rule; the startup check has no caller — this line is the \
-         failure's only durable record)"
+        3,
+        "the startup spawn's two wiring refusals and its check failure \
+         must all log through the facade (§10's every-error rule)"
     );
-    // The command's own composition (the round-2 P3-4 fix): the
-    // two-line body is the production glue `live_updater` →
-    // `check_release`, and its composition cannot be driven without
-    // contacting the real feed (the impl builds the updater from the
-    // app's config endpoints, NFR-012) — so the glue is pinned here
-    // in the wiring-pin style: replacing the body (a canned refusal,
-    // a flat answer) stays green through no other test and turns red
-    // here.
+    // The command's own composition: the production future is
+    // `live_updater` → `check_release`, now passed into the cancellable
+    // task seam. The invoked command reads the real config endpoints
+    // (NFR-012), so the glue stays pinned in the wiring-pin style.
     assert!(
-        module
-            .contains("let updater = live_updater(app)?;\n    check_release(app, &updater).await"),
-        "update_check_impl's body must compose the live updater with \
-         the check (the command's whole production glue)"
+        module.contains(
+            "let updater = live_updater(&check_app)?;\n        check_release(&check_app, &updater).await"
+        ),
+        "update_check's future must compose the live updater with the check"
     );
+    assert!(
+        module.contains(
+            "let updater = live_updater(&check_app)?;\n        run_startup_check(&check_app, &updater).await"
+        ),
+        "the production startup wrapper must compose the live updater with \
+         the gated startup check (the injected test seam is not production)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// T-372: real check cancellation and the startup verdict's status surface
+// ---------------------------------------------------------------------------
+
+/// A deterministic completed answer for cancellation-lifecycle tests that
+/// do not need a network feed. The values are the spec's up-to-date arm.
+fn up_to_date_fixture(current_version: String) -> crate::updater::UpdateCheckResult {
+    crate::updater::UpdateCheckResult {
+        available: false,
+        current_version,
+        version: None,
+        notes: None,
+    }
+}
+
+/// Bounds every spawned-task wait so a cancellation mutant fails instead of
+/// parking the suite. The deadline is test-only; production keeps the
+/// plugin's request budget and the explicit cancel surface.
+fn await_with_deadline<F>(future: F) -> F::Output
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let waiter = tauri::async_runtime::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(2), future)
+            .await
+            .expect("the spawned task must settle within the test deadline")
+    });
+    tauri::async_runtime::block_on(waiter).expect("the deadline waiter must not panic")
+}
+
+/// Reads the public startup-status command, not the state field, so the
+/// observability tests pin the same surface About will call.
+fn startup_status(
+    app: &tauri::App<tauri::test::MockRuntime>,
+) -> crate::updater::UpdateStartupStatus {
+    tauri::async_runtime::block_on(crate::updater::update_startup_status(app.handle().clone()))
+        .expect("the managed startup status must be readable")
+}
+
+/// Drives the real startup spawn over a substituted endpoint. Production's
+/// wrapper differs only in how it obtains the updater; gate, cancellation,
+/// status publication and logging are this shared seam.
+fn spawn_startup_with(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    updater: tauri_plugin_updater::Updater,
+) -> tauri::async_runtime::JoinHandle<()> {
+    let check_app = app.handle().clone();
+    crate::updater::spawn_startup_check_with(app.handle().clone(), async move {
+        run_startup_check(&check_app, &updater).await
+    })
+}
+
+#[test]
+fn a_check_without_the_cancel_slot_refuses_with_the_wiring_envelope() {
+    let app = mock_builder()
+        .build(mock_context(noop_assets()))
+        .expect("a plugin-less mock app must build");
+
+    let error =
+        tauri::async_runtime::block_on(crate::updater::update_check_with(app.handle(), async {
+            Ok(up_to_date_fixture("0.1.0".to_owned()))
+        }))
+        .expect_err("a missing cancel slot must be the typed wiring refusal");
+
+    assert_eq!(
+        serde_json::to_value(error.code).expect("the code must serialize"),
+        serde_json::json!("E_DB_LOCKED")
+    );
+    assert_eq!(
+        error
+            .details
+            .as_ref()
+            .and_then(|details| details.os_kind.as_deref()),
+        Some("UpdateCancelSlotMissing")
+    );
+}
+
+#[test]
+fn a_startup_spawn_without_the_cancel_slot_publishes_the_wiring_failure() {
+    let app = mock_builder()
+        .build(mock_context(noop_assets()))
+        .expect("a plugin-less mock app must build");
+    app.manage(crate::updater::UpdateStartupState::new());
+
+    await_with_deadline(crate::updater::spawn_startup_check_with(
+        app.handle().clone(),
+        async { Ok(None) },
+    ))
+    .expect("the missing-slot startup branch must degrade, not panic");
+
+    match startup_status(&app) {
+        crate::updater::UpdateStartupStatus::Failed { error } => {
+            assert_eq!(
+                serde_json::to_value(error.code).expect("the code must serialize"),
+                serde_json::json!("E_DB_LOCKED")
+            );
+            assert_eq!(
+                error
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.os_kind.as_deref()),
+                Some("UpdateCancelSlotMissing")
+            );
+        }
+        other => panic!("the wiring failure must be observable, got: {other:?}"),
+    }
+}
+
+#[test]
+fn a_cancel_latched_before_task_attachment_aborts_the_task() {
+    // The publication-gap contract: the task is held behind a channel, the
+    // token is cancelled before its abort callback exists, and only then is
+    // the callback attached and the task released. A correct attach aborts
+    // it; a mutant that merely stores the callback lets the task run.
+    let token = Arc::new(crate::updater::UpdateCheckToken::new_for_test());
+    let ran = Arc::new(AtomicBool::new(false));
+    let task_ran = Arc::clone(&ran);
+    let (release_tx, mut release_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let handle = tauri::async_runtime::spawn(async move {
+        let _ = release_rx.recv().await;
+        task_ran.store(true, Ordering::SeqCst);
+    });
+
+    token.cancel_for_test();
+    token.attach_for_test(&handle);
+    release_tx
+        .try_send(())
+        .expect("the gated task must be released after attachment");
+
+    assert!(
+        await_with_deadline(handle).is_err(),
+        "the pre-attachment cancel must abort the spawned task"
+    );
+    assert!(
+        !ran.load(Ordering::SeqCst),
+        "an aborted task must never pass its gate"
+    );
+}
+
+#[test]
+fn cancelling_a_running_check_aborts_the_http_request_not_only_the_answer() {
+    // UPD-001's literal promise: the peer sees EOF and the command answers
+    // `cancelled` while the manifest is still withheld. A mutant that only
+    // abandons the answer leaves the GET alive for the server's three-second
+    // fail-safe and answers `completed`, so this test has teeth without
+    // waiting for the production 30-second timeout.
+    let (_temp, app) = check_app();
+    let feed = StallingCheckFeed::serving();
+    let updater = substituted_updater(&app, &feed.endpoint());
+    let task_app = app.handle().clone();
+    let check_app = task_app.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        crate::updater::update_check_with(&task_app, async move {
+            check_release(&check_app, &updater).await
+        })
+        .await
+    });
+
+    feed.wait_for_request();
+    assert_eq!(
+        startup_status(&app),
+        crate::updater::UpdateStartupStatus::NotStarted,
+        "an on-demand check must not invent a startup verdict"
+    );
+    tauri::async_runtime::block_on(crate::updater::update_cancel(app.handle().clone()))
+        .expect("cancelling a live check must be the idempotent Ok(()) command");
+    assert_eq!(
+        startup_status(&app),
+        crate::updater::UpdateStartupStatus::NotStarted,
+        "cancelling an on-demand check must not invent a startup cancellation"
+    );
+
+    let outcome = await_with_deadline(task).expect("the check task must not panic");
+    assert_eq!(
+        outcome.expect("cancellation is an outcome, not E_UPDATE_FAILED"),
+        crate::updater::UpdateCheckOutcome::Cancelled
+    );
+    feed.wait_for_peer_close();
+    assert_eq!(feed.hits(), 1, "cancellation must not retry the manifest");
+    assert_eq!(
+        app.state::<crate::updater::UpdateCancelSlot>().len(),
+        0,
+        "the cancelled check must unpublish its token"
+    );
+}
+
+#[test]
+fn update_cancel_is_a_noop_when_idle_and_a_cancelled_check_can_be_re_armed() {
+    let (_temp, app) = check_app();
+    let slot = app.state::<crate::updater::UpdateCancelSlot>();
+
+    tauri::async_runtime::block_on(crate::updater::update_cancel(app.handle().clone()))
+        .expect("an idle cancel is the scan_cancel-style no-op");
+    assert_eq!(slot.len(), 0);
+    assert_eq!(
+        startup_status(&app),
+        crate::updater::UpdateStartupStatus::NotStarted,
+        "an idle cancel must not change the startup state"
+    );
+
+    for expected in ["0.1.0", "0.1.0"] {
+        let task_app = app.handle().clone();
+        let current = expected.to_owned();
+        let outcome = tauri::async_runtime::block_on(crate::updater::update_check_with(
+            &task_app,
+            async move { Ok(up_to_date_fixture(current)) },
+        ))
+        .expect("a fresh check must be admitted after the previous exit");
+
+        match outcome {
+            crate::updater::UpdateCheckOutcome::Completed { result } => {
+                assert_eq!(result, up_to_date_fixture(expected.to_owned()));
+            }
+            crate::updater::UpdateCheckOutcome::Cancelled => {
+                panic!("an idle cancel must not latch a later check")
+            }
+        }
+        assert_eq!(slot.len(), 0, "every completed check clears its token");
+        tauri::async_runtime::block_on(crate::updater::update_cancel(app.handle().clone()))
+            .expect("a stale close after completion must also be a no-op");
+        assert_eq!(
+            startup_status(&app),
+            crate::updater::UpdateStartupStatus::NotStarted,
+            "a stale close must not change the startup state"
+        );
+    }
+
+    // A LIVE cancellation (not only completion) must release the slot for
+    // the next check. The pending future is deliberately never released;
+    // only the backend abort can settle it.
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let (_release_tx, mut release_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let task_app = app.handle().clone();
+    let pending = tauri::async_runtime::spawn(async move {
+        crate::updater::update_check_with(&task_app, async move {
+            started_tx
+                .send(())
+                .await
+                .expect("the pending check's start witness must be received");
+            release_rx
+                .recv()
+                .await
+                .expect("the pending check stays live until cancelled");
+            Ok(up_to_date_fixture("0.1.0".to_owned()))
+        })
+        .await
+    });
+    tauri::async_runtime::block_on(started_rx.recv()).expect("the pending check must start");
+    tauri::async_runtime::block_on(crate::updater::update_cancel(app.handle().clone()))
+        .expect("a live cancel must settle the pending check");
+    assert_eq!(
+        await_with_deadline(pending).expect("the cancelled task must not panic"),
+        Ok(crate::updater::UpdateCheckOutcome::Cancelled)
+    );
+    assert_eq!(slot.len(), 0);
+    assert_eq!(
+        startup_status(&app),
+        crate::updater::UpdateStartupStatus::NotStarted
+    );
+    let task_app = app.handle().clone();
+    let re_armed =
+        tauri::async_runtime::block_on(crate::updater::update_check_with(&task_app, async move {
+            Ok(up_to_date_fixture("0.1.0".to_owned()))
+        }))
+        .expect("a new check must start after a live cancellation");
+    assert!(matches!(
+        re_armed,
+        crate::updater::UpdateCheckOutcome::Completed { .. }
+    ));
+}
+
+#[test]
+fn one_cancel_stops_every_overlapping_check_without_a_second_start_refusal() {
+    // Startup and About may overlap. The slot is a set of live tokens, not a
+    // one-run mutex: both checks start, one close cancels both, and no
+    // invented E_SYNC_RUNNING refusal changes the existing check contract.
+    let (_temp, app) = check_app();
+    let (started_one_tx, mut started_one_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let (started_two_tx, mut started_two_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let (_release_one_tx, mut release_one_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let (_release_two_tx, mut release_two_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let app_one = app.handle().clone();
+    let app_two = app.handle().clone();
+    let one = tauri::async_runtime::spawn(async move {
+        crate::updater::update_check_with(&app_one, async move {
+            started_one_tx
+                .send(())
+                .await
+                .expect("the first start witness must be received");
+            release_one_rx
+                .recv()
+                .await
+                .expect("the first check stays pending until cancelled");
+            Ok(up_to_date_fixture("0.1.0".to_owned()))
+        })
+        .await
+    });
+    let two = tauri::async_runtime::spawn(async move {
+        crate::updater::update_check_with(&app_two, async move {
+            started_two_tx
+                .send(())
+                .await
+                .expect("the second start witness must be received");
+            release_two_rx
+                .recv()
+                .await
+                .expect("the second check stays pending until cancelled");
+            Ok(up_to_date_fixture("0.1.0".to_owned()))
+        })
+        .await
+    });
+
+    tauri::async_runtime::block_on(started_one_rx.recv()).expect("the first check must start");
+    tauri::async_runtime::block_on(started_two_rx.recv())
+        .expect("the second check must start alongside it");
+    assert_eq!(app.state::<crate::updater::UpdateCancelSlot>().len(), 2);
+    tauri::async_runtime::block_on(crate::updater::update_cancel(app.handle().clone()))
+        .expect("one close cancels the whole live check set");
+
+    for task in [one, two] {
+        let outcome = await_with_deadline(task).expect("a cancelled task must not panic");
+        assert_eq!(
+            outcome.expect("cancellation is not an error envelope"),
+            crate::updater::UpdateCheckOutcome::Cancelled
+        );
+    }
+    assert_eq!(app.state::<crate::updater::UpdateCancelSlot>().len(), 0);
+}
+
+#[test]
+fn update_cancel_does_not_abort_a_confirmed_signed_install() {
+    // D-245's install is a separate sync-gated protocol. A close that
+    // cancels checks must not register or abort its re-check/download.
+    let (_temp, app) = check_app();
+    let feed = StallingInstallFeed::serving(SIGNED_SIGNATURE);
+    let updater = substituted_updater_with_pubkey(&app, &feed.endpoint(), Some(SIGNED_PUBLIC_KEY));
+    let installed = Arc::new(AtomicUsize::new(0));
+    let installer = Arc::clone(&installed);
+    let app_for_install = app.handle().clone();
+    let task = tauri::async_runtime::spawn(async move {
+        crate::updater::update_install_with(&app_for_install, Some(true), || {
+            install_release_with(&updater, move |_, bytes| {
+                assert_eq!(bytes, SIGNED_PAYLOAD);
+                installer.fetch_add(1, Ordering::SeqCst);
+                Ok::<(), tauri_plugin_updater::Error>(())
+            })
+        })
+        .await
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while feed.hits() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        feed.hits(),
+        2,
+        "the confirmed install must reach its artifact"
+    );
+    assert_eq!(
+        app.state::<crate::updater::UpdateCancelSlot>().len(),
+        0,
+        "a confirmed install must never enter the check-cancel slot"
+    );
+    tauri::async_runtime::block_on(crate::updater::update_cancel(app.handle().clone()))
+        .expect("an idle check-cancel must remain a no-op during install");
+    assert_eq!(app.state::<crate::updater::UpdateCancelSlot>().len(), 0);
+    feed.release
+        .send(())
+        .expect("the stalled artifact must be released");
+
+    let outcome = await_with_deadline(task).expect("the install task must not be aborted");
+    assert_eq!(
+        outcome.expect("the verified install must succeed"),
+        UpdateInstallOutcome::Installed
+    );
+    assert_eq!(installed.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_startup_available_verdict_is_readable_without_another_request() {
+    let (_temp, app) = check_app();
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(NEWER_MANIFEST.to_owned())]);
+    let updater = substituted_updater(&app, &feed.endpoint());
+
+    await_with_deadline(spawn_startup_with(&app, updater))
+        .expect("the startup task must finish normally");
+
+    match startup_status(&app) {
+        crate::updater::UpdateStartupStatus::Completed { result } => {
+            assert!(result.available);
+            assert_eq!(result.version.as_deref(), Some("999.0.0"));
+            assert_eq!(
+                result.notes.as_deref(),
+                Some("## Changed\n- the changelog text")
+            );
+        }
+        other => panic!("the startup verdict must be completed, got: {other:?}"),
+    }
+    assert_eq!(
+        feed.hits(),
+        1,
+        "reading the status must not re-ask the feed"
+    );
+    let before = feed.hits();
+    let _ = startup_status(&app);
+    assert_eq!(feed.hits(), before, "every status read is network-free");
+}
+
+#[test]
+fn the_startup_up_to_date_verdict_is_readable_without_another_request() {
+    let (_temp, app) = check_app();
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(OLDER_MANIFEST.to_owned())]);
+    let updater = substituted_updater(&app, &feed.endpoint());
+
+    await_with_deadline(spawn_startup_with(&app, updater))
+        .expect("the startup task must finish normally");
+
+    match startup_status(&app) {
+        crate::updater::UpdateStartupStatus::Completed { result } => {
+            expect_up_to_date(&result, &app.package_info().version.to_string());
+        }
+        other => panic!("the startup verdict must be completed, got: {other:?}"),
+    }
+    assert_eq!(feed.hits(), 1);
+}
+
+#[test]
+fn the_startup_disabled_gate_has_its_own_observable_state() {
+    let (temp, app) = check_app();
+    tauri::async_runtime::block_on(app.state::<crate::db::Db>().inner().clone().run(
+        |transaction| {
+            eunomia_store::settings::set(
+                transaction,
+                SettingKey::UpdateCheckOnStart,
+                SettingValue::Bool(false),
+            )
+            .map_err(crate::commands::settings_write_to_app_error)
+        },
+    ))
+    .expect("storing the off setting must work");
+    let updater = substituted_updater(&app, &dead_endpoint());
+
+    await_with_deadline(spawn_startup_with(&app, updater))
+        .expect("a disabled startup check is not a task failure");
+
+    assert_eq!(
+        startup_status(&app),
+        crate::updater::UpdateStartupStatus::Disabled
+    );
+    drop(temp);
+}
+
+#[test]
+fn the_startup_failed_verdict_carries_the_logged_update_failed_envelope() {
+    let (_temp, app) = check_app();
+    let updater = substituted_updater(&app, &dead_endpoint());
+
+    await_with_deadline(spawn_startup_with(&app, updater))
+        .expect("the startup task degrades to a status instead of panicking");
+
+    match startup_status(&app) {
+        crate::updater::UpdateStartupStatus::Failed { error } => {
+            assert_eq!(
+                serde_json::to_value(error.code).expect("the code must serialize"),
+                serde_json::json!("E_UPDATE_FAILED")
+            );
+            assert_eq!(error.message_key, "errors.update_failed");
+            assert!(error.params.is_empty());
+            assert_eq!(
+                error
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.os_kind.as_deref()),
+                Some("UpdaterError")
+            );
+        }
+        other => panic!("the failed startup verdict must be observable, got: {other:?}"),
+    }
+}
+
+#[test]
+fn cancelling_the_startup_check_publishes_cancelled_and_closes_the_connection() {
+    let (_temp, app) = check_app();
+    let feed = StallingCheckFeed::serving();
+    let updater = substituted_updater(&app, &feed.endpoint());
+    let task = spawn_startup_with(&app, updater);
+
+    feed.wait_for_request();
+    assert_eq!(
+        startup_status(&app),
+        crate::updater::UpdateStartupStatus::Checking
+    );
+    tauri::async_runtime::block_on(crate::updater::update_cancel(app.handle().clone()))
+        .expect("the startup token is cancellable through the same command");
+    assert_eq!(
+        startup_status(&app),
+        crate::updater::UpdateStartupStatus::Cancelled
+    );
+    let _ = await_with_deadline(task);
+    feed.wait_for_peer_close();
+    assert_eq!(app.state::<crate::updater::UpdateCancelSlot>().len(), 0);
+}
+
+#[test]
+fn the_check_outcome_serializes_completed_and_cancelled_without_an_error_code() {
+    let result = up_to_date_fixture("0.1.0".to_owned());
+    let completed = crate::updater::UpdateCheckOutcome::Completed { result };
+    assert_eq!(
+        serde_json::to_value(&completed).expect("the completed outcome must serialize"),
+        serde_json::json!({
+            "outcome": "completed",
+            "result": {
+                "available": false,
+                "current_version": "0.1.0",
+                "version": null,
+                "notes": null
+            }
+        })
+    );
+    let back: crate::updater::UpdateCheckOutcome =
+        serde_json::from_value(serde_json::to_value(&completed).unwrap())
+            .expect("the completed outcome must round-trip");
+    assert_eq!(back, completed);
+    assert_eq!(
+        serde_json::to_value(crate::updater::UpdateCheckOutcome::Cancelled).unwrap(),
+        serde_json::json!({ "outcome": "cancelled" })
+    );
+}
+
+#[test]
+fn the_startup_status_serializes_its_closed_state_vocabulary() {
+    use crate::errors::{ErrorCode, ErrorDetails};
+    use crate::updater::UpdateStartupStatus as Status;
+
+    let result = up_to_date_fixture("0.1.0".to_owned());
+    let mut error = crate::errors::AppError::new(ErrorCode::UpdateFailed);
+    error.details = Some(ErrorDetails {
+        os_code: None,
+        os_kind: Some("UpdaterError".to_owned()),
+        os_message: Some("fixture diagnostic".to_owned()),
+    });
+    let cases = [
+        (
+            Status::NotStarted,
+            serde_json::json!({ "status": "notStarted" }),
+        ),
+        (
+            Status::Checking,
+            serde_json::json!({ "status": "checking" }),
+        ),
+        (
+            Status::Disabled,
+            serde_json::json!({ "status": "disabled" }),
+        ),
+        (
+            Status::Cancelled,
+            serde_json::json!({ "status": "cancelled" }),
+        ),
+        (
+            Status::Completed { result },
+            serde_json::json!({
+                "status": "completed",
+                "result": {
+                    "available": false,
+                    "current_version": "0.1.0",
+                    "version": null,
+                    "notes": null
+                }
+            }),
+        ),
+        (
+            Status::Failed { error },
+            serde_json::json!({
+                "status": "failed",
+                "error": {
+                    "code": "E_UPDATE_FAILED",
+                    "message_key": "errors.update_failed",
+                    "params": {},
+                    "details": {
+                        "os_code": null,
+                        "os_kind": "UpdaterError",
+                        "os_message": "fixture diagnostic"
+                    }
+                }
+            }),
+        ),
+    ];
+    for (status, expected) in cases {
+        let wire = serde_json::to_value(&status).expect("a status must serialize");
+        assert_eq!(wire, expected, "the startup status wire literal drifted");
+        let back: Status = serde_json::from_value(wire).expect("a status must round-trip");
+        assert_eq!(back, status);
+    }
+    assert_eq!(ErrorCode::UpdateFailed.as_str(), "E_UPDATE_FAILED");
 }
 
 // ---------------------------------------------------------------------------

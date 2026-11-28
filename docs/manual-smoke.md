@@ -439,10 +439,13 @@ Source: UPD-001/003/006 (§7.9), NFR-012/013 and §10's
 `E_UPDATE_FAILED` row. `updater_tests.rs` automates the plugin's real
 loopback download and minisign verification, including the valid
 vector, tampered bytes, malformed signature, dead artifact endpoint and
-installer-error mapping. It deliberately does not launch an OS
-installer or replace the running executable; this is the release-smoke
-half for the real About flow and platform installer. Pending surface:
-the About update card (the backend commands are registered).
+installer-error mapping. Its T-372 battery also proves that cancellation
+aborts a stalled manifest request and that the startup verdict is readable
+without another GET. It deliberately does not launch an OS installer or
+replace the running executable; this is the release-smoke half for the
+real About flow and platform installer. Pending surface: the About update
+card (the backend commands, including `update_cancel` and
+`update_startup_status`, are registered).
 
 **Prepare.** A throwaway data directory and a test-only release build
 on each claimed desktop OS. Its configured updater endpoint points to
@@ -470,6 +473,15 @@ previous installed build available for the restore step.
 5. Switch the fixture to the tampered artifact, confirm an install, and
    record the answer and running version. Repeat with the dead artifact
    URL.
+6. Make the fixture accept a manifest GET but withhold its response. Start
+   a check in About and close the window before the response. Observe that
+   the fixture sees the connection close promptly, the command reports
+   `cancelled`, and no retry leaves the app. Reopen About and start a fresh
+   check to prove the canceled operation re-arms.
+7. With startup checks enabled, launch against each fixture verdict
+   (available, up to date, and transport failure). Read About's startup
+   indicator through `update_startup_status` and compare the fixture's GET
+   count before and after the read. Repeat with the setting disabled.
 
 **Pass when.** Declining starts no artifact GET and reports no install.
 During the sync the command answers `E_SYNC_RUNNING` before any manifest
@@ -481,7 +493,11 @@ relaunches the app. After the platform's restart/relaunch, the running
 version is the fixture's newer version. The tampered artifact is fetched
 but never installed: the answer is `E_UPDATE_FAILED`, the version stays
 unchanged, and the app continues to answer. The dead artifact URL gives
-the same `E_UPDATE_FAILED` envelope and leaves the version unchanged.
+the same `E_UPDATE_FAILED` envelope and leaves the version unchanged. Closing
+About aborts the stalled manifest request without waiting for the normal
+timeout, reports cancellation rather than `E_UPDATE_FAILED`, and sends no
+retry; the next check succeeds. The startup indicator matches each fixture
+verdict (including the disabled gate), and reading it adds no manifest GET.
 
 **Restore.** Reinstall the previous build, remove the throwaway data
 directory, and return the test build's endpoint/key configuration to

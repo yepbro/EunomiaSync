@@ -1500,10 +1500,11 @@ pub(crate) fn app_info_failed(error: &AppError) {
 /// rule matters here). The message names the row's effect and user
 /// action so the line alone answers "what happened and what now".
 /// A *successful* check deliberately logs nothing: the check is a
-/// fact answer, not an event (the `app_info` posture), and its
-/// verdict's consumer is the About window's update card, which
-/// re-asks through the command (UPD-002). Target `eunomia::updater`,
-/// the module that owns the app's one network surface (NFR-013).
+/// fact answer, not an event (the `app_info` posture). The startup
+/// verdict is published for About through `update_startup_status`
+/// (T-372); the on-demand verdict is the command's own answer. Target
+/// `eunomia::updater`, the module that owns the app's one network
+/// surface (NFR-013).
 pub(crate) fn update_check_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::updater",
@@ -1513,6 +1514,36 @@ pub(crate) fn update_check_failed(error: &AppError) {
         os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
         os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
         "the update check failed (update not installed; work continues — retry later)"
+    );
+}
+
+/// The update-cancel command's wiring refusal (T-372). An idle or stale
+/// cancel is a successful no-op and never reaches this edge; only missing
+/// managed state is an error, with the same class-only §10 payload.
+pub(crate) fn update_cancel_failed(error: &AppError) {
+    tracing::error!(
+        target: "eunomia::updater",
+        code = error.code.as_str(),
+        params = ?error.params,
+        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
+        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+        "the update cancellation command failed (no check was cancelled)"
+    );
+}
+
+/// The startup-status command's wiring refusal (T-372). Reading a verdict
+/// is network-free; this edge therefore names only the unavailable managed
+/// state and never suggests retrying the feed.
+pub(crate) fn update_status_failed(error: &AppError) {
+    tracing::error!(
+        target: "eunomia::updater",
+        code = error.code.as_str(),
+        params = ?error.params,
+        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
+        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+        "the update startup-status command failed (the verdict is unavailable)"
     );
 }
 
@@ -4664,6 +4695,66 @@ mod tests {
         assert!(
             log.contains("work continues") && log.contains("retry later"),
             "the line must name the §10 row's effect and user action, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn a_failed_update_cancel_logs_its_wiring_code_and_diagnostic() {
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let mut failed = AppError::new(crate::errors::ErrorCode::DbLocked);
+        failed.details = Some(crate::errors::ErrorDetails {
+            os_code: None,
+            os_kind: Some("UpdateCancelSlotMissing".to_owned()),
+            os_message: Some("the update cancel slot was not managed at startup".to_owned()),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            update_cancel_failed(&failed);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("code=\"E_DB_LOCKED\"") && log.contains("UpdateCancelSlotMissing"),
+            "the cancel line must carry its wiring code and class, got: {log}"
+        );
+        assert!(
+            log.contains("the update cancellation command failed")
+                && log.contains("no check was cancelled"),
+            "the cancel line must name the operation and its exact effect, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn a_failed_update_status_logs_its_wiring_code_and_diagnostic() {
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let mut failed = AppError::new(crate::errors::ErrorCode::DbLocked);
+        failed.details = Some(crate::errors::ErrorDetails {
+            os_code: None,
+            os_kind: Some("UpdateStartupStateMissing".to_owned()),
+            os_message: Some("the update startup status was not managed at startup".to_owned()),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            update_status_failed(&failed);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("code=\"E_DB_LOCKED\"") && log.contains("UpdateStartupStateMissing"),
+            "the status line must carry its wiring code and class, got: {log}"
+        );
+        assert!(
+            log.contains("the update startup-status command failed")
+                && log.contains("the verdict is unavailable"),
+            "the status line must name the read and its exact effect, got: {log}"
         );
         drop(temp);
     }

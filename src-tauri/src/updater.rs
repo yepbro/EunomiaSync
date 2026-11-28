@@ -60,7 +60,10 @@
 //! T-133 wired the plugin, the key, the endpoint and the channel;
 //! T-134 landed the CHECK half — the `update_check` command (§7.10
 //! System module, UPD-002's button) and UPD-001's startup half (the
-//! spawned session-tail step). T-135 landed the INSTALL half:
+//! spawned session-tail step). T-372 makes that check genuinely
+//! cancellable (`update_cancel` aborts the spawned plugin future) and
+//! publishes the startup verdict for a network-free
+//! `update_startup_status` read. T-135 landed the INSTALL half:
 //! `update_install` makes confirmation an explicit command outcome,
 //! gates the operation on `sync_running`, re-checks the stable feed,
 //! and runs `Update::download`/`install` only after confirmation.
@@ -112,6 +115,9 @@ pub(crate) const STABLE_ENDPOINT: &str =
 
 // ---- the check half (T-134, UPD-001/UPD-002, §7.10 `update_check`) ----
 
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -125,9 +131,10 @@ use crate::commands::{managed_db, reject_during_sync, settings_cell_to_app_error
 use crate::errors::{AppError, ErrorCode, ErrorDetails};
 use crate::logging;
 
-/// The `update_check` command's answer (§7.10 System module; UPD-001/
-/// UPD-002): the verdict of one check against the stable feed, in the
-/// shape the About window's update card renders.
+/// One completed check's verdict against the stable feed (§7.10 System
+/// module; UPD-001/UPD-002), carried by [`UpdateCheckOutcome::Completed`]
+/// and [`UpdateStartupStatus::Completed`] in the shape the About window's
+/// update card renders.
 ///
 /// The two-value halves (UPD-002: "The result (version chip, change
 /// list, 'Download and install') … is shown in About"): `version` is
@@ -160,6 +167,46 @@ pub(crate) struct UpdateCheckResult {
     /// update dialog") — the change list. `None` when no update is
     /// available or the manifest carried no `notes`.
     pub(crate) notes: Option<String>,
+}
+
+/// The `update_check` command's terminal answer (T-372, UPD-001): a
+/// completed feed verdict or the user's cancellation. Cancellation is a
+/// protocol state, never an `E_UPDATE_FAILED` envelope and never a false
+/// up-to-date result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub(crate) enum UpdateCheckOutcome {
+    /// The spawned check finished before cancellation won the slot race;
+    /// `result` is the same verdict [`check_release`] returns.
+    Completed { result: UpdateCheckResult },
+    /// `update_cancel` aborted the spawned task while it was live. No
+    /// verdict is claimed and no request is retried.
+    Cancelled,
+}
+
+/// The session's startup-check state (T-372, §7.10
+/// `update_startup_status`). A status command is used instead of a
+/// fire-and-forget event so an About window opened after the startup tail
+/// finished can still read the verdict without another network request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub(crate) enum UpdateStartupStatus {
+    /// No startup task has been admitted in this process yet (also the
+    /// plugin-less mock composition, where production's startup step is
+    /// deliberately silent).
+    NotStarted,
+    /// The startup token is published and its gate/check is running.
+    Checking,
+    /// §6.5's stored `update.check_on_start` value was false: no request
+    /// left the app and no verdict exists.
+    Disabled,
+    /// `update_cancel` aborted the live startup task.
+    Cancelled,
+    /// The startup check completed; `result.available` distinguishes the
+    /// up-to-date and available arms without a second wire vocabulary.
+    Completed { result: UpdateCheckResult },
+    /// The startup task failed; `error` is the same §10 envelope it logged.
+    Failed { error: AppError },
 }
 
 /// The `update_install` command's answer (§7.10 System module; UPD-003/
@@ -210,6 +257,213 @@ pub(crate) enum UpdateInstallOutcome {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PluginLive;
 
+/// Which live check a cancel token belongs to. There is deliberately no
+/// install member: `update_install` owns a separate sync-gated protocol,
+/// and cancelling a check must never abort a confirmed installation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpdateCheckKind {
+    Startup,
+    OnDemand,
+}
+
+/// One live check's cancellation handle. The atomic closes the
+/// register-before-spawn gap; the callback is the spawned Tauri task's own
+/// Tokio abort handle, so cancelling drops the plugin request future rather
+/// than waiting for [`REQUEST_TIMEOUT`].
+pub(crate) struct UpdateCheckToken {
+    kind: UpdateCheckKind,
+    cancelled: AtomicBool,
+    abort: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+impl UpdateCheckToken {
+    fn new(kind: UpdateCheckKind) -> Self {
+        Self {
+            kind,
+            cancelled: AtomicBool::new(false),
+            abort: Mutex::new(None),
+        }
+    }
+
+    /// Attaches the task after spawn. The check and the store happen under
+    /// the same mutex the cancel path uses, so a cancel in the publication
+    /// gap either sees this callback or is observed here.
+    fn attach(&self, handle: &tauri::async_runtime::JoinHandle<()>) {
+        let abort = handle.inner().abort_handle();
+        let callback: Arc<dyn Fn() + Send + Sync> = Arc::new(move || abort.abort());
+        let cancel_now = {
+            let mut slot = self
+                .abort
+                .lock()
+                .expect("the update check abort slot must not be poisoned");
+            if self.cancelled.load(AtomicOrdering::Acquire) {
+                true
+            } else {
+                *slot = Some(Arc::clone(&callback));
+                false
+            }
+        };
+        if cancel_now {
+            callback();
+        }
+    }
+
+    /// The cancel decision's atomic half. `cancel_all` performs this for
+    /// every drained token while it still holds the slot mutex, so `finish`
+    /// cannot slip between the drain and the latch.
+    fn latch(&self) {
+        self.cancelled.store(true, AtomicOrdering::Release);
+    }
+
+    /// The effect half, invoked only after the slot lock is released.
+    fn abort(&self) {
+        let callback = self
+            .abort
+            .lock()
+            .expect("the update check abort slot must not be poisoned")
+            .clone();
+        if let Some(callback) = callback {
+            callback();
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(AtomicOrdering::Acquire)
+    }
+}
+
+#[cfg(test)]
+impl UpdateCheckToken {
+    /// Deterministic publication-gap witness for `updater_tests`: the task is
+    /// held behind a channel, cancelled before attachment, then released.
+    pub(crate) fn new_for_test() -> Self {
+        Self::new(UpdateCheckKind::OnDemand)
+    }
+
+    pub(crate) fn cancel_for_test(&self) {
+        self.latch();
+        self.abort();
+    }
+
+    pub(crate) fn attach_for_test(&self, handle: &tauri::async_runtime::JoinHandle<()>) {
+        self.attach(handle);
+    }
+}
+
+/// The managed set of LIVE update-check tokens (the scan/sync cancel-slot
+/// idiom). A set rather than a one-run mutex preserves `update_check`'s
+/// existing re-runnable contract and lets the startup check overlap an
+/// About check; `update_cancel` drains and aborts all of them.
+#[derive(Default)]
+pub(crate) struct UpdateCancelSlot {
+    tokens: Mutex<Vec<Arc<UpdateCheckToken>>>,
+}
+
+impl UpdateCancelSlot {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Publication is the first step of either check, before spawn or any
+    /// await. A cancel that arrives before the abort callback is attached
+    /// stays latched on the token and is honored by [`UpdateCheckToken::attach`].
+    fn publish(&self, kind: UpdateCheckKind) -> Arc<UpdateCheckToken> {
+        let token = Arc::new(UpdateCheckToken::new(kind));
+        self.tokens
+            .lock()
+            .expect("the update cancel slot must not be poisoned")
+            .push(Arc::clone(&token));
+        token
+    }
+
+    /// The check's linearization point: after this returns, a cancel sees
+    /// no token and is the no-op for an already-finished check.
+    fn finish(&self, token: &Arc<UpdateCheckToken>) {
+        self.tokens
+            .lock()
+            .expect("the update cancel slot must not be poisoned")
+            .retain(|current| !Arc::ptr_eq(current, token));
+    }
+
+    /// Drains AND latches under the lock, then aborts outside it. Latching
+    /// before releasing the slot is the cancel/complete linearization: a
+    /// task cannot pass `finish` and publish a verdict after this cancel has
+    /// won the slot. Returns whether the startup token was among them,
+    /// which decides the startup status.
+    fn cancel_all(&self) -> bool {
+        let tokens = {
+            let mut slot = self
+                .tokens
+                .lock()
+                .expect("the update cancel slot must not be poisoned");
+            let tokens = std::mem::take(&mut *slot);
+            for token in &tokens {
+                token.latch();
+            }
+            tokens
+        };
+        let mut startup = false;
+        for token in tokens {
+            startup |= token.kind == UpdateCheckKind::Startup;
+            token.abort();
+        }
+        startup
+    }
+
+    /// Test-only observable for "the background work really stopped".
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.tokens
+            .lock()
+            .expect("the update cancel slot must not be poisoned")
+            .len()
+    }
+}
+
+/// RAII cleanup for every task exit, including a panic's unwind. Normal
+/// completion calls `finish` explicitly before publishing its terminal
+/// result; this drop is the idempotent safety net.
+struct UpdateCheckLease<R: Runtime> {
+    app: AppHandle<R>,
+    token: Arc<UpdateCheckToken>,
+}
+
+impl<R: Runtime> Drop for UpdateCheckLease<R> {
+    fn drop(&mut self) {
+        if let Some(slot) = self.app.try_state::<UpdateCancelSlot>() {
+            slot.finish(&self.token);
+        }
+    }
+}
+
+/// Managed session memory behind `update_startup_status`. No database and
+/// no network: the startup tail publishes the verdict it already obtained.
+pub(crate) struct UpdateStartupState {
+    status: Mutex<UpdateStartupStatus>,
+}
+
+impl UpdateStartupState {
+    pub(crate) fn new() -> Self {
+        Self {
+            status: Mutex::new(UpdateStartupStatus::NotStarted),
+        }
+    }
+
+    pub(crate) fn set(&self, status: UpdateStartupStatus) {
+        *self
+            .status
+            .lock()
+            .expect("the update startup status must not be poisoned") = status;
+    }
+
+    fn status(&self) -> UpdateStartupStatus {
+        self.status
+            .lock()
+            .expect("the update startup status must not be poisoned")
+            .clone()
+    }
+}
+
 /// Maps an updater-plugin failure of a check or install onto the §10
 /// `E_UPDATE_FAILED` envelope (the row: "No network, or the update
 /// signature is invalid" → "Update not installed; work continues").
@@ -242,6 +496,32 @@ fn plugin_not_live() -> AppError {
         os_code: None,
         os_kind: Some("UpdaterPluginMissing".to_owned()),
         os_message: Some("the updater plugin is not live on this app".to_owned()),
+    });
+    error
+}
+
+/// The house missing-managed-state refusal (D-037): setup manages both
+/// updater states before anything can fail, so absence is a wiring bug,
+/// not a user-facing "nothing to cancel" state.
+fn updater_state_missing(os_kind: &str, message: &'static str) -> AppError {
+    let mut error = AppError::new(ErrorCode::DbLocked);
+    error.details = Some(ErrorDetails {
+        os_code: None,
+        os_kind: Some(os_kind.to_owned()),
+        os_message: Some(message.to_owned()),
+    });
+    error
+}
+
+/// A spawned check whose response channel closed without a cancel request
+/// (a task panic in a debug harness). It remains an updater failure, never
+/// a false cancellation or verdict; release builds abort on panic anyway.
+fn update_check_task_ended() -> AppError {
+    let mut error = AppError::new(ErrorCode::UpdateFailed);
+    error.details = Some(ErrorDetails {
+        os_code: None,
+        os_kind: Some("UpdateCheckTaskEnded".to_owned()),
+        os_message: Some("the update check task ended without an answer".to_owned()),
     });
     error
 }
@@ -410,6 +690,12 @@ pub(crate) async fn install_release(updater: &Updater) -> Result<UpdateInstallOu
 /// and the changelog from the release metadata for the About window's
 /// update card.
 ///
+/// The check runs in a spawned task whose token is published BEFORE
+/// spawn. `update_cancel` can therefore abort the actual plugin future;
+/// dropping this IPC answer is no longer the cancellation mechanism. The
+/// command answers [`UpdateCheckOutcome::Cancelled`] when cancellation
+/// wins, never an error envelope or a fabricated up-to-date verdict.
+///
 /// No database, no journal: the check touches nothing stored (the
 /// request carries nothing of the app's, NFR-013), so there is no
 /// `LOG-001` event for it and a successful check logs no routine line
@@ -423,18 +709,124 @@ pub(crate) async fn install_release(updater: &Updater) -> Result<UpdateInstallOu
 #[specta::specta]
 pub(crate) async fn update_check<R: Runtime>(
     app: AppHandle<R>,
-) -> Result<UpdateCheckResult, AppError> {
-    update_check_impl(&app)
-        .await
-        .inspect_err(logging::update_check_failed)
+) -> Result<UpdateCheckOutcome, AppError> {
+    let check_app = app.clone();
+    update_check_with(&app, async move {
+        let updater = live_updater(&check_app)?;
+        check_release(&check_app, &updater).await
+    })
+    .await
+    .inspect_err(logging::update_check_failed)
 }
 
-/// The command's body, split so the one logging edge covers every
-/// failure path (the `activity_list` shape): the plugin-liveness
-/// refusal, the updater construction, and the check itself.
-async fn update_check_impl<R: Runtime>(app: &AppHandle<R>) -> Result<UpdateCheckResult, AppError> {
-    let updater = live_updater(app)?;
-    check_release(app, &updater).await
+/// The cancellable check body over an injected future. Production passes
+/// `live_updater` → [`check_release`]; tests pass the same check over a
+/// substituted endpoint (or a deterministic pending future). The token is
+/// published before spawn, and the task unregisters it before sending the
+/// terminal answer — the cancel/complete race's linearization point.
+pub(crate) async fn update_check_with<R, F>(
+    app: &AppHandle<R>,
+    check: F,
+) -> Result<UpdateCheckOutcome, AppError>
+where
+    R: Runtime,
+    F: Future<Output = Result<UpdateCheckResult, AppError>> + Send + 'static,
+{
+    let token = match app.try_state::<UpdateCancelSlot>() {
+        Some(slot) => slot.publish(UpdateCheckKind::OnDemand),
+        None => {
+            return Err(updater_state_missing(
+                "UpdateCancelSlotMissing",
+                "the update cancel slot was not managed at startup",
+            ));
+        }
+    };
+    let (answer_tx, mut answer_rx) = tokio::sync::mpsc::channel(1);
+    let task_app = app.clone();
+    let task_token = Arc::clone(&token);
+    let handle = tauri::async_runtime::spawn(async move {
+        let _lease = UpdateCheckLease {
+            app: task_app.clone(),
+            token: Arc::clone(&task_token),
+        };
+        let answer = if task_token.is_cancelled() {
+            None
+        } else {
+            Some(check.await)
+        };
+        if let Some(slot) = task_app.try_state::<UpdateCancelSlot>() {
+            slot.finish(&task_token);
+        }
+        if !task_token.is_cancelled()
+            && let Some(answer) = answer
+        {
+            let _ = answer_tx.send(answer).await;
+        }
+    });
+    token.attach(&handle);
+    // Tauri's JoinHandle detaches on drop (Tokio semantics); the token's
+    // abort callback, not this handle, owns cancellation.
+    drop(handle);
+
+    match answer_rx.recv().await {
+        Some(result) => Ok(UpdateCheckOutcome::Completed { result: result? }),
+        None if token.is_cancelled() => Ok(UpdateCheckOutcome::Cancelled),
+        None => Err(update_check_task_ended()),
+    }
+}
+
+/// UPD-001's backend cancellation surface (§7.10 `update_cancel`): aborts
+/// every live check task and answers the scan_cancel-style idempotent
+/// `Ok(())`. With no check live nothing is latched, so a stale window close
+/// cannot turn into an error or cancel a later check.
+///
+/// No SYS-005 gate and no database: cancellation mutates no stored state.
+/// The confirmed install protocol is deliberately outside this slot.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn update_cancel<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
+    async {
+        let startup = app.try_state::<UpdateStartupState>().ok_or_else(|| {
+            updater_state_missing(
+                "UpdateStartupStateMissing",
+                "the update startup status was not managed at startup",
+            )
+        })?;
+        let slot = app.try_state::<UpdateCancelSlot>().ok_or_else(|| {
+            updater_state_missing(
+                "UpdateCancelSlotMissing",
+                "the update cancel slot was not managed at startup",
+            )
+        })?;
+        if slot.cancel_all() {
+            startup.set(UpdateStartupStatus::Cancelled);
+        }
+        Ok(())
+    }
+    .await
+    .inspect_err(logging::update_cancel_failed)
+}
+
+/// Reads the startup verdict already obtained by the session tail
+/// (§7.10 `update_startup_status`). This command performs no plugin lookup,
+/// database read or network request, so About can render a badge without
+/// re-asking the feed.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn update_startup_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<UpdateStartupStatus, AppError> {
+    async {
+        let state = app.try_state::<UpdateStartupState>().ok_or_else(|| {
+            updater_state_missing(
+                "UpdateStartupStateMissing",
+                "the update startup status was not managed at startup",
+            )
+        })?;
+        Ok(state.status())
+    }
+    .await
+    .inspect_err(logging::update_status_failed)
 }
 
 /// UPD-003/UPD-006's install half — the About window's confirmed
@@ -475,19 +867,40 @@ async fn update_install_impl<R: Runtime>(
     app: &AppHandle<R>,
     confirmed: Option<bool>,
 ) -> Result<UpdateInstallOutcome, AppError> {
+    update_install_with(app, confirmed, || async {
+        let updater = live_updater(app)?;
+        install_release(&updater).await
+    })
+    .await
+}
+
+/// The install command's gate/confirmation body over an injected release
+/// future. Production supplies `live_updater` → [`install_release`]; the
+/// loopback battery supplies the substituted-endpoint composition. Keeping
+/// the gate and the "install is not a check-cancel token" decision in this
+/// shared body lets the D-245 exclusion test drive the real command path.
+pub(crate) async fn update_install_with<R, F, Fut>(
+    app: &AppHandle<R>,
+    confirmed: Option<bool>,
+    install: F,
+) -> Result<UpdateInstallOutcome, AppError>
+where
+    R: Runtime,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<UpdateInstallOutcome, AppError>>,
+{
     reject_during_sync(app)?;
     if confirmed != Some(true) {
         return Ok(UpdateInstallOutcome::NeedsConfirmation);
     }
-    let updater = live_updater(app)?;
-    install_release(&updater).await
+    install().await
 }
 
 /// UPD-001's startup half, gated and checked — the awaitable body the
 /// session tail spawns and the tests drive. `Ok(None)` is the gate's
 /// answer: §6.5's `update.check_on_start` is `false`, nothing ran, no
 /// request left the app. `Ok(Some(..))` is one completed check; `Err`
-/// is the §10 failure the spawn logs.
+/// is the §10 failure the spawn logs and publishes as its status.
 ///
 /// The gate is read through the managed database — the same state
 /// every command reads (the D-239 seam contract: "reading its
@@ -547,33 +960,113 @@ fn startup_gate_unreadable() -> AppError {
 /// §12.2). The returned join handle is the `availability::spawn_recheck`
 /// shape: production drops it (the task runs on), nothing waits.
 ///
-/// Inside the task, in order: the plugin-liveness probe (the marker —
-/// absent means a harness composition where the plugin cannot exist
-/// at all, see [`PluginLive`]; the task returns, silently: the state
-/// is a test fixture, not an app failure), the updater construction
-/// from the plugin's own configuration (a construction failure is
-/// logged with its §10 code — the check failed, the app continues),
-/// and [`run_startup_check`], whose `Err` is logged the same way
-/// (§10's every-error rule; UPD-001's "work continues"). The check's
-/// SUCCESS deliberately logs nothing: §10 demands error lines, and
-/// the verdict's consumer is the About window's future card (the
-/// on-demand command answers it there, UPD-002).
+/// The plugin-liveness probe runs first (the marker — absent means a
+/// harness composition where the plugin cannot exist at all, see
+/// [`PluginLive`]; the task returns silently and the status stays
+/// `notStarted`). A live task publishes `checking`, runs the configured
+/// updater through [`run_startup_check`], and then publishes `disabled`,
+/// `completed`, or `failed` in managed memory. Success still logs no
+/// routine line; About reads the verdict through
+/// [`update_startup_status`] instead of re-asking the feed.
 pub(crate) fn spawn_startup_check<R: Runtime>(
     app: AppHandle<R>,
 ) -> tauri::async_runtime::JoinHandle<()> {
-    tauri::async_runtime::spawn(async move {
-        if app.try_state::<PluginLive>().is_none() {
+    if app.try_state::<PluginLive>().is_none() {
+        return tauri::async_runtime::spawn(async {});
+    }
+    let check_app = app.clone();
+    spawn_startup_check_with(app, async move {
+        let updater = live_updater(&check_app)?;
+        run_startup_check(&check_app, &updater).await
+    })
+}
+
+/// The startup spawn over an injected check future. Tests substitute the
+/// plugin endpoint here; production's wrapper above supplies the live
+/// configuration. Cancellation, status publication, cleanup and logging
+/// are shared verbatim.
+pub(crate) fn spawn_startup_check_with<R, F>(
+    app: AppHandle<R>,
+    check: F,
+) -> tauri::async_runtime::JoinHandle<()>
+where
+    R: Runtime,
+    F: Future<Output = Result<Option<UpdateCheckResult>, AppError>> + Send + 'static,
+{
+    let startup = match app.try_state::<UpdateStartupState>() {
+        Some(state) => state,
+        None => {
+            let error = updater_state_missing(
+                "UpdateStartupStateMissing",
+                "the update startup status was not managed at startup",
+            );
+            logging::update_check_failed(&error);
+            return tauri::async_runtime::spawn(async {});
+        }
+    };
+    let token = match app.try_state::<UpdateCancelSlot>() {
+        Some(slot) => slot.publish(UpdateCheckKind::Startup),
+        None => {
+            let error = updater_state_missing(
+                "UpdateCancelSlotMissing",
+                "the update cancel slot was not managed at startup",
+            );
+            startup.set(UpdateStartupStatus::Failed {
+                error: error.clone(),
+            });
+            logging::update_check_failed(&error);
+            return tauri::async_runtime::spawn(async {});
+        }
+    };
+    startup.set(UpdateStartupStatus::Checking);
+    if token.is_cancelled() {
+        // A cancel between publication and the status write won the race;
+        // do not overwrite its terminal state with `checking`.
+        startup.set(UpdateStartupStatus::Cancelled);
+    }
+    let task_app = app.clone();
+    let task_token = Arc::clone(&token);
+    let handle = tauri::async_runtime::spawn(async move {
+        let _lease = UpdateCheckLease {
+            app: task_app.clone(),
+            token: Arc::clone(&task_token),
+        };
+        let answer = if task_token.is_cancelled() {
+            None
+        } else {
+            Some(check.await)
+        };
+        if let Some(slot) = task_app.try_state::<UpdateCancelSlot>() {
+            slot.finish(&task_token);
+        }
+        if task_token.is_cancelled() {
+            if let Some(startup) = task_app.try_state::<UpdateStartupState>() {
+                startup.set(UpdateStartupStatus::Cancelled);
+            }
             return;
         }
-        let updater = match live_updater(&app) {
-            Ok(updater) => updater,
-            Err(error) => {
-                logging::update_check_failed(&error);
-                return;
+        match answer {
+            Some(Ok(Some(result))) => {
+                if let Some(startup) = task_app.try_state::<UpdateStartupState>() {
+                    startup.set(UpdateStartupStatus::Completed { result });
+                }
             }
-        };
-        if let Err(error) = run_startup_check(&app, &updater).await {
-            logging::update_check_failed(&error);
+            Some(Ok(None)) => {
+                if let Some(startup) = task_app.try_state::<UpdateStartupState>() {
+                    startup.set(UpdateStartupStatus::Disabled);
+                }
+            }
+            Some(Err(error)) => {
+                if let Some(startup) = task_app.try_state::<UpdateStartupState>() {
+                    startup.set(UpdateStartupStatus::Failed {
+                        error: error.clone(),
+                    });
+                }
+                logging::update_check_failed(&error);
+            }
+            None => {}
         }
-    })
+    });
+    token.attach(&handle);
+    handle
 }

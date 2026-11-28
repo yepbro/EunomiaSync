@@ -225,7 +225,12 @@ Rust commands are registered through `tauri-specta`:
    (the `update.check_on_start` gate and the tail's spawn belong to
    the startup half only); a failure is
    the §10 `E_UPDATE_FAILED` envelope; no signature verification
-   happens at check time) — and the System module's `update_install`
+   happens at check time) — the System module's `update_cancel`
+   (T-372) aborts every live check task and is an idempotent no-op
+   when none is live, while `update_startup_status` reads the tail's
+   cached `notStarted` / `checking` / `disabled` / `completed` /
+   `failed` / `cancelled` verdict without a request — and the System
+   module's `update_install`
    (T-135, `src-tauri/src/updater.rs`): UPD-003/006's confirmed install,
    gated first on `sync_running`, re-checking the stable feed after
    confirmation and answering `needsConfirmation` / `installed` /
@@ -589,8 +594,9 @@ the Rust side:
 - `dialog`, `opener`, and `updater` are invoked from Rust behind the app
   commands (`app_open_data_folder` since T-024 opens the data directory
   through the opener's Rust API; `dialog_pick_folder` (T-073),
-  `update_check` (T-134) and `update_install` (T-135) are the same
-  shape); no `fs` or `shell` plugin is registered or granted
+  `update_check` (T-134), `update_cancel` / `update_startup_status`
+  (T-372), and `update_install` (T-135) are the same shape); no `fs`
+  or `shell` plugin is registered or granted
   (`tauri-plugin-fs` reaches the binary only as an unregistered
   transitive dependency of `dialog`, never initialized as a plugin), the
   tray and autostart are out of v1 (D-28), and there are no deep links
@@ -931,8 +937,11 @@ closes the tail — spawned, never awaited, gated by §6.5's
 `update.check_on_start` read through the managed database
 (`updater::spawn_startup_check`, `src-tauri/src/updater.rs`), its
 failure logged with the §10 `E_UPDATE_FAILED` code and the launch
-unaffected. The order map, the two integration batteries (an empty
-and an existing database, through the real open path), and the §12.2
+unaffected. T-372 (D-254) adds the same task's cancellation token and
+publishes its terminal verdict for `update_startup_status`; neither adds
+blocking or network work to the synchronous tail. The order map, the two
+integration batteries (an empty and an existing database, through the real
+open path), and the §12.2
 window-ready budget on set L live in `startup_tests.rs`; the budget
 reading is D-239's — the backend's synchronous share measured against
 the 2 s row with a documented CI margin, the release verdict a rerun
@@ -1356,13 +1365,20 @@ on-demand half (the About window's button) answering the announced
 version and the manifest's notes (the change list, REL-002) plus the
 running version, and UPD-001's startup half as the session tail's last
 step — spawned, never awaited, gated by §6.5's `update.check_on_start`
-read through the managed database. A failed check is the §10
-`E_UPDATE_FAILED` envelope (empty params, the plugin's diagnostic in
-`details`): the command answers it, the startup spawn logs it and the
-app continues — exactly the row's "update not installed; work
-continues". No signature verification happens at check time (the
-plugin verifies at download/install); `update_install` (T-135) makes
-confirmation an explicit IPC outcome, checks `sync_running` before
+read through the managed database. The startup task publishes its
+`notStarted` / `checking` / `disabled` / `completed` / `failed` /
+`cancelled` state in session memory; `update_startup_status` (T-372)
+reads it without a plugin lookup or network request, so a late About
+window sees the verdict without re-asking the feed. A failed check is
+the §10 `E_UPDATE_FAILED` envelope (empty params, the plugin's
+diagnostic in `details`): the command answers it, the startup spawn
+logs and publishes it, and the app continues — exactly the row's
+"update not installed; work continues". `update_cancel` (T-372)
+aborts the spawned check tasks through their published tokens; an
+idle cancel is a no-op, and the confirmed install is deliberately not
+in that cancellation set. No signature verification happens at check
+time (the plugin verifies at download/install); `update_install` (T-135)
+makes confirmation an explicit IPC outcome, checks `sync_running` before
 anything else, and invokes the verifying installer only after the
 artifact buffer passes. The manifest request keeps its 30-second
 budget; the artifact has a separate 15-minute total request budget,

@@ -3483,15 +3483,15 @@ fn the_app_info_command_is_registered_with_the_specta_builder() {
 /// the success payload into the typed DTO.
 fn invoke_update_check(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
-) -> Result<crate::updater::UpdateCheckResult, serde_json::Value> {
+) -> Result<crate::updater::UpdateCheckOutcome, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request("update_check", serde_json::json!({})),
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::updater::UpdateCheckResult>()
-            .expect("the success payload must deserialize into the DTO")),
+            .deserialize::<crate::updater::UpdateCheckOutcome>()
+            .expect("the success payload must deserialize into the outcome")),
         Err(error) => Err(error),
     }
 }
@@ -3505,10 +3505,12 @@ fn invoke_update_check(
 /// this half pins: the command answers the typed envelope over IPC
 /// instead of panicking on the plugin's private missing state.
 fn update_check_app() -> tauri::App<tauri::test::MockRuntime> {
-    mock_builder()
+    let app = mock_builder()
         .invoke_handler(tauri::generate_handler![crate::updater::update_check])
         .build(mock_context(noop_assets()))
-        .expect("failed to build mock app")
+        .expect("failed to build mock app");
+    app.manage(crate::updater::UpdateCancelSlot::new());
+    app
 }
 
 #[test]
@@ -3552,6 +3554,166 @@ fn the_update_check_command_is_registered_with_the_specta_builder() {
         lib.matches("updater::update_check").count(),
         1,
         "lib.rs must register the `update_check` command exactly once (§7.10)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// `update_cancel` / `update_startup_status` (T-372; §7.10 System module)
+// ---------------------------------------------------------------------------
+
+/// The plugin-less composition with both T-372 commands and their managed
+/// state. No updater plugin is needed for either surface: cancellation is
+/// an idle no-op and the status read starts at `notStarted`.
+fn update_contract_app() -> tauri::App<tauri::test::MockRuntime> {
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            crate::updater::update_cancel,
+            crate::updater::update_startup_status
+        ])
+        .build(mock_context(noop_assets()))
+        .expect("failed to build mock app");
+    app.manage(crate::updater::UpdateCancelSlot::new());
+    app.manage(crate::updater::UpdateStartupState::new());
+    app
+}
+
+#[test]
+fn update_cancel_is_an_idempotent_null_over_ipc_when_no_check_is_live() {
+    let app = update_contract_app();
+    let webview = main_webview(&app);
+
+    for _ in 0..2 {
+        let response = tauri::test::get_ipc_response(
+            &webview,
+            invoke_request("update_cancel", serde_json::json!({})),
+        );
+        let payload = response.expect("an idle cancel must answer over IPC");
+        assert_eq!(
+            payload
+                .deserialize::<serde_json::Value>()
+                .expect("the unit payload must deserialize"),
+            serde_json::Value::Null,
+            "the scan_cancel-style no-op has no payload"
+        );
+    }
+    let status = tauri::test::get_ipc_response(
+        &webview,
+        invoke_request("update_startup_status", serde_json::json!({})),
+    )
+    .expect("the idle cancel must leave the status readable");
+    assert_eq!(
+        status
+            .deserialize::<crate::updater::UpdateStartupStatus>()
+            .expect("the status payload must deserialize"),
+        crate::updater::UpdateStartupStatus::NotStarted,
+        "an idle cancel must not publish a startup cancellation"
+    );
+}
+
+#[test]
+fn update_startup_status_serves_the_cached_verdict_without_the_updater_plugin() {
+    let app = update_contract_app();
+    let webview = main_webview(&app);
+
+    let initial = tauri::test::get_ipc_response(
+        &webview,
+        invoke_request("update_startup_status", serde_json::json!({})),
+    )
+    .expect("the initial status must not need the updater plugin");
+    assert_eq!(
+        initial
+            .deserialize::<crate::updater::UpdateStartupStatus>()
+            .expect("the status payload must deserialize"),
+        crate::updater::UpdateStartupStatus::NotStarted
+    );
+
+    let result = crate::updater::UpdateCheckResult {
+        available: false,
+        current_version: "0.1.0".to_owned(),
+        version: None,
+        notes: None,
+    };
+    app.state::<crate::updater::UpdateStartupState>().set(
+        crate::updater::UpdateStartupStatus::Completed {
+            result: result.clone(),
+        },
+    );
+    let cached = tauri::test::get_ipc_response(
+        &webview,
+        invoke_request("update_startup_status", serde_json::json!({})),
+    )
+    .expect("the cached status must not need the updater plugin");
+    assert_eq!(
+        cached
+            .deserialize::<crate::updater::UpdateStartupStatus>()
+            .expect("the cached payload must deserialize"),
+        crate::updater::UpdateStartupStatus::Completed { result }
+    );
+}
+
+#[test]
+fn the_update_contract_commands_refuse_missing_managed_state_honestly() {
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            crate::updater::update_cancel,
+            crate::updater::update_startup_status
+        ])
+        .build(mock_context(noop_assets()))
+        .expect("failed to build mock app");
+    let webview = main_webview(&app);
+
+    for (command, kind) in [
+        ("update_cancel", "UpdateStartupStateMissing"),
+        ("update_startup_status", "UpdateStartupStateMissing"),
+    ] {
+        let error =
+            tauri::test::get_ipc_response(&webview, invoke_request(command, serde_json::json!({})))
+                .expect_err("missing managed state must be the typed refusal");
+        assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));
+        assert_eq!(error["params"], serde_json::json!({}));
+        assert_eq!(error["details"]["os_kind"], serde_json::json!(kind));
+    }
+}
+
+#[test]
+fn update_cancel_names_a_missing_cancel_slot_when_the_status_state_exists() {
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![crate::updater::update_cancel])
+        .build(mock_context(noop_assets()))
+        .expect("failed to build mock app");
+    app.manage(crate::updater::UpdateStartupState::new());
+    let webview = main_webview(&app);
+
+    let error = tauri::test::get_ipc_response(
+        &webview,
+        invoke_request("update_cancel", serde_json::json!({})),
+    )
+    .expect_err("the missing cancel slot must be the typed refusal");
+    assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(error["params"], serde_json::json!({}));
+    assert_eq!(
+        error["details"]["os_kind"],
+        serde_json::json!("UpdateCancelSlotMissing")
+    );
+}
+
+#[test]
+fn the_update_cancel_command_is_registered_with_the_specta_builder() {
+    let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
+    assert_eq!(
+        lib.matches("updater::update_cancel").count(),
+        1,
+        "lib.rs must register the `update_cancel` command exactly once (§7.10)"
+    );
+}
+
+#[test]
+fn the_update_startup_status_command_is_registered_with_the_specta_builder() {
+    let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
+    assert_eq!(
+        lib.matches("updater::update_startup_status").count(),
+        1,
+        "lib.rs must register the `update_startup_status` command exactly once (§7.10)"
     );
 }
 
