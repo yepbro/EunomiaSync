@@ -29,6 +29,9 @@ export const realCommands: IpcCommands = commands
 // The event payload types follow the same rule since the first generated
 // event landed (T-079/D-112): the Rust side emits the `*_Serialize` half,
 // so that is the shape the mock bus broadcasts.
+// The sync domain's command answers and event payloads (T-155) follow the
+// same rule — the stores' D-003 access point: production code reaches these
+// shapes through this module, never through `../bindings` directly.
 export type {
   ActivityEntry_Serialize as ActivityEntryWire,
   ActivityListQuery_Serialize as ActivityListQueryWire,
@@ -44,6 +47,7 @@ export type {
   AppInfo,
   DbBackupInfo,
   DbVerifyViolation_Serialize as DbVerifyViolationWire,
+  DirtyEvent as DirtyEventWire,
   ErrorCode,
   ExclusionEntry,
   ExistingProject,
@@ -62,6 +66,7 @@ export type {
   ProjectAddResult_Serialize as ProjectAddResultWire,
   ProjectAvailabilityEvent_Serialize as ProjectAvailabilityEventWire,
   ProjectColumnEntry_Serialize as ProjectColumnEntryWire,
+  ProjectDirtyChange as ProjectDirtyChangeWire,
   ProjectLabelEntry_Serialize as ProjectLabelEntry,
   RevisionRecord_Serialize as RevisionRecordWire,
   RevisionSummaryRecord_Serialize as RevisionSummaryRecordWire,
@@ -76,8 +81,12 @@ export type {
   SettingChange,
   SettingItem,
   SyncCloseConfirmationEvent as SyncCloseConfirmationEventWire,
+  SyncLastResult_Serialize as SyncLastResultWire,
   SyncPhaseWire,
   SyncProgressEvent as SyncProgressEventWire,
+  SyncRunOutcome_Serialize as SyncRunOutcomeWire,
+  SyncRunSummary_Serialize as SyncRunSummaryWire,
+  SyncStatus_Serialize as SyncStatusWire,
   UpdateCheckOutcome_Serialize as UpdateCheckOutcomeWire,
   UpdateCheckResult_Serialize as UpdateCheckResultWire,
   UpdateInstallOutcome as UpdateInstallOutcomeWire,

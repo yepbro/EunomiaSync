@@ -1,7 +1,7 @@
 <script lang="ts">
 // The dialog's contract types (T-149): the payload the owner's
 // show() carries and the form's submit value + the canonical 'close'.
-import type { SyncPendingRow, SyncSummaryRow } from '../../dev/seed'
+import type { SyncPendingRow, SyncSummaryRow } from '../../stores/sync/types'
 
 export type SyncSummaryPayload = {
   /** Which view renders: the run summary or the pending list. */
@@ -39,7 +39,7 @@ import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
 import UnsyncedChangesList from './UnsyncedChangesList.vue'
-import type { SyncStatus } from '../../dev/seed'
+import type { SyncStatus } from '../../stores/sync/types'
 import type { CatalogKey } from '../../i18n'
 
 const props = defineProps<{

@@ -10,7 +10,7 @@
 // rows are props, nothing filters or refreshes them.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { SyncPendingRow } from '../../dev/seed'
+import type { SyncPendingRow } from '../../stores/sync/types'
 
 const props = defineProps<{
   /** The dirty projects with their target files (the seed's demo list). */

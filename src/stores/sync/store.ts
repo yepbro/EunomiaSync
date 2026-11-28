@@ -1,0 +1,617 @@
+// The sync store (T-155): the run state, the progress, the last run's
+// summary and the dirty list — the §7.10 Sync module's reads
+// (`sync_status`, `sync_last_result`), the `sync_run` call, and the
+// `sync://progress` + `state://dirty` subscriptions (§7.10, SYS-003,
+// DB-022, MAIN-024…031).
+//
+// The boundary rules (the 2026-11-26 architecture review, per the
+// T-153/T-154 precedents):
+// - The store serves ONLY view-models (src/stores/sync/types.ts); the
+//   wire → view-model mapping lives in ./mappers (pure, table-tested)
+//   and nothing raw crosses out of here.
+// - Identity is the row id everywhere — the dirty fold, the summary
+//   rows, the run outcome's confirmation ids — never a display name.
+// - Stamps leave in the forms the mappers build: the panel's last-
+//   success stamp rides raw AND display (src/date formats inside the
+//   mapper); the summary's stamps stay raw (nothing renders them yet).
+//
+// ONE store for run state, summary and dirty, on purpose: the sync
+// panel (MAIN-024…031) renders all three facts in one region — the
+// pill, the live region and the "Unsynced changes" dialog — and
+// `sync_status`'s dirty count aggregates the very verdicts the
+// `state://dirty` event diffs (the wire docs pin their agreement:
+// pill, column dots and event are one DirtyState cache). A separate
+// dirty store would split the pill's number from the rows' set across
+// two owners of the same cache.
+//
+// The events seams: `src/ipc` serves commands only — one `ipc.events`
+// serving both backends is the facade task's recorded line (the
+// D-112 follow-up). This domain has TWO event sources, so the store
+// takes TWO seams as parameters (the T-153 idiom, one per source):
+// `SyncProgressEvents` (sync://progress — the mock bus's accessor
+// exists, no runtime source: the emitting backend is the Rust
+// pipeline's) and `DirtyEvents` (state://dirty — T-101's event is
+// generated and registered but has no mock accessor yet, the T-261
+// card). The app passes the real-backend seams once the facade lands
+// `ipc.events`; the tests pass the mock bus's accessor and a hand-
+// rolled typed bus respectively. The store itself imports no bindings
+// and no mock module (the mock layer must stay out of the production
+// bundle).
+//
+// The dirty rows cross stores: the dirty id set is THIS store's (the
+// event diffs fold into it), but the rows are the set JOINED with the
+// projects store's columns (the name the dialog renders; the same
+// DirtyState verdicts `projects_list` serves per row). The load
+// therefore reads the projects store on EVERY sync load (a plain read,
+// safe during a sync — a warm snapshot could predate the backend's
+// last dirty recalc); a failed projects read stands the join DOWN —
+// the event-folded set is kept, the rows render from the columns the
+// projects store kept, and the projects region's error surface owns
+// the story. The projects store's own dirty flags
+// are NOT event-driven (T-153's fold owns availability alone): they
+// reconcile through its reads, and wiring the dirty events into the
+// columns is the matrix card's recorded follow-up.
+//
+// Load posture (the T-153 machinery, two sources wide): the load reads
+// `sync_status` + `sync_last_result` (and the projects store when cold)
+// under the generation gate — a read superseded by a later start
+// installs nothing and leaves the buffer for the newest generation.
+// Every event that arrives while a read is in flight buffers and
+// replays over the installed state (an event is newer than the
+// snapshot the read installs; the diffs are absolute, so replay is
+// order-convergent). A failed read keeps the last good state and
+// records the §7.10 envelope for the region's error surface (UI-011's
+// presentation is the consuming card's); a rejection that is not an
+// envelope is outside the wire contract (a wiring bug): it marks the
+// failure without pretending to be a presentable error.
+//
+// Run posture: `run()` folds the run's own answer — a write newer than
+// any snapshot an in-flight read can carry, so it bumps the generation
+// (the T-154 rule) before installing. `completed` installs the summary
+// and folds the run-dependent status facts (MAIN-027: only a `success`
+// verdict moves the derived last-success time; the partial flag reads
+// the verdict — this answer IS the newest terminal run). The D-25
+// `needsConfirmation` arm resets the live state and re-reads
+// `sync_last_result` (the wire: the gate-stop's row is already
+// terminal — the previous summary would be a lie); a failed refresh
+// marks the store's failure flags and keeps the last good summary, and
+// the outcome still returns. `sync_run`'s refusals return as the
+// library store's write posture: `{ ok, error }` to the caller, no
+// state touched — except the flag bookkeeping the code names:
+// `E_SYNC_RUNNING` means ANOTHER run holds the flag, so the live state
+// stays up (its events keep folding); any other failure undoes the
+// optimistic run state (nothing is live). No `cancel()` action: the
+// panel of MAIN-024 has no cancel control and the card names none —
+// the `aborted` arm stays reachable through `run()` itself (a latch
+// set before the pipeline's consultation answers the aborted summary);
+// a cancel button is the panel card's extension.
+
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+import { ipc } from '../../ipc'
+import type { AppErrorWire } from '../../ipc'
+import type {
+  DirtyEventWire,
+  SyncLastResultWire,
+  SyncProgressEventWire,
+  SyncRunOutcomeWire,
+  SyncStatusWire,
+} from '../../ipc/contract'
+import { useProjectsStore } from '../projects/store'
+import {
+  foldDirtyEvent,
+  toDirtyRows,
+  toLastSuccess,
+  toProgressView,
+  toRunStatus,
+  toRunSummary,
+} from './mappers'
+import type { DirtyRow, SyncProgressView, SyncRunSummaryView } from './types'
+
+/**
+ * The `sync://progress` subscription, as the store consumes it — the
+ * minimal shape both backends can provide (the mock bus's accessor
+ * today, the facade's `ipc.events` line tomorrow). `onProgress`
+ * returns the unsubscribe handle.
+ */
+export type SyncProgressEvents = {
+  readonly onProgress: (listener: (payload: SyncProgressEventWire) => void) => () => void
+}
+
+/**
+ * The `state://dirty` subscription, as the store consumes it — the
+ * same minimal shape (no mock accessor exists yet, the T-261 card;
+ * tests hand-roll a typed bus with the same payload type).
+ */
+export type DirtyEvents = {
+  readonly onDirtyChange: (listener: (payload: DirtyEventWire) => void) => () => void
+}
+
+/** The `sync_run` call's outcome, as the calling card consumes it. */
+export type RunOutcome =
+  | {
+      readonly ok: true
+      readonly kind: 'completed'
+      readonly summary: SyncRunSummaryView
+    }
+  | {
+      readonly ok: true
+      readonly kind: 'needsConfirmation'
+      /** The ids of the projects awaiting the empty-build confirmation. */
+      readonly projectIds: readonly string[]
+    }
+  | { readonly ok: false; readonly error: AppErrorWire | null }
+
+/**
+ * Is this rejection the §7.10 envelope the contract promises? The
+ * discriminative fields all must hold — an envelope without its params
+ * record is not one either (a future AppErrorAlert consumer would
+ * render `params` as undefined). (Private copy of T-153's guard: the
+ * shared extraction awaits its own card — the stores must not import
+ * each other for a helper.)
+ */
+function asAppErrorWire(value: unknown): AppErrorWire | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as { code?: unknown; message_key?: unknown; params?: unknown }
+  const paramsIsRecord =
+    typeof candidate.params === 'object' &&
+    candidate.params !== null &&
+    !Array.isArray(candidate.params)
+  return typeof candidate.code === 'string' &&
+    typeof candidate.message_key === 'string' &&
+    paramsIsRecord
+    ? (value as AppErrorWire)
+    : null
+}
+
+/** The sync store: call `useSyncStore()` inside a Pinia scope. */
+export const useSyncStore = defineStore('sync', () => {
+  /** Whether a run holds the SYS-004 flag (the panel's disabled button). */
+  const isRunning = ref(false)
+  /**
+   * The live run's progress facts (the phase word and the k-of-N
+   * numbers), folded from the `sync://progress` events; null when no
+   * run facts are held (idle, or between the optimistic start and the
+   * first event — MAIN-026's region shows the animation alone there).
+   */
+  const progress = ref<SyncProgressView | null>(null)
+  /** The last successful sync's instant, RAW (MAIN-027; null before). */
+  const lastSuccessAt = ref<string | null>(null)
+  /** The same stamp in DISPLAY form (the mapper's src/date rendering). */
+  const lastSuccessAtLabel = ref<string | null>(null)
+  /** §9.4 phase 4 step 4's "Last attempt: partial" fact. */
+  const lastAttemptPartial = ref(false)
+  /**
+   * The last attempt's summary view-model (the summary dialog's data);
+   * null when no terminal run exists yet (`noRuns`) or nothing loaded.
+   */
+  const lastRun = ref<SyncRunSummaryView | null>(null)
+  /**
+   * The dirty project ids (DB-021), folded from the `state://dirty`
+   * diffs over the read-backed initialization. Replaced wholesale on
+   * every fold (a new Set — the reads and the computed rows stay pure).
+   */
+  const dirtyIds = ref<ReadonlySet<string>>(new Set())
+  /** A load() call has settled (successfully or not). */
+  const loaded = ref(false)
+  /** The failed read's §7.10 envelope, when the contract held. */
+  const loadError = ref<AppErrorWire | null>(null)
+  /** A read failed — set even when the rejection was not an envelope. */
+  const loadFailed = ref(false)
+  /**
+   * While a load is in flight, event payloads buffer instead of folding
+   * (an event is newer than the snapshot being installed — see `load`).
+   * The flags stay up until the NEWEST in-flight read settles, not
+   * merely until one does (the generation gate below).
+   */
+  let loading = false
+  const pendingProgress: SyncProgressEventWire[] = []
+  const pendingDirty: DirtyEventWire[] = []
+  /**
+   * The read generations, for overlap: `load` #N is superseded the
+   * moment #N+1 starts, and only the newest generation performs the
+   * aftermath (install semantics stay the caller's; the buffers must
+   * not drain, and `loading` must not drop, while ANY read is live —
+   * an event folded into a superseded snapshot would be lost to the
+   * newer read's install, and the events do not re-emit). The direct
+   * installs of `run()` bump the gate too: a run's own answer is newer
+   * than any snapshot an in-flight read can carry (the T-154 rule).
+   */
+  let loadGeneration = 0
+
+  const projectsStore = useProjectsStore()
+
+  /**
+   * The dirty rows: the set joined with the projects store's columns,
+   * in the columns' wire order (ALG-001). An id the columns do not
+   * hold yields no row (the benign race; ./mappers `toDirtyRows`).
+   */
+  const dirtyRows = computed<readonly DirtyRow[]>(() =>
+    toDirtyRows(projectsStore.columns, dirtyIds.value),
+  )
+
+  /**
+   * MAIN-024's counter pill: the dirty ROWS' count — the pill and the
+   * "Unsynced changes" dialog are the same number by construction. The
+   * raw set's size would count ids the dialog can never render: the
+   * backend prunes archived projects from its verdict cache WITHOUT
+   * emitting (dirty_recalc's own no-emit rule — an archived project has
+   * no column to mark), so a set member can outlive its column until
+   * the next read re-derives the set; counting the rows keeps MAIN-024
+   * and MAIN-026 in lockstep through exactly that window.
+   */
+  const dirtyCount = computed(() => dirtyRows.value.length)
+
+  /**
+   * Retires the load era: invalidates every read started before this
+   * line (their snapshots predate what follows), ends the buffering
+   * window and settles what it held. The buffered PROGRESS payloads
+   * are dropped and RETURNED — transient facts of an era the run's own
+   * answer supersedes (folding a pre-run phase into a post-run world
+   * would resuscitate a dead run) — but a refusal that proves ANOTHER
+   * run is live proves the era's payloads were that run's, and the
+   * caller replays them. The buffered DIRTY diffs fold live — absolute
+   * verdicts, order-convergent whenever they land. `loading` drops so
+   * events fold directly again: unlike the projects store, whose bumps
+   * always precede a newer read, a run bumps without starting one —
+   * the newest-generation duties fall to the run itself, or the
+   * buffering window would strand and swallow every later event.
+   */
+  function retireEra(): SyncProgressEventWire[] {
+    loadGeneration += 1
+    const droppedProgress = pendingProgress.splice(0)
+    for (const payload of pendingDirty.splice(0)) applyDirtyLive(payload)
+    loading = false
+    // The run's folds settled the store's facts: the surface gate on
+    // `loaded` opens with them (a run superseding the ONLY in-flight
+    // read must not leave the region on its skeleton).
+    loaded.value = true
+    return droppedProgress
+  }
+
+  /**
+   * Installs a `sync_status` answer's facts. `isRunning: false` also
+   * retires the live progress (the run is over — no event will fire);
+   * a true answer keeps whatever the events folded (a load during a
+   * live run must not blank the region mid-run).
+   */
+  function installStatus(wire: SyncStatusWire): void {
+    const view = toRunStatus(wire)
+    isRunning.value = view.isRunning
+    lastSuccessAt.value = view.lastSuccessAt
+    lastSuccessAtLabel.value = view.lastSuccessAtLabel
+    lastAttemptPartial.value = view.lastAttemptPartial
+    if (!view.isRunning) progress.value = null
+  }
+
+  /**
+   * Installs a `sync_last_result` answer: the completed arm maps to the
+   * summary view-model (the run-level §10 code the cold-start read adds
+   * rides along); `noRuns` clears it — the honest pre-first-run panel.
+   */
+  function installLastResult(wire: SyncLastResultWire): void {
+    lastRun.value =
+      wire.outcome === 'completed' ? toRunSummary(wire.summary, wire.error_code) : null
+  }
+
+  /**
+   * Loads the panel's facts: `sync_status` + `sync_last_result`, with
+   * the dirty set re-derived from the projects store's columns (the
+   * same DirtyState cache the wire aggregates — the read is the truth
+   * the events refine). The projects read runs on EVERY sync load (see
+   * below for why a warm store is not enough); its failure is ITS
+   * flag — the join keeps the folded set instead of re-deriving.
+   *
+   * Ordering rule (the load/fold interleaving): every event that
+   * arrives while a read is in flight buffers and replays over the
+   * installed state — progress after the status install (a stale
+   * `is_running: false` must not bury a live region), dirty after the
+   * set initialization (a diff newer than the read's snapshot must not
+   * be lost to it). The replay runs even on a failed read, over the
+   * kept state. Overlapping reads are the generation-gated case: only
+   * the newest generation drains the buffers and drops `loading`.
+   */
+  async function load(): Promise<void> {
+    loading = true
+    const generation = ++loadGeneration
+    try {
+      // The join needs CURRENT columns: the projects read runs on every
+      // sync load (a plain read, safe during a sync — the command's own
+      // contract, pinned in ipc_tests). A warm store's snapshot could
+      // predate the backend's last dirty recalc (DB-022 recalculates in
+      // the background; nothing re-triggers a projects read), and the
+      // sync read beside it carries fresher verdicts — the second-hand
+      // read must not win over the first-hand one. Its failure is ITS
+      // flag: the join then keeps whatever the events folded instead of
+      // re-deriving over a kept-or-empty list.
+      await projectsStore.load()
+      const joinUsable = !projectsStore.loadFailed
+      let status: SyncStatusWire
+      let lastResult: SyncLastResultWire
+      try {
+        ;[status, lastResult] = await Promise.all([
+          ipc.commands.syncStatus(),
+          ipc.commands.syncLastResult(),
+        ])
+      } catch (caught: unknown) {
+        // A superseded read's failure marks nothing: the newest
+        // generation's outcome — a run's folds included — is the state
+        // that stands.
+        if (generation !== loadGeneration) return
+        loadError.value = asAppErrorWire(caught)
+        loadFailed.value = true
+        return
+      }
+      // The install is generation-gated too: this store's state has a
+      // SECOND writer — `run()`'s direct folds, whose answers are newer
+      // than any snapshot an in-flight read can carry. A read
+      // superseded by a run (or by a newer read) installs nothing; the
+      // newest generation's install is the state that stands.
+      if (generation !== loadGeneration) return
+      installStatus(status)
+      installLastResult(lastResult)
+      if (joinUsable) {
+        dirtyIds.value = new Set(
+          projectsStore.columns.filter((column) => column.dirty).map((column) => column.id),
+        )
+      }
+      loadError.value = null
+      loadFailed.value = false
+    } finally {
+      // The aftermath belongs to the newest generation alone: a
+      // superseded read leaves `loading` up and the buffers untouched
+      // for the read that will actually install last.
+      if (generation === loadGeneration) {
+        loaded.value = true
+        loading = false
+        for (const payload of pendingProgress.splice(0)) applyProgress(payload)
+        for (const payload of pendingDirty.splice(0)) applyDirty(payload)
+      }
+    }
+  }
+
+  /**
+   * Folds one `sync://progress` payload into the live run's facts: the
+   * phase and the k-of-N numbers install wholesale (one event, one
+   * scale — MAIN-026's region reads one scale per run), and the event's
+   * arrival IS the liveness proof (SYS-003: progress fires only under a
+   * live run) — `isRunning` flips true with it. A payload whose numbers
+   * disagree is a contract bug: the mapper throws loudly.
+   *
+   * While a load is in flight the payload is BUFFERED, not folded: the
+   * event is newer than the `is_running` snapshot the read installs, so
+   * after the read installs its facts the buffer replays over them (see
+   * `load`) — a run that started mid-load is never buried by it.
+   */
+  function applyProgress(payload: SyncProgressEventWire): void {
+    if (loading) {
+      pendingProgress.push(payload)
+      return
+    }
+    progress.value = toProgressView(payload)
+    isRunning.value = true
+  }
+
+  /**
+   * Folds one `state://dirty` diff into the dirty id set (absolute
+   * verdicts, ./mappers `foldDirtyEvent`): admit, remove, last-wins per
+   * id. An id the columns do not hold stays in the set but yields no
+   * row (the benign race, ./mappers `toDirtyRows`), reconciled by the
+   * next read.
+   */
+  function applyDirtyLive(payload: DirtyEventWire): void {
+    dirtyIds.value = foldDirtyEvent(dirtyIds.value, payload)
+  }
+
+  /**
+   * The subscription's entry: while a load is in flight the diff is
+   * BUFFERED, not folded — the event is newer than the read's column
+   * snapshot, so after the read re-derives the set the buffer replays
+   * over it (see `load`) — a verdict change that lands mid-load is
+   * never lost to the install.
+   */
+  function applyDirty(payload: DirtyEventWire): void {
+    if (loading) {
+      pendingDirty.push(payload)
+      return
+    }
+    applyDirtyLive(payload)
+  }
+
+  /** The progress subscription's unsubscribe handle; null while not watching. */
+  let progressUnlisten: (() => void) | null = null
+  /** The dirty subscription's unsubscribe handle; null while not watching. */
+  let dirtyUnlisten: (() => void) | null = null
+
+  /**
+   * Subscribes the store to the progress event through the given seam.
+   * A second call replaces the previous subscription (the old handle is
+   * stopped first — one listener at a time).
+   */
+  function watchProgress(events: SyncProgressEvents): void {
+    stopProgressWatching()
+    progressUnlisten = events.onProgress((payload) => applyProgress(payload))
+  }
+
+  /** Stops the progress subscription (idempotent). */
+  function stopProgressWatching(): void {
+    if (progressUnlisten !== null) {
+      progressUnlisten()
+      progressUnlisten = null
+    }
+  }
+
+  /**
+   * Subscribes the store to the dirty event through the given seam.
+   * A second call replaces the previous subscription (one listener).
+   */
+  function watchDirty(events: DirtyEvents): void {
+    stopDirtyWatching()
+    dirtyUnlisten = events.onDirtyChange((payload) => applyDirty(payload))
+  }
+
+  /** Stops the dirty subscription (idempotent). */
+  function stopDirtyWatching(): void {
+    if (dirtyUnlisten !== null) {
+      dirtyUnlisten()
+      dirtyUnlisten = null
+    }
+  }
+
+  /**
+   * Runs a sync (§9.4 through `sync_run`): the whole pipeline behind
+   * one command answer, folded back into the store's state.
+   *
+   * The live state flips optimistically at the start (the panel's
+   * disabled button and empty progress region must not wait for the
+   * first event) and the wire reconciles every exit:
+   *
+   * - `completed` — the summary installs (the run-level code is null:
+   *   the run's own answer carries none) and the run-dependent status
+   *   facts fold from the verdict without a second read: this answer
+   *   IS the newest terminal run, so `lastAttemptPartial` reads the
+   *   verdict and a `success` moves the derived last-success stamp to
+   *   the run's own `finished_at` (MAIN-027's rule). The live state
+   *   resets (the flag is free, the events stop).
+   * - `needsConfirmation` (the D-25 gate) — the run stopped before the
+   *   backups and its row is ALREADY terminal (an aborted attempt):
+   *   the live state resets, the needing projects' ids return to the
+   *   caller, and `sync_last_result` re-reads so the stored summary is
+   *   the gate-stop's row, not the previous attempt's (the wire's
+   *   newest terminal run); `lastAttemptPartial` falls with the
+   *   outcome itself — the answer kind proves the newest terminal
+   *   verdict is `aborted`, so a prior partial attempt's flag may not
+   *   survive it (§9.4 phase 4 step 4 reads the NEWEST attempt). A
+   *   failed refresh marks the store's failure flags and keeps the
+   *   last good summary — the outcome still returns.
+   * - a refusal — returned as `{ ok, error }` (the interaction-
+   *   scoped presentation is the calling card's). `E_SYNC_RUNNING`
+   *   means another run holds the flag: the live state stays up (its
+   *   events keep folding — the optimistic guess was accidentally
+   *   right, down to restoring the region the optimistic start
+   *   blanked). Any other failure undoes the optimistic state (nothing
+   *   is live).
+   *
+   * Every direct install here is a write newer than any snapshot an
+   * in-flight read can carry: `retireEra` invalidates the reads at the
+   * start and again before each install (the T-154 rule), so a
+   * superseded read's install skips entirely — its snapshot predates
+   * the answer being folded. The fold itself is throw-safe: the
+   * mappers throw on a wire lie by design, and the optimistic flip
+   * reconciles on THAT exit too (a wedged disabled button would be
+   * the louder lie).
+   */
+  async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
+    isRunning.value = true
+    // The optimistic start blanks the region (a stale k-of-N must not
+    // flash under the new run) — but if the answer proves ANOTHER run
+    // holds the flag, the blanked region was that run's: restore the
+    // newest fact known for it, never a stale snapshot over a newer
+    // fold.
+    const suspendedProgress = progress.value
+    progress.value = null
+    const eraProgress = retireEra()
+    let outcome: SyncRunOutcomeWire
+    try {
+      outcome = await ipc.commands.syncRun(confirmEmpty ?? null)
+    } catch (caught: unknown) {
+      const error = asAppErrorWire(caught)
+      if (error?.code === 'E_SYNC_RUNNING') {
+        // Another run holds the flag and its events fold. The region:
+        // a fold during the await is the newest fact and stands; else
+        // the era's buffered payloads replay (the refusal proved they
+        // were the LIVE run's, not a superseded era's — newest last);
+        // else the optimistic blank undoes. Never a stale snapshot.
+        if (progress.value === null) {
+          for (const payload of eraProgress) applyProgress(payload)
+          if (progress.value === null) progress.value = suspendedProgress
+        }
+      } else {
+        // Nothing is live: undo the optimistic flip.
+        isRunning.value = false
+        progress.value = null
+      }
+      return { ok: false, error }
+    }
+    // The answer is the newest fact in the store: nothing that started
+    // before this line may install over it.
+    retireEra()
+    if (outcome.outcome === 'needsConfirmation') {
+      isRunning.value = false
+      progress.value = null
+      // The gate-stop's run row is already terminal: re-read so the
+      // stored summary is THE newest attempt, not the previous one.
+      // The read installs under its own fresh generation AND the
+      // install re-checks it — the bump keeps older reads out, but a
+      // run or load settling DURING this read is newer than its
+      // answer, and the same second-writer rule applies to this one.
+      const refreshGeneration = ++loadGeneration
+      // The answer kind is itself the partial fact: the gate-stop's
+      // newest terminal verdict is contractually `aborted` (§9.4 phase
+      // 1 step 6 — the run stopped before the backups), so a prior
+      // attempt's partial flag may not survive it, refresh or not.
+      lastAttemptPartial.value = false
+      let refreshed: SyncLastResultWire
+      try {
+        refreshed = await ipc.commands.syncLastResult()
+      } catch (caught: unknown) {
+        // The REFUSAL is the refresh's failure — a mapper throw is
+        // not: the narrowing try spans the await alone (the main
+        // load's shape), so a wire lie in the refreshed summary
+        // propagates loudly instead of disguising itself as a read
+        // failure.
+        if (refreshGeneration === loadGeneration) {
+          loadError.value = asAppErrorWire(caught)
+          loadFailed.value = true
+        }
+        return { ok: true, kind: 'needsConfirmation', projectIds: outcome.projects }
+      }
+      if (refreshGeneration === loadGeneration) {
+        installLastResult(refreshed)
+        // The refresh is the store's most recent read attempt: its
+        // success is the failure flags' truth too (a prior failed
+        // load's stale envelope would outlive the recovery).
+        loadError.value = null
+        loadFailed.value = false
+      }
+      return { ok: true, kind: 'needsConfirmation', projectIds: outcome.projects }
+    }
+    try {
+      const summary = toRunSummary(outcome.summary, null)
+      lastRun.value = summary
+      lastAttemptPartial.value = summary.verdict === 'partial'
+      if (summary.verdict === 'success' && summary.finishedAt !== null) {
+        const stamp = toLastSuccess(summary.finishedAt)
+        lastSuccessAt.value = stamp.raw
+        lastSuccessAtLabel.value = stamp.label
+      }
+      return { ok: true, kind: 'completed', summary }
+    } finally {
+      // The optimistic flip reconciles on EVERY exit — the mapper
+      // throw included (a wire lie throws loudly, but the panel's
+      // disabled button must not wedge with it).
+      isRunning.value = false
+      progress.value = null
+    }
+  }
+
+  return {
+    isRunning,
+    progress,
+    lastSuccessAt,
+    lastSuccessAtLabel,
+    lastAttemptPartial,
+    lastRun,
+    loaded,
+    loadError,
+    loadFailed,
+    dirtyCount,
+    dirtyRows,
+    load,
+    run,
+    watchProgress,
+    stopProgressWatching,
+    watchDirty,
+    stopDirtyWatching,
+  }
+})

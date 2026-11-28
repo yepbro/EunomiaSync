@@ -38697,3 +38697,318 @@ documentation-truthfulness issue): no findings, nothing to amend. The
 round verified the mutation counts against the 15 pins (M1 9, M2 4,
 M3 4, M4 2, M5 1, M6 1, M7 3, M8 1) and probed happy-dom's
 click-focus semantics read-only to confirm M7's three-pin claim.
+
+### D-281 — T-155: the sync and dirty Pinia store behind the wire → view-model boundary — the sync family types leave the seed, two event seams as parameters, the run lifecycle folding its own answer, and the generation gate hardened for a second state writer — 2026-11-28
+
+Problem: the 2026-11-26 architecture review (R3) charged this card
+with the sync half of the boundary: production code read the sync
+summary types from the DEV seed (the components'
+`SyncStatus`/`SyncSummaryRow`/`SyncPendingRow` imports), and the sync
+panel's state had no owner — the run state, the progress, the last
+attempt's summary (D-217's shape) and the dirty list (DB-022's
+`state://dirty` contract) were unowned. The backend family landed
+(`sync_status`/`sync_last_result` — T-121/D-217; `sync_run` with the
+D-25 gate; `sync://progress` — T-119/D-202; `state://dirty` — T-101;
+the T-394 mock arms model the user-shaped stops), and D-277 had
+already assigned the event to "the sync store (T-155)". Unit tests on
+the mock IPC are the done-when.
+
+Solution: `src/stores/sync/` (types.ts, mappers.ts, store.ts, two
+specs), the seed's re-export of the moved types, three component
+import flips (SyncSummaryDialog.vue ×2, UnsyncedChangesList.vue ×1),
+and additive type-only re-exports in `src/ipc/contract.ts` (the
+sync/dirty wire shapes the store consumes through the D-003 access
+point — the mock layer's own bindings imports untouched, the parallel
+windows' frozen zones untouched: no Rust, no bindings, no mock files,
+no components beyond the two flips).
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- _One store for run state, summary and dirty._ The panel of
+  MAIN-024…031 renders all three in one region — the pill, the live
+  "k of N" region, the "Unsynced changes" dialog — and `sync_status`'s
+  dirty count aggregates the very verdicts the `state://dirty` event
+  diffs (the wire docs pin their agreement: pill, column dots and
+  event are one DirtyState cache). A separate dirty store would split
+  the pill's number from the rows' set across two owners of the same
+  cache. The domain split is `src/stores/sync/` alone.
+- _Extraction scope._ The card's family moves VERBATIM:
+  `SyncStatus` (the four-literal per-project row enum),
+  `SyncSummaryRow` (the demo's discriminated union with the
+  reason/hint texts), `SyncPendingRow` — strict-mode components read
+  their exact fields, and import-line-only flips must typecheck (the
+  T-153 rule). NAME NOTE: the seed's `SyncStatus` collides with the
+  wire's `sync_status` ANSWER type — different things, same name; the
+  verbatim rule wins, so the components' union keeps its name and the
+  wire answer arrives as `SyncStatusWire` (contract.ts's re-export),
+  documented at the top of src/stores/sync/types.ts.
+- _No fabricated fields._ The summary rows carry the wire's
+  `target_path` (`sync_last_result` serves it); the dirty rows do NOT
+  carry a target file — `projects_list` serves no path/scheme, and
+  MAIN-026's pending-row file column is the converting card's gap to
+  close (a projects widening or per-project preview reads; recorded
+  follow-up). The summary's stamps stay RAW (nothing renders summary
+  stamps today); the panel's last-success stamp rides in BOTH forms
+  (raw + the src/date display label, the D-272 P2-1 posture), and a
+  completed run folds its own `finished_at` through the same
+  formatting path (`toLastSuccess`).
+- _The dirty set's truth._ The set initializes from the projects
+  store's columns (rows with `dirty: true` — the same DirtyState cache
+  `sync_status` aggregates; the read is the truth) and the
+  `state://dirty` diffs fold into it: every change is ABSOLUTE (the
+  verdict that now holds), so the fold is order-convergent under the
+  event's at-least-once delivery, and a duplicate id inside one
+  payload keeps the last change. The wire's `dirty_projects` member is
+  deliberately not carried: the pill counts the RENDERABLE rows (the
+  `dirtyRows` join — MAIN-024's pill opens MAIN-026's dialog, so pill
+  and dialog are one number by construction), because the backend
+  prunes archived projects from its verdict cache WITHOUT emitting
+  (dirty_recalc's no-emit rule) and a raw-set count would inflate
+  forever over ids the dialog can never render. (Round 1's P1-1
+  corrected the original "the set's size IS the live count" reading —
+  the set remains the event-refined verdict store; the COUNT is what
+  the rows show. The addendum below is the history of that
+  correction.)
+- _The cross-store reading._ The join needs the projects store: its
+  read runs on EVERY sync load (a plain read, safe during a sync — the
+  commands' own contract; a warm store's snapshot could predate the
+  backend's last dirty recalc, and the sync read beside it carries
+  fresher verdicts — round 1's P2-5 corrected the original
+  load-when-cold-only reading). When the projects read FAILS, the join
+  STANDS DOWN — the event-folded set is kept and the rows render from
+  the columns the projects store kept (re-deriving over a failed read
+  would wipe the folds); the projects region's error surface owns that
+  story. (Round 1's P3-1 corrected the original "leaves the rows
+  empty" claim.) The projects columns' OWN dirty flags are
+  NOT event-driven (T-153's fold owns availability alone): they
+  reconcile through their reads, and wiring `state://dirty` into the
+  columns is the matrix card's recorded follow-up (out of this zone).
+  An id the columns do not hold joins the set but yields no row (the
+  benign race; DB-014 keeps archived rows out of the verdicts), and
+  `toDirtyRows` orders rows by the columns' wire order (ALG-001) —
+  same-named projects stay distinct rows (the id-identity battery).
+- _The two event seams as parameters (the T-153 idiom, one per
+  source)._ `SyncProgressEvents` (sync://progress — the mock bus's
+  accessor exists, no runtime source emits: the emitting backend is
+  the Rust pipeline's) and `DirtyEvents` (state://dirty — T-101's
+  event is generated and registered but has NO mock accessor yet, the
+  T-261 card): the tests drive the accessor directly and a hand-rolled
+  strictly-typed bus over the same payload type respectively (the
+  events module's own documented pattern for source-less events). The
+  store imports no bindings and no mock module; the wire payload types
+  arrive as type-only imports from `src/ipc/contract` (the facade's
+  curated re-export now carries them — the additive lines recorded
+  above). The production wiring is a recorded follow-up for the facade
+  card (`ipc.events`).
+- _The run lifecycle folds its own answer._ `run()` flips the live
+  state optimistically (the panel's disabled button must not wait for
+  the first event) and the wire reconciles every exit. `completed`
+  installs the summary (the run-level code is null — the run's own
+  answer carries none, D-138's shape) and folds the run-dependent
+  status facts WITHOUT a second read: this answer IS the newest
+  terminal run, so `lastAttemptPartial` reads the verdict and a
+  `success` moves the derived last-success stamp to the run's own
+  `finished_at` (MAIN-027's rule). The D-25 `needsConfirmation` arm
+  resets the live state and re-reads `sync_last_result`: the wire is
+  explicit that the gate-stop's row is ALREADY terminal (an aborted
+  attempt), so keeping the previous summary would lie; a failed
+  refresh marks the store's failure flags and keeps the last good
+  summary — the outcome still returns. A refusal returns
+  `{ ok, error }` (the library store's write posture): `E_SYNC_RUNNING`
+  means ANOTHER run holds the flag, so the live state stays up (its
+  events keep folding — the optimistic guess was accidentally right);
+  any other failure undoes the optimistic state. No `cancel()` action:
+  MAIN-024's panel has no cancel control and the card names none; the
+  `aborted` arm stays reachable through `run()` itself (the tests
+  latch through the mock's `sync_cancel` inside the live window — the
+  mock's run resets a pre-set latch at start, so that is also the only
+  honest mock path); a cancel button is the panel card's extension.
+- _The dirty set is not re-derived after a run._ §9.4 phase 4 step 5
+  has the backend send `state://dirty` after the finish — the event
+  fold covers the run's verdict changes. The mock emits no dirty event
+  (no runtime source — the audit's recorded limit), so mock-land
+  reconciles through the next load; a re-derive from the columns in
+  `run()` would CLOBBER a just-folded event with a stale snapshot in
+  the real app (the columns are pre-run), so it is deliberately absent.
+- _The generation gate hardened: this store has TWO state writers._
+  T-153's gate covers the load aftermath only (the install runs
+  ungated; a read that settles after a newer read still installs its
+  older snapshot — a latent gap noted for the projects zone's owner,
+  out of this zone). Here `run()`'s direct folds are writes newer than
+  any snapshot an in-flight read can carry, so the INSTALL is
+  generation-gated too (a superseded read — by a newer read or by a
+  run — installs nothing, and a superseded read's FAILURE marks
+  nothing), pinned by the run-under-a-hung-load test. The bumping
+  writer also performs the newest-generation duties: `retireEra()`
+  invalidates the reads, ends the buffering window and settles what it
+  held — buffered PROGRESS payloads are dropped (transient facts of an
+  era the run's own answer supersedes; folding a pre-run phase into a
+  post-run world would resuscitate a dead run), buffered DIRTY diffs
+  fold live (absolute verdicts, order-convergent whenever they land).
+  Without that, a run's bump-without-following-read would strand
+  `loading = true` forever and swallow every later event (the projects
+  store cannot strand: its bumps always precede a newer read).
+- _The mid-load buffer, two sources wide._ Both folds buffer while a
+  read is in flight and replay after the install — progress after the
+  status install (a stale `is_running: false` must not bury a live
+  region), dirty after the set re-derivation. The read still retires a
+  STALE live region when its answer says the flag is down (the read is
+  the truth about liveness; a mid-run read answers `true` and retires
+  nothing) — the two arms pinned separately.
+- _Contract bugs throw._ The wire's `verdict`/`status` ride as plain
+  strings; the narrowing tables (the §6.2 vocabulary, `interrupted`
+  included for the cold-start read, `not_started` for a stop's
+  undecided rest) throw on any literal outside them, and the progress
+  mapper throws when `done > total` or a member is negative — a wire
+  lie must never render as silent garbage (the D-277 posture; the
+  throw messages pinned in the mapper spec).
+
+Tests: the mapper tables and the store over the real mock IPC + the
+two seams (58 tests: 25 mapper + 33 store-derived). Falsifiability:
+thirteen mutations, each red then restored byte-identical
+(sha256-verified) — the dirty fold dropped, the progress fold dropped,
+the buffer machinery off, the install/failure generation gate off, the
+verdict table, the status table, the name-keyed join, the
+E_SYNC_RUNNING arm, the gate-stop re-read, the unsubscribe stop, the
+raw stamp label, the completed-run stamp fold, the optimistic flip.
+The D-272 spy trap applied throughout: every gated read captures the
+original mock command BEFORE the spy.
+
+Checks (all exit 0): pnpm lint, pnpm format:check, pnpm typecheck,
+pnpm test (874 passed — 58 new).
+
+Round-1 review addendum (D-281, same task; report
+/tmp/opencode/t-155/review-r1.md, deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 2×P1, 5×P2, 7×P3, all taken, the commit amended):
+
+- **P1-1 (taken).** The pill counted the raw SET, and the backend
+  prunes archived projects from its verdict cache WITHOUT emitting
+  (dirty_recalc's own no-emit rule, verified at
+  dirty_recalc.rs:374-390), so an archived id inflated the count
+  forever while the dialog rendered no row — MAIN-024 and MAIN-026
+  disagreed exactly where the set outlives its column. Taken: the
+  pill counts the RENDERABLE rows (`dirtyCount = dirtyRows.length`),
+  the ghost test re-pinned to count 0, and the one-number reading
+  above corrected (the set remains the event-refined verdict store;
+  the count is what the dialog shows). Six follow-up mutations each
+  red (the pill re-sized to the set included).
+- **P1-2 (taken).** The D-25 gate-stop arm refreshed the summary but
+  left a prior attempt's `lastAttemptPartial` standing — the wire's
+  own definition reads the NEWEST terminal run (an aborted stop was an
+  attempt whose outcome is known, bindings.ts's sync_status doc), so
+  "Last attempt: partial" would lie after a gate stop. Taken: the arm
+  falls the flag unconditionally (the answer kind IS the fact — the
+  gate-stop's verdict is contractually `aborted`), pinned by the
+  partial-then-gate-stop test.
+- **P2-1 (taken).** The gate-stop's summary re-read was not gated
+  AFTER its await: a run or load settling during the refresh is newer
+  than its answer, and the older gate-stop summary would install over
+  it. Taken: the refresh captures its own generation and installs only
+  when it still is the newest (the same second-writer rule the rest of
+  the store applies).
+- **P2-2 (taken).** A mapper throw on the run answer escaped `run()`
+  with the optimistic flip standing — a wedged disabled button. Taken:
+  the completed arm's folds run in a try/finally that reconciles the
+  flip on every exit (the wire lie still propagates loudly — the
+  D-277 posture — but the panel unwedges), pinned by the bad-verdict
+  run test (mutation: the finally emptied → 3 tests red).
+- **P2-3 (taken).** The superseded-read FAILURE arm was gated but
+  unpinned, and this record claimed it was ("pinned by the
+  run-under-a-hung-load test" — that test's read succeeds; rule 11,
+  the exact class T-154's round 2 fixed). Taken: the
+  older-fails/newer-succeeds mirror test added (mutation: the failure
+  gate removed → red), and the sentence now points at the real pin.
+- **P2-4 (taken).** The era retirement's progress-DROP arm was
+  unpinned (the dirty half was). Taken: the buffered-progress test —
+  a pre-run phase buffered under a hung load is dropped at the era
+  boundary, never replayed over the post-run world (mutation: the era
+  replaying instead of dropping → 6 tests red).
+- **P2-5 + P3-1 (taken, one fix).** The join seeded from a WARM
+  projects store whose snapshot could predate the backend's last
+  dirty recalc, while the sync read beside it carried fresher
+  verdicts — the second-hand read winning over the first-hand one.
+  Taken: the projects read now runs on EVERY sync load (a plain read,
+  safe during a sync — pinned in ipc_tests), and the set re-derives
+  only when that read did NOT fail (a failure keeps the event-folded
+  set; re-deriving over a kept-or-empty list would wipe it) — pinned
+  by the failed-projects-read test (mutation: the guard removed →
+  red). The cost is one extra projects_list per sync load, owned
+  consciously for the join's coherence.
+- **P3-2 (taken).** `retireEra` now settles `loaded` too — a run
+  superseding the ONLY in-flight read must not leave the surface on
+  its skeleton.
+- **P3-3 (taken).** The gate-stop refresh is the store's most recent
+  read attempt: its success clears the failure flags (a prior failed
+  load's stale envelope no longer outlives the recovery), its failure
+  marks them (as before).
+- **P3-4 (taken).** The optimistic start's region blank now RESTORES
+  on the `E_SYNC_RUNNING` arm — the blanked k-of-N belonged to the
+  other run the refusal proved live (the suspended progress is put
+  back, not left to the next event's mercy).
+- **P3-5 (taken).** The no-op `phase as SyncPhase` cast dropped; the
+  mapper's doc now says only the NUMBERS are contract-checked (the
+  phase word crosses as the shared closed union).
+- **P3-6 (taken).** The unused `SyncRunProjectEntryWire` re-export
+  removed from contract.ts.
+- **P3-7 (taken).** `ActivityType`'s doc comment restored (the move's
+  deletion was collateral).
+
+The reviewer's load-flake note (one App.spec mount failure on their
+first full run, green on the second and on every isolated run) matches
+the D-275 class; this store's own suites never flaked.
+
+Final: 63 sync tests green (58 + 5 review pins), all four checks exit 0.
+
+Round-2 review addendum (D-281, same task; report
+/tmp/opencode/t-155/review-r2.md, hy4-flash-free, ACCEPT WITH FIXES —
+0×P0, 0×P1, 3×P2, 1×P3, all taken, the commit amended again):
+
+- **P2-1 (taken).** The round-1 region restore could overwrite NEWER
+  facts: a `sync://progress` event folding during the refusal window
+  (the era retirement had already ended the buffering) would be
+  replaced by the pre-run snapshot — the live region going backwards
+  in exactly the arm whose contract says the other run's events keep
+  folding. Taken, in two rules: the restore fires only when nothing
+  folded during the await (a fold wins — never a stale snapshot), and
+  `retireEra` now RETURNS its dropped progress payloads instead of
+  losing them — on the refusal they replay (the refusal PROVES the era's
+  payloads belonged to the live run, not a superseded era); on every
+  terminal answer they stay dropped (the run's own answer supersedes
+  them). Three pins: the fold-wins case, the era replay case, the
+  plain restore case; mutations R5/R6 each red.
+- **P2-2 (taken).** The gate-stop refresh's narrowing `try` spanned the
+  mapper: a wire lie in the refreshed summary would be swallowed into
+  `loadFailed`/`loadError` — the exact "contract bug disguised as a
+  read failure" class D-272's round 1 fixed in the projects store, and
+  against this store's own loud-throw posture. Taken: the try now spans
+  the await alone (the main load's shape); the install runs outside the
+  catch, so a mapper throw propagates loudly. Pinned by the bad-verdict
+  refresh test; mutation R7 (the old swallow shape restored) red.
+- **P2-3 (taken).** The round-1 amend changed the behavior but not the
+  claims about it (rule 11): the dirty-set bullet still said "the set's
+  size IS the live count", the cross-store bullet still said "a failed
+  projects read leaves the rows empty", and the commit message repeated
+  both. Taken: both readings above rewritten to the post-fix truth (the
+  pill counts renderable rows; the join stands down over a failed
+  projects read), the store header corrected likewise, and the commit
+  message amended; the addenda remain as the history of the
+  corrections.
+- **P3-1 (taken).** Five round-1 fixes were present but unfalsifiable.
+  Taken, five pins each verified by its own mutation (R1–R4 plus the
+  P2-1 trio): the refresh's post-await generation gate (a load settling
+  during the refresh wins — the stale summary installs nothing; the
+  test captures the STALE ANSWER at gate-entry, since a hang holds the
+  answer, not the read — the first draft held only the call and could
+  not go red); the successful refresh clearing stale failure flags; the
+  failed refresh marking them and keeping the last good summary; the
+  era settling `loaded` for a run superseding the ONLY in-flight read;
+  the E_SYNC_RUNNING region rules above.
+
+Final falsifiability (the final tree): 71 sync tests (25 mapper + 46
+store), mutations red and byte-identical-restored: the original 11
+still-applicable pins re-run against the final tree (M1–M7, M10–M13;
+M8/M9's targets were reshaped by the review fixes — their arms are
+covered by R1/R3/R5/R6), plus the 7 round-2 mutations R1–R7, plus the
+6 round-1 mutations run against the round-1 tree, plus the original 13
+run against the original tree — every pin red at every stage it
+claims. All four checks exit 0.

@@ -12,14 +12,14 @@
  * summary rows, archived projects, exclusions) — leave room, do not
  * reshape what is here without checking their cards.
  *
- * Production-owned shapes re-export (T-153, T-154): the projects and
- * library/assignments families' types live in src/stores/{projects,
- * library}/types.ts since the wire → view-model boundary landed —
- * components import them from there, and THIS module re-exports so
- * the seed's own data modules and demo re-exports keep resolving. The
- * dependency points one way: dev seed → production types, never
- * production → dev seed. The remaining domains follow with their store
- * cards (the same boundary rule).
+ * Production-owned shapes re-export (T-153, T-154, T-155): the projects,
+ * library/assignments and sync families' types live in
+ * src/stores/{projects,library,sync}/types.ts since the wire →
+ * view-model boundary landed — components import them from there, and
+ * THIS module re-exports so the seed's own data modules and demo
+ * re-exports keep resolving. The dependency points one way: dev seed →
+ * production types, never production → dev seed. The remaining domains
+ * follow with their store cards (the same boundary rule).
  */
 
 export type {
@@ -38,6 +38,10 @@ export type {
   LibraryRow,
   Variant,
 } from '../../stores/library/types'
+
+/* The sync family's addition (T-155): the summary/pending row shapes
+   and the four-status row enum the summary dialog badges with. */
+export type { SyncPendingRow, SyncStatus, SyncSummaryRow } from '../../stores/sync/types'
 
 /* The seed's own shapes below still build on the moved families'
    vocabularies (ArchivedProject's origin, Settings' scheme defaults) —
@@ -194,48 +198,13 @@ export type BackupRow = {
 }
 
 /*
- * The service screens' shapes (T-367): the sync summary and pending
- * rows, the activity entries and the help articles — all DATA shapes
- * for the seed only (the real wire types arrive through
- * src/bindings.ts; the About facts are plain seed strings in
- * ./about.ts and carry no shape here).
+ * The service screens' shapes (T-367): the activity entries and the
+ * help articles — all DATA shapes for the seed only (the real wire
+ * types arrive through src/bindings.ts; the About facts are plain seed
+ * strings in ./about.ts and carry no shape here). The sync summary and
+ * pending ROW shapes left with T-155 (src/stores/sync/types.ts — the
+ * wire → view-model boundary); the demo DATA stays in ./sync.ts.
  */
-
-/** The §6.2 sync_run_projects status enum (the summary's four groups). */
-export type SyncStatus = 'written' | 'unchanged' | 'skipped' | 'failed'
-
-/**
- * One per-project row of the sync run summary (OUT-009, UI-011). A
- * discriminated union on `status`: only the skipped and failed rows
- * carry the `E_*` code and the what-to-do hint (UI-011's what-to-do
- * answer). `targetFile` is the row's rendered display path (the demo
- * targetPathOf's output — "~"-prefixed, like the projects' syncedAt
- * stamps).
- */
-export type SyncSummaryRow =
-  | {
-      readonly status: 'written' | 'unchanged'
-      readonly project: string
-      readonly targetFile: string
-      readonly reason: string
-    }
-  | {
-      readonly status: 'skipped' | 'failed'
-      readonly project: string
-      readonly targetFile: string
-      readonly reason: string
-      readonly code: string
-      readonly hint: string
-    }
-
-/**
- * One row of the "Unsynced changes" view (MAIN-026): the dirty project
- * and its target file (scheme C writes `<STEM>.project.md`, §9.4).
- */
-export type SyncPendingRow = {
-  readonly project: string
-  readonly targetFile: string
-}
 
 /** The §7.7 entry type groups (the Type filter's values). */
 export type ActivityType = 'projects' | 'library' | 'assignments' | 'sync' | 'backups'
