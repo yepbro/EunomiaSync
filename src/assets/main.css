@@ -2,8 +2,12 @@
  * Base styles (T-145, spec §11.5 "the UI uses standard Tailwind
  * components"): Tailwind v4 CSS-first setup — no tailwind.config file.
  *
- *  - ./theme.css holds the light/dark palette (CSS custom properties)
- *    and is the only place colors are defined.
+ *  - ./theme.css holds the light/dark shell palette (CSS custom
+ *    properties); the project color palette (T-146, DB-040's twelve
+ *    members) lives the same way in ../styles/project-palette.css.
+ *    The palette values are defined only in these two files — component
+ *    stylesheets keep the mock-up's ported decorative literals (D-209)
+ *    and AppErrorAlert's scoped surfaces, which carry no palette role.
  *  - The `dark:` variant follows the <html data-theme> attribute (kept
  *    in step with the OS by src/assets/theme.ts), not the raw media
  *    query: one switch point for variables, utilities and any future
@@ -50,6 +54,12 @@
  */
 @import 'tailwindcss';
 @import './theme.css';
+
+/* The project color palette (T-146): DB-040's twelve members as
+   theme-aware tokens, mapped below in @theme inline. Declared here,
+   next to the shell palette, before any structural stylesheet — a
+   token definition, not a rule carrier. */
+@import '../styles/project-palette.css';
 
 /* ----- Shared primitives (used by two or more component families).
    Their rules carry no cascade interactions of their own, so their
@@ -122,6 +132,24 @@
   --color-danger: var(--danger);
   --color-focus-ring: var(--focus-ring);
   --color-line: var(--line);
+
+  /* The project palette (T-146, DB-040): one mapping per member, so
+     the text-/bg-proj-<name> utilities exist (the families with
+     literals in src/lib/project-colors.ts) and re-resolve live when
+     the theme flips. The classes are spelled as literals there — the
+     scanner needs the full names; a new family needs new literals. */
+  --color-proj-red: var(--proj-red);
+  --color-proj-orange: var(--proj-orange);
+  --color-proj-amber: var(--proj-amber);
+  --color-proj-lime: var(--proj-lime);
+  --color-proj-green: var(--proj-green);
+  --color-proj-teal: var(--proj-teal);
+  --color-proj-cyan: var(--proj-cyan);
+  --color-proj-blue: var(--proj-blue);
+  --color-proj-indigo: var(--proj-indigo);
+  --color-proj-violet: var(--proj-violet);
+  --color-proj-pink: var(--proj-pink);
+  --color-proj-slate: var(--proj-slate);
 }
 
 @layer base {

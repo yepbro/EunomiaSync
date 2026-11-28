@@ -33680,3 +33680,146 @@ added.
 Checks: suites not run — md-only diff (the dispatching brief's
 md-only regime); `pnpm format:check` green. One commit, ONE review
 round.
+
+### D-258 — T-146: the project palette lands — DB-040's twelve names as theme-aware Tailwind tokens, every label-text pair AA-checked in both themes — 2026-11-28
+
+Problem: DB-040 (with NFR-020/UI-021's AA bar) fixed a twelve-member
+palette (`red … slate`) whose every member must pass a label-text
+contrast of at least 4.5:1 in the light and dark themes; the frontend
+had no palette of its own. The only hex values anywhere were the demo
+seed's Tailwind 500s (src/dev/seed/projects.ts) — measured against the
+app's light text backgrounds they all fail as text — on page the range
+is 1.76–4.23:1 (slate 500 clears surface and surface-2 but fails page;
+e.g. amber 500 #f59e0b on page is 1.91:1), usable only as decorative
+fills
+(D-209 ruling 3 keeps fills out of the text-contrast test); and the
+stored `color` reached the UI as an untyped string with no TS
+vocabulary at all.
+
+Readings (rule 1, resolved before coding):
+
+- "Label text contrast" means each member used AS the label's text
+  color, against the app's three text backgrounds — page, surface and
+  surface-2, per theme — the strictest safe reading and the same
+  background scope theme.spec.ts pins for the chrome text tokens. A
+  member need not clear every background a future screen could invent,
+  only the three the app actually paints text onto.
+- DB-040 fixes the member NAMES, not the hexes (the Rust
+  `Color::ALL` test pins names and order; no spec value exists to
+  preserve), so the values are owner-chosen within the clause. Rule:
+  light set = the lightest (AA-boundary) stock Tailwind shade of each
+  hue clearing 4.5:1 on all three light backgrounds — kept bright,
+  closest to the mock-up's look (the darker 800s/900s clear too, the
+  boundary is the choice); dark set = the 400 step of each hue, which
+  clears the bar with a margin for every hue (worst 4.79:1, indigo) —
+  a deliberate step of margin over the boundary, not the boundary
+  itself; both sets step one further where that shade byte-identifies
+  a chrome token — light blue's boundary 600 #2563eb IS the light
+  `--focus-ring` (steps to 700), dark red 400 #f87171 IS the dark
+  `--danger`, dark blue 400 #60a5fa IS the dark `--focus-ring`, dark
+  slate 400 #94a3b8 IS the dark `--ink-muted` (each steps to 300).
+  The 700-vs-800 light split is forced by measurement: amber/lime/green's
+  700s sit just below the bar (4.47/4.44/4.46 on page), so they take
+  the 800s; the near-collision dark amber 400 #fbbf24 vs dark
+  `--warning` #f59e0b is accepted — distinct values, both pass, and
+  state markers are never color-only (NFR-020). Measured worst pairs:
+  light orange 700 on page 4.61:1, dark indigo 400 on surface-2 4.79:1;
+  every one of the 72 pairs is above the bar. The mock-up's 500-level
+  demo values fail the clause on page (1.76–4.23:1; slate 500 clears
+  surface and surface-2 but not page at 4.23).
+- One class per member, theme-adaptive tokens behind it — the T-145
+  three-block pattern (root light, `[data-theme='dark']`, media
+  fallback), not `dark:` utility variants: main.css's documented
+  single-switch design keeps the var() in the generated utility, so
+  classes re-resolve live when the attribute flips (the emitted
+  `.text-proj-red{color:var(--proj-red)}` proves the shape).
+- The class strings are TS literals, never template-built
+  (`text-proj-${name}` would ship no CSS: Tailwind's scanner generates
+  only full names present in the scanned sources). The maps in
+  src/lib/project-colors.ts are the safelist and the API in one; the
+  spec proves the chain end-to-end (token → @theme inline mapping →
+  quoted literal in comment-stripped module source), and a build run
+  showed all 24 utilities in dist/assets with both theme sets present.
+- No component migration: the demo screens render the seed's hexes as
+  decorative dot/swatch fills, which this task does not disturb (their
+  look is the frozen mock-up's; fills carry no text-contrast role per
+  D-209 ruling 3). The classes serve the member-name data the
+  bindings deliver once the real project rows render.
+- src/assets/theme.css and theme.spec.ts are untouched: the project
+  palette is a separate token family in its own stylesheet
+  (src/styles/project-palette.css, a ≥2-family shared file per the
+  D-221 partition), so the shell inventory pins keep passing as-is.
+
+Solution: src/styles/project-palette.css (the twelve tokens in the
+three blocks, values per the rule above), the @theme inline mapping in
+main.css (one `--color-proj-<name>` per member), src/lib/project-colors.ts
+(PROJECT_COLORS in the DB-040 order — the typed twin of the Rust
+`Color::ALL`, with the same rejection literals in its guard test —
+plus the two class maps with literal values and the `isProjectColor`
+guard), src/lib/project-colors.spec.ts (names/order/guard/class-shape,
+the DB-040 literal as oracle) and src/styles/project-palette.spec.ts
+(the shipped-CSS proof: the WCAG checker pinned to the reference pairs
+first — 21:1 black/white, the #767676/#777777 AA boundary — then the
+structure pins (inventory and order, complete dark overrides, media
+fallback equality, dark ≠ light per member) and the 72-row contrast
+grid, plus the chain and step-aside pins). The oracle is the WCAG
+formula and NFR-020's number against the shipped theme.css backgrounds
+— never a mirror of the palette module.
+
+Checks: mutation runs, each red then reverted byte-for-byte, suite
+green after restore (127 tests across the two new specs) — M1: dark
+violet set to its light value #7c3aed → 5 rows red (the fallback pin,
+the dark≠light pin, three dark contrast rows); M2: light red set to
+the demo 500 #ef4444 → the three light red contrast rows red; M3:
+pink's `--color-proj-pink` mapping dropped from main.css → the chain
+row red. Build proof: `pnpm build` emitted all twelve text-/bg-proj-*
+utilities resolving `var(--proj-<name>)` with the light and both dark
+sets in the bundle. `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
+`pnpm test` green (exit-gated). No Rust touched (no .rs in the diff).
+One commit, two review rounds.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict FIX): eight
+findings, seven taken by amend, none rejected — P1-1 the palette
+stylesheet's `@import` in main.css was unpinned (deleting it left all
+127 tests green with the whole palette dead in the bundle; the
+reviewer's own /tmp mutation) → the import pin added to
+project-palette.spec.ts, mirroring theme.spec.ts's own import guard;
+P1-2 the chain test scanned whole-file, so a mapping moved out of
+`@theme` still passed while emitting no utility (verified with real
+Tailwind fixtures) → the mappings now asserted inside the extracted
+`@theme` block with `inline` pinned; P2-1 the recorded selection rule
+was worded inverted ("darkest"/"lightest") and did not describe the
+dark 400s (the dark boundaries are the 500s) → the rule restated as it
+is actually applied: light = the AA-boundary (lightest passing) shade,
+dark = the 400 step with a stated margin, stepped past chrome-token
+byte-identities — the alternative of moving the dark set to the 500
+boundary declined (a deliberate margin design choice, all dark pairs
+≥ 4.79:1); P2-2 main.css's "color values are defined only in these two
+files" was false (base.css's decorative properties, toolbar.css's
+gradient, AppErrorAlert's literals) → the claim scoped to palette
+values with the decorative literals named; P3-1 the 1.76–4.23:1
+demo-500 range was page-only, now stated so (slate 500 clears surface
+and surface-2, fails page); P3-2 the contrast grid's background list
+was unpinned (dropping an entry deleted 24 assertions silently) → the
+background list pinned; P3-3 the IPC fixtures' PALETTE copy unpinned
+against the vocabulary → a read-only cross-pin added in
+project-colors.spec.ts (the frozen zone only read, not edited); P3-4
+"shared by the component families" was forward-looking → reworded
+"for the component families that draw project colors". The two new
+pins were themselves mutation-verified before the amend: M4 (the
+palette `@import` deleted from main.css) reddens the import pin; M5
+(the pink mapping moved into a plain `@layer base :root`) reddens the
+@theme-block pin; each reverted byte-for-byte, suite green after
+restore (130 tests across the two new specs).
+
+Review round 2 (opencode-go/hy4-flash-free, verdict FIX): one P2
+finding, taken by amend — the CSS headers and the commit message
+claimed border-proj-<name> utilities exist while the safelist carries
+only text-/bg- literals (the reviewer proved with an installed
+Tailwind 4.3.5 compile() that a @theme mapping emits no utility
+without a scanned candidate, and the commit's own 24-utility build
+count corroborates) → the claims corrected to name the 24 utilities
+that ship, with the "a new family needs its literals" rule stated in
+place; the alternative of adding an unused PROJECT_COLOR_BORDER map
+declined (no consumer, speculative API surface). P0/P1/P3 empty; the
+reviewer independently recomputed all 72 pairs and the M1–M5 catches.

@@ -1,0 +1,109 @@
+/*
+ * The project color palette (T-146, DB-040/DB-041, NFR-020/UI-021):
+ * DB-040's twelve members as theme-aware custom properties, for the
+ * component families that draw project colors (the styles partition
+ * of 2026-11-26, DECISIONS.md D-221).
+ *
+ * The member NAMES are the contract: a project's stored `color` is the
+ * member string (the same vocabulary the Rust side's Color enum
+ * serializes — crates/eunomia-core/src/project.rs, and the IPC
+ * fixtures' PALETTE), and src/lib/project-colors.ts is the TS twin.
+ * The hex values are ours to choose within DB-040's contrast clause:
+ * in the light theme, the lightest (AA-boundary) stock Tailwind shade
+ * of each hue that clears 4.5:1 as label text on all three text
+ * backgrounds (page, surface, surface-2) — kept bright, closest to
+ * the mock-up's look; in the dark theme, the 400 step of each hue,
+ * which clears the bar with a margin for every hue (worst 4.79:1).
+ * Both sets step one further where that shade byte-identifies a chrome
+ * token (DECISIONS.md, D-258). The mock-up's 500-level demo values
+ * fail that clause on page (1.76–4.23:1; slate 500 clears surface and
+ * surface-2 but not page) and are kept only as the demo seed's
+ * decorative fills (D-209 ruling 3 keeps fills out of the
+ * text-contrast test).
+ *
+ * The three-block pattern is theme.css's (T-145): the root element
+ * carries the light set, [data-theme='dark'] — set on <html> by
+ * useOsTheme() (src/assets/theme.ts) — carries the dark overrides, and
+ * the media-query fallback applies the same dark set before JS runs
+ * and when it never does. Every token must exist in ALL THREE blocks:
+ * a token missing from a dark block silently falls back to its light
+ * value. project-palette.spec.ts parses this file's literals and fails
+ * on a missing dark override, on a dark set drifting from the media
+ * fallback, on a member whose dark value equals its light one, on a
+ * missing Tailwind mapping (main.css @theme inline), on a palette
+ * value byte-identifying a theme chrome token, or on any of the 72
+ * color × background text pairs below 4.5:1.
+ *
+ * Tailwind mapping: main.css's @theme inline block maps each token to
+ * `--color-proj-<name>`; the utilities that ship are the families with
+ * full-name literals in src/lib/project-colors.ts — text-proj-<name>
+ * and bg-proj-<name> today (24 utilities; `border-proj-*` would need
+ * its own literals there, since Tailwind emits only the candidates
+ * found in the scanned sources). `inline` keeps the var() reference in
+ * the generated utility, so classes re-resolve live when the theme
+ * flips. The class strings are never built dynamically: they are
+ * literals of src/lib/project-colors.ts, because Tailwind's scanner
+ * generates only the utilities whose full class names appear in the
+ * scanned sources.
+ */
+
+:root {
+  /* The light set: the lightest (AA-boundary) stock Tailwind shade per
+     hue that clears 4.5:1 on page, surface and surface-2 — blue steps
+     one further because its boundary 600 byte-identifies --focus-ring
+     (the exact shades and their measured ratios are recorded in
+     DECISIONS.md, D-258). */
+  --proj-red: #b91c1c;
+  --proj-orange: #c2410c;
+  --proj-amber: #92400e;
+  --proj-lime: #3f6212;
+  --proj-green: #166534;
+  --proj-teal: #0f766e;
+  --proj-cyan: #0e7490;
+  --proj-blue: #1d4ed8;
+  --proj-indigo: #4f46e5;
+  --proj-violet: #7c3aed;
+  --proj-pink: #be185d;
+  --proj-slate: #475569;
+}
+
+[data-theme='dark'] {
+  /* The dark set: the 400 step of each hue — every hue's 400 clears
+     4.5:1 on the three dark backgrounds with a margin (worst 4.79:1,
+     indigo). red, blue and slate step one further (to the 300s): their
+     400s byte-identify the dark --danger, --focus-ring and --ink-muted
+     tokens (D-258). */
+  --proj-red: #fca5a5;
+  --proj-orange: #fb923c;
+  --proj-amber: #fbbf24;
+  --proj-lime: #a3e635;
+  --proj-green: #4ade80;
+  --proj-teal: #2dd4bf;
+  --proj-cyan: #22d3ee;
+  --proj-blue: #93c5fd;
+  --proj-indigo: #818cf8;
+  --proj-violet: #a78bfa;
+  --proj-pink: #f472b6;
+  --proj-slate: #cbd5e1;
+}
+
+/* The pre-JS paint and the no-JS world — same values as the attribute
+   block above, the theme.css pattern. Keep the values IDENTICAL to the
+   [data-theme='dark'] block; project-palette.spec.ts pins the two sets
+   equal. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --proj-red: #fca5a5;
+    --proj-orange: #fb923c;
+    --proj-amber: #fbbf24;
+    --proj-lime: #a3e635;
+    --proj-green: #4ade80;
+    --proj-teal: #2dd4bf;
+    --proj-cyan: #22d3ee;
+    --proj-blue: #93c5fd;
+    --proj-indigo: #818cf8;
+    --proj-violet: #a78bfa;
+    --proj-pink: #f472b6;
+    --proj-slate: #cbd5e1;
+  }
+}
