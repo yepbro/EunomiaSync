@@ -211,11 +211,43 @@ fn an_atomic_rename_over_the_target_delivers_changed() {
 fn deleting_a_watched_file_delivers_removed() {
     // SYS-009's trigger: the external deletion is delivered as a
     // removal of the name.
+    //
+    // The window-separation contract (T-390; the D-227 debouncer
+    // fact, verified in the installed notify-debouncer-full 0.7.0
+    // sources): a file created and removed inside ONE debounce
+    // window delivers NOTHING — `push_remove_event` drops a queue
+    // that begins with a create (registry src/lib.rs:502-504), so a
+    // delete sharing the create's window is cancelled outright and a
+    // naive back-to-back shape reddens without a defect. The test
+    // therefore runs the create INSIDE the watched window and
+    // separates the windows BY CONSTRUCTION: the create's delivery
+    // is awaited (`expect_event` — the debouncer drains its queues
+    // and only THEN hands the batch to the delivery callback,
+    // registry src/lib.rs:231-261 (the drain, drop-if-empty) and
+    // :677-683 (drain under the lock, deliver after it), so the
+    // OBSERVED delivery proves the file's queue consumed) BEFORE the
+    // delete is issued, so the remove enters a fresh queue of its
+    // own — no sleep, no reliance on spawn or startup latency. The contract this pins: a deletion
+    // of a watched file is delivered whenever its own window opens
+    // after the create's delivery was observed — never cancelled by
+    // the history of the file.
     let temp = tempfile::tempdir().expect("creating a temp directory must work");
     let target = temp.path().join("AGENTS.md");
-    write(&target, "doomed");
     let (mut watcher, receiver) = watcher();
+    // The watch sits on the parent DIRECTORY (module docs; the name
+    // filter never checks the file itself), so the set converges
+    // before the file exists — the create below is an event of the
+    // watched window, not a fixture the watch missed.
     watcher.set_files(&one_file(&target));
+    assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
+
+    write(&target, "created inside the watched window");
+    // The control flush: the OBSERVED delivery of the create closes
+    // its window — whatever the file's history, the delete below
+    // opens a fresh one.
+    expect_event(&receiver, DELIVERY_DEADLINE, |event| {
+        *event == WatchEvent::Changed(target.clone())
+    });
 
     std::fs::remove_file(&target).expect("the deletion must work");
     expect_event(&receiver, DELIVERY_DEADLINE, |event| {

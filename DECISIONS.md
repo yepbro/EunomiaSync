@@ -38377,3 +38377,125 @@ Post-fix verification (synchronous, CARGO_BUILD_JOBS=2): the four
 translated tests re-run green; `cargo fmt --all -- --check` and
 `cargo clippy --workspace --all-targets -- -D warnings` green; the
 findings-amended tests re-run green after the amend.
+
+### D-279 — T-390: the watcher's `deleting_a_watched_file_delivers_removed` pin rebuilt on deterministic debounce-window separation — the create moved inside the watched window, its observed delivery (`expect_event(Changed)`) is the control flush that closes the create's window before the delete is issued, so the remove provably opens a fresh queue of its own — 2026-11-28
+
+Source: T-326's recorded follow-up, taken as T-390 at the 2026-11-28
+triage (the D-227 debouncer fact named as the mechanism). The card's
+test name `deleting_a_syncd_target_file` reconciled against the base
+(0a9657e, rule 1): no test of that spelling ever existed in
+`crates/eunomia-fs/tests/watcher.rs` (the pin has held the name
+`deleting_a_watched_file_delivers_removed` since T-102, b4817d9 —
+checked through the file's history); the name the card's spelling
+resolves to is the near-twin
+`deleting_a_synced_target_file_reports_…` at
+`src-tauri/src/ipc_tests.rs:8092` — T-388's frozen zone, and already
+deterministic through D-181's conditional-wait battery
+(`DECISIONS.md:20548-20551`, the sweep's same-shape sibling). Chosen
+reading: the card names the FILE
+(`crates/eunomia-fs/tests/watcher.rs`), and that file's only
+deletion pin is `deleting_a_watched_file_delivers_removed` — the
+card's test is it. D-227's "earlier battery's pin" sentence names
+the ipc_tests test, a different battery than this one; the two
+similarly-named deletion pins are distinct tests and are kept
+distinct here.
+
+Premise reconciliation (rule 2, honest): the card's "the test today
+relies on latency; on a fast machine create and delete can share one
+window" is NOT true of the pre-rebuild shape — the fixture write
+(the create) happened BEFORE `TargetWatcher::new`/`set_files`, so
+the debouncer never received a create event, no create window
+existed, and the D-227 cancellation could not fire; the test was not
+red-on-fast-machines. What the pre-rebuild shape did NOT do is what
+the rebuild delivers: it never exercised the create-then-remove pair
+inside the watched window at all — the exact pair the debouncer
+cancels — and stated no window-separation contract. The card's
+demanded shape is strictly stronger, so it was built, and the
+premise inaccuracy is recorded here instead of silently absorbed.
+
+The verified mechanics (rule 2; registry sources of the INSTALLED
+notify-debouncer-full 0.7.0): `push_remove_event` drops a path's
+whole pending queue when the queue begins with a create
+(`src/lib.rs:502-503`, `Some(queue) if queue.was_created() =>
+self.queues.remove(path)`) — a create-then-remove pair processed
+inside one debounce window delivers NOTHING; `push_event` skips a
+modify right after a create (`:519-528`); a fired window DRAINS the
+queues and drops a file's queue once it is empty
+(`debounced_events`, `:231-261` — a queue with no remaining events
+is not re-inserted), so a remove processed after the create's
+delivery hits the `None` arm (`:508-509`) and opens a fresh queue of
+its own. Project side: `classify_event` maps Create→`Changed`,
+Remove→`Removed` (`crates/eunomia-fs/src/watcher.rs:824-851`); the
+watch sits on the parent DIRECTORY and the name filter never checks
+the file itself (`wanted_dirs` `:853-866`, `is_live_watched_name`
+`:807-822`), so `set_files` converges over a not-yet-existing file
+in an existing directory — the create is an event of the watched
+window, not a fixture the watch missed.
+
+The shape: `set_files` first (converged-set assert), the create
+inside the watched window, the CONTROL FLUSH —
+`expect_event(…, Changed(target))`, the file's canonical
+positive-assertion wait form, its deadline a failure bound (healthy
+runs return in ~two windows; 0.08 s measured) — then `remove_file`
+and the unchanged SYS-009 assertion `expect_event(…,
+Removed(target))`. The assertions' meaning is unchanged (the delete
+delivered, the target gone); the flush is an OBSERVED delivery,
+never a sleep; the delete lands in its own window by construction —
+no reliance on spawn or startup latency. The test's doc comment
+states the window-separation contract (rule 11, same change).
+
+Mutation evidence (rule 4's first arm — the cancellation CAN be
+forced, and was): the flush removed (create and delete back-to-back,
+one window), 5/5 solo runs RED at exit 101, `no matching event
+within 60s, saw []` — the queue-drop signature: the create is
+dropped WITH the remove, neither event delivered (stronger than the
+predicted skipped-`Changed` shape; the D-227 mechanism observed
+directly). The scaffolding was reverted byte-for-byte after the
+runs (sha1 `40d8d6d172bea71f668d3a6837939a8ad6e2a81c` verified).
+Green runs of the rebuilt test: 3/3 solo before the mutation.
+
+Discipline: the neighbor re-arm test in the same file untouched
+(D-256's diagnosed owner decision), the production watcher
+untouched, no other file touched. Checks (all exit-code gated,
+CARGO_BUILD_JOBS=2, synchronous): `cargo fmt --all -- --check`;
+`cargo clippy --workspace --all-targets -- -D warnings`;
+`cargo test --workspace -- --test-threads=4` (every target 0 failed;
+the watcher suite 20/20 — no D-256 occurrence in any run this
+session); `cargo test --doc --workspace` (88+12, D-195). One review
+round (the session rule for flash tasks), findings via amend.
+
+Round-1 review addendum (D-279, same task; report
+`/tmp/opencode/t-390/review-r1.md`, deepseek-v4.1-flash, VERDICT:
+CHANGES REQUESTED — 1 × P2, 3 × P3, all documentation-accuracy, no
+code defect; the reviewer independently confirmed every registry
+line citation, built an out-of-tree probe of the same installed
+0.7.0 reproducing both shapes (back-to-back → nothing delivered 3/3;
+observed-flush → the Remove delivered 3/3), re-ran the watcher suite
+20/20, fmt, clippy and the doc tests green, and verified the name
+history `git log --all -S` and the zone discipline) — findings
+processed (this entry's paragraphs restated in place, the test doc
+comment's citation widened, the commit message amended to match):
+
+- **P2 (the chosen-reading paragraph attributed to D-227 a naming
+  D-227 does not make — D-227's "earlier battery's pin" sentence
+  names the ipc_tests test, not watcher.rs's, and that paragraph's
+  job is to disambiguate the two) TAKEN.** The reading now rests on
+  the card's own file name (watcher.rs's only deletion pin), and the
+  two similarly-named deletion pins are stated distinct.
+- **P3 (the ipc test's determinism was mis-attributed to D-227's
+  round-1 P2 — its commit does not touch that test's body; the
+  conditional-wait conversion is D-181's) TAKEN** — the entry now
+  cites D-181's battery (`DECISIONS.md:20548-20551`).
+- **P3 ("the literal spelling lives in ipc_tests.rs:8092" — the
+  card spells `syncd`, the function `synced`) TAKEN** — the sentence
+  now says "the name the card's spelling resolves to".
+- **P3 (the test doc comment cited the drain but not the
+  drain-before-deliver ordering that makes "observed delivery ⇒
+  queue consumed" true — registry `src/lib.rs:677-683`) TAKEN** —
+  the comment cites both.
+
+Post-amend checks (all exit-code gated, CARGO_BUILD_JOBS=2, on the
+amended tree): `cargo fmt --all -- --check`; `cargo clippy
+--workspace --all-targets -- -D warnings`; `cargo test --workspace
+-- --test-threads=4`; `cargo test --doc --workspace` (D-195). No
+second review round (the session rule for flash tasks).
