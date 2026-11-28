@@ -502,22 +502,42 @@ fn a_fully_migrated_database_records_user_version_four() {
     assert_eq!(user_version, 4, "schema version must be exactly 4");
 }
 
-#[test]
-fn schema_v1_applies_to_a_file_backed_database() {
-    // Same hand-rolled temp-dir pattern as storage_open_db.rs: the app
-    // layer owns the directory layout, migrations only need a writable
-    // file (DECISIONS.md D-027/D-030).
+/// Creates a unique temporary directory with an empty `db-backups/`
+/// subdirectory — the layout the file-backed migration test needs (the
+/// app layer owns the directory structure, DECISIONS.md D-027/D-030;
+/// migrations only need a writable file). The directory name is
+/// `{label}`, pid, clock nanos and a per-process counter
+/// (`AtomicU64::fetch_add`, `Relaxed`): the counter separates
+/// same-label same-tick callers by construction — D-195's collision
+/// class closed by T-375 — so the label is cosmetics, not a
+/// uniqueness contract.
+fn temp_data_dir(label: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock should be past the epoch")
         .as_nanos();
-    let dir: PathBuf = std::env::temp_dir().join(format!(
-        "eunomia-store-schema-{}-{nanos}",
+    let dir = std::env::temp_dir().join(format!(
+        "eunomia-store-schema-{label}-{}-{nanos}-{counter}",
         std::process::id(),
     ));
     std::fs::create_dir_all(&dir).expect("temp directory should be creatable");
+    std::fs::create_dir_all(dir.join("db-backups"))
+        .expect("temp backup directory should be creatable");
+    dir
+}
+
+#[test]
+fn schema_v1_applies_to_a_file_backed_database() {
+    // The same hand-rolled temp-dir pattern as storage_open_db.rs,
+    // hoisted into a helper for the name pin: the app layer owns the
+    // directory layout, migrations only need a writable file
+    // (DECISIONS.md D-027/D-030).
+    let dir = temp_data_dir("file-backed");
     let backup_dir = dir.join("db-backups");
-    std::fs::create_dir_all(&backup_dir).expect("temp backup directory should be creatable");
     let path = dir.join("eunomiasync.sqlite3");
 
     {
@@ -1894,4 +1914,46 @@ fn deleting_a_sync_run_nulls_backup_references() {
         null_runs, 0,
         "COUNT(sync_run_id) counts non-NULL values, so it must be 0 after SET NULL"
     );
+}
+
+/// Pins the scratch-name tail: the `{label}` remainder precedes the
+/// pid segment, the pid segment is this process, the nanos and counter
+/// segments are numeric, the counter strictly advances between two
+/// same-label calls, and two same-label calls return different
+/// directories — same-tick same-label callers cannot share one
+/// directory (T-375 closes D-195's collision class). Mutation
+/// verified: the counter segment removed from the format shifts every
+/// slot one place left, the prefix remainder loses its `-pin` suffix,
+/// and this test reddens deterministically.
+#[test]
+fn temp_dir_name_carries_the_per_process_counter() {
+    let first = temp_data_dir("pin");
+    let second = temp_data_dir("pin");
+    assert_ne!(first, second, "same-label calls must not collide");
+    let mut counters = Vec::new();
+    for dir in [&first, &second] {
+        let name = dir
+            .file_name()
+            .expect("directory name")
+            .to_str()
+            .expect("utf-8 name");
+        let mut segments = name.rsplitn(4, '-');
+        let counter = segments.next().expect("counter segment");
+        let nanos = segments.next().expect("nanos segment");
+        let pid = segments.next().expect("pid segment");
+        let label = segments.next().expect("label segment");
+        assert_eq!(pid, std::process::id().to_string(), "pid segment in {name}");
+        assert!(nanos.parse::<u128>().is_ok(), "nanos segment in {name}");
+        let counter = counter
+            .parse::<u64>()
+            .unwrap_or_else(|error| panic!("counter segment in {name}: {error}"));
+        assert!(label.ends_with("-pin"), "label segment in {name}");
+        counters.push(counter);
+    }
+    assert!(
+        counters[1] > counters[0],
+        "the per-process counter must advance between same-label calls: {counters:?}"
+    );
+    std::fs::remove_dir_all(&first).expect("first scratch directory removes");
+    std::fs::remove_dir_all(&second).expect("second scratch directory removes");
 }

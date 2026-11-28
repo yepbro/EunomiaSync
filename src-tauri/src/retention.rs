@@ -603,14 +603,23 @@ mod tests {
     /// safety copies, D-038) and the `Db` opened from it. Returns
     /// the directory for teardown — the connection closes with the
     /// `Db` value, and the Windows teardown rule (close before
-    /// remove) is honored by dropping first.
+    /// remove) is honored by dropping first. The directory name is
+    /// `{label}` + pid + clock nanos + a per-process counter
+    /// (`AtomicU64::fetch_add`, `Relaxed`): the counter separates
+    /// same-label same-tick callers by construction — D-195's
+    /// collision class closed by T-375 — so the label is cosmetics,
+    /// not a uniqueness contract.
     fn test_db(label: &str) -> (Db, PathBuf) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be past the epoch")
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "eunomia-retention-{label}-{}-{nanos}",
+            "eunomia-retention-{label}-{}-{nanos}-{counter}",
             std::process::id(),
         ));
         std::fs::create_dir_all(dir.join("db")).expect("db must be creatable");
@@ -1488,5 +1497,47 @@ mod tests {
         expected.sort();
         assert_eq!(names_in(&dir), expected);
         drop(temp);
+    }
+
+    /// Pins the scratch-name tail: the `{label}` remainder precedes the
+    /// pid segment, the pid segment is this process, the nanos and counter
+    /// segments are numeric, the counter strictly advances between two
+    /// same-label calls, and two same-label calls return different
+    /// directories — same-tick same-label callers cannot share one
+    /// directory (T-375 closes D-195's collision class). Mutation
+    /// verified: the counter segment removed from the format shifts every
+    /// slot one place left, the prefix remainder loses its `-pin` suffix,
+    /// and this test reddens deterministically.
+    #[test]
+    fn temp_dir_name_carries_the_per_process_counter() {
+        let (db_a, dir_a) = test_db("pin");
+        let (db_b, dir_b) = test_db("pin");
+        assert_ne!(dir_a, dir_b, "same-label calls must not collide");
+        let mut counters = Vec::new();
+        for dir in [&dir_a, &dir_b] {
+            let name = dir
+                .file_name()
+                .expect("directory name")
+                .to_str()
+                .expect("utf-8 name");
+            let mut segments = name.rsplitn(4, '-');
+            let counter = segments.next().expect("counter segment");
+            let nanos = segments.next().expect("nanos segment");
+            let pid = segments.next().expect("pid segment");
+            let label = segments.next().expect("label segment");
+            assert_eq!(pid, std::process::id().to_string(), "pid segment in {name}");
+            assert!(nanos.parse::<u128>().is_ok(), "nanos segment in {name}");
+            let counter = counter
+                .parse::<u64>()
+                .unwrap_or_else(|error| panic!("counter segment in {name}: {error}"));
+            assert!(label.ends_with("-pin"), "label segment in {name}");
+            counters.push(counter);
+        }
+        assert!(
+            counters[1] > counters[0],
+            "the per-process counter must advance between same-label calls: {counters:?}"
+        );
+        teardown(db_a, dir_a);
+        teardown(db_b, dir_b);
     }
 }

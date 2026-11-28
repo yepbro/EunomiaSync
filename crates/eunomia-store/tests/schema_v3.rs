@@ -32,20 +32,25 @@ impl Drop for TempDir {
 
 /// Creates this test's scratch directory.
 ///
-/// `label` is the uniqueness namespace inside this binary and must stay
-/// unique per test: the directory name is `label` + pid + clock nanos,
-/// and the clock is only microsecond-fine on some CI runners, so two
-/// tests sharing a label can land on one clock tick and share one
-/// directory — CI run 45542135360 (macos-15-intel) failed exactly that
-/// way, its two tests colliding on one `db.sqlite3` (D-195). Distinct
-/// labels make the directories disjoint by construction.
+/// The directory name is `label` + pid + clock nanos + a per-process
+/// counter (`AtomicU64::fetch_add`, `Relaxed`): the counter separates
+/// same-label same-tick callers by construction — the clock alone is
+/// only microsecond-fine on some CI runners, and CI run 45542135360
+/// (macos-15-intel) collided two same-label tests on one `db.sqlite3`
+/// exactly that way (D-195; the class closed by T-375). The label is
+/// now cosmetics — it keeps the names self-describing; distinct
+/// labels are no longer a uniqueness contract.
 fn temp_dir(label: &str) -> TempDir {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock is past the epoch")
         .as_nanos();
     let path = std::env::temp_dir().join(format!(
-        "eunomia-store-schema-v3-{label}-{}-{nanos}",
+        "eunomia-store-schema-v3-{label}-{}-{nanos}-{counter}",
         std::process::id()
     ));
     std::fs::create_dir_all(&path).expect("temp directory creates");
@@ -234,5 +239,49 @@ fn v3_rejects_illegal_targets_cross_instruction_variants_and_oversize_custom_tex
         )
         .expect("custom assignment reads"),
         ""
+    );
+}
+
+/// Pins the scratch-name tail: the `{label}` remainder precedes the
+/// pid segment, the pid segment is this process, the nanos and counter
+/// segments are numeric, the counter strictly advances between two
+/// same-label calls, and two same-label calls return different
+/// directories — same-tick same-label callers cannot share one
+/// directory (T-375 closes D-195's collision class). Mutation
+/// verified: the counter segment removed from the format shifts every
+/// slot one place left, the prefix remainder loses its `-pin` suffix,
+/// and this test reddens deterministically.
+#[test]
+fn temp_dir_name_carries_the_per_process_counter() {
+    let first = temp_dir("pin");
+    let second = temp_dir("pin");
+    assert_ne!(
+        first.path(),
+        second.path(),
+        "same-label calls must not collide"
+    );
+    let mut counters = Vec::new();
+    for dir in [first.path(), second.path()] {
+        let name = dir
+            .file_name()
+            .expect("directory name")
+            .to_str()
+            .expect("utf-8 name");
+        let mut segments = name.rsplitn(4, '-');
+        let counter = segments.next().expect("counter segment");
+        let nanos = segments.next().expect("nanos segment");
+        let pid = segments.next().expect("pid segment");
+        let label = segments.next().expect("label segment");
+        assert_eq!(pid, std::process::id().to_string(), "pid segment in {name}");
+        assert!(nanos.parse::<u128>().is_ok(), "nanos segment in {name}");
+        let counter = counter
+            .parse::<u64>()
+            .unwrap_or_else(|error| panic!("counter segment in {name}: {error}"));
+        assert!(label.ends_with("-pin"), "label segment in {name}");
+        counters.push(counter);
+    }
+    assert!(
+        counters[1] > counters[0],
+        "the per-process counter must advance between same-label calls: {counters:?}"
     );
 }

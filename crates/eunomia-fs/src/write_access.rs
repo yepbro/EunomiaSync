@@ -378,25 +378,42 @@ enum CreationRefusal {
     Refused,
 }
 
+/// Folds one staging token from its inputs — a pure function so the
+/// tests can pin the per-process call counter's contribution with
+/// frozen inputs; the production caller owns the clock and the
+/// counter.
+fn fold_token(nanos: u128, pid: u32, attempt: usize, sequence: u64) -> String {
+    let mixed = (nanos as u32)
+        ^ ((nanos >> 32) as u32)
+        ^ pid
+        ^ (attempt as u32).rotate_left(8)
+        ^ (sequence as u32)
+        ^ ((sequence >> 32) as u32).rotate_left(16);
+    format!("{mixed:08x}")
+}
+
 /// One staging token for the folder probe: 8 lowercase hexadecimal
 /// characters — exactly the grammar [`tmp_file_name`] validates
 /// (D-088's alphabet). The token need not be cryptographic (a staging
 /// name is no secret); it must only be fresh, so the entropy is the
 /// clock folded with the process id (tests and sibling processes run
-/// concurrently) and the attempt counter (a collision must not repeat
-/// the colliding name). A clock before the epoch folds ZERO — still a
-/// valid token, and `create_new` plus the bounded retry remains the
-/// real safety.
+/// concurrently), the attempt counter (a collision must not repeat
+/// the colliding name) and a per-process call counter (two callers in
+/// one process reading one clock tick fold different tokens (the
+/// 32-bit fold repeats only across sequences 2^32 apart, unreachable
+/// within one process's life — the scratch-directory helpers' D-195
+/// class closure, T-375). A
+/// clock before the epoch folds ZERO — still a valid token, and
+/// `create_new` plus the bounded retry remains the real safety.
 fn probe_token(attempt: usize) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let nanos = now.as_nanos();
-    let mixed = (nanos as u32)
-        ^ ((nanos >> 32) as u32)
-        ^ std::process::id()
-        ^ (attempt as u32).rotate_left(8);
-    format!("{mixed:08x}")
+    let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+    fold_token(now.as_nanos(), std::process::id(), attempt, sequence)
 }
 
 /// The degenerate-input refusal of [`check_write_access_with_tokens`]:
@@ -1093,5 +1110,17 @@ mod tests {
             vec!["AGENTS\u{fffd}.md".to_owned()],
             "the probe must leave no debris under the lossy spelling"
         );
+    }
+
+    /// Pins the per-process call counter through the pure fold: with
+    /// frozen inputs only the counter distinguishes the tokens — removing
+    /// the sequence terms from the fold reddens this test
+    /// (mutation-verified; the scratch-directory helpers' D-195 class
+    /// closure, T-375).
+    #[test]
+    fn probe_token_counter_separates_identical_inputs() {
+        let base = fold_token(1_742_000_000_123_456_789, 4242, 0, 7);
+        assert_eq!(base, fold_token(1_742_000_000_123_456_789, 4242, 0, 7));
+        assert_ne!(base, fold_token(1_742_000_000_123_456_789, 4242, 0, 8));
     }
 }

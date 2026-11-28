@@ -78,13 +78,22 @@ impl Drop for TempDir {
 /// (opened through `open_db`, so the DB-001 pragma set — foreign keys
 /// included — applies) plus an empty `data/` root with a `backups/`
 /// folder, and returns the connection and the data-directory path.
+/// The name is `{label}` + pid + clock nanos + a per-process counter
+/// (`AtomicU64::fetch_add`, `Relaxed`): the counter separates
+/// same-label same-tick callers by construction — D-195's collision
+/// class closed by T-375 — so the label is cosmetics, not a
+/// uniqueness contract.
 fn records_db(label: &str) -> (Connection, TempDir, PathBuf) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock should be past the epoch")
         .as_nanos();
     let dir = std::env::temp_dir().join(format!(
-        "eunomia-store-backup-records-{label}-{}-{nanos}",
+        "eunomia-store-backup-records-{label}-{}-{nanos}-{counter}",
         std::process::id(),
     ));
     std::fs::create_dir_all(dir.join("db")).expect("temp db directory should be creatable");
@@ -1111,4 +1120,48 @@ fn get_refuses_a_corrupt_status_cell() {
             found: "pending".to_owned(),
         })
     );
+}
+
+/// Pins the scratch-name tail: the `{label}` remainder precedes the
+/// pid segment, the pid segment is this process, the nanos and counter
+/// segments are numeric, the counter strictly advances between two
+/// same-label calls, and two same-label calls return different
+/// directories — same-tick same-label callers cannot share one
+/// directory (T-375 closes D-195's collision class). Mutation
+/// verified: the counter segment removed from the format shifts every
+/// slot one place left, the prefix remainder loses its `-pin` suffix,
+/// and this test reddens deterministically.
+#[test]
+fn temp_dir_name_carries_the_per_process_counter() {
+    let (conn_a, guard_a, _) = records_db("pin");
+    let (conn_b, guard_b, _) = records_db("pin");
+    let first = &guard_a.0;
+    let second = &guard_b.0;
+    assert_ne!(first, second, "same-label calls must not collide");
+    let mut counters = Vec::new();
+    for dir in [first, second] {
+        let name = dir
+            .file_name()
+            .expect("directory name")
+            .to_str()
+            .expect("utf-8 name");
+        let mut segments = name.rsplitn(4, '-');
+        let counter = segments.next().expect("counter segment");
+        let nanos = segments.next().expect("nanos segment");
+        let pid = segments.next().expect("pid segment");
+        let label = segments.next().expect("label segment");
+        assert_eq!(pid, std::process::id().to_string(), "pid segment in {name}");
+        assert!(nanos.parse::<u128>().is_ok(), "nanos segment in {name}");
+        let counter = counter
+            .parse::<u64>()
+            .unwrap_or_else(|error| panic!("counter segment in {name}: {error}"));
+        assert!(label.ends_with("-pin"), "label segment in {name}");
+        counters.push(counter);
+    }
+    assert!(
+        counters[1] > counters[0],
+        "the per-process counter must advance between same-label calls: {counters:?}"
+    );
+    drop(conn_a);
+    drop(conn_b);
 }

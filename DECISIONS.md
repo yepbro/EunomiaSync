@@ -33945,3 +33945,169 @@ spec's main.css import pins and theme.spec.ts's disjoint ones. One
 P3 taken by amend: the mutation-battery provenance sentence split
 (the author's worktree runs vs the reviewer's scratch-copy runs) so
 the record reads literally.
+
+### D-255 — T-375: the temp-dir label collision class closes by construction — every scratch-name helper folds a per-process `AtomicU64` counter into the name after the clock nanos, and the label stops being a uniqueness contract — 2026-11-28
+
+Problem: D-195's residual exposure — a same-label test pair inside one
+test binary that reads one clock tick — still shares one scratch
+directory on microsecond-fine runners (macos-15-intel): the name is
+`prefix + label + pid + nanos`, so distinct labels were the only
+uniqueness defense, and that defense is a human convention, not a
+construction. T-375's triage ruling (2026-11-28): close the class with
+a per-process atomic counter folded into every affected helper; the
+"shared crates/test-support helper" variant is rejected (rule 9 — no
+new crate; the helpers stay local).
+
+Readings chosen before implementation (rule 1):
+
+1. **Coverage = my own grep, not the card's line numbers.** `grep -rn
+"process::id()"` on the base `b389491` finds 26 hits; the naming
+   class holds exactly 21 helpers: the 6 label-parameterized
+   (`storage.rs:1096`, `tests/schema_v2.rs:102`,
+   `tests/storage_migrations.rs:20`, `tests/schema_v3.rs:49`,
+   `tests/schema_v4.rs:50`, `tests/storage_open_db.rs` —
+   `temp_db_dir(label)` takes a label like its siblings, so this task
+   counts it as label-parameterized although the triage card listed it
+   among the inline variants; the corrected taxonomy, review round 1
+   P3-6), the 13 inline test-file variants
+   (`action_log`, `action_log_cleanup`, `action_log_query`,
+   `sync_runs`, `settings`, `library`,
+   `library_versions`, `backup_records`, `backup_retention`,
+   `projects`, `schema_v1:516`, `data_sets`, `build_snapshot`), and
+   `src-tauri/src/retention.rs:614` + `crates/eunomia-fs/src/
+write_access.rs:397`. Excluded with reasons: `startup_tests.rs:1497
+-1508` reads `/proc/<pid>/status` fields, no names; `atomic.rs:550`
+   (`production_token`) is production code that already folds a
+   `static SEQUENCE: AtomicU64` — the precedent this task copies, not
+   a defect; `watcher.rs:921/931/966` and `paths.rs:1980` build
+   _fixed-name_ scratch paths (no pid/nanos at all) — a different
+   pattern outside this class and outside this task's zone, left
+   untouched and observed here.
+2. **The counter is function-local, one per helper** — `use
+std::sync::atomic::{AtomicU64, Ordering}; static COUNTER: AtomicU64
+= AtomicU64::new(0);` inside the helper body, appended to the name
+   as `-{counter}` after `{nanos}`. `Ordering::Relaxed` suffices: the
+   counter's only job is handing out distinct values to racing
+   callers; no thread reads it to synchronize anything else. The
+   per-helper prefix strings are all distinct, so a per-helper counter
+   cannot collide across helpers; the pid segment keeps separating
+   processes. This mirrors `atomic.rs`'s own `production_token` shape.
+3. **`schema_v1.rs`'s inline construction is hoisted into a
+   file-level `temp_data_dir(label)` helper** (the sibling files'
+   convention — `storage_open_db.rs` even cites it as "the same
+   hand-rolled pattern"): the pin must reach the format through a
+   named item, and the label segment joins the name where the old
+   inline shape had none. Test behavior unchanged.
+4. **`write_access.rs`'s `probe_token` gains the counter through a
+   pure `fold_token(nanos, pid, attempt, sequence)` seam**: the token
+   is a 32-bit xor mix, not parseable, so a same-inputs/different-
+   sequence pin is the only deterministic mutation detector (the
+   clock alone cannot prove it red locally — local ticks differ).
+   Token values have no stability contract (the doc requires
+   freshness only); the injected-seam tests (`counted_tokens` et al.)
+   are untouched.
+5. **The pin is per touched file, one uniform test name**
+   `temp_dir_name_carries_the_per_process_counter` (write_access:
+   `probe_token_counter_separates_identical_inputs`). The store's
+   integration suites are separate binaries, so a single common pin
+   cannot reach the other helpers — per-file pins are the only
+   complete coverage (the card allows either). Each pin asserts the
+   segments (`{label}` before the pid, pid == this process, nanos and
+   counter numeric, counters strictly advancing) and that two
+   same-label calls return different directories.
+
+Solution (implemented exactly on those readings): the helper-side
+counter is a function-local `static COUNTER: AtomicU64` appended to the
+name as `-{counter}` after `{nanos}`; each touched file gains the pin
+`temp_dir_name_carries_the_per_process_counter` (21 pins total;
+`write_access.rs` pins the seam as
+`probe_token_counter_separates_identical_inputs`). Two iterations were
+caught by the checks and fixed before the commit, both in the pins, not
+the production change: the generated pin initially skipped the nanos
+segment read, so its pid assertion read the nanos slot — the pin's own
+run reddened on the correct code and the read was added; and one
+re-wrapped doc line in `schema_v1.rs` began with `+ `, which the new
+doc-list lint rejects — the sentence was reworded (`{label}`, pid,
+clock nanos and a per-process counter).
+
+Mutation battery (rule 4; each mutation applied to a copy, pin run
+solo, file restored byte-identical after the run — every variant of the
+pin shape verified red):
+
+- `action_log.rs` (connection + `PathBuf`) — exit 101, red;
+- `sync_runs.rs` (connection + `TempDir` guard) — exit 101, red;
+- `schema_v3.rs` (`.path()` accessor) — exit 101, red;
+- `storage.rs` (plain `PathBuf`, in `mod tests`) — exit 101, red;
+- `storage_open_db.rs` (plain `PathBuf`, binary) — exit 101, red;
+- `schema_v2.rs` (`(PathBuf, PathBuf, TempDir)` tuple) — exit 101, red;
+- `backup_records.rs` (connection + guard + data path) — exit 101, red;
+- `retention.rs` (`test_db` + `teardown`) — exit 101, red;
+- `write_access.rs` (the two sequence terms removed from the fold) —
+  exit 101, red.
+
+The mutation in all nine: the `-{counter}` segment removed from the
+format string (the fold's sequence terms removed for `write_access`).
+Redness is deterministic, not clock-luck: without the trailing segment
+every rsplitn slot shifts one place left, so the prefix remainder no
+longer ends with the label and the segment assertions fail on any
+machine. After the review fixes strengthened the pins (below), the
+battery was re-run on the amended pins — counter removal re-verified
+red on three shapes (`action_log.rs`, `schema_v3.rs`, `storage.rs`) —
+and a second mutation class was added and verified red: a constant
+counter (`fetch_add(1, Relaxed)` replaced by `0`, the reviewer's P2-2
+regression scenario), reddened by the new strictly-advancing assertion
+in `action_log.rs`.
+
+Checks (all exit-code gated, 2026-11-28, worktree `t-375` on base
+`b389491`; re-run whole after the review fixes, the post-review exits
+below):
+
+- `cargo fmt --all -- --check` — exit 0;
+- `cargo clippy --workspace --all-targets -- -D warnings` — exit 0;
+- `cargo test --workspace -- --test-threads=4` — exit 0, 2271 passed
+  (39 binaries, no failures, no flakes — the T-384 watcher test did not
+  trip this run);
+- `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` — exit 0, 87 + 12
+  doc-tests passed (the D-195 chain; 87 = 86 + the T-381 example, none
+  from this change — this diff adds no doc examples).
+
+Review round 1 (the session rule's single round; model
+`opencode-go/deepseek-v4.1-flash`, report kept outside the repo at
+`/tmp/opencode/t-375/review-r1.md`; verdict NEEDS-FIXES, no P0; all
+findings taken by amend — this entry's own corrections included):
+
+- _P1 (D-255's readings item 5 promised pins asserting "nanos and
+  counter numeric, counters strictly advancing", but the shipped pins
+  parsed neither the nanos slot nor compared the two counters — the
+  record stated a guard the code did not have) TAKEN_: the 20 directory
+  pins now parse the nanos segment, parse both counter segments as
+  `u64`, and assert `counters[1] > counters[0]` — the record and the
+  code agree.
+- _P2 (the pins' only collision oracle was `assert_ne!` on the two
+  directories, which the clock nanos alone satisfy — a constant counter
+  kept every pin green in the reviewer's simulation) TAKEN_: the same
+  strictly-advancing assertion is the new oracle; the constant-counter
+  mutation reddens it (verified above).
+- _P2 (the added `assert_ne!(probe_token(0), probe_token(0))` compares
+  two different clock readings while its comment names the same-tick
+  case, and can false-red at a 1 ns reading gap) TAKEN_: the assertion
+  was dropped — the same-tick property is covered deterministically by
+  the `fold_token` seam pin.
+- _P3 (the `probe_token` doc claimed unconditionally that one-tick
+  callers fold different tokens, false for sequences 2^32 apart) TAKEN_:
+  the claim is bounded (the 32-bit fold repeats only across sequences
+  2^32 apart, unreachable within one process's life).
+- _P3 (the pin docs claimed the full grammar, but the assertions do not
+  freeze segment order) TAKEN_: the docs now state exactly the asserted
+  slots — label remainder before the pid, pid == this process, numeric
+  nanos and counter, counter strictly advancing, two same-label calls
+  disjoint — and the mutation-verified red path.
+- _P3 (D-255 said "27 hits" where the base grep finds 26, and counted
+  `storage_open_db.rs` among the inline variants) TAKEN_: both
+  corrected in readings item 1 above.
+- The reviewer's "checked and green" list (coverage against its own
+  grep, Relaxed semantics and function-local statics, distinct prefixes
+  and one helper per binary, the D-088 output grammar of the fold, no
+  stability contract broken, no scope drift — 22 files, no
+  Cargo.toml/CI/TS/docs changes, no new crate, no unsafe) recorded as
+  the round's confirmation.
