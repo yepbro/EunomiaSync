@@ -33420,3 +33420,208 @@ warnings; cargo test --workspace -- --test-threads=4; cargo test --doc
 `library_get` (the tree list plus `count_items`), `headings.rs`,
 `build_snapshot`/`data_sets` (All). One commit, ONE review round (the
 owner's flash-session override of 2026-11-28).
+
+### D-250 — T-371: the crash half lands — the recovery sweep journals `sync.run_interrupted`, the vocabulary's 26th member closes every crash-left bracket — 2026-11-28
+
+Problem: D-244's ruling scoped this card completely (the member, the
+producer site, the shape, the ts semantics, the scope guards) and the
+implementation read it literally, verifying every pointer it cites
+before relying on it (rule 2): the sweep is the store's
+`mark_interrupted_runs` (crates/eunomia-store/src/sync_runs.rs:992 at
+the ruling's writing — the ruling's own Problem paragraph names the
+function by path), the bracket opener is `sync_phase0.rs`'s
+`create_running` + its `sync.run_started` entry (sync_phase0.rs:297),
+the file warn is `logging::sync_runs_interrupted`
+(src-tauri/src/logging.rs:2123, unchanged), and both sweep callers
+(the `setup` hook and the recovery commands' reopen tail) share the
+one `start_database_session` tail — one call site of
+`Db::mark_interrupted_runs` (lib.rs:1074), so "both callers behave
+alike" needed no second wiring.
+
+Readings (the implementation shape, recorded per rule 1):
+
+1. **The producer is the sweep itself, in the store.** The ruling's
+   "the recovery sweep produces one entry per corpse run inside its
+   existing single transaction" names `mark_interrupted_runs` as the
+   producer (its own citation), so the entry writes live in the store
+   function — SELECT of the corpse ids (`ORDER BY started_at, id`,
+   the D-054 ordering, before the bulk UPDATE per the ruling's
+   explicit pin), the bulk UPDATE, then one entry per selected id
+   (the D-234 producer order: the entry after the row it describes).
+   This consciously overrides the general store posture "repositories
+   do not journal; the producer (command task) calls `insert`"
+   (projects.rs's "What this module does not do") FOR THIS WRITER:
+   the crash fact's producer is the sweep — the dead run cannot
+   journal, and no command task exists to do it for it. Both callers
+   inherit the behavior by construction, which is the ruling's own
+   "behave alike". The store's sweep answers the UPDATE's row count
+   as before (`taken`; `ids.len() == taken` within one transaction —
+   one connection, D-037, nothing can interleave), so the count's
+   file-warn semantics are untouched.
+2. **The ts is insert's own stamp, not the caller's `finished_at`
+   value.** The ruling: "the entry's ts is the recovery moment, the
+   row's `finished_at` semantics" — semantics, not byte-equality.
+   `insert` owns the time by its documented contract (the `LogEntry`
+   doc: "everything except the time and the autoincrement id, which
+   `insert` owns") — the same ownership the D-234 cancel entry rode
+   (its stop transaction inserts with the internal stamp, its tests
+   pin no ts). The sweep runs synchronously at recovery, so the
+   stamp IS the recovery moment; the tests pin the DB-002 shape
+   (`values::is_db002_shape`), never `ts == finished_at` (an oracle
+   that would flake on a millisecond boundary).
+3. **The error shape: `SyncRunsError::Journal(StorageError)`, a new
+   variant.** The journal insert's only write-side failure is the
+   statement (`insert`'s doc), folded losslessly into the sweep's
+   own `Sql` arm by a private `insert_error` helper; the remaining
+   `StorageError` members belong to open/migrate/read producers no
+   INSERT reaches, and they keep the original error whole under
+   `Journal` rather than launder through `Sql`. Consequences, all
+   recorded: `SyncRunsError`'s `PartialEq` derive became a hand-impl
+   (`StorageError` implements none; the vocabulary `Member` arms
+   compare by member as before, `Journal` by its Display — the arm
+   is unreachable through any current producer), and both app-layer
+   classifiers gained the arm (the production
+   `sync_runs_to_app_error`: the `Sql` member rides the SQLite
+   classifier, the rest the class-only fallback — the `Member`
+   arm's posture; the test-side twin `sync_runs_app_error_for_tests`
+   panics as a cannot-happen guard, its doc extended).
+
+The entry shape is the D-234 cancel precedent's verbatim
+(info/`Visibility::User`/`Outcome::Skipped`, the `sync_run` entity
+and the `sync_run_id` column, no `project_id`, no details — §10
+names no code for a process death; nobody decided anything) with the
+D-244 reuse refusals standing (not `aborted`/`cancelled`/`finished`).
+The entry is unmirrored twice over: its info/user/non-error shape is
+the one the mirror policy never echoes (D-051's family), and the
+sweep's transaction carries no `MirrorBuffer` at all — the file
+log's own `sync_runs_interrupted` count line stays the death's
+carrier, unchanged. Scope guards held untouched: `sync_cancel`
+journals nothing (D-210), the D-25 gate and the too-late latch write
+nothing, §9.4's texts stand, the mock `syncRun` gains no crash path.
+
+Frozen-zone deviation, recorded (Rule 10): the frontend half of the
+DoD — the TS mirror `ACTION_MEMBERS` 25 → 26 with the generator
+length pin, and the mock's vocabulary-count doc word — lives in
+`src/ipc/fixtures/generator.ts` (the mirror list, ~line 183) and
+`src/ipc/fixtures/generator.spec.ts` (the `toHaveLength` pin,
+~line 205), beside the mock files the same parallel task owns
+(`src/ipc/mock/**`, `src/ipc/contract.ts`, `src/bindings.ts`,
+`src/ipc/mode.spec.ts`) — all frozen zones (T-135's ownership this
+window); none of them was touched (the diff carries zero TS files).
+The mock twin stays at 25 until the mock card (6j5VP4HCr2hq5Pvw)
+lands the deferred member; the store's `Action::ALL.len() == 26` pin
+is the backend truth the mirror must catch up to.
+
+Tests (every oracle independent — the D-244 ruling's own literals
+and the D-234 shape, never an implementation mirror):
+
+- store, `action_log.rs`: the mapping table's "sync runs" category
+  carries the member (the label names all five lifecycle words), the
+  explicit `Action::ALL.len() == 26` pin, the round-trip identity,
+  and three near-miss rejections (`sync.run_interrupt` — the bare
+  verb, `sync.runinterrupted` — the merged word, `sync.run_interupted`
+  — the single-R misspelling of the stored spelling) beside the
+  D-234 list.
+- store, `tests/sync_runs.rs`: the two-corpse sweep test pins N
+  corpses → N entries in the sweep's transaction — exactly two
+  journal rows total, one per corpse (the action, level, visibility,
+  result, entity+id, id column, no project, no details, the ts's
+  DB-002 shape each), the terminal (`success`/`aborted`) runs
+  carrying no interrupted entry; the idempotence test pins the
+  second sweep writing no entry (one corpse, one entry, once).
+- ipc_tests: the census battery's Shape 5 — the crash form
+  (`sync.run_started` info/ok + `sync.run_interrupted` info/skipped,
+  the full entry shape, the row's `interrupted` verdict) over a
+  seeded corpse driven through the REAL `Db::mark_interrupted_runs`;
+  the fixture seeds both halves the crash leaves (the phase-0 row
+  and its bracket opener), a first draft that seeded the row alone
+  reddened on the missing `run_started` and was corrected — the
+  census multiset is the oracle.
+- sync_kill_tests: the shared startup-shape helper pins the entry
+  beside the marking on the REAL SIGKILL state — the corpse id read
+  before the sweep, exactly one `sync.run_interrupted` entry per
+  corpse (filtered by action + id: a sync_run_id-only filter counts
+  the run's whole journal — the draft's own bug, caught red), the
+  full shape; all five kill scenarios inherit the pin.
+- db_tests (the review round's additions, P2 of the round-1 report):
+  the one-mapper battery gains the `Journal` arm's both halves — the
+  reachable `Sql` member riding the SQLite classifier (`DiskFull` as
+  the representative class) and the class-only fallback with the
+  hostile stored text an `ActionLog` member's Display embeds proven
+  absent from the wire (the reason the fallback's `os_message` is
+  None); the assertion-side twin's second cannot-happen guard is a
+  `#[should_panic]` test of its own; and the one-transaction
+  semantics gets its failing-write half — a `BEFORE INSERT ON
+action_log` trigger staged to RAISE(ABORT) fails the REAL
+  `Db::mark_interrupted_runs` with `E_VALIDATION`/ConstraintViolation
+  and rolls the marking back whole (both corpses still `running`,
+  `finished_at` NULL, the journal empty), the trigger dropped, the
+  re-run taking both corpses (the retry posture the seam's doc
+  promises).
+
+Mutation battery (each mutation applied, the targeted suites run,
+the mutation reverted byte-for-byte, the restore re-run green):
+
+- M1 — the producer's insert dropped → red:
+  `mark_interrupted_runs_sweeps_every_running_row_and_no_terminal_one`,
+  `mark_interrupted_runs_is_idempotent_and_touches_no_project_row`
+  (store), `the_sync_journal_member_census_per_run_shape` (ipc), all
+  five `sync_kill_tests` (the helper's entry pin).
+- M2 — the entry's level flipped to error → red: the two-corpse
+  store sweep test (the shape pin), the ipc census.
+- M3 — the outcome flipped to ok → red: the same two.
+- M4 — the spelling broken (`"sync.run_interrupt"`) → red:
+  `the_sync_run_members_round_trip_and_reject_near_misses`, both
+  store sweep tests (the written string leaves the vocabulary the
+  read filters by).
+- M5 — the corpse-id selection moved after the bulk UPDATE → red:
+  both store sweep tests and the ipc census (the selection finds no
+  `running` rows — zero entries, the count pins fail).
+
+Checks at the landing (all exit-gated, CARGO_BUILD_JOBS=2):
+`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
+-- -D warnings`, `cargo test --workspace`, and D-195's
+`cargo test --doc --workspace` — all green; no TS file in the diff.
+
+Review round 1 (deepseek-v4.1-flash, report
+`/tmp/opencode/t-371/review-r1.md`, VERDICT: REQUEST_CHANGES — 0×P0,
+1×P1, 3×P2, 2×P3; the session rule is one round, fixes by amend):
+the reviewer verified D-244's compliance literally, re-ran the store
+suites, the census Shape 5, the five kill tests, clippy and fmt
+green, and judged the two readings defensible (the ts stamp, the
+producer override) and the `ids.len() == taken` argument sound. All
+seven findings taken:
+
+- _P1 (the phase-4 "journal dictionary" still said FIVE members /
+  three closers) TAKEN_ — the dictionary now says SIX and names the
+  interrupted closer with its producer and citation (the same
+  staleness the D-234 round-1 P2-1 caught for the previous landing;
+  rule 11's same-change duty).
+- _P2 (the `Journal` arms untested while the sibling arms are
+  pinned) TAKEN_ — the one-mapper battery gains the reachable `Sql`
+  member (the classifier's DiskFull class) and the class-only
+  fallback with the hostile-Display exclusion pin; the twin's second
+  `#[should_panic]` guard joins the first.
+- _P2 (the one-transaction semantics asserted in prose, never pinned;
+  one store-test comment claimed the harness ran in a transaction)_
+  TAKEN_ — the db_tests trigger battery fails the REAL sweep with
+  `E_VALIDATION`/ConstraintViolation, pins the whole rollback (both
+  corpses `running`, `finished_at` NULL, zero journal rows) and the
+  trigger-dropped retry; the store comment now states the harness
+  drives the function bare and names the seam test as the rollback
+  pin.
+- _P2 (the near-miss `"sync.interupted"` was neither single-T nor a
+  one-letter variant) TAKEN_ — the literal is
+  `"sync.run_interupted"` (a true single-R misspelling of the stored
+  spelling), the test doc and this entry's wording corrected.
+- _P3 (the fallback forwarded the inner Display whole, contradicting
+  "class-only") TAKEN_ — `os_message` is None now; the hostile-text
+  pin proves the exclusion.
+- _P3 (the D-250 title's "closes every started bracket" ignored the
+  D-25 gate's bracket-alone) TAKEN_ — the title says "crash-left",
+  and ARCHITECTURE's invariant sentence scopes to "that reaches a
+  terminal" with the gate carve-out cited.
+- _P3 (the frozen-zone paragraph named files that do not carry the
+  mirror) TAKEN_ — the record now names
+  `src/ipc/fixtures/generator.ts` and `generator.spec.ts` (the
+  mirror's and the length pin's real homes) beside the mock files.

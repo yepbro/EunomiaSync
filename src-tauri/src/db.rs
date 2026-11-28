@@ -489,7 +489,11 @@ impl Db {
     /// classifier for [`eunomia_store::sync_runs::SyncRunsError::Sql`]
     /// (the sweep decodes no vocabulary cell, so the `Member` arm is
     /// unreachable through this writer and maps to the class-only
-    /// fallback).
+    /// fallback). Since T-371/D-244 the sweep also journals one
+    /// `sync.run_interrupted` entry per corpse run in this same
+    /// transaction: its insert failure rides the classifier's
+    /// `Journal` arm (in practice the `Sql` member — the same
+    /// statement-failure classification).
     pub(crate) fn mark_interrupted_runs(&self, finished_at: &str) -> Result<usize, AppError> {
         let mut connection = lock_recovering_poison(&self.connection);
         let transaction = connection
@@ -1248,6 +1252,28 @@ pub(crate) fn sync_runs_to_app_error(error: SyncRunsError) -> AppError {
             });
             app_error
         }
+        // The sweep's journal entry failed to insert (T-371/D-244):
+        // the journal's `insert` has one write-side failure — the
+        // statement (its doc) — so the `Sql` member is the reachable
+        // arm and rides the same classifier as any statement error;
+        // a non-SQL storage member keeps the class-only fallback (the
+        // `Member` arm's posture: a §7.10 code over class text, the
+        // user content out — `os_message` stays None because a
+        // storage error's own Display can embed a stored value's
+        // text, exactly what the `Member` arm's hostile-value pin
+        // excludes from the wire).
+        SyncRunsError::Journal(source) => match source {
+            eunomia_store::storage::StorageError::Sql(sql) => sqlite_error_to_app_error(sql),
+            _ => {
+                let mut app_error = AppError::new(ErrorCode::DbLocked);
+                app_error.details = Some(ErrorDetails {
+                    os_code: None,
+                    os_kind: Some("SyncRunsJournalWrite".to_owned()),
+                    os_message: None,
+                });
+                app_error
+            }
+        },
     }
 }
 
@@ -1287,10 +1313,13 @@ pub(crate) fn backup_records_to_app_error(error: BackupRecordsError) -> AppError
 ///
 /// # Panics
 ///
-/// Panics if `error` carries the `Member` envelope — unreachable
-/// from the suites, which read back only rows they wrote through
-/// the sanctioned repositories, so the arm is a cannot-happen
-/// guard: the panic names the arm and embeds the error's `Display`
+/// Panics if `error` carries the `Member` or `Journal` envelope —
+/// unreachable from the suites, which read back only rows they wrote
+/// through the sanctioned repositories (and only the sweep's own
+/// write path journals since T-371/D-244, its failures riding the
+/// production mapper [`sync_runs_to_app_error`], never this helper) —
+/// so the arms are cannot-happen guards: the panic names the arm and
+/// embeds the error's `Display`
 /// (the offending value included, deliberately — assertion-side
 /// wording that never reaches the wire; the wire's class-only rule
 /// stays in [`sync_runs_to_app_error`], SEC-008). The guard is
@@ -1303,6 +1332,9 @@ pub(crate) fn sync_runs_app_error_for_tests(error: SyncRunsError) -> AppError {
     match error {
         error @ SyncRunsError::Member { .. } => panic!(
             "the assertion-side sync-run read hit the `Member` envelope, which the suites cannot produce (rows are read back through the sanctioned writers): {error}"
+        ),
+        error @ SyncRunsError::Journal(_) => panic!(
+            "the assertion-side sync-run read hit the `Journal` envelope, which the suites cannot produce (only the sweep's own write path journals, and its failures ride the production mapper): {error}"
         ),
         error @ SyncRunsError::Sql(_) => sync_runs_to_app_error(error),
     }

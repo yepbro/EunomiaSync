@@ -665,6 +665,51 @@ fn sync_runs_failures_map_to_the_wire_through_the_one_mapper() {
         record_wire["details"]["os_message"],
         serde_json::json!("a stored status cell is outside its vocabulary")
     );
+
+    // The `Journal` arm (T-371/D-244): the sweep's journal insert
+    // failure. The reachable member — `insert`'s `Sql` — rides the
+    // same SQLite classifier the `Sql` arm rides (the fold is
+    // lossless, DiskFull as the representative class); a non-SQL
+    // storage member keeps the class-only fallback, and the hostile
+    // stored text an `ActionLog` member's Display embeds appears
+    // nowhere in the wire — the `Member` arm's own exclusion, the
+    // reason the fallback's `os_message` stays None.
+    let journal_sql = sync_runs_to_app_error(SyncRunsError::Journal(
+        eunomia_store::storage::StorageError::Sql(rusqlite::Error::SqliteFailure(
+            SqliteError::new(SQLITE_FULL),
+            Some("the journal table says no".to_owned()),
+        )),
+    ));
+    let journal_wire =
+        serde_json::to_value(&journal_sql).expect("a classified error must serialize");
+    assert_eq!(journal_wire["code"], serde_json::json!("E_DISK_FULL"));
+    assert_eq!(
+        journal_wire["message_key"],
+        serde_json::json!("errors.disk_full")
+    );
+    assert_eq!(
+        journal_wire["details"]["os_kind"],
+        serde_json::json!("DiskFull")
+    );
+
+    let hostile = sync_runs_to_app_error(SyncRunsError::Journal(
+        eunomia_store::storage::StorageError::ActionLog {
+            source: eunomia_store::action_log::ActionLogError::TsCell {
+                found: "corrupt-ts<script>".to_owned(),
+            },
+        },
+    ));
+    let hostile_wire = serde_json::to_value(&hostile).expect("the fallback must serialize");
+    assert_eq!(hostile_wire["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(
+        hostile_wire["details"]["os_kind"],
+        serde_json::json!("SyncRunsJournalWrite")
+    );
+    let hostile_text = hostile_wire.to_string();
+    assert!(
+        !hostile_text.contains("corrupt-ts<script>"),
+        "the storage error's own Display must not enter the class-only wire, got: {hostile_text}"
+    );
 }
 
 #[test]
@@ -714,6 +759,21 @@ fn the_assertion_side_helper_panics_on_the_unreachable_member_envelope() {
     });
 }
 
+#[test]
+#[should_panic(expected = "hit the `Journal` envelope")]
+fn the_assertion_side_helper_panics_on_the_unreachable_journal_envelope() {
+    // The twin's second cannot-happen guard (T-371/D-250): only the
+    // sweep's own write path journals, and its failures ride the
+    // production mapper — a `Journal` envelope reaching the
+    // assertion-side helper is the same loud-panic contract, pinned
+    // the same way the `Member` guard above is.
+    let _ = sync_runs_app_error_for_tests(eunomia_store::sync_runs::SyncRunsError::Journal(
+        eunomia_store::storage::StorageError::JournalMode {
+            path: std::path::PathBuf::from("/data/eunomiasync.db"),
+            mode: "delete".to_owned(),
+        },
+    ));
+}
 #[test]
 fn setup_opens_and_manages_the_database_after_logging() {
     // Arrange & Act: `lib.rs`, compile-time constant, with comments
@@ -3079,6 +3139,105 @@ fn the_interrupted_sweep_marks_corpse_rows_over_the_db_seam() {
         again, 0,
         "nothing is left running — the sweep is idempotent"
     );
+    drop(db);
+}
+
+#[test]
+fn a_failed_journal_insert_rolls_the_interrupted_sweep_back_whole() {
+    // The sweep's one-transaction semantics (T-371/D-244, the
+    // project_archive_tests.rs trigger idiom): the marking and the
+    // per-corpse journal entries share the ONE
+    // `Db::mark_interrupted_runs` transaction (D-037/D-051 — the row
+    // and its journal claim commit or vanish as one set), so a
+    // journal insert staged to abort by a trigger rolls the marking
+    // back with it — every corpse stays `running` with `finished_at`
+    // NULL, and the journal claims nothing. The constraint abort maps
+    // through the shared classifier (`E_VALIDATION` with the SQLite
+    // facts in details). The retry posture the seam's doc promises
+    // ("the next restart retries the idempotent sweep") closes the
+    // test: the trigger dropped, the re-run takes both corpses.
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    crate::data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout must work");
+    let db = Db::open(temp.path()).expect("opening a fresh database must work");
+    let seeder = db.clone();
+    async_runtime::block_on(seeder.run(|tx| {
+        tx.execute_batch(
+            "INSERT INTO sync_runs (id, started_at, status) VALUES \
+                 ('corpse-1', '2026-11-21T12:00:00.000Z', 'running'); \
+             INSERT INTO sync_runs (id, started_at, status) VALUES \
+                 ('corpse-2', '2026-11-21T12:05:00.000Z', 'running'); \
+             CREATE TRIGGER reject_every_journal_entry BEFORE INSERT ON action_log
+             BEGIN SELECT RAISE(ABORT, 'test: reject'); END;",
+        )
+        .map_err(sqlite_error_to_app_error)?;
+        Ok(())
+    }))
+    .expect("planting the corpses and the trigger must work");
+
+    let error = db
+        .mark_interrupted_runs("2026-11-22T08:00:00.000Z")
+        .expect_err("the staged abort must fail the sweep");
+    assert_eq!(
+        error.code.as_str(),
+        "E_VALIDATION",
+        "the constraint abort maps through the base classifier: {error:?}"
+    );
+    assert_eq!(
+        error.details.as_ref().and_then(|d| d.os_kind.as_deref()),
+        Some("ConstraintViolation"),
+        "the SQLite facts travel in details: {error:?}"
+    );
+
+    // The rollback: no partial state anywhere — both corpses are
+    // still `running` with no finish stamp, and the journal is empty.
+    let reader = db.clone();
+    let rows: Vec<(String, String, Option<String>)> = async_runtime::block_on(reader.run(|tx| {
+        let mut statement = tx
+            .prepare("SELECT id, status, finished_at FROM sync_runs ORDER BY started_at")
+            .map_err(sqlite_error_to_app_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .map_err(sqlite_error_to_app_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_error_to_app_error)?;
+        Ok(rows)
+    }))
+    .expect("reading the rows back must work");
+    assert_eq!(
+        rows,
+        vec![
+            ("corpse-1".to_owned(), "running".to_owned(), None),
+            ("corpse-2".to_owned(), "running".to_owned(), None),
+        ],
+        "the marking rolled back with the entries — no corpse is half-taken"
+    );
+    let journal: i64 = async_runtime::block_on(reader.run(|tx| {
+        tx.query_row("SELECT COUNT(*) FROM action_log", [], |row| row.get(0))
+            .map_err(sqlite_error_to_app_error)
+    }))
+    .expect("reading the journal count must work");
+    assert_eq!(journal, 0, "no entry claimed an interruption");
+
+    // The retry: the trigger dropped, the re-run takes both corpses —
+    // the sweep's own idempotence over the failed attempt's leftovers
+    // (there are none: the whole attempt rolled back).
+    async_runtime::block_on(reader.run(|tx| {
+        tx.execute_batch("DROP TRIGGER reject_every_journal_entry;")
+            .map_err(sqlite_error_to_app_error)?;
+        Ok(())
+    }))
+    .expect("dropping the trigger must work");
+    let taken = db
+        .mark_interrupted_runs("2026-11-22T09:00:00.000Z")
+        .expect("the retried sweep must work");
+    assert_eq!(taken, 2, "the retry takes exactly the two corpses");
     drop(db);
 }
 // ---- T-324: the commit-aware journal mirror (D-228) ------------------------

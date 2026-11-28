@@ -135,7 +135,11 @@
 //! same input. The startup WIRING (that the tail calls it) is
 //! D-147's marker pin and stays there: the real `setup` hook cannot
 //! launch under a unit harness (the house posture), and this suite's
-//! subject is the crash state, not the launch.
+//! subject is the crash state, not the launch. The sweep's own
+//! journaling (T-371/D-244) rides the same call: the helper asserts
+//! the one `sync.run_interrupted` entry per corpse beside the
+//! marking, so every crash scenario here pins the crash form of the
+//! census invariant on the real crash state.
 //!
 //! T-F2's "on the next sync, the temp file is deleted" is read with
 //! §9.4 phase 1 step 7's own rule in view: the sweep deletes debris
@@ -1113,9 +1117,15 @@ fn last_success(world: &World) -> Option<String> {
 /// call `start_database_session` (lib.rs's session tail) makes. The
 /// parent process IS the next process over the crashed one; the
 /// startup wiring itself is D-147's marker pin. Answers the recovery
-/// stamp it passed, and asserts exactly the one corpse row was taken.
+/// stamp it passed, and asserts exactly the one corpse row was taken
+/// — and exactly one `sync.run_interrupted` journal entry for it
+/// (T-371/D-244: N corpses → N entries, the crash form of the
+/// census invariant, pinned here on the REAL crash state).
 fn mark_interrupted_runs_the_way_startup_does(world: &World) -> String {
     let database = database_of(world);
+    // The corpse's own id, read BEFORE the sweep names it — the
+    // entry the sweep writes must answer to exactly this run.
+    let corpse_id = newest_run_row(world).0;
     let stamp = eunomia_store::values::now_utc();
     let taken = database
         .mark_interrupted_runs(&stamp)
@@ -1124,6 +1134,47 @@ fn mark_interrupted_runs_the_way_startup_does(world: &World) -> String {
         taken, 1,
         "the sweep took exactly the killed run's corpse row (§9.4 recovery)"
     );
+    // The journal half (T-371/D-244): the sweep's own transaction
+    // journaled the crash form's closing half for exactly this run —
+    // the D-234 cancel shape minus the decision nobody made
+    // (info/user/skipped, the `sync_run` entity and id column, no
+    // project, no details — §10 names no code for a process death).
+    let journal = tauri::async_runtime::block_on(database.run(|tx| {
+        eunomia_store::action_log::recent(tx, 200).map_err(|error| {
+            crate::db::sqlite_error_to_app_error(match error {
+                eunomia_store::storage::StorageError::Sql(sql) => sql,
+                other => rusqlite::Error::InvalidParameterName(other.to_string()),
+            })
+        })
+    }))
+    .expect("reading the journal must work");
+    let entries: Vec<&eunomia_store::action_log::LogRecord> = journal
+        .iter()
+        .filter(|record| {
+            record.action.as_str() == "sync.run_interrupted"
+                && record.sync_run_id.as_deref() == Some(corpse_id.as_str())
+        })
+        .collect();
+    assert_eq!(
+        entries.len(),
+        1,
+        "the sweep journaled exactly one entry for the corpse run \
+         (T-371/D-244: one entry per corpse, in the sweep's transaction)"
+    );
+    let entry = entries[0];
+    assert_eq!(entry.action.as_str(), "sync.run_interrupted");
+    assert_eq!(entry.level.as_str(), "info");
+    assert_eq!(entry.visibility.as_str(), "user");
+    assert_eq!(entry.result.as_str(), "skipped");
+    assert_eq!(
+        entry.entity,
+        Some((
+            eunomia_store::action_log::EntityType::SyncRun,
+            corpse_id.clone()
+        ))
+    );
+    assert_eq!(entry.project_id, None, "an interruption is about the run");
+    assert_eq!(entry.details, None, "no §10 code names a process death");
     stamp
 }
 

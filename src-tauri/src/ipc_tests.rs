@@ -12550,13 +12550,14 @@ fn the_summary_carries_the_skip_and_failure_codes_by_name() {
 }
 
 // ---------------------------------------------------------------------------
-// The sync journal (T-124, LOG-001…004, §10, S10, D-223, T-337/D-234):
-// the run's bracket (start, then one of finish/abort/cancel as the
-// closing half), the per-project entries with §10's full field list,
-// the backup-creation entries, and the cancel entries of a
-// backup-failure abort and a user cancel. The battery here drives
-// the REAL command; the phase suites pin each producer's own
-// transaction discipline.
+// The sync journal (T-124, LOG-001…004, §10, S10, D-223, T-337/D-234,
+// T-371/D-244): the run's bracket (start, then one of
+// finish/abort/cancel/interrupt as the closing half — the interrupted
+// crash form the recovery sweep writes), the per-project entries with
+// §10's full field list, the backup-creation entries, and the cancel
+// entries of a backup-failure abort and a user cancel. The battery
+// here drives the REAL command; the phase suites pin each producer's
+// own transaction discipline.
 // ---------------------------------------------------------------------------
 
 /// The run's journal entries as full records (newest first, filtered
@@ -13034,6 +13035,109 @@ fn the_sync_journal_member_census_per_run_shape() {
                 "os_code": 28
             })),
             "S10's cancel entry carries §10's field list"
+        );
+        drop(app);
+        drop(temp);
+    }
+    // Shape 5 — the crash form (T-371/D-244): the bracket and the
+    // recovery sweep's interrupted entry, the one terminal no
+    // deliberate stop writes. The corpse is seeded through the run's
+    // own phase-0 writer (a `running` row over the project), and the
+    // sweep is driven the way the startup tail drives it — the real
+    // `Db::mark_interrupted_runs`, whose one transaction commits the
+    // marking and the entries together.
+    {
+        let (temp, app) = sync_app();
+        let repos = temp.path().join("repos");
+        std::fs::create_dir(&repos).expect("the repos root must be creatable");
+        let (project, repo) = sync_repo_project(
+            &app,
+            &repos,
+            35,
+            eunomia_store::settings::Scheme::A,
+            eunomia_store::settings::BaseName::AgentsMd,
+        );
+        let database = sync_database_of(&app);
+        let target = repo.join("AGENTS.md");
+        let target_path = target.display().to_string();
+        let build_hash = "1".repeat(64);
+        let corpse = tauri::async_runtime::block_on(database.run({
+            let project = project.clone();
+            move |tx| {
+                let run = eunomia_store::sync_runs::create_running(
+                    tx,
+                    "2026-01-01T00:00:00.000Z",
+                    &[eunomia_store::sync_runs::NewSyncRunProject {
+                        project_id: &project,
+                        target_path: &target_path,
+                        build_hash: &build_hash,
+                    }],
+                )
+                .map_err(crate::db::sync_runs_to_app_error)?;
+                // The bracket's opening half, exactly the phase-0
+                // producer's shape (sync_phase0's own entry:
+                // info/user/ok, the `sync_run` entity and id column)
+                // — the crash state is a run that STARTED and never
+                // finished, so the fixture seeds both halves the
+                // process left behind.
+                let mut entry = eunomia_store::action_log::LogEntry::new(
+                    eunomia_store::action_log::Action::SyncRunStarted,
+                    eunomia_store::action_log::Level::Info,
+                    eunomia_store::action_log::Visibility::User,
+                    eunomia_store::action_log::Outcome::Ok,
+                );
+                entry.entity = Some(eunomia_store::action_log::Entity {
+                    kind: eunomia_store::action_log::EntityType::SyncRun,
+                    id: run.id.as_str(),
+                });
+                entry.sync_run_id = Some(run.id.as_str());
+                eunomia_store::action_log::insert(tx, &entry)
+                    .map_err(crate::commands::activity_log_to_app_error)?;
+                Ok(run)
+            }
+        }))
+        .expect("seeding the corpse must work");
+        let taken = database
+            .mark_interrupted_runs(&eunomia_store::values::now_utc())
+            .expect("the startup sweep must work");
+        assert_eq!(taken, 1, "exactly the corpse was taken");
+        let journal = sync_journal_of(&app, &corpse.id);
+        assert_eq!(
+            journal
+                .iter()
+                .map(|record| (
+                    record.action.as_str(),
+                    record.level.as_str(),
+                    record.result.as_str(),
+                    record.project_id.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("sync.run_interrupted", "info", "skipped", None),
+                ("sync.run_started", "info", "ok", None),
+            ],
+            "the crash form's members: the bracket and the sweep's interrupted entry"
+        );
+        // The entry's own shape (the D-244 reading): the `sync_run`
+        // entity and id column; `user` visibility (the Activity
+        // window's own data); no details (§10 names no code for a
+        // process death); no project (an interruption is about the
+        // run). The run row itself went `interrupted` — the row and
+        // the entry tell one story.
+        assert_eq!(
+            journal[0].entity,
+            Some((
+                eunomia_store::action_log::EntityType::SyncRun,
+                corpse.id.clone()
+            ))
+        );
+        assert_eq!(journal[0].visibility.as_str(), "user");
+        assert_eq!(journal[0].details, None);
+        assert_eq!(journal[0].sync_run_id.as_deref(), Some(corpse.id.as_str()));
+        assert_eq!(
+            sync_all_runs(&app),
+            vec![(corpse.id.clone(), "interrupted".to_owned())],
+            "the corpse is the crash-recovery verdict, the sweep's own marking"
         );
         drop(app);
         drop(temp);

@@ -17,7 +17,9 @@
 //! 4's finisher (`finish_run`: the counted verdict, the counters and
 //! `finished_at` — and with it MAIN-027's derived last-success time,
 //! [`last_success_finished_at`]), the startup crash-recovery sweep
-//! (`mark_interrupted_runs`: §9.4's "recovery after a crash"), plus
+//! (`mark_interrupted_runs`: §9.4's "recovery after a crash" — the
+//! marking plus, since T-371/D-244, one `sync.run_interrupted`
+//! journal entry per corpse run in the same transaction), plus
 //! the reads the later phases and the history UI will consume. The
 //! startup pass that fires the recovery belongs to the app layer's
 //! startup sequence, exactly the way `projects.rs` hands
@@ -79,6 +81,8 @@ use std::fmt;
 
 use rusqlite::Connection;
 
+use crate::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert};
+use crate::storage::StorageError;
 use crate::values::new_id;
 
 // ---- Vocabularies -------------------------------------------------------------
@@ -241,8 +245,12 @@ impl SyncRunProjectStatus {
 /// [`SyncRunsError::Sql`] arm through a `From` impl so `?` composes
 /// inside the repositories. `PartialEq` for the tests' exact-value
 /// assertions (the decoded vocabulary arms compare by member, not by
-/// source error).
-#[derive(Debug, PartialEq)]
+/// source error) — hand-rolled because the derive cannot hold since
+/// T-371/D-244: the [`SyncRunsError::Journal`] arm's `StorageError`
+/// implements none, and the arm is compared by its display (it is
+/// unreachable through any current producer; two different storage
+/// failures spell differently).
+#[derive(Debug)]
 pub enum SyncRunsError {
     /// A stored cell holds a value outside its closed vocabulary
     /// (`status` of either table). Every writer goes through these
@@ -260,6 +268,14 @@ pub enum SyncRunsError {
     /// refuses; a duplicate project in one run's input hitting the
     /// composite PRIMARY KEY), a closed connection, a tampered schema.
     Sql(rusqlite::Error),
+    /// The journal entry a sync-runs writer produces failed to insert
+    /// (the D-244 sweep's one `sync.run_interrupted` entry per corpse
+    /// run): the storage error kept whole instead of folded, so the
+    /// failure's own name survives — in practice always the
+    /// [`StorageError::Sql`] member (the journal's `insert` has no
+    /// other write-side failure, its doc), the remaining members
+    /// belonging to open/migrate/read producers no INSERT reaches.
+    Journal(StorageError),
 }
 
 impl fmt::Display for SyncRunsError {
@@ -269,6 +285,7 @@ impl fmt::Display for SyncRunsError {
                 write!(f, "{found:?} is not a valid {column} value")
             }
             SyncRunsError::Sql(err) => write!(f, "database error: {err}"),
+            SyncRunsError::Journal(err) => write!(f, "journal entry failed: {err}"),
         }
     }
 }
@@ -277,7 +294,28 @@ impl std::error::Error for SyncRunsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             SyncRunsError::Sql(err) => Some(err),
+            SyncRunsError::Journal(err) => Some(err),
             _ => None,
+        }
+    }
+}
+
+impl PartialEq for SyncRunsError {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Member {
+                    column: a,
+                    found: b,
+                },
+                Self::Member {
+                    column: c,
+                    found: d,
+                },
+            ) => a == c && b == d,
+            (Self::Sql(a), Self::Sql(b)) => a == b,
+            (Self::Journal(a), Self::Journal(b)) => a.to_string() == b.to_string(),
+            _ => false,
         }
     }
 }
@@ -953,6 +991,31 @@ pub fn finish_run(
 /// startup, and the sweep answers `Ok(0)` for it. Idempotent by the
 /// same scoping: a second pass (the next restart) matches no row.
 ///
+/// The sweep also journals (T-371/D-244): ONE
+/// [`Action::SyncRunInterrupted`](crate::action_log::Action::SyncRunInterrupted)
+/// entry per corpse run, so the crash becomes the one terminal a
+/// journal reader can see — every `sync.run_started` bracket now
+/// carries exactly one closing entry, the crash form
+/// (`run_started` + `run_interrupted`) beside the three deliberate
+/// ones (finish/abort/cancel). The corpse ids are selected BEFORE
+/// the bulk UPDATE (the UPDATE's own `WHERE status = 'running'`
+/// re-derives the same set inside this transaction — one connection,
+/// D-037, nothing can interleave between the statements), and the
+/// entries are inserted after the row they describe (the D-234
+/// order), inside the same caller transaction — a rolled-back sweep
+/// leaves neither the marking nor the entries. The entry carries the
+/// D-234 cancel shape — info/`Visibility::User`/`Outcome::Skipped`,
+/// the `sync_run` entity and `sync_run_id` column, no `project_id`,
+/// no details (§10 names no code for a process death; nobody decided
+/// anything, so it is not an error level) — and its `ts` is
+/// [`insert`]'s own stamp: the sweep runs synchronously at recovery,
+/// so the stamp IS the recovery moment, the row's `finished_at`
+/// semantics (when the run became terminal). The entry is unmirrored
+/// (the D-051 family): its info/user/non-error shape is the one the
+/// mirror policy never echoes, and the file log already carries the
+/// death through its own count line (`sync_runs_interrupted`, the
+/// app layer's, unchanged here).
+///
 /// What the sweep deliberately does NOT write:
 ///
 /// - `error_code`/`details` stay NULL (a `running` row carries them
@@ -970,6 +1033,12 @@ pub fn finish_run(
 ///   rows too — so every terminal row carries it (the summary DTO's
 ///   documented invariant, and the fact MAIN-027's derived read
 ///   filters by `success` alone).
+/// - No journal entry for anything but the corpse run itself: the
+///   per-project crash rows stay unjournalled (the pipeline's own
+///   rows are the record), the D-25 gate and the too-late latch
+///   write nothing (D-234's scope guards), and `sync_cancel` still
+///   journals nothing (D-210 — the second half of D-234 point 5,
+///   untouched).
 ///
 /// `finished_at` is the **caller's** timestamp (the
 /// [`create_running`]/[`abort_run`] contract: the app layer captures
@@ -983,20 +1052,79 @@ pub fn finish_run(
 /// two moments every `running` row is a corpse by definition (no
 /// command of this process can hold the flag yet: startup has served
 /// nothing, recovery mode never managed a `Db`), the precondition a
-/// deferred/spawned pass cannot promise (T-258, D-147).
+/// deferred/spawned pass cannot promise (T-258, D-147). Both callers
+/// behave alike by construction: the journaling lives HERE, in the
+/// one function they share — D-051's producer rule reads the sweep
+/// itself as the crash fact's producer (the owner's D-244 reading;
+/// the dead run cannot journal, and no command task exists to do it
+/// for it).
 ///
 /// # Errors
 ///
-/// Returns [`SyncRunsError::Sql`] when the statement fails. Zero
-/// matched rows is `Ok(0)`, not an error (see above).
+/// Returns [`SyncRunsError::Sql`] when a statement fails and
+/// [`SyncRunsError::Journal`] when a journal insert fails (its
+/// [`StorageError`] kept whole; in practice the `Sql` member — see
+/// the variant). Zero matched rows is `Ok(0)`, not an error (see
+/// above) — and writes no entry, the healthy-startup silence.
 pub fn mark_interrupted_runs(conn: &Connection, finished_at: &str) -> Result<usize, SyncRunsError> {
-    conn.execute(
-        "UPDATE sync_runs \
+    // The corpse ids, before the bulk UPDATE (D-244): the entries
+    // name the runs the sweep is about to take, and the UPDATE's own
+    // WHERE clause re-derives the same set inside this transaction.
+    // The order is the runs table's own (started_at, id — the D-054
+    // ordering), so the entries' insert order is deterministic.
+    let corpse_ids: Vec<String> = {
+        let mut statement = conn
+            .prepare("SELECT id FROM sync_runs WHERE status = 'running' ORDER BY started_at, id")
+            .map_err(SyncRunsError::Sql)?;
+        statement
+            .query_map([], |row| row.get(0))
+            .map_err(SyncRunsError::Sql)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(SyncRunsError::Sql)?
+    };
+    let taken = conn
+        .execute(
+            "UPDATE sync_runs \
          SET status = 'interrupted', finished_at = ?1 \
          WHERE status = 'running'",
-        rusqlite::params![finished_at],
-    )
-    .map_err(SyncRunsError::Sql)
+            rusqlite::params![finished_at],
+        )
+        .map_err(SyncRunsError::Sql)?;
+    // One entry per corpse, after the row it describes (the D-234
+    // producer order): the bracket's crash-form closing half, the
+    // D-234 cancel shape minus the decision nobody made. Insert's
+    // own ts stamp is the recovery moment (the sweep runs
+    // synchronously at recovery — the row's finished_at semantics).
+    for id in &corpse_ids {
+        let mut entry = LogEntry::new(
+            Action::SyncRunInterrupted,
+            Level::Info,
+            Visibility::User,
+            Outcome::Skipped,
+        );
+        entry.entity = Some(Entity {
+            kind: EntityType::SyncRun,
+            id,
+        });
+        entry.sync_run_id = Some(id);
+        insert(conn, &entry).map_err(insert_error)?;
+    }
+    Ok(taken)
+}
+
+/// Folds the journal insert's failure into the sweep's own error
+/// type. `insert`'s only write-side failure is the statement itself
+/// (its doc: a failing write surfaces as [`StorageError::Sql`] — the
+/// enums only produce members, so no CHECK rejection exists), so the
+/// lossless fold is the `Sql` member; the remaining `StorageError`
+/// members belong to open/migrate/read producers no INSERT reaches,
+/// and they keep the original error whole under
+/// [`SyncRunsError::Journal`] rather than pretend to classify them.
+fn insert_error(err: StorageError) -> SyncRunsError {
+    match err {
+        StorageError::Sql(sql) => SyncRunsError::Sql(sql),
+        other => SyncRunsError::Journal(other),
+    }
 }
 
 /// MAIN-027's overall time of the last successful sync (§9.4 phase 4

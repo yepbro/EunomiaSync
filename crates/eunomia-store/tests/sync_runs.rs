@@ -50,6 +50,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use eunomia_store::action_log;
 use eunomia_store::projects::{AddedVia, NewProject};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
@@ -1293,6 +1294,65 @@ fn mark_interrupted_runs_sweeps_every_running_row_and_no_terminal_one() {
         );
         assert_eq!(row.projects_failed, 0);
     }
+    // The journal half (T-371/D-244): one `sync.run_interrupted`
+    // entry per corpse, journaled by the same sweep call the marking
+    // ran in — the entries join the caller's transaction like every
+    // writer here (D-037/D-051), so in production (the app layer's
+    // one transaction per sweep) a rolled-back sweep leaves neither
+    // the marking nor the entries; this harness drives the store
+    // function bare (autocommit), and the rollback half is pinned by
+    // the db_tests seam test with the refusing trigger. The shape is
+    // the D-234 cancel precedent's: info/user/skipped, the `sync_run`
+    // entity and id column, no project, no details (§10 names no code
+    // for a process death); the ts is the recovery pass's own stamp
+    // (the row's finished_at semantics — when the run became
+    // terminal), so the pin is the DB-002 shape, not the caller's
+    // literal.
+    let journal = action_log::recent(&conn, 100).expect("the journal should read");
+    let interrupted: Vec<&action_log::LogRecord> = journal
+        .iter()
+        .filter(|record| record.action.as_str() == "sync.run_interrupted")
+        .collect();
+    assert_eq!(
+        interrupted.len(),
+        2,
+        "one interrupted entry per corpse run, no others"
+    );
+    for corpse in [&first, &second] {
+        let entry = interrupted
+            .iter()
+            .find(|record| record.sync_run_id.as_deref() == Some(corpse.id.as_str()))
+            .expect("each corpse's own interrupted entry");
+        assert_eq!(entry.action.as_str(), "sync.run_interrupted");
+        assert_eq!(entry.level.as_str(), "info");
+        assert_eq!(entry.visibility.as_str(), "user");
+        assert_eq!(entry.result.as_str(), "skipped");
+        assert_eq!(
+            entry.entity,
+            Some((action_log::EntityType::SyncRun, corpse.id.clone()))
+        );
+        assert_eq!(entry.project_id, None, "an interruption is about the run");
+        assert_eq!(entry.details, None, "no §10 code names a process death");
+        assert!(
+            eunomia_store::values::is_db002_shape(&entry.ts),
+            "the entry's ts is the recovery moment's DB-002 shape, got {:?}",
+            entry.ts
+        );
+    }
+    // The terminals keep exactly what their own writers wrote: the
+    // sweep journals nothing for them (the scoping is the source
+    // state's — `running` alone). In this suite no producer task
+    // exists, so the journal holds EXACTLY the sweep's two entries —
+    // the N corpses → N entries pin at its strongest.
+    assert_eq!(journal.len(), 2, "the sweep's two entries and nothing else");
+    for terminal in [&finished.id, &aborted.id] {
+        assert!(
+            !interrupted
+                .iter()
+                .any(|record| record.sync_run_id.as_deref() == Some(terminal.as_str())),
+            "the sweep journals no interrupted entry for a terminal run"
+        );
+    }
     let kept = get(&conn, &finished.id)
         .expect("reading the finished run should work")
         .expect("the finished run must persist");
@@ -1331,6 +1391,18 @@ fn mark_interrupted_runs_is_idempotent_and_touches_no_project_row() {
     let second = mark_interrupted_runs(&conn, RECOVERED_AT).expect("the second sweep should work");
 
     assert_eq!(second, 0, "nothing is left running after the first sweep");
+    // And the second sweep journals nothing either (T-371/D-244): the
+    // crash entry is per TAKEN corpse, and no corpse was taken — the
+    // journal holds exactly the first sweep's one entry.
+    let journal = action_log::recent(&conn, 100).expect("the journal should read");
+    assert_eq!(
+        journal
+            .iter()
+            .filter(|record| record.action.as_str() == "sync.run_interrupted")
+            .count(),
+        1,
+        "the idempotent sweep adds no entry — one corpse, one entry, once"
+    );
     let row = get(&conn, &corpse.id)
         .expect("reading the corpse should work")
         .expect("the corpse must persist");

@@ -341,9 +341,10 @@ pub enum Action {
     /// A heading was deleted (physical delete, §6.4).
     HeadingDeleted,
     // LOG-001…004: "sync runs and their results per project" — the
-    // run's own lifecycle entries (start, finish, abort, cancel —
-    // T-124/D-223 added the start and the abort beside D-051's
-    // finish, T-337/D-234 the cancel) plus one entry per project.
+    // run's own lifecycle entries (start, finish, abort, cancel,
+    // interrupt — T-124/D-223 added the start and the abort beside
+    // D-051's finish, T-337/D-234 the cancel, T-371/D-244 the
+    // interrupted crash form) plus one entry per project.
     /// A sync run started (§9.4 phase 0's record; the run-level
     /// bracket's opening half).
     SyncRunStarted,
@@ -362,6 +363,19 @@ pub enum Action {
     /// no code that names a user decision) and lands at
     /// info/`Outcome::Skipped`, the unmirrored Activity-window shape.
     SyncRunCancelled,
+    /// A sync run the startup recovery sweep found still `running` —
+    /// a process death took the app mid-run (§9.4's "recovery after
+    /// a crash"; T-371/D-244): the crash form of the bracket's
+    /// closing half, closing the `sync.run_started` entry no
+    /// deliberate terminal ever closed. Nobody decided anything (the
+    /// D-234 point-5 literal — not `aborted`, not `cancelled`, not
+    /// `finished`: §10 names no code for a process death), so the
+    /// entry carries no `Details::Failure` and lands at
+    /// info/`Outcome::Skipped`, the unmirrored Activity-window shape;
+    /// its producer is the recovery sweep, not the dead run, and its
+    /// `ts` carries the row's `finished_at` semantics — the recovery
+    /// moment the sweep marked the corpse at.
+    SyncRunInterrupted,
     /// One project's outcome inside a sync run.
     SyncProjectResult,
     /// LOG-001…004: "backup creation" (BKP target-file copies; the
@@ -389,7 +403,7 @@ pub enum Action {
 
 impl Action {
     /// Every member, in the order the module docs group them.
-    pub const ALL: [Action; 25] = [
+    pub const ALL: [Action; 26] = [
         Action::ProjectAdded,
         Action::ProjectChanged,
         Action::ProjectArchived,
@@ -411,6 +425,7 @@ impl Action {
         Action::SyncRunFinished,
         Action::SyncRunAborted,
         Action::SyncRunCancelled,
+        Action::SyncRunInterrupted,
         Action::SyncProjectResult,
         Action::BackupCreated,
         Action::ErrorReported,
@@ -442,6 +457,7 @@ impl Action {
             Action::SyncRunFinished => "sync.run_finished",
             Action::SyncRunAborted => "sync.run_aborted",
             Action::SyncRunCancelled => "sync.run_cancelled",
+            Action::SyncRunInterrupted => "sync.run_interrupted",
             Action::SyncProjectResult => "sync.project_result",
             Action::BackupCreated => "backup.created",
             Action::ErrorReported => "error.reported",
@@ -484,6 +500,7 @@ impl Action {
             "sync.run_finished" => Ok(Action::SyncRunFinished),
             "sync.run_aborted" => Ok(Action::SyncRunAborted),
             "sync.run_cancelled" => Ok(Action::SyncRunCancelled),
+            "sync.run_interrupted" => Ok(Action::SyncRunInterrupted),
             "sync.project_result" => Ok(Action::SyncProjectResult),
             "backup.created" => Ok(Action::BackupCreated),
             "error.reported" => Ok(Action::ErrorReported),
@@ -1517,12 +1534,13 @@ mod tests {
                 ],
             ),
             (
-                "sync runs (their lifecycle: started, finished, aborted, cancelled)",
+                "sync runs (their lifecycle: started, finished, aborted, cancelled, interrupted)",
                 &[
                     Action::SyncRunStarted,
                     Action::SyncRunFinished,
                     Action::SyncRunAborted,
                     Action::SyncRunCancelled,
+                    Action::SyncRunInterrupted,
                 ],
             ),
             ("sync results per project", &[Action::SyncProjectResult]),
@@ -1639,23 +1657,27 @@ mod tests {
         }
     }
 
-    /// The sync-run lifecycle members (T-124/D-223, T-337/D-234): the
-    /// spellings round-trip, and near misses — the verb-only forms,
-    /// the single-L American spelling, a merged word — stay outside
-    /// the vocabulary, so the extensions did not open it.
+    /// The sync-run lifecycle members (T-124/D-223, T-337/D-234,
+    /// T-371/D-244): the spellings round-trip, and near misses — the
+    /// verb-only forms, the single-L American spelling, a merged
+    /// word, the single-R misspelling of the crash member — stay
+    /// outside the vocabulary, so the extensions did not open it.
     #[test]
     fn the_sync_run_members_round_trip_and_reject_near_misses() {
         // as_str → from_member → as_str is the identity for the
         // members; the spellings come from §9.4's own status words
         // ("the run gets the `aborted` status"), the card's own
-        // "Запуск" over LOG-001…004's "sync runs", and the cancel
+        // "Запуск" over LOG-001…004's "sync runs", the cancel
         // member's §9.4 phase 2 step 3 domain word (a run stopped by
         // its user is "cancelled" — the row's own details line spells
-        // it, D-138).
+        // it, D-138), and the interrupted member's §9.4 recovery
+        // status (a run whose process died is "interrupted" — the
+        // §6.2 CHECK's own member, D-244).
         for (member, spelling) in [
             (Action::SyncRunStarted, "sync.run_started"),
             (Action::SyncRunAborted, "sync.run_aborted"),
             (Action::SyncRunCancelled, "sync.run_cancelled"),
+            (Action::SyncRunInterrupted, "sync.run_interrupted"),
         ] {
             assert_eq!(
                 Action::from_member(member.as_str()).expect("the stored spelling must parse"),
@@ -1663,6 +1685,12 @@ mod tests {
             );
             assert_eq!(member.as_str(), spelling);
         }
+        // The closed vocabulary's size, pinned at the crash member's
+        // landing (D-244's 25 → 26): the frontend mirror's
+        // ACTION_MEMBERS pin derives its length pin from this count,
+        // and a member dropped (or added) without growing it fails
+        // here before any filter drifts.
+        assert_eq!(Action::ALL.len(), 26);
         // Near misses stay outside the vocabulary. The single-L
         // "canceled" pins the member's exact double-L spelling — the
         // near miss T-124 used for the not-yet-existing member became
@@ -1672,6 +1700,9 @@ mod tests {
             "sync.run_canceled",
             "sync.runaborted",
             "sync.run_started_by_user",
+            "sync.run_interrupt",
+            "sync.runinterrupted",
+            "sync.run_interupted",
         ] {
             match Action::from_member(rejected) {
                 Err(ActionLogError::Member { column, found }) => {

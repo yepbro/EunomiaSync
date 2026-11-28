@@ -1102,7 +1102,23 @@ journals `sync.run_cancelled` (info/user/skipped, no details — §10
 has no code that names a user decision) beside the `aborted` row it
 writes, through the same `run_with_mirror` boundary; the D-25 gate's
 stop journals nothing (the decline rides no code path — the row is
-the queryable truth). Reads come in two seams with two
+the queryable truth). The crash form closes the same bracket
+(T-371/D-244): the recovery sweep's one transaction journals
+`sync.run_interrupted` (info/user/skipped, the `sync_run` entity and
+id column, no details — a process death is nobody's decision, so the
+D-234 reuse refusals stand: not `aborted`, not `cancelled`, not
+`finished`) per corpse run, the corpse ids selected before the bulk
+UPDATE and the entries inserted after the row they describe — the
+sweep is the crash fact's producer, so both its callers (the `setup`
+hook and the recovery reopen tail) behave alike by construction; the
+entry is unmirrored, the file log's own `sync_runs_interrupted`
+count line staying the death's carrier. With it the invariant "every
+`run_started` that reaches a terminal carries exactly one terminal
+journal entry" holds for all four terminals
+(finish/abort/cancel/interrupt) — the one deliberate exception
+staying the D-25 gate's stop, whose bracket alone is the pinned
+truth (the decline rides no code path). Reads come in two
+seams with two
 orderings: `recent` (newest by insert order — journal replay) and
 `list` (the Activity window's query, T-027: filters by inclusive
 DB-002 date range, project, actions, result and visibility, paginated
