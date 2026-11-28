@@ -14,7 +14,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import InstructionEditorDialog from './InstructionEditorDialog.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
 import type { AppDialogs } from '../ui/app-dialogs'
-import type { LibraryInstruction } from '../../dev/seed'
+import type { LibraryInstruction } from '../../stores/library/types'
 import { i18n } from '../../i18n'
 
 type EditorDialog = Dialog<

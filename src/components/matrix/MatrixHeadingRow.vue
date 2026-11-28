@@ -8,7 +8,7 @@
 // never touches the DOM order, so T-169 can re-host the row in a
 // virtualized container.
 import { useI18n } from 'vue-i18n'
-import type { LibraryHeading } from '../../dev/seed'
+import type { LibraryHeading } from '../../stores/library/types'
 
 defineProps<{
   /** The heading row (name + tree depth). */

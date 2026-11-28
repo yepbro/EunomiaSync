@@ -12,13 +12,14 @@
  * summary rows, archived projects, exclusions) — leave room, do not
  * reshape what is here without checking their cards.
  *
- * Production-owned shapes re-export (T-153): the projects family's
- * types live in src/stores/projects/types.ts since the wire →
- * view-model boundary landed — components import them from there, and
- * THIS module re-exports so the seed's own data modules and demo
- * re-exports keep resolving. The dependency points one way: dev seed →
- * production types, never production → dev seed. The remaining domains
- * follow with their store cards (the same boundary rule, T-154…T-156).
+ * Production-owned shapes re-export (T-153, T-154): the projects and
+ * library/assignments families' types live in src/stores/{projects,
+ * library}/types.ts since the wire → view-model boundary landed —
+ * components import them from there, and THIS module re-exports so
+ * the seed's own data modules and demo re-exports keep resolving. The
+ * dependency points one way: dev seed → production types, never
+ * production → dev seed. The remaining domains follow with their store
+ * cards (the same boundary rule).
  */
 
 export type {
@@ -29,78 +30,19 @@ export type {
   ProjectStatus,
 } from '../../stores/projects/types'
 
-/* The seed's own shapes below still build on the projects family's
+export type {
+  Assignment,
+  AssignmentMatrix,
+  LibraryHeading,
+  LibraryInstruction,
+  LibraryRow,
+  Variant,
+} from '../../stores/library/types'
+
+/* The seed's own shapes below still build on the moved families'
    vocabularies (ArchivedProject's origin, Settings' scheme defaults) —
-   the names come from the store's module now. */
+   the names come from the store modules now. */
 import type { ExtraFilePosition, ProjectOrigin, ProjectScheme } from '../../stores/projects/types'
-
-/** An alternative variant of an instruction (demo VARIANTS entries). */
-export type Variant = {
-  readonly name: string
-  readonly text: string
-}
-
-/**
- * One library-tree heading row (`## General`, `### Communication` —
- * demo `row-heading`). `depth` is the tree indent the mock-up renders
- * via `--depth`: 0 is a top-level section, 1 a nested one.
- */
-export type LibraryHeading = {
-  readonly kind: 'heading'
-  readonly name: string
-  readonly depth: 0 | 1
-}
-
-/**
- * One instruction row (demo rows with `.name`). `depth` follows the
- * parent heading (1 under a top-level section, 2 under a nested one).
- * `text: null` is the empty instruction (MAIN-009: the text is not
- * written yet — the mock-up dims the name). `hidden` is LIB-005…007.
- * `variants` lists the ALTERNATIVE variants; the main variant is
- * implicit. The demo materializes `Variant 1` with the main text for
- * its "1 variant" rows (app.js builds it lazily) — the seed stores it
- * explicitly so every displayed count is data, not a rule.
- */
-export type LibraryInstruction = {
-  readonly kind: 'instruction'
-  readonly name: string
-  readonly depth: 1 | 2
-  readonly text: string | null
-  readonly hidden: boolean
-  readonly variants: readonly Variant[]
-}
-
-/** A library row in document order: a heading or an instruction. */
-export type LibraryRow = LibraryHeading | LibraryInstruction
-
-/**
- * One matrix cell: the assignment of an instruction to a project.
- * A discriminated union on `state`: only the `variant` state carries a
- * variant name, so an unnameable "variant assignment" cannot be built.
- * `dirty` marks a change made in the app that the next sync writes
- * (the mock-up's "(changed)" cells). The `custom` arm is the
- * per-project custom text (§11.2, MAIN-007/MAIN-034, T-364): `mode`
- * is the replace/extend radio of MAIN-034, and `base` names the base
- * variant of an extend cell — the variant assigned when "+" was
- * pressed, fixed while the cell stays custom (a replace cell has no
- * base). An EMPTY VARIANT is not a state of its own: it is a `main` or
- * `variant` assignment whose variant's text is empty (LIB-014/D-13) —
- * the rendering derives it (an instruction with `text: null` has an
- * empty main variant).
- */
-export type Assignment =
-  | { readonly state: 'none'; readonly dirty: boolean }
-  | { readonly state: 'main'; readonly dirty: boolean }
-  | { readonly state: 'variant'; readonly variant: string; readonly dirty: boolean }
-  | {
-      readonly state: 'custom'
-      readonly mode: 'replace' | 'extend'
-      readonly base?: string
-      readonly dirty: boolean
-    }
-
-/** Assignments keyed by instruction name, then by project name. */
-export type AssignmentMatrix = Readonly<Record<string, Readonly<Record<string, Assignment>>>>
 
 /**
  * The operation recorded on a history revision (the demo's op vocabulary,

@@ -32,7 +32,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import VariantPopover from './VariantPopover.vue'
 import { anchorOf, type Anchor } from './floating'
-import type { Assignment, LibraryInstruction, Variant } from '../../dev/seed'
+import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
 const props = defineProps<{

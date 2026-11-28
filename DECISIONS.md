@@ -37543,3 +37543,235 @@ the identical-object re-show limitation judged "honest and
 acceptable" (with the caveat recorded above for adoption cards), the
 withKeys lowercase-key nuance confirmed against Vue 3.5.45's source.
 Rejected: none.
+
+### D-277 — T-154: the library and assignments Pinia store behind the wire → view-model boundary — the library/assignments types leave the seed, the R3 mappings table-tested, one read populating tree and matrix alike — 2026-11-28
+
+Problem: the 2026-11-26 architecture review (R3) charged this card
+with the library/assignments half of the boundary T-153 set for the
+projects half: production code still read the library and assignment
+types from the DEV seed (components' `LibraryRow`/`Assignment`
+imports), and the two mappings the review named — assignment records →
+matrix, `is_main`/`is_empty` flags → cell state — had no home. The
+backend family landed (T-083's `library_get`, T-328…T-331's Library
+and Assignments commands); the mock layer stays for tests. Unit tests
+on the mock IPC are the done-when.
+
+Solution: `src/stores/library/` (types.ts, mappers.ts, store.ts, two
+specs), the seed's re-export of the moved types, and nine component
+import flips (lines only). No Rust, no mock-layer changes, no bindings
+touch — the parallel windows' zones stayed frozen.
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- _One store for both domains._ The card names one store ("библиотеки
+  и назначений"), and the §7.10 read side of assignments IS
+  `library_get`'s inline `project_labels` — one read populates the
+  tree, the variants and the matrix alike, and every write folds into
+  that one state. A separate assignments store would be a second owner
+  of the same wire facts.
+- _Extraction scope._ The card's family — "дерево библиотеки,
+  варианты и назначения" — moves VERBATIM: `Variant`, `LibraryHeading`,
+  `LibraryInstruction`, `LibraryRow`, `Assignment`, `AssignmentMatrix`
+  (strict-mode components read their exact fields; import-line-only
+  flips must typecheck, the T-153 rule). `HistoryOp`/`HistorySnapshot`/
+  `HistoryRevision` stay seed-side (the History family is another
+  domain's card), as do `PreviewBlock`/`HelpBlock`. The nine flips:
+  App.vue, MatrixFrame.vue + its spec, MatrixCell.vue,
+  MatrixInstructionRow.vue, MatrixHeadingRow.vue,
+  floating-layers.spec.ts, InstructionEditorDialog.spec.ts,
+  app-dialogs.ts (split import — its other three types stay seed-side);
+  the DEV showcases keep reading the seed bundle (T-153's posture).
+- _No events seam._ The §7.10 events belong to other domains:
+  `state://dirty` to the sync store (T-155),
+  `state://project-availability` to the projects store (T-153),
+  `state://file-changed` to the projects/sync side. Library and
+  assignment state changes ONLY through this store's own write
+  commands (a single-user app: the UI is the only writer) — nothing to
+  subscribe to, nothing to buffer mid-load; the load machinery is the
+  generation gate alone (T-153's overlap rule, minus the buffer).
+  Round 1's P3-2 recorded the seam's honest LIMITS: the labels embed
+  projects-domain facts (name/label/color), and no §7.10 event carries
+  a project's archive/restore/rename/recolor — so the adopting card
+  must reload the library after those project writes, and the D-10
+  `include_archived` widening must not feed archived rows into the
+  projects store's `columns` (the fold's "archived since ⇒ cannot
+  place ⇒ reload" correctness reads `columns` as active-only), or the
+  fold gains an explicit active check.
+- _Read scope: the widened read._ The store loads
+  `libraryGet(true)` — the matrix IS the library surface, and the
+  D-14 "Show hidden" toggle is `useMatrixUi.showHidden` (landed
+  T-153): the UI filters by the rows' `state` field, so the widened
+  read serves the toggle with zero extra reads. `hidden_count` rides
+  the answer (scope-independent per §7.10; the UI never recounts
+  client-side). The rows' `created_at`/`updated_at` are deliberately
+  unmodeled — no rendering site reads them today; a card that renders
+  them widens the view-model and the mapper together (the D-10 note
+  pattern).
+- _Two assignment shapes, honestly._ The seed's name-keyed
+  `Assignment`/`AssignmentMatrix` move VERBATIM (the demo's data
+  model); the store serves the id-keyed twins: `ProjectLabel` (the
+  wire's LIB-001 chip facts + D-268's variant/mode pair) on the tree
+  rows, and `AssignmentCell` — the cell state derived from the label's
+  mode plus the named variant's flags. The cell omits the seed's
+  `dirty` flag, and the reading deserved precision (round 1's P2-4):
+  §11.2's per-cell "Changed" marker is NOT a persisted fact at all —
+  it is a SESSION UI hint, the assignment state captured when the main
+  window opens and recaptured after every sync run, the per-cell
+  counterpart of the dirty flag with which it can disagree
+  (D-125 A2–A11). `AssignmentCell` correctly carries no persisted
+  per-cell flag; the session baseline and its "(changed)" rendering
+  are the matrix session layer's — a recorded follow-up on the
+  adopting card, so the state is owned, not silently dropped. The cell
+  also omits the supplement text (the D-238/D-268 defer narrows to the
+  TEXT — MAIN-034's UI task). Absence is not a cell: the matrix is
+  SPARSE (a cell exists only where an assignment stands; `cellFor`
+  answers `NONE_CELL` — the seed's sparse-table posture, id-keyed).
+- _The cell-state derivation (R3, table-tested)._ One variant/extend
+  label names one variant: `is_main` discriminates `main` from
+  `variant` (DB-010), `is_empty` carries the emptiness (LIB-014/D-13 —
+  ALG-002's backend oracle, never re-derived from text client-side),
+  `replace` is the custom cell naming no variant, `extend` keeps its
+  base variant with the base's own emptiness. A label whose variant
+  the served active list does not hold, or a mode disagreeing with its
+  `variant_id`, is a contract bug and throws loudly — unreachable
+  through the command family (`variant_delete` moves the assignments
+  of the deleted variant to the successor, LIB-023; D-268's one-match
+  rule keeps the pair from disagreeing).
+- _Write posture._ The single-cell commands return the record as it
+  stands after the command — the store maps it back into the label
+  fact (`labelFromRecord`: one target discrimination, the chip facts
+  from the projects store's columns, the insert position from their
+  order — LIB-001's column order survives the fold) and upserts it.
+  Round 1's P2-2 closed the sequencing gap the upsert left open: a
+  read that took its picture before the write and settles after the
+  fold would install a pre-write snapshot and revert the cell, so a
+  tree-changing fold BUMPS the read generation — a committed write is
+  newer than any in-flight snapshot, and the superseded read's install
+  skips (the wire's own no-ops change no stored fact: the
+  already-absent clear skips the bump outright, and a content-identical
+  record's bump is harmless — the superseded read's content equals the
+  state it would bury). Pinned by the pre-write-capture test: a gated
+  read holding
+  the answer taken before the write settles last and must not bury the
+  fold, and by the flags pin: an older read failing after a newer read
+  succeeded paints nothing. When the fold cannot place the label (the projects store cold,
+  or the project archived since — a write to an archived project
+  succeeds on the wire and never labels, DB-014), the store falls back
+  to a gated reload instead of guessing: the read is the truth, and
+  the read's labels are already correct in both cases.
+  `assignments_bulk` names no records (its answer is a count plus the
+  untouched pairs), so its state update is a gated reload outright —
+  whose own generation bump supersedes any in-flight read. A refused
+  write returns the outcome to the caller (`{ ok: false, error }` —
+  the envelope when the contract held, null otherwise, T-153's
+  posture) and touches no state; the interaction-scoped error
+  presentation is the calling card's. Round 1's P2-1 closed the one
+  raw leak: the bulk answer crossed back as `BulkAssignmentResultWire`
+  (snake_case `already_assigned`) — it now maps through
+  `toBulkWriteResult` (`BulkWriteResult`, camelCase id pairs) like
+  every other crossing; the §7.10 error envelope itself stays the
+  sanctioned raw exception (D-272's precedent, the error surface's
+  input).
+- _Command surface._ `library_get` plus the Assignments family only
+  (`assignment_set`, `assignment_set_custom`, `assignments_bulk`) —
+  the R3 mappings name exactly these. The Library write family
+  (`instruction_*`, `variant_*`, `heading_*`, `items_move`) stays
+  unwrapped: each editor/matrix behavior card extends the store in the
+  change that first calls it (the MatrixActions stub idiom);
+  `markdown_preview` stays component-served (T-190's landed path).
+  `variant_get` is the editor/popover surface (D-187/D-198), not the
+  tree's.
+
+Falsification (each mutation run red, then the restore byte-identical
+and green): (1) `cellFromLabel` ignoring `is_main` → the mapper
+table's two main-arm rows redden; (2) `is_empty` mapped as constant
+false → the emptiness rows in both specs redden; (3) `labelFromRecord`'s
+extend arm folding as replace → the record table reddens; (4) `byId`
+keyed by title → four tests redden, the identity battery first; (5)
+the `setAssignment` fold dropped → seven write tests redden; (6) the
+generation gate off (a superseded read installs anyway) → the canned-
+answer overlap test reddens; (7) the widened read dropped
+(`libraryGet(null)`) → the hidden-rows test reddens; (8) a failed read
+wiping the tree → the keeps-last-good test reddens; (9, round 1's
+P2-2) the fold's generation bump removed → the pre-write-capture test
+reddens; (10, round 1's P2-3) `toTreeRows` reversing → the distinct-
+rows order pin reddens; (11, round 2's P3-5) the failure flags
+painted outside the gate → the older-fails/newer-succeeds pin
+reddens. A test-world trap the first run caught: the
+fixture generator seeds its assignments onto the FIRST active
+instruction across every project, so tests that assume fresh pairs
+must state `assignments: 0` (the §5.7 posture — the test owns its
+pairs) or pick rows the seed did not touch.
+
+Checks at commit: lint, format:check, typecheck, test — all exit 0;
+771 tests (55 new, 716 before this card: 29 in the mapper spec — the
+cell-state table, the record→label table, the insert-index table, the
+tree mapping, the bulk-answer mapping; 25 in the store spec — the
+widened load, the failure arms, the generation gates (read overlap AND
+write-vs-in-flight-read via a real pre-write capture), the three write
+commands over the real mock, the no-second-read warm-fold pin, the
+set-M scale case, the identity battery; the counting rule, per D-272's
+round-2 correction: declarative `it()`s plus table rows counted as
+individual cases — 49 `it()`s (23 mapper + 26 store) expand to the
+54). No cargo anywhere:
+the task touches no Rust, and the pre-commit's `cargo fmt --check` ran
+over the untouched tree.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — the
+reviewer independently ran typecheck/lint/the full suite
+(765/765)/prettier, script-compared the moved types byte-for-byte,
+greed the boundary imports, verified the throws' unreachability
+against BOTH backends' sources (LIB-023's migration covers variant
+targets and extend bases), and checked the DB-014 oracle against the
+real `assignment_set`): 0×P0, 0×P1, 4×P2, 5×P3 — all taken by this
+amend, none rejected. P2-1 — the bulk answer crossed the boundary raw
+(`BulkAssignmentResultWire` vs the header's "nothing raw crosses
+out"): taken, `toBulkWriteResult` + `BulkWriteResult` with a two-row
+table; P2-2 — a succeeding fold could be buried by an in-flight read
+(the store's own writes don't participate in the generation gate;
+"nothing to buffer" is true of events, not of writes): taken, the
+tree-changing fold bumps the generation, pinned by the
+pre-write-capture test; P2-3 — the tree-order test could not falsify a
+reversal (a symmetric kind-sequence): taken, three distinct rows with
+the id-sequence pin (mutation 10); P2-4 — the D-277 dirty reading
+conflated DB-021's project flag with §11.2's session baseline marker
+and left the "Changed" state unowned: taken, the reading corrected and
+the owner named (the matrix session layer, a recorded follow-up on the
+adopting card). P3-1 — the custom/extend fold never exercised with a
+warm projects store: taken, the no-second-read count test; P3-2 — the
+no-events reading's limits unrecorded (project-fact labels without a
+carrying event; the D-10 widening hazard): taken, the reading
+amended; P3-3 — the column-order test could not distinguish sort_order
+from id order (UUIDv7's monotonic prefix): taken, the world's columns
+reordered before both stores read; P3-4 — no large-input coverage
+(rule 6): taken, the set-M case (220 rows, 2 250 labeled pairs); P3-5
+— a local mirror of `toProjectLabel` in the cell table and bare
+`toThrow()` pins: taken, the production mapper used and the messages
+pinned.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT — the reviewer ran
+the full battery fresh (770/770, typecheck/lint/prettier exit 0),
+verified all nine round-1 fixes landed with file:line citations, and
+re-checked the boundary/identity/cell-state/freeze-zone surface): 0×P0,
+0×P1, 1×P2, 5×P3 — all taken by this amend, none rejected. P2-1 —
+round 1's P3-5 had only half landed (the message-pin half missed:
+five bare `toThrow()`s remained on the `cellFromLabel` contract
+throws, so the docs overclaimed): taken, all five pinned by their
+message fragments. P3-1 — "a settled no-op bumps nothing" was narrower
+than the code (the wire's content-identical re-sends take the bump):
+taken by narrowing the wording — a no-op changes no stored fact, so
+its bump is harmless (the superseded read's content equals the state
+it would bury); the code is deliberately unchanged (an equality skip
+would be state-unobservable). P3-2 — the emptiness store test
+exercised the fallback reload, not the fold (content set after the
+read, projects store cold): taken, the world stated before the read,
+the projects store warm, the read-count pin proving the fold supplied
+`isEmpty: true`. P3-3 — the counting rule repeated D-272's round-2
+error (45 declarative `it()`s vs the stated 54): taken, the rule now
+counts table rows as individual cases (50 `it()`s expand to 55). P3-4
+— the moved seed comment still tied `dirty` to "(the mock-up's
+'(changed)' cells)", contradicting the corrected session-baseline
+reading in a production file: taken, the comment qualified with the
+D-125 pointer. P3-5 — the superseded-read FLAGS were correct but
+unpinned: taken, the older-fails/newer-succeeds test (mutation 11:
+flags painted outside the gate → the pin reddens).

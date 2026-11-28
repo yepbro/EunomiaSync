@@ -6,7 +6,7 @@ import MatrixCell from './MatrixCell.vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import { useDismiss } from './floating'
 import { i18n } from '../../i18n'
-import type { Assignment, LibraryInstruction } from '../../dev/seed'
+import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
 // The one-floating-layer-per-kind invariant (review H2; MAIN-032,

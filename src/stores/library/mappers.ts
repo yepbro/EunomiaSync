@@ -1,0 +1,245 @@
+// The wire → view-model mappers of the library and assignments domain
+// (T-154, the boundary rule of the 2026-11-26 architecture review —
+// R3's named mappings live here).
+//
+// PURE functions, one direction: a `library_get` wire answer (or one
+// assignment record a write command returned) in, view-models out.
+// The store serves ONLY these view-models — raw wire shapes never leak
+// past this module, and no field the wire does not serve is fabricated
+// here.
+//
+// The R3 mappings:
+// - `cellFromLabel` — the READ side: one `library_get` label plus the
+//   instruction's variant rows in, the cell state out. The mode (D-268)
+//   names the shape; the named variant's `is_main` discriminates
+//   `main` from `variant`; its `is_empty` flag carries the emptiness —
+//   ALG-002's backend oracle, never re-derived from text here.
+// - `labelFromRecord` — the WRITE side: the `AssignmentRecordWire` a
+//   single-cell write returned, mapped back into the label fact the
+//   tree row stores (one target discrimination, mirroring the read's).
+//   The store folds it into the tree; the matrix recomputes through
+//   `cellFromLabel` — one cell derivation, both directions share it.
+//
+// Identity: everything keys by the row id — labels by `project_id`,
+// cells by (instruction id, project id), variants by id. No mapper
+// here ever matches by a display name.
+//
+// A mapper throw is a contract bug (a label naming a variant the
+// served list does not hold, a mode disagreeing with its variant id,
+// an unknown `state` literal): it propagates loudly, never disguised
+// as data. These are unreachable through the command family —
+// `variant_delete` moves the assignments of the deleted variant to the
+// successor (LIB-023), and D-268's one-match rule keeps a label's
+// `variant_id` and `mode` from disagreeing.
+
+import type {
+  AssignmentRecordWire,
+  BulkAssignmentResultWire,
+  LibraryTreeItemWire,
+  LibraryVariantEntry,
+  ProjectLabelEntry,
+} from '../../ipc/contract'
+import type { ProjectColumn } from '../projects/types'
+import type {
+  AssignmentCell,
+  BulkWriteResult,
+  InstructionState,
+  LibraryHeadingRow,
+  LibraryInstructionRow,
+  LibraryTreeRow,
+  LibraryVariantRow,
+  ProjectLabel,
+} from './types'
+
+/**
+ * Narrows the wire's `state` string to the §6.4 vocabulary. The wire
+ * types it `string` (the generated shape); the view-model is the
+ * closed pair — an unexpected literal is a contract bug and throws.
+ */
+export function toInstructionState(state: string): InstructionState {
+  if (state !== 'active' && state !== 'hidden') {
+    throw new Error(`unknown library state literal: ${state}`)
+  }
+  return state
+}
+
+/** Maps one inline variant entry to the row's view-model. */
+export function toVariantRow(entry: LibraryVariantEntry): LibraryVariantRow {
+  return {
+    id: entry.id,
+    name: entry.name,
+    isMain: entry.is_main,
+    isEmpty: entry.is_empty,
+  }
+}
+
+/** Maps one label entry to the instruction row's view-model. */
+export function toProjectLabel(entry: ProjectLabelEntry): ProjectLabel {
+  return {
+    projectId: entry.project_id,
+    name: entry.name,
+    label: entry.label,
+    color: entry.color,
+    variantId: entry.variant_id ?? null,
+    mode: entry.mode,
+  }
+}
+
+/**
+ * Maps one `library_get` tree item to its view-model. The wire order
+ * IS the contract (§7.3: one flat position-ordered structure; OUT-001:
+ * the file order equals the library order), so the mapping preserves
+ * it and never re-sorts.
+ */
+export function toTreeRow(item: LibraryTreeItemWire): LibraryTreeRow {
+  if (item.kind === 'heading') {
+    const row: LibraryHeadingRow = {
+      kind: 'heading',
+      id: item.id,
+      title: item.title,
+      level: item.level,
+      levelSkipped: item.level_skipped,
+      fromLevel: item.from_level ?? null,
+    }
+    return row
+  }
+  const row: LibraryInstructionRow = {
+    kind: 'instruction',
+    id: item.id,
+    title: item.title,
+    state: toInstructionState(item.state),
+    variantCount: item.variant_count,
+    variants: item.variants.map(toVariantRow),
+    labels: item.project_labels.map(toProjectLabel),
+  }
+  return row
+}
+
+/** Maps a `library_get` answer's tree, preserving the wire order. */
+export function toTreeRows(items: readonly LibraryTreeItemWire[]): readonly LibraryTreeRow[] {
+  return items.map(toTreeRow)
+}
+
+/**
+ * The variant lookup the cell derivation reads — the named variant
+ * MUST be in the served active list (the LIB-023 move keeps the
+ * invariant true); a miss is a contract bug and throws.
+ */
+function variantOf(variants: readonly LibraryVariantRow[], variantId: string): LibraryVariantRow {
+  const found = variants.find((variant) => variant.id === variantId)
+  if (found === undefined) {
+    throw new Error('a label names a variant the served active list does not hold')
+  }
+  return found
+}
+
+/**
+ * The cell state of one assignment (R3's read mapping): the label's
+ * mode names the shape; the named variant's flags finish it. A mode
+ * that names no variant but is not `replace` (or names one while
+ * `replace`) is the D-268 pair broken — a contract bug, thrown.
+ */
+export function cellFromLabel(
+  label: ProjectLabel,
+  variants: readonly LibraryVariantRow[],
+): AssignmentCell {
+  if (label.mode === 'replace') {
+    if (label.variantId !== null) {
+      throw new Error('a replace-mode label names a variant — the D-268 pair is broken')
+    }
+    return { state: 'custom', mode: 'replace' }
+  }
+  if (label.variantId === null) {
+    throw new Error(`a ${label.mode} label names no variant — the D-268 pair is broken`)
+  }
+  const variant = variantOf(variants, label.variantId)
+  if (label.mode === 'extend') {
+    return {
+      state: 'custom',
+      mode: 'extend',
+      baseVariantId: variant.id,
+      baseIsEmpty: variant.isEmpty,
+    }
+  }
+  return variant.isMain
+    ? { state: 'main', variantId: variant.id, isEmpty: variant.isEmpty }
+    : { state: 'variant', variantId: variant.id, isEmpty: variant.isEmpty }
+}
+
+/**
+ * The chip facts the write fold needs to rebuild a label — the
+ * projects store's column carries exactly them (T-153's read), so the
+ * fold passes the column structurally.
+ */
+export type ProjectChipFacts = Pick<ProjectColumn, 'id' | 'name' | 'label' | 'color'>
+
+/**
+ * R3's write mapping: the record a single-cell write command returned
+ * (`assignment_set`/`assignment_set_custom` answer as it stands after
+ * the command) mapped back into the label fact the tree row stores.
+ * ONE target discrimination produces the variant/mode pair — the same
+ * single match the read's label join makes, so the folded label is
+ * indistinguishable from a freshly read one. `chip` supplies the
+ * project's own facts (the record does not carry them); the fold gets
+ * them from the projects store and reloads instead when it cannot.
+ */
+export function labelFromRecord(
+  record: AssignmentRecordWire,
+  chip: ProjectChipFacts,
+): ProjectLabel {
+  const target = record.target
+  const { variantId, mode } =
+    target.kind === 'variant'
+      ? { variantId: target.value, mode: 'variant' as const }
+      : target.kind === 'extend'
+        ? { variantId: target.value.base, mode: 'extend' as const }
+        : { variantId: null, mode: 'replace' as const }
+  return {
+    projectId: chip.id,
+    name: chip.name,
+    label: chip.label,
+    color: chip.color,
+    variantId,
+    mode,
+  }
+}
+
+/**
+ * The insert index that keeps a fold-built label in the projects'
+ * column order (LIB-001: labels render in the projects' own
+ * `sort_order`). `columnIndexOf` maps a project id to its column
+ * position — the store passes the projects store's order as a
+ * `findIndex`-shaped lookup (-1 when the order does not hold the
+ * project, e.g. archived since the read); such labels never advance
+ * the insert index, and the next full read re-trues the list anyway
+ * (the read is the truth).
+ */
+export function insertLabelIndex(
+  labels: readonly ProjectLabel[],
+  projectId: string,
+  columnIndexOf: (projectId: string) => number,
+): number {
+  const own = columnIndexOf(projectId)
+  let index = 0
+  for (const label of labels) {
+    const at = columnIndexOf(label.projectId)
+    if (at >= 0 && at <= own) index++
+  }
+  return index
+}
+
+/**
+ * Maps the bulk command's wire answer to the view-model the caller
+ * consumes — the raw snake_case shape never crosses out of the store
+ * (the boundary rule; the wire's `already_assigned` pair becomes the
+ * id pair the matrix addresses).
+ */
+export function toBulkWriteResult(result: BulkAssignmentResultWire): BulkWriteResult {
+  return {
+    changed: result.changed,
+    alreadyAssigned: result.already_assigned.map((pair) => ({
+      projectId: pair.project_id,
+      instructionId: pair.instruction_id,
+    })),
+  }
+}

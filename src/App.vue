@@ -46,7 +46,7 @@ import { appDialogComponents, appDialogsKey, type AppDialogs } from './component
 import { useDialogs } from './components/ui/useDialogs'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
 import { matrixUiKey, useMatrixUi } from './stores/matrix/ui'
-import type { AssignmentMatrix, LibraryRow } from './dev/seed'
+import type { AssignmentMatrix, LibraryRow } from './stores/library/types'
 import type { Project } from './stores/projects/types'
 
 // The DEV-only gallery: dynamic import + the static DEV guard keep it

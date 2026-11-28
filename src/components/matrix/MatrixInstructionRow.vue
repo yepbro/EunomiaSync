@@ -12,7 +12,7 @@
 // DOM order, so T-169 can re-host the row in a virtualized container.
 import { useI18n } from 'vue-i18n'
 import MatrixCell from './MatrixCell.vue'
-import type { Assignment, LibraryInstruction } from '../../dev/seed'
+import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
 defineProps<{

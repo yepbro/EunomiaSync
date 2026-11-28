@@ -52,10 +52,10 @@ import MatrixHeadingRow from '../matrix/MatrixHeadingRow.vue'
 import MatrixInstructionRow from '../matrix/MatrixInstructionRow.vue'
 import type {
   AssignmentMatrix,
-  LibraryRow,
   LibraryHeading,
   LibraryInstruction,
-} from '../../dev/seed'
+  LibraryRow,
+} from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
 const props = defineProps<{

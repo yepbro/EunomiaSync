@@ -1,0 +1,786 @@
+// The library store's unit spec (T-154; the card's done-when: "юнит-
+// тесты store на моках"). Vitest runs against the mock IPC backend
+// (vite.config.ts's env), so `ipc.commands` IS the mock here; the
+// world is stated per test through the mock state's rows (the §5.7
+// posture: the test owns the facts, no fixture baseline leaks in).
+//
+// The oracles: the seed's own cell-state names (§11.2), the flags the
+// wire serves (LIB-014's `is_empty` computed by the mock's ALG-002
+// twin — the store never derives emptiness itself), MAIN-007's
+// clearing rule, DB-014's never-label rule, and the D-272 spy-trap
+// rule (every mockImplementation here returns canned values or a
+// captured-before-spy original — a mockImplementation that re-enters
+// its own spy is an endless microtask chain; none of these do).
+//
+// This domain has NO events seam (the store's own reading, recorded in
+// DECISIONS.md): library and assignment state changes only through
+// this store's write commands, so there is no bus to wire and the
+// load machinery is the generation gate alone — pinned with canned
+// answers, not world timing.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { ipc } from '../../ipc'
+import type { LibraryGetResultWire, ProjectLabelEntry } from '../../ipc/contract'
+import { mockAppError } from '../../ipc/mock/errors'
+import { mockState, resetMockState } from '../../ipc/mock/state'
+import { FIXTURE_PROFILE_M, type FixtureProfile } from '../../ipc/fixtures/generator'
+import { useProjectsStore } from '../projects/store'
+import { useLibraryStore } from './store'
+
+/** A small pinned world: 4 projects (last one archived), 3
+ * instructions with two variants each, NO pre-seeded assignments —
+ * every test states its own pairs (the §5.7 posture). */
+const PROFILE: FixtureProfile = {
+  seed: 22,
+  projects: 4,
+  instructions: 3,
+  headings: 1,
+  assignments: 0,
+  archivedProjects: 1,
+  variantsPerInstruction: 2,
+  exclusions: 2,
+}
+
+/** The mock's active projects, in `sort_order` — the column order. */
+function activeProjectsInOrder() {
+  return mockState()
+    .projects.filter((row) => row.state === 'active')
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+}
+
+/** The first instruction row of the world. */
+function someInstruction() {
+  const row = mockState().library.find((item) => item.kind === 'instruction')
+  if (!row || row.kind !== 'instruction') throw new Error('world has no instruction row')
+  return row
+}
+
+/** The world's first heading row. */
+function someHeading() {
+  const row = mockState().library.find((item) => item.kind === 'heading')
+  if (!row || row.kind !== 'heading') throw new Error('world has no heading row')
+  return row
+}
+
+/** The id of the world's first active project. */
+function someProjectId(): string {
+  const row = activeProjectsInOrder()[0]
+  if (!row) throw new Error('world has no active project')
+  return row.id
+}
+
+/**
+ * A canned `library_get` answer with one instruction row — the
+ * generation-gate tests' driver (canned answers, not world timing;
+ * the labels parameter lets a test state the label set).
+ */
+function cannedInstructionAnswer(
+  title: string,
+  labels: ProjectLabelEntry[] = [],
+): LibraryGetResultWire {
+  return {
+    tree: [
+      {
+        kind: 'instruction',
+        id: '0197c0b3-0000-7000-8000-000000000001',
+        title,
+        state: 'active',
+        variant_count: 1,
+        created_at: '2026-11-28T10:00:00.000Z',
+        updated_at: '2026-11-28T10:00:00.000Z',
+        variants: [
+          {
+            id: '0197c0b2-0000-7000-8000-000000000001',
+            name: 'Main',
+            is_main: true,
+            is_empty: false,
+          },
+        ],
+        project_labels: labels,
+      },
+    ],
+    hidden_count: 0,
+  }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  resetMockState(PROFILE)
+})
+
+afterEach(() => {
+  // A spy on the facade restores (vitest's per-test hygiene).
+  vi.restoreAllMocks()
+})
+
+// ---------------------------------------------------------------------------
+// load — the widened read, the failure arms, the generation gate
+// ---------------------------------------------------------------------------
+
+describe('useLibraryStore.load', () => {
+  it('serves the tree in wire order, mapped to view-models, hidden rows included', async () => {
+    const store = useLibraryStore()
+    expect(store.loaded).toBe(false)
+
+    // The stated world: one instruction hidden, one variant empty.
+    const instruction = someInstruction()
+    instruction.state = 'hidden'
+    instruction.variants[0]!.content = '   '
+    const heading = someHeading()
+
+    await store.load()
+
+    expect(store.loaded).toBe(true)
+    expect(store.loadFailed).toBe(false)
+    expect(store.loadError).toBeNull()
+    // The wire order IS the contract (§7.3) — position order here.
+    const expectedIds = [...mockState().library]
+      .sort((a, b) => a.position - b.position)
+      .map((row) => row.id)
+    expect(store.rows.map((row) => row.id)).toEqual(expectedIds)
+    // The view-model, not the wire row: the widening serves the hidden
+    // row (the D-14 toggle filters client-side), and the answer's
+    // hidden_count rides along — never recounted.
+    expect(store.hiddenCount).toBe(1)
+    const hiddenRow = store.byId.get(instruction.id)
+    if (hiddenRow?.kind !== 'instruction') throw new Error('expected the instruction row')
+    expect(hiddenRow.state).toBe('hidden')
+    expect(heading.title.length).toBeGreaterThan(0)
+    // The emptiness FLAG through the real mock read (ALG-002's twin
+    // decided it; the store repeats the verdict).
+    expect(hiddenRow.variants[0]?.isEmpty).toBe(true)
+    expect(hiddenRow.variants[1]?.isEmpty).toBe(false)
+  })
+
+  it('a failed read keeps the last good tree and records the envelope', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    vi.spyOn(ipc.commands, 'libraryGet').mockRejectedValueOnce(
+      mockAppError('E_DB_CORRUPT', 'errors.db_corrupt', { detail: 'db read failed' }),
+    )
+    await store.load()
+
+    expect(JSON.stringify(store.rows)).toBe(before)
+    expect(store.loadFailed).toBe(true)
+    expect(store.loaded).toBe(true)
+    expect(store.loadError?.code).toBe('E_DB_CORRUPT')
+    expect(store.loadError?.params).toEqual({ detail: 'db read failed' })
+  })
+
+  it('a rejection that is not an envelope marks the failure without pretending', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    vi.spyOn(ipc.commands, 'libraryGet').mockRejectedValueOnce({ not: 'an envelope' })
+    await store.load()
+
+    expect(JSON.stringify(store.rows)).toBe(before)
+    expect(store.loadFailed).toBe(true)
+    expect(store.loadError).toBeNull()
+  })
+
+  it('the newest generation installs — a superseded read never buries it', async () => {
+    // Canned answers, not world timing: read A answers the stale tree
+    // and settles LAST; read B answers the fresh one and settles
+    // first. Without the generation gate, A's late install would bury
+    // B's newer one.
+    const stale: LibraryGetResultWire = cannedInstructionAnswer('Old title')
+    const fresh: LibraryGetResultWire = cannedInstructionAnswer('New title')
+    let releaseStale!: (value: LibraryGetResultWire) => void
+    const staleGate = new Promise<LibraryGetResultWire>((resolve) => {
+      releaseStale = resolve
+    })
+    let call = 0
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation(() => {
+      call++
+      return call === 1 ? staleGate : Promise.resolve(fresh)
+    })
+
+    const store = useLibraryStore()
+    const first = store.load()
+    const second = store.load()
+    await second
+    expect(store.rows[0]?.title).toBe('New title')
+    releaseStale(stale)
+    await first
+
+    expect(store.rows[0]?.title).toBe('New title')
+  })
+
+  it('a committed write is newer than an in-flight read — the fold survives', async () => {
+    // A read that took its picture BEFORE the write sits in flight
+    // while the write commits and folds. When it settles LAST, its
+    // install must skip — a pre-write snapshot reverting the fold is
+    // the round-1 P2 bug. The stale payload is a REAL pre-write answer
+    // (captured before the spy; the spy's chained calls go through the
+    // original too — D-272's self-re-entry trap).
+    const real = ipc.commands.libraryGet
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+    const mainCell = {
+      state: 'main',
+      variantId: instruction.variants[0]!.id,
+      isEmpty: false,
+    }
+
+    const preWrite = await real(true)
+    let releasePreWrite!: (value: LibraryGetResultWire) => void
+    const gate = new Promise<LibraryGetResultWire>((resolve) => {
+      releasePreWrite = resolve
+    })
+    let gated = true
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation((includeHidden) => {
+      if (gated) {
+        gated = false
+        return gate
+      }
+      return real(includeHidden)
+    })
+
+    const inFlight = store.load() // holds the pre-write picture
+    const outcome = await store.setAssignment(projectId, instruction.id, true, null)
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, projectId)).toEqual(mainCell)
+
+    releasePreWrite(preWrite)
+    await inFlight
+
+    expect(store.cellFor(instruction.id, projectId)).toEqual(mainCell)
+    // The stale install skipped: the row still carries the folded label.
+    const row = store.byId.get(instruction.id)
+    const labels = row?.kind === 'instruction' ? row.labels : []
+    expect(labels.some((label) => label.projectId === projectId)).toBe(true)
+  })
+
+  it("a superseded failure cannot overwrite a newer success's flags", async () => {
+    // The generation gate covers the FLAGS too, not just the rows: an
+    // older read that fails after a newer read succeeded must not
+    // paint loadFailed/loadError over the good state.
+    const store = useLibraryStore()
+    await store.load() // a good state stands first
+
+    const real = ipc.commands.libraryGet
+    let call = 0
+    let releaseFailure!: (reason?: unknown) => void
+    const failureGate = new Promise<LibraryGetResultWire>((_resolve, reject) => {
+      releaseFailure = reject
+    })
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation((includeHidden) => {
+      call++
+      return call === 1 ? failureGate : real(includeHidden)
+    })
+
+    const failing = store.load() // the older generation, holds the gate
+    const success = store.load() // the newer generation, real answer
+    await success
+    expect(store.loadFailed).toBe(false)
+
+    releaseFailure(mockAppError('E_DB_CORRUPT', 'errors.db_corrupt', { detail: 'late failure' }))
+    await failing
+
+    expect(store.loaded).toBe(true)
+    expect(store.loadFailed).toBe(false)
+    expect(store.loadError).toBeNull()
+    expect(store.rows.length).toBeGreaterThan(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// setAssignment — the single-cell write and its fold
+// ---------------------------------------------------------------------------
+
+describe('useLibraryStore.setAssignment', () => {
+  it('creates the main cell through the fold, at the column order position', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+
+    // The oracle must discriminate sort_order from id order: reorder
+    // the world's columns BEFORE either store reads (LIB-001 follows
+    // sort_order, never the id sort; the fixture's id order would
+    // otherwise coincide with it).
+    const worldColumns = activeProjectsInOrder()
+    worldColumns[2]!.sortOrder = 1
+    worldColumns[0]!.sortOrder = 2
+    worldColumns[1]!.sortOrder = 3
+
+    await Promise.all([store.load(), projects.load()])
+
+    const instruction = someInstruction()
+    const columns = activeProjectsInOrder()
+    const [first, middle, last] = columns
+    const mainId = instruction.variants[0]!.id
+
+    // Assign in SHUFFLED column order: the fold must keep the labels
+    // in the projects' own sort_order whatever the write order was.
+    const outcome = await store.setAssignment(middle!.id, instruction.id, true, null)
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, middle!.id)).toEqual({
+      state: 'main',
+      variantId: mainId,
+      isEmpty: false,
+    })
+    await store.setAssignment(last!.id, instruction.id, true, null)
+    await store.setAssignment(first!.id, instruction.id, true, null)
+
+    // The label sits on the instruction row with the chip facts the
+    // projects store serves, at the projects' own column order — which
+    // is the REORDERED one, not the id order.
+    const row = store.byId.get(instruction.id)
+    expect(row?.kind).toBe('instruction')
+    const labels = row?.kind === 'instruction' ? row.labels : []
+    expect(labels.map((label) => label.projectId)).toEqual([
+      worldColumns[2]!.id,
+      worldColumns[0]!.id,
+      worldColumns[1]!.id,
+    ])
+    const placed = labels.find((label) => label.projectId === middle!.id)
+    expect(placed?.name).toBe(middle!.name)
+    expect(placed?.label).toBe(middle!.label)
+    expect(placed?.color).toBe(middle!.color)
+    expect(placed?.mode).toBe('variant')
+    expect(placed?.variantId).toBe(mainId)
+  })
+
+  it('re-points to a named variant (main → variant)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+    const otherId = instruction.variants[1]!.id
+
+    await store.setAssignment(projectId, instruction.id, true, null)
+    const outcome = await store.setAssignment(projectId, instruction.id, true, otherId)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, projectId)).toEqual({
+      state: 'variant',
+      variantId: otherId,
+      isEmpty: false,
+    })
+  })
+
+  it('carries the emptiness flag of the assigned variant through the FOLD (LIB-014)', async () => {
+    // The world is stated BEFORE the read (the store's row variants
+    // must already carry the flag) and the projects store is warm —
+    // the fold places the label itself; the read-count pin proves no
+    // fallback reload supplied the answer. The chained call goes
+    // through the ORIGINAL captured before the spy (D-272's trap).
+    const instruction = someInstruction()
+    instruction.variants[1]!.content = ''
+    const projectId = someProjectId()
+    const emptyId = instruction.variants[1]!.id
+
+    const real = ipc.commands.libraryGet
+    let reads = 0
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation((includeHidden) => {
+      reads++
+      return real(includeHidden)
+    })
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    expect(reads).toBe(1)
+
+    const outcome = await store.setAssignment(projectId, instruction.id, true, emptyId)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(reads).toBe(1)
+    expect(store.cellFor(instruction.id, projectId)).toEqual({
+      state: 'variant',
+      variantId: emptyId,
+      isEmpty: true,
+    })
+  })
+
+  it('clears the cell — a null record removes the label', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+
+    await store.setAssignment(projectId, instruction.id, true, null)
+    expect(store.cellFor(instruction.id, projectId)).not.toEqual({ state: 'none' })
+
+    const outcome = await store.setAssignment(projectId, instruction.id, false, null)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, projectId)).toEqual({ state: 'none' })
+    const row = store.byId.get(instruction.id)
+    const labels = row?.kind === 'instruction' ? row.labels : []
+    expect(labels.some((label) => label.projectId === projectId)).toBe(false)
+  })
+
+  it('a custom cell is a no-op without an explicit variant id', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+
+    await store.setAssignmentCustom(projectId, instruction.id, 'custom text', 'replace')
+    expect(store.cellFor(instruction.id, projectId)).toEqual({ state: 'custom', mode: 'replace' })
+
+    const outcome = await store.setAssignment(projectId, instruction.id, true, null)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, projectId)).toEqual({ state: 'custom', mode: 'replace' })
+  })
+
+  it('a refusal returns the envelope and touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.setAssignment('no-such-project', instruction.id, true, null)
+
+    expect(outcome.ok).toBe(false)
+    expect(outcome.ok ? null : outcome.error?.code).toBe('E_VALIDATION')
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+
+  it('a fold the projects store cannot place falls back to a reload', async () => {
+    // The projects store stays cold: the fold has no chip facts, so
+    // the store reloads — and the read's labels are already correct.
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+    const world = activeProjectsInOrder().find((row) => row.id === projectId)
+
+    const outcome = await store.setAssignment(projectId, instruction.id, true, null)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, projectId)).toEqual({
+      state: 'main',
+      variantId: instruction.variants[0]!.id,
+      isEmpty: false,
+    })
+    const row = store.byId.get(instruction.id)
+    const labels = row?.kind === 'instruction' ? row.labels : []
+    const placed = labels.find((label) => label.projectId === projectId)
+    expect(placed?.name).toBe(world?.name)
+  })
+
+  it('a write to an archived project never labels (DB-014) — the reload trues it', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const archived = mockState().projects.find((row) => row.state === 'archived')
+    if (!archived) throw new Error('world has no archived project')
+    const instruction = someInstruction()
+
+    const outcome = await store.setAssignment(archived.id, instruction.id, true, null)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, archived.id)).toEqual({ state: 'none' })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// setAssignmentCustom — the custom-text write (MAIN-007 / MAIN-034)
+// ---------------------------------------------------------------------------
+
+describe('useLibraryStore.setAssignmentCustom', () => {
+  it('sets a replace cell', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+
+    const outcome = await store.setAssignmentCustom(
+      projectId,
+      instruction.id,
+      'the text',
+      'replace',
+    )
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, projectId)).toEqual({ state: 'custom', mode: 'replace' })
+  })
+
+  it('sets an extend cell with its base variant (MAIN-034)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+    const mainId = instruction.variants[0]!.id
+
+    const outcome = await store.setAssignmentCustom(
+      projectId,
+      instruction.id,
+      'plus this',
+      'extend',
+    )
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, projectId)).toEqual({
+      state: 'custom',
+      mode: 'extend',
+      baseVariantId: mainId,
+      baseIsEmpty: false,
+    })
+  })
+
+  it('folds a custom write through the warm projects store (no second read)', async () => {
+    // With the projects store warm the fold can place the label — the
+    // round-1 P3 gap: every arm, not only the variant one, must fold
+    // without falling back to a reload. The chained call goes through
+    // the ORIGINAL captured before the spy (D-272's trap rule); the
+    // count pins the fold path against the fallback.
+    const real = ipc.commands.libraryGet
+    let reads = 0
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation((includeHidden) => {
+      reads++
+      return real(includeHidden)
+    })
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    expect(reads).toBe(1)
+
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+    const mainId = instruction.variants[0]!.id
+
+    const outcome = await store.setAssignmentCustom(
+      projectId,
+      instruction.id,
+      'plus this',
+      'extend',
+    )
+
+    expect(outcome).toEqual({ ok: true })
+    expect(reads).toBe(1)
+    expect(store.cellFor(instruction.id, projectId)).toEqual({
+      state: 'custom',
+      mode: 'extend',
+      baseVariantId: mainId,
+      baseIsEmpty: false,
+    })
+    const row = store.byId.get(instruction.id)
+    const labels = row?.kind === 'instruction' ? row.labels : []
+    const placed = labels.find((label) => label.projectId === projectId)
+    expect(placed?.mode).toBe('extend')
+    expect(placed?.variantId).toBe(mainId)
+  })
+
+  it('clearing assigns the main variant back (MAIN-007)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+    const mainId = instruction.variants[0]!.id
+
+    await store.setAssignmentCustom(projectId, instruction.id, 'the text', 'replace')
+    const outcome = await store.setAssignmentCustom(projectId, instruction.id, null, null)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.cellFor(instruction.id, projectId)).toEqual({
+      state: 'main',
+      variantId: mainId,
+      isEmpty: false,
+    })
+  })
+
+  it('a refusal returns the envelope and touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.setAssignmentCustom(
+      'no-such-project',
+      instruction.id,
+      'x',
+      'replace',
+    )
+
+    expect(outcome.ok).toBe(false)
+    expect(outcome.ok ? null : outcome.error?.code).toBe('E_VALIDATION')
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// assignmentsBulk — the bulk write reloads (the answer names no records)
+// ---------------------------------------------------------------------------
+
+describe('useLibraryStore.assignmentsBulk', () => {
+  it("creates the selection's cells through the reload and carries the answer", async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const columns = activeProjectsInOrder()
+    const first = columns[0]!
+    const second = columns[1]!
+
+    const outcome = await store.assignmentsBulk([instruction.id], [first.id, second.id], true, null)
+
+    expect(outcome.ok).toBe(true)
+    expect(outcome.ok ? outcome.result.changed : 0).toBe(2)
+    expect(outcome.ok ? outcome.result.alreadyAssigned : []).toEqual([])
+    expect(store.cellFor(instruction.id, first.id)).toEqual({
+      state: 'main',
+      variantId: instruction.variants[0]!.id,
+      isEmpty: false,
+    })
+    expect(store.cellFor(instruction.id, second.id)).toEqual({
+      state: 'main',
+      variantId: instruction.variants[0]!.id,
+      isEmpty: false,
+    })
+  })
+
+  it('a bulk clear never rewrites a custom cell (MAIN-007/MAIN-034)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const projectId = someProjectId()
+
+    await store.setAssignmentCustom(projectId, instruction.id, 'keep me', 'replace')
+    const outcome = await store.assignmentsBulk([instruction.id], [projectId], false, null)
+
+    expect(outcome.ok).toBe(true)
+    const already = outcome.ok ? outcome.result.alreadyAssigned : []
+    expect(already).toContainEqual({ projectId: projectId, instructionId: instruction.id })
+    expect(store.cellFor(instruction.id, projectId)).toEqual({ state: 'custom', mode: 'replace' })
+  })
+
+  it('a refusal returns the envelope and touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.assignmentsBulk([instruction.id], ['no-such-project'], true, null)
+
+    expect(outcome.ok).toBe(false)
+    expect(outcome.ok ? null : outcome.error?.code).toBe('E_VALIDATION')
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Identity (R3): everything keys by id, never by a display name
+// ---------------------------------------------------------------------------
+
+describe('identity by id (R3)', () => {
+  it('two same-titled instructions hold distinct cells', async () => {
+    const store = useLibraryStore()
+    const rows = mockState().library.filter((row) => row.kind === 'instruction')
+    const first = rows[0]!
+    const second = rows[1]!
+    if (first.kind !== 'instruction' || second.kind !== 'instruction') {
+      throw new Error('world needs two instruction rows')
+    }
+    first.title = 'Same title'
+    second.title = 'Same title'
+
+    await store.load()
+    const projectId = someProjectId()
+    const secondProject = activeProjectsInOrder()[1]!.id
+
+    await store.setAssignment(projectId, first.id, true, null)
+    await store.setAssignment(secondProject, second.id, true, null)
+
+    expect(store.cellFor(first.id, projectId)).toEqual({
+      state: 'main',
+      variantId: first.variants[0]!.id,
+      isEmpty: false,
+    })
+    expect(store.cellFor(first.id, secondProject)).toEqual({ state: 'none' })
+    expect(store.cellFor(second.id, projectId)).toEqual({ state: 'none' })
+    expect(store.cellFor(second.id, secondProject)).toEqual({
+      state: 'main',
+      variantId: second.variants[0]!.id,
+      isEmpty: false,
+    })
+  })
+
+  it('two same-named projects hold distinct cells', async () => {
+    const store = useLibraryStore()
+    const columns = activeProjectsInOrder()
+    columns[0]!.name = 'Same name'
+    columns[1]!.name = 'Same name'
+
+    await store.load()
+    const instruction = someInstruction()
+    const mainCell = {
+      state: 'main',
+      variantId: instruction.variants[0]!.id,
+      isEmpty: false,
+    }
+
+    await store.setAssignment(columns[0]!.id, instruction.id, true, null)
+    await store.setAssignment(columns[1]!.id, instruction.id, true, null)
+
+    expect(store.cellFor(instruction.id, columns[0]!.id)).toEqual(mainCell)
+    expect(store.cellFor(instruction.id, columns[1]!.id)).toEqual(mainCell)
+
+    // Clearing ONE must not touch the other — name-keyed state would
+    // clear both through the shared key.
+    await store.setAssignment(columns[0]!.id, instruction.id, false, null)
+
+    expect(store.cellFor(instruction.id, columns[0]!.id)).toEqual({ state: 'none' })
+    expect(store.cellFor(instruction.id, columns[1]!.id)).toEqual(mainCell)
+  })
+
+  it('byId keys rows by id — a title resolves nothing', async () => {
+    const store = useLibraryStore()
+    const rows = mockState().library.filter((row) => row.kind === 'instruction')
+    const first = rows[0]!
+    const second = rows[1]!
+    if (first.kind !== 'instruction' || second.kind !== 'instruction') {
+      throw new Error('world needs two instruction rows')
+    }
+    first.title = 'Same title'
+    second.title = 'Same title'
+
+    await store.load()
+
+    expect(store.byId.get(first.id)).toBeDefined()
+    expect(store.byId.get(second.id)).toBeDefined()
+    expect(store.byId.get('Same title')).toBeUndefined()
+    expect(store.byId.get(first.id)).not.toBe(store.byId.get(second.id))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Scale (repo rule 6): the derivation over the large fixture world
+// ---------------------------------------------------------------------------
+
+describe('the large fixture world (rule 6: a stated-complexity edge)', () => {
+  it('derives the tree and the sparse matrix over set M', async () => {
+    resetMockState(FIXTURE_PROFILE_M)
+    const store = useLibraryStore()
+    await store.load()
+
+    // 200 instructions + 20 headings served; the archived tail's
+    // assignments never label (DB-014), the rest all do.
+    expect(store.rows).toHaveLength(220)
+    let labeledPairs = 0
+    for (const row of store.rows) {
+      if (row.kind === 'instruction') labeledPairs += row.labels.length
+    }
+    const activeProjects = mockState().projects.filter((row) => row.state === 'active').length
+    const assignmentsPerProject = FIXTURE_PROFILE_M.assignments / FIXTURE_PROFILE_M.projects
+    expect(labeledPairs).toBe(activeProjects * assignmentsPerProject)
+
+    // A known pair answers through the matrix (the fixture's i = 0
+    // picks the main variant: variantsPerInstruction 2, i % 3 !== 2).
+    const pair = mockState().assignments[0]!
+    if (pair.target.kind !== 'variant') throw new Error('expected the variant arm')
+    expect(store.cellFor(pair.instructionId, pair.projectId)).toEqual({
+      state: 'main',
+      variantId: pair.target.value,
+      isEmpty: false,
+    })
+  })
+})

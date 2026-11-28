@@ -30,7 +30,8 @@ import ExcludedPathsDialog from '../projects/ExcludedPathsDialog.vue'
 import ProjectSettingsDialog from '../projects/ProjectSettingsDialog.vue'
 import type { Dialog } from './useDialog'
 import type { Dialogs } from './useDialogs'
-import type { ArchivedProject, BackupRow, ExcludedPath, LibraryInstruction } from '../../dev/seed'
+import type { ArchivedProject, BackupRow, ExcludedPath } from '../../dev/seed'
+import type { LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
 /** The five windows' payload→result contracts, keyed by kind. */
