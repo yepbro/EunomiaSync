@@ -1344,6 +1344,37 @@ const SITES: [(&str, &str, usize, &[&str]); 4] = [
 /// file is exempt from layer 3 as a test file.
 const JOIN_VOCABULARY: [&str; 4] = ["backup_path", "relative_path", "relative", "layout"];
 
+/// The layer-3 test-file exemption, separator-agnostic on purpose: the
+/// walker's own output MIXES separators — the roots are joined with
+/// forward-slash literals (`src-tauri/../crates`,
+/// `config_tests::workspace_rust_sources`) while `read_dir` appends the
+/// platform's separator — so a Windows walk hands this filter
+/// `…\src-tauri\../crates\eunomia-store\tests\backup_records.rs`, and CI
+/// run 46183022482 reddened the pin exactly there: the raw
+/// `contains("/tests/")` spelling matched only the Linux walk, the
+/// store's tests directory slipped the exemption, and its legitimate
+/// test-side `join` over `backup_path` tripped the vocabulary scan.
+/// Both separators are split here rather than delegating to
+/// `Path::components` because the pin below must drive the Windows
+/// spellings on a Unix host, where `components` does not split `\`.
+/// The Unix cost of the both-separator split is an over-exemption only
+/// (a file whose NAME carries a literal `\tests\` would be skipped by
+/// layer 3 — layers 1-2 are unaffected, and no walked workspace name
+/// contains a backslash); the exemption's two arms keep their Linux
+/// semantics: an exact `tests` path segment, or a `*_tests.rs` file
+/// name.
+fn is_test_source(file: &std::path::Path) -> bool {
+    let text = file.to_string_lossy();
+    let segments: Vec<&str> = text
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    segments.contains(&"tests")
+        || segments
+            .iter()
+            .any(|segment| segment.ends_with("_tests.rs"))
+}
+
 #[test]
 fn every_backup_layout_os_path_site_goes_through_the_shared_helper() {
     // The D-236 lesson encoded as structure (T-393): the class of
@@ -1431,13 +1462,10 @@ fn every_backup_layout_os_path_site_goes_through_the_shared_helper() {
     // each file's production PREFIX (everything before its
     // `#[cfg(test)]` module: the house shape keeps tests last, so
     // the prefix is the production code; a test-world join or a
-    // restructure edits this pin consciously).
-    let is_test_file = |file: &std::path::Path| {
-        let text = file.to_string_lossy();
-        text.contains("_tests.rs") || text.contains("/tests/")
-    };
+    // restructure edits this pin consciously). The exemption is
+    // [`is_test_source`], separator-agnostic per its own record.
     for file in &files {
-        if is_test_file(file) {
+        if is_test_source(file) {
             continue;
         }
         let text = std::fs::read_to_string(file).expect("a walked source must be readable");
@@ -1460,4 +1488,68 @@ fn every_backup_layout_os_path_site_goes_through_the_shared_helper() {
             rest = &rest[position + 5..];
         }
     }
+}
+
+#[test]
+fn the_layer_three_test_exemption_is_separator_agnostic() {
+    // CI 46183022482 (windows-latest): the exemption's old
+    // `contains("/tests/")` spelling let the store's tests directory
+    // through the Windows walk — the pin reddened at layer 3 on
+    // legitimate test-side joins. The Linux tree cannot produce the
+    // Windows walk, so this pin drives the filter directly with BOTH
+    // separator spellings; its first vector is the run's panic path
+    // verbatim (the walker's mixed-separator output, an external
+    // oracle), and every tests spelling — mixed, backslash,
+    // forward-slash, and the `*_tests.rs` filename arm — must be
+    // exempt while every production spelling stays scanned.
+    let exempt = [
+        r"D:\a\EunomiaSync\EunomiaSync\src-tauri\../crates\eunomia-store\tests\backup_records.rs",
+        r"D:\a\EunomiaSync\EunomiaSync\crates\eunomia-store\tests\backup_records.rs",
+        "/home/runner/work/EunomiaSync/crates/eunomia-store/tests/backup_records.rs",
+        r"D:\a\EunomiaSync\EunomiaSync\src-tauri\src\backups_tests.rs",
+        "/home/runner/work/EunomiaSync/src-tauri/src/backups_tests.rs",
+    ];
+    for path in exempt {
+        assert!(
+            is_test_source(std::path::Path::new(path)),
+            "a tests path must be exempt under either separator spelling: {path}"
+        );
+    }
+    let scanned = [
+        r"D:\a\EunomiaSync\EunomiaSync\crates\eunomia-store\src\backup_retention.rs",
+        r"D:\a\EunomiaSync\EunomiaSync\src-tauri\../crates\eunomia-fs\src\backup.rs",
+        r"D:\a\EunomiaSync\EunomiaSync\src-tauri\src\sync_phase2.rs",
+        r"D:\a\EunomiaSync\EunomiaSync\src-tauri\src\backups.rs",
+        "/home/runner/work/EunomiaSync/src-tauri/src/backups.rs",
+        "/home/runner/work/EunomiaSync/crates/eunomia-store/src/backup_retention.rs",
+    ];
+    for path in scanned {
+        assert!(
+            !is_test_source(std::path::Path::new(path)),
+            "a production path must stay scanned under either separator spelling: {path}"
+        );
+    }
+
+    // The wiring half: this pin drives the filter directly, so the
+    // layer-3 loop's own call is pinned by source shape — the loop must
+    // route its exemption through the helper, and the old
+    // separator-sensitive spelling is forbidden file-wide (the
+    // `concat!` split keeps this pin's own needle text from counting
+    // itself — the D-235 lesson). A revert that re-inlines the old
+    // closure AT THE CALL SITE — invisible to the filter vectors above
+    // on the Linux walk — reddens here: the run's failure class stays
+    // falsifiable on this tree end to end.
+    let own = crate::config_tests::strip_comments(include_str!("backups_tests.rs"));
+    assert_eq!(
+        own.matches(concat!("if is_test_source", "(file)")).count(),
+        1,
+        "the layer-3 loop must route its exemption through \
+         is_test_source — the filter this pin drives"
+    );
+    assert_eq!(
+        own.matches(concat!("contains", "(\"/tests/\")")).count(),
+        0,
+        "the separator-sensitive spelling must not return anywhere in \
+         this file (the run's failure was exactly this filter, inlined)"
+    );
 }

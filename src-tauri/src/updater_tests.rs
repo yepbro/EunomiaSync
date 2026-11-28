@@ -447,7 +447,18 @@ impl LoopbackFeed {
     /// Serves `responses`, one per accepted request, then stops.
     fn serving(responses: Vec<FeedResponse>) -> Self {
         let (listener, port, hits) = Self::bound();
-        Self::spawn_serving(listener, port, hits, responses)
+        Self::spawn_serving(listener, port, hits, responses, Duration::ZERO)
+    }
+
+    /// Serves `responses`, one per accepted request, holding each answer
+    /// back for `delay` after the request is read — the "route is alive
+    /// but slow" shape. The network deadline's budget exists to absorb a
+    /// seconds-class first request (CI 46183022482's Windows cost), and
+    /// the pin over this constructor reddens at the local 2 s budget,
+    /// reproducing the run's failure class on the Linux tree.
+    fn serving_slow(responses: Vec<FeedResponse>, delay: Duration) -> Self {
+        let (listener, port, hits) = Self::bound();
+        Self::spawn_serving(listener, port, hits, responses, delay)
     }
 
     /// Serves a manifest followed by its artifact, with the manifest's
@@ -461,7 +472,7 @@ impl LoopbackFeed {
             FeedResponse::Manifest(install_manifest(&artifact_endpoint, signature)),
             FeedResponse::Artifact(artifact),
         ];
-        Self::spawn_serving(listener, port, hits, responses)
+        Self::spawn_serving(listener, port, hits, responses, Duration::ZERO)
     }
 
     fn spawn_serving(
@@ -469,6 +480,7 @@ impl LoopbackFeed {
         port: u16,
         hits: Arc<AtomicUsize>,
         responses: Vec<FeedResponse>,
+        delay: Duration,
     ) -> Self {
         let counter = hits.clone();
         std::thread::spawn(move || {
@@ -480,9 +492,12 @@ impl LoopbackFeed {
                 counter.fetch_add(1, Ordering::SeqCst);
                 // Read the request once (a GET's headers fit one read;
                 // the plugin sends no body) so the connection's buffers
-                // drain before the answer is written.
+                // drain before the answer is written, then hold the
+                // answer back for the constructor's delay — zero for
+                // the plain feeds, the slow feed's stand-in cost.
                 let mut sink = [0u8; 4096];
                 let _ = stream.read(&mut sink);
+                std::thread::sleep(delay);
                 let _ = stream.write_all(&response.bytes());
                 let _ = stream.flush();
             }
@@ -710,9 +725,13 @@ fn check_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
 /// An updater whose endpoint is substituted: the app's own
 /// `updater_builder()` (pre-filled from the plugin's state — the real
 /// config's pubkey and endpoints) with the test's endpoint overriding
-/// the configuration, and a short request timeout so a hung route
-/// cannot hang the battery (the refusal case answers immediately; the
-/// timeout is belt-and-braces).
+/// the configuration, and a 20 s request timeout so a hung route
+/// cannot hang the battery — a black-holed route answers at the bound,
+/// and a refused one answers without it, though not instantly on every
+/// platform: on Windows even a refused route can pay a seconds-class
+/// first-request cost (CI 46183022482, the reason the startup battery's
+/// round-trip tasks wait under [`NETWORK_DEADLINE`]) — so the bound
+/// stays belt-and-braces above that class.
 fn substituted_updater(
     app: &tauri::App<tauri::test::MockRuntime>,
     endpoint: &tauri::Url,
@@ -1253,7 +1272,11 @@ fn up_to_date_fixture(current_version: String) -> crate::updater::UpdateCheckRes
 
 /// Bounds every spawned-task wait so a cancellation mutant fails instead of
 /// parking the suite. The deadline is test-only; production keeps the
-/// plugin's request budget and the explicit cancel surface.
+/// plugin's request budget and the explicit cancel surface. Tasks whose
+/// settle includes a real network round trip wait under the sibling
+/// [`await_network_with_deadline`] instead — this budget is for the
+/// local-settle waits (wiring refusals, channel-gated cancellation, the
+/// post-cancel unwind).
 fn await_with_deadline<F>(future: F) -> F::Output
 where
     F: std::future::Future + Send + 'static,
@@ -1263,6 +1286,46 @@ where
         tokio::time::timeout(Duration::from_secs(2), future)
             .await
             .expect("the spawned task must settle within the test deadline")
+    });
+    tauri::async_runtime::block_on(waiter).expect("the deadline waiter must not panic")
+}
+
+/// The deadline for spawned tasks whose settle pays a real network round
+/// trip — the startup-verdict battery. CI run 46183022482 (windows-latest)
+/// reddened `the_startup_failed_verdict_carries_the_logged_update_failed_
+/// envelope` at the local 2 s budget: the startup task's plugin check
+/// builds its reqwest client INSIDE the task (2.14.1 `updater.rs`, the
+/// `ClientBuilder::new()` in `check` — the construction is not paid at
+/// `updater_builder()` time), and on Windows that first-request machinery
+/// — the client construction with the rustls TLS stack, the system-proxy
+/// registry read (reqwest's `system-proxy` feature is enabled in this
+/// build; hyper-util's matcher reads the CURRENT_USER Internet Settings
+/// key), the resolver's blocking thread, the connect and its failure
+/// handling — costs seconds where this Linux tree measures milliseconds.
+/// The exact split among those components is not observable from the
+/// Linux tree (the run's log carries no per-test timing); the
+/// delayed-round-trip pin below this battery is the Linux stand-in for
+/// the cost class, and the CI re-run on windows-latest is the final
+/// authority. 10 s absorbs the seconds-class cost with margin while a
+/// task that never settles still reddens here long before the suite's
+/// own budget — the deadline stays the safety net, not the oracle.
+const NETWORK_DEADLINE: Duration = Duration::from_secs(10);
+
+/// [`await_with_deadline`] with [`NETWORK_DEADLINE`]: for spawned tasks
+/// whose settle includes the plugin's real HTTP round trip. The waiter's
+/// shape and its outer `the deadline waiter must not panic` message are
+/// the sibling's verbatim; the inner message names the network deadline
+/// so a red identifies which budget fired — the anti-hang teeth are the
+/// same.
+fn await_network_with_deadline<F>(future: F) -> F::Output
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let waiter = tauri::async_runtime::spawn(async move {
+        tokio::time::timeout(NETWORK_DEADLINE, future)
+            .await
+            .expect("the network task must settle within the network deadline")
     });
     tauri::async_runtime::block_on(waiter).expect("the deadline waiter must not panic")
 }
@@ -1622,7 +1685,7 @@ fn the_startup_available_verdict_is_readable_without_another_request() {
     let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(NEWER_MANIFEST.to_owned())]);
     let updater = substituted_updater(&app, &feed.endpoint());
 
-    await_with_deadline(spawn_startup_with(&app, updater))
+    await_network_with_deadline(spawn_startup_with(&app, updater))
         .expect("the startup task must finish normally");
 
     match startup_status(&app) {
@@ -1652,7 +1715,7 @@ fn the_startup_up_to_date_verdict_is_readable_without_another_request() {
     let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(OLDER_MANIFEST.to_owned())]);
     let updater = substituted_updater(&app, &feed.endpoint());
 
-    await_with_deadline(spawn_startup_with(&app, updater))
+    await_network_with_deadline(spawn_startup_with(&app, updater))
         .expect("the startup task must finish normally");
 
     match startup_status(&app) {
@@ -1695,7 +1758,13 @@ fn the_startup_failed_verdict_carries_the_logged_update_failed_envelope() {
     let (_temp, app) = check_app();
     let updater = substituted_updater(&app, &dead_endpoint());
 
-    await_with_deadline(spawn_startup_with(&app, updater))
+    // The round-trip budget: this task's refused connect paid a
+    // seconds-class first-request cost on windows-latest (run
+    // 46183022482) — the local 2 s waiter reddened before the task
+    // settled. The network deadline keeps the anti-hang teeth and
+    // absorbs the class; the pin below drives the same shape on the
+    // Linux tree.
+    await_network_with_deadline(spawn_startup_with(&app, updater))
         .expect("the startup task degrades to a status instead of panicking");
 
     match startup_status(&app) {
@@ -1715,6 +1784,50 @@ fn the_startup_failed_verdict_carries_the_logged_update_failed_envelope() {
             );
         }
         other => panic!("the failed startup verdict must be observable, got: {other:?}"),
+    }
+}
+
+#[test]
+fn the_network_deadline_absorbs_a_seconds_class_round_trip() {
+    // The network budget's own pin: a startup task's first request may
+    // legitimately cost seconds (CI 46183022482, windows-latest — the
+    // failed-verdict task exceeded the 2 s local budget there while its
+    // fast-route twins passed), so a seconds-class round trip must
+    // settle inside [`NETWORK_DEADLINE`]. The feed holds its answer for
+    // 3 s — the Linux-reproducible stand-in for the Windows
+    // first-request cost class: at the 2 s `await_with_deadline`
+    // budget this test reddens (the run's failure reproduced on this
+    // tree), and a budget lowered back toward the cost class reddens
+    // it again. The waiter's teeth are untouched — a task that never
+    // settles still reddens here, at the network budget.
+    let (_temp, app) = check_app();
+    let feed = LoopbackFeed::serving_slow(
+        vec![FeedResponse::Manifest(OLDER_MANIFEST.to_owned())],
+        Duration::from_secs(3),
+    );
+    let updater = substituted_updater(&app, &feed.endpoint());
+
+    await_network_with_deadline(spawn_startup_with(&app, updater))
+        .expect("the slow-route startup task must still settle");
+
+    // hits counts ACCEPTED connections and the feed queues exactly one
+    // response, so 1 pins that the round trip really reached the feed —
+    // the delay was paid inside the settled task — while observing
+    // nothing about retries (a retry during the hold would sit in the
+    // accept backlog and be reset at the listener's drop; observing it
+    // would take a second queued response — recorded with D-271's
+    // review).
+    assert_eq!(
+        feed.hits(),
+        1,
+        "the held-back answer was served to exactly the one request the \
+         feed queued — the delay was paid inside the settled task"
+    );
+    match startup_status(&app) {
+        crate::updater::UpdateStartupStatus::Completed { result } => {
+            expect_up_to_date(&result, &app.package_info().version.to_string());
+        }
+        other => panic!("the slow route must still complete, got: {other:?}"),
     }
 }
 

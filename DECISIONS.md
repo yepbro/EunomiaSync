@@ -36732,3 +36732,177 @@ seam (the production subscription wiring), the matrix conversion
 family's first store wiring (load, watch, render `ProjectColumn`s,
 adopt the owners), the short-form stamp rendering over `lastSyncedAt`,
 and the remaining domains' seed-type extractions (T-154…T-156).
+
+### D-271 — CI 46183022482: the two Windows-only legs — the layer-3 exemption is separator-blind no more, and the round-trip tasks get their own network deadline — 2026-11-28
+
+The run (windows-latest, job test-matrix, push of main @ e459024):
+1017 passed, 2 failed — both failures the FIRST Windows outing of
+their tests (neither 6052b25's pin nor a6c74fd's deadline test exists
+in 9195b1b, run 46170697061's tree; D-263's CRLF fold closed that
+run's two failures, and they pass here). The emergency CI path (the
+second this session; D-263 was the first) verified both mechanisms
+against the code and the run's own log, fixed them in the two owning
+test files, and pinned each fix; one service commit, no production
+code touched.
+
+Failure 1 — `backups_tests::every_backup_layout_os_path_site_goes_\
+through_the_shared_helper` (panic at backups_tests.rs:1452, layer 3).
+Mechanism, verified: the walker's own output MIXES separators —
+`config_tests::workspace_rust_sources` (config_tests.rs:440-449)
+joins forward-slash literal roots (`src-tauri/../crates`) while
+`read_dir` appends the platform separator, so a Windows walk hands
+the scan `…\src-tauri\../crates\eunomia-store\tests\backup_records.rs`
+(the panic message's exact path). Layer 2 survived because
+`Path::ends_with` compares components and Windows parses both `/` and
+`\` as separators (the run's own evidence: the panic is layer 3's, so
+the four site files were found and counted); layer 3's exemption —
+the `is_test_file` closure's raw `text.contains("/tests/")` — is a
+string match, matched only the Linux walk, and let the store's tests
+directory into the production-prefix scan, where its legitimate
+test-side `join` over `backup_path` tripped the vocabulary assert.
+The orchestrator's hypothesis held exactly. Fix: the exemption is now
+the module-level `is_test_source`, splitting the path string on BOTH
+separators and matching an exact `tests` segment or a `*_tests.rs`
+file name — deliberately not `Path::components`, because the pin must
+drive Windows spellings on the Unix host where components does not
+split `\`; the Unix cost of the both-separator split is an
+over-exemption only (a file NAME carrying a literal `\tests\` would
+be skipped by layer 3 — layers 1-2 unaffected, no walked workspace
+name contains a backslash), and the Linux semantics of both arms are
+unchanged (verified: the pin test and the full pin stay green, the
+mutation battery below reddens each arm). Pin:
+`the_layer_three_test_exemption_is_separator_agnostic` drives the
+filter directly with both spellings — exempt: the run's panic path
+VERBATIM (an external oracle), its pure-backslash and pure-slash
+cousins, and `backups_tests.rs` in both worlds; scanned: the four
+site files' production spellings in backslash, mixed and slash forms.
+The Linux tree cannot produce the Windows walk, which is exactly why
+the pin drives the filter rather than the walk.
+
+Failure 2 — `updater_tests::the_startup_failed_verdict_carries_the_\
+logged_update_failed_envelope` (panic at updater_tests.rs:1267, the
+deadline waiter: JoinError::Panic("the spawned task must settle
+within the test deadline: Elapsed(())")). Mechanism, as far as the
+Linux tree can verify: the waiter's budget was 2 s
+(`await_with_deadline`), and the spawned startup task's settle
+includes the plugin's whole FIRST request — 2.14.1 `updater.rs` builds
+its reqwest client INSIDE `check()` (the `ClientBuilder::new()` at
+check time, not at `updater_builder()` time), so the deadline window
+pays the client construction (rustls TLS stack — the build enables
+reqwest's `__tls`/`__rustls` and the plugin's `rustls-tls` provider
+install), the system-proxy matcher (reqwest `system-proxy` is enabled;
+hyper-util 0.1.21's matcher reads the CURRENT_USER Internet Settings
+registry key — a fast registry read, NOT a WinHTTP/WPAD detection, so
+the orchestrator's mechanism wording is refuted even though its cost
+hypothesis stands), the resolver's blocking thread, the TCP connect
+and its failure handling. The run's own evidence narrows it: the ONLY
+dead-endpoint task under the 2 s waiter failed, while its live-feed
+twins under the SAME waiter passed and the no-deadline dead-endpoint
+tests passed — the whole first-request path sits at the seconds edge
+on Windows, and the refused-connect leg exceeded it; on this Linux
+tree all three verdict tasks together settle in 0.08 s. The exact
+per-component split is not observable from here (the run's log
+carries no per-test timing); the class is what the fix budgets for.
+Fix shape (the deadline stays the safety net, not the oracle — the
+waiter's shape, panic messages and anti-hang teeth are untouched):
+`NETWORK_DEADLINE` = 10 s with the documented justification above, a
+sibling `await_network_with_deadline` (the waiter's shape and its
+outer `the deadline waiter must not panic` message verbatim; the inner
+message names the network deadline so a red identifies which budget
+fired — the anti-hang teeth are the same), and the switch scoped to exactly the three spawned tasks
+whose settle pays a real first request — the available, up-to-date
+and failed startup-verdict tests. The other eight `await_with_deadline`
+call sites keep the 2 s local budget — none pays a first-request cost
+inside its waited window: the cancellation and install waits start
+after the feed accepted the request (the machinery's client build and
+connect already happened outside the window), and the rest (wiring
+refusals, channel-gated cancellation, the gate-off startup test) make
+no request at all — their waits must stay tight. 10 s is sized to
+absorb the seconds-class cost — a reasoned bet, not a bound: the run
+proves the settle is > 2 s and finite, not that it is < 10 s — reddens
+a task that never settles long before the suite's budget, and sits
+below the harness's 20 s request bound — whichever fires first,
+nothing parks.
+`substituted_updater`'s "the refusal case answers immediately" doc
+claim is corrected with it (rule 11: on Windows a refused route can
+pay the seconds-class first-request cost — this run is the citation).
+Pin: `the_network_deadline_absorbs_a_seconds_class_round_trip` — a
+`LoopbackFeed::serving_slow` feed (the plain feed's thread, answers
+held back 3 s after the request is read; the constructor threads a
+`Duration::ZERO` through the existing callers) drives the same
+startup spawn, and the pin asserts the round trip reached the feed —
+`hits` counts ACCEPTED connections and the feed queues exactly one
+response, so the count pins that the round trip happened, not
+retry-absence (a retry during the hold would sit in the accept
+backlog, reset at the listener's drop; observing it would take a
+second queued response — recorded with the review's P3) — the
+completed verdict, and the settle inside the network deadline.
+Falsifiability, both directions, run on this tree: at the 2 s
+`await_with_deadline` budget the pin reddens with the run's panic
+payload shape — the same JoinError::Panic("the spawned task must
+settle within the test deadline: Elapsed(())") message modulo the
+run-specific task Id — reproduced on Linux, and at
+`NETWORK_DEADLINE` lowered to 2 s it reddens at the network message.
+The delayed round trip is the honest Linux stand-in for the Windows
+first-request cost class, not a measurement of it.
+
+Mutation runs (rule 4, each verified red on this tree, then reverted
+byte-for-byte — the final diff is the two test files plus this
+entry): (M1) `is_test_source` reverted to the old
+`contains("/tests/")` body — red at the pin's first vector, the run's
+panic path verbatim; (M2) the `*_tests.rs` arm dropped — red at the
+`backups_tests.rs` vectors; (M3) the filter's segment match corrupted
+(`"tests"` → `"src"`) — red; (M4) the slow-route pin switched back to
+the 2 s waiter — red, the run's failure class reproduced on Linux;
+(M5) `NETWORK_DEADLINE` set to 2 s — red at the network-deadline
+message; (M6, added with the review's P3) the layer-3 loop's call
+re-inlined with the old separator-sensitive filter while the helper
+stayed in place — a revert the filter vectors alone CANNOT see on the
+Linux walk, red at the pin's wiring half (the required-needle count
+and, spelling permitting, the forbidden needle) — the run's failure
+class stays falsifiable on this tree end to end. The wiring half
+itself: the separator pin also asserts, over this file's own
+comment-stripped source, that the layer-3 loop calls
+`is_test_source(file)` exactly once (a `concat!`-split needle that
+cannot count itself, the D-235 lesson) and that the old
+`contains("/tests/")` spelling appears nowhere in the file.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, REVISE — no P0, no
+P1, no code defect; every accepted finding taken by amend, the
+report at /tmp/opencode/ci-fix-win2/review-r1.md in the session's
+scratch): the reviewer re-verified both mechanisms against the code
+and the dependency sources, drove every pin vector itself, counted
+the call sites mechanically, and ran the affected modules, clippy and
+fmt. P2 — the entry claimed the sibling's panic messages were
+"verbatim" while the inner message intentionally differs ("the
+network task must settle within the network deadline" — the very
+difference M5's red relies on): taken, the helper's doc and this
+entry now say the shape and the OUTER message are verbatim and the
+inner message names the budget. P2 — "the other nine call sites" was
+off by one (eleven call sites, three switched, eight remain —
+1385/1431/1473/1552/1621/1672/1744/1842) and "make no request" was
+too strong for the cancellation/install waits whose requests were
+accepted before the window: taken, "eight" with the accurate "no
+first-request cost inside the waited window" scoping. P3 —
+"BYTE-IDENTICAL" overclaimed (the JoinError task Id is run-specific):
+taken, "payload shape, message modulo the task Id". P3 — the slow
+pin's "not a retry" assertion was unobservable (hits caps at the
+queued response count): taken as the honest reword plus this record;
+the stronger fix (a second queued response so a retry would be
+accepted and counted) was declined for the parked serving thread it
+leaves behind in the green case. P3 — the pin pinned the helper, not
+the layer-3 call site (a call-site revert stays green on Linux):
+taken as the wiring half above with its M6 mutation. P3 — "10 s
+absorbs" read as a bound: taken, "sized to absorb … a reasoned bet,
+not a bound" here and in the commit message. The same check battery
+re-ran green after the amend (fmt, clippy, the full workspace suite,
+doc tests, prettier), so the Checks claims hold for the amended
+commit too.
+
+Honest limits: the Linux tree cannot reproduce the Windows timing —
+the proof is structural (the budget's value against the documented
+cost class, the reproduction of the failure SHAPE at the old budget,
+and the waiter's untouched teeth) and the re-run of
+CI on windows-latest is the final authority. Both owning tasks
+(T-393, T-372) are merged; no frozen zone was touched. D-271 (the
+number taken from task-id-mcp `next_id`, the house counter).
