@@ -23287,6 +23287,13 @@ the D-record duplicate the board rule asks for. Written as a service
 commit in main after the merge — md-only, no suites under the md-only
 regime; prettier and the pre-commit hook gate it.
 
+Closed 2026-11-28 (T-369): the doc-test ruling above — formerly "lives here
+until the owner writes it into the discipline" — now has its encoding drafted
+for the standing check lists, AGENTS.local.md (`Cargo & Build Resource Policy`)
+and the work-cycle guide, as `CARGO_BUILD_JOBS=2 cargo test --doc --workspace`
+for Rust-touching tasks. The executor drafted the text and the orchestrator
+applies it; the executor-may-not-edit-AGENTS.local.md prohibition held.
+
 ### D-193 — T-125: the `backups_list` contract — the "sync run number" is the run's id, all four statuses are listed, and the row shape is every column the tab can reach — 2026-11-24
 
 Problem: T-125 lands spec §7.10's Backups-module read (BKP-004,
