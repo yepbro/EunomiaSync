@@ -159,7 +159,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use tauri::{AppHandle, Runtime};
 
-use eunomia_core::backup_name::{BackupTime, backup_dir_name};
+use eunomia_core::backup_name::{BackupTime, backup_dir_name, backup_os_path};
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
 use eunomia_fs::backup::{BackupCopy, BackupError, BackupOutcome, BackupTarget};
 use eunomia_store::action_log::{
@@ -675,11 +675,14 @@ where
     for fact in facts {
         // A recorded copy that no longer exists is not a dedup
         // target: hand the fs operation no digest and let it make a
-        // fresh copy (the module docs' no-forced-write ruling).
+        // fresh copy (the module docs' no-forced-write ruling). The
+        // probe walks the shared layout→OS helper — the stored cell
+        // is a §5.5 layout string, and the on-disk spelling is the
+        // helper's contract, never this module's own join.
         let dedup_input = fact
             .last_checked
             .as_ref()
-            .filter(|checked| data_dir.join(&checked.backup_path).is_file());
+            .filter(|checked| backup_os_path(data_dir, &checked.backup_path).is_file());
         let outcome = backup(&BackupTarget {
             source: &fact.source,
             data_dir,
@@ -715,7 +718,7 @@ where
                 // and copy for real.
                 let checked =
                     dedup_input.expect("a dedup outcome implies the digest the lookup supplied");
-                if data_dir.join(&checked.backup_path).is_file() {
+                if backup_os_path(data_dir, &checked.backup_path).is_file() {
                     // The dedup fact for the outcome: the existing
                     // copy's path (the lookup named it — the outcome
                     // is the run's report of WHERE the pair's backup

@@ -35000,3 +35000,201 @@ Frozen zones: the two registrations grow the implemented set from 53 to
 55, but ARCHITECTURE's command-count sentence was not touched (T-374 owns
 its removal); manual-smoke edits stay inside the updater/About section
 (T-370 owns the editor checklist).
+
+### D-264 — T-393: one layout-string → OS-path helper (`backup_os_path`) for all four backup sites — the D-236 follow-up class closed structurally — 2026-11-28
+
+Problem: D-236 fixed the CI 46046771869 Windows-leg failure (the backup copy's
+on-disk path carried the §5.5 layout string's `/` separators after a one-shot
+`data_dir.join(relative_path)`) by making `eunomia-fs`'s constructor join
+component by component — and recorded that three more sites still address
+`backup_records.backup_path` cells with their own spellings: "a future shared
+`layout string → OS path` helper could unify the probes and the constructor's
+split" (D-236's own words). Four spellings of one transformation = four chances
+to drift apart again — the exact string-vs-native-path class T-124's producer
+stepped in (CI 46046771869, D-236).
+
+Readings (written before the code, rule 1):
+
+- **The home is `eunomia_core::backup_name`** — the ТЗ's own placement, and
+  the module that already owns both ends of the transformation (the builders
+  spell the layout; the module docs' Boundary paragraph said "`eunomia-fs`
+  joins it under the data directory" — the join helper moving in makes that
+  sentence the module's own contract, updated in the same change, rule 11).
+  The helper is still pure: raw `OsString` appends only, no I/O — D-006/D-017's
+  no-I/O line is untouched, and the module-intro sentence was amended with it
+  ("builds those strings — and the one layout-string → OS-path transformation").
+- **`backup_os_path(data_dir: &Path, backup_path: &str) -> PathBuf`** — total,
+  panic-free, `#[must_use]`. It validates nothing: the grammar's gates stay
+  where they already sit (the builders' SEC-006 charsets, the retention
+  deletion guard, the export's `export_suggested_name` validation) —
+  re-validating in the helper would either duplicate them or change the
+  probes' answers on corrupt cells, and behavior must not change.
+- **The pieces are appended RAW, never `PathBuf::push`ed** (the round-1
+  review's P0, see below): std's `PathBuf::push` RE-PARSES what it is given —
+  an absolute piece replaces the base (demonstrated on Unix:
+  `/data/backups` + push(`/etc/victim.bak`) → `/etc/victim.bak`), and on
+  Windows a piece with a root or a drive prefix replaces everything but the
+  base's prefix (std `PathBuf::push`'s documented contract) — so the naive
+  split-and-`push` helper could re-root a corrupt cell's deletion/read
+  OUTSIDE the data directory (`backups/C:\victim.bak` walks the retention
+  guard's whole-cell `components()` as bare `Normal` components on BOTH
+  platforms — a prefix is parsed only at a path's start — and the naive
+  helper would have aimed `remove_file` at `C:\victim.bak`). The one-shot
+  whole-string join never had this hole (its first byte is always `b` of
+  `backups`). The fix is two-sided: the helper appends each piece after
+  exactly one native separator through `OsString::push` (raw bytes, cannot
+  re-root — every byte lands inside the data directory), and the retention
+  deletion guard gained a PIECE GATE refusing any non-empty `/`-piece that is
+  not one plain name (no `\` — the export's own platform-independent rule;
+  exactly one `Normal` component; a prefix/root piece is the typed
+  `Absolute` refusal) so a corrupt cell is the typed refusal at the guard,
+  never a target. Empty pieces and a mid-path `.` stay allowed — the OS
+  collapses/resolves them to the same in-tree file as the old join did
+  (behavior unchanged for the working shapes).
+- **The four sites, grep-verified at the taking (the card's links had
+  drifted).** The grep-verified set of layout-string → OS-path joins over
+  `backup_path` cells in production code: (1) the `BackupCopy` constructor,
+  `crates/eunomia-fs/src/backup.rs` (already component-wise post-D-236 — its
+  loop replaced by the helper call, byte-identical); (2) the phase-2 dedup
+  probe, `src-tauri/src/sync_phase2.rs` — TWO call expressions, the pre-call
+  gate and the post-decision re-check (`data_dir.join(&checked.backup_path)
+.is_file()`); (3) the retention prune target, the tail of
+  `resolve_prune_target` in `crates/eunomia-store/src/backup_retention.rs`
+  (`data_dir.join(relative)` after the deletion guard — the card's
+  "src-tauri" address drifted; the guard lives in the store, whose
+  eunomia-core edge D-017/D-105 already wired); (4) the export's copy read,
+  `src-tauri/src/backups.rs:export_one` (`data_dir.join(&record.backup_path)`
+  — this is the fourth site grep found; the card's "orphans matcher" has NO
+  layout→OS transformation at all: `backup_orphans.rs` walks the opposite
+  direction, rebuilding layout strings from `read_dir` names and matching in
+  the spec-string domain, exactly as D-236's own text says — so the honest
+  grep-verified fourth site is the export, and this record is the drift's
+  receipt; the round-1 review re-verified the accounting). Every other
+  `.join(&name)` in the workspace is a single-component
+  name (read_dir entries, generated temporaries), not a layout string.
+- **Behavior preservation, stated platform by platform.** Unix, builders'
+  relative layouts: byte-identical everywhere (`/` is native; the old
+  one-shot join and the raw per-piece appends agree byte for byte — pinned
+  by the literal-oracle test, not by comparing to the implementation).
+  Windows: the probe, the prune target and the export now build the native
+  spelling instead of the mixed `C:\…\backups/<dir>/<file>` form — every
+  affected operation (`is_file`, `remove_file`, `fs::read`) addresses the
+  same file under either spelling, so no answer changes, and the one
+  user-visible string the export builds with the path (the
+  `E_RESTORE_SOURCE_MISSING` refusal's `path` param) moves to the OS's own
+  spelling — D-236's ruled direction for displayed on-disk paths. The
+  constructor's output is unchanged by construction (the helper IS its
+  loop's raw form). **The one conscious corrupt-cell change (recorded, not
+  silent):** a layout with a LEADING `/` — never a builder output — used to
+  re-root the old one-shot join to the absolute path (the phase-2 probe is
+  the one site with no pre-join grammar gate, so a corrupt cell could probe
+  an arbitrary file and even dedup against it); the raw append neutralizes
+  it inside the data directory. Safer in the safe direction, corrupt-cells
+  only, and scoped exactly this way in the helper's docs.
+
+Tests and the structural pin:
+
+- Helper unit tests in `backup_name.rs`: the Unix literal oracle
+  (`the_os_path_is_the_layout_components_under_the_data_dir_verbatim` — the
+  exact string, byte-level, the behavior-preservation pin), the
+  platform-independent components round-trip
+  (`the_os_path_components_are_exactly_the_layouts_pieces` — the path's
+  components past the data dir ARE the builder layout's `/`-pieces, derived
+  from `backup_relative_path`'s own output, never from the helper's
+  composition), the platform-independent RE-ROOTING containment battery
+  (`the_raw_appends_cannot_re_root_even_a_hostile_layout` — `/etc/victim.bak`
+  plus the Windows spellings must land inside the data directory; its first
+  arm reddened the naive `PathBuf::push` implementation on Unix already),
+  and the `#[cfg(windows)]` native-spelling pin
+  (`the_windows_os_path_carries_no_forward_slash`) whose
+  teeth are the Windows CI legs — D-236's stated boundary, restated here: on
+  Unix the two forms agree, which is exactly why Linux never saw the bug.
+  The module's doc test grew the helper's contract example. Two earlier
+  drafts of degenerate-input pins were falsified by their own runs and
+  dropped as implementation minutiae of dead inputs (rule 4 applied to my
+  own tests): the empty-layout pin (`push`-shape `/data/` byte claim) and
+  the single-component pin (no builder emits a one-piece layout; the round-1
+  review flagged the survivor, the amend dropped it).
+- The retention guard's piece-gate test
+  (`the_piece_gate_refuses_reparseable_pieces_and_keeps_the_working_shapes`):
+  the backslash-bearing hostile cells refused cross-platform
+  (`backups/C:\victim.bak`, `backups/\victim.bak`, the UNC spelling, a
+  mid-name `\`), the working odd shapes (`.` mid-path, doubled separators)
+  still accepted with targets inside the backups tree.
+- The structural unity pin
+  `backups_tests::every_backup_layout_os_path_site_goes_through_the_shared_
+helper` (source-scan form, the D-235 precedent's machinery:
+  `config_tests::workspace_rust_sources()` + `strip_comments`, comments
+  stripped so this pin's own prose cannot trip it, string literals kept —
+  over-detection is the safe direction). THREE layers after the round-1
+  review's P1: (1) exactly ONE definition of `pub fn backup_os_path(`
+  across the WHOLE walked workspace — a duplicated helper is a second
+  spelling of the class being closed; (2) each of the four enumerated site
+  files calls the helper its exact number of times (constructor 1, probe 2,
+  prune target 1, export 1) and carries none of its former one-shot join
+  spellings — the counts are file-wide, test code included, a deliberate
+  conscious-edit posture; (3) a GENERIC bypass scan over every walked
+  production source (test files exempt): a `join(` whose argument window
+  (64 chars) names the layout vocabulary (`backup_path`, `relative_path`,
+  `relative`, `layout`) reddens the pin wherever it hides — a new fifth
+  site or a parallel spell beside a helper call. The needles are
+  `concat!`-built so the pin's own source text — a walked file — cannot
+  count itself. Site files are located by component-wise `Path::ends_with`
+  suffixes; a moved site file fails the pin loudly (a conscious edit),
+  never silently narrows it. The pin's claim is stated honestly: it proves
+  the four enumerated sites' unity and scans the generic shape; a genuinely
+  new site must join through the helper and extend `SITES` consciously.
+- **Mutation runs (rule 4, each verified red on the AMENDED tree, then
+  reverted byte-for-byte):** (M1) the probe's re-check reverted to
+  `data_dir.join(&checked.backup_path)` — the pin red (layer 2: probe calls
+  1 ≠ 2, and layer 3's generic scan fires on the same edit); (M2) the
+  export reverted to `data_dir.join(&record.backup_path)` — red (layer 2:
+  export calls 0 ≠ 1); (M3) the helper broken (`split('/')` pieces dropped —
+  skip(1)) — the literal oracle, the components round-trip and the doc test
+  red; (M4) a NEW fifth site planted (`crates/eunomia-store/src/
+backup_restore.rs` with `data_dir.join(&record.backup_path)` and no other
+  change) — red via layer 3 (the generic scan catches the vocabulary join
+  in a file no `SITES` entry names), proving the P1 gap closed. The
+  re-rooting containment test's falsifiability is carried by M3's cousin:
+  the naive `PathBuf::push` implementation fails
+  `the_raw_appends_cannot_re_root_even_a_hostile_layout` (verified during
+  the round-1 fix development, the first arm re-roots on Unix).
+
+Review round 1 (deepseek-v4.1-flash, the session's ONE round): **REJECT →
+fixed by amend.** The P0 (the naive split-and-`push` helper's Windows
+re-rooting — a deletion-guard bypass the one-shot join never had; the
+reviewer's std-source citations confirmed against the documented `push`
+contract and the Unix-demonstrable absolute-piece case) — fixed by the raw
+appends + the guard's piece gate + the containment pins + the false
+"the accepted charset carries no backslash" premise corrected. The P1 (the
+pin proved only the four enumerated files; a fifth site or a parallel join
+stayed green) — fixed by layer 1's workspace-wide definition count, layer
+3's generic vocabulary scan, the narrowed claim, and the M4 fifth-site
+mutation run. P2 (the unconditional "byte-identical on Unix" claim — scoped
+to the builders' relative layouts with the leading-`/` neutralization
+recorded; the definition count scoped to the workspace) — taken as above.
+P3s: the single-component test dropped (rule 4 consistency), the file-wide
+count posture documented in the pin, the module-intro sentence split. The
+reviewer's non-finding notes taken: the commit message's "all three Unix
+behavior tests" phrasing corrected; the D-236 Linux boundary restated (the
+unity class is closed structurally on every platform; the spelling class's
+teeth remain the Windows CI legs).
+
+Checks (all on the final amended tree, exit-code gated,
+CARGO_BUILD_JOBS=2): `cargo fmt --all -- --check` exit 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D warnings`
+exit 0; `CARGO_BUILD_JOBS=2 cargo test --workspace -- --test-threads=4`
+exit 0 (39 suites ok, no flake on the final tree; during the pre-amend
+chain the same full run went red once on
+`startup_tests::memory_row::startup_rss_on_set_l_fits_the_memory_budget`
+— the documented load-flake family; a solo rerun was green, exit 0,
+settled/peak 227 MB inside the 400 MB budget, and the occurrence is
+recorded per the protocol); `CARGO_BUILD_JOBS=2 cargo test --doc
+--workspace` exit 0 (D-195). Targeted runs: eunomia-core `backup_name`
+44/44, eunomia-store `backup_retention` unit 4/4 (the piece-gate test
+inside) + integration 13/13, eunomia-sync `backups_tests` 18/18 with the
+three-layer pin green; eunomia-fs's constructor pins ran green inside the
+full workspace run. `pnpm format:check` gates this entry. No frontend
+file changed; the frozen zones untouched (the diff is exactly the seven
+in-zone files: DECISIONS.md, backup_name.rs, backup.rs,
+backup_retention.rs, backups.rs, backups_tests.rs, sync_phase2.rs).

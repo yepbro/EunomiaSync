@@ -1290,3 +1290,174 @@ fn the_backup_save_command_is_registered_once_with_specta() {
         "lib.rs registers `backups::backup_save` once"
     );
 }
+
+// ---- the structural unity pin: one layout → OS helper -------------
+
+/// The needle that matches a call of the shared helper
+/// (`eunomia_core::backup_name::backup_os_path`), built with
+/// `concat!` so the pin's own source text — a walked file — cannot
+/// count itself (the D-235 pin's lesson; the import lines carry no
+/// `(`, so only call sites match).
+const HELPER_CALL: &str = concat!("backup_os_path", "(");
+
+/// The four §5.5 layout → OS-path sites (grep-verified at T-393's
+/// taking; D-236 named the class, the migration landed in it) with
+/// the one-shot join shape each used to carry — the bypass spellings
+/// the pin forbids, `concat!`-built for the same self-count reason.
+/// The needle pairs are (file suffix within the workspace, required
+/// helper calls, forbidden bypass spellings).
+const SITES: [(&str, &str, usize, &[&str]); 4] = [
+    (
+        "crates/eunomia-fs/src/backup.rs",
+        "the BackupCopy constructor",
+        1,
+        &[concat!("for component in relative_path", ".split('/')")],
+    ),
+    (
+        "src-tauri/src/sync_phase2.rs",
+        "the phase-2 dedup probe",
+        2,
+        &[concat!("data_dir.join(&checked", ".backup_path)")],
+    ),
+    (
+        "crates/eunomia-store/src/backup_retention.rs",
+        "the retention prune target",
+        1,
+        &[concat!("data_dir", ".join(relative)")],
+    ),
+    (
+        "src-tauri/src/backups.rs",
+        "the export's copy read",
+        1,
+        &[concat!("data_dir.join(&record", ".backup_path)")],
+    ),
+];
+
+/// The layout vocabulary a bypass join would name in its argument:
+/// the stored column (`backup_path`), the builder's local
+/// (`relative_path`), the retention's former local (`relative`), the
+/// layout itself (`layout`). The generic scan (layer 3) treats any
+/// production `join(` whose argument window carries one of these as
+/// a layout → OS join outside the helper — `concat!`-style self-
+/// counting does not apply here: the vocabulary is common prose, so
+/// the pin strips comments first and scans only code, and this test
+/// file is exempt from layer 3 as a test file.
+const JOIN_VOCABULARY: [&str; 4] = ["backup_path", "relative_path", "relative", "layout"];
+
+#[test]
+fn every_backup_layout_os_path_site_goes_through_the_shared_helper() {
+    // The D-236 lesson encoded as structure (T-393): the class of
+    // bugs CI run 46046771869 caught — four sites spelling the §5.5
+    // layout → OS-path transformation four ways, one of them the
+    // one-shot string join that failed Windows — closes only when
+    // every site calls the ONE helper. Source-scan form (the
+    // sibling scans' precision): comments stripped — the prose
+    // naming the needles lives in doc comments and must not trip
+    // the pin — string literals kept (over-detection, a red pin, a
+    // conscious edit). Three layers:
+    //
+    // 1. the helper has exactly ONE definition across the whole
+    //    workspace (a duplicated helper is a second spelling of the
+    //    class being closed);
+    // 2. each of the four enumerated sites calls the helper its
+    //    exact number of times and carries none of its former bypass
+    //    spellings (the counts are file-wide, test code included —
+    //    a test planting one of these shapes reddens the pin
+    //    deliberately: a conscious edit, never a silent narrowing);
+    // 3. a generic scan over every walked source's production
+    //    prefix (test files exempt wholesale; a production file's
+    //    `#[cfg(test)]` tail exempt — the house shape keeps tests
+    //    last): a `join(` whose argument window names the layout
+    //    vocabulary is a layout → OS join outside the helper — a
+    //    new fifth site or a parallel spell beside a helper call —
+    //    wherever it hides. A genuinely new site extends `SITES`
+    //    and joins through the helper consciously; the scan does
+    //    not pretend to know it in advance.
+    let files = crate::config_tests::workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+
+    // Layer 1: one definition, workspace-wide.
+    let definition_needle = concat!("pub fn backup_os_path", "(");
+    let definitions = files
+        .iter()
+        .map(|file| {
+            let text = std::fs::read_to_string(file).expect("a walked source must be readable");
+            crate::config_tests::strip_comments(&text)
+                .matches(definition_needle)
+                .count()
+        })
+        .sum::<usize>();
+    assert_eq!(
+        definitions, 1,
+        "the layout → OS transformation must have exactly ONE definition across \
+         the workspace — a duplicated helper is a second spelling of the class \
+         this pin closes"
+    );
+
+    // Layer 2: the four enumerated sites, exactly as migrated.
+    for (suffix, role, required, forbidden) in SITES {
+        let file = files
+            .iter()
+            .find(|file| file.ends_with(suffix))
+            .unwrap_or_else(|| {
+                panic!(
+                    "the site file {suffix} ({role}) must exist — a moved or \
+                        renamed site edits this pin consciously"
+                )
+            });
+        let text = std::fs::read_to_string(file).expect("a site file must be readable");
+        let stripped = crate::config_tests::strip_comments(&text);
+        let calls = stripped.matches(HELPER_CALL).count();
+        assert_eq!(
+            calls, required,
+            "{role} ({suffix}) must call the shared helper exactly {required} time(s); \
+             a bypass spell (one-shot join, hand-rolled split) reddens this pin — \
+             that is its purpose"
+        );
+        for needle in forbidden {
+            assert_eq!(
+                stripped.matches(needle).count(),
+                0,
+                "{role} ({suffix}) carries its own join spelling again ({needle:?}) — \
+                 the transformation must go through backup_os_path"
+            );
+        }
+    }
+
+    // Layer 3: the generic bypass scan over production sources —
+    // each file's production PREFIX (everything before its
+    // `#[cfg(test)]` module: the house shape keeps tests last, so
+    // the prefix is the production code; a test-world join or a
+    // restructure edits this pin consciously).
+    let is_test_file = |file: &std::path::Path| {
+        let text = file.to_string_lossy();
+        text.contains("_tests.rs") || text.contains("/tests/")
+    };
+    for file in &files {
+        if is_test_file(file) {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("a walked source must be readable");
+        let stripped = crate::config_tests::strip_comments(&text);
+        let production = stripped.split("#[cfg(test)]").next().unwrap_or("");
+        let mut rest = production;
+        while let Some(position) = rest.find(concat!("join", "(")) {
+            // The argument window: the next 64 characters after the
+            // paren (chars, not bytes — no UTF-8 boundary slicing).
+            let window: String = rest[position + 5..].chars().take(64).collect();
+            for word in JOIN_VOCABULARY {
+                assert!(
+                    !window.contains(word),
+                    "{} joins over the layout vocabulary ({word}) — the layout → \
+                     OS transformation must go through backup_os_path (a new site \
+                     extends this pin's site table consciously)",
+                    file.display()
+                );
+            }
+            rest = &rest[position + 5..];
+        }
+    }
+}

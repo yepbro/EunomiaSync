@@ -39,7 +39,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eunomia_core::backup_name::export_suggested_name;
+use eunomia_core::backup_name::{backup_os_path, export_suggested_name};
 use eunomia_core::hash::Sha256Hex;
 use eunomia_store::backup_records::{BackupRecord, BackupRecordStatus, get, list_for_project};
 use serde::{Deserialize, Serialize};
@@ -264,17 +264,19 @@ where
 {
     // The suggested name FIRST — its derivation validates the stored
     // `backup_path` against the §5.5 grammar (the core builders' own
-    // shape), so the join below only ever sees the validated
-    // three-component relative path and a corrupt cell is refused
-    // before any file is touched.
+    // shape), so the shared layout→OS helper below only ever sees the
+    // validated three-component relative path and a corrupt cell is
+    // refused before any file is touched.
     let suggested = export_suggested_name(&record.backup_path).map_err(backup_name_to_app_error)?;
 
-    // The copy's file. A path that cannot be read at all — gone, or
-    // refused by the OS — is the source-missing refusal with the OS
-    // facts attached (§10's row: the export is refused, the record
-    // keeps its stored status; `ok` is the honest cell while §10's
-    // future detection owns flipping it).
-    let copy_path = data_dir.join(&record.backup_path);
+    // The copy's file, spelled by the shared helper (component by
+    // component — the OS's own spelling, D-236). A path that cannot
+    // be read at all — gone, or refused by the OS — is the
+    // source-missing refusal with the OS facts attached (§10's row:
+    // the export is refused, the record keeps its stored status;
+    // `ok` is the honest cell while §10's future detection owns
+    // flipping it).
+    let copy_path = backup_os_path(&data_dir, &record.backup_path);
     let bytes = std::fs::read(&copy_path)
         .map_err(|source| source_read_refusal(&copy_path, &source, record.status))?;
 

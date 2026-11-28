@@ -8,10 +8,11 @@
 //! ```
 //!
 //! under the data directory (§5.5). This module builds those strings
-//! — and nothing else: no file is read, written or even stat'ed here
-//! (core does no I/O, DECISIONS.md D-006/D-017); `eunomia-fs`'s
-//! backup module joins the returned relative path under the data
-//! directory and does the BKP-005/BKP-010 copying and checking.
+//! — and the one layout-string → OS-path transformation below
+//! ([`backup_os_path`]). That helper is still pure: no file is read,
+//! written or even stat'ed here (core does no I/O, DECISIONS.md
+//! D-006/D-017) — `eunomia-fs` does the BKP-005/BKP-010 copying and
+//! checking.
 //!
 //! # SEC-006: what a backup path is allowed to be built from
 //!
@@ -115,10 +116,12 @@
 //!
 //! No `AppError` mapping lives here (D-062's precedent: core's
 //! typed errors stop at the crate boundary; the command layer maps
-//! them to §8 codes in a later task). The returned path is the
-//! §5.5 RELATIVE layout with `/` separators, a spec string — not an
-//! OS path value; `eunomia-fs` joins it under the data directory
-//! and owns the SEC-007 rights.
+//! them to §8 codes in a later task). The builders return the §5.5
+//! RELATIVE layout with `/` separators, a spec string — not an OS
+//! path value; the OS path exists only through [`backup_os_path`],
+//! the one component-wise join under a data directory (the D-236
+//! ruling: an on-disk path is the OS's own spelling), and the
+//! callers own the SEC-007 rights and every file effect.
 //!
 //! # Examples
 //!
@@ -152,6 +155,8 @@
 //!      AGENTS.md.20261119T103000123Z.d2a2446b.bak",
 //! );
 //! ```
+
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -460,9 +465,9 @@ pub fn backup_file_name(
 /// [`backup_file_name`]: the two gates (ID charset, digest shape)
 /// and the two cleanings (slug, file-name enum) apply unchanged.
 /// The separators are the `/` of the §5.5 layout string — the
-/// value is the spec's relative layout, not an OS path;
-/// `eunomia-fs` joins it under the data directory and owns the
-/// SEC-007 rights.
+/// value is the spec's relative layout, not an OS path; the OS
+/// path is derived only through [`backup_os_path`], and the
+/// callers own the SEC-007 rights.
 ///
 /// # Errors
 ///
@@ -621,6 +626,96 @@ pub fn export_suggested_name(backup_path: &str) -> Result<String, BackupNameErro
     let extension = &extension[1..];
 
     Ok(format!("{stem}.backup-{stamp}.{extension}"))
+}
+
+/// The OS path of one stored copy: the §5.5 layout string joined
+/// under the data directory, spelled the OS's own way.
+///
+/// `backup_path` is a builder's relative layout — the string
+/// [`backup_relative_path`] returns and `backup_records.backup_path`
+/// stores (`backups/<dir>/<file>`, `/` separators). The join runs
+/// COMPONENT BY COMPONENT — the layout is split on `/` and each
+/// piece is appended after exactly one native separator — never a
+/// one-shot `data_dir.join(backup_path)`: on Windows `Path::join`
+/// pushes a `/`-separated string verbatim, yielding
+/// `C:\…\backups/<dir>/<file>` — a path that still addresses the
+/// file but is not the OS's own spelling of it. CI run 46046771869
+/// failed the Windows leg on exactly that mixed spelling (the
+/// one-shot join of T-124's producer; D-236's ruling: an on-disk
+/// path is the OS's own spelling), and this helper is the ONE
+/// transformation every such site goes through — `eunomia-fs`'s
+/// `BackupCopy` constructor, the phase-2 dedup probe, the retention
+/// prune target and the export's copy read. The structural pin in
+/// src-tauri's `backups_tests` red-checks that unity for the four
+/// enumerated sites and scans every production source for a join
+/// over the layout vocabulary; a NEW site joins through this helper
+/// and extends the pin's site table consciously.
+///
+/// The appends are RAW (`OsString::push`), never `PathBuf::push` of
+/// the piece: std's `push` re-parses what it is given — an absolute
+/// piece REPLACES the base, and on Windows a piece with a root or a
+/// drive prefix (`\victim.bak`, `C:\victim.bak`, `\\server\share…`,
+/// spellings a corrupt or hand-edited cell can carry) replaces
+/// everything but the base's prefix — so a parsed piece could aim
+/// the caller's `remove_file`/read OUTSIDE the data directory (the
+/// round-1 review's P0; the retention deletion guard additionally
+/// refuses such pieces at its own surface). Raw appends cannot
+/// re-root: every byte lands inside `data_dir`'s tree.
+///
+/// The transformation is total and pure: no component is validated
+/// here and no file is touched — the layout grammar's gates stay at
+/// the callers, where they already sit (the builders' SEC-006
+/// charsets, the retention deletion guard, the export's
+/// `export_suggested_name` validation). For the builders' relative
+/// layouts on Unix the result is byte-identical to the old one-shot
+/// join (`/` is native there; the literal-oracle test pins it); a
+/// layout with a LEADING `/` — never a builder output, the one
+/// corrupt-cell shape with no pre-join gate except the retention's —
+/// is deliberately NEUTRALIZED by the raw append (it stays inside
+/// the data directory where the old join re-rooted to it): the one
+/// conscious corrupt-cell change, safer in the safe direction,
+/// recorded in D-264. The `#[cfg(windows)]` unit test pins the
+/// native spelling itself, and its teeth are the Windows CI legs
+/// (D-236's stated boundary: on Unix the two forms agree byte for
+/// byte, which is exactly why Linux never saw the bug).
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::backup_name::backup_os_path;
+/// use std::path::Path;
+///
+/// let path = backup_os_path(
+///     Path::new("/data"),
+///     "backups/0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d__my-project/\
+///      AGENTS.md.20261119T103000123Z.d2a2446b.bak",
+/// );
+/// // The layout's three components under the data directory, one
+/// // piece each:
+/// assert_eq!(path.strip_prefix("/data").unwrap().components().count(), 3);
+/// assert_eq!(
+///     path.file_name().unwrap(),
+///     "AGENTS.md.20261119T103000123Z.d2a2446b.bak",
+/// );
+/// ```
+#[must_use]
+pub fn backup_os_path(data_dir: &Path, backup_path: &str) -> PathBuf {
+    // Raw appends only: `OsString::push` copies bytes without ever
+    // parsing them, so no piece can re-root the base the way a
+    // `PathBuf::push` of the piece would (std: an absolute piece
+    // replaces the base; a rooted or prefixed piece replaces
+    // everything but the base's prefix). The native separator is
+    // pushed in front of every piece verbatim; for a data directory
+    // without a trailing separator — every caller's shape, the
+    // resolved app root and the tests' tempdir roots — the bytes are
+    // exactly the old component loop's `PathBuf::push` output for
+    // the builders' plain-name pieces.
+    let mut os_path = data_dir.as_os_str().to_os_string();
+    for piece in backup_path.split('/') {
+        os_path.push(std::path::MAIN_SEPARATOR_STR);
+        os_path.push(piece);
+    }
+    PathBuf::from(os_path)
 }
 
 /// The §5.5 layout's root component — the first piece of every path
@@ -1646,5 +1741,111 @@ mod tests {
         .unwrap();
         assert_all_normal(&path);
         assert_eq!(Path::new(&path).components().count(), 3);
+    }
+
+    // ---- the OS path: the shared layout → OS transformation ---------
+
+    /// The canonical §5.5 layout the OS-path tests drive (the
+    /// builder's own output for the module's standing fixtures).
+    fn canonical_layout() -> String {
+        backup_relative_path(
+            &project(),
+            "My Project",
+            Scheme::A,
+            BaseName::AgentsMd,
+            time_2026_11_19(),
+            SHA256,
+        )
+        .unwrap_or_else(|error| panic!("the canonical layout builds: {error}"))
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn the_os_path_is_the_layout_components_under_the_data_dir_verbatim() {
+        // The Unix oracle, byte-level (not component-equal): the
+        // exact string the old one-shot join produced — `/` is
+        // native on Unix, so this pins the T-393 migration's
+        // behavior preservation. The oracle is the spec literal,
+        // never the implementation's own composition.
+        let path = backup_os_path(Path::new("/data"), &canonical_layout());
+        assert_eq!(
+            path.to_str().unwrap(),
+            "/data/backups/0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d__my-project/\
+             AGENTS.md.20261119T103000123Z.d2a2446b.bak"
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_windows_os_path_carries_no_forward_slash() {
+        // The D-236 property itself: the returned path is the OS's
+        // own spelling — the layout's `/` separators must never
+        // survive into the string form (the one-shot join's exact
+        // defect; this test's teeth are the Windows CI legs, since
+        // on Unix the two forms agree byte for byte).
+        let path = backup_os_path(Path::new(r"C:\data"), &canonical_layout());
+        let text = path.to_str().unwrap();
+        assert!(
+            !text.contains('/'),
+            "the OS path keeps a forward separator: {text:?}"
+        );
+        assert!(path.starts_with(r"C:\data"), "{text:?} left the data dir");
+    }
+
+    #[test]
+    fn the_raw_appends_cannot_re_root_even_a_hostile_layout() {
+        // The round-1 review's P0, pinned at the helper itself: the
+        // pieces are appended RAW (`OsString::push` never parses),
+        // so even a layout a caller failed to gate cannot lift the
+        // path out of the data directory. A parsed push of these
+        // pieces WOULD: an absolute piece replaces the base, a rooted
+        // or prefixed piece replaces everything but the base's prefix
+        // (on Windows: `\victim.bak`, `C:\victim.bak`,
+        // `\\server\share\victim.bak`) — the first arm of this battery
+        // reddened the old `PathBuf::push` implementation on Unix
+        // already (push("/etc/…") re-roots there too), the rest are
+        // the Windows spellings whose teeth are the Windows CI legs.
+        let data_dir = Path::new("/data");
+        for layout in [
+            "/etc/victim.bak",
+            "backups/C:\\victim.bak",
+            "backups/\\victim.bak",
+            "backups/\\\\server\\share\\victim.bak",
+        ] {
+            let path = backup_os_path(data_dir, layout);
+            assert!(
+                path.starts_with(data_dir),
+                "the layout {layout:?} re-rooted the path to {path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_os_path_components_are_exactly_the_layouts_pieces() {
+        // The platform-independent contract every caller relies on:
+        // the path's components past the data directory ARE the
+        // layout's `/`-split pieces, one Normal component each —
+        // derived here from the builder's output (an independent
+        // oracle: the builders, split; never the helper's own
+        // composition).
+        let layout = canonical_layout();
+        let data_dir = Path::new("/data");
+        let path = backup_os_path(data_dir, &layout);
+        let relative = path
+            .strip_prefix(data_dir)
+            .expect("the OS path starts at the data directory");
+        let expected: Vec<Component<'_>> = layout
+            .split('/')
+            .map(|piece| Component::Normal(piece.as_ref()))
+            .collect();
+        let actual: Vec<Component<'_>> = relative.components().collect();
+        assert_eq!(actual, expected, "{layout:?} → {relative:?}");
+        assert_eq!(actual.len(), 3, "{layout:?} is three components");
+        assert!(
+            actual
+                .iter()
+                .all(|component| matches!(component, Component::Normal(_))),
+            "{relative:?} is not a flat relative path"
+        );
     }
 }

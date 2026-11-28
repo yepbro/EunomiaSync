@@ -160,7 +160,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use eunomia_core::backup_name::{BackupNameError, BackupTime, backup_relative_path};
+use eunomia_core::backup_name::{
+    BackupNameError, BackupTime, backup_os_path, backup_relative_path,
+};
 use eunomia_core::hash::Sha256Hex;
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
 
@@ -366,24 +368,16 @@ pub fn backup_target_file(target: &BackupTarget<'_>) -> Result<BackupOutcome, Ba
     )
     .map_err(|source| BackupError::NameFailed { source })?;
     // The copy's on-disk path: the §5.5 layout joined under the data
-    // directory COMPONENT BY COMPONENT, never the layout string in one
-    // `join`. `relative_path` is the spec's spelling — `/` separators,
-    // "the spec's relative layout, not an OS path" (its own docs) —
-    // and on Windows a one-call `join` pushes a `/`-separated string
-    // verbatim, yielding `C:\…\backups/<dir>/<file>`: a path that
-    // still addresses the file but is not the OS's own spelling of
-    // it, and this path IS what the journal's `Details::File` carries
-    // as "the copy's on-disk path" (D-119/D-223) — CI run 46046771869
-    // failed the Windows leg on exactly that spelling. The builders
-    // guarantee every component of the layout is a single path-safe
-    // name (the ID gate, the slug's `[a-z0-9-]`, the enum file name),
-    // so the split is over safe components only; the pushes spell the
-    // path natively on every platform (byte-identical to the old
-    // one-join on Unix, where `/` already is the native separator).
-    let mut copy_path = data_dir.to_path_buf();
-    for component in relative_path.split('/') {
-        copy_path.push(component);
-    }
+    // directory through the shared helper — component by component,
+    // the OS's own spelling on every platform (the helper's docs
+    // carry the contract and the history: CI run 46046771869's
+    // Windows leg failed on the one-shot string join this call
+    // replaced; D-236 ruled the OS's spelling). This path is what
+    // the journal's `Details::File` carries as "the copy's on-disk
+    // path" (D-119/D-223), and the builders guarantee every
+    // component of the layout is a single path-safe name (the ID
+    // gate, the slug's `[a-z0-9-]`, the enum file name).
+    let copy_path = backup_os_path(data_dir, &relative_path);
     ensure_backup_folders(data_dir, &copy_path)?;
 
     // Pass 2: the copy — fresh file, settled bytes; a partial write

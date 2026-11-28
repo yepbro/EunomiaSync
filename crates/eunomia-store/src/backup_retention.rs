@@ -166,6 +166,8 @@ use std::path::{Component, Path, PathBuf};
 
 use rusqlite::Connection;
 
+use eunomia_core::backup_name::backup_os_path;
+
 use crate::storage::{StorageError, retry_transient_hold};
 
 /// The `backups` root of the §5.5 layout — the one component a
@@ -305,12 +307,19 @@ fn mark_pruned(conn: &Connection, record_id: &str) -> Result<bool, StorageError>
 }
 
 /// Resolves a stored `backup_path` cell into the file [`apply`] may
-/// remove: `data_dir` joined with the cell, once the cell passes the
-/// deletion guard (the module docs) — relative, rooted at the
-/// `backups` component, no `..` component, `.bak` name. Mid-path
-/// `.` segments need no rule of their own: `Path::components`
-/// normalizes them away, so the joined target is the same file as
-/// without them and stays under the backups root.
+/// remove: `data_dir` joined with the cell through the shared
+/// layout→OS helper (`eunomia_core::backup_name::backup_os_path` —
+/// raw appends, one native separator per piece, the OS's own
+/// spelling), once the cell passes the deletion guard (the module
+/// docs) — relative, rooted at the `backups` component, no `..`
+/// component, `.bak` name, and every `/`-piece one plain name (the
+/// piece gate: a prefix is parsed by std only at a path's start, so
+/// a piece like `C:\victim.bak` rides the whole-cell walk as a
+/// `Normal` component and a parsed join would re-root the deletion
+/// outside the backups tree — refused instead, never a target).
+/// Mid-path `.` segments need no rule of their own: `Path::
+/// components` normalizes them away, so the joined target is the
+/// same file as without them and stays under the backups root.
 ///
 /// The guard does not re-validate the full §5.5 name grammar: the
 /// record was written by the app's own pipeline over builder-spelled
@@ -348,7 +357,59 @@ fn resolve_prune_target(data_dir: &Path, backup_path: &str) -> Result<PathBuf, P
             Component::RootDir | Component::Prefix(_) => return Err(PathRejected::Absolute),
         }
     }
-    Ok(data_dir.join(relative))
+    // The piece gate (the round-1 review's P0): every '/'-piece the
+    // helper will append must be ONE plain name. A prefix (`C:`) is
+    // parsed by std only at a path's START, and `\` is a separator
+    // only on Windows — so the whole-cell walk above passes
+    // `backups/C:\victim.bak` on either platform as bare `Normal`
+    // components, while the PIECE `C:\victim.bak` is a prefixed
+    // absolute path that a parsed join (`PathBuf::push` of the
+    // piece) would re-root to, clearing the data-directory base and
+    // aiming the deletion outside the backups tree. The helper
+    // appends raw (it cannot re-root), and the gate refuses the
+    // shapes outright — the export's own platform-independent rule
+    // (no byte any platform could take for a separator or a root),
+    // applied at the deletion surface: a corrupt cell is the typed
+    // refusal, never a target.
+    for piece in backup_path.split('/') {
+        if piece.is_empty() {
+            // An empty piece is no name: the OS collapses the doubled
+            // separator, the old join and the raw append address the
+            // same file — allowed, unchanged.
+            continue;
+        }
+        if piece == "." {
+            // The doc sentence above: a mid-path `.` needs no rule of
+            // its own — the raw append lands it verbatim and the OS
+            // resolves it to the same in-tree file.
+            continue;
+        }
+        if piece.contains('\\') {
+            return Err(PathRejected::Escape);
+        }
+        let mut parsed = Path::new(piece).components();
+        match parsed.next() {
+            Some(Component::Normal(_)) if parsed.next().is_none() => {}
+            // A drive-relative or prefixed piece (`C:x.bak` — the
+            // prefix is parsed at the piece's own start) is not a
+            // name but an address.
+            Some(Component::RootDir | Component::Prefix(_)) => {
+                return Err(PathRejected::Absolute);
+            }
+            // Anything else (a multi-component parse, a lone `..` the
+            // whole-cell walk somehow missed) is not one plain name.
+            _ => return Err(PathRejected::Escape),
+        }
+    }
+    // The guard has accepted the cell; the join itself is the shared
+    // helper's — raw appends, one native separator per piece, so no
+    // piece can re-root the base (a `PathBuf::push` of the piece
+    // WOULD on Windows: a piece carrying a drive prefix or a root
+    // replaces the base — std's documented `push` contract, the
+    // round-1 review's P0). The piece gate above refused every shape
+    // a platform's parser could re-read as a separator, a root or a
+    // prefix before the helper ever saw it.
+    Ok(backup_os_path(data_dir, backup_path))
 }
 
 /// What one prunable record's prune came to (the report half of
@@ -521,6 +582,54 @@ mod tests {
                 .err()
                 .unwrap_or_else(|| panic!("the cell {cell:?} must be rejected"));
             assert_eq!(reason, expected, "the cell {cell:?}");
+        }
+    }
+
+    /// The piece gate (the round-1 review's P0): a prefix is parsed
+    /// by std only at a path's start, so a `C:`-bearing or
+    /// backslash-spelled piece rides the whole-cell walk above as a
+    /// bare `Normal` component — the gate refuses the shapes at
+    /// their own level instead of letting a parsed join re-root the
+    /// deletion outside the backups tree. All the refused cells here
+    /// carry backslashes, so the refusals are cross-platform facts
+    /// (on Windows the same cells parse even nastier — `\` is a
+    /// separator — and the `cfg(windows)` pin at the helper covers
+    /// the drive-prefix spellings). The working odd shapes stay
+    /// accepted: a mid-path `.` (the doc sentence) and doubled
+    /// separators address the same in-tree file as always.
+    #[test]
+    fn the_piece_gate_refuses_reparseable_pieces_and_keeps_the_working_shapes() {
+        let data_dir = Path::new("/data");
+        for cell in [
+            "backups/C:\\victim.bak",
+            "backups/\\victim.bak",
+            "backups/\\\\server\\share\\victim.bak",
+            "backups/p__s/a\\b.bak",
+            "backups/..\\escaped.bak",
+        ] {
+            let reason = resolve_prune_target(data_dir, cell)
+                .err()
+                .unwrap_or_else(|| panic!("the piece-bearing cell {cell:?} must be refused"));
+            assert!(
+                matches!(reason, PathRejected::Escape | PathRejected::Absolute),
+                "the cell {cell:?} refused with {reason}"
+            );
+        }
+        // The working shapes: a mid-path `.` resolves to the same
+        // file; doubled separators collapse in the OS. Both stay
+        // accepted (behavior unchanged), and the resolved targets
+        // stay inside the backups tree.
+        for cell in [
+            "backups/p__s/./AGENTS.md.20261119T103000123Z.ba7816bf.bak",
+            "backups//p__s/AGENTS.md.20261119T103000123Z.ba7816bf.bak",
+        ] {
+            let target = resolve_prune_target(data_dir, cell).unwrap_or_else(|error| {
+                panic!("the working cell {cell:?} must be accepted: {error}")
+            });
+            assert!(
+                target.starts_with(Path::new("/data/backups")),
+                "{cell:?} -> {target:?} left the backups tree"
+            );
         }
     }
 
