@@ -20,7 +20,7 @@
 
 /* Run progress in the sync bar (MAIN-030): "k of N" live region next to
    the disabled button + a small spinner; reduced motion keeps a static
-   ring (UI-022) */
+   ring (UI-022) — pinned by SyncPanel.spec.ts (D-257) */
 .sync-progress {
   display: inline-flex;
   align-items: center;

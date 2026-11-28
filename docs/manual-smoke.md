@@ -1003,6 +1003,12 @@ targets only).
   anywhere (D-24; `sync.skip_identical` default on, §6.5); the files'
   bytes are unmoved. That is §10's "running it again after fixing the
   cause is safe", demonstrated.
+- With the OS "reduce motion" setting on (UI-022): during a run the
+  spinner in the progress area is a static uniform ring — no rotation,
+  no accent segment — and the matrix expand/collapse caret changes
+  direction without animating. (The caret's transition rides a
+  `::before` pseudo-element, which happy-dom cannot compute; this is
+  the one reduce-motion claim no automated suite reaches.)
 
 ### S9. Warning about unsynced changes
 

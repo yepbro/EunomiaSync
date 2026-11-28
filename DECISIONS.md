@@ -33823,3 +33823,125 @@ that ship, with the "a new family needs its literals" rule stated in
 place; the alternative of adding an unused PROJECT_COLOR_BORDER map
 declined (no consumer, speculative API surface). P0/P1/P3 empty; the
 reviewer independently recomputed all 72 pairs and the M1–M5 catches.
+
+### D-257 — T-147: reduce motion stays a stylesheet contract — UI-022 needs no component state, only the component test that pins the shipped CSS over happy-dom's device emulation — 2026-11-28
+
+Problem: UI-022 ("Animations (the sync spinner) are turned off when the
+OS 'reduce motion' setting is on") had its CSS in place since T-363 —
+motion.css's universal gate and sync-summary.css's spinner-local
+reduced rule — but no test emulated the OS setting, so nothing failed
+if the gate or the static ring was dropped (the card's done-when: a
+component test with reduce-motion emulation).
+
+Reading: "turned off" means no motion is performed while the element
+keeps its shape — the spinner keeps a static uniform ring (the
+"decorative indicator" reading; the mock-up's Motion section, ported
+verbatim into motion.css by T-363, caps durations at 0.01ms instead of
+hiding anything, and sync-summary.css's reduced rule swaps the accent
+segment for a full ring color so the stopped spinner cannot read as
+mid-spin). It does NOT mean the animated elements are removed. The OS
+setting is consulted by CSS at paint time (`@media (prefers-reduced-motion:
+reduce)`), so no component or composable needs JS knowledge of it — a
+`usePrefersReducedMotion()` composable would duplicate the truth and
+let component state drift from the stylesheet. The animation inventory
+the gate covers (grep over src/, no other author motion primitives —
+no Vue `<Transition>`, no `will-change`/`@starting-style`):
+`sync-spin` keyframes + `.sync-spinner` (sync-summary.css:43-57) and
+the `.caret-btn::before` transform transition (matrix-states.css:100);
+the gate's universal selector with `*::before`/`*::after` covers the
+pseudo-element carrier. One UA-painted animation sits outside any
+author CSS and outside the gate's reach: the scan dialog's native
+`<progress>` indeterminate bar (ScanDialog.vue:122, scan.css:15-20) —
+named here because UI-022's reach is author CSS only.
+
+Emulation: happy-dom's own device surface —
+`window.happyDOM.settings.device.prefersReducedMotion` — not a
+hand-mocked `matchMedia` (the theme.spec.ts stub satisfies JS
+listeners but not stylesheet evaluation). Fidelity verified against
+the installed happy-dom 21.0.4 sources: MediaQueryItem.js:219-220
+reads the setting for `matchMedia`, CSSComputedStyle.js:298-304
+consults it when evaluating `@media` rules during computed-style
+resolution, and DefaultBrowserSettings.js:52 defaults to
+`'no-preference'`. Three engine quirks shape the oracles (each pinned
+by probe runs against 21.0.4, cited in the spec's header): the
+computed animation/transition SHORTHAND getters return the authored
+cascade while shorthand-authored declarations do not expand into
+longhand getters (so state claims read `cs.animation`, the gate's
+caps read the longhand getters it authors itself); `@media` membership
+is resolved per element at its first `getComputedStyle` and cached
+until invalidation (so each OS state is asserted on a fresh mount
+with the setting flipped BEFORE the first computation — no
+same-element flip assertions); computed styles resolve only for
+connected elements (CSSComputedStyle.js:48 `isConnected`), so the
+mount uses `attachTo`. A fourth, latent divergence is recorded in the
+spec header without being exercised: MediaQueryList.js:59-62 ANDs a
+comma-separated prelude where a browser ORs it — the exact-prelude
+pin keeps any such drift red. Pseudo-elements do not
+compute in happy-dom, so the pseudo coverage of the caret's transition
+is pinned at source level (the gate's selector list), in the
+theme.spec.ts "the stylesheet IS the artifact" style. The border-color
+oracle uses two stand-in token values provided by the test's `:root`
+fixture — the contract is the accent→line flip, not the palette.
+
+Solution: `src/components/shell/SyncPanel.spec.ts` (new) injects the
+shipped motion.css and sync-summary.css in main.css cascade order,
+mounts the real SyncPanel, and asserts both OS states — default:
+`animation: sync-spin 0.9s linear infinite`, the accent side of the
+ring flip, and the gate's INACTIVITY on an element with no authored
+motion (empty transition-duration); reduce: `animation: none`, the
+static ring, the gate's 0.01ms/1 caps — plus source pins for the
+shipped route (main.css imports both stylesheets, gate before
+spinner), the gate's exact prelude, its universal selector, its three
+`!important` declarations, the keyframes body, and the spinner's
+reduced rule. motion.css's header and the spinner comment now name
+the pinning test. No production code
+changed: the gate and the reduced rule landed with T-363/T-367; the
+card's deliverable was the test.
+
+Checks: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm
+test` all green (exit-code gated). Mutations, each red then reverted
+byte-for-byte: (a) sync-summary.css's reduced spinner block deleted —
+the reduce-state assertions redden (`animation` stays `sync-spin …`,
+border stays the accent stand-in); (b) motion.css's gate block
+deleted — the gate-cap assertions and the gate source pin redden; the
+default-state test independently reddens if the base `animation:
+sync-spin …` declaration is lost. No cargo run — zero .rs files in
+the diff. One commit, amended only by review fixes; the review rounds
+are recorded here as they complete. Review round 1
+(opencode-go/deepseek-v4.1-flash, FIX REQUIRED, all findings taken by
+amend): P1 — the shipped route was unpinned (deleting both main.css
+imports left the suite green); closed with the import-pin test in the
+theme.spec.ts pattern, which also turns the documented cascade order
+into a checked fact. P2 — the default arm could not tell a media-
+scoped gate from an always-on one (closed: the default test asserts
+the gate's inactivity — empty transition-duration on an element with
+no authored motion — and the exact-prelude pin kills widened comma
+lists); the accent→line flip was pinned on one side only (closed: the
+default arm asserts the accent stand-in); the `isConnected` citation
+pointed at :61 instead of :48 (corrected here and in the spec
+header); the Checks line claimed review rounds before they ran
+(this line now records them as they complete). P3 — the keyframes
+body is now pinned (a deleted @keyframes reddens); the citation
+reads MediaQueryItem.js:219-220; the comma-list AND divergence is
+named in the spec header; the UA-painted `<progress>` scan bar is
+named in the inventory above; manual-smoke S7 gained the reduce-
+motion hand check (the caret's ::before transition is the one claim
+no automated suite reaches). The round-1 reviewer's battery reproduced
+(a)-(c) in its own scratch copy, never in the worktree. The author's
+post-fix battery ran against the worktree, each mutation reverted
+byte-for-byte: unwired imports, widened prelude, unconditional gate
+copy, dropped base accent and deleted keyframes each redden exactly
+the test added for them. Review round 2
+(opencode-go/hy4-flash-free, ACCEPT): all ten round-1 fixes
+independently re-verified in the commit — the reviewer re-derived
+each by mutation in its own scratch copy (unwired imports, widened
+prelude, unconditional gate, dropped accent, deleted keyframes, the
+three originals) and re-checked the citations, the manual-smoke
+placement and the lockfile-pinned happy-dom 21.0.4; fresh-eyes checks
+found the gate-inactivity oracle discriminating (sync-panel.css is
+not injected, so .syncbar has no authored transition), the suite
+order-independent over three shuffle seeds, and no drift between this
+spec's main.css import pins and theme.spec.ts's disjoint ones. One
+P3 taken by amend: the mutation-battery provenance sentence split
+(the author's worktree runs vs the reviewer's scratch-copy runs) so
+the record reads literally.

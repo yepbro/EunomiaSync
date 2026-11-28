@@ -2,7 +2,9 @@
  * Motion (T-363): the mock-up's Motion section
  * (docs/prototype/styles.css 3126–3136) ported verbatim — honor the OS
  * "reduce motion" setting (UI-022) for every animation and transition
- * the app defines.
+ * the app defines. The gate and its reach are pinned against the
+ * mounted shell by SyncPanel.spec.ts (the spinner's reduced state and
+ * this block; D-257 records the reading and the emulation).
  */
 
 /* ----- Motion (UI-022: honor the OS "reduce motion" setting) ------------ */
