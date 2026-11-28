@@ -37159,3 +37159,185 @@ the P3s judged:
 Re-checked after the fixes: pnpm lint / format:check / typecheck /
 test green (the suite at 691); the six-file diff boundary and the
 untouched mode.spec re-verified.
+
+### D-275 — T-387: the `RunEvent::ExitRequested` half of the §9.4 guard — the system-exit road (macOS Cmd+Q) on the shared T-123 machine, the code discrimination, and the `ExitDecision` alias the close census forced — 2026-11-28
+
+Problem: T-123 (D-219) guards the window-close road only, and its
+round-1 addendum recorded the gap: macOS's Cmd+Q arrives as
+`RunEvent::ExitRequested` in the event loop — no `CloseRequested` is
+ever delivered — so a live run died silently under the system exit
+gesture. The card rules the same confirmation (prevent + the ask +
+finish-the-write + exit) for that road, reusing T-123's machine.
+
+Verified facts before design (Rule 2, tauri 2.12.6 sources):
+`app.rs:220-232` — `RunEvent::ExitRequested { code: Option<i32>,
+api: ExitRequestApi }`, the `code` docs naming `None` the
+user-interaction exit and `Some` the programmatic one
+(`AppHandle::exit`/`restart`) — the road discrimination's source;
+`app.rs:88-96` — `prevent_exit()` sends `Prevent` and is IGNORED for
+the restart code; `app.rs:1384` — `App::run` takes
+`FnMut(&AppHandle<R>, RunEvent)`; `app.rs:2616-2620` —
+`Builder::run(context)` is exactly `self.build(context)?.run(|_,
+_|{})`, so the build/run split that hands the callback its events is
+behavior-identical (the same expect on the same build error;
+`App::run` is infallible); `app.rs:1378` — the crate's own example
+matches the `#[non_exhaustive]` variant with `..`;
+`test/mock_runtime.rs:150-151` — the mock runtime's `request_exit` (the
+event's only raiser) is `unimplemented!()` and no `RunEvent` loop is
+drivable, confirming the triage ruling: seam-level tests plus a
+structural pin (the D-219 point-1 posture).
+
+Readings (recorded per Rule 1 before the code):
+
+1. **The road discrimination is the `code`.** A programmatic exit
+   (`code: Some`) ALWAYS proceeds: it is the confirmed flow's own
+   `AppHandle::exit` arriving back through the loop, and holding it
+   would wedge the app forever behind a confirmation that already
+   happened (prevention is ignored for restarts anyway, per the
+   citation). A user gesture (`code: None`) answers to the shared
+   table. The mutation battery pins the arm in both directions.
+2. **One machine, two seams.** After the road check the decision
+   table is byte-identical to the close road's, so the tail is
+   extracted as the private shared core `confirmation_decision`;
+   the latch, the ask event and the confirm command are reused
+   untouched — one dialog, one `sync_confirm_exit` answer, both
+   roads. The exit road emits the SAME `sync://close-confirmation`:
+   no new event, so §7.10's registrations, commands.rs and the
+   bindings stay untouched (T-377's frozen zone stays clean — a
+   zero-surface change was also the cheapest zone discipline).
+3. **The `ExitDecision` alias is forced, not cosmetic.** The close
+   machinery's census pins `!= sync_close::CloseDecision::Proceed`
+   at exactly one occurrence in `lib.rs` (the D-219 round-1 P3-3
+   pin), and its file `ipc_tests.rs` is a parallel task's zone — so
+   the exit arm spells its prevent's condition through
+   `pub(crate) type ExitDecision = CloseDecision` (variant paths
+   resolve through an enum's type alias): one decision table, an
+   exit-road name for the run-loop reader, a distinct pin target.
+   Renaming `CloseDecision` was rejected: ~10 pinned occurrences in
+   an out-of-zone file for a cosmetic gain.
+4. **The structural pin lives in `sync_close.rs`'s own test module**
+   (stripped-comment source scans of `lib.rs`: the match, the seam
+   route, `api.prevent_exit()`, the condition under the alias — each
+   exactly once), the close road's census shape; the harness file
+   that owns the close road's census is out of zone.
+5. **The spec line widens exactly as the card rules** — §9.4's
+   paragraph title becomes "Closing the window or exiting the app
+   during a sync". The §7.10 command-notes paragraph (spec.md:594)
+   still quotes the old title — T-377's frozen zone, left to its
+   owner (recorded follow-up for the orchestrator).
+
+Tests: the exit seam's four-row table in `sync_close.rs`'s module
+(no-run Proceed; during-run ConfirmationRequested with the observed
+EMPTY ask payload and the stateless re-ask; the pending hold silently
+with the flag DOWN — pinning the latch-before-flag order of the
+shared core; the programmatic Proceed under flag UP AND latch UP —
+the strongest world, only the code discriminates) plus the wiring pin
+`the_exit_road_is_registered_and_wired`. The "prevent observed" and
+"finish-then-exit" oracle halves live where T-123 put them: the
+prevent is the wiring's, pinned structurally; the wait-then-exit
+order is the reused confirm command's, pinned by `ipc_tests.rs`'s
+existing parked-write battery — no duplication.
+
+Mutations (all red as predicted at exit 101, restored byte-for-byte,
+sha1-verified against the pre-mutation snapshot): M1 remove
+`api.prevent_exit()` → the structural pin red; M2 remove the live-run
+condition (the core's flag check → `if false`) → BOTH roads' no-run
+tests red (`a_system_exit_with_no_sync_proceeds_without_asking` and
+its close twin) — the card's "exit blocked without a run" case,
+caught through the shared core on the close road too; M3 drop the arm
+from the run callback → the structural pin red at the match count;
+M4 (strengthening, beyond the card's three) remove the
+`code.is_some()` check → `a_programmatic_exit_always_proceeds` red —
+the confirmed exit would wedge. Method note: the first restore used
+`git checkout --` and wiped the UNCOMMITTED feature edits together
+with the mutation (checkout restores from the index, i.e. HEAD); the
+edits were re-applied, sha1-matched to the snapshot, and every later
+restore was the inverse replacement verified the same way.
+
+Checks (exit-code gated, CARGO_BUILD_JOBS=2): fmt, clippy
+--workspace --all-targets -D warnings, cargo test --workspace --
+--test-threads=4 (2309 passed, 0 failed, exit 0), cargo test --doc
+--workspace (88 + 12, D-195) — all exit 0 pre-review. One flake
+occurrence in an intermediate run:
+`updater_tests::a_cancel_latched_before_task_attachment_aborts_the_task`
+failed in parallel and 2 of 5 SOLO reruns under load average 9–13
+(parallel executors were running cargo — the documented
+load-flake class, D-256's neighborhood), then passed 3 of 5 solo and
+in the definitive full run; the SAME binary flipped both ways, which
+excludes code causation, and the file is the CI-fix agent's zone —
+recorded for the orchestrator, untouched.
+
+Round-1 review addendum (D-275, same task; report
+/tmp/opencode/t-387/review-r1.md, opencode-go/deepseek-v4.1-flash —
+VERDICT: REQUEST CHANGES; 0×P0, 1×P1, 3×P3): all four findings
+processed here — the P1 re-verified independently (Rule 2) before
+anything was amended, and it is TRUE:
+
+- **P1 (taken — the docs narrowed, the unmet half escalated).** The
+  card's motivating gesture does NOT arrive as
+  `RunEvent::ExitRequested` in this stack, and the landed docs
+  claimed it does. The verified delivery chain (installed sources,
+  this machine): `tauri-runtime-wry-2.12.4/src/lib.rs:4262-4275` —
+  `ExitRequested { code: None }` is raised ONLY when the LAST
+  window's `Destroyed` empties the window map; `:4303-4318` —
+  `code: Some` only from `Message::RequestExit` (the programmatic
+  `AppHandle::exit`/`request_exit`); tao 0.37.2's AppKit delegate
+  registers NO `applicationShouldTerminate:` selector (the
+  `ClassDecl` method list, `app_delegate.rs:57-84`), only
+  `applicationWillTerminate:` (`:62`, `:131-133`), whose handler
+  fires `LoopDestroyed` through `AppState::exit` (`app_state.rs:
+271-273`) → `RunEvent::Exit` — no `ExitRequested` ever reaches the
+  loop for a quit gesture; the default macOS menu's Quit item is the
+  NATIVE `terminate:` selector (`muda-0.20.0/src/platform_impl/
+macos/mod.rs:944`, installed by default — tauri 2.12.6
+  `app.rs:2409-2415`). Upstream tracks the gap as tauri #13778
+  (duplicated to #9198/#12978). Consequence: macOS Cmd+Q and Dock
+  Quit kill the app without this seam ever seeing them — the card's
+  premise ("RunEvent covers all platforms' exit gestures") is wrong
+  for tauri 2.12.6, and the card's macOS half is UNMET. Disposition:
+  (a) the in-zone doc claims narrowed to the road as delivered —
+  the module docs, `on_exit_requested`'s docs, the run-call comment
+  and the no-run test comment now state the two raisers and name
+  the bypass; (b) the seam, the shared core, the wiring and the
+  tests stay — they are correct for the road tauri delivers (the
+  `code: None` belt-and-suspenders arm over a window set emptied by
+  any path, plus the programmatic discrimination the confirmed
+  flow's own `app.exit(0)` depends on); (c) `docs/spec.md:707` KEPT
+  in the card's widened wording — the owner approved the widening at
+  triage, and the spec is the repo's behavioral truth stated ahead
+  of full delivery (its own "A confirmation is shown" dialog half is
+  equally pending the unlanded UI wave — the same posture D-219's
+  manual-smoke pending line records); the unmet quit-gesture half is
+  recorded HERE instead of reverting the owner's line; (d) ESCALATED
+  to the owner: covering macOS quit for real is an owner-level
+  design decision — a custom Quit menu item wired to
+  `app_handle.exit()` would cover the menu's Cmd+Q but NOT Dock Quit
+  (the Dock terminates through the same native `terminate:`), an
+  `applicationShouldTerminate:` delegate override is unsafe/objc
+  territory, and upstream support is the clean path. No unsafe, no
+  new dependency, and no out-of-zone edit was made to paper over the
+  gap (Rules 2/9).
+- **P3-1 (taken).** `lib.rs`'s module-list comment (the in-zone
+  site) now quotes the widened §9.4 title. The remaining stale
+  title quotes are OUT of this task's zone, verified present, and
+  recorded for their owners: `src-tauri/src/sync_phase3.rs:75`,
+  `src-tauri/src/logging.rs:2124` (T-383's zone),
+  `src-tauri/src/ipc_tests.rs:14616` (T-377's zone),
+  `ARCHITECTURE.md:426`, `docs/manual-smoke.md:951`,
+  `docs/spec.md:594` (T-377, already recorded above).
+- **P3-2 (taken).** The module docs now cite D-275 by id (every
+  citation in the codebase names its D-id).
+- **P3-3 (taken).** The citation windows normalized:
+  `prevent_exit`'s is `app.rs:88-96` (the doc comment, the fn, the
+  restart guard), the mock runtime's `request_exit` is
+  `mock_runtime.rs:150-151` (the signature, the `unimplemented!()`)
+  — in this entry and in the module's own citations. D-219's own
+  `:150` citation is T-123's record and was left alone.
+
+Post-amend checks (all exit-code gated, CARGO_BUILD_JOBS=2, on the
+amended tree): `cargo fmt --all -- --check`; `cargo clippy
+--workspace --all-targets -- -D warnings`; `cargo test --workspace
+-- --test-threads=4`; `cargo test --doc --workspace` (D-195). No
+second review round (the session rule for flash tasks). The
+escalation rides the task report: T-387's macOS quit half is unmet
+and needs an owner ruling.

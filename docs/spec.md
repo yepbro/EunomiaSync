@@ -704,7 +704,7 @@ Projects with the `skipped` status do not stop the run. Free space for backups i
 
 **Recovery after a crash.** At startup, `sync_runs` records with the `running` status get the `interrupted` status, events are written to the log, and hashes are recalculated. Files are intact thanks to atomic writes, and the project status already reflects what was written at the time of the crash.
 
-**Closing the window during a sync.** A confirmation is shown. The app finishes the current atomic write and then exits.
+**Closing the window or exiting the app during a sync.** A confirmation is shown. The app finishes the current atomic write and then exits.
 
 ### 9.5. Atomic File Write
 

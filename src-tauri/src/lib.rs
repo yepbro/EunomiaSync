@@ -174,9 +174,10 @@ pub(crate) mod sync_cancel;
 // journal; recovery mode answers the honest `NoDatabase`.
 pub(crate) mod sync_reads;
 
-// The §9.4 "Closing the window during a sync" machinery (spec §9.4's
-// closing paragraph, §7.10's events line and Sync row; T-123, D-219):
-// the `main` window's `CloseRequested` interception (the
+// The §9.4 "Closing the window or exiting the app during a sync"
+// machinery (spec §9.4's closing paragraph, §7.10's events line and
+// Sync row; T-123, T-387, D-219/D-275): the
+// `main` window's `CloseRequested` interception (the
 // `on_close_requested` seam this file's `on_window_event` wiring
 // routes to — prevented while the flag is up, untouched while it is
 // down, silent once an exit is pending), the `sync://close-
@@ -581,8 +582,8 @@ pub fn run() {
     // (`Focused(true)`, which is also how "the window opened" is
     // delivered) rechecks all active projects in a fire-and-forget
     // task behind the in-flight slot; everything else is ignored by
-    // the availability half. §9.4's "Closing the window during a
-    // sync" (T-123, D-219) rides the SAME closure: a
+    // the availability half. §9.4's "Closing the window or exiting
+    // the app during a sync" (T-123, D-219) rides the SAME closure: a
     // `CloseRequested` on the `main` window is routed to the
     // `sync_close::on_close_requested` seam, and every decision but
     // `Proceed` — a live sync's ask, or an already-confirmed exit's
@@ -594,7 +595,11 @@ pub fn run() {
     // present and future, and neither handler blocks the event
     // loop's thread (SYS-001 — the probes run on the spawned task's
     // blocking pool, and the close decision is two atomic loads and
-    // at most one event emit).
+    // at most one event emit). The paragraph's OTHER termination
+    // road — the event loop's exit (T-387: the `RunEvent::
+    // ExitRequested` arm in the run call below) — shares this seam's
+    // decision core (`sync_close::confirmation_decision`); the arm
+    // above routes only the close road.
     let tauri_builder = tauri_builder.on_window_event(|window, event| {
         // The let-chain spelling the edition's clippy demands (the
         // D-202 emission-site note): the close is prevented for every
@@ -928,8 +933,49 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app_handle, event| {
+            // §9.4's other termination road (T-387): the event loop's
+            // `RunEvent::ExitRequested` is routed to the
+            // `sync_close::on_exit_requested` seam, and every
+            // decision but `Proceed` calls `api.prevent_exit()` —
+            // during a live run the ask dialog is emitted and the
+            // exit held, the close arm's exact table, for the road
+            // as tauri delivers it: the last window's destruction
+            // (`code: None` — tauri-runtime-wry 2.12.4 `lib.rs:
+            // 4262-4275`; while a run holds `main` open that is an
+            // exotic destroy the close arm cannot see) and
+            // programmatic exits (`code: Some`). A programmatic exit
+            // — `AppHandle::exit`, the confirmed flow's own ending,
+            // and `restart` — proceeds untouched: holding the
+            // machine's own exit would wedge the app forever, and
+            // tauri ignores prevention for restarts (tauri 2.12.6
+            // `app.rs:88-96`, `ExitRequestApi::prevent_exit`).
+            // macOS's Cmd+Q/Dock Quit is NOT on this road — the
+            // native `terminate:` path (the default menu's Quit
+            // item) runs tao's `applicationWillTerminate:` straight
+            // into `LoopDestroyed`/`RunEvent::Exit`, bypassing this
+            // arm; that half of §9.4's widened sentence is recorded
+            // UNMET and escalated in D-275 (an owner decision — a
+            // Quit menu item wired to `app.exit()` leaves Dock Quit
+            // unguarded; a delegate override is unsafe territory;
+            // upstream: tauri #13778/#9198/#12978). The seam is
+            // code-driven and the wiring source-scan pinned
+            // (`sync_close.rs`'s census) because the mock runtime
+            // drives no `RunEvent` loop — its `request_exit`, the
+            // event's only raiser, is `unimplemented!()`. The build/
+            // run split replaces the `Builder::run` shorthand, which
+            // is exactly `self.build(context)?.run(|_, _| {})`
+            // (tauri 2.12.6 `app.rs:2616-2620`) — the same expect on
+            // the same build error, this callback handed the events.
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event
+                && sync_close::on_exit_requested(app_handle, code)
+                    != sync_close::ExitDecision::Proceed
+            {
+                api.prevent_exit();
+            }
+        });
 }
 
 /// The session's state services — the dirty recalculation, the
