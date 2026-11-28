@@ -1,18 +1,51 @@
 <script setup lang="ts">
-// The matrix frame (T-363, MAIN-010; rows since T-364): the scroll
-// region with the pinned header row and the pinned first columns —
-// table, colgroup, thead, and a tbody rendering the seed's library
-// rows itself (MatrixHeadingRow / MatrixInstructionRow per row; the
-// #rows slot mechanism of the skeleton phase is gone). The header row
-// carries the select-all checkbox, the "Instruction" column header
-// with the add-section button (MAIN-015; the styles.css 618–621 rule
-// targets the `instruction-header` id — a markup fact of the
-// reference), and one ProjectColumnHeader per project (the styled
-// header internals: color chip, label, status sub-line, edit/preview
-// icons, the "⋮"). With no rows the body shows the UI-012
-// no-instructions empty state. The frame stays the CONTAINER: the row
-// and cell components are container-agnostic (props in, no DOM-order
-// traversal), so T-169 can re-host them in a virtualized container.
+// The matrix frame (T-363, MAIN-010; rows since T-364; the UI-012
+// empty states since T-152): the scroll region with the pinned header
+// row and the pinned first columns — table, colgroup, thead, and a
+// tbody rendering the library rows (MatrixHeadingRow /
+// MatrixInstructionRow per row; the #rows slot mechanism of the
+// skeleton phase is gone). The header row carries the select-all
+// checkbox, the "Instruction" column header with the add-section
+// button (MAIN-015; the styles.css 618–621 rule targets the
+// `instruction-header` id — a markup fact of the reference), and one
+// ProjectColumnHeader per project (the styled header internals: color
+// chip, label, status sub-line, edit/preview icons, the "⋮").
+//
+// The three UI-012 empty states render in the frame's region, in a
+// fixed precedence (the spec lists them independently; D-259 records
+// the reading): no projects ("Add project" and "Scan folder"), then
+// no instructions ("New instruction" — keyed on zero instruction
+// rows, the UI-012 literal, so a headings-only library shows it
+// too), then an empty search result. Under either library state the
+// tbody renders nothing — the state owns the region. With no projects
+// the reason is the columns: a matrix without project columns has no
+// rows to offer, and the onboarding pair is the only way out of the
+// state.
+//
+// A persistent visually-hidden live region (the house pattern,
+// SyncPanel's progress hint) carries the active state's message for
+// screen readers; the visible state boxes are the sighted copy.
+//
+// The search slice is the D-14 row's RENDERING half, owned here
+// because the empty-search state's truth depends on it: the frame
+// takes the query as an optional prop and derives the visible rows —
+// an instruction matches by name (case-insensitive substring), a
+// heading is visible if and only if one of its descendants matches
+// (the D-14 sentence). The INPUT stays unwired (the toolbar's search
+// is the search card's: Ctrl+F, the focus/reset behavior, the
+// collapse-state interplay of UI-004 and the hidden-instructions
+// interplay of LIB-005…007); until that card passes the query down,
+// the prop is absent and the frame renders every row — the running
+// skeleton never shows the search state, and the DEV gallery's
+// MatrixEmptyStates showcase is its only surface.
+//
+// The empty-state actions are stubs, like the toolbar's own buttons:
+// the dialogs they would open are the projects/library cards' (and
+// the dialog infrastructure is T-149's window). The frame stays the
+// CONTAINER: the row and cell components are container-agnostic
+// (props in, no DOM-order traversal), so T-169 can re-host them in a
+// virtualized container.
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProjectColumnHeader from '../matrix/ProjectColumnHeader.vue'
 import MatrixHeadingRow from '../matrix/MatrixHeadingRow.vue'
@@ -25,19 +58,116 @@ import type {
   Project,
 } from '../../dev/seed'
 
-defineProps<{
+const props = defineProps<{
   /** The tracked projects: one pinned-width column each. */
   readonly projects: readonly Project[]
   /** The library rows in document order (the seed's `library`). */
   readonly rows: readonly LibraryRow[]
   /** The assignment cells, keyed by instruction then project name. */
   readonly assignments: AssignmentMatrix
+  /**
+   * The search query (D-14): absent or blank while the toolbar's
+   * search is not active. Only the rendering half lives here — the
+   * input, the shortcuts and the toggle interplays are the search
+   * card's.
+   */
+  readonly searchQuery?: string
 }>()
 
 const { t } = useI18n()
 
 const isHeading = (row: LibraryRow): row is LibraryHeading => row.kind === 'heading'
 const isInstruction = (row: LibraryRow): row is LibraryInstruction => row.kind === 'instruction'
+
+/** True while the library holds at least one instruction row. */
+const hasInstructions = computed(() => props.rows.some((row) => row.kind === 'instruction'))
+
+/** The trimmed, lower-cased query; empty when no search is active. */
+const query = computed(() => (props.searchQuery ?? '').trim().toLowerCase())
+
+/** True while a non-blank query is in force. */
+const searching = computed(() => query.value !== '')
+
+/**
+ * The rows the tbody renders. Nothing — while the region shows one of
+ * the two library states (no project columns, or a library without
+ * instructions: the state owns the region, the D-259 reading). All
+ * rows — without a query. While searching — the matched instructions
+ * plus the headings with a matching descendant (D-14). A linear walk:
+ * an instruction belongs to its nearest preceding shallower heading
+ * (the flat `library_items` order rule, DB-005/DB-011 — the pop below
+ * keeps the walk correct even for a list that violates the depth
+ * grammar the seed follows), and the heading stack never exceeds the
+ * two nesting levels (depth 0|1), so the marking is O(n) over the row
+ * list; the rows are filtered back into document order by identity.
+ */
+const visibleRows = computed<readonly LibraryRow[]>(() => {
+  if (props.projects.length === 0) return []
+  if (!hasInstructions.value) return []
+  if (!searching.value) return props.rows
+  const matched = new Set<LibraryRow>()
+  const openHeadings: LibraryHeading[] = []
+  for (const row of props.rows) {
+    if (row.kind === 'heading') {
+      while (openHeadings.length > 0 && openHeadings[openHeadings.length - 1].depth >= row.depth) {
+        openHeadings.pop()
+      }
+      openHeadings.push(row)
+    } else if (row.name.toLowerCase().includes(query.value)) {
+      matched.add(row)
+      while (openHeadings.length > 0 && openHeadings[openHeadings.length - 1].depth >= row.depth) {
+        openHeadings.pop()
+      }
+      for (const open of openHeadings) matched.add(open)
+    }
+  }
+  return props.rows.filter((row) => matched.has(row))
+})
+
+/** The instruction rows among the visible ones (the search state's count). */
+const visibleInstructionCount = computed(
+  () => visibleRows.value.filter((row) => row.kind === 'instruction').length,
+)
+
+/**
+ * Which UI-012 empty state the region shows, in precedence order:
+ * without projects the onboarding state wins (a matrix without
+ * columns cannot render, whatever the library holds); without
+ * instruction rows the library is empty and "New instruction" is the
+ * way out — a headings-only library included (the UI-012 literal keys
+ * on instructions, not on rows), even mid-search, since there is
+ * nothing to search yet; only a search over a library with
+ * instructions that matches none shows the search state. Null — the
+ * matrix renders rows.
+ */
+type EmptyKind = 'projects' | 'instructions' | 'search'
+const emptyKind = computed<EmptyKind | null>(() => {
+  if (props.projects.length === 0) return 'projects'
+  if (!hasInstructions.value) return 'instructions'
+  if (searching.value && visibleInstructionCount.value === 0) return 'search'
+  return null
+})
+
+/**
+ * The persistent live region's text: the active state's message,
+ * empty at rest. The region itself mounts for the frame's whole life
+ * (the house pattern — SyncPanel's progress hint): a region inserted
+ * together with its message is not a reliable announcement, so the
+ * state appearing mid-session is announced through a region that was
+ * already there.
+ */
+const liveMessage = computed(() => {
+  switch (emptyKind.value) {
+    case 'projects':
+      return t('shell.matrix.emptyProjectsMessage')
+    case 'instructions':
+      return t('shell.matrix.emptyMessage')
+    case 'search':
+      return t('shell.matrix.emptySearchMessage')
+    default:
+      return ''
+  }
+})
 </script>
 
 <template>
@@ -85,7 +215,7 @@ const isInstruction = (row: LibraryRow): row is LibraryInstruction => row.kind =
       </thead>
 
       <tbody>
-        <template v-for="row in rows" :key="row.name">
+        <template v-for="row in visibleRows" :key="row.name">
           <MatrixHeadingRow v-if="isHeading(row)" :heading="row" :column-count="projects.length" />
           <MatrixInstructionRow
             v-else-if="isInstruction(row)"
@@ -97,10 +227,36 @@ const isInstruction = (row: LibraryRow): row is LibraryInstruction => row.kind =
       </tbody>
     </table>
 
-    <!-- Empty state (UI-012, no instructions). -->
-    <div v-if="rows.length === 0" class="empty-state">
+    <!-- The persistent live region (the house pattern — SyncPanel's
+         progress hint): mounted for the frame's whole life, filled
+         while a UI-012 state is active, empty at rest, so a state
+         appearing mid-session (the last instruction deleted, a search
+         emptying the list) is announced through a region that was
+         already there; whether the announcement fires is a
+         manual-smoke hand check once the states are reachable
+         (D-259). The visible messages below are the sighted copy. -->
+    <p class="visually-hidden" aria-live="polite">{{ liveMessage }}</p>
+
+    <!-- The UI-012 empty states (one at a time, the emptyKind
+         precedence). The actions are stubs — the dialogs are the
+         projects/library cards'. -->
+    <div v-if="emptyKind === 'projects'" class="empty-state">
+      <p>{{ t('shell.matrix.emptyProjectsMessage') }}</p>
+      <div class="empty-actions">
+        <button type="button" class="btn btn-ghost">
+          {{ t('shell.matrix.emptyProjectsAdd') }}
+        </button>
+        <button type="button" class="btn btn-ghost">
+          {{ t('shell.matrix.emptyProjectsScan') }}
+        </button>
+      </div>
+    </div>
+    <div v-else-if="emptyKind === 'instructions'" class="empty-state">
       <p>{{ t('shell.matrix.emptyMessage') }}</p>
       <button type="button" class="btn btn-ghost">{{ t('shell.matrix.emptyAction') }}</button>
+    </div>
+    <div v-else-if="emptyKind === 'search'" class="empty-state">
+      <p>{{ t('shell.matrix.emptySearchMessage') }}</p>
     </div>
   </main>
 </template>

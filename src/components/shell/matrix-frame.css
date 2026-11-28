@@ -8,10 +8,15 @@
  * its .c-cell/.c-fill selectors from the reference (inert until those
  * cards render the classes — check (f) pins the section verbatim).
  *
- * One addition outside the section's range: `.empty-state`
- * (styles.css 1093–1097) — the UI-012 no-instructions empty state is
- * visible in this task's skeleton, so its rule rides along; the rest
- * of styles.css 950–1098 stays with the cards T-364…T-367.
+ * One addition outside the section's range: the UI-012 empty states
+ * (T-152). `.empty-state` is the reference's own box (styles.css
+ * 1093–1097, "Empty search state (UI-012)"); the skeleton's
+ * no-instructions state rode it first and T-152's other two states
+ * (no projects, empty search) reuse the same box — the reference
+ * styles only the box; the buttons take the shared .btn classes and
+ * `.empty-actions` (added here, no reference rule exists) spaces the
+ * no-projects pair. The states ride the theme tokens only, so both
+ * themes and the motion gate need no state-specific rules.
  */
 
 /* ----- Matrix region (MAIN-010: pinned header row and first columns) ---- */
@@ -121,4 +126,13 @@
   padding: 72px 24px;
   text-align: center;
   color: var(--ink-muted);
+}
+
+/* The no-projects state's action pair (UI-012): the reference styles
+   no buttons inside the box, so the pair takes the shared .btn look
+   and this rule only centers it with a button-sized gap. */
+.empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
 }

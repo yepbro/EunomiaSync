@@ -15,6 +15,8 @@
       "popoverHint": "Open by default; the eye toggles, outside click and Escape close.",
       "tooltip": "Instruction text tooltip (MAIN-006)",
       "tooltipHint": "Visible; the delay, triggers and viewport clamping are T-187's.",
+      "matrixEmptyStates": "Matrix — the three UI-012 empty states",
+      "matrixEmptyStatesHint": "No projects (Add project / Scan folder), no instructions (New instruction), an empty search result. The running skeleton shows none of them — the seed always has projects and rows, and the search input is unwired; the actions are inert stubs, the dialogs are the projects/library cards'.",
       "instructionEditor": "Instruction editor — the library edit (UI-003)",
       "editorHint": "Open on the seed's \"Commit messages\"; selection, tabs and the mode radio are local state.",
       "editorEmpty": "Instruction editor — the empty single variant",

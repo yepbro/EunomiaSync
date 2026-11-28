@@ -28,7 +28,11 @@
       "selectAll": "Select all rows",
       "instructionHeader": "Instruction",
       "emptyMessage": "No instructions yet.",
-      "emptyAction": "New instruction"
+      "emptyAction": "New instruction",
+      "emptyProjectsMessage": "No projects yet.",
+      "emptyProjectsAdd": "Add project",
+      "emptyProjectsScan": "Scan folder",
+      "emptySearchMessage": "No instructions match the current search."
     },
     "sync": {
       "runSync": "Run sync",

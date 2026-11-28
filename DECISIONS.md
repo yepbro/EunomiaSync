@@ -34270,3 +34270,133 @@ inside it); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` exit 0
 (D-195). The diff itself is md-only; `watcher.rs` byte-identical to
 base (verified: `git diff` empty for the file); `pnpm format:check`
 gates this entry. One commit, ONE review round.
+
+### D-259 — T-152: the matrix region's three UI-012 empty states — the precedence reading, the search slice as the D-14 rendering half, and the stub-action posture — 2026-11-28
+
+Problem: UI-012 ("Empty states: no projects ('Add project' and 'Scan
+folder' buttons), no instructions ('New instruction'), empty search")
+names three states the skeleton's matrix region must show; only the
+no-instructions box existed (T-363's early port of styles.css
+1093–1097, its button unwired and nothing pinning any of the three).
+
+Readings (the spec rows leave these open; recorded per Rule 1 before
+the code):
+
+1. All three states live in the matrix region (MAIN-010 lists them
+   among the matrix's properties) and are mutually exclusive, in the
+   precedence no projects > no instructions > empty search: without
+   project columns the matrix cannot render anything and the
+   onboarding pair is the only way out — the no-projects state wins
+   even over a non-empty library; without instruction rows the
+   library is empty and "New instruction" is the way out — even
+   mid-search, since there is nothing to search yet; only a search
+   over a library that HAS instructions and matches none shows the
+   search state. "No instructions" keys on zero INSTRUCTION rows,
+   the UI-012 literal, not on an empty row list: a headings-only
+   library (bare sections, no instructions) shows the state, and
+   under either library state the tbody renders nothing — the state
+   owns the region (the reading tightened on review round 1's P3-3;
+   the prior text keyed on `rows.length === 0`, leaving a
+   headings-only library with no state — flagged to the orchestrator
+   as a reading the owner may want to re-rule when T-212 lands).
+2. The action labels are UI-012's literals without the toolbar's
+   "+": the plus is UI-001's toolbar affordance; the empty-state
+   buttons carry the plain "Add project" / "Scan folder" / "New
+   instruction". The search state is message-only — the reference box
+   (index.html #empty-state, "No instructions match the current
+   search.") has no actions; clearing the search through the input is
+   the recovery path.
+3. The empty-search state needs search semantics to be truthful
+   (a "no match" message over unfiltered rows would lie), so the
+   frame owns the D-14 row's RENDERING half: it takes the query as an
+   optional `searchQuery` prop and derives the visible rows — an
+   instruction matches by case-insensitive name substring, a heading
+   is visible if and only if one of its descendants matches (the
+   D-14 sentence). The INPUT half stays with the search card:
+   Ctrl/Cmd+F, focus/reset, the UI-004 collapse-state interplay and
+   the LIB-005…007 hidden-rows interplay are not here (the hidden
+   rows render today with their chip; the search matches them like
+   any row until the Show-hidden card says otherwise). Until the
+   search card passes the query down, no caller passes the prop, the
+   frame renders every row, and the running skeleton can show none of
+   the three states (the seed always has projects and rows) — the DEV
+   gallery's matrix-empty screen is the states' only surface until
+   the data (T-212) and search wiring land; a manual-smoke entry now
+   would be unexecutable by the checklist's own rule, so none is
+   written (follow-up: smoke lines when the surfaces are reachable).
+4. The empty-state actions are stub buttons, the skeleton's standing
+   posture (the toolbar's own buttons are unwired): the dialogs they
+   would open belong to the projects/library cards, and the dialog
+   infrastructure is T-149's window — wiring them here would cross
+   the frozen zones.
+5. One inline `.empty-state` box per state branch in the frame, not a
+   reusable EmptyState component: a single consumer region with 1–2
+   buttons each; the house splits components for reuse or table
+   units, not for a one-off box (the `.empty-actions` flex rule is
+   the only CSS addition — the reference styles no buttons inside the
+   box; both themes and the motion gate need no state-specific rules,
+   the states ride the existing tokens and author no animation).
+6. The announcement goes through ONE persistent visually-hidden live
+   region mounted for the frame's whole life (the house pattern —
+   SyncPanel's progress hint; HelpDialog's counter), filled with the
+   active state's message and empty at rest: a region inserted
+   together with its message (v-if on the same branch) is not a
+   reliable announcement, and a region per state branch would
+   over-claim the guarantee (review round 1, P2-1). Whether the
+   announcement fires when a state appears is a manual-smoke hand
+   check once the states are reachable; the visible state boxes are
+   the sighted copy and carry no live role of their own.
+
+Tests: MatrixFrame.spec.ts mounts the frame with controlled local
+fixtures (the floating-layers.spec.ts pattern — the seed stays out so
+the D-14 heading rule is asserted exactly, independent of the seed's
+growth; the cells need a defined assignment per instruction × project,
+so the fixtures build the "not assigned" matrix), twelve tests: the
+three states' content and actions against the spec literals, the two
+precedence pins plus the headings-only pin, the search filter's
+heading rule (twice: the seed-shaped grammar and a depth-violating
+list — an instruction belongs to its nearest preceding shallower
+heading, DB-005/DB-011's order rule, which the walk implements
+explicitly rather than assuming, review round 1's P3-4), the
+case-insensitive partial match, the blank-query-as-no-search rule,
+the steady state, and the persistent live region (empty at rest, the
+state message while a state shows; the visible copies carry no live
+role). The mutation battery each ran red on the mounted suite and
+reverted byte-for-byte: (a) the no-projects branch disabled — the two
+no-projects tests redden; (b) the Scan folder button dropped — the
+button-pair assertion reddens; (c) the search arm inverted
+(`!searching &&`) — the empty-search state pin and the live-region
+message pin redden (the zero-row assertion stays green: that
+mutation touches only the state condition, not the walk — the
+round-2 replay's attribution, correcting this record's earlier
+parenthetical); (d) headings matched unconditionally
+while searching — the empty-search test reddens too (its zero-row
+assertion), beside the heading-rule and partial-match tests the
+mutation targets; (e) the no-instructions arm keyed back on
+`rows.length === 0` — the headings-only test reddens; (f) the
+instruction-pop dropped from the walk — the depth-violating test
+reddens; (g) the persistent live region removed — the region pin
+reddens. The gallery's matrix-empty screen registers
+MatrixEmptyStates.vue (screens.ts, dev.showcase keys); its three
+frames ride the real seed for the search state. Checks at the first
+commit: eslint, prettier, vue-tsc, vitest (17 files / 598 tests) all
+exit 0; no .rs in the diff. Review round 1
+(opencode-go/deepseek-v4.1-flash, ACCEPT, all four findings taken by
+amend): P2-1 — the per-branch aria-live regions replaced by the one
+persistent region (reading 6 rewritten, the over-claiming comment
+softened, the region pinned by the new test, the old per-branch pin
+dropped); P3-2 — the dead `descendantMatched` flag deleted from the
+walk; P3-3 — the stricter no-instructions reading taken (reading 1
+rewritten above, the headings-only test added, mutation (e) verifying
+it, the owner re-ruling flagged to the orchestrator); P3-4 — the walk
+made depth-safe (the pop on instruction rows, the four-row fixture,
+mutation (f)); the reviewer's test-audit understatement about (d)
+also corrected above. Review round 2
+(opencode-go/hy4-flash-free, ACCEPT, both P3 findings taken by
+amend): P3-1 — this record's mutation (c) parenthetical corrected to
+the replayed attribution (the state pin and the live-region pin, not
+the zero-row assertion); P3-2 — the live region's two library-state
+fillings pinned (the no-projects and no-instructions messages joined
+to the region test, whose mounts now follow the floating-layers list
+pattern), verified by the eighth mutation: both `liveMessage`
+library branches returning '' redden the extended region test.

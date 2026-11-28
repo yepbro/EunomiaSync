@@ -23,6 +23,7 @@
 import type { Component } from 'vue'
 import MatrixCellStates from './showcases/MatrixCellStates.vue'
 import ColumnHeaderStates from './showcases/ColumnHeaderStates.vue'
+import MatrixEmptyStates from './showcases/MatrixEmptyStates.vue'
 import ColumnMenuShowcase from './showcases/ColumnMenuShowcase.vue'
 import VariantPopoverShowcase from './showcases/VariantPopoverShowcase.vue'
 import TooltipShowcase from './showcases/TooltipShowcase.vue'
@@ -90,6 +91,7 @@ export const screens: readonly Screen[] = [
   { id: 'matrix-menu', title: 'Column menu', component: ColumnMenuShowcase },
   { id: 'matrix-popover', title: 'Variant popover', component: VariantPopoverShowcase },
   { id: 'matrix-tooltip', title: 'Instruction text tooltip', component: TooltipShowcase },
+  { id: 'matrix-empty', title: 'Empty states (UI-012)', component: MatrixEmptyStates },
   { id: 'matrix-bulk', title: 'Bulk assign dialog', component: BulkAssignDialog },
   { id: 'matrix-bulk-confirm', title: 'Bulk confirm dialog', component: BulkConfirmDialog },
   /* The library family (T-365): the editor in its three states, the
