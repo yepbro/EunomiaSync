@@ -5,19 +5,19 @@
 // field with its character counter, and the Preview panel with the
 // non-blocking warnings block. The active tab is this component's
 // local state (switching by click; the arrow-key/Home/End navigation
-// is a feature card's). The Edit panel shows the selected variant's
-// text through `:value` — no input tracking (the unsaved-changes
-// guard is a behavior card's). The Preview panel renders a STATIC
+// is a feature card's). The Edit panel hosts VariantTextField
+// (T-189) — the field, its code-point counter and the over-limit
+// warning are that component's. The Preview panel renders a STATIC
 // sample of typed blocks through props (the real rendering is
 // markdown_preview's, 7.10/SEC-005 — no renderer, no v-html here);
 // the warnings list stays empty with the mock-up's "no warnings"
-// hint. The counter interpolates the live length with the locale
-// number format against DB-006's fixed limit.
-import { computed, ref, useId } from 'vue'
+// hint.
+import { ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PreviewBlock } from '../../dev/seed'
+import VariantTextField from './VariantTextField.vue'
 
-const props = defineProps<{
+defineProps<{
   /** The text field's value (the dialog's selected variant's text). */
   readonly text: string
   /** The text field's placeholder (mode-dependent in the dialog). */
@@ -26,21 +26,15 @@ const props = defineProps<{
   readonly previewBlocks: readonly PreviewBlock[]
 }>()
 
-const { t, n } = useI18n()
+const { t } = useI18n()
 
 const editTabId = useId()
 const previewTabId = useId()
 const editPanelId = useId()
 const previewPanelId = useId()
-const charCountId = useId()
-const markerErrorId = useId()
 
 /** Which panel is open; Edit is the mock-up's initial tab. */
 const activeTab = ref<'edit' | 'preview'>('edit')
-
-/** "{length} / 262,144" — the count through the locale format (the
- * demo's toLocaleString fact), the limit is DB-006's fixed number. */
-const charCount = computed(() => t('library.editor.charCount', { count: n(props.text.length) }))
 </script>
 
 <template>
@@ -78,19 +72,7 @@ const charCount = computed(() => t('library.editor.charCount', { count: n(props.
     :aria-labelledby="editTabId"
     :hidden="activeTab !== 'edit'"
   >
-    <textarea
-      class="edit-text"
-      rows="8"
-      maxlength="262144"
-      :aria-label="t('library.editor.textLabel')"
-      :aria-describedby="`${charCountId} ${markerErrorId}`"
-      :placeholder="placeholder"
-      :value="text"
-    ></textarea>
-    <p :id="markerErrorId" class="ps-error" hidden></p>
-    <p class="ie-meta">
-      <span :id="charCountId">{{ charCount }}</span>
-    </p>
+    <VariantTextField :text="text" :placeholder="placeholder" />
   </div>
 
   <div

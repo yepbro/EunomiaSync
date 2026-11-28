@@ -34400,3 +34400,172 @@ fillings pinned (the no-projects and no-instructions messages joined
 to the region test, whose mounts now follow the floating-layers list
 pattern), verified by the eighth mutation: both `liveMessage`
 library branches returning '' redden the extended region test.
+
+### D-262 — T-189: the editor's variant-text field — the code-point counter, the strictly-over warning, and the dropped maxlength — 2026-11-28
+
+Problem: the LIB-002/009…016 editor row gives the variant text a
+multi-line monospace field with a character counter ("The text field
+shows a `0 / 262,144` counter") and DB-006/§6.9 cap the text at
+262,144 characters; T-365's skeleton shipped the field inert — the
+counter read `String.prototype.length` (UTF-16 code units) off a
+prop and no limit state existed. The card's "done" names component
+tests of the counter and the limit warning.
+
+Readings (recorded per Rule 1 before the code):
+
+1. The counting unit is the CODE POINT, not `String.prototype.length`:
+   §6.9's "262,144 characters" is the unit of the Rust validators'
+   `str::chars().count()` (crates/eunomia-core/src/library_validators.rs
+   module docs — "not bytes, not graphemes") and of SQLite's
+   `length()` on TEXT, which the §6.2 CHECK `length(content) <= 262144`
+   measures. The frontend counterpart (`countCodePoints` in
+   src/components/library/variant-text.ts) walks the ES string
+   iterator: an astral character counts one, "e" + combining accent
+   counts two — the validator's own pinned examples. A loop, not
+   `[...text].length`: the counter recomputes per input event over a
+   text up to the full limit and the walk allocates no intermediate
+   array or string copy (each step's iterator-result object aside —
+   the claim reworded on review round 1's F6/round 2's F2; Rule 6's
+   stated complexity is linear, the at-limit test drives 262,144
+   characters through it; the walk is linear over whatever the field
+   holds, a multi-MB paste pays one linear walk per input event, and
+   the save-time validator is the bound beyond the field's display
+   duty).
+2. The warning fires only STRICTLY over the limit: DB-006 says "up
+   to 262,144 characters" and the validator errors only above
+   `VARIANT_TEXT_LIMIT` (262,144 exactly validates), so 262,144 is a
+   legal display, not a warning. No "approaching" threshold: the spec
+   defines none, the counter itself is the approaching display, and
+   an invented 90% band would be a new rule (Rule 1). The state
+   presents the LIB-002 "validation is inline and live" way: the
+   textarea turns `aria-invalid` and the warning paragraph
+   (`.ps-error`) speaks; `aria-describedby` names all three
+   companions persistently.
+3. The announcement follows the T-152 split: ONE persistent
+   visually-hidden live region (`aria-live="polite"`, empty at rest,
+   in the accessibility tree before its message — a region inserted
+   together with its message is not a reliable announcement, the
+   D-259 lesson) carries the STATIC "Over the 262,144-character
+   limit — shorten the text to save." message — interpolating the
+   live count would re-announce on every keystroke past the limit,
+   while the counter beside it carries the number — and the visible
+   `.ps-error` copy is the sighted text with no live role of its own,
+   `hidden` until over. The earlier shape of this reading (one
+   always-rendered empty `.ps-error` paragraph as the live region)
+   was corrected on review round 1's P2/P3 findings: an empty
+   rendered paragraph is a flex item, so `.ie-panel`'s 6px column
+   gap doubled at rest (12px under the field instead of the
+   mock-up's 6px) — the region must stay OUT of the layout flow
+   (the shipped `.visually-hidden` utility's `position: absolute`),
+   and the visible copy's `hidden` keeps the rest layout the
+   mock-up's (F4).
+4. The mock-up's `maxlength="262144"` is DROPPED: a browser enforces
+   maxlength in UTF-16 units — stricter than DB-006's code-point
+   limit, never looser (a UTF-16 count is never below the code-point
+   count; the earlier "both looser and stricter" claim was factually
+   inverted and corrected on review round 1's F3) — but strict in a
+   harmful direction: it silently truncates a legal astral-heavy
+   text past 131,072 code points (a text the spec allows up to
+   262,144 of), yet can never let typed text exceed the limit,
+   turning the live warning into dead markup. AGENTS.md: the spec is
+   the behavioral truth, the mock-up only layout and look. The live
+   inline warning plus the save-time validator (`E_VALIDATION`, §8)
+   carry the rule instead. A demo deviation to note alongside
+   D-125/D-203 when the editor goes live.
+5. The field is a dedicated `VariantTextField.vue` adopted by
+   EditorTextTabs' Edit panel, not a member of EditorFields.vue:
+   the mock-up puts the field INSIDE #ie-panel-edit under the tabs,
+   while #ie-fields is the name-fields block above them — moving it
+   would break the frozen layout. The typed text stays a LOCAL draft
+   re-synced from the `text` prop: the watch fires when the PROP
+   VALUE changes (the dialog re-renders the field on selection); no
+   input event leaves the component — the dialog's draft and
+   unsaved-changes wiring remains its own behavior card's (T-365's
+   note). Recorded limitation (review round 1's F1): two variants
+   sharing the EXACT same stored text swap without firing the watch,
+   so a draft typed in one stays (its over-limit state included) —
+   the selection identity that would re-key the draft is the
+   dialog-wiring card's input, and the fix (an identity prop or a
+   re-keyed instance) is that card's follow-up, not a feature this
+   card may invent. No new CSS: the monospace is the shared
+   `.edit-text` primitive (form.css), the warning the shared
+   `.ps-error`, the counter line the mock-up's `.ie-meta` — theme
+   tokens only, no authored motion (T-147's gate). The adoption
+   touches T-365's EditorTextTabs.vue (the field block is exactly
+   this card's subject — Rule 10's recorded deviation).
+6. Test-file discovery: reading a shipped stylesheet from disk in a
+   component spec must go through a helper with a VARIABLE name
+   (`readSource`, the project-palette.spec.ts shape). A direct
+   `new URL('<literal>', import.meta.url)` is rewritten by Vite's
+   asset pipeline and throws "The URL must be of scheme file" under
+   vitest; the variable form keeps Node's own file:// resolution
+   (verified both ways on this task).
+
+Tests: VariantTextField.spec.ts (seven tests, oracles independent —
+hand-counted code-point literals per the validator's pinned
+semantics, the spec's `0 / 262,144` counter format, and the shipped
+CSS read from disk): the live counter through TYPING with
+`"\u{1F600}e\u{301}"` — three code points against four UTF-16 units,
+seven bytes and two graphemes, all rival counts distinct in one
+string; the locale format (1234 → "1,234 / 262,144"); the at-limit
+silence (262,144 typed — no warning, no aria-invalid; also the
+Rule-6 large-input edge); the strictly-over state (262,145 — the
+warning text, `aria-invalid="true"`, the true count shown, the
+announcement region carrying the message and the visible copy
+shown); the prop-path clear (the selection re-render, the region
+back to empty); the field shape (textarea, rows, the `.edit-text`
+class, NO maxlength, the spec's "Variant text (Markdown)" aria-label
+literal and the `0 / 262,144` rest counter literal, the monospace
+pin from form.css as shipped); the describedby targets and the
+announcement structure (three persistent ids; the visible copy
+hidden and empty at rest; the region rendered, polite,
+visually-hidden, and out of the layout flow — the shipped
+`.visually-hidden` utility's `position: absolute` asserted as the
+no-gap fact; the mock-up's hidden marker slot). The mutation battery
+each ran red on the suite and reverted byte-for-byte:
+(a) `countCodePoints` returning `text.length` — the unicode-edge
+test reddens; (b) `overLimit` forced false — the over-limit and
+clear tests redden; (c) the counter clamped with `Math.min` — the
+over-limit test's counter assertion reddens; (d) the boundary moved
+to `>=` — the at-limit silence test reddens; (e) `aria-invalid`
+replaced by `aria-hidden` — the over-limit test reddens; (f)
+`maxlength="262144"` restored — the field-shape test reddens; (g)
+`aria-live` dropped from the region — the structure test reddens
+(review round 1's F2, the announcement pin); (h) the region made an
+in-flow `.ps-error` — the over-limit, clear and structure tests
+redden (the F4 layout reading); (i) `aria-label` swapped off the
+textarea — the field-shape test reddens (F5's pin); (j) the
+`font-family` line deleted from the shipped `.edit-text` rule — the
+monospace pin reddens (round 2's F1 falsifiability fix: the
+assertion now reads inside the rule's own braces, so the later
+`.ps-*` code rules' identical font-family can no longer satisfy it).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT, all eight
+findings taken by amend): F1 — the equal-text draft limitation
+recorded (reading 5, the follow-up to the dialog-wiring card); F2 —
+`aria-live` pinned by the new test plus mutation (g); F3 — the
+inverted "looser and stricter" claim corrected in the component
+comment and reading 4; F4 — the live region restructured to the
+T-152 split (reading 3 rewritten, the visible copy hidden at rest,
+the region out of the layout flow, the structure test's CSS pin);
+F5 — the aria-label and rest-literal pins added; F6 — the
+"allocates nothing" claim reworded to "no intermediate array or
+string copy" (the per-step iterator-result object aside) with the
+unbounded-paste cost stated: the walk is linear over whatever the
+field holds, a multi-MB paste pays one linear walk per input event,
+and the save-time validator is the bound beyond the field's display
+duty; F7 — the unbounded paste walk resolved by that statement
+alone, no multi-MB test: the spec's large input IS the limit
+(262,144 typed), and an unbounded paste is outside the field's
+display contract with the save-time validator as the bound; F8 —
+the mock-up citation corrected to 2677–2689.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT, all three
+findings taken by amend): F1 — the monospace pin bounded to the
+`.edit-text` rule's own braces (the to-end-of-file slice let the
+later `.ps-*` code rules' identical font-family satisfy it — the
+reviewer verified the miss statically; mutation (j) now verified
+red); F2 — reading 1's residual "allocates nothing" reworded to
+match the F6 correction (Rule 11); F3 — the round-1 record's F7
+disposition made explicit instead of an unlabeled parenthetical
+inside F6.
