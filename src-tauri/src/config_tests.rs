@@ -1703,7 +1703,7 @@ fn updater_config_carries_the_stable_feed_and_a_well_formed_public_key() {
     // pinned against the `updater` module's `STABLE_ENDPOINT` constant
     // (T-133, D-229): the plugin reads the endpoint from the config, the
     // module owns the typed truth the updater commands build on
-    // (`update_check` landed T-134; `update_install` is T-135's),
+    // (`update_check` landed T-134; `update_install` landed T-135),
     // and this pin keeps the two from drifting apart. The
     // config type stores `url::Url`s; stringifying them keeps this test
     // free of any direct `url` dependency.

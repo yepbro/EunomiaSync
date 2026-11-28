@@ -433,6 +433,60 @@ reading isolates). Record both numbers with the release checklist.
 **Restore.** Delete the seeded data directory (or keep it for the
 other §12.2 release rows — the same world serves them all).
 
+## 8. Confirmed, sync-gated, signed update install (desktop OS; platform split below)
+
+Source: UPD-001/003/006 (§7.9), NFR-012/013 and §10's
+`E_UPDATE_FAILED` row. `updater_tests.rs` automates the plugin's real
+loopback download and minisign verification, including the valid
+vector, tampered bytes, malformed signature, dead artifact endpoint and
+installer-error mapping. It deliberately does not launch an OS
+installer or replace the running executable; this is the release-smoke
+half for the real About flow and platform installer. Pending surface:
+the About update card (the backend commands are registered).
+
+**Prepare.** A throwaway data directory and a test-only release build
+on each claimed desktop OS. Its configured updater endpoint points to
+a controlled HTTPS fixture server (not the shipped stable feed), and
+its embedded public key matches the fixture signer. The server logs
+manifest and artifact GETs and can serve, in sequence: a valid signed
+artifact; the same artifact with one byte changed but the original
+signature; and an artifact URL that refuses connections. Keep the
+previous installed build available for the restore step.
+
+**Do.**
+
+1. Check for updates in About. Choose "Download and install", then
+   decline the confirmation. Re-open About and check again.
+2. Start a sync that remains active. Attempt the same install action;
+   record the answer and the fixture server's request log.
+3. After the sync finishes, request the install and confirm it. On
+   Linux/macOS, let the installer finish and read About's state. On
+   Windows, observe the plugin's process handoff: it launches the
+   installer and exits, so no post-install About state exists in the old
+   process.
+4. Linux/macOS: quit without applying the pending restart, relaunch, and
+   repeat the check against the valid fixture. Windows: after the
+   installer relaunches the app, repeat that check in the new process.
+5. Switch the fixture to the tampered artifact, confirm an install, and
+   record the answer and running version. Repeat with the dead artifact
+   URL.
+
+**Pass when.** Declining starts no artifact GET and reports no install.
+During the sync the command answers `E_SYNC_RUNNING` before any manifest
+or artifact GET. A confirmed valid install reaches the artifact exactly
+once and the installer accepts it. On Linux/macOS, About shows
+"Installed — restart to apply" until the process is restarted; on
+Windows, the old process exits to the installer and the installer
+relaunches the app. After the platform's restart/relaunch, the running
+version is the fixture's newer version. The tampered artifact is fetched
+but never installed: the answer is `E_UPDATE_FAILED`, the version stays
+unchanged, and the app continues to answer. The dead artifact URL gives
+the same `E_UPDATE_FAILED` envelope and leaves the version unchanged.
+
+**Restore.** Reinstall the previous build, remove the throwaway data
+directory, and return the test build's endpoint/key configuration to
+the shipped stable values (or discard the test-only build).
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for
@@ -467,8 +521,8 @@ assignment commands `assignment_set`/`assignment_set_custom`/
 `assignments_bulk` (T-331), the history reads
 `revisions_list`/`revision_get` (T-331), the Backups read
 `backups_list` (T-125), the Backups export
-`backup_save` (T-353), and the update check
-`update_check` (T-134)) are registered
+`backup_save` (T-353), and the update commands
+`update_check` (T-134) / `update_install` (T-135)) are registered
 (`src-tauri/src/lib.rs`). No entry below is executable until its surfaces
 land; each entry's Pending line names them, with the spec §16
 milestone that owns them (the milestone table maps S1/S2 → M1,

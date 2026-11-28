@@ -10,7 +10,7 @@
 //! app's own code never touches a socket or a client crate (pinned by
 //! `config_tests.rs`'s network-code scan). The plugin is reached from
 //! here — `UpdaterExt::updater()` on the app handle — so every
-//! network-touching call site (`update_check`, landed T-134;
+//! network-touching call site (`update_check`, T-134;
 //! `update_install`, T-135) lands in this module, which is what
 //! NFR-013's "both run in a separate module" pins. The webview keeps no updater permission
 //! (capabilities/default.json, D-024) and no network CSP source
@@ -46,7 +46,7 @@
 //! string → `minisign_verify::PublicKey::decode`). Artifact signatures
 //! cannot be turned off, and no configuration switch skips the check —
 //! a valid pubkey in the config is what makes it pass. The exact
-//! ordering, stated for the future `update_install` implementer:
+//! ordering, which `update_install` preserves:
 //! `Update::install` verifies the bytes before installing them;
 //! `Update::download` verifies the fully assembled buffer before
 //! returning it — but the download progress callback observes chunks
@@ -57,13 +57,13 @@
 //! DECISIONS.md D-229 records the ruling and the swap path; the
 //! private key lives outside the repository, SEC-011).
 //!
-//! This card (T-133) wired the plugin, the key, the endpoint and the
-//! channel; T-134 landed the CHECK half on top of it — the
-//! `update_check` command (§7.10 System module, UPD-002's button) and
-//! UPD-001's startup half (the spawned session-tail step). What
-//! remains for T-135 is the INSTALL half: the confirmation flow and
-//! the sync gate of UPD-003, `Update::download`/`install` behind an
-//! `update_install` command that lands in this module.
+//! T-133 wired the plugin, the key, the endpoint and the channel;
+//! T-134 landed the CHECK half — the `update_check` command (§7.10
+//! System module, UPD-002's button) and UPD-001's startup half (the
+//! spawned session-tail step). T-135 landed the INSTALL half:
+//! `update_install` makes confirmation an explicit command outcome,
+//! gates the operation on `sync_running`, re-checks the stable feed,
+//! and runs `Update::download`/`install` only after confirmation.
 
 /// The app's single update channel (REL-004: "There is one update
 /// channel (stable)").
@@ -106,20 +106,22 @@ impl UpdateChannel {
 /// this URL (the plugin reads its endpoints from there, not from here);
 /// `config_tests.rs` pins the two against each other, so they cannot
 /// drift apart.
-#[allow(dead_code)] // the plugin reads the endpoint from tauri.conf.json; production readers (T-135's install diagnostics, the About line) are future cards — today this constant is the module-owned truth the config pin checks against
+#[allow(dead_code)] // the plugin reads the endpoint from tauri.conf.json; the About line (UPD-005) is the future production reader — today this constant is the module-owned truth the config pin checks against
 pub(crate) const STABLE_ENDPOINT: &str =
     "https://github.com/yepbro/EunomiaSync/releases/latest/download/latest.json";
 
 // ---- the check half (T-134, UPD-001/UPD-002, §7.10 `update_check`) ----
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
-use tauri_plugin_updater::{Updater, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use eunomia_store::settings::{self, SettingKey, SettingValue};
 
-use crate::commands::{managed_db, settings_cell_to_app_error};
+use crate::commands::{managed_db, reject_during_sync, settings_cell_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails};
 use crate::logging;
 
@@ -160,6 +162,31 @@ pub(crate) struct UpdateCheckResult {
     pub(crate) notes: Option<String>,
 }
 
+/// The `update_install` command's answer (§7.10 System module; UPD-003/
+/// UPD-006): confirmation is a protocol state, not an assumed UI side
+/// effect, and a successful install is distinct from a stale check that
+/// no longer finds an update.
+///
+/// The wire form follows the `SyncRunOutcome` house shape: one
+/// `outcome` discriminator with camelCase variants. The About window
+/// shows its confirmation on [`Self::NeedsConfirmation`] and re-calls
+/// with `confirmed=true`; [`Self::Installed`] is the only arm that shows
+/// "Installed — restart to apply" (UPD-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub(crate) enum UpdateInstallOutcome {
+    /// `confirmed` was absent or false: no plugin state was touched and
+    /// no request left the app. The UI must ask before re-calling.
+    NeedsConfirmation,
+    /// The signed artifact was downloaded, verified and accepted by the
+    /// plugin's platform installer. A restart applies it on Linux/macOS;
+    /// Windows follows the plugin's own restart policy.
+    Installed,
+    /// The post-confirmation re-check found no newer release. Nothing
+    /// was downloaded or installed, and the UI must not claim success.
+    UpToDate,
+}
+
 /// The app-side witness that the updater plugin is live (managed by
 /// the `setup` hook, `lib.rs`).
 ///
@@ -183,13 +210,13 @@ pub(crate) struct UpdateCheckResult {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PluginLive;
 
-/// Maps an updater-plugin failure of the check onto the §10
+/// Maps an updater-plugin failure of a check or install onto the §10
 /// `E_UPDATE_FAILED` envelope (the row: "No network, or the update
 /// signature is invalid" → "Update not installed; work continues").
 ///
 /// Empty params on purpose — the §10 row names no path, project or
 /// field for this situation, and the localized message is the same
-/// "the check failed, retry later" whatever the transport reason was.
+/// "the update failed, retry later" whatever the transport reason was.
 /// The plugin's own `Display` rides `details` as the raw diagnostic
 /// (UI-011's collapsed "why"; class-level text of the plugin, never
 /// app content — the `opener_error_to_app_error` shape, D-100).
@@ -206,9 +233,9 @@ pub(crate) fn updater_error_to_app_error(error: &tauri_plugin_updater::Error) ->
 
 /// The not-live composition's refusal: the plugin-liveness marker is
 /// missing, so no updater can exist on this app. The code is the
-/// check-failure code (the check did fail — "update not installed;
-/// work continues" is exactly the effect), with the diagnostic naming
-/// the composition; unreachable in production (see [`PluginLive`]).
+/// update-failure code ("update not installed; work continues" is
+/// exactly the effect), with the diagnostic naming the composition;
+/// unreachable in production (see [`PluginLive`]).
 fn plugin_not_live() -> AppError {
     let mut error = AppError::new(ErrorCode::UpdateFailed);
     error.details = Some(ErrorDetails {
@@ -219,18 +246,26 @@ fn plugin_not_live() -> AppError {
     error
 }
 
-/// The app-side bound on ONE check's request time (the round-1 P2-2
-/// fix): the plugin's default is NO timeout ("When it is not set, the
+/// The app-side bound on ONE manifest request (the round-1 P2-2 fix):
+/// the plugin's default is NO timeout ("When it is not set, the
 /// requests do not time out", 2.14.1 `UpdaterBuilder::timeout`), so a
 /// black-holed route — the offline failure mode a refused connection
 /// is not — would leave the on-demand check's promise unbounded and
 /// the spawned startup task alive until the OS's own TCP timeout.
-/// Thirty seconds is the bound a manifest fetch over a slow network
-/// still fits in comfortably (the payload is one small JSON file); a
+/// Thirty seconds comfortably covers one small JSON manifest; a
 /// timeout answer is the `E_UPDATE_FAILED` envelope like any other
-/// transport failure. The value is a defensible default the install
-/// half (T-135) or the release task may tune — recorded in D-243.
-const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// transport failure. The release task may tune the value.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The artifact download's separate total request budget. Reqwest's
+/// `ClientBuilder::timeout` covers connection through the end of the
+/// response body, so the manifest's 30-second budget cannot be reused:
+/// a multi-MiB installer on a slow but healthy link needs far longer.
+/// Fifteen minutes covers a large desktop artifact at modest modem
+/// speeds while still bounding a black-holed download. The value is
+/// passed into [`install_update_with`] explicitly, which lets the
+/// loopback stall test prove the bound with a short test-only budget.
+const ARTIFACT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// The updater for a live plugin, in the plugin's own configuration:
 /// [`UpdaterExt::updater_builder`] builds it from the state the
@@ -239,8 +274,8 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// [`REQUEST_TIMEOUT`] (the plugin's default is unbounded). The
 /// plugin-liveness probe runs FIRST (see [`PluginLive`] for why the
 /// probe is not `try_state` on the plugin's state).
-/// `pub(crate)`: the startup spawn and the command share this one
-/// construction path.
+/// `pub(crate)`: the startup spawn and both updater commands share this
+/// one construction path.
 pub(crate) fn live_updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, AppError> {
     if app.try_state::<PluginLive>().is_none() {
         return Err(plugin_not_live());
@@ -265,8 +300,8 @@ pub(crate) fn live_updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, Ap
 /// failed", 2.14.1 `updater.rs` `check`). NO signature verification
 /// happens at check time: the manifest is read for the version and
 /// the notes, the signature travels with the answer and is verified
-/// only when `Update::download`/`install` run (T-135's half, D-229's
-/// recorded ordering). The version comparison is the plugin's
+/// only when `Update::download`/`install` run (T-135, D-229's recorded
+/// ordering). The version comparison is the plugin's
 /// SemVer-greater default (REL-002).
 ///
 /// The current version in the answer comes from the app handle — the
@@ -291,6 +326,82 @@ pub(crate) async fn check_release<R: Runtime>(
         }),
         Err(error) => Err(updater_error_to_app_error(&error)),
     }
+}
+
+/// Downloads one plugin-owned update, verifies its signature, and only
+/// then hands the verified bytes to the installer boundary.
+///
+/// Production passes `Update::install`; the test battery passes a
+/// witness so it can prove the ordering without replacing the current
+/// executable or launching an OS installer. The download itself is the
+/// plugin's real HTTP path and real minisign verification — only the
+/// irreversible platform effect is substituted.
+///
+/// The no-op callbacks are deliberate: the plugin reports chunks BEFORE
+/// it verifies the assembled buffer, so no callback byte is trusted or
+/// consumed here (D-245). The returned buffer has passed verification;
+/// the production installer verifies it once more inside the plugin.
+///
+/// # Errors
+///
+/// Maps a transport, signature or installer failure to the §10
+/// `E_UPDATE_FAILED` envelope. The installer is not called when download
+/// or verification fails.
+pub(crate) async fn install_update_with<F>(
+    mut update: Update,
+    timeout: Duration,
+    install: F,
+) -> Result<(), AppError>
+where
+    F: FnOnce(&Update, &[u8]) -> Result<(), tauri_plugin_updater::Error>,
+{
+    // `UpdaterBuilder::timeout` currently does not propagate into the
+    // `Update` returned by `check` (2.14.1 `update_from_release` stores
+    // `timeout: None`), so the artifact request needs the bound here too.
+    update.timeout = Some(timeout);
+    let bytes = update
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(|error| updater_error_to_app_error(&error))?;
+    install(&update, &bytes).map_err(|error| updater_error_to_app_error(&error))
+}
+
+/// The confirmed install half over one already-built [`Updater`]: a
+/// fresh stable-feed check, then the verified download/install seam.
+///
+/// Re-checking is intentional: the frontend supplies no URL, signature,
+/// version or path, and a release may have changed since the About card
+/// was rendered. `Ok(None)` is the honest `UpToDate` outcome, never a
+/// false "Installed" answer. The installer boundary is explicit so the
+/// complete check → download → verify → install composition can be
+/// driven with a witness without replacing the test executable.
+///
+/// # Errors
+///
+/// Returns `E_UPDATE_FAILED` for a failed check, download, signature
+/// verification or platform installation.
+pub(crate) async fn install_release_with<F>(
+    updater: &Updater,
+    install: F,
+) -> Result<UpdateInstallOutcome, AppError>
+where
+    F: FnOnce(&Update, &[u8]) -> Result<(), tauri_plugin_updater::Error>,
+{
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|error| updater_error_to_app_error(&error))?
+    else {
+        return Ok(UpdateInstallOutcome::UpToDate);
+    };
+    install_update_with(update, ARTIFACT_TIMEOUT, install).await?;
+    Ok(UpdateInstallOutcome::Installed)
+}
+
+/// Production's installer adapter: the plugin verifies the downloaded
+/// bytes again and performs the platform installation.
+pub(crate) async fn install_release(updater: &Updater) -> Result<UpdateInstallOutcome, AppError> {
+    install_release_with(updater, |update, bytes| update.install(bytes)).await
 }
 
 /// UPD-002's on-demand half — the "Check for updates" button's command
@@ -324,6 +435,52 @@ pub(crate) async fn update_check<R: Runtime>(
 async fn update_check_impl<R: Runtime>(app: &AppHandle<R>) -> Result<UpdateCheckResult, AppError> {
     let updater = live_updater(app)?;
     check_release(app, &updater).await
+}
+
+/// UPD-003/UPD-006's install half — the About window's confirmed
+/// "Download and install" command (§7.10 System module).
+///
+/// The global sync gate is the FIRST act, before confirmation,
+/// plugin-liveness probing or network I/O: while a sync holds the flag,
+/// the typed `E_SYNC_RUNNING` refusal is the answer whatever the input
+/// is (the established SYS-005 gate ordering). Without a sync, an absent
+/// or false `confirmed` answers [`UpdateInstallOutcome::NeedsConfirmation`]
+/// and starts nothing; only `Some(true)` reaches the plugin.
+///
+/// No database, journal or frontend-supplied artifact metadata: the
+/// command re-checks the configured stable feed and lets the plugin own
+/// the URL, signature and verification. Every failure is logged through
+/// one facade edge and answered as the typed §10 envelope; the app
+/// continues on the error path.
+///
+/// # Errors
+///
+/// Returns `E_SYNC_RUNNING` during a sync, or `E_UPDATE_FAILED` when the
+/// updater is unavailable, the feed/download fails, the signature is
+/// invalid, or the platform installer refuses the verified artifact.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn update_install<R: Runtime>(
+    app: AppHandle<R>,
+    confirmed: Option<bool>,
+) -> Result<UpdateInstallOutcome, AppError> {
+    update_install_impl(&app, confirmed)
+        .await
+        .inspect_err(logging::update_install_failed)
+}
+
+/// The command body, split so one logging edge covers the sync gate,
+/// confirmation, plugin construction, re-check, download and install.
+async fn update_install_impl<R: Runtime>(
+    app: &AppHandle<R>,
+    confirmed: Option<bool>,
+) -> Result<UpdateInstallOutcome, AppError> {
+    reject_during_sync(app)?;
+    if confirmed != Some(true) {
+        return Ok(UpdateInstallOutcome::NeedsConfirmation);
+    }
+    let updater = live_updater(app)?;
+    install_release(&updater).await
 }
 
 /// UPD-001's startup half, gated and checked — the awaitable body the

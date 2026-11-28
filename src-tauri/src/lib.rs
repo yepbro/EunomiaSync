@@ -335,10 +335,9 @@ pub(crate) mod single_instance;
 // The update-feed module (UPD-003, NFR-012/NFR-013, SEC-004, REL-004,
 // D-229): the channel/endpoint truth the `plugins.updater` config is
 // pinned to, the `update_check` command with UPD-001's startup half
-// (T-134), and the landing zone of the upcoming `update_install`
-// (T-135) — every updater-network call site of the app lives in this
-// one module. Needed on every platform,
-// exactly like the plugin registered below.
+// (T-134), and the confirmed `update_install` command (T-135) — every
+// updater-network call site of the app lives in this one module.
+// Needed on every platform, exactly like the plugin registered below.
 pub(crate) mod updater;
 
 /// Constructs the tauri-specta builder with all commands and events
@@ -389,7 +388,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // on-demand half, `db_verify.rs`), and the System module's
         // `update_check` (T-134 — UPD-001/002's check half: the About
         // window's on-demand check plus the plugin-backed startup
-        // check, `updater.rs`). Every
+        // check, `updater.rs`), and `update_install` (T-135 —
+        // UPD-003/006's confirmed, sync-gated signed install). Every
         // later command task lists its own §7.10 names here.
         // The commands are runtime-generic (the tauri-specta shape for
         // commands that take an `AppHandle`), so the registration pins
@@ -448,6 +448,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             backups::backups_list::<tauri::Wry>,
             backups::backup_save::<tauri::Wry>,
             updater::update_check::<tauri::Wry>,
+            updater::update_install::<tauri::Wry>,
         ])
         // The registered §7.10 events: `state://project-availability`
         // (T-079, D-09/DB-032), `state://dirty` (T-101,
@@ -550,10 +551,9 @@ pub fn run() {
 
     // `updater` (D-005/D-023/D-229, SEC-001: network belongs to Rust):
     // update check and install run in Rust behind the `update_check`
-    // (T-134, landed in the `updater` module beside the
-    // endpoint/channel truth) / `update_install` (T-135, upcoming)
-    // app commands; the
-    // webview never contacts the release feed (no updater permission,
+    // (T-134) / `update_install` (T-135) app commands in the `updater`
+    // module beside the endpoint/channel truth; the webview never
+    // contacts the release feed (no updater permission,
     // no network CSP source). The plugin initializes from the real
     // `plugins.updater` config: the embedded minisign public key —
     // signature verification is structural in the plugin (install
@@ -664,9 +664,9 @@ pub fn run() {
             // absence — and mock-runtime test harnesses genuinely run
             // without the plugin (a `mock_context` app cannot
             // initialize it at all; see `updater::PluginLive`'s docs).
-            // The startup check and the `update_check` command probe
-            // this marker first and answer the typed refusal instead
-            // of panicking. Infallible, needed in every mode: the
+            // The startup check and both updater commands probe this
+            // marker first and answer the typed refusal instead of
+            // panicking. Infallible, needed in every mode: the
             // marker exists in recovery mode too — on the corrupt
             // launch the hook returns before the tail runs (no
             // startup check happens there), and the marker's consumer

@@ -1516,6 +1516,27 @@ pub(crate) fn update_check_failed(error: &AppError) {
     );
 }
 
+/// An update installation failed (T-135, §10's `E_UPDATE_FAILED` row:
+/// "No network, or the update signature is invalid" → "Update not
+/// installed; work continues" → "Retry later"): the error's own §7.10
+/// vocabulary in the `activity_list_failed` shape. The command's one
+/// `.inspect_err` edge covers the sync refusal, plugin-liveness refusal,
+/// re-check, download, signature and platform installer. Target
+/// `eunomia::updater`, the module that owns the app's one network
+/// surface (NFR-013); successful outcomes deliberately log no routine
+/// line, the `app_info` fact-answer posture.
+pub(crate) fn update_install_failed(error: &AppError) {
+    tracing::error!(
+        target: "eunomia::updater",
+        code = error.code.as_str(),
+        params = ?error.params,
+        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
+        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+        "the update install failed (update not installed; work continues — retry later)"
+    );
+}
+
 /// A recovery operation preserved the damaged database (T-024, §10's
 /// recovery screen): renamed — never deleted — from the database path
 /// to `db-backups/pre-recovery-<UTC>.sqlite3`. `info` with both paths:
@@ -4643,6 +4664,44 @@ mod tests {
         assert!(
             log.contains("work continues") && log.contains("retry later"),
             "the line must name the §10 row's effect and user action, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn a_failed_update_install_logs_its_code_effect_and_action() {
+        // T-135's §10 line: a signature failure is the row's own
+        // situation, and the command's single facade edge must preserve
+        // the code, class diagnostic, effect and retry action.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let mut failed = AppError::new(crate::errors::ErrorCode::UpdateFailed);
+        failed.details = Some(crate::errors::ErrorDetails {
+            os_code: None,
+            os_kind: Some("UpdaterError".to_owned()),
+            os_message: Some("the signature verification failed".to_owned()),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            update_install_failed(&failed);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("code=\"E_UPDATE_FAILED\""),
+            "the line must carry the code literal, got: {log}"
+        );
+        assert!(
+            log.contains("UpdaterError") && log.contains("signature verification failed"),
+            "the line must carry the plugin's class diagnostic, got: {log}"
+        );
+        assert!(
+            log.contains("the update install failed")
+                && log.contains("work continues")
+                && log.contains("retry later"),
+            "the line must name the operation, §10 effect and user action, got: {log}"
         );
         drop(temp);
     }

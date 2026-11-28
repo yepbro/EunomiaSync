@@ -33135,3 +33135,228 @@ warnings; cargo test -p eunomia-fs; cargo test --doc --workspace
 (D-195's mandatory doc-test discipline); prettier --check on this file
 (the md half of the diff). One commit, ONE review round (the owner's
 flash-session override of 2026-11-28).
+
+### D-245 — T-135: `update_install` — confirmation as a command outcome, the sync gate, and verified download before the OS installer — 2026-11-28
+
+Problem: UPD-003/UPD-006 (§7.9) require signed download and install
+only after confirmation, forbid installing during a sync, and §10 maps
+an invalid signature to `E_UPDATE_FAILED` ("Update not installed; work
+continues"). §7.10 names `update_install` but fixes neither its input
+nor its no-update result. T-134 (D-243) landed `update_check`; T-135
+owns the install half and the stale `db.rs` recovery/update comment.
+
+Research findings (rule 2 — installed tauri-plugin-updater 2.14.1):
+
+- `Updater::check` returns the plugin-owned `Update` (manifest URL,
+  signature, version and runtime context); `Update::download` fetches
+  the artifact, calls `verify` on the fully assembled buffer, and only
+  then returns bytes (`updater.rs:819-893`). `Update::install` verifies
+  again before `install_inner` (`updater.rs:911-925`), and
+  `download_and_install` installs only after `download` succeeds
+  (`updater.rs:933-940`). Progress chunks precede verification, so the
+  app's callbacks are deliberate no-ops and never consume bytes.
+- `UpdaterBuilder::timeout` documents check AND download coverage
+  (`updater.rs:327-332`), but `update_from_release` currently copies
+  `timeout: None` into the returned `Update` (`updater.rs:725-740`).
+  The install seam therefore sets the public `Update::timeout` field
+  explicitly. Round 1 established that reqwest's value is a TOTAL
+  request deadline (connect through response-body end), so the
+  manifest's 30-second `REQUEST_TIMEOUT` cannot cover a multi-MiB
+  artifact on a slow healthy link. The final split is 30 seconds for
+  the manifest and a separate 15-minute `ARTIFACT_TIMEOUT`; the lower
+  seam receives the timeout as a parameter so a 500 ms loopback stall
+  test proves the behavior with a three-second server self-release as
+  a fail-safe.
+- The plugin's published offline test vector supplies an independent
+  oracle for the signature battery: throwaway public key
+  `A49EF4746FA6E6D7`, a valid signature for the bytes `test`, and the
+  signed version `2.0.0` (`updater.rs:2117-2123`). Serving `tampered`
+  with that signature exercises real cryptographic failure, not a
+  mocked verifier.
+
+Readings chosen before implementation (rule 1):
+
+- **Confirmation is explicit in the IPC contract.**
+  `update_install(confirmed: Option<bool>)` answers
+  `UpdateInstallOutcome::NeedsConfirmation` unless `confirmed` is
+  `Some(true)`; that arm runs before plugin construction or network
+  I/O. The About window shows its confirmation on that answer and
+  re-calls with `true`. This is the `sync_run(confirm_empty)` precedent,
+  not a trusted UI boolean hidden inside a download command. A bare
+  zero-argument install command was rejected because it cannot express
+  or test "nothing starts before confirmation".
+- **The sync gate is the first act, before the confirmation branch.**
+  It reuses `commands::reject_during_sync` and its typed
+  `E_SYNC_RUNNING` envelope, so an active sync refuses whatever the
+  confirmation input is and no updater state/network is touched. Like
+  the established SYS-005 gate, this is an admission check, not a lease
+  that would make `sync_running` lie about an install or block a sync
+  start behind it.
+- **The command re-checks the configured stable feed.** The frontend
+  sends no URL, signature, version or artifact path; Rust obtains a
+  fresh plugin-owned `Update` after confirmation. `UpToDate` is a
+  successful outcome when that re-check finds no newer release, so a
+  stale About card cannot falsely report "Installed — restart to
+  apply". `Installed` means the plugin installer returned success.
+- **The installer is a narrow callback boundary.**
+  `install_update_with(update, timeout, install)` performs the real
+  bounded download and signature verification, then invokes the
+  supplied installer; `install_release_with(updater, install)` adds
+  the fresh feed check and the `Installed`/`UpToDate` decision.
+  Production's `install_release` passes `Update::install`; tests pass a
+  witness and therefore prove both that verified bytes reach the
+  installer and that a bad signature never invokes it, plus the whole
+  successful `Installed` composition, without launching an OS installer
+  or replacing the test executable. This is one concrete side-effect
+  port at two composition levels, not a new trait hierarchy.
+- **Failure envelope.** Every plugin/construction failure uses
+  `updater_error_to_app_error`: `E_UPDATE_FAILED`, the default
+  `errors.update_failed` key, empty params, and the plugin diagnostic
+  in `details` with class `UpdaterError`, exactly D-243's reading of
+  §10. The command logs every `Err` through one
+  `logging::update_install_failed` facade edge; successful outcomes log
+  no routine line.
+
+Landing: `src-tauri/src/updater.rs` (the typed
+`UpdateInstallOutcome`, timeout split, `install_update_with`,
+`install_release_with`, production `install_release`, the
+`update_install` command and its gate/confirmation impl split, module
+docs), `logging::update_install_failed` and its pin, `lib.rs` (the
+fifty-third registration and current module/plugin/witness docs),
+`src-tauri/src/ipc_tests.rs` (confirmation, active-sync refusal,
+plugin-missing refusal, malformed-input and registration IPC pins),
+`src-tauri/src/updater_tests.rs` (the artifact-capable loopback feed,
+stalling feed with self-release, published signature vector, installer
+witness, complete `Installed` glue, outcome wire round-trip and
+production wiring pins), `src-tauri/src/db.rs` (T-321's stale
+recovery/update comment now says the recovery commands and install
+backend are landed while the screen remains UI work),
+`config_tests.rs`'s current-state note, regenerated `src/bindings.ts`,
+the frontend mock twin (`contract.ts`, `commands.ts`, its spec and the
+53-command `mode.spec` surface), ARCHITECTURE.md (count, command/plugin/
+updater sections and the same stale-screen note), and
+`docs/manual-smoke.md` (registered surface plus the real signed-install
+release smoke automation cannot perform, with the Linux/macOS About
+state and Windows installer process-handoff criteria split explicitly).
+
+Battery: the valid external vector reaches the installer with exactly
+`test`; the same signature over `tampered` and malformed minisign text
+both answer `E_UPDATE_FAILED` with zero installer calls; a dead artifact
+URL does the same after only the manifest GET; an installer refusal
+after verified bytes maps to the same envelope; a 204 re-check answers
+`UpToDate`; malformed manifest JSON maps to `E_UPDATE_FAILED`; all three
+outcome discriminators round-trip; IPC proves omitted/false confirmation
+starts nothing on a plugin-less app, an active sync refuses both
+confirmation values before plugin lookup with the exact
+`E_SYNC_RUNNING` envelope, a confirmed plugin-less call refuses honestly,
+a non-boolean value fails IPC deserialization with Tauri's `invalid args`
+string rather than a later `E_UPDATE_FAILED` object, and registration is
+exactly once. The complete `install_release_with` path returns
+`Installed` with the verified bytes at the witness, and a 500 ms
+injected artifact timeout interrupts a stalled GET before the installer
+(the server self-releases after three seconds so an ignored-timeout
+mutant fails instead of hanging). The real OS installer and About UI
+remain the manual-smoke half; no test contacts the stable feed or
+replaces the executable.
+
+Mutation battery (rule 4; every mutant restored byte-for-byte — the
+production files' SHA-256 hashes matched their pre-battery values, and
+targeted suites were green again afterward): M1 the confirmation
+condition inverted (the IPC confirmation test red); M2 the sync gate
+disabled (the active-sync IPC test red); M3 download errors replaced by
+empty bytes (tampered-artifact and dead-artifact tests red); M4 the
+installer replaced by an unconditional refusal (valid-vector test red);
+M5 `E_UPDATE_FAILED` swapped to `E_DB_LOCKED` (tampered-artifact envelope
+test red); M6 the original artifact-timeout wiring pin removed (that pin
+red); M7 production's verifying installer replaced by a no-op (wiring
+pin red); M8 outcome renaming switched to snake_case (wire round-trip
+red); M9 registration removed (registration pin red); M10 the command
+logging edge removed (wiring pin red); M11 installer errors swallowed
+(installer-failure test red); M12 `UpToDate` changed to `Installed`
+(no-update test red); M14 the install log message lost its
+operation/effect/action words (logging pin red).
+
+M13's history is kept explicit because round 1 found the first oracle
+insufficient: weakening `Option<bool>` to `Option<String>` initially
+stayed green with payload `"true"` because the accepted value reached
+the plugin-missing `E_UPDATE_FAILED`; changing the payload to `"yes"`
+made a permissive string arm answer `NeedsConfirmation`, but the
+round-1 reviewer correctly noted that `response.is_err()` alone still
+could not distinguish that later command error from IPC deserialization.
+The final test requires Tauri's serialized `invalid args` string and no
+`code` field. On resume, the same `Option<bool> → Option<String>` mutant
+was rerun and reddened specifically
+`update_install_rejects_a_malformed_confirmation_value_at_the_ipc_boundary`
+with `Json({"outcome":"needsConfirmation"})`; `updater.rs` was restored
+to SHA-256 `ff8a69f5c33e8ca0efd28fc695bfb97a81576b86a5a38685fb202d761c79d2b4`.
+
+Round-1-fix mutations: M15 the injected artifact timeout ignored
+(`update.timeout = None`) — the stall test red after the server's
+three-second fail-safe, proving the 500 ms budget is behavioral;
+M16 the successful `Installed` result changed to `UpToDate` — the
+complete `install_release_with` test red; M17 the separate
+`ARTIFACT_TIMEOUT` replaced with the manifest's `REQUEST_TIMEOUT` — the
+production wiring pin red. Each was restored byte-for-byte.
+
+Checks before the task commit (all exit 0): `CARGO_BUILD_JOBS=2 cargo
+fmt --all -- --check`; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings`; `CARGO_BUILD_JOBS=2 cargo test --workspace
+--no-run`; `CARGO_BUILD_JOBS=2 cargo test --workspace --
+--test-threads=4` (1015 lib tests plus all integration/doc suites);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` (87 + 12 doc-tests);
+`pnpm lint`; `pnpm format:check`; `pnpm typecheck`; `pnpm test` (13
+files, 453 tests).
+
+Post-round-1 pre-amend re-check (all exit 0): the same fmt/clippy/no-run
+chain; `cargo test --workspace -- --test-threads=4` (1017 lib tests plus
+all integration/doc suites); `cargo test --doc --workspace` (87 + 12
+doc-tests); `pnpm lint`; `pnpm format:check`; `pnpm typecheck`; `pnpm
+test` (13 files, 453 tests).
+
+Round-1 review addendum (report
+`/tmp/opencode/t135-review-r1-report.md`, `deepseek-v4.1-flash`, exit 0):
+APPROVE WITH HARDENING — 0×P0/P1, 2×P2, 2×P3; done-when and test audits
+PASS. All four findings were re-verified and accepted:
+
+- _P2 (artifact download reused the manifest's 30-second TOTAL request
+  deadline)_ TAKEN — `ARTIFACT_TIMEOUT` is now a separate 15-minute
+  budget, `install_update_with` receives the timeout explicitly, and a
+  loopback server that accepts the artifact GET and stalls proves a
+  500 ms injected deadline ends the request before the installer. The
+  server's three-second self-release bounds a timeout-ignoring mutant.
+- _P2 (malformed-confirmation `is_err()` oracle could accept a later
+  `E_UPDATE_FAILED` object)_ TAKEN — the test now requires Tauri's
+  serialized `invalid args` string and no `code` field. The resumed
+  M13 string-type mutant reddens that exact test, and D-245 no longer
+  claims the earlier weaker oracle distinguished the cases.
+- _P3 (`install_release`'s successful `Installed` glue had only a
+  structural pin)_ TAKEN — `install_release_with` owns check → verified
+  download → installer → outcome, production's `install_release`
+  adapts `Update::install`, and a loopback test drives the complete
+  path with a witness and asserts `Installed` plus the verified bytes.
+- _P3 (Windows manual smoke required an About state after the plugin
+  exits the process)_ TAKEN — `docs/manual-smoke.md` §8 now scopes
+  "Installed — restart to apply" to Linux/macOS and describes Windows'
+  installer process handoff/relaunch separately.
+
+Targeted post-fix suites are green: 29 updater tests, the strengthened
+malformed-input IPC test, and the M13/M15/M16/M17 mutation runs above.
+The full pre-amend re-check is recorded in the checks paragraph above.
+
+Round-2 review addendum (report
+`/tmp/opencode/t135-review-r2-report.md`, `hy4-flash-free`, exit 0):
+APPROVE — 0×P0/P1/P2/P3. The reviewer independently verified all four
+round-1 fixes as landed (timeout split plus stall oracle, exact
+malformed-input refusal, complete `Installed` glue, Windows smoke
+split), re-checked the plugin's verification/timeout ordering and the
+published signature vector, and returned PASS for both the done-when
+and test audits. No finding was rejected and no new issue was found.
+The review phase ends here; no third round is permitted.
+
+Follow-ups: no new backend contract gap was found. The existing About
+update-card UI task owns rendering `needsConfirmation` and the installed/
+up-to-date states; the existing release task owns a production key and
+the real-platform smoke in `docs/manual-smoke.md` §8. The plugin's
+`requireSignedVersion` remains at the release-task default already
+pinned by `config_tests.rs`; UPD-003's artifact-signature requirement is
+fully enforced without changing that separate release policy.

@@ -78,6 +78,7 @@ export type {
   SyncPhaseWire,
   SyncProgressEvent as SyncProgressEventWire,
   UpdateCheckResult_Serialize as UpdateCheckResultWire,
+  UpdateInstallOutcome as UpdateInstallOutcomeWire,
   VariantGetResult_Serialize as VariantGetResultWire,
   VariantRecord_Serialize as VariantRecordWire,
   VariantSource,

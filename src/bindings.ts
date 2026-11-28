@@ -1374,6 +1374,30 @@ export const commands = {
 	 *  unaffected beyond the answer.
 	 */
 	updateCheck: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("update_check", undefined, options),
+	/**
+	 *  UPD-003/UPD-006's install half — the About window's confirmed
+	 *  "Download and install" command (§7.10 System module).
+	 * 
+	 *  The global sync gate is the FIRST act, before confirmation,
+	 *  plugin-liveness probing or network I/O: while a sync holds the flag,
+	 *  the typed `E_SYNC_RUNNING` refusal is the answer whatever the input
+	 *  is (the established SYS-005 gate ordering). Without a sync, an absent
+	 *  or false `confirmed` answers [`UpdateInstallOutcome::NeedsConfirmation`]
+	 *  and starts nothing; only `Some(true)` reaches the plugin.
+	 * 
+	 *  No database, journal or frontend-supplied artifact metadata: the
+	 *  command re-checks the configured stable feed and lets the plugin own
+	 *  the URL, signature and verification. Every failure is logged through
+	 *  one facade edge and answered as the typed §10 envelope; the app
+	 *  continues on the error path.
+	 * 
+	 *  # Errors
+	 * 
+	 *  Returns `E_SYNC_RUNNING` during a sync, or `E_UPDATE_FAILED` when the
+	 *  updater is unavailable, the feed/download fails, the signature is
+	 *  invalid, or the platform installer refuses the verified artifact.
+	 */
+	updateInstall: (confirmed: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<UpdateInstallOutcome>("update_install", { confirmed }, options),
 };
 
 /** Events */
@@ -4857,6 +4881,36 @@ export type UpdateCheckResult_Serialize = {
 	 */
 	notes: string | null,
 };
+
+/**
+ *  The `update_install` command's answer (§7.10 System module; UPD-003/
+ *  UPD-006): confirmation is a protocol state, not an assumed UI side
+ *  effect, and a successful install is distinct from a stale check that
+ *  no longer finds an update.
+ * 
+ *  The wire form follows the `SyncRunOutcome` house shape: one
+ *  `outcome` discriminator with camelCase variants. The About window
+ *  shows its confirmation on [`Self::NeedsConfirmation`] and re-calls
+ *  with `confirmed=true`; [`Self::Installed`] is the only arm that shows
+ *  "Installed — restart to apply" (UPD-001).
+ */
+export type UpdateInstallOutcome = 
+/**
+ *  `confirmed` was absent or false: no plugin state was touched and
+ *  no request left the app. The UI must ask before re-calling.
+ */
+{ outcome: "needsConfirmation" } | 
+/**
+ *  The signed artifact was downloaded, verified and accepted by the
+ *  plugin's platform installer. A restart applies it on Linux/macOS;
+ *  Windows follows the plugin's own restart policy.
+ */
+{ outcome: "installed" } | 
+/**
+ *  The post-confirmation re-check found no newer release. Nothing
+ *  was downloaded or installed, and the UI must not claim success.
+ */
+{ outcome: "upToDate" };
 
 /**
  *  The `variant_get` answer (§7.10, D-198): the stored row — the

@@ -1400,7 +1400,8 @@ impl DbInitError {
     /// situation: a too-new database maps to `E_DB_TOO_NEW` (DB-004,
     /// NFR-010) with the database path and both schema versions as
     /// interpolation params — the contract the "Update the app"
-    /// screen (§10's user action; the future recovery/update task)
+    /// screen (§10's user action; the recovery commands and
+    /// `update_install` backend are landed, the screen is the UI's)
     /// renders. A rolled-back migration with its copy (UPD-004) maps
     /// to `E_UPDATE_FAILED` with the `errors.update_migration_failed`
     /// message key and the database and copy paths as params — see

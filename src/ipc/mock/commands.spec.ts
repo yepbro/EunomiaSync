@@ -2216,6 +2216,19 @@ describe('appInfo and the system commands', () => {
     expect(answer.current_version).toBe('0.1.0')
   })
 
+  it('updateInstall asks first and reports the confirmed installed arm (T-135)', async () => {
+    // The mock models the confirmation protocol, not a real installer:
+    // null/false cannot claim success, while the confirmed call returns
+    // the exact wire discriminator the About card branches on.
+    await expect(commands.updateInstall(null)).resolves.toEqual({
+      outcome: 'needsConfirmation',
+    })
+    await expect(commands.updateInstall(false)).resolves.toEqual({
+      outcome: 'needsConfirmation',
+    })
+    await expect(commands.updateInstall(true)).resolves.toEqual({ outcome: 'installed' })
+  })
+
   it('dialog_pick_folder answers a path project_add_manual accepts', async () => {
     const picked = await commands.dialogPickFolder()
     expect(typeof picked).toBe('string')

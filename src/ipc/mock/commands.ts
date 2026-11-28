@@ -50,6 +50,7 @@ import type {
   SettingItem,
   ScanSkipWire,
   UpdateCheckResultWire,
+  UpdateInstallOutcomeWire,
 } from '../contract'
 import type {
   SyncRunOutcome_Serialize,
@@ -2985,6 +2986,19 @@ export const mockCommands: IpcCommands = {
       version: null,
       notes: null,
     }
+  },
+
+  /**
+   * `update_install` (§7.10 System module, UPD-003/UPD-006; T-135):
+   * the mock has no feed, signer or OS installer, so it models the
+   * command's confirmation protocol rather than a real installation.
+   * `null`/`false` asks for confirmation and starts nothing; `true`
+   * returns the successful installed arm for About-card UI tests. The
+   * real command's signed-artifact and failure arms live in the Rust
+   * loopback battery.
+   */
+  async updateInstall(confirmed: boolean | null): Promise<UpdateInstallOutcomeWire> {
+    return { outcome: confirmed === true ? 'installed' : 'needsConfirmation' }
   },
 
   // -------------------------------------------------------------------------

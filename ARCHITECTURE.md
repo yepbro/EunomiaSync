@@ -197,7 +197,7 @@ Rust commands are registered through `tauri-specta`:
    registration pins the concrete runtime (`::<tauri::Wry>`).
 2. The command is added to `collect_commands![...]` in
    `src-tauri/src/lib.rs`.
-   The registered set is fifty-two commands — the §7.10 names that
+   The registered set is fifty-three commands — the §7.10 names that
    are implemented so far, matching the `mode.spec` surface list. It comprises the
    recovery-screen group of
    the System module (spec §7.10/D-009): `app_open_data_folder`,
@@ -218,8 +218,14 @@ Rust commands are registered through `tauri-specta`:
    (the `update.check_on_start` gate and the tail's spawn belong to
    the startup half only); a failure is
    the §10 `E_UPDATE_FAILED` envelope; no signature verification
-   happens at check time — the install half, T-135, owns that) — plus the
-   History module's `activity_list` (T-027): the "Activity" window's
+   happens at check time) — and the System module's `update_install`
+   (T-135, `src-tauri/src/updater.rs`): UPD-003/006's confirmed install,
+   gated first on `sync_running`, re-checking the stable feed after
+   confirmation and answering `needsConfirmation` / `installed` /
+   `upToDate`; the artifact download is bounded and minisign-verified
+   before the plugin's OS installer runs, and every failure is the §10
+   `E_UPDATE_FAILED` envelope — plus the History module's
+   `activity_list` (T-027): the "Activity" window's
    filtered, paginated journal query over the `Db::run` executor, with
    LOG-005's visibility rule (user entries by default, `diagnostic`
    only on the explicit `include_diagnostic` request) — the
@@ -575,8 +581,9 @@ the Rust side:
   backend events this leaves the UI exactly its typed command surface.
 - `dialog`, `opener`, and `updater` are invoked from Rust behind the app
   commands (`app_open_data_folder` since T-024 opens the data directory
-  through the opener's Rust API; `dialog_pick_folder` (T-073) and
-  `update_check` (T-134) are the same shape; `update_install` is T-135's); no `fs` or `shell` plugin is registered or granted
+  through the opener's Rust API; `dialog_pick_folder` (T-073),
+  `update_check` (T-134) and `update_install` (T-135) are the same
+  shape); no `fs` or `shell` plugin is registered or granted
   (`tauri-plugin-fs` reaches the binary only as an unregistered
   transitive dependency of `dialog`, never initialized as a plugin), the
   tray and autostart are out of v1 (D-28), and there are no deep links
@@ -598,9 +605,13 @@ updater-side that the app owns lives in `src-tauri/src/updater.rs` (see
 the Updater section): the channel/endpoint truth, and — since T-134 —
 the `update_check` command (§7.10 System module, UPD-001/002's check
 half: the About window's on-demand button plus the startup check the
-session tail spawns) with its §10 `E_UPDATE_FAILED` envelope; the
-download/install half (`update_install`, UPD-003's confirmation and
-sync gate) is T-135's landing zone in the same module.
+session tail spawns) with its §10 `E_UPDATE_FAILED` envelope, and the
+`update_install` command (T-135, UPD-003/006): the sync gate runs first,
+an unconfirmed call answers `needsConfirmation` without touching the
+plugin, and a confirmed call re-checks the stable feed before a bounded,
+signature-verified download reaches the platform installer. Its typed
+answer distinguishes `installed` from `upToDate`; failures use the same
+§10 envelope and one logging facade edge.
 
 ## Data directory
 
@@ -734,9 +745,10 @@ and compared with the store's `latest_schema_version()` — before
 (the T-F11 byte-identity criterion). The rejection is a typed
 `DbInitError::TooNew` whose `app_error()` is the §7.10 wire form of
 `E_DB_TOO_NEW` (path and both schema versions as params); it aborts
-the launch like every other init failure (D-027/D-028 — the
-"update the app" screen is the future recovery/update task's) and is
-logged through the facade (`logging::db_too_new`, §10 code + params)
+the launch like every other init failure (D-027/D-028 — the recovery
+commands and `update_install` backend are landed; the "update the app"
+screen remains the UI's) and is logged through the facade
+(`logging::db_too_new`, §10 code + params)
 before the abort. The gate's read leaves the file byte-identical, no
 `-wal`/`-shm` debris and no safety copies — with the recorded D-040
 exceptions, all of them SQLite's own crash recovery during the read
@@ -1326,9 +1338,13 @@ read through the managed database. A failed check is the §10
 `details`): the command answers it, the startup spawn logs it and the
 app continues — exactly the row's "update not installed; work
 continues". No signature verification happens at check time (the
-plugin verifies at download/install); `update_install` (T-135,
-UPD-003's confirmation and sync gate) is the remaining half's landing
-zone in the same module. Because the plugin's `UpdaterState` is
+plugin verifies at download/install); `update_install` (T-135) makes
+confirmation an explicit IPC outcome, checks `sync_running` before
+anything else, and invokes the verifying installer only after the
+artifact buffer passes. The manifest request keeps its 30-second
+budget; the artifact has a separate 15-minute total request budget,
+injected into the install seam and proven by a short-timeout loopback
+stall test. Because the plugin's `UpdaterState` is
 private and `UpdaterExt` panics on its absence, the `setup` hook
 manages an app-side `PluginLive` witness the command and the startup
 spawn probe first — mock-runtime harnesses genuinely run without the
@@ -1339,8 +1355,8 @@ verification is structural in the plugin and no configuration switch
 can skip it (UPD-003): `Update::install` verifies the bytes before
 installing them, and `Update::download` verifies the fully assembled
 buffer before returning it — the download progress callback, however,
-observes chunks before verification, so future consumers must treat
-callback bytes as unverified until the buffer passes. The app's own
+observes chunks before verification, so the install seam uses no-op
+callbacks and trusts only the returned buffer. The app's own
 code contains no network code at all — the only HTTP client is the
 plugin's own, reached through `UpdaterExt` from the updater module,
 pinned by a `config_tests.rs` source scan (NFR-012); the manifest

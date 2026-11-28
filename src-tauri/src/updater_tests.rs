@@ -6,6 +6,9 @@
 //! command's answer over a SUBSTITUTED endpoint, the §10
 //! `E_UPDATE_FAILED` envelope, and UPD-001's startup seam (the
 //! `update.check_on_start` gate, the spawned-never-awaited shape).
+//! T-135 adds the install half: confirmation/sync IPC gates, the real
+//! artifact download and minisign verification over loopback, and an
+//! installer witness that proves bad bytes never reach installation.
 //!
 //! Honest boundary, stated per test:
 //!
@@ -51,8 +54,8 @@
 //!   the arms stay robust across the app's own version bumps. No
 //!   signature verification happens at CHECK time (the plugin
 //!   verifies on download/install, D-229's recorded ordering), so
-//!   the manifest's `signature` value is inert filler here — the
-//!   install half (T-135) owns signature semantics.
+//!   the check manifests' `signature` value is inert filler; T-135's
+//!   install manifests below carry the independent signed vector.
 //!
 //!   The `test = true` flag is the macro's documented escape for a
 //!   context created inside a test binary (tauri-macros 2.7.5,
@@ -74,11 +77,12 @@
 //! list, the `dangerous*` escapes) live in `config_tests.rs` beside the
 //! other `tauri.conf.json` pins, which own the config-reading helpers.
 
+use base64::Engine as _;
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::Manager as _;
 use tauri::test::{mock_builder, mock_context, noop_assets};
@@ -87,7 +91,8 @@ use tauri_plugin_updater::UpdaterExt;
 use eunomia_store::settings::{SettingKey, SettingValue};
 
 use crate::updater::{
-    STABLE_ENDPOINT, UpdateChannel, check_release, live_updater, run_startup_check,
+    STABLE_ENDPOINT, UpdateChannel, UpdateInstallOutcome, check_release, install_release,
+    install_release_with, install_update_with, live_updater, run_startup_check,
 };
 
 /// The repository host and transport REL-004 fixes: https (the plugin's
@@ -339,21 +344,50 @@ const NEWER_MANIFEST: &str = r###"{"version":"999.0.0","notes":"## Changed\n- th
 /// update, whatever the app's current version is.
 const OLDER_MANIFEST: &str = r##"{"version":"0.0.1","notes":"old world","pub_date":"2026-11-01T10:00:00Z","url":"http://127.0.0.1/artifact","signature":"dW50cnVzdGVkIGNvbW1lbnQ6IGZpbGxlciAoY2hlY2stdGltZSBvbmx5LCBULTEzNSBvd25zIHZlcmlmaWNhdGlvbikK"}"##;
 
+/// The plugin's published offline test vector (2.14.1 `updater.rs`
+/// `offline_tests`): a throwaway key and a valid signature for the bytes
+/// `test`, signed for version `2.0.0`. This is an EXTERNAL oracle — the
+/// app does not generate the key, signature or expected verdict.
+const SIGNED_PUBLIC_KEY: &str = "untrusted comment: minisign public key: A49EF4746FA6E6D7\nRWTX5qZvdPSepDGWg2bz8n6ArQnBMwgQK1geVosorcbLzcunD+KJ+cYe";
+const SIGNED_SIGNATURE: &str = "untrusted comment: signature from tauri secret key\nRUTX5qZvdPSepPF2zsjvP/L/TQtBLRnWRvaq+4omK1UEugtQp/USrGiI1v762sDy3id3aor7bRC9ETyeot6lMHHrWoZ5hjUM1Qc=\ntrusted comment: timestamp:1791649051\tfile:payload\tversion:2.0.0\nDDq2CLOEl5cQmC2eJRHlnZPVViOZsu1CjpPKQoei4A/XBfkDqGO0B+QMrcrHgEQ5qV3mne75tdFWhJpqUXh9AA==";
+const SIGNED_PAYLOAD: &[u8] = b"test";
+
+/// A generous budget for the immediate loopback replies. The dedicated
+/// stall test below passes its own short budget to prove the parameter
+/// is honored rather than merely present in source.
+const TEST_ARTIFACT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A dynamic install manifest pointing at this test's loopback artifact
+/// URL. The signature text is encoded exactly as the plugin's real
+/// manifest carries it; no platform key is needed for the dynamic form.
+fn install_manifest(endpoint: &tauri::Url, signature: &str) -> String {
+    serde_json::json!({
+        "version": "2.0.0",
+        "notes": "signed install fixture",
+        "pub_date": "2026-11-27T10:00:00Z",
+        "url": endpoint.as_str(),
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature),
+    })
+    .to_string()
+}
+
 /// One canned response of the loopback feed: the manifest body served
 /// as 200 OK, or `204 No Content` — the plugin's other up-to-date
 /// answer (2.14.1 `check`: "Resolves to `None` when an endpoint
 /// replies with `204 No Content`").
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum FeedResponse {
     /// 200 OK with this manifest body.
-    Manifest(&'static str),
+    Manifest(String),
+    /// 200 OK with these artifact bytes.
+    Artifact(&'static [u8]),
     /// 204 No Content, no body.
     NoContent,
 }
 
 impl FeedResponse {
     /// The raw HTTP response bytes (connection closed after each
-    /// response — each `check` builds a fresh client, so no
+    /// response — each request builds a fresh client, so no
     /// keep-alive contract is owed).
     fn bytes(self) -> Vec<u8> {
         match self {
@@ -365,6 +399,16 @@ impl FeedResponse {
                 );
                 let mut bytes = head.into_bytes();
                 bytes.extend_from_slice(body.as_bytes());
+                bytes
+            }
+            FeedResponse::Artifact(body) => {
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let mut bytes = head.into_bytes();
+                bytes.extend_from_slice(body);
                 bytes
             }
             FeedResponse::NoContent => b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
@@ -387,8 +431,9 @@ struct LoopbackFeed {
 }
 
 impl LoopbackFeed {
-    /// Serves `responses`, one per accepted request, then stops.
-    fn serving(responses: Vec<FeedResponse>) -> Self {
+    /// Binds the listener before composing responses, so an install
+    /// manifest can name the artifact URL on the same OS-assigned port.
+    fn bound() -> (TcpListener, u16, Arc<AtomicUsize>) {
         let listener =
             TcpListener::bind("127.0.0.1:0").expect("binding a loopback listener must work");
         let port = listener
@@ -396,6 +441,35 @@ impl LoopbackFeed {
             .expect("the loopback address must resolve")
             .port();
         let hits = Arc::new(AtomicUsize::new(0));
+        (listener, port, hits)
+    }
+
+    /// Serves `responses`, one per accepted request, then stops.
+    fn serving(responses: Vec<FeedResponse>) -> Self {
+        let (listener, port, hits) = Self::bound();
+        Self::spawn_serving(listener, port, hits, responses)
+    }
+
+    /// Serves a manifest followed by its artifact, with the manifest's
+    /// URL bound to this same listener (the real plugin download path).
+    fn serving_install(artifact: &'static [u8], signature: &str) -> Self {
+        let (listener, port, hits) = Self::bound();
+        let artifact_endpoint = format!("http://127.0.0.1:{port}/artifact")
+            .parse()
+            .expect("the loopback artifact URL must parse");
+        let responses = vec![
+            FeedResponse::Manifest(install_manifest(&artifact_endpoint, signature)),
+            FeedResponse::Artifact(artifact),
+        ];
+        Self::spawn_serving(listener, port, hits, responses)
+    }
+
+    fn spawn_serving(
+        listener: TcpListener,
+        port: u16,
+        hits: Arc<AtomicUsize>,
+        responses: Vec<FeedResponse>,
+    ) -> Self {
         let counter = hits.clone();
         std::thread::spawn(move || {
             for response in responses {
@@ -428,6 +502,71 @@ impl LoopbackFeed {
     /// honest observable for "a check actually ran".
     fn hits(&self) -> usize {
         self.hits.load(Ordering::SeqCst)
+    }
+}
+
+/// A loopback install feed whose manifest succeeds and whose artifact
+/// request stalls. The server releases itself after three seconds so a
+/// regression that ignores the injected timeout fails the test instead
+/// of hanging the suite; normal operation uses a 500 ms budget.
+struct StallingInstallFeed {
+    port: u16,
+    hits: Arc<AtomicUsize>,
+    release: std::sync::mpsc::Sender<()>,
+}
+
+impl StallingInstallFeed {
+    fn serving(signature: &str) -> Self {
+        let (listener, port, hits) = LoopbackFeed::bound();
+        let artifact_endpoint = format!("http://127.0.0.1:{port}/artifact")
+            .parse()
+            .expect("the loopback artifact URL must parse");
+        let manifest =
+            FeedResponse::Manifest(install_manifest(&artifact_endpoint, signature)).bytes();
+        let counter = hits.clone();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = match listener.accept() {
+                Ok(pair) => pair,
+                Err(_) => return,
+            };
+            counter.fetch_add(1, Ordering::SeqCst);
+            let mut sink = [0u8; 4096];
+            let _ = stream.read(&mut sink);
+            let _ = stream.write_all(&manifest);
+            let _ = stream.flush();
+
+            let (mut stream, _) = match listener.accept() {
+                Ok(pair) => pair,
+                Err(_) => return,
+            };
+            counter.fetch_add(1, Ordering::SeqCst);
+            let _ = stream.read(&mut sink);
+            let _ = release_rx.recv_timeout(Duration::from_secs(3));
+            let _ = stream.write_all(&FeedResponse::Artifact(SIGNED_PAYLOAD).bytes());
+            let _ = stream.flush();
+        });
+        Self {
+            port,
+            hits,
+            release: release_tx,
+        }
+    }
+
+    fn endpoint(&self) -> tauri::Url {
+        format!("http://127.0.0.1:{}/latest.json", self.port)
+            .parse()
+            .expect("the loopback URL must parse")
+    }
+
+    fn hits(&self) -> usize {
+        self.hits.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for StallingInstallFeed {
+    fn drop(&mut self) {
+        let _ = self.release.send(());
     }
 }
 
@@ -500,11 +639,28 @@ fn substituted_updater(
     app: &tauri::App<tauri::test::MockRuntime>,
     endpoint: &tauri::Url,
 ) -> tauri_plugin_updater::Updater {
-    app.handle()
+    substituted_updater_with_pubkey(app, endpoint, None)
+}
+
+/// The same substituted-endpoint harness, with an optional test-only
+/// public-key override. T-135's signature battery uses the plugin's
+/// published throwaway vector; production always keeps the configured
+/// embedded key (the config pins in `config_tests.rs`).
+fn substituted_updater_with_pubkey(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    endpoint: &tauri::Url,
+    pubkey: Option<&str>,
+) -> tauri_plugin_updater::Updater {
+    let mut builder = app
+        .handle()
         .updater_builder()
         .endpoints(vec![endpoint.clone()])
         .expect("debug builds accept the http loopback endpoint")
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(20));
+    if let Some(pubkey) = pubkey {
+        builder = builder.pubkey(base64::engine::general_purpose::STANDARD.encode(pubkey));
+    }
+    builder
         .build()
         .expect("the updater must build with the substituted endpoint")
 }
@@ -542,7 +698,7 @@ fn the_check_answers_the_version_and_changelog_from_the_manifest() {
     // plugin's comparator read — never the manifest's, so the chip
     // cannot disagree with the verdict.
     let (_temp, app) = check_app();
-    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(NEWER_MANIFEST)]);
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(NEWER_MANIFEST.to_owned())]);
 
     let updater = substituted_updater(&app, &feed.endpoint());
     let answer = tauri::async_runtime::block_on(check_release(app.handle(), &updater))
@@ -573,7 +729,7 @@ fn the_check_answers_up_to_date_when_the_manifest_version_is_not_newer() {
     // shape — no version, no notes, the running version for the
     // up-to-date line.
     let (_temp, app) = check_app();
-    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(OLDER_MANIFEST)]);
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(OLDER_MANIFEST.to_owned())]);
 
     let updater = substituted_updater(&app, &feed.endpoint());
     let answer = tauri::async_runtime::block_on(check_release(app.handle(), &updater))
@@ -610,8 +766,8 @@ fn the_check_is_re_runnable_and_converges() {
     // cached refusal) fails the second answer or the hit count.
     let (_temp, app) = check_app();
     let feed = LoopbackFeed::serving(vec![
-        FeedResponse::Manifest(NEWER_MANIFEST),
-        FeedResponse::Manifest(NEWER_MANIFEST),
+        FeedResponse::Manifest(NEWER_MANIFEST.to_owned()),
+        FeedResponse::Manifest(NEWER_MANIFEST.to_owned()),
     ]);
 
     let first = tauri::async_runtime::block_on(check_release(
@@ -693,7 +849,7 @@ fn the_startup_check_runs_when_the_setting_is_on() {
     // counter is the honest observable that a request actually left
     // — and answer the command's own shape.
     let (_temp, app) = check_app();
-    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(NEWER_MANIFEST)]);
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(NEWER_MANIFEST.to_owned())]);
 
     let updater = substituted_updater(&app, &feed.endpoint());
     let checked = tauri::async_runtime::block_on(run_startup_check(app.handle(), &updater))
@@ -1002,5 +1158,355 @@ fn the_tail_spawns_the_startup_check_and_never_awaits_it() {
             .contains("let updater = live_updater(app)?;\n    check_release(app, &updater).await"),
         "update_check_impl's body must compose the live updater with \
          the check (the command's whole production glue)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// T-135: confirmation/install outcomes and the signed artifact battery
+// ---------------------------------------------------------------------------
+
+/// Builds one real plugin `Update` from the loopback manifest and the
+/// published signature vector. The app and temp root stay alive for the
+/// returned update's runtime context; the feed owns the artifact reply.
+fn install_update_fixture(
+    artifact: &'static [u8],
+    signature: &str,
+) -> (
+    tempfile::TempDir,
+    tauri::App<tauri::test::MockRuntime>,
+    LoopbackFeed,
+    tauri_plugin_updater::Update,
+) {
+    let (temp, app) = check_app();
+    let feed = LoopbackFeed::serving_install(artifact, signature);
+    let updater = substituted_updater_with_pubkey(&app, &feed.endpoint(), Some(SIGNED_PUBLIC_KEY));
+    let update = tauri::async_runtime::block_on(updater.check())
+        .expect("the signed loopback manifest must parse")
+        .expect("version 2.0.0 must be newer than the test app");
+    (temp, app, feed, update)
+}
+
+/// The §10 envelope every install-side plugin failure must carry. The
+/// exact dependency wording is intentionally not pinned; the stable
+/// contract is the code, default locale key, empty params and class.
+fn expect_update_failed(error: crate::errors::AppError) {
+    assert_eq!(
+        serde_json::to_value(error.code).expect("the code must serialize"),
+        serde_json::json!("E_UPDATE_FAILED"),
+        "an install failure is the §10 update-failed code"
+    );
+    assert_eq!(error.message_key, "errors.update_failed");
+    assert!(error.params.is_empty(), "the §10 row names no where/field");
+    let details = error
+        .details
+        .as_ref()
+        .expect("the plugin diagnostic must ride details");
+    assert_eq!(details.os_code, None);
+    assert_eq!(details.os_kind.as_deref(), Some("UpdaterError"));
+    assert!(
+        details
+            .os_message
+            .as_deref()
+            .is_some_and(|message| !message.is_empty()),
+        "the plugin's diagnostic must be present, got: {details:?}"
+    );
+}
+
+#[test]
+fn the_install_outcome_serializes_with_its_house_discriminator() {
+    // §7.10's typed command answer, pinned to literals from D-245's
+    // contract — not to values computed by the serializer under test.
+    for (outcome, literal) in [
+        (UpdateInstallOutcome::NeedsConfirmation, "needsConfirmation"),
+        (UpdateInstallOutcome::Installed, "installed"),
+        (UpdateInstallOutcome::UpToDate, "upToDate"),
+    ] {
+        let wire = serde_json::to_value(outcome).expect("the outcome must serialize");
+        assert_eq!(
+            wire,
+            serde_json::json!({ "outcome": literal }),
+            "the install outcome's wire discriminator is a stable contract"
+        );
+        let back: UpdateInstallOutcome =
+            serde_json::from_value(wire).expect("the outcome must deserialize");
+        assert_eq!(back, outcome, "the install outcome must round-trip");
+    }
+}
+
+#[test]
+fn a_valid_signature_delivers_verified_bytes_to_the_installer() {
+    // The positive control for the signature battery: the plugin's real
+    // HTTP download and minisign verification accept the published
+    // vector, and the installer witness sees exactly those verified
+    // bytes. No OS installer runs.
+    let (_temp, _app, feed, update) = install_update_fixture(SIGNED_PAYLOAD, SIGNED_SIGNATURE);
+    let mut installed = Vec::new();
+
+    let result = tauri::async_runtime::block_on(install_update_with(
+        update,
+        TEST_ARTIFACT_TIMEOUT,
+        |_, bytes| {
+            installed.extend_from_slice(bytes);
+            Ok(())
+        },
+    ));
+
+    assert!(result.is_ok(), "the valid signed artifact must install");
+    assert_eq!(
+        installed, SIGNED_PAYLOAD,
+        "the installer gets the verified bytes"
+    );
+    assert_eq!(
+        feed.hits(),
+        2,
+        "one manifest request and one artifact request"
+    );
+}
+
+#[test]
+fn the_artifact_timeout_bounds_a_stalled_download_and_skips_the_installer() {
+    // Round-1 P2: the manifest's 30 s budget is wrong for an artifact,
+    // but the artifact still needs a finite TOTAL request deadline. A
+    // short injected budget must interrupt a server that accepted the
+    // GET and stalled; the installer witness stays at zero. The server's
+    // three-second self-release keeps a timeout-ignoring mutant bounded.
+    let (_temp, app) = check_app();
+    let feed = StallingInstallFeed::serving(SIGNED_SIGNATURE);
+    let updater = substituted_updater_with_pubkey(&app, &feed.endpoint(), Some(SIGNED_PUBLIC_KEY));
+    let update = tauri::async_runtime::block_on(updater.check())
+        .expect("the manifest must parse")
+        .expect("the manifest must announce an update");
+    let mut install_calls = 0;
+    let started = Instant::now();
+
+    let error = tauri::async_runtime::block_on(install_update_with(
+        update,
+        Duration::from_millis(500),
+        |_, _| {
+            install_calls += 1;
+            Ok(())
+        },
+    ))
+    .expect_err("a stalled artifact request must hit the injected timeout");
+
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the injected timeout, not the server's three-second fallback, must end the request"
+    );
+    expect_update_failed(error);
+    assert_eq!(
+        install_calls, 0,
+        "a timed-out download never reaches the installer"
+    );
+    assert_eq!(
+        feed.hits(),
+        2,
+        "the manifest and stalled artifact were both requested"
+    );
+}
+
+#[test]
+fn a_confirmed_release_install_reports_installed_after_verified_bytes() {
+    // Round-1 P3: drive the WHOLE production composition — fresh check,
+    // bounded verified download, installer boundary and Installed result
+    // — with only the irreversible OS effect replaced by a witness.
+    let (_temp, app) = check_app();
+    let feed = LoopbackFeed::serving_install(SIGNED_PAYLOAD, SIGNED_SIGNATURE);
+    let updater = substituted_updater_with_pubkey(&app, &feed.endpoint(), Some(SIGNED_PUBLIC_KEY));
+    let mut installed = Vec::new();
+
+    let outcome = tauri::async_runtime::block_on(install_release_with(&updater, |_, bytes| {
+        installed.extend_from_slice(bytes);
+        Ok(())
+    }))
+    .expect("the valid signed release must install");
+
+    assert_eq!(outcome, UpdateInstallOutcome::Installed);
+    assert_eq!(
+        installed, SIGNED_PAYLOAD,
+        "the witness gets the verified artifact"
+    );
+    assert_eq!(feed.hits(), 2, "one re-check and one artifact request");
+}
+
+#[test]
+fn a_tampered_artifact_is_rejected_before_the_installer_runs() {
+    // The card's invalid-signature criterion with a STRONG oracle: a
+    // valid signature for `test` cannot authenticate `tampered`. The
+    // real plugin verifier refuses it; the installer witness must stay
+    // at zero, and the command-facing seam answers E_UPDATE_FAILED.
+    let (_temp, _app, feed, update) = install_update_fixture(b"tampered", SIGNED_SIGNATURE);
+    let mut install_calls = 0;
+
+    let error = tauri::async_runtime::block_on(install_update_with(
+        update,
+        TEST_ARTIFACT_TIMEOUT,
+        |_, _| {
+            install_calls += 1;
+            Ok(())
+        },
+    ))
+    .expect_err("a valid signature for other bytes must reject the artifact");
+
+    expect_update_failed(error);
+    assert_eq!(
+        install_calls, 0,
+        "unverified bytes never reach the installer"
+    );
+    assert_eq!(
+        feed.hits(),
+        2,
+        "the artifact was fetched before verification"
+    );
+}
+
+#[test]
+fn a_malformed_signature_is_rejected_before_the_installer_runs() {
+    // The other invalid-signature boundary: base64 is well-formed but
+    // the decoded text is not a minisign signature. Verification still
+    // happens after the fetch, and the installer is likewise untouched.
+    let (_temp, _app, feed, update) = install_update_fixture(SIGNED_PAYLOAD, "invalid signature");
+    let mut install_calls = 0;
+
+    let error = tauri::async_runtime::block_on(install_update_with(
+        update,
+        TEST_ARTIFACT_TIMEOUT,
+        |_, _| {
+            install_calls += 1;
+            Ok(())
+        },
+    ))
+    .expect_err("malformed minisign text must be refused");
+
+    expect_update_failed(error);
+    assert_eq!(install_calls, 0);
+    assert_eq!(feed.hits(), 2);
+}
+
+#[test]
+fn a_dead_artifact_endpoint_fails_without_invoking_the_installer() {
+    // The no-network install arm: the manifest is reachable, its
+    // artifact URL is a verified dead port, and the same §10 envelope
+    // answers. The witness proves download failure short-circuits the
+    // side effect.
+    let (_temp, app) = check_app();
+    let artifact_endpoint = dead_endpoint();
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(install_manifest(
+        &artifact_endpoint,
+        SIGNED_SIGNATURE,
+    ))]);
+    let updater = substituted_updater_with_pubkey(&app, &feed.endpoint(), Some(SIGNED_PUBLIC_KEY));
+    let update = tauri::async_runtime::block_on(updater.check())
+        .expect("the manifest must parse")
+        .expect("the manifest must announce an update");
+    let mut install_calls = 0;
+
+    let error = tauri::async_runtime::block_on(install_update_with(
+        update,
+        TEST_ARTIFACT_TIMEOUT,
+        |_, _| {
+            install_calls += 1;
+            Ok(())
+        },
+    ))
+    .expect_err("a refused artifact connection must fail the install");
+
+    expect_update_failed(error);
+    assert_eq!(install_calls, 0);
+    assert_eq!(feed.hits(), 1, "only the manifest request reached the feed");
+}
+
+#[test]
+fn an_installer_failure_uses_the_update_failed_envelope_after_verification() {
+    // The platform-installer error arm: verified bytes reach the
+    // witness, its typed plugin failure maps to the same §10 envelope,
+    // and nothing is swallowed. This is the production `Update::install`
+    // error shape without replacing the executable.
+    let (_temp, _app, feed, update) = install_update_fixture(SIGNED_PAYLOAD, SIGNED_SIGNATURE);
+    let mut install_calls = 0;
+
+    let error = tauri::async_runtime::block_on(install_update_with(
+        update,
+        TEST_ARTIFACT_TIMEOUT,
+        |_, bytes| {
+            install_calls += 1;
+            assert_eq!(bytes, SIGNED_PAYLOAD, "the installer sees verified bytes");
+            Err(tauri_plugin_updater::Error::Network(
+                "installer refused the verified artifact".to_owned(),
+            ))
+        },
+    ))
+    .expect_err("the installer failure must be returned");
+
+    expect_update_failed(error);
+    assert_eq!(install_calls, 1);
+    assert_eq!(feed.hits(), 2);
+}
+
+#[test]
+fn a_confirmed_install_that_finds_no_update_reports_up_to_date() {
+    // The stale-card arm: after confirmation the stable feed says 204,
+    // so the command's honest answer is UpToDate, never Installed. One
+    // manifest request and no artifact request is the observable.
+    let (_temp, app) = check_app();
+    let feed = LoopbackFeed::serving(vec![FeedResponse::NoContent]);
+    let updater = substituted_updater(&app, &feed.endpoint());
+
+    let outcome = tauri::async_runtime::block_on(install_release(&updater))
+        .expect("a no-content feed is a successful no-update answer");
+
+    assert_eq!(outcome, UpdateInstallOutcome::UpToDate);
+    assert_eq!(feed.hits(), 1);
+}
+
+#[test]
+fn a_malformed_install_manifest_uses_the_update_failed_envelope() {
+    // The malformed remote-input boundary: the post-confirmation check
+    // must map parse failure to E_UPDATE_FAILED and never reach an
+    // installer. The body is a spec-independent malformed JSON vector.
+    let (_temp, app) = check_app();
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest("{".to_owned())]);
+    let updater = substituted_updater(&app, &feed.endpoint());
+
+    let error = tauri::async_runtime::block_on(install_release(&updater))
+        .expect_err("malformed manifest JSON must fail the install");
+
+    expect_update_failed(error);
+    assert_eq!(feed.hits(), 1);
+}
+
+#[test]
+fn the_install_command_wires_the_gate_confirmation_timeout_and_installer() {
+    // Wiring pins for the production adapter that cannot run without a
+    // real OS installer. The behavioral halves live above: IPC pins the
+    // gate/confirmation, loopback tests pin the complete Installed glue,
+    // verification ordering and the injected artifact timeout.
+    let module = crate::config_tests::strip_comments(include_str!("updater.rs"));
+    assert!(
+        module.contains(
+            "reject_during_sync(app)?;\n    if confirmed != Some(true) {\n        return Ok(UpdateInstallOutcome::NeedsConfirmation);"
+        ),
+        "the sync gate must be first and unconfirmed installs must stop \
+         before plugin construction or network I/O"
+    );
+    assert!(
+        module.contains("update.timeout = Some(timeout);"),
+        "plugin 2.14.1 drops the builder timeout from its returned Update; \
+         the artifact download must set the injected bound explicitly"
+    );
+    assert!(
+        module.contains("install_update_with(update, ARTIFACT_TIMEOUT, install).await?"),
+        "the complete install seam must use the separate artifact budget, \
+         not the manifest's 30-second request budget"
+    );
+    assert!(
+        module
+            .contains("install_release_with(updater, |update, bytes| update.install(bytes)).await"),
+        "production must pass the plugin's verifying installer to the \
+         complete release seam"
+    );
+    assert!(
+        module.contains(".inspect_err(logging::update_install_failed)"),
+        "every update_install failure must cross the one logging facade edge"
     );
 }

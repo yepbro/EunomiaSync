@@ -3556,6 +3556,148 @@ fn the_update_check_command_is_registered_with_the_specta_builder() {
 }
 
 // ---------------------------------------------------------------------------
+// `update_install` (T-135; §7.10 System module, UPD-003/UPD-006,
+// §10 E_SYNC_RUNNING / E_UPDATE_FAILED)
+// ---------------------------------------------------------------------------
+
+/// Invokes `update_install` with the caller's confirmation body and
+/// deserializes the typed outcome. Errors are the real IPC `AppError`
+/// JSON, not a test-only wrapper.
+fn invoke_update_install(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    body: serde_json::Value,
+) -> Result<crate::updater::UpdateInstallOutcome, serde_json::Value> {
+    let response = tauri::test::get_ipc_response(webview, invoke_request("update_install", body));
+    match response {
+        Ok(payload) => Ok(payload
+            .deserialize::<crate::updater::UpdateInstallOutcome>()
+            .expect("the success payload must deserialize into the outcome")),
+        Err(error) => Err(error),
+    }
+}
+
+/// The plugin-less mock composition with the global sync flag managed
+/// as production manages it. The updater plugin cannot exist on a
+/// `mock_context`, which makes the pre-plugin confirmation and sync arms
+/// deterministic and proves they do not touch `UpdaterExt`.
+fn update_install_app() -> tauri::App<tauri::test::MockRuntime> {
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![crate::updater::update_install])
+        .build(mock_context(noop_assets()))
+        .expect("failed to build mock app");
+    app.manage(crate::sync_running::SyncRunning::new());
+    app
+}
+
+#[test]
+fn update_install_asks_for_confirmation_over_ipc_without_touching_the_plugin() {
+    // UPD-003's "only after confirmation": both omitted and explicit
+    // false answer the protocol state, on an app where touching the
+    // missing plugin would panic. No request or installer can have run.
+    let app = update_install_app();
+    let webview = main_webview(&app);
+
+    assert_eq!(
+        invoke_update_install(&webview, serde_json::json!({}))
+            .expect("an omitted confirmation must answer, not fail"),
+        crate::updater::UpdateInstallOutcome::NeedsConfirmation
+    );
+    assert_eq!(
+        invoke_update_install(&webview, serde_json::json!({ "confirmed": false }))
+            .expect("an explicit decline must answer, not fail"),
+        crate::updater::UpdateInstallOutcome::NeedsConfirmation
+    );
+}
+
+#[test]
+fn update_install_is_refused_during_a_sync_before_confirmation_or_plugin_lookup() {
+    // The card's active-sync criterion over the real IPC boundary. The
+    // gate is first: even an unconfirmed request meets E_SYNC_RUNNING,
+    // and a confirmed one never reaches the missing plugin's panic seam.
+    let app = update_install_app();
+    let webview = main_webview(&app);
+    let _guard = app
+        .state::<crate::sync_running::SyncRunning>()
+        .try_acquire()
+        .expect("the test's sync flag must be free");
+
+    for body in [
+        serde_json::json!({}),
+        serde_json::json!({ "confirmed": true }),
+    ] {
+        let error = invoke_update_install(&webview, body)
+            .expect_err("an active sync must refuse every install input");
+        assert_eq!(error, sync_running_envelope(), "the §10 refusal envelope");
+    }
+}
+
+#[test]
+fn a_confirmed_install_refuses_honestly_over_ipc_when_the_plugin_is_not_live() {
+    // The confirmed path's panic-safety and failure wire shape on the
+    // only plugin-less composition a mock harness can build. Positive
+    // signed installs stay in `updater_tests.rs`'s substituted-endpoint
+    // battery; an invoked production command reads the real feed, which
+    // no test may contact (NFR-012).
+    let app = update_install_app();
+    let webview = main_webview(&app);
+
+    let error = invoke_update_install(&webview, serde_json::json!({ "confirmed": true }))
+        .expect_err("the confirmed plugin-less install must refuse, not panic");
+
+    assert_eq!(error["code"], serde_json::json!("E_UPDATE_FAILED"));
+    assert_eq!(
+        error["message_key"],
+        serde_json::json!("errors.update_failed")
+    );
+    assert_eq!(error["params"], serde_json::json!({}));
+    assert_eq!(
+        error["details"]["os_kind"],
+        serde_json::json!("UpdaterPluginMissing")
+    );
+}
+
+#[test]
+fn update_install_rejects_a_malformed_confirmation_value_at_the_ipc_boundary() {
+    // The command's only input is still untrusted IPC: a string is not a
+    // boolean confirmation and must be refused before the command body,
+    // never coerced to true or treated as the safe unconfirmed arm.
+    let app = update_install_app();
+    let webview = main_webview(&app);
+
+    let response = tauri::test::get_ipc_response(
+        &webview,
+        invoke_request("update_install", serde_json::json!({ "confirmed": "yes" })),
+    );
+
+    let error = response.expect_err("a non-boolean confirmation must be refused");
+    assert!(
+        error
+            .as_str()
+            .is_some_and(|message| message.contains("invalid args")),
+        "the refusal must be Tauri's IPC deserialization error, not a later \
+         E_UPDATE_FAILED command envelope that a truthy-string mutant could \
+         also produce, got: {error}"
+    );
+    assert!(
+        error.get("code").is_none(),
+        "a deserialization refusal is not an AppError object, got: {error}"
+    );
+}
+
+#[test]
+fn the_update_install_command_is_registered_with_the_specta_builder() {
+    // The §7.10 System-module name, registered exactly once (the
+    // `app_info`/`update_check` pins' rationale: the export test stays
+    // green only while registration and committed bindings agree).
+    let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
+    assert_eq!(
+        lib.matches("updater::update_install").count(),
+        1,
+        "lib.rs must register the `update_install` command exactly once (§7.10)"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // `markdown_preview` (T-056 the pipeline, T-057 the warnings; §7.10
 // Library module, SEC-005, D-15)
 // ---------------------------------------------------------------------------
