@@ -9,10 +9,10 @@
 //! is constructed in `check`, verification in `verify_signature`). The
 //! app's own code never touches a socket or a client crate (pinned by
 //! `config_tests.rs`'s network-code scan). The plugin is reached from
-//! here — `UpdaterExt::updater()` on the app handle — so every future
-//! network-touching call site (`update_check`/`update_install`, T-134/
-//! T-135) lands in this module, which is what NFR-013's "both run in a
-//! separate module" pins. The webview keeps no updater permission
+//! here — `UpdaterExt::updater()` on the app handle — so every
+//! network-touching call site (`update_check`, landed T-134;
+//! `update_install`, T-135) lands in this module, which is what
+//! NFR-013's "both run in a separate module" pins. The webview keeps no updater permission
 //! (capabilities/default.json, D-024) and no network CSP source
 //! (SEC-001: network belongs to Rust).
 //!
@@ -57,10 +57,13 @@
 //! DECISIONS.md D-229 records the ruling and the swap path; the
 //! private key lives outside the repository, SEC-011).
 //!
-//! This card wires the plugin, the key, the endpoint and the channel;
-//! the confirmation flow and the sync gate of UPD-003, plus the
-//! startup check and the About window integration (UPD-001/UPD-002/
-//! UPD-005), are the upcoming command tasks that land here.
+//! This card (T-133) wired the plugin, the key, the endpoint and the
+//! channel; T-134 landed the CHECK half on top of it — the
+//! `update_check` command (§7.10 System module, UPD-002's button) and
+//! UPD-001's startup half (the spawned session-tail step). What
+//! remains for T-135 is the INSTALL half: the confirmation flow and
+//! the sync gate of UPD-003, `Update::download`/`install` behind an
+//! `update_install` command that lands in this module.
 
 /// The app's single update channel (REL-004: "There is one update
 /// channel (stable)").
@@ -71,7 +74,7 @@
 /// line's channel name (UPD-005) and any future channel-aware logic
 /// read it from here instead of a bare string.
 #[allow(dead_code)]
-// constructed only by tests today; UPD-005's About line and T-134's check result are the future production consumers (the sync_phase2.rs/phase4.rs future-card precedent)
+// constructed only by tests today; UPD-005's About line (T-212/T-213's card) is the future production consumer (the sync_phase2.rs/phase4.rs future-card precedent)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpdateChannel {
     /// The one channel this app ships: `stable` (REL-004). Its feed is
@@ -82,7 +85,7 @@ pub(crate) enum UpdateChannel {
 impl UpdateChannel {
     /// The channel's name as spec text spells it (UPD-005's "Update
     /// channel: stable" About line; REL-004's channel table row).
-    #[allow(dead_code)] // UPD-005's About line and T-134's check result are future consumers; pinned by updater_tests.rs today
+    #[allow(dead_code)] // UPD-005's About line (the UI card's) is the future consumer; pinned by updater_tests.rs today
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Stable => "stable",
@@ -103,6 +106,317 @@ impl UpdateChannel {
 /// this URL (the plugin reads its endpoints from there, not from here);
 /// `config_tests.rs` pins the two against each other, so they cannot
 /// drift apart.
-#[allow(dead_code)] // the plugin reads the endpoint from tauri.conf.json; production readers (T-134/T-135 diagnostics, the About line) are future cards — today this constant is the module-owned truth the config pin checks against
+#[allow(dead_code)] // the plugin reads the endpoint from tauri.conf.json; production readers (T-135's install diagnostics, the About line) are future cards — today this constant is the module-owned truth the config pin checks against
 pub(crate) const STABLE_ENDPOINT: &str =
     "https://github.com/yepbro/EunomiaSync/releases/latest/download/latest.json";
+
+// ---- the check half (T-134, UPD-001/UPD-002, §7.10 `update_check`) ----
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_updater::{Updater, UpdaterExt};
+
+use eunomia_store::settings::{self, SettingKey, SettingValue};
+
+use crate::commands::{managed_db, settings_cell_to_app_error};
+use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::logging;
+
+/// The `update_check` command's answer (§7.10 System module; UPD-001/
+/// UPD-002): the verdict of one check against the stable feed, in the
+/// shape the About window's update card renders.
+///
+/// The two-value halves (UPD-002: "The result (version chip, change
+/// list, 'Download and install') … is shown in About"): `version` is
+/// `Some` exactly when [`Self::available`] is `true` — the plugin's
+/// `Ok(None)` (up to date) answers the flat "no-update" shape —
+/// while `notes` is `Some` only when the ANNOUNCED manifest carried
+/// one (a `notes`-less manifest is a legal available answer: `None`
+/// is the honest "the release metadata carries no change list",
+/// REL-002's notes being a convention the release task publishes,
+/// not a plugin contract; an up-to-date answer is always `None`).
+/// `current_version` is answered in both arms: the chip's left half
+/// ("0.1.0 → 0.2.0") and the up-to-date line both render it, and its
+/// one source is `package_info().version` — the same value the
+/// plugin's version comparator read (`UpdaterBuilder::new`, 2.14.1
+/// `updater.rs`), so the answer cannot disagree with the verdict.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub(crate) struct UpdateCheckResult {
+    /// Whether the feed announced a SemVer-greater version (REL-002)
+    /// — the chip, the change list and "Download and install" appear
+    /// only when this is `true`.
+    pub(crate) available: bool,
+    /// The running app's version (the chip's left half; the
+    /// up-to-date line).
+    pub(crate) current_version: String,
+    /// The announced version (the chip's right half), `None` when up
+    /// to date.
+    pub(crate) version: Option<String>,
+    /// The release notes / changelog from the manifest (REL-002:
+    /// "Release notes come from `CHANGELOG.md` and are shown in the
+    /// update dialog") — the change list. `None` when no update is
+    /// available or the manifest carried no `notes`.
+    pub(crate) notes: Option<String>,
+}
+
+/// The app-side witness that the updater plugin is live (managed by
+/// the `setup` hook, `lib.rs`).
+///
+/// Why a witness at all: the plugin's `UpdaterState` is a PRIVATE
+/// type (2.14.1 `lib.rs`), so app code cannot `try_state` it — and
+/// [`UpdaterExt::updater_builder`] calls `Manager::state`, which
+/// PANICS on a missing state. The compositions where the state is
+/// missing are real: a `mock_context` harness cannot register the
+/// plugin AT ALL (tauri initializes a plugin from
+/// `plugins.<name>` of the app config — `tauri` 2.12.6 `plugin.rs`
+/// `initialize` — and the mock context's empty plugins map
+/// deserializes `null` into the updater `Config`, whose `pubkey`
+/// field has no serde default; the app build itself fails — verified
+/// by `updater_tests`). Every such harness drives the session tail
+/// and the commands, so both halves of this module probe the marker
+/// BEFORE touching `UpdaterExt`, and the honest answer when it is
+/// absent is the typed refusal, never a panic. In production the
+/// marker is unreachable-missing by construction: the same builder
+/// chain that registers the plugin (`lib.rs`, D-229) runs the hook
+/// that manages the marker.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PluginLive;
+
+/// Maps an updater-plugin failure of the check onto the §10
+/// `E_UPDATE_FAILED` envelope (the row: "No network, or the update
+/// signature is invalid" → "Update not installed; work continues").
+///
+/// Empty params on purpose — the §10 row names no path, project or
+/// field for this situation, and the localized message is the same
+/// "the check failed, retry later" whatever the transport reason was.
+/// The plugin's own `Display` rides `details` as the raw diagnostic
+/// (UI-011's collapsed "why"; class-level text of the plugin, never
+/// app content — the `opener_error_to_app_error` shape, D-100).
+/// `pub(crate)`: the seam's tests pin the envelope directly.
+pub(crate) fn updater_error_to_app_error(error: &tauri_plugin_updater::Error) -> AppError {
+    let mut app_error = AppError::new(ErrorCode::UpdateFailed);
+    app_error.details = Some(ErrorDetails {
+        os_code: None,
+        os_kind: Some("UpdaterError".to_owned()),
+        os_message: Some(error.to_string()),
+    });
+    app_error
+}
+
+/// The not-live composition's refusal: the plugin-liveness marker is
+/// missing, so no updater can exist on this app. The code is the
+/// check-failure code (the check did fail — "update not installed;
+/// work continues" is exactly the effect), with the diagnostic naming
+/// the composition; unreachable in production (see [`PluginLive`]).
+fn plugin_not_live() -> AppError {
+    let mut error = AppError::new(ErrorCode::UpdateFailed);
+    error.details = Some(ErrorDetails {
+        os_code: None,
+        os_kind: Some("UpdaterPluginMissing".to_owned()),
+        os_message: Some("the updater plugin is not live on this app".to_owned()),
+    });
+    error
+}
+
+/// The app-side bound on ONE check's request time (the round-1 P2-2
+/// fix): the plugin's default is NO timeout ("When it is not set, the
+/// requests do not time out", 2.14.1 `UpdaterBuilder::timeout`), so a
+/// black-holed route — the offline failure mode a refused connection
+/// is not — would leave the on-demand check's promise unbounded and
+/// the spawned startup task alive until the OS's own TCP timeout.
+/// Thirty seconds is the bound a manifest fetch over a slow network
+/// still fits in comfortably (the payload is one small JSON file); a
+/// timeout answer is the `E_UPDATE_FAILED` envelope like any other
+/// transport failure. The value is a defensible default the install
+/// half (T-135) or the release task may tune — recorded in D-243.
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The updater for a live plugin, in the plugin's own configuration:
+/// [`UpdaterExt::updater_builder`] builds it from the state the
+/// plugin's initialization managed — the `tauri.conf.json` endpoints
+/// and pubkey (D-229) — with the one app-side addition of
+/// [`REQUEST_TIMEOUT`] (the plugin's default is unbounded). The
+/// plugin-liveness probe runs FIRST (see [`PluginLive`] for why the
+/// probe is not `try_state` on the plugin's state).
+/// `pub(crate)`: the startup spawn and the command share this one
+/// construction path.
+pub(crate) fn live_updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, AppError> {
+    if app.try_state::<PluginLive>().is_none() {
+        return Err(plugin_not_live());
+    }
+    app.updater_builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|error| updater_error_to_app_error(&error))
+}
+
+/// The check itself, over ONE already-built [`Updater`] — the seam
+/// the substituted-endpoint tests drive (the plugin's public
+/// `UpdaterBuilder::endpoints` override, 2.14.1 `updater.rs`:
+/// "overriding the `endpoints` configuration value"; the loopback
+/// harness in `updater_tests.rs` builds its updater through it, so no
+/// test contacts the real feed, NFR-012).
+///
+/// What runs where: `updater.check()` is the plugin's one network act
+/// of this half — a GET of the manifest, `204 No Content` or a
+/// not-newer version answering `Ok(None)`, a transport or parse
+/// failure answering `Err` (the last error "when every endpoint
+/// failed", 2.14.1 `updater.rs` `check`). NO signature verification
+/// happens at check time: the manifest is read for the version and
+/// the notes, the signature travels with the answer and is verified
+/// only when `Update::download`/`install` run (T-135's half, D-229's
+/// recorded ordering). The version comparison is the plugin's
+/// SemVer-greater default (REL-002).
+///
+/// The current version in the answer comes from the app handle — the
+/// same `package_info().version` the plugin's comparator read, so the
+/// answer's left chip and the verdict agree by construction.
+pub(crate) async fn check_release<R: Runtime>(
+    app: &AppHandle<R>,
+    updater: &Updater,
+) -> Result<UpdateCheckResult, AppError> {
+    match updater.check().await {
+        Ok(Some(update)) => Ok(UpdateCheckResult {
+            available: true,
+            current_version: app.package_info().version.to_string(),
+            version: Some(update.version),
+            notes: update.body,
+        }),
+        Ok(None) => Ok(UpdateCheckResult {
+            available: false,
+            current_version: app.package_info().version.to_string(),
+            version: None,
+            notes: None,
+        }),
+        Err(error) => Err(updater_error_to_app_error(&error)),
+    }
+}
+
+/// UPD-002's on-demand half — the "Check for updates" button's command
+/// (§7.10 System module `update_check`): one check against the stable
+/// feed through the plugin's own configuration, answering the version
+/// and the changelog from the release metadata for the About window's
+/// update card.
+///
+/// No database, no journal: the check touches nothing stored (the
+/// request carries nothing of the app's, NFR-013), so there is no
+/// `LOG-001` event for it and a successful check logs no routine line
+/// (the `app_info` posture — a fact answer is not an event). A
+/// failure reaches the log with its §10 code through
+/// [`logging::update_check_failed`] — §10's every-error rule — and the
+/// command still ANSWERS (the typed `Err`): UPD-001's "no network →
+/// `E_UPDATE_FAILED` … work continues" is this envelope, the app
+/// unaffected beyond the answer.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn update_check<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<UpdateCheckResult, AppError> {
+    update_check_impl(&app)
+        .await
+        .inspect_err(logging::update_check_failed)
+}
+
+/// The command's body, split so the one logging edge covers every
+/// failure path (the `activity_list` shape): the plugin-liveness
+/// refusal, the updater construction, and the check itself.
+async fn update_check_impl<R: Runtime>(app: &AppHandle<R>) -> Result<UpdateCheckResult, AppError> {
+    let updater = live_updater(app)?;
+    check_release(app, &updater).await
+}
+
+/// UPD-001's startup half, gated and checked — the awaitable body the
+/// session tail spawns and the tests drive. `Ok(None)` is the gate's
+/// answer: §6.5's `update.check_on_start` is `false`, nothing ran, no
+/// request left the app. `Ok(Some(..))` is one completed check; `Err`
+/// is the §10 failure the spawn logs.
+///
+/// The gate is read through the managed database — the same state
+/// every command reads (the D-239 seam contract: "reading its
+/// enablement through the managed database (§6.5's settings, the same
+/// state every command reads)") — over the [`crate::db::Db`] executor
+/// like every settings read (D-037), so a value the Settings screen
+/// just saved is what the next launch's gate reads (§7.2's
+/// "applies without a restart" — on the next session, which is the
+/// honest limit of a startup gate). The store's §6.5 default (`true`)
+/// is the fresh-install gate.
+pub(crate) async fn run_startup_check<R: Runtime>(
+    app: &AppHandle<R>,
+    updater: &Updater,
+) -> Result<Option<UpdateCheckResult>, AppError> {
+    let database = managed_db(app)?;
+    let stored = database
+        .run(|transaction| {
+            settings::get(transaction, SettingKey::UpdateCheckOnStart)
+                .map_err(settings_cell_to_app_error)
+        })
+        .await?;
+    // The only variant the store's parse accepts for a boolean key;
+    // the arm is exhaustive over the rest so a future kind change is
+    // a conscious edit (the retention `read_limits` shape — kept an
+    // error, not a panic, so it degrades into the logged startup
+    // failure).
+    let SettingValue::Bool(enabled) = stored else {
+        return Err(startup_gate_unreadable());
+    };
+    if !enabled {
+        return Ok(None);
+    }
+    check_release(app, updater).await.map(Some)
+}
+
+/// The unreachable-shape diagnostic of the gate read (see the `else`
+/// arm above): the recorded fallback code with a class-only label,
+/// never the stored value.
+fn startup_gate_unreadable() -> AppError {
+    let mut error = AppError::new(ErrorCode::DbLocked);
+    error.details = Some(ErrorDetails {
+        os_code: None,
+        os_kind: Some("SettingsShape".to_owned()),
+        os_message: Some(
+            "update.check_on_start did not answer a boolean (unreachable through the \
+             validated settings path)"
+                .to_owned(),
+        ),
+    });
+    error
+}
+
+/// The session tail's UPD-001 step (§7.9: "Update check at startup (if
+/// turned on in settings)"): SPAWNED, never awaited — a network
+/// round-trip on the launch path would breach the same NFR-002 window
+/// budget the passes above it are spawned for (D-239's seam contract;
+/// §12.2). The returned join handle is the `availability::spawn_recheck`
+/// shape: production drops it (the task runs on), nothing waits.
+///
+/// Inside the task, in order: the plugin-liveness probe (the marker —
+/// absent means a harness composition where the plugin cannot exist
+/// at all, see [`PluginLive`]; the task returns, silently: the state
+/// is a test fixture, not an app failure), the updater construction
+/// from the plugin's own configuration (a construction failure is
+/// logged with its §10 code — the check failed, the app continues),
+/// and [`run_startup_check`], whose `Err` is logged the same way
+/// (§10's every-error rule; UPD-001's "work continues"). The check's
+/// SUCCESS deliberately logs nothing: §10 demands error lines, and
+/// the verdict's consumer is the About window's future card (the
+/// on-demand command answers it there, UPD-002).
+pub(crate) fn spawn_startup_check<R: Runtime>(
+    app: AppHandle<R>,
+) -> tauri::async_runtime::JoinHandle<()> {
+    tauri::async_runtime::spawn(async move {
+        if app.try_state::<PluginLive>().is_none() {
+            return;
+        }
+        let updater = match live_updater(&app) {
+            Ok(updater) => updater,
+            Err(error) => {
+                logging::update_check_failed(&error);
+                return;
+            }
+        };
+        if let Err(error) = run_startup_check(&app, &updater).await {
+            logging::update_check_failed(&error);
+        }
+    })
+}

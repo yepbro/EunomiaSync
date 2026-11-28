@@ -197,7 +197,7 @@ Rust commands are registered through `tauri-specta`:
    registration pins the concrete runtime (`::<tauri::Wry>`).
 2. The command is added to `collect_commands![...]` in
    `src-tauri/src/lib.rs`.
-   The registered set is fifty-one commands — the §7.10 names that
+   The registered set is fifty-two commands — the §7.10 names that
    are implemented so far, matching the `mode.spec` surface list. It comprises the
    recovery-screen group of
    the System module (spec §7.10/D-009): `app_open_data_folder`,
@@ -210,7 +210,15 @@ Rust commands are registered through `tauri-specta`:
    answers the typed violation list; the same pass runs at session
    start (the
    shared tail's degrade-never-abort arm — violations never abort the
-   launch, no automatic repair) — plus the
+   launch, no automatic repair) — the System module's `update_check`
+   (T-134, `src-tauri/src/updater.rs`): UPD-001/002's check half, the
+   About window's on-demand button answering the announced version and
+   the manifest's notes plus the running version — the same
+   `check_release` the startup half runs, but UNGATED and UNSPAWNED
+   (the `update.check_on_start` gate and the tail's spawn belong to
+   the startup half only); a failure is
+   the §10 `E_UPDATE_FAILED` envelope; no signature verification
+   happens at check time — the install half, T-135, owns that) — plus the
    History module's `activity_list` (T-027): the "Activity" window's
    filtered, paginated journal query over the `Db::run` executor, with
    LOG-005's visibility rule (user entries by default, `diagnostic`
@@ -567,8 +575,8 @@ the Rust side:
   backend events this leaves the UI exactly its typed command surface.
 - `dialog`, `opener`, and `updater` are invoked from Rust behind the app
   commands (`app_open_data_folder` since T-024 opens the data directory
-  through the opener's Rust API; `dialog_pick_folder` and `update_*` are
-  planned separately); no `fs` or `shell` plugin is registered or granted
+  through the opener's Rust API; `dialog_pick_folder` (T-073) and
+  `update_check` (T-134) are the same shape; `update_install` is T-135's); no `fs` or `shell` plugin is registered or granted
   (`tauri-plugin-fs` reaches the binary only as an unregistered
   transitive dependency of `dialog`, never initialized as a plugin), the
   tray and autostart are out of v1 (D-28), and there are no deep links
@@ -586,9 +594,13 @@ the Rust side:
 The updater initializes from the live `plugins.updater` section
 (DECISIONS.md D-023, D-229): the embedded minisign public key and the one
 endpoint of the app's single update channel (stable, REL-004). Everything
-updater-side that the app owns — the channel/endpoint truth and the
-upcoming `update_check`/`update_install` commands — lives in
-`src-tauri/src/updater.rs` (see the Updater section).
+updater-side that the app owns lives in `src-tauri/src/updater.rs` (see
+the Updater section): the channel/endpoint truth, and — since T-134 —
+the `update_check` command (§7.10 System module, UPD-001/002's check
+half: the About window's on-demand button plus the startup check the
+session tail spawns) with its §10 `E_UPDATE_FAILED` envelope; the
+download/install half (`update_install`, UPD-003's confirmation and
+sync gate) is T-135's landing zone in the same module.
 
 ## Data directory
 
@@ -894,28 +906,22 @@ pin), then the tail above, then the state services in their spawn
 order (the DB-022 dirty recalc's startup pass first — its own
 startup permit, D-121; the §5.7 watch listener before the watch
 service; the LOG-006 retention task; DB-032's availability recheck
-deliberately last, after the listener it emits through exists). The
-order map, the two integration batteries (an empty and an existing
-database, through the real open path), and the §12.2 window-ready
-budget on set L live in `startup_tests.rs`; the budget reading is
-D-239's — the backend's synchronous share measured against the 2 s
-row with a documented CI margin, the release verdict a rerun on the
-reference machine, and the await-class regression caught by the
-structure pin (the tail returns while the first set-L dirty pass is
-still running), not by the clock. The same suite's `memory_row`
-module (Linux, `/proc`) carries the §12.2 memory row: the backend
-process's RSS over the L startup, measured in a fresh re-executed
-child over a pre-built world (the D-226 pattern), with the parent
-watching the child's `/proc` as an anti-stub cross-check — driven by
-`scripts/measure-startup.sh`, the repeatable measurement harness
-that records both numbers (the dev profile; the release-profile
-verdict of both rows is the manual smoke checklist's §12.2 item, a
-release-profile test build being impossible by design — D-101's
-fault-injection gate). The sequence ends at the
-availability recheck: UPD-001's startup update check is T-134's
-scope, and the tail's end carries the seam comment marking where
-that step belongs (spawned, never awaited — the same NFR-002
-posture), not a stub.
+after the listener it emits through exists). T-134 (D-243) landed the
+last step from D-239's seam: UPD-001's startup update check now
+closes the tail — spawned, never awaited, gated by §6.5's
+`update.check_on_start` read through the managed database
+(`updater::spawn_startup_check`, `src-tauri/src/updater.rs`), its
+failure logged with the §10 `E_UPDATE_FAILED` code and the launch
+unaffected. The order map, the two integration batteries (an empty
+and an existing database, through the real open path), and the §12.2
+window-ready budget on set L live in `startup_tests.rs`; the budget
+reading is D-239's — the backend's synchronous share measured against
+the 2 s row with a documented CI margin, the release verdict a rerun
+on the reference machine, and the await-class regression caught by
+the structure pin (the tail returns while the first set-L dirty pass
+is still running), not by the clock. The startup check's own
+structure pin (the bare un-awaited call after the availability
+recheck) lives in `updater_tests.rs`, beside its battery.
 
 **Recovery mode** (spec §10 `E_DB_CORRUPT` row, §7.10 command notes;
 DECISIONS.md D-049): when the startup open fails the quick_check gate,
@@ -1308,9 +1314,27 @@ pair freely because nothing has been signed yet (D-229 records the swap
 path) — and the single endpoint of the app's one update channel,
 `stable`: GitHub Releases `latest.json` under the REL-004 repository.
 `src-tauri/src/updater.rs` owns the channel/endpoint truth (the config
-is pinned to it by `config_tests.rs`) and is the module the upcoming
-`update_check`/`update_install` commands (T-134/T-135) land in — the
-app's only network-adjacent module (NFR-013). Artifact signature
+is pinned to it by `config_tests.rs`) and is the module the updater
+commands land in — the app's only network-adjacent module (NFR-013).
+`update_check` (T-134, §7.10 System module) landed there: UPD-002's
+on-demand half (the About window's button) answering the announced
+version and the manifest's notes (the change list, REL-002) plus the
+running version, and UPD-001's startup half as the session tail's last
+step — spawned, never awaited, gated by §6.5's `update.check_on_start`
+read through the managed database. A failed check is the §10
+`E_UPDATE_FAILED` envelope (empty params, the plugin's diagnostic in
+`details`): the command answers it, the startup spawn logs it and the
+app continues — exactly the row's "update not installed; work
+continues". No signature verification happens at check time (the
+plugin verifies at download/install); `update_install` (T-135,
+UPD-003's confirmation and sync gate) is the remaining half's landing
+zone in the same module. Because the plugin's `UpdaterState` is
+private and `UpdaterExt` panics on its absence, the `setup` hook
+manages an app-side `PluginLive` witness the command and the startup
+spawn probe first — mock-runtime harnesses genuinely run without the
+plugin (a `mock_context` app cannot initialize it), and the probe
+keeps them panic-free with a typed refusal instead.
+Artifact signature
 verification is structural in the plugin and no configuration switch
 can skip it (UPD-003): `Update::install` verifies the bytes before
 installing them, and `Update::download` verifies the fully assembled
@@ -1323,7 +1347,11 @@ pinned by a `config_tests.rs` source scan (NFR-012); the manifest
 request is a GET of the fixed URL (no placeholders, no query), so no
 project or instruction data enters it (NFR-013) — the plugin sends
 only its own fixed transport metadata (`Accept`, its versioned
-user-agent). The webview has no path to the release feed (no updater
+user-agent). The substituted-endpoint tests of `updater_tests.rs`
+drive the plugin's HTTP path against a loopback server through the
+plugin's own `UpdaterBuilder::endpoints` override — the app's
+configuration is never touched and no test contacts the real feed.
+The webview has no path to the release feed (no updater
 permission, no network CSP source). The updater is part of the MVP
 scope (spec 7.9).
 

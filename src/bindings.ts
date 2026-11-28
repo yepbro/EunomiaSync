@@ -1356,6 +1356,24 @@ export const commands = {
 	 *  status even when the copy is gone.
 	 */
 	backupSave: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("backup_save", { id }, options),
+	/**
+	 *  UPD-002's on-demand half — the "Check for updates" button's command
+	 *  (§7.10 System module `update_check`): one check against the stable
+	 *  feed through the plugin's own configuration, answering the version
+	 *  and the changelog from the release metadata for the About window's
+	 *  update card.
+	 * 
+	 *  No database, no journal: the check touches nothing stored (the
+	 *  request carries nothing of the app's, NFR-013), so there is no
+	 *  `LOG-001` event for it and a successful check logs no routine line
+	 *  (the `app_info` posture — a fact answer is not an event). A
+	 *  failure reaches the log with its §10 code through
+	 *  [`logging::update_check_failed`] — §10's every-error rule — and the
+	 *  command still ANSWERS (the typed `Err`): UPD-001's "no network →
+	 *  `E_UPDATE_FAILED` … work continues" is this envelope, the app
+	 *  unaffected beyond the answer.
+	 */
+	updateCheck: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult_Serialize>("update_check", undefined, options),
 };
 
 /** Events */
@@ -4724,6 +4742,120 @@ export type SyncStatus_Serialize = {
 	 *  projects-table row count cannot reach `i32::MAX`).
 	 */
 	dirty_projects: number,
+};
+
+/**
+ *  The `update_check` command's answer (§7.10 System module; UPD-001/
+ *  UPD-002): the verdict of one check against the stable feed, in the
+ *  shape the About window's update card renders.
+ * 
+ *  The two-value halves (UPD-002: "The result (version chip, change
+ *  list, 'Download and install') … is shown in About"): `version` is
+ *  `Some` exactly when [`Self::available`] is `true` — the plugin's
+ *  `Ok(None)` (up to date) answers the flat "no-update" shape —
+ *  while `notes` is `Some` only when the ANNOUNCED manifest carried
+ *  one (a `notes`-less manifest is a legal available answer: `None`
+ *  is the honest "the release metadata carries no change list",
+ *  REL-002's notes being a convention the release task publishes,
+ *  not a plugin contract; an up-to-date answer is always `None`).
+ *  `current_version` is answered in both arms: the chip's left half
+ *  ("0.1.0 → 0.2.0") and the up-to-date line both render it, and its
+ *  one source is `package_info().version` — the same value the
+ *  plugin's version comparator read (`UpdaterBuilder::new`, 2.14.1
+ *  `updater.rs`), so the answer cannot disagree with the verdict.
+ */
+export type UpdateCheckResult = UpdateCheckResult_Serialize | UpdateCheckResult_Deserialize;
+
+/**
+ *  The `update_check` command's answer (§7.10 System module; UPD-001/
+ *  UPD-002): the verdict of one check against the stable feed, in the
+ *  shape the About window's update card renders.
+ * 
+ *  The two-value halves (UPD-002: "The result (version chip, change
+ *  list, 'Download and install') … is shown in About"): `version` is
+ *  `Some` exactly when [`Self::available`] is `true` — the plugin's
+ *  `Ok(None)` (up to date) answers the flat "no-update" shape —
+ *  while `notes` is `Some` only when the ANNOUNCED manifest carried
+ *  one (a `notes`-less manifest is a legal available answer: `None`
+ *  is the honest "the release metadata carries no change list",
+ *  REL-002's notes being a convention the release task publishes,
+ *  not a plugin contract; an up-to-date answer is always `None`).
+ *  `current_version` is answered in both arms: the chip's left half
+ *  ("0.1.0 → 0.2.0") and the up-to-date line both render it, and its
+ *  one source is `package_info().version` — the same value the
+ *  plugin's version comparator read (`UpdaterBuilder::new`, 2.14.1
+ *  `updater.rs`), so the answer cannot disagree with the verdict.
+ */
+export type UpdateCheckResult_Deserialize = {
+	/**
+	 *  Whether the feed announced a SemVer-greater version (REL-002)
+	 *  — the chip, the change list and "Download and install" appear
+	 *  only when this is `true`.
+	 */
+	available: boolean,
+	/**
+	 *  The running app's version (the chip's left half; the
+	 *  up-to-date line).
+	 */
+	current_version: string,
+	/**
+	 *  The announced version (the chip's right half), `None` when up
+	 *  to date.
+	 */
+	version?: string | null,
+	/**
+	 *  The release notes / changelog from the manifest (REL-002:
+	 *  "Release notes come from `CHANGELOG.md` and are shown in the
+	 *  update dialog") — the change list. `None` when no update is
+	 *  available or the manifest carried no `notes`.
+	 */
+	notes?: string | null,
+};
+
+/**
+ *  The `update_check` command's answer (§7.10 System module; UPD-001/
+ *  UPD-002): the verdict of one check against the stable feed, in the
+ *  shape the About window's update card renders.
+ * 
+ *  The two-value halves (UPD-002: "The result (version chip, change
+ *  list, 'Download and install') … is shown in About"): `version` is
+ *  `Some` exactly when [`Self::available`] is `true` — the plugin's
+ *  `Ok(None)` (up to date) answers the flat "no-update" shape —
+ *  while `notes` is `Some` only when the ANNOUNCED manifest carried
+ *  one (a `notes`-less manifest is a legal available answer: `None`
+ *  is the honest "the release metadata carries no change list",
+ *  REL-002's notes being a convention the release task publishes,
+ *  not a plugin contract; an up-to-date answer is always `None`).
+ *  `current_version` is answered in both arms: the chip's left half
+ *  ("0.1.0 → 0.2.0") and the up-to-date line both render it, and its
+ *  one source is `package_info().version` — the same value the
+ *  plugin's version comparator read (`UpdaterBuilder::new`, 2.14.1
+ *  `updater.rs`), so the answer cannot disagree with the verdict.
+ */
+export type UpdateCheckResult_Serialize = {
+	/**
+	 *  Whether the feed announced a SemVer-greater version (REL-002)
+	 *  — the chip, the change list and "Download and install" appear
+	 *  only when this is `true`.
+	 */
+	available: boolean,
+	/**
+	 *  The running app's version (the chip's left half; the
+	 *  up-to-date line).
+	 */
+	current_version: string,
+	/**
+	 *  The announced version (the chip's right half), `None` when up
+	 *  to date.
+	 */
+	version: string | null,
+	/**
+	 *  The release notes / changelog from the manifest (REL-002:
+	 *  "Release notes come from `CHANGELOG.md` and are shown in the
+	 *  update dialog") — the change list. `None` when no update is
+	 *  available or the manifest carried no `notes`.
+	 */
+	notes: string | null,
 };
 
 /**

@@ -334,9 +334,10 @@ pub(crate) mod single_instance;
 
 // The update-feed module (UPD-003, NFR-012/NFR-013, SEC-004, REL-004,
 // D-229): the channel/endpoint truth the `plugins.updater` config is
-// pinned to, and the landing zone of the upcoming `update_check` /
-// `update_install` commands (T-134/T-135) — every updater-network call
-// site of the app lives in this one module. Needed on every platform,
+// pinned to, the `update_check` command with UPD-001's startup half
+// (T-134), and the landing zone of the upcoming `update_install`
+// (T-135) — every updater-network call site of the app lives in this
+// one module. Needed on every platform,
 // exactly like the plugin registered below.
 pub(crate) mod updater;
 
@@ -383,9 +384,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // D-217) and the Backups module's `backups_list` (T-125,
         // D-193 — the project-settings "Backups" tab's read), the
         // Backups module's `backup_save` (T-353, BKP-012 — the
-        // per-row export through the SEC-001 save dialog), and the
-        // System module's `db_verify` (T-131 — the §6.3 invariant
-        // check's on-demand half, `db_verify.rs`). Every
+        // per-row export through the SEC-001 save dialog), the System
+        // module's `db_verify` (T-131 — the §6.3 invariant check's
+        // on-demand half, `db_verify.rs`), and the System module's
+        // `update_check` (T-134 — UPD-001/002's check half: the About
+        // window's on-demand check plus the plugin-backed startup
+        // check, `updater.rs`). Every
         // later command task lists its own §7.10 names here.
         // The commands are runtime-generic (the tauri-specta shape for
         // commands that take an `AppHandle`), so the registration pins
@@ -443,6 +447,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             revisions::revisions_list::<tauri::Wry>,
             backups::backups_list::<tauri::Wry>,
             backups::backup_save::<tauri::Wry>,
+            updater::update_check::<tauri::Wry>,
         ])
         // The registered §7.10 events: `state://project-availability`
         // (T-079, D-09/DB-032), `state://dirty` (T-101,
@@ -544,9 +549,10 @@ pub fn run() {
     let tauri_builder = tauri_builder.plugin(tauri_plugin_dialog::init());
 
     // `updater` (D-005/D-023/D-229, SEC-001: network belongs to Rust):
-    // update check and install run in Rust behind the `update_check` /
-    // `update_install` app commands (T-134/T-135, upcoming — they land
-    // in the `updater` module beside the endpoint/channel truth); the
+    // update check and install run in Rust behind the `update_check`
+    // (T-134, landed in the `updater` module beside the
+    // endpoint/channel truth) / `update_install` (T-135, upcoming)
+    // app commands; the
     // webview never contacts the release feed (no updater permission,
     // no network CSP source). The plugin initializes from the real
     // `plugins.updater` config: the embedded minisign public key —
@@ -646,6 +652,27 @@ pub fn run() {
             // mode (recovery included: no database is involved in
             // opening a picker).
             app.manage(session_paths::SessionPaths::new());
+
+            // The updater plugin's liveness witness (UPD-001's startup
+            // half, T-134): the plugin was registered by this same
+            // builder chain above and initialized during the app build
+            // — BEFORE this hook — so by the time this line runs the
+            // plugin's state exists and `app.updater()` cannot panic.
+            // The marker is managed because that state is PRIVATE to
+            // the plugin (2.14.1 `lib.rs`): app code cannot
+            // `try_state` it, while `UpdaterExt` PANICS on its
+            // absence — and mock-runtime test harnesses genuinely run
+            // without the plugin (a `mock_context` app cannot
+            // initialize it at all; see `updater::PluginLive`'s docs).
+            // The startup check and the `update_check` command probe
+            // this marker first and answer the typed refusal instead
+            // of panicking. Infallible, needed in every mode: the
+            // marker exists in recovery mode too — on the corrupt
+            // launch the hook returns before the tail runs (no
+            // startup check happens there), and the marker's consumer
+            // arrives when a recovery command reopens the database
+            // and runs the shared tail, whose startup check finds it.
+            app.manage(updater::PluginLive);
 
             // The global sync-running flag (SYS-004/MAIN-030, T-105):
             // taken atomically by the sync pipeline's start
@@ -1012,10 +1039,11 @@ impl StateServices {
 ///    database command finds the handle.
 /// 5. **The state services** over the published database, in an order
 ///    of their own (each step's reason is at the step).
-///
-/// The sequence ends there today; UPD-001's startup update check
-/// (§7.9, "if turned on in settings") is T-134's scope — the seam is
-/// marked at the tail's end, where that step belongs when it lands.
+/// 6. **The UPD-001 startup update check** (T-134, from the seam
+///    D-239 documented): spawned at the tail's end, gated by §6.5's
+///    `update.check_on_start` through the managed database — the
+///    one network-touching startup step, and therefore the most
+///    emphatically spawned one (never awaited; §12.2).
 ///
 /// Infallible by contract: nothing here can fail the open that
 /// succeeded — every refusal degrades through the facade. One-shot
@@ -1146,8 +1174,8 @@ pub(crate) fn start_database_session<R: Runtime>(app: &AppHandle<R>, mut databas
     // recheck of every active project, spawned — not awaited — so
     // four metadata probes per project over possibly dead drives
     // cannot hold the launch (SYS-001; NFR-002's startup budget).
-    // Deliberately the LAST step: the event is mounted (the hook's
-    // first line), the database is managed (the recheck reads the
+    // Deliberately the LAST service step: the event is mounted (the
+    // hook's first line), the database is managed (the recheck reads the
     // project list through its executor), the diff cache exists, and
     // the watch listener above is registered. The pass emits
     // `state://project-availability` only when some project is found
@@ -1155,17 +1183,22 @@ pub(crate) fn start_database_session<R: Runtime>(app: &AppHandle<R>, mut databas
     // docs); a failure is logged through the facade, never fatal.
     availability::spawn_recheck(app.clone());
     // UPD-001's startup half (§7.9: "Update check at startup (if
-    // turned on in settings)") is deliberately NOT here — T-134's
-    // scope, the command task that owns the whole updater surface.
-    // This comment is the seam, not a stub: no code runs for it
-    // today, and the honest startup sequence therefore ends with the
-    // availability recheck above. When it lands, the check belongs
-    // at this tail's end (the task card's order closes the startup
-    // sequence with it), reading its enablement through the managed
-    // database (§6.5's settings, the same state every command reads)
-    // — and it must SPAWN, never be awaited: a network round-trip on
-    // the launch path would breach the same NFR-002 window budget
-    // the passes above are spawned for (§12.2, UPD-001).
+    // turned on in settings)"), landed from the seam D-239 marked
+    // here: the check belongs at the tail's end (the task card's
+    // order closes the startup sequence with it), reads its
+    // enablement through the managed database (§6.5's
+    // update.check_on_start, the same state every command reads), and
+    // is spawned — never awaited: a network round-trip on the launch
+    // path would breach the same NFR-002 window budget the passes
+    // above are spawned for (§12.2). The spawned task probes the
+    // updater plugin's liveness first (the `PluginLive` witness the
+    // hook manages — mock-runtime harnesses run without the plugin),
+    // then runs the same check the `update_check` command serves
+    // (`updater.rs`); its failure is logged with its §10 code and the
+    // launch is unaffected (E_UPDATE_FAILED's "work continues").
+    // Dropped join handle: production never waits on it (the
+    // `availability::spawn_recheck` shape — the task runs on).
+    updater::spawn_startup_check(app.clone());
 }
 
 #[cfg(test)]

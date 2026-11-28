@@ -2202,6 +2202,20 @@ describe('appInfo and the system commands', () => {
     await expect(commands.appOpenDataFolder()).resolves.toBeNull()
   })
 
+  it('updateCheck answers the up-to-date arm with the running version (T-134)', async () => {
+    // The mock twin's documented limit (no network, no feed — the
+    // real command's substituted-endpoint battery is the Rust
+    // suite's): the deterministic answer is the real command's
+    // up-to-date arm, the flat shape with the running version for
+    // the About line's chip. Every field pinned: a drift in the
+    // twin's shape fails the typecheck, but the VALUES need a test.
+    const answer = await commands.updateCheck()
+    expect(answer.available).toBe(false)
+    expect(answer.version).toBeNull()
+    expect(answer.notes).toBeNull()
+    expect(answer.current_version).toBe('0.1.0')
+  })
+
   it('dialog_pick_folder answers a path project_add_manual accepts', async () => {
     const picked = await commands.dialogPickFolder()
     expect(typeof picked).toBe('string')

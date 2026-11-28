@@ -466,8 +466,9 @@ instruction lifecycle
 assignment commands `assignment_set`/`assignment_set_custom`/
 `assignments_bulk` (T-331), the history reads
 `revisions_list`/`revision_get` (T-331), the Backups read
-`backups_list` (T-125), and the Backups export
-`backup_save` (T-353)) are registered
+`backups_list` (T-125), the Backups export
+`backup_save` (T-353), and the update check
+`update_check` (T-134)) are registered
 (`src-tauri/src/lib.rs`). No entry below is executable until its surfaces
 land; each entry's Pending line names them, with the spec §16
 milestone that owns them (the milestone table maps S1/S2 → M1,

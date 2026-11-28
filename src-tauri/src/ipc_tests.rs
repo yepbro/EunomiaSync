@@ -3475,6 +3475,87 @@ fn the_app_info_command_is_registered_with_the_specta_builder() {
 }
 
 // ---------------------------------------------------------------------------
+// `update_check` (T-134; §7.10 System module, UPD-001/002, §10
+// E_UPDATE_FAILED)
+// ---------------------------------------------------------------------------
+
+/// Invokes `update_check` over the app's `main` webview, deserializing
+/// the success payload into the typed DTO.
+fn invoke_update_check(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+) -> Result<crate::updater::UpdateCheckResult, serde_json::Value> {
+    let response = tauri::test::get_ipc_response(
+        webview,
+        invoke_request("update_check", serde_json::json!({})),
+    );
+    match response {
+        Ok(payload) => Ok(payload
+            .deserialize::<crate::updater::UpdateCheckResult>()
+            .expect("the success payload must deserialize into the DTO")),
+        Err(error) => Err(error),
+    }
+}
+
+/// The mock app the command is invoked on: registered exactly as
+/// `lib.rs` registers it, on a `mock_context` runtime — the
+/// composition where the updater plugin CANNOT exist (its config
+/// deserialization fails on the empty plugins map; the updater suite
+/// pins that fact). No `PluginLive` witness is managed, so the
+/// command's first act is the honest refusal — which is exactly what
+/// this half pins: the command answers the typed envelope over IPC
+/// instead of panicking on the plugin's private missing state.
+fn update_check_app() -> tauri::App<tauri::test::MockRuntime> {
+    mock_builder()
+        .invoke_handler(tauri::generate_handler![crate::updater::update_check])
+        .build(mock_context(noop_assets()))
+        .expect("failed to build mock app")
+}
+
+#[test]
+fn update_check_refuses_honestly_over_ipc_when_the_plugin_is_not_live() {
+    // The command over the real IPC boundary (§7.10) on the one
+    // plugin-less composition a mock harness can build: the answer is
+    // the §10 E_UPDATE_FAILED envelope — code, the default message
+    // key, empty params (the §10 row names no "where"), and the
+    // composition's diagnostic in details. The positive arms (the
+    // substituted-endpoint battery: available / up to date / no
+    // network) are driven through the module's own seams in
+    // `updater_tests.rs` — an invoked command reads the app's real
+    // config endpoints, which no test may contact (NFR-012); this
+    // test's value is the panic-safety and the wire shape of the
+    // refusal, which only the invoke path proves.
+    let app = update_check_app();
+
+    let error = invoke_update_check(&main_webview(&app))
+        .expect_err("the plugin-less composition must refuse, not answer");
+
+    assert_eq!(error["code"], serde_json::json!("E_UPDATE_FAILED"));
+    assert_eq!(
+        error["message_key"],
+        serde_json::json!("errors.update_failed")
+    );
+    assert_eq!(error["params"], serde_json::json!({}));
+    assert_eq!(
+        error["details"]["os_kind"],
+        serde_json::json!("UpdaterPluginMissing"),
+        "the diagnostic names the composition, got: {error}"
+    );
+}
+
+#[test]
+fn the_update_check_command_is_registered_with_the_specta_builder() {
+    // The §7.10 System-module name, registered exactly once (the
+    // `app_info` pin's rationale: the D-034 export test stays green
+    // only while the registration and the committed bindings agree).
+    let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
+    assert_eq!(
+        lib.matches("updater::update_check").count(),
+        1,
+        "lib.rs must register the `update_check` command exactly once (§7.10)"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // `markdown_preview` (T-056 the pipeline, T-057 the warnings; §7.10
 // Library module, SEC-005, D-15)
 // ---------------------------------------------------------------------------

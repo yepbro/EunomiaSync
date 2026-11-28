@@ -67,6 +67,7 @@ describe('the mock command surface', () => {
       'syncLastResult',
       'syncRun',
       'syncStatus',
+      'updateCheck',
       'variantCreate',
       'variantDelete',
       'variantGet',

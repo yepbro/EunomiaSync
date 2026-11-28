@@ -77,6 +77,7 @@ export type {
   SyncCloseConfirmationEvent as SyncCloseConfirmationEventWire,
   SyncPhaseWire,
   SyncProgressEvent as SyncProgressEventWire,
+  UpdateCheckResult_Serialize as UpdateCheckResultWire,
   VariantGetResult_Serialize as VariantGetResultWire,
   VariantRecord_Serialize as VariantRecordWire,
   VariantSource,

@@ -32620,3 +32620,337 @@ before fixing): findings fixed here —
   offsets" phrase has no in-repo anchor (the card lives on the
   board, not in the repo); now a paraphrase without quotation
   marks.
+
+### D-243 — T-134: the `update_check` command and UPD-001's startup half — the substituted-endpoint battery, the `PluginLive` witness, and D-239's seam landed — 2026-11-28
+
+Problem: UPD-001/002 (§7.9) name two halves of the update check —
+at startup ("if turned on in settings") and on demand (the About
+window's "Check for updates" button) — answering "the version and
+the list of changes from the release metadata"; §10's
+`E_UPDATE_FAILED` row fixes the failure envelope ("No network …
+update not installed; work continues … retry later"); §7.10's
+System module names the command `update_check`. T-133 (D-229) had
+landed the plugin, the key, the endpoint and the module, with the
+command named as the landing zone; T-132 (D-239) had marked the
+startup seam at the session tail's end (spawned, never awaited,
+gated through the managed database). The card's done-when demands
+the substituted-endpoint arms: update available / none / no network.
+
+Research findings (rule 2 — verified against the installed
+tauri-plugin-updater 2.14.1 sources and probes):
+
+- `UpdaterBuilder::endpoints(Vec<Url>)` is the plugin's own public
+  override of the configured endpoints (`updater.rs:277`), and
+  `validate_endpoints` (`config.rs:198`) accepts plain `http` in
+  debug builds (a warning; release builds refuse). That is the
+  honest per-test substitution seam: no app code changes, the
+  config stays pinned, the request never leaves the machine.
+- `Updater::check` (`updater.rs:533`) GETs the manifest, answers
+  `Ok(None)` for `204 No Content` or a not-newer version (the
+  SemVer-greater default comparator, `update_from_release`), and
+  `Err` for the last transport/parse failure when every endpoint
+  fails. `RemoteRelease`'s DYNAMIC format (`version`, `notes`,
+  `pub_date`, `url`, `signature` — the Deserialize at `updater.rs:
+1823`) needs no platform key, so the loopback manifests pin
+  exactly the two fields UPD-001/002 consume. NO signature
+  verification happens at check time (D-229's recorded ordering:
+  verify at download/install) — the card's "check only" boundary is
+  the plugin's own.
+- `E_UPDATE_FAILED` was ALREADY in the errors registry — one of
+  T-013's original twenty (the census's 21 includes it), with its
+  default `errors.update_failed` key already in the locale file and
+  already on the bindings. The card's "add it" step was a no-op;
+  no registry, census, or locale change was needed. Its first
+  producer had been UPD-004's migration-failure half (the
+  `errors.update_migration_failed` family member, `db.rs`); this
+  task adds the second and third: the command and the startup
+  spawn.
+- §6.5's `update.check_on_start` was already in the store
+  (`SettingKey::UpdateCheckOnStart`, default `true`) — the gate
+  needed no store change.
+- The load-bearing probe: a `mock_context` app CANNOT register the
+  updater plugin at all — tauri initializes a plugin from
+  `plugins.<name>` of the app config (2.12.6 `plugin.rs`
+  `initialize`, `unwrap_or_default()` on a missing key → `null`),
+  and the updater `Config`'s `pubkey: String` has no serde default,
+  so the app build itself fails. Every mock-runtime harness in the
+  workspace therefore runs WITHOUT the plugin — and
+  `UpdaterExt::updater_builder` calls `Manager::state` on the
+  plugin's PRIVATE `UpdaterState`, which PANICS on its absence.
+
+Readings chosen (before implementation, rule 1):
+
+- **The app-side `PluginLive` witness.** Because the plugin's state
+  type is unnameable, the honest probe is a marker the production
+  `setup` hook manages (infallibly, beside the other "needed in
+  every mode" states) — the hook runs after plugins initialize, so
+  `app.updater()` cannot panic there, and the marker witnesses
+  exactly that. `live_updater` (shared by the command and the
+  startup spawn) probes it first and answers the typed
+  `E_UPDATE_FAILED` refusal (`UpdaterPluginMissing` diagnostic)
+  instead of panicking — unreachable in production (the same
+  builder chain registers the plugin), honest in every harness
+  composition. The alternative — probing the config key — was
+  rejected: `plugins.updater` present does not imply the plugin
+  registered (a weaker invariant), and the panic-safety demanded the
+  stronger one.
+- **The seam split.** `check_release(app, updater)` is the check
+  over ONE already-built `Updater` — the function the tests drive
+  with a substituted endpoint; the command builds its updater from
+  the app (the plugin's own configuration, production truth); the
+  startup spawn builds the same way. The answer's
+  `current_version` comes from `package_info().version` — the same
+  value the plugin's comparator read, so the chip's halves cannot
+  disagree with the verdict.
+- **The startup half lands exactly as D-239's seam spelled it.**
+  `run_startup_check` (gate read through `managed_db` + the executor
+  — the same state every command reads; `Ok(None)` is the gate's
+  did-not-run value) is spawned by `spawn_startup_check` — which
+  RETURNS the join handle (the `availability::spawn_recheck` shape:
+  production drops it, nothing waits; a function handing back the
+  handle cannot have awaited the task). The tail's call is the bare
+  statement after the availability recheck, closing the §5.5
+  sequence. A settings-read failure is the retention
+  `read_limits` shape (mapped, logged, never fatal); a check
+  failure is `E_UPDATE_FAILED` logged through one facade edge
+  (`logging::update_check_failed`, both halves share it); a
+  SUCCESS logs nothing (a fact answer is not an event — the
+  `app_info` posture; the verdict's consumer is the About card,
+  which re-asks through the command, UPD-002).
+- **The envelope is empty-params with the plugin's diagnostic in
+  `details`** (the `opener_error_to_app_error` shape, D-100): the
+  §10 row names no "where"; the plugin's `Display` is class-level
+  diagnostic material for the collapsed Details section, never
+  interpolated into the localized message.
+
+Landing: `src-tauri/src/updater.rs` (the `update_check` command and
+its impl split, the `UpdateCheckResult` DTO — snake_case wire fields,
+the `DbBackupInfo` house convention, `available`/`current_version`/
+`version`/`notes`, `PluginLive`, `live_updater`,
+`updater_error_to_app_error`, `check_release`, `run_startup_check`,
+`spawn_startup_check`, module docs naming T-135's install half as
+the remaining landing zone), `logging::update_check_failed` (the one
+facade edge, with its pin test), `lib.rs` (the hook's marker manage,
+the tail's step from D-239's seam comment, the fifty-second
+registration, the module/registration docs), `src/bindings.ts`
+regenerated through the export pin (red → rewritten → green, D-034),
+the frontend (`contract.ts`'s `UpdateCheckResultWire` re-export, the
+mock layer's `updateCheck` — the deterministic up-to-date arm with
+the canned version, its documented no-feed limit — `mode.spec`'s
+surface list at 52, the mock spec test), ARCHITECTURE.md (the
+Updater section, the startup-sequence paragraph, the count, the
+command's IPC-section sentence), and the manual-smoke registered
+list. `startup_tests.rs` was NOT touched (the parallel T-140 owns
+its measurement half; the startup check's own structure pin and
+battery live in `updater_tests.rs` beside the module they pin).
+
+The battery (`updater_tests.rs`, additive to T-133's suite): the
+loopback harness (`LoopbackFeed` — a `TcpListener` on an OS-assigned
+port, one queued response per request, a hit counter; the
+`*_tests.rs` exemption of the network-code scan is the documented
+carve-out; the feed is the plugin's DYNAMIC manifest shape with
+absurdly high/low versions so the arms survive version bumps) — the
+done-when's three arms: available (version + notes verbatim,
+`current_version` is the app's, exactly one request), up-to-date by
+comparator (the flat shape) and by `204` (the plugin's other
+`Ok(None)`), no network (a dead port — bind-and-drop — answers the
+pinned `E_UPDATE_FAILED` envelope: code, default key, empty params,
+`UpdaterError` diagnostic), the re-runnability (two checks converge,
+two hits); the startup seam: the default-on gate (one request,
+`Ok(Some)`), the stored-off gate (`Ok(None)` over a DEAD port — the
+only way to get `Ok(None)` there is never asking), the dead-endpoint
+degrade (`Err(E_UPDATE_FAILED)`); the panic-safety pair
+(`live_updater`'s honest refusal on a plugin-less mock app, and the
+probe that a mock context cannot register the plugin at all — the
+fact `PluginLive`'s docs cite); the DTO's wire round-trip (both
+arms, snake_case, null-not-skipped); and the structure pin (the
+tail's bare un-awaited call exactly once, after the availability
+recheck; the spawn's `JoinHandle` return; no `block_on` in the
+module's live code). `ipc_tests.rs` gained the command's IPC round
+trip (the registration + the honest refusal's wire shape over
+invoke — the positive arms stay at the seam level because an
+invoked command reads the app's real config endpoints, which no
+test may contact, NFR-012) and the registration pin. The mock
+battery pins the twin's values. The real-network half (the actual
+GitHub feed) stays deliberately untested — no test contacts the
+feed (the D-229 posture; T-234's release smoke exercises it once
+releases exist).
+
+Mutation battery (rule 4; each mutant restored byte-for-byte, the
+restore diff-verified): M1 the available arm inverted (the
+available test red); M2 `current_version` taken from the manifest
+(the available test's source pin red); M3 the up-to-date arm
+answering a version (the two flat-shape tests red); M4 the envelope
+mapper's code swapped to `E_DB_LOCKED` (the dead-endpoint and
+startup-degrade tests red) and M4b the not-live refusal's own
+constructor swapped the same way (the seam-refusal and IPC-refusal
+tests red — the refusal path builds its own envelope, so it needed
+its own mutant); M5 the gate inverted (all three startup tests red);
+M6 the gate skipped entirely (the gated-off test red — it asks a
+dead port); M7 the tail's call removed (the structure pin red); M8
+the `PluginLive` probe dropped from `live_updater` (both refusal
+tests red — and the failure mode is the documented PANIC itself,
+tauri's `state()` on the plugin's missing private state, the exact
+crash the witness exists to make impossible); M9 the facade message
+losing the effect/action words (the logging pin red); M10 a DTO
+field renamed (the wire round-trip red); M11 the registration
+dropped (the registration pin red — the structure pin stays green,
+the tail call is a separate decision); M12 the spawn made
+synchronous (`block_on` in live code, the signature flattened — the
+structure pin red on both of its teeth).
+
+Follow-ups: T-135 inherits the module's install half
+(`update_install` — UPD-003's confirmation flow and sync gate,
+`Update::download`/`install`, the signature semantics this card
+deliberately did not touch) and the answer's `notes`-less manifest
+case (a release with no notes answers `None` — the About card's
+empty-state wording is the UI task's); the check's request time is
+bounded at 30 s (the round-1 P2-2 fix — `REQUEST_TIMEOUT`, a
+defensible default T-135/the release task may tune), and TRUE
+check-cancellation — UPD-001's "closing the window cancels a running
+check" — needs a backend token surface (the `scan_cancel`/
+`sync_cancel` idiom) that no card owns: today's honest semantics are
+"the UI abandons the answer" plus the bound capping the hang, and an
+owner who wants real cancellation must add the contract; the About
+window's update card (the chip, the change list, "Download and
+install", "Last check: …") is the UI task's; the startup check's
+SUCCESS logs nothing by design — if a future card wants the startup
+verdict observable to the UI (a badge?), §7.10 defines no update
+event, so that card owns the contract addition.
+
+**Round-1 review addendum (same task, 2026-11-28; report
+`.opencode/reviews/t134-round1-report.md`, deepseek-v4.1-flash, exit 0):
+APPROVE WITH NITS — 0×P0, 0×P1, 4×P2, 4×P3; the done-when audit and
+the test audit both PASS.** Every finding was re-verified in-session
+against the code and the installed plugin sources before acting; the
+dispositions:
+
+- _P2 (ARCHITECTURE.md cited "D-241", which does not exist — the
+  parallel tasks consumed D-241/D-242 between D-240 and this entry's
+  `next_id`) TAKEN_ — the citation corrected to D-243. A dangling
+  decision id is exactly a rule-11 lie; the reviewer caught what the
+  entry's own author wrote wrong.
+- _P2 (the check had NO timeout and NO cancellation surface: the
+  plugin's default is unbounded, so a black-holed route left the
+  on-demand promise spinning and the startup task alive until the
+  OS's TCP timeout; and D-243's deferral of UPD-001's "closing the
+  window cancels a running check" to "the UI's half" was
+  unimplementable as recorded — the webview cannot cancel a Rust
+  future) TAKEN, in two halves._ The code half: `live_updater` now
+  builds through `app.updater_builder().timeout(REQUEST_TIMEOUT)`
+  — `REQUEST_TIMEOUT` = 30 s, the bound a slow-network manifest
+  fetch fits in comfortably while a black-holed route answers the
+  `E_UPDATE_FAILED` envelope in bounded time; the value is a
+  defensible default T-135/the release task may tune, and the
+  construction is pinned by a wiring assertion (the behavioral half
+  — a hung route eventually failing — is the plugin's documented
+  `timeout` semantics; testing it against a 30-s bound would cost
+  the suite 30 s for a dependency's behavior). The contract half:
+  the follow-up below is REWORDED — the honest reading of "closing
+  the window cancels" today is "the UI abandons the answer" (plus
+  the new bound capping the hang); TRUE cancellation needs a backend
+  token surface (the `scan_cancel`/`sync_cancel` idiom) that no card
+  currently owns, so it is recorded as an open contract addition,
+  not assigned to a card that cannot implement it.
+- _P2 (`live_updater`'s success arm was never exercised — a
+  regression making it refuse unconditionally would leave every test
+  green while production answered `E_UPDATE_FAILED` forever) TAKEN_
+  — `check_app()` now manages `PluginLive` the way the production
+  hook does (the harness mirrors the hook's manages, the
+  `session_app` precedent), and
+  `live_updater_builds_the_plugin_configured_updater_when_the_witness_
+is_managed` pins the construction (no request — the built updater
+  reads the real config endpoints, which no test may contact; the
+  request is exercised through the substituted seam). Mutation RM1
+  (the probe inverted) and RM2 (the construction dropped) each
+  redden it.
+- _P2 (`spawn_startup_check` was never executed by any test — its
+  two §10 logging arms had no pin, so deleting them stayed green
+  although the line is a startup failure's only durable record)
+  TAKEN as the structure-pin variant_ — the composition cannot be
+  driven without contacting the real feed (the honest boundary this
+  entry records), so the structure test now pins BOTH arms textually
+  (exactly two `logging::update_check_failed(&error);` call sites in
+  the stripped module — the command's own edge is the
+  `.inspect_err(...)` method reference, a different spelling), and
+  the overclaiming test comment ("pinned in the logging suite") was
+  corrected to name where each half is pinned. Mutation RM3 (an arm
+  deleted) reddens it.
+- _P3 (five comments still claimed T-134 was upcoming, two of them
+  naming consumers T-134 never touched — `UpdateChannel`'s and
+  `STABLE_ENDPOINT`'s dead-code notes, the module docs' landing-zone
+  sentence, lib.rs's registration-block comment, config_tests'
+  config-pin rationale) TAKEN_ — all six now name the actual
+  remaining consumers (`update_install`, T-135; the About line, the
+  UI card's), rule 11.
+- _P3 (the structure pin's `.any(|_| true)` read like a tautology
+  and pinned only a type fragment) TAKEN_ — the pin now asserts the
+  full formatted signature
+  (`fn spawn_startup_check<R: Runtime>(app) -> JoinHandle<()>`)
+  with `contains`.
+- _P3 (the envelope test asserted reqwest's rendered
+  "error sending request" wording — a dependency bump would redden
+  it for a non-behavioral reason) TAKEN_ — the assertion is now
+  non-empty (the class contract is the exact `os_kind` pin above
+  it); the logging-suite pin is unaffected (it drives the envelope
+  through its own fixture text).
+- _P3 (observation, explicitly not a defect: the startup verdict is
+  unobservable by design — no event, no cached state; the About card
+  re-asks through the command) NOTED_ — the follow-up below already
+  carries it; the reviewer's own framing ("read UPD-001's 'the
+  result is shown in About' as the About card's own check unless an
+  owner adds a contract surface") is the reading this entry records.
+
+Round-1-fix mutations (each restored byte-for-byte, the restore
+diff-verified): RM1 the witness probe inverted (both live_updater
+tests red); RM2 the construction dropped for an unconditional
+refusal (the success-arm test red); RM3 one logging arm deleted (the
+structure pin red); RM4 the timeout dropped from the production
+construction (the wiring pin red).
+
+**Round-2 review addendum (same task, 2026-11-28; report
+`.opencode/reviews/t134-round2-report.md`, hy4-flash-free — the next
+different model per the chain, exit 0): APPROVE WITH NITS —
+0×P0/P1/P2, 4×P3; the done-when audit and the test audit both PASS,
+and every round-1 disposition was independently re-verified as
+landed (not cosmetic).** The four findings processed:
+
+- _P3 (ARCHITECTURE's new command sentence said the About button is
+  "backed by the same gated spawned check" — the on-demand command
+  is UNGATED and UNSPAWNED; it shares only `check_release`) TAKEN_ —
+  the sentence now says exactly that (the gate and the spawn belong
+  to the startup half only).
+- _P3 (the DTO doc's "version and notes exist exactly when available
+  is true" overstated the `notes` invariant — a `notes`-less
+  manifest is a legal AVAILABLE answer, `notes: None`) TAKEN_ — the
+  doc now states the two halves separately (`version` exactly-gated,
+  `notes` only when the manifest carried one; an up-to-date answer is
+  always `None`).
+- _P3 (the hook's marker comment read as "the startup check runs in
+  recovery mode" — on the corrupt launch the hook returns BEFORE the
+  tail, so no check runs until a recovery command reopens the
+  database) TAKEN_ — the comment now names the actual sequence (the
+  marker exists in every mode; its consumer arrives when a recovery
+  command runs the shared tail).
+- _P3 (`update_check_impl`'s two-line composition had no falsifiable
+  test — a canned body would leave every test green) TAKEN as the
+  wiring-pin variant_ — the composition cannot be driven without
+  contacting the real feed (the impl builds the updater from the
+  config endpoints, NFR-012), so the structure test now pins the
+  body's exact text (`live_updater(app)?` + `check_release(...)`),
+  the same style as the spawn's logging arms. Mutation RM5 (the body
+  replaced with a canned refusal) reddens it; restored
+  byte-for-byte.
+
+The review phase ends here (two rounds, no third).
+
+One post-review hardening from the final re-checks: the full lib
+suite flaked ONCE under `cargo test --lib`'s in-process parallelism
+(five other full runs green, both reviewers' runs green) — the
+plausible class was the `dead_endpoint` helper's collision window
+(another test's `LoopbackFeed` binding the just-dropped port, which
+would answer a "refused" check). The helper now VERIFIES the port is
+dead (a probe connect that succeeds draws another port), making the
+no-network arm deterministic under both runners; nextest's
+process-per-test execution never had the window. No production code
+was touched.

@@ -1489,6 +1489,33 @@ pub(crate) fn app_info_failed(error: &AppError) {
     );
 }
 
+/// An update check failed (T-134, §10's `E_UPDATE_FAILED` row: "No
+/// network, or the update signature is invalid" → "Update not
+/// installed; work continues" → "Retry later"): the payload is the
+/// error's own §7.10 vocabulary, in the `activity_list_failed` shape.
+/// Called by BOTH halves — the `update_check` command (the one
+/// logging edge of its split body) and the session tail's spawned
+/// startup check, which has no caller to answer and whose ONLY
+/// durable record of the failure is this line (the reason the §10
+/// rule matters here). The message names the row's effect and user
+/// action so the line alone answers "what happened and what now".
+/// A *successful* check deliberately logs nothing: the check is a
+/// fact answer, not an event (the `app_info` posture), and its
+/// verdict's consumer is the About window's update card, which
+/// re-asks through the command (UPD-002). Target `eunomia::updater`,
+/// the module that owns the app's one network surface (NFR-013).
+pub(crate) fn update_check_failed(error: &AppError) {
+    tracing::error!(
+        target: "eunomia::updater",
+        code = error.code.as_str(),
+        params = ?error.params,
+        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
+        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+        "the update check failed (update not installed; work continues — retry later)"
+    );
+}
+
 /// A recovery operation preserved the damaged database (T-024, §10's
 /// recovery screen): renamed — never deleted — from the database path
 /// to `db-backups/pre-recovery-<UTC>.sqlite3`. `info` with both paths:
@@ -4577,6 +4604,45 @@ mod tests {
         assert!(
             log.contains("the app_info command failed"),
             "the line must say what failed, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn a_failed_update_check_logs_its_code_effect_and_action() {
+        // The update check's §10 line (T-134): a no-network check
+        // failure is the E_UPDATE_FAILED row's own situation ("No
+        // network …" → "Update not installed; work continues" →
+        // "Retry later"), so the test drives the exact envelope the
+        // updater seam builds for a plugin transport error — the
+        // code, empty params, and the plugin's diagnostic in details.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let mut failed = AppError::new(crate::errors::ErrorCode::UpdateFailed);
+        failed.details = Some(crate::errors::ErrorDetails {
+            os_code: None,
+            os_kind: Some("UpdaterError".to_owned()),
+            os_message: Some("error sending request for url (loopback)".to_owned()),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            update_check_failed(&failed);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("code=\"E_UPDATE_FAILED\""),
+            "the line must carry the code literal, got: {log}"
+        );
+        assert!(
+            log.contains("UpdaterError") && log.contains("error sending request"),
+            "the line must carry the plugin's diagnostic from details, got: {log}"
+        );
+        assert!(
+            log.contains("work continues") && log.contains("retry later"),
+            "the line must name the §10 row's effect and user action, got: {log}"
         );
         drop(temp);
     }

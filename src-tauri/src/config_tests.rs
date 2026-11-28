@@ -1702,8 +1702,9 @@ fn updater_config_carries_the_stable_feed_and_a_well_formed_public_key() {
     // one endpoint, the stable channel's (REL-004). The endpoint is
     // pinned against the `updater` module's `STABLE_ENDPOINT` constant
     // (T-133, D-229): the plugin reads the endpoint from the config, the
-    // module owns the typed truth the upcoming commands (T-134/T-135)
-    // build on, and this pin keeps the two from drifting apart. The
+    // module owns the typed truth the updater commands build on
+    // (`update_check` landed T-134; `update_install` is T-135's),
+    // and this pin keeps the two from drifting apart. The
     // config type stores `url::Url`s; stringifying them keeps this test
     // free of any direct `url` dependency.
     let parsed: tauri_plugin_updater::Config = serde_json::from_value(section).expect(

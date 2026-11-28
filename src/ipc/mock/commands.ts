@@ -49,6 +49,7 @@ import type {
   SettingChange,
   SettingItem,
   ScanSkipWire,
+  UpdateCheckResultWire,
 } from '../contract'
 import type {
   SyncRunOutcome_Serialize,
@@ -2963,6 +2964,27 @@ export const mockCommands: IpcCommands = {
   async syncConfirmExit(): Promise<null> {
     mockState().exitConfirmed = true
     return null
+  },
+
+  /**
+   * `update_check` (§7.10 System module, UPD-001/002; T-134): the
+   * About window's on-demand check. The mock layer has no network and
+   * no feed (its documented limit — the real command's
+   * substituted-endpoint battery lives in the Rust suite), so the
+   * honest deterministic answer is the UP-TO-DATE arm of the real
+   * command's three: `available: false` with the running version
+   * (`appInfo`'s canned version — package.json, which tauri.conf.json
+   * mirrors) and the flat `null` halves. A future update-card UI test
+   * that needs the available arm flips this twin's return, the same
+   * way the sync stand-in's state feeds its screens.
+   */
+  async updateCheck(): Promise<UpdateCheckResultWire> {
+    return {
+      available: false,
+      current_version: appVersion,
+      version: null,
+      notes: null,
+    }
   },
 
   // -------------------------------------------------------------------------
