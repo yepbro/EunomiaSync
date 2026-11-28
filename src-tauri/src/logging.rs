@@ -5632,6 +5632,126 @@ mod tests {
     }
 
     #[test]
+    fn the_project_archive_failure_line_carries_the_code_and_payload() {
+        // The archive command's §10 edge (T-108), in the relink pin's
+        // shape: the classes this pin exercises are the typed refusal
+        // of a stale screen's id (E_VALIDATION with the field/value/
+        // reason params) and the store fallback of a corrupt projects/
+        // exclusions cell (E_DB_LOCKED with the `ProjectsCorrupt`
+        // diagnostic); the SQL classes travel the same one-line
+        // shape. A successful archive is the journal entry itself and
+        // the converging re-send writes nothing — both halves
+        // structural (no tracing call exists on those paths).
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let mut stale_id = AppError::new(crate::errors::ErrorCode::Validation);
+        stale_id
+            .params
+            .insert("field".to_owned(), "project_id".to_owned());
+        stale_id
+            .params
+            .insert("value".to_owned(), "no-such-row".to_owned());
+        stale_id
+            .params
+            .insert("reason".to_owned(), "no project has this id".to_owned());
+        let mut corrupt = AppError::new(crate::errors::ErrorCode::DbLocked);
+        corrupt.details = Some(crate::errors::ErrorDetails {
+            os_code: None,
+            os_kind: Some("ProjectsCorrupt".to_owned()),
+            os_message: Some("a stored state cell is outside its vocabulary".to_owned()),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            project_archive_failed(&stale_id);
+            project_archive_failed(&corrupt);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("eunomia::projects")
+                && log.contains("archiving a project failed")
+                && log.contains("code=\"E_VALIDATION\"")
+                && log.contains("\"field\": \"project_id\"")
+                && log.contains("\"value\": \"no-such-row\"")
+                && log.contains("no project has this id"),
+            "the refusal line carries its code literal and the field, got: {log}"
+        );
+        assert!(
+            log.contains("code=\"E_DB_LOCKED\"")
+                && log.contains("os_kind=Some(\"ProjectsCorrupt\")")
+                && log
+                    .contains("os_message=Some(\"a stored state cell is outside its vocabulary\")")
+                && log.matches("os_code=None").count() == 2,
+            "the corrupt-cell line carries the fallback code and diagnostic, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn the_project_update_failure_line_carries_the_code_and_payload() {
+        // The update command's §10 edge (T-106), in the restore pin's
+        // shape: the classes this pin exercises are the typed §6.9
+        // refusal of a field the spec table rejects (the whole save is
+        // refused before the database, D-201 — the color's DB-040
+        // refusal here) and the honest no-database fallback (E_DB_LOCKED
+        // with the `NoDatabase` diagnostic); the typed stale-screen id
+        // refusal (D-201 point 4) and the SQL classes travel the same
+        // one-line shape. A successful save is the journal entry
+        // itself and the verified no-op writes nothing — both halves
+        // structural (no tracing call of this line exists on those
+        // paths), and the never-fatal watch-refresh refusal warns
+        // through `file_watch_mutation_refresh_degraded`, never this
+        // line.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let mut rejected_color = AppError::new(crate::errors::ErrorCode::Validation);
+        rejected_color
+            .params
+            .insert("field".to_owned(), "color".to_owned());
+        rejected_color
+            .params
+            .insert("value".to_owned(), "not-a-color".to_owned());
+        rejected_color.params.insert(
+            "reason".to_owned(),
+            "the color is not one of the 12 palette colors (DB-040)".to_owned(),
+        );
+        let mut no_database = AppError::new(crate::errors::ErrorCode::DbLocked);
+        no_database.details = Some(crate::errors::ErrorDetails {
+            os_code: None,
+            os_kind: Some("NoDatabase".to_owned()),
+            os_message: Some("no database is running (recovery mode?)".to_owned()),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            project_update_failed(&rejected_color);
+            project_update_failed(&no_database);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("eunomia::projects")
+                && log.contains("saving the project settings failed")
+                && log.contains("code=\"E_VALIDATION\"")
+                && log.contains("\"field\": \"color\"")
+                && log.contains("\"value\": \"not-a-color\"")
+                && log.contains("the color is not one of the 12 palette colors (DB-040)"),
+            "the refusal line carries its code literal and the field, got: {log}"
+        );
+        assert!(
+            log.contains("code=\"E_DB_LOCKED\"")
+                && log.contains("os_kind=Some(\"NoDatabase\")")
+                && log.contains("os_message=Some(\"no database is running (recovery mode?)\")")
+                && log.contains("os_code=None"),
+            "the recovery-mode line carries the fallback code and diagnostic, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
     fn data_folder_lines_carry_the_path_and_level() {
         // The opener command's two lines: a success `info` with the
         // data directory path, and a failure `error` with the mapped

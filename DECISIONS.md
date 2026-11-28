@@ -36357,3 +36357,80 @@ recomputed from theme.css and the D-269 claims checked against the
 code (rule 11). Checked green after the fixes: lint, format:check,
 typecheck, vitest 653 tests / 22 files — all exit 0; frozen zones
 untouched.
+
+### D-270 — T-383: the projects facade's last two oracle gaps closed — line-pins for `project_archive_failed` and `project_update_failed` — 2026-11-28
+
+The source: T-109's round-1 review P3-5 / the D-205 round-1 addendum —
+every neighboring projects facade edge had its own line-pin in
+`logging.rs`'s test module, these two did not: the line could degrade
+(lose the code literal, the params or the os-fields payload, or the
+message's effect words) unnoticed. T-383's triage accepted the
+follow-up as a flash task.
+
+Taken readings:
+
+1. **The pins cover the LINE FORM, not a class enumeration.** The two
+   edges' doc comments (logging.rs, the `project_archive_failed` /
+   `project_update_failed` entries) already name the reachable §10
+   classes and stay untouched — a pin per class would enumerate the
+   docs, and the neighbors pin the shape too (one typed refusal with
+   the field/value/reason params + one details-carrying fallback per
+   pin, the restore pattern). Rule 11 holds: no behavior
+   changed, no doc claim changed; the diff is the two tests plus this
+   record.
+2. **The invoked errors are the production shapes' literals, not
+   invented ones** (rule 2/4 — the oracle is independent): the
+   archive pin's refusal mirrors `project_archive.rs`'s
+   `rejected_field("project_id", …, "no project has this id")`; the
+   update pin's refusal mirrors `project_update.rs`'s color refusal
+   ("the color is not one of the 12 palette colors (DB-040)"); the
+   fallbacks carry the D-037 diagnostic vocabulary
+   ("a stored state cell is outside its vocabulary") and the honest
+   NoDatabase shape, as the commands' own builders write them.
+
+Mutation battery (rule 4; both mutations per pin, each run red, each
+revert `cmp`-verified byte-for-byte against the pre-mutation
+snapshot):
+
+- M1 — `code = error.code.as_str(),` removed from
+  `project_archive_failed` → the archive pin red at the refusal
+  assert (exit 101). Reverted.
+- M2 — the archive message's effect words ("archiving a project
+  failed" → "…did not succeed") → red at the message assert (exit
+  101, the read-back line showing the mutated words). Reverted.
+- M3 — the `os_kind`/`os_message` fields removed from
+  `project_update_failed` → the update pin red at the recovery-mode
+  assert (exit 101). Reverted.
+- M4 — the update message's effect words ("saving the project
+  settings failed" → "…did not succeed") → red at the message assert
+  (exit 101). Reverted.
+
+With these two, every projects facade edge with an `error` line has
+its line-pin (add, exclusions list/remove, reorder, list, build
+preview, restore, relink, archive, update) — the facade's oracle
+surface is closed.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict ACCEPT —
+no P0/P1) taken by amend. The P2s, both taken: P2-1 — the update
+pin's recovery-mode assert now also names `os_code=None` (all three
+os fields pinned on its line); P2-2 — both pins assert the
+`eunomia::projects` target (a mutated target reddens them; the
+family-wide absence of target asserts on the older siblings is a
+follow-up, outside this card's one-file diff). The P3s, all taken:
+P3-1 — the archive pin's `os_code` claim tightened to
+`matches("os_code=None").count() == 2` (both emitted lines carry the
+field, so the corrupt line's copy is attributable, not just some
+line's); P3-2 — the refusal asserts name the exact `"field"`/
+`"value"` JSON literals (the preview pin's form) instead of the bare
+substring; P3-3 — both pins' comments say "the classes this pin
+exercises are" (the edges' docs own the enumeration — E_SYNC_RUNNING
+and, for archive, the no-database fallback stay doc-enumerated);
+P3-4 — the update pin's comment carries the restore/relink
+never-fatal clause (`project_update.rs`'s watch-refresh degrade
+traces on the success path; the archive comment's claim was verified
+true — `project_archive.rs` has no watch refresh); P3-5 — this
+entry's two imprecisions fixed (the diff phrasing above; "the
+restore pattern", not restore/relink — the relink pin is two
+refusals plus a fallback). The recorded battery still reddens the
+amended asserts (each amendment only strengthens an assertion; the
+suite re-run after the amend is green).
