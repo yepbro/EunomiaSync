@@ -1284,7 +1284,8 @@ export const mockCommands: IpcCommands = {
    * inline with LIB-014's emptiness flag and the main flag) and
    * headings (level, the LIB-032 skip flag) — with each instruction's
    * labels exactly the ACTIVE projects holding an assignment on it,
-   * in the projects' `sort_order`, each naming the assigned variant.
+   * in the projects' `sort_order`, each naming the assigned variant
+   * with the derived cell `mode` beside it (D-268).
    * The skip walk is the mock twin of the backend's gaps module (the
    * adjacent-heading rule, instructions transparent); the variant
    * half's known limit — the fixture set carries no soft-deleted
@@ -1336,19 +1337,24 @@ export const mockCommands: IpcCommands = {
     for (const project of activeProjects) {
       for (const assignment of assignmentsByProject.get(project.id) ?? []) {
         const labels = labelsByInstruction.get(assignment.instructionId) ?? []
+        // MAIN-034: an extend cell's assignment names its base variant,
+        // so the label carries it; a replace cell names none. D-268: ONE
+        // discrimination produces both facts — mirroring the real read's
+        // single target match, the pair cannot disagree.
+        const target = assignment.target
+        const { variant_id, mode } =
+          target.kind === 'variant'
+            ? { variant_id: target.value, mode: 'variant' as const }
+            : target.kind === 'extend'
+              ? { variant_id: target.value.base, mode: 'extend' as const }
+              : { variant_id: null, mode: 'replace' as const }
         labels.push({
           project_id: project.id,
           name: project.name,
           label: project.label,
           color: project.color,
-          // MAIN-034: an extend cell's assignment names its base variant,
-          // so the label carries it; a replace cell names none.
-          variant_id:
-            assignment.target.kind === 'variant'
-              ? assignment.target.value
-              : assignment.target.kind === 'extend'
-                ? assignment.target.value.base
-                : null,
+          variant_id,
+          mode,
         })
         labelsByInstruction.set(assignment.instructionId, labels)
       }

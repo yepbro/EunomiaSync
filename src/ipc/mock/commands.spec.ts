@@ -262,7 +262,10 @@ describe('libraryGet (the §7.3 tree, T-083/D-187)', () => {
     // (projects in sort_order × their assignment rows) — the wire must
     // agree with that join, per instruction.
     const state = mockState()
-    const expected = new Map<string, { project_id: string; variant_id: string | null }[]>()
+    const expected = new Map<
+      string,
+      { project_id: string; variant_id: string | null; mode: 'variant' | 'replace' | 'extend' }[]
+    >()
     for (const project of [...state.projects]
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .filter((p) => p.state === 'active')) {
@@ -271,13 +274,21 @@ describe('libraryGet (the §7.3 tree, T-083/D-187)', () => {
         list.push({
           project_id: project.id,
           // MAIN-034: a variant target names its variant, an extend
-          // cell its base; only a replace cell names none.
+          // cell its base; only a replace cell names none. D-268: the
+          // mode literal is the same join's own discrimination, not a
+          // copy of the mock's.
           variant_id:
             assignment.target.kind === 'variant'
               ? assignment.target.value
               : assignment.target.kind === 'extend'
                 ? assignment.target.value.base
                 : null,
+          mode:
+            assignment.target.kind === 'variant'
+              ? 'variant'
+              : assignment.target.kind === 'extend'
+                ? 'extend'
+                : 'replace',
         })
         expected.set(assignment.instructionId, list)
       }
@@ -287,9 +298,11 @@ describe('libraryGet (the §7.3 tree, T-083/D-187)', () => {
     expect(labeled.length).toBeGreaterThan(0)
     for (const instruction of labeled) {
       expect(
-        instruction.project_labels.map((l) => [l.project_id, l.variant_id]),
+        instruction.project_labels.map((l) => [l.project_id, l.variant_id, l.mode]),
         `labels of ${instruction.title}`,
-      ).toEqual((expected.get(instruction.id) ?? []).map((l) => [l.project_id, l.variant_id]))
+      ).toEqual(
+        (expected.get(instruction.id) ?? []).map((l) => [l.project_id, l.variant_id, l.mode]),
+      )
     }
     // The chip's own fields come from the project row.
     const withLabel = labeled.find((instruction) => instruction.project_labels.length > 0)
@@ -318,6 +331,42 @@ describe('libraryGet (the §7.3 tree, T-083/D-187)', () => {
         'the archived project keeps its assignment rows (DB-014)',
       ).toBe(true)
     }
+  })
+
+  it('labels pin the cell mode of all three target shapes (D-268, MAIN-034)', async () => {
+    // Driven through the write commands on one instruction: the
+    // variant shape (an assignment), the replace shape (custom text
+    // alone) and the extend shape (base kept beside the supplement) —
+    // the label's `mode` literal must match the shape and the
+    // variant-naming forms must stay distinguishable (an extend cell
+    // and a variant cell both name a variant).
+    const state = mockState()
+    const instruction = firstInstructionOf(state)
+    const main = mainVariantOf(instruction)
+    const projects = [...state.projects]
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .filter((row) => row.state === 'active')
+      .slice(0, 3)
+    expect(projects.length).toBe(3)
+    const [pVariant, pReplace, pExtend] = projects
+
+    await commands.assignmentSet(pVariant!.id, instruction.id, true, main.id)
+    await commands.assignmentSetCustom(pReplace!.id, instruction.id, 'whole cell', 'replace')
+    await commands.assignmentSetCustom(pExtend!.id, instruction.id, 'supplement', 'extend')
+
+    const tree = (await commands.libraryGet(null)).tree
+    const labels = tree
+      .filter(isInstruction)
+      .find((row) => row.id === instruction.id)
+      ?.project_labels.map((l) => [l.project_id, l.variant_id, l.mode])
+    // Exact triple pin, in the projects' column order: the mode is
+    // neither missing (undefined fails the equality) nor loosely
+    // checked.
+    expect(labels).toEqual([
+      [pVariant!.id, main.id, 'variant'],
+      [pReplace!.id, null, 'replace'],
+      [pExtend!.id, main.id, 'extend'],
+    ])
   })
 
   it('marks an empty variant with the LIB-014 flag and the main flag', async () => {

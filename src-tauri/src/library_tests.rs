@@ -507,6 +507,10 @@ fn library_get_labels_match_the_assignments() {
             label: "ALP".to_owned(),
             color: "red".to_owned(),
             variant_id: Some(terse_empty),
+            // D-268: the full-equality pin carries the variant
+            // shape's mode — the one struct literal checks the
+            // whole wire row.
+            mode: crate::commands::LabelMode::Variant,
         }],
         "labels are exactly the active projects with an assignment, naming the assigned variant"
     );
@@ -548,10 +552,27 @@ fn library_get_labels_match_the_assignments() {
 }
 
 #[test]
-fn library_get_labels_a_custom_assignment_without_inventing_a_variant_id() {
+fn library_get_labels_pin_the_cell_mode_of_all_three_target_shapes() {
+    // D-268: every label carries the cell mode beside the variant it
+    // names — the read derives both facts from the assignment target's
+    // stored shape (§6.2's three legal arms, D-238's decode), so the
+    // wire discriminates the forms the `variant_id` alone cannot: a
+    // plain variant cell and an extend cell BOTH name a variant, and
+    // the replace cell's implicit "None means replace" convention is
+    // now an explicit literal. The extend base is a NON-main variant
+    // so the assertion distinguishes the base from the main (a
+    // mapping to the active main would fail it).
     let (temp, app) = library_app();
     let database = app.state::<crate::db::Db>().inner().clone();
     let root = temp.path().join("repo").display().to_string();
+    let plain = seed_project(
+        &database,
+        format!("{root}/plain"),
+        "/plain",
+        "Plain project",
+        "PLAIN",
+        "teal",
+    );
     let project = seed_project(
         &database,
         format!("{root}/custom"),
@@ -561,6 +582,28 @@ fn library_get_labels_a_custom_assignment_without_inventing_a_variant_id() {
         "blue",
     );
     let instruction = seed_instruction(&database, "Custom target");
+    let main = {
+        // The main variant's id, read through the store.
+        let database = database.clone();
+        let instruction_for_read = instruction.clone();
+        tauri::async_runtime::block_on(database.run(move |tx| {
+            eunomia_store::library::list_variants(tx, &instruction_for_read)
+                .map(|variants| {
+                    variants
+                        .iter()
+                        .find(|variant| variant.is_main)
+                        .expect("the seeded instruction has a main variant")
+                        .id
+                        .clone()
+                })
+                .map_err(crate::commands::library_store_to_app_error)
+        }))
+        .expect("reading the main variant through the executor must work")
+    };
+    // The variant shape (MAIN-001): a plain assignment naming its
+    // variant.
+    seed_assignment(&database, plain.clone(), instruction.clone(), main.clone());
+    // The replace shape (MAIN-007): custom text alone.
     let database_for_custom = database.clone();
     let project_for_custom = project.clone();
     let instruction_for_custom = instruction.clone();
@@ -578,19 +621,36 @@ fn library_get_labels_a_custom_assignment_without_inventing_a_variant_id() {
     .expect("custom assignment seed succeeds");
 
     let webview = main_webview(&app);
+    // A nested fn, not a closure: the two `&` params unify by elision,
+    // so the returned label borrows `labels` alone.
+    fn label_of<'a>(
+        labels: &'a [crate::commands::ProjectLabelEntry],
+        project_id: &str,
+    ) -> &'a crate::commands::ProjectLabelEntry {
+        labels
+            .iter()
+            .find(|label| label.project_id == project_id)
+            .expect("the assigned project's label must be present")
+    }
     let tree = invoke_library_get(&webview, serde_json::Value::Null)
         .expect("library read succeeds")
         .tree;
     let entry = instruction_by_title(&tree, "Custom target");
-    assert_eq!(entry.project_labels.len(), 1);
-    assert_eq!(entry.project_labels[0].project_id, project);
-    assert_eq!(entry.project_labels[0].variant_id, None);
+    assert_eq!(entry.project_labels.len(), 2);
+    let plain_label = label_of(&entry.project_labels, &plain);
+    assert_eq!(plain_label.variant_id, Some(main.clone()));
+    assert_eq!(plain_label.mode, crate::commands::LabelMode::Variant);
+    let custom_label = label_of(&entry.project_labels, &project);
+    // Without inventing a variant id: the replace cell names none and
+    // says so with its own literal.
+    assert_eq!(custom_label.variant_id, None);
+    assert_eq!(custom_label.mode, crate::commands::LabelMode::Replace);
 
     // MAIN-034: an extend cell's label carries its BASE variant id
-    // ("Labels match the assignments", LIB-001): the assignment names
-    // the base beside the supplement. The base is a NON-main variant so
-    // the assertion distinguishes the base from the main (a mapping to
-    // the active main would fail it).
+    // ("Labels match the assignments", LIB-001) beside the extend
+    // mode — the pair that tells the cell apart from the plain
+    // variant cell above, which names a variant with the `variant`
+    // mode.
     let alt = seed_variant(&database, instruction.clone(), "Alt", "alt shared text");
     let database_for_assign = database.clone();
     let project_for_assign = project.clone();
@@ -630,9 +690,15 @@ fn library_get_labels_a_custom_assignment_without_inventing_a_variant_id() {
         .expect("library read succeeds")
         .tree;
     let entry = instruction_by_title(&tree, "Custom target");
-    assert_eq!(entry.project_labels.len(), 1);
-    assert_eq!(entry.project_labels[0].project_id, project);
-    assert_eq!(entry.project_labels[0].variant_id, Some(alt));
+    assert_eq!(entry.project_labels.len(), 2);
+    // The plain cell's label reads from its own row alone — the
+    // conversion beside it must not leak into it.
+    let plain_label = label_of(&entry.project_labels, &plain);
+    assert_eq!(plain_label.variant_id, Some(main));
+    assert_eq!(plain_label.mode, crate::commands::LabelMode::Variant);
+    let custom_label = label_of(&entry.project_labels, &project);
+    assert_eq!(custom_label.variant_id, Some(alt));
+    assert_eq!(custom_label.mode, crate::commands::LabelMode::Extend);
 }
 
 #[test]

@@ -36434,3 +36434,82 @@ restore pattern", not restore/relink — the relink pin is two
 refusals plus a fallback). The recorded battery still reddens the
 amended asserts (each amendment only strengthens an assertion; the
 suite re-run after the amend is green).
+
+### D-268 — T-377: `library_get`'s label carries the cell mode — `LabelMode` (`variant` | `replace` | `extend`) lands the read-side half of the D-238 defer — 2026-11-28
+
+Problem: MAIN-034's UI could not render an extend cell from the wire:
+`ProjectLabelEntry` carried only `variant_id`, and an extend cell and a
+plain variant cell both name a variant (the read gap D-238 recorded —
+the label's doc said the mode fact was deferred to the UI task). The
+"+" chip, the editor title naming the supplemented variant, and the
+mode radio group all read a discriminator the wire did not serve.
+
+Readings chosen (rule 1, before implementation):
+
+- **The wire enum** is a unit-only `LabelMode { Variant, Replace,
+Extend }` in `commands.rs` beside `ProjectLabelEntry`, serialized
+  with `#[serde(rename_all = "snake_case")]` — plain string literals
+  `"variant"` / `"replace"` / `"extend"` (the ТЗ's literals), the same
+  shape the wire's `CustomTextMode` uses for the write-side mode; the
+  TS twin is the generated `LabelMode` union. The name follows the
+  carrier (`ProjectLabelEntry` → its mode), not the store's
+  `CustomMode` — that one is the `set_custom` write parameter, a
+  different fact (no `Variant` member, `Option`-wrapped on the write
+  wire; here the three literals are total and non-optional).
+- **The mode is derived on the read, never stored.** One match over
+  the store's decoded `AssignmentTarget` produces BOTH label facts —
+  `Variant` → (`Some(id)`, `variant`), `Extend` → (`Some(base)`,
+  `extend`), `Custom` → (`None`, `replace`) — so the mode and the
+  named variant cannot disagree (single-read property; the store's
+  three-form decode is migration 0004/D-238's, unchanged). The
+  §6.2 row shape remains the only stored fact.
+- **The mock mirrors with the same single discrimination** over the
+  wire target kind, one ternary chain producing both `variant_id` and
+  `mode` (the mock's extend arm already modeled the kind — T-356).
+- **The D-238 defer narrows to the supplement TEXT only.** The mode
+  fact lands now (the owner's triage ruling, T-377); the editor's
+  prefill read surface stays MAIN-034's UI task (the label row has no
+  supplement text, deliberately — recorded in the field docs and in
+  spec §7.10's new sentence).
+
+Solution: `LabelMode` + `label.mode` on the wire (bindings regenerated
+through the export pin — red (stale committed file rewritten) →
+green, D-034's mechanism); the mock's label join surfaces `mode`; spec
+§7.10's command notes gain the library_get label-mode sentence (rule
+11: the deferred-fact markers in the struct docs and bindings docs are
+replaced by the landed facts). Tests: the T-356 label battery extended
+— the `library_get_labels_match_the_assignments` full-equality literal
+pins the variant shape's mode; the custom/extend test grows the third
+project (a plain main assignment), pins all three shapes' mode +
+variant_id pairs across two reads (the extend conversion beside the
+plain label must not leak into it), and is renamed to
+`library_get_labels_pin_the_cell_mode_of_all_three_target_shapes`;
+the mock's oracle join computes `mode` independently and the exact
+triple pin (project, variant, mode) covers all three shapes driven
+through the write commands. Mutations, each red at exactly its own
+pin, each reverted byte-identical: M1 — the derive's extend/replace
+arms return `Variant` → the three-form test red (`left: Variant,
+right: Replace`); M2 — the mock's `mode` dropped → the mock test red
+at the exact-equality pin (undefined ≠ literal). Full battery green:
+fmt, clippy -D warnings, workspace tests, doc tests (D-195), pnpm
+lint/format:check/typecheck/test; mode.spec untouched (the command
+set is unchanged — only the answer's shape grew).
+
+Follow-ups: MAIN-034 (the UI task) reads `label.mode` for the "+"
+chip/radio/title and picks the editor's supplement-text surface; the
+TS mock's `LabelMode` literals are string literals there (the union
+type constrains them) — no further backend work pending on this card.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict ACCEPT — no
+P0/P1) taken by amend, all three findings fixed: P2-1 — the
+"one ternary chain" claim was false (the mock had two independent
+chains over the same `kind`); the mock's label join now really folds
+into ONE discrimination destructured into the `{ variant_id, mode }`
+pair (the reviewer's structural fix, so the recorded reading and the
+in-code comment describe the code as it is); P3-1 — `LabelMode as
+LabelModeWire` re-exported from the contract facade beside its
+`CustomTextModeWire` precedent (MAIN-034 names the enum without
+touching `../bindings`); P3-2 — the mock `libraryGet` doc's label
+sentence now names the derived mode. Re-checked after the fixes:
+pnpm lint/format:check/typecheck/test green (mock spec included); the
+Rust half untouched by the round.

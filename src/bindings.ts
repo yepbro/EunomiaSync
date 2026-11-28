@@ -2764,6 +2764,35 @@ export type InstructionCreated = {
 };
 
 /**
+ *  The cell mode a label's assignment carries (LIB-001, the read-side
+ *  fact MAIN-034's UI reads): derived on the read from the assignment
+ *  target's stored shape — §6.2's three legal arms, already decoded by
+ *  the store (migration 0004/D-238) — never stored itself. The label's
+ *  `variant_id` alone could not tell the two variant-naming forms
+ *  apart (an extend cell and a plain variant cell both name one), and
+ *  the implicit "`None` means replace" convention is retired with it.
+ */
+export type LabelMode = 
+/**
+ *  A plain variant target (MAIN-001): the cell outputs the
+ *  variant's text.
+ */
+"variant" | 
+/**
+ *  Replace-mode per-project custom text (MAIN-007): the custom
+ *  text is the whole cell output, no variant reference.
+ */
+"replace" | 
+/**
+ *  MAIN-034's extend cell: the cell keeps its base variant beside
+ *  the supplement text (ALG-023 composes the two). The supplement
+ *  TEXT itself stays off this surface — the editor's prefill read
+ *  is MAIN-034's own UI task (the D-238 defer narrows to the
+ *  text, never to this mode fact).
+ */
+"extend";
+
+/**
  *  The `library_get` answer (§7.10, D-200): the served tree plus the
  *  D-14 number — the count of hidden instructions the default scope
  *  does NOT serve.
@@ -3591,10 +3620,10 @@ export type ProjectFileChange = {
  *  facts plus which variant the assignment names — a variant target's
  *  variant or an extend cell's base (MAIN-034), `None` for a
  *  replace-mode custom cell (MAIN-007) — the acceptance criterion's
- *  pair (labels match assignments). The label carries no mode fact of
- *  its own: the cell's replace/extend mode needs a read-side fact the
- *  MAIN-034 UI task will add to this row (or read its own way) — the
- *  recorded defer in D-238.
+ *  pair (labels match assignments), plus the cell's [`LabelMode`] —
+ *  the read-side fact that tells the two variant-naming forms apart
+ *  (D-268: the mode half of the D-238 defer, landed; the supplement
+ *  text's half stays with MAIN-034's UI task).
  */
 export type ProjectLabelEntry = ProjectLabelEntry_Serialize | ProjectLabelEntry_Deserialize;
 
@@ -3603,10 +3632,10 @@ export type ProjectLabelEntry = ProjectLabelEntry_Serialize | ProjectLabelEntry_
  *  facts plus which variant the assignment names — a variant target's
  *  variant or an extend cell's base (MAIN-034), `None` for a
  *  replace-mode custom cell (MAIN-007) — the acceptance criterion's
- *  pair (labels match assignments). The label carries no mode fact of
- *  its own: the cell's replace/extend mode needs a read-side fact the
- *  MAIN-034 UI task will add to this row (or read its own way) — the
- *  recorded defer in D-238.
+ *  pair (labels match assignments), plus the cell's [`LabelMode`] —
+ *  the read-side fact that tells the two variant-naming forms apart
+ *  (D-268: the mode half of the D-238 defer, landed; the supplement
+ *  text's half stays with MAIN-034's UI task).
  */
 export type ProjectLabelEntry_Deserialize = {
 	/**
@@ -3631,6 +3660,14 @@ export type ProjectLabelEntry_Deserialize = {
 	 *  project/instruction pair.
 	 */
 	variant_id?: string | null,
+	/**
+	 *  The cell mode the read derives from the same assignment target
+	 *  the `variant_id` above reads — one match produces both facts,
+	 *  so they cannot disagree. MAIN-034's UI reads it for the "+"
+	 *  chip, the editor title naming the supplemented variant, and
+	 *  the mode radio group.
+	 */
+	mode: LabelMode,
 };
 
 /**
@@ -3638,10 +3675,10 @@ export type ProjectLabelEntry_Deserialize = {
  *  facts plus which variant the assignment names — a variant target's
  *  variant or an extend cell's base (MAIN-034), `None` for a
  *  replace-mode custom cell (MAIN-007) — the acceptance criterion's
- *  pair (labels match assignments). The label carries no mode fact of
- *  its own: the cell's replace/extend mode needs a read-side fact the
- *  MAIN-034 UI task will add to this row (or read its own way) — the
- *  recorded defer in D-238.
+ *  pair (labels match assignments), plus the cell's [`LabelMode`] —
+ *  the read-side fact that tells the two variant-naming forms apart
+ *  (D-268: the mode half of the D-238 defer, landed; the supplement
+ *  text's half stays with MAIN-034's UI task).
  */
 export type ProjectLabelEntry_Serialize = {
 	/**
@@ -3666,6 +3703,14 @@ export type ProjectLabelEntry_Serialize = {
 	 *  project/instruction pair.
 	 */
 	variant_id: string | null,
+	/**
+	 *  The cell mode the read derives from the same assignment target
+	 *  the `variant_id` above reads — one match produces both facts,
+	 *  so they cannot disagree. MAIN-034's UI reads it for the "+"
+	 *  chip, the editor title naming the supplemented variant, and
+	 *  the mode radio group.
+	 */
+	mode: LabelMode,
 };
 
 /**

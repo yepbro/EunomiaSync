@@ -50,6 +50,7 @@ export type {
   HeadingRecord as HeadingRecordWire,
   HeadingUpdate,
   InstructionCreated,
+  LabelMode as LabelModeWire,
   LibraryHeadingEntry,
   LibraryInstructionEntry,
   LibraryTreeItem,
