@@ -2380,6 +2380,105 @@ fn a_corrupt_vocabulary_cell_fails_the_reads_as_typed_member() {
 }
 
 #[test]
+fn an_out_of_vocabulary_state_fails_the_scoped_lists_not_a_silent_skip() {
+    // The scoped D-039 arm: a row whose stored `state` text matches no
+    // vocabulary member fails EVERY scoped list with the typed Member
+    // error. A `WHERE state = ...` predicate would silently omit the
+    // corrupt row from the Active/Hidden subsets — the skip
+    // `count_items` (and the full read) never make.
+    let (conn, _dir) = library_db("corrupt-state-scoped-lists");
+    let (visible, _) = seed_instruction(&conn, 1);
+    let (hidable, _) = seed_instruction(&conn, 2);
+    hide_item(&conn, &hidable.id).expect("hide should succeed");
+
+    // A newer app version archived the visible instruction — a state
+    // this build has no vocabulary member for.
+    corrupt_cell(
+        &conn,
+        &format!(
+            "UPDATE library_items SET state = 'archived' WHERE id = '{}'",
+            sql_literal(&visible.id)
+        ),
+    );
+    for scope in [ItemScope::Active, ItemScope::Hidden] {
+        let err = list_items(&conn, scope)
+            .map(|_| ())
+            .expect_err("the corrupt row must fail the scoped list, not be skipped");
+        assert!(
+            matches!(
+                err,
+                LibraryError::Member {
+                    column: "state",
+                    ..
+                }
+            ),
+            "expected Member(state) from list_items({scope:?}), got {err:?}"
+        );
+    }
+    // The honest company the list joins on the same world: the full
+    // read and the count fail the same way.
+    let all_err = list_items(&conn, ItemScope::All)
+        .map(|_| ())
+        .expect_err("the full read must fail on the corrupt cell too");
+    assert!(
+        matches!(
+            all_err,
+            LibraryError::Member {
+                column: "state",
+                ..
+            }
+        ),
+        "expected Member(state) from list_items(All), got {all_err:?}"
+    );
+    let count_err = count_items(&conn, ItemScope::All)
+        .map(|_| ())
+        .expect_err("the count must fail on the corrupt cell too");
+    assert!(
+        matches!(
+            count_err,
+            LibraryError::Member {
+                column: "state",
+                ..
+            }
+        ),
+        "expected Member(state) from count_items(All), got {count_err:?}"
+    );
+
+    // Repair the cell, then corrupt the HIDDEN row instead: the corrupt
+    // row now lies outside the Active subset, yet the Active read still
+    // fails — every scope reads and decodes the whole table
+    // (count_items' own shape), so corruption anywhere fails every
+    // scope.
+    conn.execute(
+        "UPDATE library_items SET state = 'active' WHERE id = ?1",
+        [&visible.id],
+    )
+    .expect("the repair should apply");
+    corrupt_cell(
+        &conn,
+        &format!(
+            "UPDATE library_items SET state = 'archived' WHERE id = '{}'",
+            sql_literal(&hidable.id)
+        ),
+    );
+    for scope in [ItemScope::Active, ItemScope::Hidden] {
+        let err = list_items(&conn, scope)
+            .map(|_| ())
+            .expect_err("a corrupt row outside the subset still fails the read");
+        assert!(
+            matches!(
+                err,
+                LibraryError::Member {
+                    column: "state",
+                    ..
+                }
+            ),
+            "expected Member(state) from list_items({scope:?}), got {err:?}"
+        );
+    }
+}
+
+#[test]
 fn a_failed_statement_inside_a_transaction_keeps_it_usable() {
     // The ABORT promise the composing command tasks build on: a failed
     // statement rolls back alone and the surrounding transaction goes

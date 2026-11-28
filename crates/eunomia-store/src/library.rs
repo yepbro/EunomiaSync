@@ -1104,26 +1104,26 @@ pub fn get_item(conn: &Connection, id: &str) -> Result<Option<LibraryItem>, Libr
 /// the row's position (see the module docs), so read an active list
 /// as an ordered subset, never as `1..=K`.
 ///
+/// Every scope reads and decodes the WHOLE table and filters in Rust
+/// over the decoded [`ItemState`] — the [`count_items`] twin's shape —
+/// so a row whose stored `state` text is out of vocabulary fails the
+/// list with [`LibraryError::Member`] in EVERY scope (D-039): the
+/// corrupt row is surfaced, never silently skipped, even when it lies
+/// outside the requested subset.
+///
 /// # Errors
 ///
-/// Returns [`LibraryError::Member`] when any returned row has a
+/// Returns [`LibraryError::Member`] when any row of the table has a
 /// corrupt vocabulary cell (D-039), and [`LibraryError::Sql`] when
 /// the query fails.
 pub fn list_items(conn: &Connection, scope: ItemScope) -> Result<Vec<LibraryItem>, LibraryError> {
-    let sql = match scope {
-        ItemScope::All => {
-            format!("SELECT {ITEM_COLUMNS} FROM library_items ORDER BY position")
-        }
-        ItemScope::Active => format!(
-            "SELECT {ITEM_COLUMNS} FROM library_items \
-             WHERE state = 'active' ORDER BY position"
-        ),
-        ItemScope::Hidden => format!(
-            "SELECT {ITEM_COLUMNS} FROM library_items \
-             WHERE state = 'hidden' ORDER BY position"
-        ),
-    };
-    let mut statement = conn.prepare(&sql)?;
+    // One read, every row: the scope filter runs in Rust over the
+    // DECODED members, so corruption fails the list the way it fails
+    // the count — a `WHERE state = ...` predicate would silently omit
+    // a row whose stored text matched no vocabulary member (D-039).
+    let mut statement = conn.prepare(&format!(
+        "SELECT {ITEM_COLUMNS} FROM library_items ORDER BY position"
+    ))?;
     let rows = statement
         .query_map([], ItemRow::from_row)?
         .map(|raw| {
@@ -1131,7 +1131,14 @@ pub fn list_items(conn: &Connection, scope: ItemScope) -> Result<Vec<LibraryItem
                 .and_then(|row| row.into_item())
         })
         .collect::<Result<Vec<_>, LibraryError>>()?;
-    Ok(rows)
+    Ok(rows
+        .into_iter()
+        .filter(|item| match scope {
+            ItemScope::All => true,
+            ItemScope::Active => item.state == ItemState::Active,
+            ItemScope::Hidden => item.state == ItemState::Hidden,
+        })
+        .collect())
 }
 
 /// The number of library items in `scope` — the COUNT twin of

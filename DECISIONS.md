@@ -33360,3 +33360,63 @@ the real-platform smoke in `docs/manual-smoke.md` §8. The plugin's
 `requireSignedVersion` remains at the release-task default already
 pinned by `config_tests.rs`; UPD-003's artifact-signature requirement is
 fully enforced without changing that separate release policy.
+
+### D-251 — T-381: `list_items`' scoped reads decode the whole table like `count_items` — the SQL state predicate dropped, the silent skip of a corrupt row replaced by the typed `Member` failure — 2026-11-28
+
+Problem: D-200's addendum carded what its round-1 review surfaced — the
+module's D-039 claim ("a stored cell outside its closed vocabulary
+fails the read with `LibraryError::Member`") contradicted itself inside
+one module. `count_items` and the `ItemScope::All` read honestly decode
+every row, but the scoped arms of `list_items` filtered in SQL
+(`WHERE state = 'active'` / `= 'hidden'`), so a row whose stored `state`
+text matched no vocabulary member — corruption or a newer app version —
+was silently OMITTED from both scoped subsets: no error, a wrong
+answer. `count_items`' doc even asserted the lie directly: "an
+out-of-vocabulary `state` fails the count with `Member` exactly as it
+fails `list_items`". The practical blast radius was bounded (D-200:
+`library_get` counts `hidden_count` through the honest `count_items` in
+the same transaction, so a corrupted database failed there anyway), but
+the contract inconsistency and the false doc stayed.
+
+Reading chosen (Rule 1): "align with count_items" means EVERY scope
+reads and decodes the WHOLE table and filters over the decoded
+`ItemState` in Rust — so a corrupt row fails every scope's read even
+when it lies outside the requested subset (the count's own semantics;
+the store-scale table makes the linear read the cost `count_items` and
+the `All` list already pay).
+
+Solution: `list_items` runs ONE SQL for all scopes —
+`SELECT {ITEM_COLUMNS} FROM library_items ORDER BY position`, no state
+predicate — decodes every row through `ItemRow::into_item` (a corrupt
+`state`/`kind`/heading-level cell surfaces as `LibraryError::Member`),
+and filters in Rust (`All` → all, `Active`/`Hidden` → decoded-state
+equality). Doc truth (Rule 11): `list_items`' doc now states the
+all-scopes D-039 guarantee and the whole-table read; `count_items`' doc
+sentence and inline comment are true verbatim from this change (kept
+untouched); the module-level D-039 paragraph and the other D-039 doc
+paragraphs were verified — their claims held for every read except the
+scoped lists this fix closes, no further edits needed.
+
+Tests: red-first
+`an_out_of_vocabulary_state_fails_the_scoped_lists_not_a_silent_skip`
+(the corruption planted through the suite's `corrupt_cell`
+`ignore_check_constraints` seam, D-039's tampered-cell arm): a corrupt
+ACTIVE row must fail `list_items(Active)` and `list_items(Hidden)` with
+`Member(state)` — red on the pre-fix code (the skip answered `Ok`);
+after the repair-and-recorrupt arm, a corrupt HIDDEN row outside the
+Active subset must fail the Active read too (the whole-table reading
+pinned). The same world pins the honest company: `list_items(All)` and
+`count_items` answer `Member(state)`. Mutation-verified (Rule 4):
+restoring the SQL state predicate (`WHERE state = 'active'`) reddened
+the new test (exit 101, the scoped `expect_err`); reverted. The
+existing pins stayed green through both runs: the scoped-subset and
+count/list twin battery, the ordering pin, the All-decode corrupt-cell
+test.
+
+Checks (all green, exit-code gated, CARGO_BUILD_JOBS=2): cargo fmt
+--all -- --check; cargo clippy --workspace --all-targets -- -D
+warnings; cargo test --workspace -- --test-threads=4; cargo test --doc
+--workspace (D-195). Consumers unchanged and signature-stable:
+`library_get` (the tree list plus `count_items`), `headings.rs`,
+`build_snapshot`/`data_sets` (All). One commit, ONE review round (the
+owner's flash-session override of 2026-11-28).
