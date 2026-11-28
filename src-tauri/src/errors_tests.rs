@@ -178,3 +178,76 @@ fn lib_registers_app_error_with_the_specta_builder() {
          IPC contract reaches src/bindings.ts through it (D-003)"
     );
 }
+
+#[test]
+fn the_d037_fallback_builder_has_one_spelling_in_the_workspace() {
+    // The structural unity pin (D-274, the D-149 one-spelling law for
+    // the D-037 fallback): the recorded fallback envelope is built by
+    // ONE function, `errors::d037_fallback` — the six per-module
+    // `(kind, message)` builders it replaced (`projects_fallback`,
+    // four `library_fallback`s, `dirty_fallback`) were byte-identical
+    // and drifted only by naming, which is how the family grew from
+    // ~3 copies to 6 between audits; the `storage_fallback` mapper
+    // folded beside them (the same envelope with the label
+    // pre-bound). Arrange & Act: every workspace `.rs` source
+    // (comments stripped — the shared reader, D-263's CRLF-safe
+    // fold), with the `*_tests.rs` files exempt (cfg(test) code never
+    // ships, and this pin's own needle text lives here). Two needles:
+    // the family's exact SIGNATURE and the helper's exact kind line.
+    // Both match parameter types, not names — a copy that renamed its
+    // parameters would slip a signature needle, and that residual is
+    // D-274's recorded boundary (round-1 P2-3); the kind-line needle
+    // narrows it to copies that also kept the helper's exact body
+    // spelling. Type or arity drift (`&'static str`, a fixed-label
+    // builder) is a different shape the deliberate non-copies use
+    // (D-274 rules them real), not a copy of this one.
+    let files = crate::config_tests::workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let needles = [
+        "kind: &str, message: &str) -> AppError",
+        "os_kind: Some(kind.to_owned())",
+    ];
+    let mut home = Vec::new();
+    for file in &files {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("a listed source file must be readable");
+        let stripped = crate::config_tests::strip_comments(&text);
+        let hits = needles
+            .iter()
+            .filter(|needle| stripped.contains(*needle))
+            .count();
+        if hits > 0 {
+            home.push((file.clone(), hits));
+        }
+    }
+
+    // Assert: exactly one builder spelling, and it lives in
+    // `errors.rs` — the house for the error contract. A second hit is
+    // a re-diverged local copy: put the change through the shared
+    // builder instead (its doc comment names the lineage). Compared
+    // as `PathBuf`s, never as separator-joined strings — a Windows
+    // checkout builds both sides with `\` and a hardcoded `/` would
+    // redden this pin on the windows-latest leg alone (the
+    // round-1 P1-1 class; `config_tests.rs`'s capability walk
+    // normalizes separators for the same reason).
+    let expected = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("errors.rs");
+    assert_eq!(
+        home,
+        vec![(expected, needles.len())],
+        "the D-037 fallback builder must have exactly one spelling, in \
+         errors.rs — a second copy of its signature or its exact kind \
+         line is the drift class D-274 closed; route the arm through \
+         `d037_fallback` instead"
+    );
+}

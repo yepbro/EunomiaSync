@@ -162,7 +162,7 @@ use eunomia_store::projects::ListScope;
 
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, d037_fallback};
 
 /// DB-022's window: a committed transaction's recalculation runs no
 /// sooner than this after the commit that triggered it, and triggers
@@ -725,11 +725,11 @@ pub(crate) fn build_snapshot_to_app_error(error: BuildSnapshotError) -> AppError
             eunomia_store::library::LibraryError::Sql(sql) => {
                 crate::db::sqlite_error_to_app_error(sql)
             }
-            eunomia_store::library::LibraryError::Member { column, .. } => dirty_fallback(
+            eunomia_store::library::LibraryError::Member { column, .. } => d037_fallback(
                 "LibraryCorrupt",
                 &format!("a stored {column} cell is outside its vocabulary"),
             ),
-            write_outcome => dirty_fallback(
+            write_outcome => d037_fallback(
                 "LibraryError",
                 match write_outcome {
                     eunomia_store::library::LibraryError::NotFound { .. }
@@ -759,29 +759,15 @@ pub(crate) fn build_snapshot_to_app_error(error: BuildSnapshotError) -> AppError
                 },
             ),
         },
-        BuildSnapshotError::HeadingLevel(source) => dirty_fallback(
+        BuildSnapshotError::HeadingLevel(source) => d037_fallback(
             "LibraryCorrupt",
             &format!("a stored heading level is outside 2..=6: {source}"),
         ),
-        BuildSnapshotError::Invalid(source) => dirty_fallback(
+        BuildSnapshotError::Invalid(source) => d037_fallback(
             "SnapshotInvalid",
             &format!("the assembled snapshot is inconsistent: {source}"),
         ),
     }
-}
-
-/// Builds the D-037 fallback with a family label and a fixed,
-/// class-only diagnostic — the `projects_fallback`/`storage_fallback`
-/// shape (those builders are private to `commands.rs`; this is the
-/// same spelling for this module's own arms).
-fn dirty_fallback(kind: &str, message: &str) -> AppError {
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some(kind.to_owned()),
-        os_message: Some(message.to_owned()),
-    });
-    app_error
 }
 
 /// The assertion-side seam of the library seeding failures for the
@@ -1021,5 +1007,131 @@ mod tests {
             verdict("p3", true),
         ]);
         assert_eq!(changes, vec![change("p2", true), change("p3", true)]);
+    }
+
+    // ---- the wire mapping's belt arms (D-274) ------------------------------
+
+    use crate::errors::ErrorCode;
+    use eunomia_core::library::InvalidHeadingLevel;
+    use eunomia_core::snapshot::SnapshotError;
+    use eunomia_store::library::LibraryError;
+
+    /// The mapper's `Library` corrupt-cell arm pinned directly: the
+    /// snapshot read serves the watch service, the preview command and
+    /// sync phase 0, and none of those paths can stage a corrupt
+    /// vocabulary cell through the API (the CHECKs make it
+    /// unreachable), so a synthetic input is the honest drive.
+    #[test]
+    fn a_corrupt_library_cell_maps_to_the_corrupt_fallback_class_only() {
+        // Arrange
+        let stored = BuildSnapshotError::Library(LibraryError::Member {
+            column: "state",
+            found: "half-hidden".to_owned(),
+        });
+
+        // Act
+        let app_error = build_snapshot_to_app_error(stored);
+
+        // Assert: the shared D-037 fallback with the corrupt label and
+        // the column-only diagnostic — never the stored value (the
+        // T-027 round-2 rule: a tampered cell is arbitrary database
+        // text on the SEC-008 surfaces).
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert_eq!(app_error.message_key, "errors.db_locked");
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a stored state cell is outside its vocabulary"),
+            "the diagnostic names the column and class only"
+        );
+    }
+
+    /// The write-path family arm: a library write outcome reaching a
+    /// read is a broken-invariant event either way — the fallback
+    /// keeps the family label and a class-only text (never the id).
+    #[test]
+    fn a_write_path_library_outcome_reaching_a_read_maps_to_the_family_fallback() {
+        // Arrange
+        let stored = BuildSnapshotError::Library(LibraryError::NotFound {
+            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
+        });
+
+        // Act
+        let app_error = build_snapshot_to_app_error(stored);
+
+        // Assert
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryError"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a write-path library outcome reached a read"),
+        );
+        let message = details.os_message.expect("checked above");
+        assert!(
+            !message.contains("0193a2bb"),
+            "no stored id travels in the diagnostic, got: {message}"
+        );
+    }
+
+    /// The heading-level arm — a decoder/map drift, not a data state
+    /// (the store's decoder validates the same §6.2 matrix on read),
+    /// so the arm is unreachable end-to-end; the diagnostic names the
+    /// class and the rejected value.
+    #[test]
+    fn a_heading_level_outside_the_matrix_maps_to_the_corrupt_fallback() {
+        // Arrange
+        let stored = BuildSnapshotError::HeadingLevel(InvalidHeadingLevel { value: 7 });
+
+        // Act
+        let app_error = build_snapshot_to_app_error(stored);
+
+        // Assert: the corrupt label; the message names the class and
+        // the value (a number — rule 8 lets numbers travel).
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some(
+                "a stored heading level is outside 2..=6: \
+                 invalid heading level 7: headings are levels 2 to 6"
+            )
+        );
+    }
+
+    /// The graph-validation arm — surfaced at sync start with its own
+    /// honest label (the assembly refusal is not a corrupt CELL and
+    /// not caller input; `SnapshotError`'s own Display names the
+    /// inconsistent assignment with its ids, which are app-generated
+    /// ids, not arbitrary stored text).
+    #[test]
+    fn an_inconsistent_snapshot_maps_to_the_snapshot_invalid_fallback() {
+        // Arrange
+        let stored = BuildSnapshotError::Invalid(SnapshotError::UnknownProject {
+            project_id: eunomia_core::project::ProjectId::from(
+                "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
+            ),
+        });
+
+        // Act
+        let app_error = build_snapshot_to_app_error(stored);
+
+        // Assert
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("SnapshotInvalid"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some(
+                "the assembled snapshot is inconsistent: assignment references \
+                 project 0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f missing from the snapshot"
+            )
+        );
     }
 }

@@ -37775,3 +37775,214 @@ reading in a production file: taken, the comment qualified with the
 D-125 pointer. P3-5 — the superseded-read FLAGS were correct but
 unpinned: taken, the older-fails/newer-succeeds test (mutation 11:
 flags painted outside the gate → the pin reddens).
+
+### D-274 — T-378: the D-037 fallback builders consolidated to one `errors.rs` spelling — six copies deleted, the storage mapper ruled same-form and folded, every fallback arm pinned — 2026-11-28
+
+Problem: T-378's card. The D-037 fallback builder — the
+`E_DB_LOCKED` envelope with `details { os_code: None, os_kind: Some(kind),
+os_message: Some(message) }` the D-037 reasoning records for "operation
+rejected, retry" (the recorded registry gap: `E_VALIDATION` would blame the
+user's input, `E_DB_CORRUPT` would force the destructive recovery screen,
+and "retry" is the least harmful effect the twenty codes offer) — had
+accumulated local copies. The card named five `(kind, message) -> AppError`
+builders plus the `storage_fallback` mapper to check, and warned the copies
+multiply ("с ~3 до 6"). Open readings before coding: whether the grep finds
+more than the card's five; which form `storage_fallback` really is (the
+card's migrate-or-annotate fork); and which fallback arms lack pins (the
+card's rule: every fallback arm of every module is an oracle and an unpinned
+arm gains its pin in this task).
+
+Audit (grep over the `(kind: &str, message: &str) -> AppError` signature at
+the task's base 4dfd6b3): SIX copies, not the card's five — `projects_fallback`
+(`commands.rs` 3293, sites 3257/3269/4094/4250), `library_fallback` ×4
+(`commands.rs` 5423, sites 5353/5373/6388/6392; `variants.rs` 389, sites
+306/375/379 plus `revision_fallback`'s delegation at 416; `assignments.rs`
+146, sites 175/179/217; `headings.rs` 336, sites 193/318/324/328), and the
+card's list omitted `dirty_fallback` (`dirty_recalc.rs` 777, sites
+728/732/762/766) — the same signature, a byte-identical body, and a doc
+comment that already admitted the duplication ("those builders are private
+to `commands.rs`; this is the same spelling for this module's own arms").
+The card's own "с ~3 до 6" count fits the six; the audit's five-site list
+was taken before the line numbers settled. All six bodies are identical
+down to the `ErrorDetails` literal; the only drift ever observed is naming
+and the local variable name (`app_error` vs `error`) — the same verdict
+D-149 recorded for the sync-run mapper family.
+
+Solution: one `pub(crate) fn d037_fallback(kind: &str, message: &str) ->
+AppError` in `errors.rs`, beside the type it builds — the house for the
+error contract (D-006 keeps the crates free of it; every consumer already
+imports `AppError` from `crate::errors`). The name carries the decision
+number the way the house's docs and test names do (`the_d084_verdict_classes`
+precedent): the builder is the _recorded_ fallback, and the number is
+greppable across code, docs and DECISIONS.md. Its doc comment states the
+D-037 lineage, the class-only rule (rule 8: the caller passes class-only
+text — the helper carries what it is given, and every migrated call site
+keeps its exact kind label and diagnostic, so the envelopes are
+byte-identical and the existing pins stay the oracles), and the
+one-definition claim.
+
+Readings recorded before coding (rule 1):
+
+- _The sixth copy migrates._ `dirty_fallback` is in the card's spirit and
+  its own arithmetic; leaving it would keep exactly the drift class the
+  card names. `dirty_recalc.rs` is in this task's fallback-site zone (no
+  parallel window owns it).
+- _`storage_fallback` is the same D-037 form → folded, not annotated._ Its
+  envelope construction is byte-identical to the family; only the signature
+  differs (it pre-binds the kind label `"StorageError"` and derives the
+  message from the error's `Display`). Its three fallback hands — the
+  settings mappers' two `other` arms (the builder's only callers, the write
+  and the read path) and the same-form inline `other` arm of
+  `activity_log_to_app_error` (the doc of the deleted builder already
+  called it "the same label") — become
+  `d037_fallback("StorageError", &other.to_string())`; the builder is
+  deleted. The pre-binding adds nothing the common helper does not already
+  express at the call site, and deleting it makes the one-builder claim
+  literally true.
+- _Deliberate non-copies, ruled real and kept (the D-149 method)._
+  `retention.rs`'s `unclassified_storage_shape(reason)` — a single
+  fixed-label builder outside the card's family and zone; a single copy is
+  not duplication, and the pin at `retention.rs`'s
+  `the_fallback_shape_carries_the_reason` already holds it. `updater.rs`'s
+  `updater_state_missing(os_kind, &'static str)` — the missing-state family
+  (a different lineage with a dozen fixed-label inline sites across
+  `sync_phase*`/`scan`/`session_paths`/…), different parameter types, not a
+  `(kind, message)` builder. `db.rs`'s executor join mapper — derives the
+  pair from a `tauri::Error`, single copy. Consolidating the missing-state
+  family is a follow-up card, not this one.
+
+The migration map: 26 production call sites re-pointed and the six
+builders deleted (commands.rs: 8 sites across the projects mapper, the
+library mapper, the revision mapper, the two settings `other` hands and the
+activity-log `other` arm; variants.rs: 4 — three mapper arms plus
+`revision_fallback`'s delegation, which itself stays, a one-line
+member-shaped wrapper, not a D-037 builder; assignments.rs: 3; headings.rs:
+4; dirty_recalc.rs: 4). No signature or diagnostic changed anywhere — the
+diff at every site is the callee's name (and, for the settings/activity-log
+hands, the explicit `"StorageError"` label the deleted builder pre-bound).
+The doc comments that named the deleted builders (the deleted builders'
+own docs; `dirty_recalc.rs`'s "same spelling for this module's own arms"
+note) went with them or now name [`d037_fallback`]/the unity pin — Rule 11.
+
+Tests: the helper's behavior pin lives at its home, `errors.rs`'s suite
+(`the_d037_fallback_carries_the_recorded_envelope_on_the_wire`): the
+recorded envelope through the SERIALIZED wire — the §10 `E_DB_LOCKED`
+literal, the default `errors.db_locked` key, empty `params`, and the
+details carrying kind/message verbatim with `os_code: null` — the same
+mutation-honesty as the suite's code pins (literals asserted, never
+derived). The structural unity pin lives in `errors_tests.rs`
+(`the_d037_fallback_builder_has_one_spelling_in_the_workspace`): the
+D-263-shared reader (`strip_comments`, CRLF-folded) over every workspace
+source with the `*_tests.rs` files exempt, asserting the family's exact
+signature `kind: &str, message: &str) -> AppError` occurs exactly once and
+in `errors.rs`. The pin's needles live OUTSIDE the scanned file — the
+pin's first home, `commands.rs`'s inline suite, reddened on its own needle
+text (the scanned file contains the pin), and moved to the exempt suite;
+the mistake is recorded here so the next structural pin does not repeat it.
+The unpinned fallback arms the audit found gained their pins in this task:
+mapper-level synthetic drives for the arms unreachable from the commands
+(`variants.rs` and `assignments.rs` and `headings.rs` grew small inline
+`#[cfg(test)]` suites — the `commands.rs`/`dirty_recalc.rs` precedent,
+child-mod access to the private mappers, no visibility widened; four arms
+in variants, three in assignments, four in headings incl. `LibraryOrder`,
+and `dirty_recalc.rs`'s existing suite grew the four `build_snapshot`
+arms: corrupt cell, write-path family, the heading-level drift, and
+`SnapshotInvalid`), commands.rs's suite grew the revision family arm and
+the two settings/activity-log `StorageError` `other` hands (a synthetic
+`StorageError::Open` — unreachable at those mappers, its Display's path
+and code travel, rule 8), and the two command-body belt arms no runtime
+can stage (`project_add_manual`'s vanished-re-read race — the
+one-connection executor leaves no window a trigger could open — and
+`occupied_colors`' palette arm) are held by a structural source pin in
+`ipc_tests.rs` (`the_two_unreachable_command_arms_route_through_the_shared_fallback_class_only`):
+each diagnostic appears exactly once AS THE WHOLE STRING ARGUMENT (the
+needle carries the argument's closing quote and comma, so a suffix
+interpolation reddens the count just like a wholesale replacement), routed
+through `d037_fallback` with no `format!` in the call — an interpolated
+stored value, a `format!`-wrapped argument, or a re-pointed arm reddens
+it. Every pre-existing fallback pin stayed green untouched:
+the commands.rs mapper battery, `library_tests.rs`'s corrupt-cell
+end-to-end, the `ipc_tests.rs` envelopes, the `logging.rs` log-line pins,
+`retention.rs`'s storage shape.
+
+Mutations, each red at exactly its own pin, each reverted byte-identical:
+M1 — a local `library_fallback(kind, message)` re-added in `variants.rs`
+(the ТЗ's own mutation) → the unity pin red, its failure message showing
+the second home; M2 — the helper's code flipped to `ErrorCode::Validation`
+→ the envelope pin red at the `E_DB_LOCKED` literal; M3 — the variants
+corrupt-cell diagnostic mutated → the variants arm pin red at the
+column-only message. All green after revert.
+
+Battery: `cargo fmt --all -- --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace --
+--test-threads=4` (1070 lib + 100 across the store/core suites),
+`cargo test --doc --workspace` (D-195) — all green by exit code,
+CARGO_BUILD_JOBS=2. One load-flake in the first workspace leg
+(`updater_tests::a_cancel_latched_before_task_attachment_aborts_the_task`,
+"Closed(..)" under the 4-thread run): solo rerun green in 0.00 s, the
+file untouched by this task, and the full second leg passed 1070/1070 —
+recorded as a scheduler race, not a regression.
+
+Honest boundaries: `retention.rs`'s `unclassified_storage_shape`, the
+missing-state family, and `db.rs`'s join mapper keep their spellings (the
+rulings above); the sync-phase `sync_fallback`-shaped indirections were
+already gone with D-149. The frontend is untouched (no command signature,
+payload or binding changed — the fallback is the Err envelope's
+_contents_, already pinned shape-identical).
+
+Follow-ups for the board (the orchestrator cards them): the missing-state
+fallback family (a dozen fixed-label inline sites across `sync_phase*`,
+`scan`, `session_paths`, `updater`, …) is the next consolidation candidate
+if its drift ever bites — a card of its own; the unity pin's needles match
+only the two-`&str` signature and the helper's exact kind line, so a copy
+that renamed its parameters AND reworded its body would slip through (the
+recorded boundary, round-1 P2-3); `revisions.rs`'s `revision_error` builds
+the byte-identical `RevisionCorrupt` envelope inline (a pre-existing
+single-site duplication outside this card's named sites — fold it into the
+helper or record it as a deliberate shape when a task next touches that
+file); `db.rs`'s join mapper could delegate its tail to the helper (an
+owner decision — the file is outside this task's zone).
+
+Round-1 review addendum (D-274, same task; report
+`/tmp/opencode/t-378/review-r1.md`, opencode-go/deepseek-v4.1-flash —
+verdict FIX, no P0; 1×P1, 3×P2, 4×P3): the round verified the
+behavior-preservation claim mechanically (all 26 argument pairs extracted
+from the base and HEAD, byte-identical; zero deleted test lines), the
+storage ruling, the sixth-copy ruling and the arm-pin coverage. Findings
+fixed here, all by amend —
+
+- P1-1 (taken): the unity pin compared a separator-joined expected path
+  against `Path::display()` output — `/` hardcoded, `\` on Windows — the
+  pin alone would redden the windows-latest CI leg (the path-separator
+  class `config_tests.rs`'s capability walk already normalizes). The pin
+  now compares `PathBuf`s (`manifest.join("src").join("errors.rs")`) and
+  carries the class comment.
+- P2-1 (taken): "the six per-module builders … (`…`, the
+  `storage_fallback` mapper) were byte-identical" named SEVEN functions
+  and misstated the seventh — `storage_fallback` was the same envelope
+  with the label pre-bound, not byte-identical. The helper doc, the unity
+  pin's comment and this entry now say: six byte-identical `(kind,
+message)` builders, the mapper folded beside them.
+- P2-2 (taken): the structural pin's "interpolating the stored value
+  reddens it" was false for suffix interpolation; the needles now carry
+  the argument's closing quote and comma and the routing assert bans
+  `format!` in the call, and the claim (here and in the pin's comment) is
+  reworded to what the pin now proves.
+- P2-3 (taken): the pin's comment called parameter-NAME drift a
+  ruled-real non-copy shape — it is the pin's blind spot, not a ruling.
+  Reworded to type/arity drift (the non-copies' shapes), the residual
+  named as D-274's boundary, and a second needle (the helper's exact
+  `os_kind` kind line, unique in production sources) added to narrow the
+  blind spot to copies that also reword the body.
+- P3s taken: the char-boundary-unsafe 120-byte slice is now a checked
+  `.get(..)`; "the ONE spelling" is scoped to the `(kind, message)`
+  builder family with the fixed-label non-copies named; the "two fallback
+  hands / only caller" wording corrected to three hands / two callers.
+- P3s declined with reasons: delegating `db.rs`'s join-mapper tail to the
+  helper — the file is outside this task's zone and the delegation is an
+  owner decision (recorded in the follow-ups); folding `revisions.rs`'s
+  inline `RevisionCorrupt` spelling — same zone reasoning, recorded as a
+  follow-up; pinning the per-variant texts inside the multi-text family
+  matches at message granularity — pre-existing representative coverage
+  (the card's arms are the builder call sites, each of which has a pin),
+  and the family texts share one label and one class-only discipline.

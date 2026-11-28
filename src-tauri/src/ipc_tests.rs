@@ -978,6 +978,61 @@ fn the_setup_hook_runs_the_shared_tail_and_the_recovery_path_mirrors_none_of_it(
 }
 
 #[test]
+fn the_two_unreachable_command_arms_route_through_the_shared_fallback_class_only() {
+    // The structural pin (the D-263 source-scan discipline) for the
+    // two belt arms of `commands.rs` no test runtime can stage:
+    // `project_add_manual`'s duplicate-race re-read arm (a UNIQUE
+    // conflict whose row is gone on the re-read — the one-connection
+    // executor leaves no window a trigger could open) and
+    // `occupied_colors`' palette arm (behind the module's private fn,
+    // with no database harness in the module's own suite). The
+    // envelope they answer is the shared builder's pinned shape
+    // (`errors.rs`); what the runtime cannot observe is each arm's
+    // own claim, so this pin holds it structurally: each arm's
+    // diagnostic appears exactly once AS THE WHOLE STRING ARGUMENT —
+    // the needle carries the argument's closing quote and comma, so
+    // a suffix interpolation (`format!("…palette: {color:?}")`)
+    // reddens the count just like a wholesale replacement — routed
+    // through the shared `d037_fallback` with no `format!` in the
+    // call. The stored identifier (a path_key, a color value) is
+    // database text that must not travel (SEC-008). The pin lives
+    // HERE and not in `commands.rs`'s inline suite because its
+    // needles must not live in the file it scans (D-274's round
+    // against itself: the same pin in the module's own test mod
+    // counts its own needle text and reddens).
+    let commands = crate::config_tests::strip_comments(include_str!("commands.rs"));
+    for (name, diagnostic) in [
+        (
+            "the vanished-re-read arm",
+            "a duplicate path key conflict vanished on the re-read\",",
+        ),
+        (
+            "the occupied-colors palette arm",
+            "a stored color cell is outside its palette\",",
+        ),
+    ] {
+        assert_eq!(
+            commands.matches(diagnostic).count(),
+            1,
+            "{name} must carry its class-only diagnostic exactly once, \
+             as the whole argument"
+        );
+        // The shared builder call directly precedes the literal — the
+        // arm routes through the ONE spelling with a bare literal
+        // argument, not a local construction or an interpolated one.
+        let at = commands.find(diagnostic).expect("checked above");
+        let prefix = commands
+            .get(at.saturating_sub(120)..at)
+            .unwrap_or(commands.as_str());
+        assert!(
+            prefix.contains("d037_fallback(") && !prefix.contains("format!("),
+            "{name} must route through the shared builder with a bare \
+             literal, got prefix: {prefix:?}"
+        );
+    }
+}
+
+#[test]
 fn the_recovery_gate_is_taken_before_the_recovery_mode_guard() {
     // The order pin (the config_tests.rs style) for the window
     // T-322's round-1 review found (P2-1): the recovery-mode guard is

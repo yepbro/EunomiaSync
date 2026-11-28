@@ -105,7 +105,7 @@ use crate::availability;
 use crate::data_dirs;
 use crate::db::{self, Db};
 use crate::dirty_recalc::DirtyState;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::file_watch;
 use crate::logging;
 use crate::markdown;
@@ -2421,15 +2421,7 @@ pub(crate) fn activity_log_to_app_error(error: StorageError) -> AppError {
             }
         },
         StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
-        other => {
-            let mut app_error = AppError::new(ErrorCode::DbLocked);
-            app_error.details = Some(ErrorDetails {
-                os_code: None,
-                os_kind: Some("StorageError".to_owned()),
-                os_message: Some(other.to_string()),
-            });
-            app_error
-        }
+        other => d037_fallback("StorageError", &other.to_string()),
     }
 }
 
@@ -2731,7 +2723,7 @@ pub(crate) fn settings_write_to_app_error(error: StorageError) -> AppError {
             app_error
         }
         StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
-        other => storage_fallback(other),
+        other => d037_fallback("StorageError", &other.to_string()),
     }
 }
 
@@ -2760,25 +2752,8 @@ pub(crate) fn settings_cell_to_app_error(error: StorageError) -> AppError {
             app_error
         }
         StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
-        other => storage_fallback(other),
+        other => d037_fallback("StorageError", &other.to_string()),
     }
-}
-
-/// The shared unreachable-fallback arm of the two settings mappers
-/// (the `activity_log_to_app_error` `other` arm, same label): the
-/// settings calls only produce `Settings`/`Sql` failures today, but
-/// the store's error enum is wider, and the honest wire answer for an
-/// unreachable variant is the recorded D-037 fallback with the family
-/// name (the log target and the producing command distinguish the
-/// reader from the writer).
-fn storage_fallback(other: StorageError) -> AppError {
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("StorageError".to_owned()),
-        os_message: Some(other.to_string()),
-    });
-    app_error
 }
 
 /// The fixed-text diagnostic of a corrupt settings cell for
@@ -3254,7 +3229,7 @@ pub(crate) fn projects_store_to_app_error(error: ProjectsError) -> AppError {
         // arbitrary database text, and `params`/`os_message` are
         // exactly the surfaces the log line and the localized message
         // read).
-        ProjectsError::Member { column, .. } => projects_fallback(
+        ProjectsError::Member { column, .. } => d037_fallback(
             "ProjectsCorrupt",
             &format!("a stored {column} cell is outside its vocabulary"),
         ),
@@ -3266,7 +3241,7 @@ pub(crate) fn projects_store_to_app_error(error: ProjectsError) -> AppError {
         // the same fallback keeps the family label and class-only text
         // — never the `path_key` or id, which are stored,
         // path-derived identifiers on the same SEC-008 surfaces.
-        write_outcome => projects_fallback(
+        write_outcome => d037_fallback(
             "ProjectsError",
             match &write_outcome {
                 ProjectsError::DuplicatePathKey { .. } => {
@@ -3284,20 +3259,6 @@ pub(crate) fn projects_store_to_app_error(error: ProjectsError) -> AppError {
             },
         ),
     }
-}
-
-/// Builds the D-037 fallback with a family label and a fixed,
-/// class-only diagnostic — the shared shape of the two
-/// [`projects_store_to_app_error`] fallback arms (the
-/// `storage_fallback` builder of the settings mappers).
-fn projects_fallback(kind: &str, message: &str) -> AppError {
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some(kind.to_owned()),
-        os_message: Some(message.to_owned()),
-    });
-    app_error
 }
 
 // ---------------------------------------------------------------------------
@@ -4091,7 +4052,7 @@ pub(crate) fn register_project(
             let existing = eunomia_store::projects::find_by_path_key(transaction, &fields.path_key)
                 .map_err(projects_store_to_app_error)?
                 .ok_or_else(|| {
-                    projects_fallback(
+                    d037_fallback(
                         "ProjectsError",
                         "a duplicate path key conflict vanished on the re-read",
                     )
@@ -4247,7 +4208,7 @@ fn occupied_colors(transaction: &rusqlite::Transaction<'_>) -> Result<Vec<Color>
         .into_iter()
         .map(|project| {
             eunomia_core::project_validators::validate_color(&project.color).map_err(|_| {
-                projects_fallback(
+                d037_fallback(
                     "ProjectsCorrupt",
                     "a stored color cell is outside its palette",
                 )
@@ -5350,7 +5311,7 @@ fn assemble_library_tree(read: LibraryRead) -> Vec<LibraryTreeItem> {
 pub(crate) fn library_store_to_app_error(error: eunomia_store::library::LibraryError) -> AppError {
     match error {
         eunomia_store::library::LibraryError::Sql(source) => db::sqlite_error_to_app_error(source),
-        eunomia_store::library::LibraryError::Member { column, .. } => library_fallback(
+        eunomia_store::library::LibraryError::Member { column, .. } => d037_fallback(
             "LibraryCorrupt",
             &format!("a stored {column} cell is outside its vocabulary"),
         ),
@@ -5370,7 +5331,7 @@ pub(crate) fn library_store_to_app_error(error: eunomia_store::library::LibraryE
             );
             app_error
         }
-        write_outcome => library_fallback(
+        write_outcome => d037_fallback(
             "LibraryError",
             match &write_outcome {
                 eunomia_store::library::LibraryError::NotFound { .. } => {
@@ -5414,20 +5375,6 @@ pub(crate) fn library_store_to_app_error(error: eunomia_store::library::LibraryE
             },
         ),
     }
-}
-
-/// Builds the D-037 fallback with a family label and a fixed,
-/// class-only diagnostic — the shared shape of the two
-/// [`library_store_to_app_error`] fallback arms (the
-/// `projects_fallback` builder).
-fn library_fallback(kind: &str, message: &str) -> AppError {
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some(kind.to_owned()),
-        os_message: Some(message.to_owned()),
-    });
-    app_error
 }
 
 /// Renders the editor's Markdown into sanitized preview HTML with the
@@ -6385,11 +6332,11 @@ fn library_write_to_app_error(error: LibraryError, sent_name: &str) -> AppError 
 fn revision_store_to_app_error(error: RevisionError) -> AppError {
     match error {
         RevisionError::Sql(source) => db::sqlite_error_to_app_error(source),
-        RevisionError::Member { column, .. } => library_fallback(
+        RevisionError::Member { column, .. } => d037_fallback(
             "RevisionCorrupt",
             &format!("a stored {column} cell is outside its vocabulary"),
         ),
-        other => library_fallback(
+        other => d037_fallback(
             "RevisionError",
             match &other {
                 RevisionError::NotFound { .. } => {
@@ -7574,6 +7521,82 @@ mod tests {
             assert!(
                 !message.contains("0193a2bb"),
                 "no stored identifier travels in the diagnostic, got: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn unreachable_revision_outcomes_map_to_the_family_fallback_class_only() {
+        // Arrange: the recorder's by-id outcomes — unreachable in
+        // these flows (the row was just written inside the same
+        // transaction on the one connection, D-037) — each carrying a
+        // stored id. The sibling corrupt-cell arm (RevisionCorrupt)
+        // is pinned above; this is the family arm's own pin.
+        let outcomes = [
+            RevisionError::NotFound {
+                id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
+            },
+            RevisionError::NotAnInstruction {
+                id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
+            },
+        ];
+
+        // Act / Assert: the same D-037 fallback with the family label
+        // and class-only text — the id never reaches `params` or
+        // `os_message` (SEC-008's surfaces).
+        for outcome in outcomes {
+            let app_error = revision_store_to_app_error(outcome);
+            assert_eq!(app_error.code, ErrorCode::DbLocked);
+            assert!(app_error.params.is_empty());
+            let details = app_error.details.expect("the details carry the cause");
+            assert_eq!(details.os_kind.as_deref(), Some("RevisionError"));
+            let message = details.os_message.expect("the diagnostic is present");
+            assert!(
+                !message.contains("0193a2bb"),
+                "no stored id travels in the diagnostic, got: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn unreachable_storage_variants_map_to_the_family_fallback_with_the_stored_reason() {
+        // Arrange: the store's error enum is wider than what the
+        // settings and activity-log calls can produce today (they run
+        // on an OPEN, migrated database, so `Open` cannot arrive at
+        // any of the three mappers' `other` arms). The honest wire
+        // answer for an unreachable variant is the recorded D-037
+        // fallback with the family name and the variant's own reason:
+        // unlike a corrupt CELL, a storage-level reason is
+        // infrastructure fact — a path and a code — which rule 8
+        // allows to travel (the class-only rule bites one level down,
+        // at `settings_corrupt_diagnostic` and
+        // `corrupt_cell_diagnostic`, for stored text).
+        let stored = || StorageError::Open {
+            path: "/tmp/eunomia-t378/settings.db".into(),
+            source: rusqlite::Error::InvalidQuery,
+        };
+
+        // Act: the three fallback hands of the same label — the
+        // settings write, the settings read, and the activity log.
+        let write_error = settings_write_to_app_error(stored());
+        let read_error = settings_cell_to_app_error(stored());
+        let log_error = activity_log_to_app_error(stored());
+
+        // Assert: each hand answers the same envelope — the family
+        // label, the variant's own Display text as the reason (paths
+        // and codes may travel; rule 8), nothing interpolated into
+        // `params`.
+        for app_error in [write_error, read_error, log_error] {
+            assert_eq!(app_error.code, ErrorCode::DbLocked);
+            assert_eq!(app_error.message_key, "errors.db_locked");
+            assert!(app_error.params.is_empty());
+            let details = app_error.details.expect("the details carry the cause");
+            assert_eq!(details.os_kind.as_deref(), Some("StorageError"));
+            let message = details.os_message.expect("the reason is present");
+            assert!(
+                message.contains("failed to open or configure database at")
+                    && message.contains("/tmp/eunomia-t378/settings.db"),
+                "the storage reason (path and class) travels, got: {message}"
             );
         }
     }

@@ -332,6 +332,47 @@ impl AppError {
     }
 }
 
+/// Builds the recorded D-037 fallback (DECISIONS.md D-037): the
+/// `E_DB_LOCKED` envelope a database-facing failure carries when no
+/// §10 row names its class — `os_code: None`, the caller's family
+/// label in `os_kind`, the caller's diagnostic in `os_message`. The
+/// fallback is a *recorded registry gap*, not a fit: `E_VALIDATION`
+/// would tell the user to fix their input — a lie about the database —
+/// and `E_DB_CORRUPT` is the lie D-037 already rejected (one bad cell
+/// or transient I/O failure must not force the destructive recovery
+/// screen), so "operation rejected, retry" is the least harmful effect
+/// the twenty codes offer.
+///
+/// This is the ONE `(kind, message)` builder spelling of that
+/// envelope (D-274): the six per-module `(kind, message)` builders it
+/// replaced (`projects_fallback`, four `library_fallback`s,
+/// `dirty_fallback`) were byte-identical and drifted only by naming,
+/// and the `storage_fallback` mapper folded beside them — the same
+/// envelope with the `"StorageError"` label pre-bound and the message
+/// taken from the error's `Display`. The structural unity pin in
+/// `errors_tests.rs` keeps it that way by scanning the workspace for
+/// a second copy of the signature or the exact kind line. The
+/// zero-parameter fixed-label constructions elsewhere in the binary
+/// (`retention.rs`'s shape, the missing-state family, `db.rs`'s join
+/// tail) are the deliberate non-copies D-274 rules real.
+///
+/// The class-only diagnostic discipline (rule 8) lives at the CALL
+/// sites: the kind labels the producing family (`"ProjectsCorrupt"`,
+/// `"LibraryCorrupt"`, …) and the message names the failure class — a
+/// column, a palette, an outcome class — **never the stored value or
+/// key**, because a tampered cell is arbitrary database text and
+/// `os_message` feeds the §10 log line. This builder carries exactly
+/// what it is handed; it does not (and cannot) enforce the discipline.
+pub(crate) fn d037_fallback(kind: &str, message: &str) -> AppError {
+    let mut app_error = AppError::new(ErrorCode::DbLocked);
+    app_error.details = Some(ErrorDetails {
+        os_code: None,
+        os_kind: Some(kind.to_owned()),
+        os_message: Some(message.to_owned()),
+    });
+    app_error
+}
+
 #[cfg(test)]
 mod tests {
     //! Behavior tests of the error contract, through the public surface
@@ -550,5 +591,42 @@ mod tests {
         assert_eq!(details.os_code, None);
         assert_eq!(details.os_kind.as_deref(), Some("InvalidData"));
         assert_eq!(details.os_message.as_deref(), Some("checksum mismatch"));
+    }
+
+    #[test]
+    fn the_d037_fallback_carries_the_recorded_envelope_on_the_wire() {
+        // Arrange: the kind label and class-only diagnostic a call
+        // site hands the builder — realistic strings, not computed
+        // from the code (the mutation-honesty of this suite).
+        let error = d037_fallback(
+            "LibraryCorrupt",
+            "a stored kind cell is outside its vocabulary",
+        );
+
+        // And the whole envelope survives to the §7.10 wire form the
+        // webview and the log line read.
+        let wire = serde_json::to_value(&error).expect("serializing an AppError must work");
+        assert_eq!(wire["code"], serde_json::json!("E_DB_LOCKED"));
+        assert_eq!(
+            wire["details"],
+            serde_json::json!({
+                "os_code": null,
+                "os_kind": "LibraryCorrupt",
+                "os_message": "a stored kind cell is outside its vocabulary"
+            })
+        );
+
+        // The typed half, after the wire read (which borrows whole).
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        assert_eq!(error.code.as_str(), "E_DB_LOCKED");
+        assert_eq!(error.message_key, "errors.db_locked");
+        assert!(error.params.is_empty(), "the fallback interpolates nothing");
+        let details = error.details.expect("the fallback always carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a stored kind cell is outside its vocabulary")
+        );
     }
 }

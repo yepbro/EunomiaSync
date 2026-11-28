@@ -40,7 +40,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::commands::{activity_log_to_app_error, managed_db};
 use crate::db;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
 
 // ---------------------------------------------------------------------------
@@ -190,7 +190,7 @@ fn heading_title_error(error: LibraryFieldError) -> AppError {
             "index",
             index,
         ),
-        _ => library_fallback(
+        _ => d037_fallback(
             "LibraryFieldError",
             "a different library field validator outcome reached a heading command",
         ),
@@ -315,32 +315,21 @@ fn library_error(error: LibraryError) -> AppError {
             error.params.insert("max".to_owned(), max.to_string());
             error
         }
-        LibraryError::Member { column, .. } => library_fallback(
+        LibraryError::Member { column, .. } => d037_fallback(
             "LibraryCorrupt",
             &format!("a stored {column} cell is outside its vocabulary"),
         ),
         LibraryError::InvalidItemOrder { .. }
         | LibraryError::DuplicateOrderId { .. }
-        | LibraryError::UnknownOrderId { .. } => library_fallback(
+        | LibraryError::UnknownOrderId { .. } => d037_fallback(
             "LibraryOrder",
             "the core order did not form an exact library permutation",
         ),
-        _ => library_fallback(
+        _ => d037_fallback(
             "LibraryError",
             "a different library outcome reached a structure command",
         ),
     }
-}
-
-/// The D-037 fallback with a class-only diagnostic.
-fn library_fallback(kind: &str, message: &str) -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some(kind.to_owned()),
-        os_message: Some(message.to_owned()),
-    });
-    error
 }
 
 // ---------------------------------------------------------------------------
@@ -895,4 +884,120 @@ async fn items_move_impl<R: Runtime>(
             Ok(())
         })
         .await
+}
+
+// ---------------------------------------------------------------------------
+// The mapper belt arms (D-274)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    //! The fallback hands of the heading module's two mappers, pinned
+    //! at the mapper level: the arms are unreachable from the heading
+    //! commands (an instruction row in the heading mapper, an
+    //! instruction-title member in the field mapper — the mapping's
+    //! own comments say so), so a synthetic input is the only honest
+    //! drive. The corrupt-cell envelope's end-to-end pin for the
+    //! library family lives in `library_tests.rs` (`library_get`'s
+    //! mapper, the same shared builder).
+
+    use super::*;
+
+    #[test]
+    fn a_corrupt_library_cell_maps_to_the_corrupt_fallback_class_only() {
+        // Arrange: the store's corrupt-cells rejection — a stored
+        // vocabulary member outside the CHECK vocabulary (the D-039
+        // policy; only corruption or a newer app version can produce
+        // it).
+        let stored = LibraryError::Member {
+            column: "state",
+            found: "half-hidden".to_owned(),
+        };
+
+        // Act
+        let app_error = library_error(stored);
+
+        // Assert: the shared D-037 fallback with the family's corrupt
+        // label and the column-only diagnostic — never the stored
+        // value (the T-027 round-2 rule).
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert_eq!(app_error.message_key, "errors.db_locked");
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a stored state cell is outside its vocabulary"),
+            "the diagnostic names the column and class only"
+        );
+    }
+
+    #[test]
+    fn a_broken_order_maps_to_the_order_fallback() {
+        // Arrange: the order arms — the core order did not form an
+        // exact permutation of the library's rows (ALG-060/061's
+        // precondition), an out-of-band data state the heading
+        // commands cannot stage. The stored id must not travel.
+        let stored = LibraryError::UnknownOrderId {
+            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
+        };
+
+        // Act
+        let app_error = library_error(stored);
+
+        // Assert
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryOrder"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("the core order did not form an exact library permutation")
+        );
+    }
+
+    #[test]
+    fn an_unmapped_library_outcome_maps_to_the_family_fallback_without_the_id() {
+        // Arrange: an instruction row reaching the heading mapper
+        // (`NotAnInstruction` is the instruction-side twin of the
+        // mapped `NotAHeading`) — no heading command can produce it.
+        let stored = LibraryError::NotAnInstruction {
+            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
+        };
+
+        // Act
+        let app_error = library_error(stored);
+
+        // Assert
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryError"));
+        let message = details.os_message.expect("the diagnostic is present");
+        assert!(
+            !message.contains("0193a2bb"),
+            "no stored id travels in the diagnostic, got: {message}"
+        );
+    }
+
+    #[test]
+    fn an_unmapped_field_validator_outcome_maps_to_the_field_family_fallback() {
+        // Arrange: the variant-name member — the heading commands
+        // validate heading titles only, so the member cannot arrive;
+        // the mapping stays total without mislabeling a field.
+        let stored = LibraryFieldError::VariantNameEmpty;
+
+        // Act
+        let app_error = heading_title_error(stored);
+
+        // Assert
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryFieldError"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a different library field validator outcome reached a heading command")
+        );
+    }
 }

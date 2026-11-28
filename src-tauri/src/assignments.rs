@@ -35,7 +35,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::commands::{activity_log_to_app_error, managed_db, projects_store_to_app_error};
 use crate::db;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
 
 /// The assignment's one content target on the wire. The tagged enum keeps
@@ -143,16 +143,6 @@ fn field_refusal(field: &str, reason: &str) -> AppError {
     error
 }
 
-fn library_fallback(kind: &str, message: &str) -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some(kind.to_owned()),
-        os_message: Some(message.to_owned()),
-    });
-    error
-}
-
 fn store_error(error: LibraryError) -> AppError {
     match error {
         LibraryError::Sql(source) => db::sqlite_error_to_app_error(source),
@@ -172,11 +162,11 @@ fn store_error(error: LibraryError) -> AppError {
             "instruction_id",
             "the instruction has no active main variant (DB-010)",
         ),
-        LibraryError::Member { column, .. } => library_fallback(
+        LibraryError::Member { column, .. } => d037_fallback(
             "LibraryCorrupt",
             &format!("a stored {column} cell is outside its vocabulary"),
         ),
-        _ => library_fallback(
+        _ => d037_fallback(
             "LibraryError",
             "the library repository refused an outcome these assignment commands do not map",
         ),
@@ -214,7 +204,7 @@ fn custom_text_error(error: LibraryFieldError) -> AppError {
             );
             refusal
         }
-        _ => library_fallback(
+        _ => d037_fallback(
             "LibraryFieldError",
             "a different library field validator outcome reached a custom-text command",
         ),
@@ -611,4 +601,98 @@ async fn assignments_bulk_impl<R: Runtime>(
             })
         })
         .await
+}
+
+// ---------------------------------------------------------------------------
+// The mapper belt arms (D-274)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    //! The fallback hands of the assignment module's two mappers,
+    //! pinned at the mapper level: the arms are unreachable from the
+    //! assignment commands (a heading row, an instruction-title
+    //! member — the mapping's own comments say so), so a synthetic
+    //! input is the only honest drive. The corrupt-cell envelope's
+    //! end-to-end pin for the library family lives in
+    //! `library_tests.rs` (`library_get`'s mapper, the same shared
+    //! builder).
+
+    use super::*;
+
+    #[test]
+    fn a_corrupt_library_cell_maps_to_the_corrupt_fallback_class_only() {
+        // Arrange: the store's corrupt-cells rejection — a stored
+        // vocabulary member outside the CHECK vocabulary (the D-039
+        // policy; only corruption or a newer app version can produce
+        // it).
+        let stored = LibraryError::Member {
+            column: "state",
+            found: "half-hidden".to_owned(),
+        };
+
+        // Act
+        let app_error = store_error(stored);
+
+        // Assert: the shared D-037 fallback with the family's corrupt
+        // label and the column-only diagnostic — never the stored
+        // value (the T-027 round-2 rule).
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert_eq!(app_error.message_key, "errors.db_locked");
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a stored state cell is outside its vocabulary"),
+            "the diagnostic names the column and class only"
+        );
+    }
+
+    #[test]
+    fn an_unmapped_library_outcome_maps_to_the_family_fallback_without_the_id() {
+        // Arrange: a heading row reaching the assignment mapper — no
+        // assignment command can produce it (assignments target
+        // instructions; §2), so the arm is the mapping's totality
+        // belt. The stored id must not travel.
+        let stored = LibraryError::NotAHeading {
+            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
+        };
+
+        // Act
+        let app_error = store_error(stored);
+
+        // Assert
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryError"));
+        let message = details.os_message.expect("the diagnostic is present");
+        assert!(
+            !message.contains("0193a2bb"),
+            "no stored id travels in the diagnostic, got: {message}"
+        );
+    }
+
+    #[test]
+    fn an_unmapped_field_validator_outcome_maps_to_the_field_family_fallback() {
+        // Arrange: the instruction-title member — the custom-text
+        // commands validate variant text only, so the member cannot
+        // arrive; the mapping stays total without mislabeling a
+        // field.
+        let stored = LibraryFieldError::InstructionTitleEmpty;
+
+        // Act
+        let app_error = custom_text_error(stored);
+
+        // Assert
+        assert_eq!(app_error.code, ErrorCode::DbLocked);
+        assert!(app_error.params.is_empty());
+        let details = app_error.details.expect("the details carry the cause");
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryFieldError"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a different library field validator outcome reached a custom-text command")
+        );
+    }
 }
