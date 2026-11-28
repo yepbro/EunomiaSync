@@ -33010,3 +33010,66 @@ crash path (the D-223/D-234 deferred-mock class; the sibling card
 vocabulary-count doc word follows the T-371 diff under rule 10 if the
 file is frozen at that moment). Timing: T-371 lands before T-213 so
 the Activity window never ships over dangling brackets.
+
+### D-247 — T-120 ruling: the advisory `cancelled` answer's ε-window stays — the pre-point answer is not made truthful, the final `sync_run` answer remains the authority — 2026-11-28
+
+Problem: D-210 point 5 and both T-120 review rounds named the window:
+between the pipeline's ONE consultation read and the
+`past_point` latch mark (`SyncCancelSlot`, commands.rs:932-1011; the
+mark at :1729, the command's read at sync_cancel.rs:154), a
+`sync_cancel` arriving in the gap answers `cancelled` while the run
+continues — the consultation already read not-cancelled, so the
+token latch will not be honored past the point of no return. The
+answers `too_late` and `nothing_to_cancel` are always truthful.
+Closing the window structurally means serializing the latch with
+the consultation — reworking the landed D-138/D-147 mechanism.
+
+Ruling (owner, 2026-11-28; the follow-up card 6j582VvV42CVC75P
+closed on the board as v1, no T-number): keep the documented v1
+behavior. The `cancelled` answer is advisory — the wording lives on
+the DTO and in the code (lib.rs:153, sync_cancel.rs:152-154) — and
+the authority is the final `sync_run` answer; the UI's momentary
+optimistic label is corrected by the next poll. A serialization
+rework of a landed, twice-reviewed concurrency mechanism trades a
+machine-scale window for regression risk in the sync-flag zone —
+not worth it. The twin window (the publication gap, D-248) was
+ruled the same day.
+
+Scope guards: nothing changes in code or spec; this entry is the
+record of the accepted limitation.
+
+### D-248 — T-120 ruling: the D-147 publication window stays — a losing start's lease exit can briefly empty the slot over the live winner; the empty window self-heals, a stale token would not — 2026-11-28
+
+Problem: after T-120's round-1 P2-1 fix (`publish_owned`,
+commands.rs:969-974), one window of D-147's publication scheme
+remains: a losing start's pre-take `publish` (set-if-empty) leaves
+its token in the slot; the winner's flag CAS and its
+`publish_owned` re-assertion are separate steps, and the loser's
+lease exit (`clear_if_current`, the ptr-eq guard) can land in that
+gap — the slot is briefly EMPTY over a live run, and a
+`sync_cancel` in the gap answers `nothing_to_cancel`: the pressed
+cancel is lost. The interleaving needs two near-simultaneous starts
+(a double invoke) plus the loser's exit in the microsecond gap plus
+the cancel in the same gap.
+
+Ruling (owner, 2026-11-28; the follow-up card 6j582W24Mg7RXj3P
+closed on the board as v1, no T-number): keep the landed design —
+it is the better side of the available trades. The alternative (a
+loser not clearing its own token) would leave a STALE token over a
+dead start that nothing heals: the winner's `publish_owned`
+overwrites once the winner reaches it, but a winner dying between
+its CAS and its re-assertion would leave the stale token forever,
+and `sync_cancel` would latch a dead token. The empty window
+self-heals microseconds later through the winner's re-assertion; a
+stale token does not self-heal. A cancel lost in the window is
+recoverable by pressing cancel again once the slot re-publishes.
+Narrowing the publication (serializing the publish with the flag
+CAS) would add a lock to the start's hot path for the same
+machine-scale window. The mechanism's docs (commands.rs:900-906)
+and D-210's addendum carry the limitation; the twin advisory window
+was ruled v1 the same day (D-247).
+
+Scope guards: no code change; no characterization pin — a
+method-level interleaving pin would test the implementation, not
+the behavior (the house test rule), and the limitation is already
+documented here and in D-210's addendum.
