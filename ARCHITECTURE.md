@@ -197,10 +197,16 @@ Rust commands are registered through `tauri-specta`:
    registration pins the concrete runtime (`::<tauri::Wry>`).
 2. The command is added to `collect_commands![...]` in
    `src-tauri/src/lib.rs`.
-   The registered set is fifty-three commands — the §7.10 names that
-   are implemented so far, matching the `mode.spec` surface list. It comprises the
-   recovery-screen group of
-   the System module (spec §7.10/D-009): `app_open_data_folder`,
+   The registered set is the §7.10 names that are implemented so far —
+   exactly what `collect_commands!` registers and what the `mode.spec`
+   surface list pins (`src/ipc/mode.spec.ts`). The count is deliberately
+   not restated by hand: the chain is machine-checked end to end — the
+   regeneration test (`export_bindings_are_up_to_date`,
+   `src-tauri/src/lib.rs`) keeps `src/bindings.ts` in sync with the
+   registration, the mock twin's typecheck (D-108) keeps every bindings
+   name mocked, and `mode.spec.ts` compares the mock surface literally.
+   It comprises the recovery-screen group of the System module (spec
+   §7.10/D-009): `app_open_data_folder`,
    `db_backups_list`, `db_restore_backup`, `db_recreate` — the
    System module's `db_verify` (T-131, `src-tauri/src/db_verify.rs`):
    §6.3's invariant check on demand — one `Db::run_with_mirror`

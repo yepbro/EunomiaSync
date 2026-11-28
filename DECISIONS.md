@@ -33649,3 +33649,34 @@ row and D-207's wording — no UI state invented.
 Checks: md-only diff (docs/manual-smoke.md and DECISIONS.md);
 `pnpm format:check` green; suites not run (md-only regime). One
 commit, one review round.
+
+### D-252 — T-374: the manual command count removed from ARCHITECTURE.md — the registered set is defined by its machine pins, never restated by hand — 2026-11-28
+
+Problem: the IPC-contract section's count sentence ("The registered set
+is N commands") was the one manual artifact in an otherwise
+machine-checked chain: every registration required a hand update, and
+whenever a landing missed it the number lied — twice in one cycle main
+understated the true size (four behind before T-329's correction, the
+correction D-189's landing addendum records), and T-135's fifty-third
+registration moved it again. T-329's final report proposed the
+follow-up this task closes; policing the number by hand re-opens the
+same drift class at every future landing.
+
+Solution: the count sentence replaced by the sources of truth — the
+registered set is the §7.10 names implemented so far, exactly what
+`collect_commands!` registers (`src-tauri/src/lib.rs:398`) and what
+`src/ipc/mode.spec.ts`'s literal surface list pins, with the chain's
+machine checks named in place of the number: the regeneration test
+`export_bindings_are_up_to_date` (`src-tauri/src/lib.rs:1321-1340`)
+keeps `src/bindings.ts` in sync with the registration (D-034), the
+mock twin's typecheck (D-108) keeps every bindings name mocked, and
+`mode.spec.ts`'s `toEqual` compares the mock surface literally. No
+number in any spelling remains in the section, so the set can only be
+counted where it is checked. Neighboring sentences untouched (the
+"comprises" antecedent preserved). The triage's proposed cross-language
+registration recount would duplicate these three pins and was not
+added.
+
+Checks: suites not run — md-only diff (the dispatching brief's
+md-only regime); `pnpm format:check` green. One commit, ONE review
+round.
