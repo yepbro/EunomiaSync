@@ -33625,3 +33625,27 @@ seven findings taken:
   mirror) TAKEN_ — the record now names
   `src/ipc/fixtures/generator.ts` and `generator.spec.ts` (the
   mirror's and the length pin's real homes) beside the mock files.
+
+### D-253 — T-370: the manual-smoke S4 item closes D-207's documentation debt — the LIB-024 hint's single-variant suppression is now an explicit check — 2026-11-28
+
+Problem: D-207 ruling 1 hid the LIB-024 hint when an instruction has
+only its main variant, but manual-smoke.md's S4 item still stated the
+hint as a bare LIB-024 state and named no single-variant case. Rule
+11 puts what automation cannot prove in the manual checklist; the
+ruling had no hand-run check.
+
+Source: round-1 review of T-361 (unnumbered finding), carried by card
+T-370 (md-only regime, one review round, no suites).
+
+Solution: S4 prepares a second instruction with only Main and adds
+step 5 (try its main Delete). Its pass criteria split the arms: the
+multi-variant instruction's main Delete stays disabled with "Make
+another variant main first" (LIB-024; D-207's "every other case"),
+while the single-variant instruction's Delete stays disabled with no
+hint and no replacement text (D-207 ruling 1). S4's Source line names
+D-207. Both claims were checked against spec 7.3's LIB-023/024/025
+row and D-207's wording — no UI state invented.
+
+Checks: md-only diff (docs/manual-smoke.md and DECISIONS.md);
+`pnpm format:check` green; suites not run (md-only regime). One
+commit, one review round.

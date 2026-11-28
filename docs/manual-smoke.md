@@ -786,7 +786,7 @@ its history contains create/delete/restore operations.
 ### S4. Choosing a variant
 
 Source: spec §8 S4; §7.3 LIB-017…025; §7.4 MAIN-001…005; D-02; D-13;
-§11.2 cell states.
+D-207; §11.2 cell states.
 
 Pending: the matrix cell selects and the editor's variant list —
 spec §16 M2/M3. The variant commands and `assignment_set` backend are
@@ -794,7 +794,7 @@ registered (T-329/T-331).
 
 **Prepare.** One instruction, two projects, assigned to both (Main).
 Add a second variant (a copy) and an empty one ("Add variant" →
-empty).
+empty). Also create an instruction that has only Main.
 
 **Do.**
 
@@ -804,6 +804,7 @@ empty).
    confirmation names the number of affected projects (LIB-023) —
    while the matrix shows project 1's cell.
 4. Try deleting the main variant, then the last remaining one.
+5. In the instruction with only Main, try the main variant's Delete.
 
 **Pass when.**
 
@@ -820,10 +821,15 @@ empty).
   (LIB-023), project 1's cell refreshed to the main variant, and the
   select no longer offers the dead variant (S4's Alt: the list
   refreshes).
-- The main variant's Delete is disabled with the "Make another variant
-  main first" hint (LIB-024) — which also keeps LIB-025's last-variant
-  guard out of sight: a removable variant is never the last one, so
-  that disable never fires through the UI.
+- In the multi-variant instruction, the main variant's Delete is
+  disabled with the "Make another variant main first" hint (LIB-024)
+  — which also keeps LIB-025's last-variant guard out of sight: a
+  removable variant is never the last one, so that disable never fires
+  through the UI.
+- In the instruction with only Main (step 5), Delete is disabled all
+  the same (LIB-024) but the hint is not shown at all — no alternative
+  text replaces it (D-207). The wording above belongs to the
+  multi-variant case: with another variant present the hint stays.
 
 ### S5. Global edit and edit for a project
 
