@@ -165,12 +165,17 @@ export type HistoryRevision = {
 }
 
 /**
- * One typed block of the static Preview sample the editor's Preview tab
- * renders (T-365): the tab shows template markup shaped like
- * markdown_preview's output (headings, paragraphs, lists, a code block)
- * without any renderer here — the real rendering is markdown_preview's
- * (7.10, SEC-005), a behavior card's. The seed data rides the same
- * DEV-only branch as the rest of the bundle.
+ * One typed block of the file-preview dialog's static sample
+ * (T-366): the dialog renders template markup shaped like
+ * markdown_preview's output (headings, paragraphs, lists, a code
+ * block) without any renderer here — the real rendering is
+ * markdown_preview's (7.10, SEC-005), T-359's behavior card. The
+ * EDITOR's Preview tab no longer rides this type: it renders
+ * markdown_preview's real output since T-190 (D-265), and the
+ * editor's own sample (preview.ts) was removed with it; this type
+ * (and HelpBlock) die together with the seed when the remaining
+ * skeleton surfaces convert. The seed data rides the same DEV-only
+ * branch as the rest of the bundle.
  */
 export type PreviewBlock =
   | { readonly kind: 'heading'; readonly level: 2 | 3 | 4; readonly text: string }

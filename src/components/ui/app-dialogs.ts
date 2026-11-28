@@ -35,7 +35,6 @@ import type {
   BackupRow,
   ExcludedPath,
   LibraryInstruction,
-  PreviewBlock,
   Project,
 } from '../../dev/seed'
 
@@ -74,7 +73,6 @@ export interface AppDialogs {
       readonly projectName?: string
       readonly customText?: string
       readonly customBaseLabel?: string
-      readonly previewBlocks?: readonly PreviewBlock[]
     }
     result: 'save' | 'cancel' | 'close'
   }

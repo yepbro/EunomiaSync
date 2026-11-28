@@ -10,7 +10,7 @@ import { useI18n } from 'vue-i18n'
 import InstructionEditorDialog from '../../components/library/InstructionEditorDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
-import { library, previewSample } from '../seed'
+import { library } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
@@ -31,7 +31,6 @@ dialog.show({
   projectName: 'quotameter',
   customText: toneRow.text ?? '',
   customBaseLabel: 'Response tone — Main',
-  previewBlocks: previewSample,
 })
 </script>
 

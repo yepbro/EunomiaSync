@@ -35542,3 +35542,223 @@ F2's residual (no follow-up card id for the manual-smoke hand-off)
 is the orchestrator's tracking. Checked green after the fixes:
 format, lint, typecheck, 647 tests across 21 files; frozen zones
 still untouched.
+
+### D-265 — T-190: the editor's Preview tab — MarkdownPreview/MarkdownWarnings, the v-html confinement, and the seed-preview sample's removal — 2026-11-28
+
+Problem: the D-15 preview contract ("Preview in the editor
+(pulldown-cmark). Validation gives warnings only (for example, an
+unclosed code fence) and does not block writing") landed in Rust
+(`markdown_preview`: sanitized HTML + warnings) and in the wire
+types, but T-365's editor Preview tab still renders a STATIC seed
+sample (`previewSample`, typed `PreviewBlock` blocks as template
+markup) with the warnings list hard-hidden. The card's "done" names
+component tests: warnings visible, Save available.
+
+Readings (recorded per Rule 1 before the code):
+
+1. The seed types' disposition: `PreviewBlock` and `HelpBlock` STAY
+   in `src/dev/seed/types.ts` today. The ТЗ's "the types are removed
+   together with the seed" reads as their eventual death WITH the
+   seed, not this card's deletion: `PreviewBlock` still feeds the
+   file-preview dialog's skeleton (src/components/projects/
+   FilePreviewDialog.vue + the seed file-preview sample — T-359's
+   future consumer surface) and `HelpBlock` feeds the help article
+   body (src/components/help/ — T-214…218's), and deleting either
+   would break other cards' DEV screens (Rule 10's frozen zones).
+   What THIS card removes is the editor preview's own seed sample
+   (`src/dev/seed/preview.ts` `previewSample`): its only consumers
+   were the three instruction-editor showcases' static Preview
+   sample, which the real `markdown_preview`-backed component
+   replaces — the data would be dead code otherwise. The boundary
+   (the types die with the seed when T-359/T-214…218 convert their
+   surfaces) is recorded here and in the seed types' doc comment.
+2. One render surface, the owner ruling of 2026-11-26: the ONLY
+   place sanitized-backend HTML enters the DOM through `v-html` is
+   src/components/ui/MarkdownPreview.vue (props `html`, `warnings`
+   — the ТЗ's pin). The frontend NEVER sanitizes (SEC-005: the HTML
+   arrives sanitized from Rust — ammonia, raw HTML escaped, no
+   resource-loading elements; the frontend renders it verbatim).
+   The `vue/no-v-html` lint suppression lives in that one file,
+   with the ruling as its comment. A source-scan pin (the
+   project-palette.spec.ts pattern) asserts exactly one `v-html`
+   occurrence across src/ and that its file is MarkdownPreview.vue
+   — both directions falsifiable.
+3. The data flow: the Preview tab (EditorTextTabs) is the container
+   that calls `markdown_preview` through the IPC facade
+   (`ipc.commands.markdownPreview` — D-003: components never import
+   the generated bindings). It previews the dialog's `text` prop —
+   the SELECTED variant's stored text, not the live draft: the
+   draft lives inside VariantTextField with no emit (D-262 reading
+   5's equal-text draft limitation), so the live-draft preview
+   rides the same dialog-wiring follow-up. Refresh policy: on every
+   Preview open and when `text` changes while Preview is active
+   (variant selection is reachable while the tab shows); a
+   request-token guard keeps only the latest answer (a stale
+   response cannot land). No loading surface (the bindings contract
+   puts the render in the milliseconds range) and no error surface
+   (the contract: no `Err` reachable today — a rejection leaves the
+   previous preview standing, the catch is the documented no-op).
+4. The payload types are DERIVED through the sanctioned access
+   point, not duplicated: `Awaited<ReturnType<typeof
+ipc.commands.markdownPreview>>` — the real generated wire type
+   by construction (zero drift), no bindings import (D-003), and no
+   facade edit: src/ipc/** is this task's frozen zone (the parallel
+   window's), so no `MarkdownWarning` re-export line is added
+   there. The kind→locale-key map is typed
+   `Record<WarningKind, CatalogKey>` — a future warning kind fails
+   `vue-tsc` here loudly instead of silently rendering a missing
+   key.
+5. The announcement follows the T-152/D-259 split: ONE persistent
+   visually-hidden polite region in MarkdownWarnings carrying the
+   count message when warnings exist (empty at rest, so the rest
+   state announces nothing), the visible list carrying no live
+   role. The region sits inside the Preview tabpanel, so it is in
+   the accessibility tree whenever the Preview panel is OPEN (the
+   panel is display:none while Edit is active) — the announcement
+   still works where it matters: the panel unhides before the async
+   answer lands, so a message is inserted into an already-visible
+   region. The message changes only on user-triggered panel
+   refreshes (tab switches, variant selection) — not per keystroke
+   (typing lives in the Edit panel) — so the re-announcement
+   concern that shaped D-259's static-message reading does not
+   arise, but the region stays persistent-with-static-per-state per
+   the house split regardless.
+6. No new CSS: the component reuses the mock-up's ported
+   primitives (`.ie-preview`, `.ie-warnings`, `.ie-warnings-list`
+   in instruction-editor.css; `.ps-hint`, `.field-label`,
+   `.visually-hidden` in the shared styles). MarkdownPreview
+   renders the panel's two children exactly as the mock-up's
+   #ie-panel-preview lays them out (the markdown body, then the
+   warnings block).
+7. The mock layer already serves `markdown_preview` (a
+   deterministic paragraph/fence renderer with the SEC-005 escape
+   policy and the one D-15 warning the spec names), so the tab
+   wires over the real command and the component tests drive the
+   same mocked backend e2e will (the vite.config.ts contract) — no
+   fixtures seam needed. The mock is READ-ONLY for this card
+   (frozen zone); its renderer's paragraph/fence-only shape is a
+   documented stand-in, not a pulldown-cmark mirror, and the tests
+   oracle off its deterministic output as the backend contract,
+   not off the component's internals.
+8. A MAIN-034 boundary this card leaves open: in the custom editor's
+   EXTEND mode the spec says "the Preview tab composes the effective
+   cell output" (base variant + supplement, ALG-023), but today the
+   dialog feeds the Preview tab `customText` alone — the preview
+   shows the supplement as-is in both radio modes. The composition
+   needs `variant_get` plus ALG-023 (a behavior card's work, the
+   custom-editor family's); the skeleton dialog predates this card
+   and is DEV-showcase-only today, so the gap is recorded here as
+   that card's follow-up, not silently inherited.
+
+Tests: MarkdownPreview.spec.ts (7 — the payload rendered verbatim
+with innerHTML equality, the no-frontend-sanitization pin whose
+exact-equality oracle includes an attribute-bearing element the
+backend's policy would never emit, the empty rest state, the
+warnings-alongside posture, the per-warning line wording, the
+clean-text hint with a silent region, and the v-html confinement
+source scan across src/ counting OCCURRENCES — falsifiable by a
+second attribute in any file, a second one here, or removing the
+sanctioned one); EditorTextTabs.spec.ts (8 — the unopened panel
+empty, the paragraphs rendered through the mocked command, the
+fence-as-code plus the unclosed-fence warning at its opening line,
+raw HTML arriving as visible text with no element born, the
+clean-text hint, the setProps re-render while active, the
+re-ask-on-reopen, and the out-of-order responses pin — two deferred
+promises resolved newer-first, the stale answer must not land);
+InstructionEditorDialog.spec.ts (2 — the acceptance: warnings
+visible with Save available, and Save available on clean text).
+The oracles are the mock renderer's documented deterministic
+behavior and the spec's own literals, hand-derived per case.
+
+Mutations (each ran red on the named suite and was reverted
+byte-for-byte; the harness snapshot/restore proved the restoration):
+
+(a) the warnings render dropped from MarkdownPreview (the
+MarkdownWarnings child removed) — 3 of MarkdownPreview.spec.ts's
+7 red; (b) `v-html` added to another component's template
+(VariantTextField's .ie-meta paragraph) — the confinement pin
+red (1 of 7); (c) the html path blanked (`v-html="html"`
+removed) — 8 red across MarkdownPreview.spec.ts and
+EditorTextTabs.spec.ts (the render tests AND the pin's
+"exactly one" side); (d) the pin's scan target list emptied (the
+collection replaced with a literal empty list) — the pin red on
+0-found-vs-1-expected, proving the pin is not vacuously green;
+(e) the dialog's Save button disabled — both acceptance tests
+red (the non-blocking posture's sensitivity); (f) the text
+watcher dropped from EditorTextTabs — the prop-path re-render
+test red; (g) the warnings list/hint hidden logic inverted — 5
+red; (h) the announcement region removed — 4 red (the region
+pins in both spec files); (i) the `vue/no-v-html` suppression
+removed from MarkdownPreview.vue — the rule fires (`v-html`
+directive can lead to XSS attack), which is what the documented
+suppression exists to answer; the plain `pnpm lint` gate is
+clean with the suppression in place and the directive is
+consumed (`--report-unused-disable-directives` passes). Review
+round 1 added two more: (j) a component-side scrub inserted
+(`html.replaceAll('<img', '<span')`) — the no-sanitization-pass
+test reds on the exact-equality oracle; (k) the request-token
+guard disabled — the out-of-order-responses test reds (the stale
+answer lands and the `not.toContain('first body')` assertion
+fails).
+
+Checks (all green, exit-code gated): `pnpm lint` 0; `pnpm
+format:check` 0; `pnpm typecheck` 0; `pnpm test` 0 (624 tests, 21
+files — one App.spec timeout flake under a loaded machine passed on
+immediate re-runs, in isolation and in the final full suite). The
+diff carries no .rs file (no cargo run, per the card).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — no
+P0/P1, seven P2/P3, all taken by amend): F1 — the
+no-frontend-sanitization oracle was scrub-proof (`<em>` survives
+any sanitizer) and "verbatim" compared text, not markup; the
+oracles are now exact innerHTML equality, one fixture carrying an
+attribute-bearing element a sanitizer would strip, with mutation
+(j) proving sensitivity; F2 — the request-token guard was a
+recorded invariant with no test; the out-of-order deferred-promise
+test now pins it, mutation (k) red; F3 — the confinement pin
+counted files and a literal spelling, missing a second v-html
+inside MarkdownPreview.vue itself or whitespace spellings; it now
+counts occurrences with `/\bv-html\s*=/` (prose mentions carry no
+equals sign, so no comment stripping is needed) and the reading-2
+wording ("exactly one occurrence") is true as written; F4 — the
+vacuous `findAll('[disabled]')` in the component spec dropped (the
+dialog-level Save pin is the real acceptance and stays); F5 — the
+"at rest" a11y-tree claim corrected: the region is in the tree
+whenever the Preview panel is open (the panel is display:none
+under Edit), the announcement path unaffected (reading 5 and the
+component comment reworded); F6 — this Tests paragraph added
+(D-259/D-262 record one; the inventory is now explicit); F7 — the
+MAIN-034 extend-mode preview composition gap recorded (reading 8)
+as the custom-editor card's follow-up.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT — no findings
+at any severity, all seven round-1 fixes verified LANDED, the
+happy-dom serializer checked for the innerHTML oracle's exactness,
+the race test judged deterministic, the recommendation "merge as
+is"): taken by this record-only amend — no code change on round 2.
+
+The T-149 semantic rebase (the dialog contract landed while this
+card worked; the orchestrator opened the rebase onto f30beb3 and
+resolved the DECISIONS.md union, the four code conflicts resolved
+by this card): the dialog's structural truth is T-149's — the
+component takes the single `dialog: AppDialogOf<'library.editor'>`
+prop and reads the payload through it; every field the card's old
+direct props carried was already in the registry payload (verified
+field by field: instruction, mode, projectName, customText,
+customBaseLabel), so the payload type needed no additions. The
+card's semantic change rides on top: the
+`previewBlocks?: readonly PreviewBlock[]` payload field (present
+only to feed the static-sample pass-through this card removed) is
+deleted from app-dialogs.ts together with the now-unused
+PreviewBlock import — a justified scope extension recorded here;
+the `EditorTextTabs :text :placeholder` usage stays this card's
+(T-149's line still passed the dead field and would fail vue-tsc);
+the three showcases keep T-149's useDialog structure and shed
+`previewSample` from their imports and show() payloads (the
+Custom showcase's payload carries the four custom-mode fields, per
+the registry shape). The acceptance spec is adapted to the
+contract: it mounts through a real `useDialog()` state shown with
+the payload (the owner's shape) — the preview/save assertions are
+semantically unchanged. No reading above changes: the v-html
+confinement, the SEC-005 verbatim render, the tab wiring and the
+announcement split are untouched by the rebase.

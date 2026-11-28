@@ -2,13 +2,13 @@
 // DEV showcase (T-365): the instruction editor in the library-edit
 // mode (UI-003), open on the seed's richest row — "Commit messages"
 // (the main variant first with its badge, two alternatives, the star
-// and Delete gates with the LIB-024 hint). The static Preview sample
-// rides the seed.
+// and Delete gates with the LIB-024 hint). The Preview tab renders
+// markdown_preview's real output over the mock IPC backend.
 import { useI18n } from 'vue-i18n'
 import InstructionEditorDialog from '../../components/library/InstructionEditorDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
-import { library, previewSample } from '../seed'
+import { library } from '../seed'
 
 // The gallery binds the dialog controller on every mounted screen;
 // these roots are not dialogs and declare no such prop, so drop the
@@ -27,7 +27,7 @@ const dialog = useDialog<
   AppDialogs['library.editor']['payload'],
   AppDialogs['library.editor']['result']
 >()
-dialog.show({ instruction: commitRow, previewBlocks: previewSample })
+dialog.show({ instruction: commitRow })
 </script>
 
 <template>

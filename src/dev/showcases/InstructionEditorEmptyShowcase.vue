@@ -9,7 +9,7 @@ import { useI18n } from 'vue-i18n'
 import InstructionEditorDialog from '../../components/library/InstructionEditorDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
-import { library, previewSample } from '../seed'
+import { library } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
@@ -24,7 +24,7 @@ const dialog = useDialog<
   AppDialogs['library.editor']['payload'],
   AppDialogs['library.editor']['result']
 >()
-dialog.show({ instruction: emptyRow, previewBlocks: previewSample })
+dialog.show({ instruction: emptyRow })
 </script>
 
 <template>

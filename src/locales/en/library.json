@@ -36,6 +36,8 @@
       "overLimit": "Over the 262,144-character limit — shorten the text to save.",
       "warningsLabel": "Warnings (do not block saving)",
       "noWarnings": "No Markdown warnings.",
+      "warningUnclosedCodeFence": "Unclosed code block starting at line {line}",
+      "warningsCount": "1 Markdown warning | {count} Markdown warnings",
       "history": "History",
       "cancel": "Cancel",
       "save": "Save"

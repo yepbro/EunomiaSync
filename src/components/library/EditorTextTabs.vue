@@ -7,23 +7,38 @@
 // local state (switching by click; the arrow-key/Home/End navigation
 // is a feature card's). The Edit panel hosts VariantTextField
 // (T-189) — the field, its code-point counter and the over-limit
-// warning are that component's. The Preview panel renders a STATIC
-// sample of typed blocks through props (the real rendering is
-// markdown_preview's, 7.10/SEC-005 — no renderer, no v-html here);
-// the warnings list stays empty with the mock-up's "no warnings"
-// hint.
-import { ref, useId } from 'vue'
+// warning are that component's. The Preview panel hosts
+// MarkdownPreview (T-190, D-15/SEC-005): the tab calls
+// `markdown_preview` through the IPC facade and hands the sanitized
+// HTML and the warnings to the composite — the v-html render and the
+// warnings block live there.
+//
+// The preview follows the dialog's `text` prop — the SELECTED
+// variant's stored text, not the live draft: the draft lives inside
+// VariantTextField with no emit (the equal-text draft limitation,
+// D-262 reading 5), so the live-draft preview rides the same
+// dialog-wiring follow-up. Refresh policy: on every Preview open and
+// when the text changes while Preview is active (variant selection is
+// reachable while the tab shows); a request-token guard keeps only
+// the latest answer, so a stale response cannot land. No loading
+// surface (the bindings contract puts the render in the milliseconds
+// range) and no error surface (the contract: no `Err` is reachable
+// today — a rejection leaves the previous preview standing, the
+// catch is the documented no-op).
+import { ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { PreviewBlock } from '../../dev/seed'
+import { ipc } from '../../ipc'
+import MarkdownPreview from '../ui/MarkdownPreview.vue'
 import VariantTextField from './VariantTextField.vue'
 
-defineProps<{
+/** The markdown_preview payload — the real wire type via the facade. */
+type PreviewPayload = Awaited<ReturnType<typeof ipc.commands.markdownPreview>>
+
+const props = defineProps<{
   /** The text field's value (the dialog's selected variant's text). */
   readonly text: string
   /** The text field's placeholder (mode-dependent in the dialog). */
   readonly placeholder: string
-  /** The static Preview sample (typed blocks from the seed). */
-  readonly previewBlocks: readonly PreviewBlock[]
 }>()
 
 const { t } = useI18n()
@@ -35,6 +50,40 @@ const previewPanelId = useId()
 
 /** Which panel is open; Edit is the mock-up's initial tab. */
 const activeTab = ref<'edit' | 'preview'>('edit')
+
+/** The last markdown_preview answer: empty until the first open. */
+const previewHtml = ref('')
+const previewWarnings = ref<PreviewPayload['warnings']>([])
+
+/** The latest in-flight request; only its answer may land. */
+let previewRequest = 0
+
+const refreshPreview = async (): Promise<void> => {
+  const request = ++previewRequest
+  let answer: PreviewPayload
+  try {
+    answer = await ipc.commands.markdownPreview(props.text)
+  } catch {
+    // Unreachable per the command's contract (the pipeline is
+    // total); keeping the previous preview beats blanking the panel.
+    return
+  }
+  if (request === previewRequest) {
+    previewHtml.value = answer.html
+    previewWarnings.value = answer.warnings
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'preview') void refreshPreview()
+})
+
+watch(
+  () => props.text,
+  () => {
+    if (activeTab.value === 'preview') void refreshPreview()
+  },
+)
 </script>
 
 <template>
@@ -82,22 +131,6 @@ const activeTab = ref<'edit' | 'preview'>('edit')
     :aria-labelledby="previewTabId"
     :hidden="activeTab !== 'preview'"
   >
-    <div class="ie-preview">
-      <template v-for="(block, index) in previewBlocks" :key="index">
-        <h2 v-if="block.kind === 'heading' && block.level === 2">{{ block.text }}</h2>
-        <h3 v-else-if="block.kind === 'heading' && block.level === 3">{{ block.text }}</h3>
-        <h4 v-else-if="block.kind === 'heading' && block.level === 4">{{ block.text }}</h4>
-        <p v-else-if="block.kind === 'paragraph'">{{ block.text }}</p>
-        <pre v-else-if="block.kind === 'code'"><code>{{ block.text }}</code></pre>
-        <ul v-else-if="block.kind === 'list'">
-          <li v-for="item in block.items" :key="item">{{ item }}</li>
-        </ul>
-      </template>
-    </div>
-    <div class="ie-warnings">
-      <span class="field-label">{{ t('library.editor.warningsLabel') }}</span>
-      <ul class="ie-warnings-list" hidden></ul>
-      <p class="ps-hint">{{ t('library.editor.noWarnings') }}</p>
-    </div>
+    <MarkdownPreview :html="previewHtml" :warnings="previewWarnings" />
   </div>
 </template>

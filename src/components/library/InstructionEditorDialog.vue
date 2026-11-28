@@ -178,11 +178,7 @@ const onClose = (raw: string): void => {
             </p>
           </div>
 
-          <EditorTextTabs
-            :text="editorText"
-            :placeholder="placeholder"
-            :preview-blocks="payload.previewBlocks ?? []"
-          />
+          <EditorTextTabs :text="editorText" :placeholder="placeholder" />
         </div>
       </div>
 

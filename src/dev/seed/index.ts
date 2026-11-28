@@ -17,10 +17,11 @@ export * from './projects'
 export * from './library'
 export * from './assignments'
 export * from './settings'
-/* The library family's additions (T-365): the history panel's demo
-   revisions and the static Preview sample. */
+/* The library family's addition (T-365): the history panel's demo
+   revisions. The editor Preview's static sample (preview.ts) left
+   with T-190: the tab renders markdown_preview's real output
+   (D-265). */
 export * from './history'
-export * from './preview'
 /* The projects family's additions (T-366): the scan walk's end state
    and its three result groups, the archived projects, the exclusions,
    the Backups-tab rows and the file-preview sample. */
