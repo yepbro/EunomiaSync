@@ -37986,3 +37986,115 @@ message)` builders, the mapper folded beside them.
   matches at message granularity — pre-existing representative coverage
   (the card's arms are the builder call sites, each of which has a pin),
   and the family texts share one label and one class-only discipline.
+
+### D-280 — T-165: the archive confirmation adopts the shared renderer — `ArchiveProjectDialog.vue` converted from the inert skeleton onto `ConfirmDialog` (the typed-name gate live through the renderer's machinery), the domain result translated at the hide seam — 2026-11-28
+
+Problem: the archive confirmation (PRJ-013…018, UI-010, NFR-021) was
+the T-366 skeleton stage's inert wrapper — the right markup, but the
+confirm button permanently `disabled` and the field unwired; T-150's
+shared renderer (D-276) landed the disabled-until-match gate for all
+nine confirm call sites, and this card converts the archive wrapper
+onto it.
+
+Solution: the wrapper KEEPS its owner-facing contract (T-149/D-276's
+adoption map) — `Dialog<ArchiveProjectPayload, ArchiveProjectResult>`
+with the payload `{ projectName, origin }` and the domain result
+`'cancel' | 'archive' | 'close'` — and composes the renderer's payload
+from its catalog strings: title, the explanation line (intro + the
+PRJ-017 scan clause + the way back), both labels, `tone: 'danger'`
+(the mock-up's btn-danger arm), `confirmName: projectName` and
+`nameLabel` — the name-confirmation union arm. The gate (trimmed
+symmetric comparison, fail-closed empty target, fresh-opening reset)
+and the Enter-in-the-field confirm are the renderer's own machinery —
+none of it re-implemented here. An adapter object projects the owner's
+Dialog onto the renderer's: getters for open/payload/result, and hide()
+is THE TRANSLATION SEAM — `'confirm'` resolves the owner's
+`'archive'`, `'cancel'`/`'close'` pass through; `show()` throws (the
+owner drives show, the renderer only reads and hides). Readings
+recorded (Rule 1):
+
+- **The payload stays `{ projectName, origin }` — no project id.**
+  The gate needs the exact name, PRJ-017's clause needs the origin;
+  the id (the store action's address, D-112's identity rule) has no
+  caller today — the seed's `Project` carries none and the wrapper's
+  only open site is the dev showcase. The matrix/consumer card that
+  opens the dialog owns the call site and widens the payload when it
+  wires the store's archive action; widening now would force a fake id.
+- **The store's archive ACTION is not wired here.** The card's
+  acceptance names the gate and the Enter path alone (this card is the
+  dialog); the 'archive' result is the future consumer card's trigger.
+- **"Matches exactly" = the renderer's trimmed, fail-closed gate.**
+  UI-010's wording is implemented by D-276's recorded semantics (the
+  demo's trimmed comparison, hardened symmetric + fail-closed); the
+  wrapper passes the name verbatim and does not re-interpret it.
+- **The explanation is the composed single line, string arm.** One
+  `<p class="modal-text">` (the mock-up's shape); the `#message` slot
+  stays unused — no block content. The scan clause sits between the
+  intro and the way back exactly as the demo composes it (app.js
+  ~3280).
+- **Re-show with the identical payload object while staying open**
+  produces no reset signal (the composed ConfirmPayload does not
+  recompute) — D-276's recorded ownerless case applies unchanged;
+  every caller constructs its payload inline.
+
+Showcase: `ArchiveProjectShowcase.vue` unchanged in code (the contract
+is stable); its comment and the `dev.showcase.projectsArchiveHint` key
+updated — the gate is live now (the confirm enables on the exact
+match, Enter confirms). The dev.json copy is the only locale change;
+`projects.archive.*` itself was already the finished copy.
+
+Tests: `ArchiveProjectDialog.spec.ts`, 15 pins, the wrapper exercised
+through its public contract with the REAL renderer underneath (no
+renderer mocking): the copy pins (the three spec facts — folder not
+touched, assignments kept, taking part in syncs; the way back naming
+"Archived projects"; the named project opening the line), the PRJ-017
+arm (scan gains the exclusions clause, manual carries none), the
+field's label association, the danger tone, the opening focus hand-
+over; the gate (disabled at rest — the acceptance's "without the name
+archiving is impossible", a wrong name stays shut, the exact name
+enables, the target is the payload's name — another real project's
+name is a non-match); the results (Enter with the exact match closes
+with 'archive' — the FULL path pinned end to end: the field's Enter →
+the gated confirm → the form's explicit submission → the translation
+→ the owner result, happy-dom's explicit path per D-276 round 2; Enter
+with a non-match leaves the dialog open with no result; a real
+confirm click closes with 'archive'; cancel click → 'cancel'; Esc →
+the canonical 'close'). Mutation-verified (each reverted byte-for-
+byte, sha256-checked, suite green after restore; exit codes
+recorded): M1 the payload loses `confirmName`/`nameLabel` (the
+plain-mode regression — the confirm enabled at rest) → 9 pins red
+(exit 1); M2 hide passes the raw result through (no 'archive'
+translation) → both 'archive' result pins red (exit 1); M3 the way
+back dropped from the line → the way-back pins red (2 pins — the
+manual arm's and, since round 1's P3-2 fix, the scan arm's; re-run
+against the amended suite at the round-2 review's finding, exit 1);
+M4 the
+scan clause dropped → the PRJ-017 pin red (exit 1); M5 `confirmName`
+hardcoded ('EunomiaSync' instead of the payload's name) → the
+gate-target pin red (exit 1).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, REQUEST CHANGES, 0×P0
+0×P1 1×P2 3×P3, report /tmp/opencode/t-165/review-r1.md): all four
+findings taken by amend. P2-1 (the adapter's `result` getter projected
+the owner's null — open / never closed — onto the canonical 'close',
+conflating "not closed yet" with Esc; latent today — ConfirmDialog
+never reads result — but the seam must be a faithful projection) → the
+getter passes null through and maps only 'archive'→'confirm',
+cancel/close verbatim. P3-1 (the composed cancelLabel never asserted —
+a dropped key would ship an empty Cancel button) → the label pin in
+the danger-arm test. P3-2 (the scan arm asserted only the exclusions
+substring — the way back and the named project unpinned there) → both
+pins added to the PRJ-017 test. P3-3 (the header's mock-up citation
+3140–3162 was stale — the #archive-dialog block ends at 3155) → the
+range corrected. Rejected: none.
+
+Review round 2 (opencode-go/hy4-flash-free, APPROVE, 0×P0 0×P1 0×P2
+1×P3, report /tmp/opencode/t-165/review-r2.md; verdict text: all four
+round-1 fixes verified present and correct, the whole change
+behaviorally sound, green): the one finding taken by amend. P3-1 (the
+record above — M3's mutation count went stale after the round-1 P3-2
+fix: two way-back pins exist, the line said one) → M3 RE-RUN against
+the amended suite (not re-recorded from reading): 2 pins red, exit 1,
+the mutation reverted byte-for-byte (sha256-checked). The commit
+message's M3 half-sentence stays "the way back dropped" without a
+count — the true count lives here. Rejected: none.

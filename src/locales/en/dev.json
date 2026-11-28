@@ -47,7 +47,7 @@
       "projectsExcluded": "Excluded paths (PRJ-013…018)",
       "projectsExcludedHint": "The seed's demo list; Remove is inert — the removal flow is a behavior card's.",
       "projectsArchive": "Archive confirmation (UI-010)",
-      "projectsArchiveHint": "The seed's first project named through the payload — the mock-up's \"Placeholder.\" fallback is gone.",
+      "projectsArchiveHint": "The seed's first project named through the payload; the typed-name gate is live (T-165) — the confirm enables on the name's exact match, Enter in the field confirms.",
       "projectsRestore": "Restore project confirmation (UI-010)",
       "projectsRestoreHint": "The seed's first archived project named through the payload.",
       "projectsRemoveExclusion": "Remove exclusion confirmation (UI-010)",

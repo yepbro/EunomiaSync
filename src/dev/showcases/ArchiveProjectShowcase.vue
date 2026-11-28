@@ -1,8 +1,11 @@
 <script setup lang="ts">
-// DEV showcase (T-149): the archive confirmation (UI-010) on the
+// DEV showcase (T-149/T-165): the archive confirmation (UI-010) on the
 // seed's demo project — the name arrives through the payload (the
 // Placeholder fallback is gone); a scan-origin project would add the
-// PRJ-017 exclusions clause.
+// PRJ-017 exclusions clause. Since the T-165 adoption the dialog is
+// live: the confirm button enables on the typed name's exact match,
+// Enter in the field confirms, and the domain result lands on the
+// dialog object ('archive' | 'cancel' | 'close').
 import { useI18n } from 'vue-i18n'
 import ArchiveProjectDialog from '../../components/projects/ArchiveProjectDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
