@@ -33102,6 +33102,7 @@ with the signal in hand.
 
 Scope guards: nothing changes in code; the covered copy-record
 window and the D-088/retention behaviors stand unchanged.
+
 ### D-246 — T-373: the mode-copy comment's vanished-target parenthetical corrected — rename(2) recreates a vanished destination from the phase-1 snapshot, it does not fail at the replace — 2026-11-28
 
 Problem: D-242's round-1 review addendum (P3-4) discovered, while
