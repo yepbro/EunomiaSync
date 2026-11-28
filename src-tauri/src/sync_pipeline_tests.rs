@@ -93,11 +93,19 @@
 //! new spelling.
 //!
 //! Watch waits are condition polls and the event assertion is a set —
-//! never a pass-count slot. A fixture file written before the service
-//! spawns can be delivered after the stream starts (FSEvents on
-//! macOS) as one extra, silent partial pass; such a pass is
-//! verdict-neutral here, so no assertion can observe it (DECISIONS.md
-//! D-183).
+//! never an absolute pass-count slot, and never a count DELTA either:
+//! the pipeline writes each target as a temp file plus rename, the
+//! debouncer keeps per-target queues, and no bound over pass
+//! completions proves every write window has closed. The deletion
+//! test's create-batch flush is therefore observed as QUIESCENCE — a
+//! full [`crate::ipc_tests::converge_startup_watch`] drain (the D-181
+//! round) after the run, whose quiet window means no pass ran at all.
+//! A fixture file written before the service spawns can still be
+//! delivered after the stream starts (FSEvents on macOS) as one extra,
+//! silent partial pass; such a pass is verdict-neutral here, so no
+//! assertion can observe it (DECISIONS.md D-183), and the drain rounds
+//! absorb it. The settled verdict-quiets observe a pass completion (an
+//! awaited probe's ack, the T-326 method, D-227), not a clock.
 //!
 //! Two more boundaries are stated rather than implied. The creation
 //! marker's zone NAME is checked for shape only (an IANA-looking token,
@@ -148,6 +156,7 @@ use crate::db::{
 use crate::dirty_recalc::library_seed_error_for_tests;
 use crate::errors::{AppError, ErrorCode};
 use crate::file_watch::{self, FileChangedEvent, FileWatchState, ProjectFileChange};
+use crate::ipc_tests::converge_startup_watch;
 
 // ---- the spec's literals ---------------------------------------------------
 
@@ -175,11 +184,6 @@ const MARKER_SLACK_SECONDS: i64 = 60;
 /// The test debounce: the production 300 ms of SYS-007 is pinned by the
 /// watch service's own suite; a short window keeps this suite quick.
 const DEBOUNCE: Duration = Duration::from_millis(40);
-
-/// A quiet window for the debouncer to settle — the LOWER bound of a
-/// "nothing further happens" check (a late write can only be missed,
-/// never invented).
-const SETTLE: Duration = Duration::from_millis(300);
 
 /// The label of the repository group inside the `TempRepos` base.
 const REPOS_LABEL: &str = "eunomia-t126";
@@ -1079,8 +1083,10 @@ fn wait_for_verdicts(world: &World, expected: &[(usize, bool, bool)]) {
 }
 
 /// Asserts the watch service's verdicts are ALREADY the expected ones —
-/// for a service that has settled (the run's own awaited after-sync
-/// pass, or a debounce window that has elapsed).
+/// for a service whose quieting has been OBSERVED (the run's own
+/// awaited after-sync pass, or an awaited probe pass over the settled
+/// world — the T-326 method, D-227), never on a debounce window that
+/// has merely elapsed.
 fn assert_verdicts(world: &World, expected: &[(usize, bool, bool)], what: &str) {
     assert!(
         verdicts_hold(world, expected),
@@ -1727,11 +1733,25 @@ fn a_watch_event_flips_the_externally_modified_state_and_never_writes_a_file_in_
     );
     run_sync(&world, None);
     let synced = all_targets(&world);
-    // The run's own writes raised watch events too. Let the debouncer
-    // settle on them: a settled service reads every project clean, and
-    // the files are exactly what the run left — those events wrote
-    // nothing back either.
-    std::thread::sleep(SETTLE);
+    // The run's own writes raised watch events too. Their settling is
+    // OBSERVED, not slept for (the T-326 method, D-227): one awaited
+    // full probe pass — the same seam the run itself awaits. The
+    // Refresh joins the service loop's queue behind any pending
+    // debounced batch, and the pass re-reads every watched target from
+    // the disk the run left, so the ack proves a pass has already
+    // derived the settled verdicts — a settled service reads every
+    // project clean — and the probe's own diff, asserted empty, is the
+    // re-diff oracle beside them. The probe's await carries no budget —
+    // the same unbounded ack the run itself holds (the D-137 hang
+    // note) — so a verdict is never read mid-flight.
+    let settle_diff =
+        tauri::async_runtime::block_on(file_watch::refresh_after_sync(world.app.handle()))
+            .expect("the settle probe must answer Ok");
+    assert!(
+        settle_diff.is_empty(),
+        "the settle probe re-diffed the run's own world: expected no \
+         further changes, got {settle_diff:?}"
+    );
     assert_verdicts(
         &world,
         &[(0, false, false), (1, false, false), (2, false, false)],
@@ -1786,9 +1806,22 @@ fn a_watch_event_flips_the_externally_modified_state_and_never_writes_a_file_in_
     );
 
     // Display-only: the files still hold the external bytes — nothing
-    // merged in, nothing written back — also after the debouncer had
-    // every chance to react.
-    std::thread::sleep(SETTLE);
+    // merged in, nothing written back — also after every debounced
+    // batch the edits raised has been consumed. The same awaited probe
+    // is the happens-before edge (D-227): its Refresh queues behind
+    // any straggler batch, so the ack proves the pass that re-read the
+    // edited bytes has completed — a stale route's re-emission, had a
+    // regression produced one, landed inside it and is on the wire
+    // below — and the probe's empty diff is the settled re-diff: no
+    // pass over the current disk has anything further to report.
+    let settle_diff =
+        tauri::async_runtime::block_on(file_watch::refresh_after_sync(world.app.handle()))
+            .expect("the settle probe must answer Ok");
+    assert!(
+        settle_diff.is_empty(),
+        "the settle probe re-diffed the settled verdicts: expected no \
+         further changes, got {settle_diff:?}"
+    );
     assert_eq!(
         all_targets(&world),
         external,
@@ -1834,6 +1867,13 @@ fn a_target_deleted_outside_the_app_is_recreated_in_schemes_a_and_c_while_scheme
         BaseName::ClaudeMd,
         Some(B_OLD_BLOCK),
     );
+    // The quiescent pass baseline (the D-181 drain): the world's
+    // fixture writes precede the service spawn, but FSEvents can still
+    // deliver them as one extra, verdict-neutral pass AFTER the stream
+    // started — this first drain absorbs any such straggler before the
+    // run. Project 1's target is the probe's file: it exists before
+    // the first run (the fenced scheme-B fixture).
+    converge_startup_watch(&world.app, &world.project(1).target);
     let first = run_sync(&world, None);
     assert_eq!(statuses(&first), ["written", "written", "written"]);
     let b_stamps = stamps(&world, 1);
@@ -1841,7 +1881,22 @@ fn a_target_deleted_outside_the_app_is_recreated_in_schemes_a_and_c_while_scheme
         b_stamps.0.is_some(),
         "the premise: scheme B was stamped by the run that wrote it"
     );
-    std::thread::sleep(SETTLE);
+    // The run's writes raised debounced watch events, and the deletions
+    // below must open a FRESH debounce window: notify-debouncer-full
+    // 0.7.0 drops a file's whole pending queue when the file was
+    // created inside the window it is removed in (the D-227 fact — a
+    // deletion that cancels its own create batch is never delivered at
+    // all). A pass COUNT cannot prove that separation: the pipeline
+    // writes each target as a temp file plus rename, the debouncer
+    // keeps per-target queues, and one observed reaction pass proves
+    // ONE batch flushed — a later target's create window can still be
+    // open when any count bound is met. So the quieting is observed as
+    // QUIESCENCE, not counted: a second drain holds a full QUIESCENCE
+    // window in which NO pass may run — every per-target write window
+    // (one test debounce) has closed when it returns — and the rounds
+    // restart on any straggler, pre-spawn deliveries included. The
+    // deletions below then open fresh windows deterministically.
+    converge_startup_watch(&world.app, &world.project(1).target);
     drain(&events);
 
     // The deletions, completely outside the app.

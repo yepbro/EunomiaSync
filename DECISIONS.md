@@ -35198,3 +35198,172 @@ full workspace run. `pnpm format:check` gates this entry. No frontend
 file changed; the frozen zones untouched (the diff is exactly the seven
 in-zone files: DECISIONS.md, backup_name.rs, backup.rs,
 backup_retention.rs, backups.rs, backups_tests.rs, sync_phase2.rs).
+
+### D-261 — T-389: `sync_pipeline_tests`' three SETTLE verdict-settles go deterministic — the T-326 method: each quieting is OBSERVED (an awaited probe pass whose ack and asserted-empty diff are the happens-before edge; the deletion test's create-batch flush observed as a full post-run quiescence drain, the D-181 round), the 300 ms sleeps and the `SETTLE` constant deleted — 2026-11-28
+
+Source: T-326's recorded follow-up (D-227's out-of-scope remainder named
+"`sync_pipeline_tests`' `SETTLE` verdict-settles, where the same
+awaited-seam technique applies"); the 2026-11-28 triage took it as
+T-389. The grep inventory reconciles as THREE physical sites — the
+`wait_until` poll jitter (10 ms inside a condition poll, the condition
+is the oracle) is not a settle — all three converted, none deferred:
+every site had an observable seam already exposed by the service, no
+production code needed.
+
+The foundational edge, re-verified in this branch's source (base
+f6b8eb6) rather than inherited from D-227: `file_watch.rs`'s service
+loop runs a debounced batch through `refresh_pass` — whose
+`finish_pass` EMITS the `state://file-changed` event (`:1093`) before
+`state.record` (`:1098`) — and only then `note_pass()` (`:1352`); the
+Refresh arm notes (`:1330`) before it acks (`:1332`). So an awaited
+`refresh_after_sync` (pub(crate), `:1409` — the same seam `sync_run`
+awaits exactly once per run, commands.rs `:1892`) proves every emission
+of every completed pass has already landed on the test's mpsc channel,
+and the loop's drain subsumes any file batch queued behind the Refresh
+into the probe's own full pass. The probe's diff is returned WITH the
+ack, not observed through a side channel.
+
+Per site (base line → today's shape):
+
+- **S1** `a_watch_event_flips…` (`:1734`): the run's own writes'
+  settling — became the awaited probe pass: its Refresh queues behind
+  any pending debounced batch, the pass re-reads every watched target
+  from the disk the run left, so the ack proves a pass has already
+  derived the settled verdicts; the probe's diff asserted empty is the
+  re-diff oracle beside the (unchanged) clean-verdicts and
+  wrote-nothing-back asserts.
+- **S2** same test (`:1791`): the display-only silence after the
+  flips — became the same awaited probe (queued behind any straggler
+  batch; the ack proves the pass that re-read the edited bytes
+  completed, so a stale route's re-emission had to land inside it),
+  the empty diff asserted, then the unchanged `all_targets` and
+  wire-drain-empty asserts.
+- **S3** `a_target_deleted…` (`:1844`): the LOAD-BEARING sleep — it
+  was separating the first run's create window from the test's
+  deletions by timing luck (300 ms sleep against a 40 ms debounce);
+  notify-debouncer-full 0.7.0 cancels a file created and removed
+  inside one window outright (the D-227 fact), so without the
+  separation the deletion is never delivered at all. The translation:
+  `converge_startup_watch` (reused over the established `pub(crate)`
+  path — the project_update_tests precedent for exactly this
+  pre-spawn-fixture straggler class) twice — once before the run to
+  absorb FSEvents' pre-spawn deliveries (D-183's class), once AFTER
+  it: a full drain round whose QUIESCENCE window passes only when NO
+  pass runs for 300 ms, which is what proves every per-target write
+  window the run's temp+rename writes opened has closed — the
+  deletions then open fresh windows deterministically. (The original
+  shape — a pass-count delta `settled + 2` over the first drain's
+  quiescent baseline — was superseded by the round-1 fix below: the
+  pipeline writes each target as a temp file plus rename, the
+  debouncer keeps PER-TARGET queues, and the count bound was met by
+  the first reaction pass while a later target's create window was
+  still open — a ~17 % solo red at the 30 s deadline, the exact
+  false-red the audit asked for.)
+
+Docs updated in the same change (rule 11): the module doc's watch-wait
+paragraph states the sanctioned shape (condition polls and set
+assertions; never an absolute count slot, and — since the round-1
+fix — never a count DELTA either, for the per-target-queue reason
+above; the deletion test's flush is observed as quiescence), and
+`assert_verdicts`' doc states the observed-quieting precondition — a
+merely-elapsed debounce window no longer qualifies a "settled" assert.
+
+Mutation runs (each scaffolding reverted and verified byte-identical
+against the saved translation; test-side edits only — no production
+file touched for any mutation):
+
+- **M-C** (spurious emission through the production `Event::emit`
+  path, injected immediately before site 2's drain-empty assert): RED
+  at "the settled verdicts emit nothing more" (mutation-era `:1837`),
+  exit 101 — the assert sits after the observed edge and sees the
+  wire.
+- **M-B1** (site 1 restored to `sleep(300)`, DEBOUNCE 500 ms): GREEN
+  with `pass_count=2` printed before AND at the settle assert — the
+  reaction pass had not run; the "settled verdicts" assert held
+  vacuously. Stated per rule 4's disjunction: at site 1 the
+  restore-sleep mutation cannot express red in a green suite (a
+  correct pipeline only waits longer), so the mutation's verdict is
+  the second arm — the sleep form's discriminating power provably
+  gone (the card's false-green class, reproduced) — while site 3's
+  M-A1 below is the literal red.
+- **M-B2** (translated site 1, same DEBOUNCE 500 ms): GREEN with
+  `pass_count=3` at the assert — the probe pass over the run's writes
+  observed complete before the assert. Same scenario, the edge instead
+  of the clock.
+- **M-A1** (site 3 restored to `sleep(300)`, DEBOUNCE 500 ms): RED at
+  `wait_for_verdicts`' 30 s deadline ("timed out waiting for the watch
+  service to record the expected verdicts", 31.3 s, exit 101) — the
+  deletion cancelled its own create batch (the D-227 debouncer fact);
+  the separation the sleep sold was luck at 40 ms and nothing at
+  500 ms. This is the card's rule-4 phrasing expressed literally: the
+  restored sleep reddens.
+- **M-A2** (site 3's then-delta shape, same DEBOUNCE 500 ms): GREEN in
+  2.2 s — recorded against the superseded delta shape (the round-1
+  fix replaced it; the run's honesty stands, its shape does not).
+
+The layer-1 producer mutation (D-227's diff-equality-guard force)
+was NOT run against the shared tree — parallel executors run cargo
+against it now — but WAS run in an isolated clone of this branch
+(the review's own demonstrated-safe form), at the same commit: the
+guard at `file_watch.rs:483` forced never-equal, every pass reports
+every verdict — the flips test reddened AT site 1's new probe assert
+("the settle probe re-diffed the run's own world", `:1746` in the
+clone, exit 101): the empty-diff oracle arrives with the ack and is
+falsifiable. Site 2's own probe assert is unreachable under this
+mutation — the flips it rides are reported with spurious siblings
+upstream, and the seen-set assert reddens first (D-227's recorded
+upstream-catch pattern; the tests have teeth either way). Site 3's
+shape asserts no diff, so it has nothing for this mutation to bite;
+its reality is the M-A1 red plus the review reproduction below.
+
+Timing: the module's 20 tests, `--test-threads=2`, 1.35 s (all three
+300 ms sleeps left; two probe passes and two converge rounds — each
+bounded by its own 300 ms quiescence window, D-181's sanctioned drain
+— came in).
+
+Round-1 review addendum (D-261, same task; report
+`/tmp/opencode/t-389/review-r1.md`, deepseek-v4.1-flash, VERDICT:
+CHANGES REQUESTED — 1 × P0, 1 × P2, 3 × P3; the reviewer independently
+re-verified the loop-ordering edge in the current source, the
+three-site inventory, the zone discipline, and re-ran fmt, clippy,
+doc tests and the module suite) — findings processed:
+
+- **P0 (site 3's `settled + 2` delta did not prove the separation —
+  the pipeline writes each target as a temp file plus rename, the
+  debouncer keeps per-target queues, and the bound was met by the
+  first reaction pass while a later target's create window was still
+  open; the deletion then cancelled outright and the test burned the
+  30 s deadline — the deadline AS oracle, the exact false-red the
+  audit asked for) TAKEN.** The reviewer's evidence: 5/30 solo reds,
+  1/3 at the card's own `--test-threads=2` invocation, base commit
+  30/30 green under the same loop, mechanism observed by
+  out-of-tree instrumentation (the third target's create never
+  reached the debouncer's output); reproduced on this tree before the
+  fix (1/12 solo reds, identical `:1039` deadline panic). The fix:
+  the delta wait deleted, a SECOND `converge_startup_watch` drain
+  added after the run — its QUIESCENCE window (no pass for 300 ms)
+  is the observed proof that every per-target write window has
+  closed; the first drain keeps absorbing pre-spawn strays. Post-fix
+  verification: 15/15 solo greens (the broken shape failed 1/12 on
+  this tree), sites 1–2 3/3. The module doc and this entry's S3
+  bullet, docs paragraph and timing note restated to the
+  quiescence shape (the D-227 superseded-pointer posture for the
+  superseded delta).
+- **P2 (the docs and this entry asserted a determinism the delta
+  code did not have) TAKEN** — subsumed by the P0 fix's restatements
+  above.
+- **P3 (site 1's comment claimed a stuck probe "would surface at the
+  await" — `refresh_after_sync`'s await is unbounded, only the
+  mutation twin is budgeted) TAKEN** — the comment now says the
+  await carries no budget, the D-137 hang note's own phrasing.
+- **P3 (the timing note's "two 300 ms sleeps left" was wrong either
+  way — three sleeps existed) TAKEN** — the note now says all three,
+  and counts the two converge rounds.
+- **P3 (the layer-1 mutation's recorded justification was sound as a
+  safety argument but not as evidence — an isolated clone would have
+  run it, and it is the only thing that reddens the new empty-diff
+  asserts; M-B1's green-vacuous reading was not stated as rule 4's
+  disjunction explicitly) TAKEN** — the layer-1 run recorded above
+  (isolated clone, red at site 1's probe assert, the upstream-catch
+  pattern for site 2), and M-B1's bullet now states the disjunction
+  explicitly (M-A1 is the literal red, M-B1 the provably-gone arm).
