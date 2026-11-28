@@ -32,7 +32,8 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import VariantPopover from './VariantPopover.vue'
 import { anchorOf, type Anchor } from './floating'
-import type { Assignment, LibraryInstruction, Project, Variant } from '../../dev/seed'
+import type { Assignment, LibraryInstruction, Variant } from '../../dev/seed'
+import type { Project } from '../../stores/projects/types'
 
 const props = defineProps<{
   /** The instruction row: its variants and main text feed the select

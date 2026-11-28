@@ -44,7 +44,10 @@ import RootWarningBanner from './components/shell/RootWarningBanner.vue'
 import SyncPanel from './components/shell/SyncPanel.vue'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
-import type { AssignmentMatrix, LibraryRow, Project } from './dev/seed'
+import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
+import { matrixUiKey, useMatrixUi } from './stores/matrix/ui'
+import type { AssignmentMatrix, LibraryRow } from './dev/seed'
+import type { Project } from './stores/projects/types'
 
 // The DEV-only gallery: dynamic import + the static DEV guard keep it
 // (and its registry) out of the production bundle.
@@ -63,6 +66,16 @@ const { t } = useI18n()
 const dialogs = useDialogs<AppDialogs>(appDialogComponents)
 provide(appDialogsKey, dialogs)
 const { current: openDialogs } = dialogs
+
+// The matrix's UI-state owner and its ONE actions object (T-153, the
+// 2026-11-26 review's ruling): created here, exactly once, and passed
+// down through the typed InjectionKeys — the matrix's cards adopt them
+// from below (injectMatrixUi/injectMatrixActions) instead of forking
+// the state or threading emits through every row. The state starts at
+// its defaults; the actions are shape stubs until their behavior cards
+// land (the stub throw is the wiring-bug alarm).
+provide(matrixUiKey, useMatrixUi())
+provide(matrixActionsKey, createMatrixActions())
 
 /** The tracked projects (the filter options; the columns per seed). */
 const projects = shallowRef<readonly Project[]>([])

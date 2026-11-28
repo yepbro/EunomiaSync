@@ -14,7 +14,7 @@
 // validation, no save — T-158's family.
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Project } from '../../dev/seed'
+import type { Project } from '../../stores/projects/types'
 
 const props = defineProps<{
   /** The project the fields show. */

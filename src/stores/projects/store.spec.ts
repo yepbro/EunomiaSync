@@ -1,0 +1,429 @@
+// The projects store's unit spec (T-153; the card's done-when: "юнит-
+// тесты store на моках"). Vitest runs against the mock IPC backend
+// (vite.config.ts's env), so `ipc.commands` IS the mock here; the
+// availability subscription is driven through the mock bus's accessor
+// — the same payload type the facade's future `ipc.events` seam will
+// carry — plus a hand-rolled bus for the unsubscribe semantics.
+//
+// The oracles: the mock world's rows (the tests set the verdict facts
+// on them directly — the §5.7-marking posture mock/state.ts documents),
+// the D-112 fold semantics (id-keyed, unknown ids dropped, the read is
+// the truth), and the mapper spec's already-pinned precedence table.
+
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { ipc } from '../../ipc'
+import { formatDateTime } from '../../date'
+import type { ProjectColumnEntryWire } from '../../ipc/contract'
+import { mockCommands } from '../../ipc/mock/commands'
+import { mockEventBus, mockEvents } from '../../ipc/mock/events'
+import { mockAppError } from '../../ipc/mock/errors'
+import { mockState, resetMockState, type MockProjectRow } from '../../ipc/mock/state'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
+import { useProjectsStore, type AvailabilityEvents } from './store'
+import type { ProjectAvailabilityEventWire } from '../../ipc/contract'
+
+/** A small pinned world: 4 projects (last one archived), 3 instructions. */
+const PROFILE: FixtureProfile = {
+  seed: 21,
+  projects: 4,
+  instructions: 3,
+  headings: 1,
+  assignments: 5,
+  archivedProjects: 1,
+  variantsPerInstruction: 1,
+  exclusions: 2,
+}
+
+/** The mock's active rows, in `sort_order` — the expected column order. */
+function activeRowsInOrder(): MockProjectRow[] {
+  return mockState()
+    .projects.filter((row) => row.state === 'active')
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+}
+
+/**
+ * States the world's verdict flags from zero: the fixture generator
+ * seeds mixed §5.7 markings by design, and a test that asserts a
+ * specific status must OWN the whole verdict set, not diff against a
+ * hidden baseline (the §5.7 posture, completed).
+ */
+function cleanVerdicts(): void {
+  for (const row of mockState().projects) {
+    row.available = true
+    row.unavailableReason = null
+    row.dirty = false
+    row.externalChanged = false
+    row.fileDeleted = false
+    row.unwatchedReason = null
+    row.lastSyncedAt = null
+  }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  resetMockState(PROFILE)
+})
+
+afterEach(() => {
+  // A spy on the facade restores; and the bus is a module SINGLETON —
+  // a store subscription leaking past a test would double-apply later
+  // emissions, so the empty-bus invariant is pinned, not assumed.
+  vi.restoreAllMocks()
+  expect(mockEventBus.listenerCount()).toBe(0)
+})
+
+describe('useProjectsStore.load', () => {
+  it('serves the ACTIVE columns in wire order, mapped to view-models', async () => {
+    const store = useProjectsStore()
+    expect(store.loaded).toBe(false)
+
+    // The §5.7 posture: the test states the verdict facts, the wire
+    // carrier maps them — three distinct statuses across a fully
+    // stated world (no fixture baseline leaks in).
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    rows[0].dirty = true
+    rows[1].externalChanged = true
+    rows[2].available = false
+    rows[2].unavailableReason = 'missing'
+    const stamp = '2026-11-17T13:03:22.123Z'
+    rows[0].lastSyncedAt = stamp
+
+    await store.load()
+
+    expect(store.loaded).toBe(true)
+    expect(store.loadFailed).toBe(false)
+    expect(store.loadError).toBeNull()
+    const expected = rows.map((row) => row.id)
+    expect(store.columns.map((column) => column.id)).toEqual(expected)
+    expect(store.columns).toHaveLength(3)
+    // The view-model, not the wire row: the display facts carry over.
+    expect(store.columns[0].name).toBe(rows[0].name)
+    expect(store.columns[0].label).toBe(rows[0].label)
+    expect(store.columns[0].color).toBe(rows[0].color)
+    // The precedence table's three arms, reached through the real mock
+    // world (the table itself is pinned in mappers.spec.ts).
+    expect(store.columns[0].status).toBe('dirty')
+    expect(store.columns[1].status).toBe('external')
+    expect(store.columns[2].status).toBe('unavailable')
+    // The stamp: the raw instant rides beside the display form, and
+    // the display form is the date module's system-defaults rendering
+    // of that same instant (the wiring pinned, not the rendering —
+    // both sides call the module with no options).
+    expect(store.columns[0].lastSyncedAt).toBe(stamp)
+    expect(store.columns[0].syncedAt).toBe(formatDateTime(stamp))
+    expect(store.columns[1].lastSyncedAt).toBeNull()
+    expect(store.columns[1].syncedAt).toBeNull()
+  })
+
+  it('omits archived rows (the default active read; the D-10 widening is another card)', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const archivedIds = mockState()
+      .projects.filter((row) => row.state === 'archived')
+      .map((row) => row.id)
+    expect(archivedIds.length).toBeGreaterThan(0)
+    for (const id of archivedIds) {
+      expect(store.byId.get(id)).toBeUndefined()
+    }
+  })
+
+  it('records the §7.10 envelope on failure and keeps the last good list', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const goodIds = store.columns.map((column) => column.id)
+
+    const rejection = mockAppError('E_DB_CORRUPT', 'error.db.corrupt', {})
+    vi.spyOn(ipc.commands, 'projectsList').mockRejectedValue(rejection)
+    await store.load()
+
+    expect(store.loaded).toBe(true)
+    expect(store.loadFailed).toBe(true)
+    // The envelope's CONTENT is the contract (the store proxy hands a
+    // reactive twin, not the caught object — identity is not it).
+    expect(store.loadError).toStrictEqual(rejection)
+    // A stale truth beats no truth: the previous columns survive.
+    expect(store.columns.map((column) => column.id)).toEqual(goodIds)
+  })
+
+  it('marks a non-envelope rejection as a failure without pretending it is one', async () => {
+    const store = useProjectsStore()
+    vi.spyOn(ipc.commands, 'projectsList').mockRejectedValue(new Error('boom'))
+    await store.load()
+    expect(store.loadFailed).toBe(true)
+    expect(store.loadError).toBeNull()
+    expect(store.columns).toHaveLength(0)
+  })
+
+  it('does not present a two-field impostor as the envelope — params must hold', async () => {
+    const store = useProjectsStore()
+    vi.spyOn(ipc.commands, 'projectsList').mockRejectedValue({
+      code: 'E_DB_CORRUPT',
+      message_key: 'error.db.corrupt',
+    })
+    await store.load()
+    expect(store.loadFailed).toBe(true)
+    expect(store.loadError).toBeNull()
+  })
+
+  it('replays a diff that arrives mid-load over the installed list — never lost to the install', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    // The REAL wiring path: the store watches the bus, then a read
+    // starts, then the event fires — the buffering must hold it.
+    store.watchAvailability({ onAvailabilityChange: mockEvents.stateProjectAvailability.on })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    // Hold the read in flight; the real mock answers only when
+    // released. The ORIGINAL is captured BEFORE the spy — the gate's
+    // continuation must call the real read, not re-enter the mock
+    // implementation (a self-referencing spy is an endless microtask
+    // chain that starves the event loop and burns the fork's heap).
+    const realProjectsList = mockCommands.projectsList
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(
+      () => gate.then(() => realProjectsList(null)) as Promise<ProjectColumnEntryWire[]>,
+    )
+    const loadPromise = store.load()
+    const target = activeRowsInOrder()[0]
+    // The event fires while the read is in flight: newer than the
+    // snapshot the read will install — the store must not lose it.
+    mockEvents.stateProjectAvailability.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    expect(store.columns).toHaveLength(0)
+    release()
+    await loadPromise
+    expect(store.columns).toHaveLength(3)
+    expect(store.byId.get(target.id)?.status).toBe('unavailable')
+    expect(store.byId.get(target.id)?.unavailableReason).toBe('missing')
+    store.stopAvailabilityWatching()
+  })
+
+  it('gates overlapping reads: a diff mid-flight survives both installs', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    store.watchAvailability({ onAvailabilityChange: mockEvents.stateProjectAvailability.on })
+    let releaseA!: () => void
+    let releaseB!: () => void
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    const gateB = new Promise<void>((resolve) => {
+      releaseB = resolve
+    })
+    // Same trap as the single-gate test: the continuations call the
+    // ORIGINAL captured before the spy, each on its own gate (first
+    // call → A, second → B).
+    const realProjectsList = mockCommands.projectsList
+    let call = 0
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(() => {
+      call += 1
+      const gate = call === 1 ? gateA : gateB
+      return gate.then(() => realProjectsList(null)) as Promise<ProjectColumnEntryWire[]>
+    })
+    const loadA = store.load()
+    const loadB = store.load()
+    const target = activeRowsInOrder()[0]
+    mockEvents.stateProjectAvailability.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    // A settles first: superseded — it must NOT drain the buffer onto
+    // its own snapshot, because B's newer install would bury the fold.
+    releaseA()
+    await loadA
+    releaseB()
+    await loadB
+    expect(store.columns).toHaveLength(3)
+    expect(store.byId.get(target.id)?.status).toBe('unavailable')
+    expect(store.byId.get(target.id)?.unavailableReason).toBe('missing')
+    store.stopAvailabilityWatching()
+  })
+
+  it('replays a mid-flight diff over the KEPT list when the read fails', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const keptIds = store.columns.map((column) => column.id)
+    store.watchAvailability({ onAvailabilityChange: mockEvents.stateProjectAvailability.on })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const rejection = mockAppError('E_DB_CORRUPT', 'error.db.corrupt', {})
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(
+      () => gate.then(() => Promise.reject(rejection)) as Promise<never>,
+    )
+    const loadPromise = store.load()
+    const target = store.columns[0]
+    mockEvents.stateProjectAvailability.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    release()
+    await loadPromise
+    // The failed read's aftermath: the envelope recorded, the last
+    // good list kept, and the buffered diff still folded over it.
+    expect(store.loadFailed).toBe(true)
+    expect(store.loadError).toStrictEqual(rejection)
+    expect(store.columns.map((column) => column.id)).toEqual(keptIds)
+    expect(store.byId.get(target.id)?.status).toBe('unavailable')
+    expect(store.byId.get(target.id)?.unavailableReason).toBe('missing')
+    store.stopAvailabilityWatching()
+  })
+})
+
+describe('useProjectsStore.byId (the identity rule)', () => {
+  it('resolves columns by id and nothing else', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const row = activeRowsInOrder()[0]
+    const column = store.byId.get(row.id)
+    expect(column?.name).toBe(row.name)
+    // A DISPLAY name is not a key: two rows may share one, an id never.
+    expect(store.byId.get(row.name)).toBeUndefined()
+    expect(store.byId.get('no-such-id')).toBeUndefined()
+  })
+})
+
+describe('useProjectsStore.applyAvailability (the D-112 fold)', () => {
+  it('flips a named project by id and recomputes its status', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const target = store.columns[0]
+    expect(target.status).toBe('ok')
+
+    store.applyAvailability({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'not_a_directory' }],
+    })
+
+    const flipped = store.byId.get(target.id)
+    expect(flipped?.status).toBe('unavailable')
+    expect(flipped?.unavailableReason).toBe('not_a_directory')
+    // The rest of the list is untouched.
+    expect(store.columns).toHaveLength(3)
+    expect(store.columns[1].status).not.toBe('unavailable')
+  })
+
+  it('drops changes for unknown ids — a benign race, reconciled by the next read', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const before = store.columns
+    store.applyAvailability({
+      changes: [{ project_id: 'no-such-id', available: false, unavailable_reason: 'missing' }],
+    })
+    expect(store.columns).toBe(before)
+    expect(store.columns).toHaveLength(3)
+  })
+
+  it('recovers by id: available again clears the reason and recomputes, not to ok blindly', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const target = store.columns[0]
+    store.applyAvailability({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    store.applyAvailability({
+      changes: [{ project_id: target.id, available: true, unavailable_reason: null }],
+    })
+    const recovered = store.byId.get(target.id)
+    expect(recovered?.status).toBe('ok')
+    expect(recovered?.unavailableReason).toBeNull()
+  })
+})
+
+describe('useProjectsStore.watchAvailability (the subscription seam)', () => {
+  /** A minimal controllable bus standing in for the future ipc.events. */
+  function fakeBus(): AvailabilityEvents & {
+    emit: (payload: ProjectAvailabilityEventWire) => void
+  } {
+    let listener: ((payload: ProjectAvailabilityEventWire) => void) | null = null
+    return {
+      onAvailabilityChange: (next) => {
+        listener = next
+        return () => {
+          listener = null
+        }
+      },
+      emit: (payload) => listener?.(payload),
+    }
+  }
+
+  it('applies event payloads that arrive through the seam', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const bus = fakeBus()
+    store.watchAvailability(bus)
+    const target = store.columns[0]
+    bus.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('unavailable')
+  })
+
+  it('stops applying after the unsubscribe — no ghost listener', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const bus = fakeBus()
+    store.watchAvailability(bus)
+    store.stopAvailabilityWatching()
+    const target = store.columns[0]
+    bus.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('ok')
+  })
+
+  it('replaces the previous subscription on a second watch', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const first = fakeBus()
+    const second = fakeBus()
+    store.watchAvailability(first)
+    store.watchAvailability(second)
+    const target = store.columns[0]
+    first.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('ok')
+    second.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('unavailable')
+  })
+
+  it('subscribes the REAL mock bus accessor — the payload type the app will pass', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    store.watchAvailability({ onAvailabilityChange: mockEvents.stateProjectAvailability.on })
+    const target = store.columns[0]
+    mockEvents.stateProjectAvailability.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'no_git_entry' }],
+    })
+    const flipped = store.byId.get(target.id)
+    expect(flipped?.status).toBe('unavailable')
+    expect(flipped?.unavailableReason).toBe('no_git_entry')
+
+    store.stopAvailabilityWatching()
+    mockEvents.stateProjectAvailability.emit({
+      changes: [{ project_id: target.id, available: true, unavailable_reason: null }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('unavailable')
+  })
+})
+
+// A compile-time pin: the mock command's answer IS the wire shape the
+// mapper consumes — the seam cannot drift silently.
+describe('the wire contract holds', () => {
+  it('projects_list answers the wire entries the mappers consume', () => {
+    expectTypeOf(mockCommands.projectsList).returns.resolves.toEqualTypeOf<
+      ProjectColumnEntryWire[]
+    >()
+  })
+})

@@ -11,51 +11,28 @@
  * screens need (activity entries, help articles, scan results, sync
  * summary rows, archived projects, exclusions) — leave room, do not
  * reshape what is here without checking their cards.
+ *
+ * Production-owned shapes re-export (T-153): the projects family's
+ * types live in src/stores/projects/types.ts since the wire →
+ * view-model boundary landed — components import them from there, and
+ * THIS module re-exports so the seed's own data modules and demo
+ * re-exports keep resolving. The dependency points one way: dev seed →
+ * production types, never production → dev seed. The remaining domains
+ * follow with their store cards (the same boundary rule, T-154…T-156).
  */
 
-/** Where a project came from (demo `addedVia` values). */
-export type ProjectOrigin = 'manual' | 'scan'
+export type {
+  ExtraFilePosition,
+  Project,
+  ProjectOrigin,
+  ProjectScheme,
+  ProjectStatus,
+} from '../../stores/projects/types'
 
-/** The managed-block scheme (spec 5.x; demo `scheme`). */
-export type ProjectScheme = 'A' | 'B' | 'C'
-
-/**
- * Which position an extra file takes in the built document (demo
- * `extraLocalPos`/`extraProjectPos`).
- */
-export type ExtraFilePosition = 'start' | 'end'
-
-/**
- * The per-project column state the mock-up header shows as a sub-line:
- * ok (the short last-sync date), dirty (unsynced changes), external
- * (modified outside the app), unavailable (folder unreachable), deleted
- * (target file gone). Derived from the mock-up's header markup; cells
- * of an unavailable project render disabled.
- */
-export type ProjectStatus = 'ok' | 'dirty' | 'external' | 'unavailable' | 'deleted'
-
-/** A tracked project (demo PROJECTS entry + the header's status line). */
-export type Project = {
-  readonly name: string
-  /** The short uppercase column label (demo `label`). */
-  readonly label: string
-  /** The column color chip, 6-digit hex (demo `color` / PS_PALETTE). */
-  readonly color: string
-  readonly description: string
-  /** Absolute path of the target repository (demo data). */
-  readonly path: string
-  readonly origin: ProjectOrigin
-  readonly scheme: ProjectScheme
-  readonly baseFile: string
-  readonly extraLocal: boolean
-  readonly extraLocalPos: ExtraFilePosition
-  readonly extraProject: boolean
-  readonly extraProjectPos: ExtraFilePosition
-  /** The long last-sync stamp the header tooltip shows (demo `syncedAt`). */
-  readonly syncedAt: string
-  readonly runs: number
-  readonly status: ProjectStatus
-}
+/* The seed's own shapes below still build on the projects family's
+   vocabularies (ArchivedProject's origin, Settings' scheme defaults) —
+   the names come from the store's module now. */
+import type { ExtraFilePosition, ProjectOrigin, ProjectScheme } from '../../stores/projects/types'
 
 /** An alternative variant of an instruction (demo VARIANTS entries). */
 export type Variant = {

@@ -1,7 +1,7 @@
 <script lang="ts">
 // The dialog's contract types (T-149): the payload the owner's
 // show() carries and the form's submit values + the canonical 'close'.
-import type { ProjectOrigin } from '../../dev/seed'
+import type { ProjectOrigin } from '../../stores/projects/types'
 
 export type ArchiveProjectPayload = {
   /** The project the dialog names. */

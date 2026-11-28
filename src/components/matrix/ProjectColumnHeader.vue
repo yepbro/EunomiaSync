@@ -14,7 +14,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ColumnMenu from './ColumnMenu.vue'
 import { anchorOf, type Anchor } from './floating'
-import type { Project, ProjectStatus } from '../../dev/seed'
+import type { Project, ProjectStatus } from '../../stores/projects/types'
 
 const props = defineProps<{
   /** The column's project (the header shows its label, color, status). */

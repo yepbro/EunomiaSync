@@ -15,7 +15,7 @@
 // are inert.
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Project, ProjectScheme } from '../../dev/seed'
+import type { Project, ProjectScheme } from '../../stores/projects/types'
 import type { CatalogKey } from '../../i18n'
 
 const props = defineProps<{

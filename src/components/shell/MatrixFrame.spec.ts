@@ -19,7 +19,8 @@ import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import MatrixFrame from './MatrixFrame.vue'
 import { i18n } from '../../i18n'
-import type { Assignment, AssignmentMatrix, LibraryRow, Project } from '../../dev/seed'
+import type { Assignment, AssignmentMatrix, LibraryRow } from '../../dev/seed'
+import type { Project } from '../../stores/projects/types'
 
 const project = (name: string): Project => ({
   name,

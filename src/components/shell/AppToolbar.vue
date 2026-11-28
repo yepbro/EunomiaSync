@@ -9,7 +9,7 @@
 // in the demo (app.js ~2590), inlined here as plain template SVG.
 // No behavior: the controls render, the wiring belongs to later cards.
 import { useI18n } from 'vue-i18n'
-import type { Project } from '../../dev/seed'
+import type { Project } from '../../stores/projects/types'
 
 defineProps<{
   /** The tracked projects: the filter options and (later) the columns. */

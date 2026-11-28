@@ -36513,3 +36513,222 @@ touching `../bindings`); P3-2 — the mock `libraryGet` doc's label
 sentence now names the derived mode. Re-checked after the fixes:
 pnpm lint/format:check/typecheck/test green (mock spec included); the
 Rust half untouched by the round.
+
+### D-272 — T-153: the projects Pinia store behind the wire → view-model boundary — the projects types leave the seed, pure mappers, id-keyed availability folding, and the matrix's UI-state/actions owners — 2026-11-28
+
+Problem: the 2026-11-26 architecture review (R1, R3; the owner's
+ruling) charged the first domain store with three boundaries before
+the other stores land: production code reads types from the DEV seed
+(src/dev/seed/types.ts — components' `Project`/`ProjectStatus` imports),
+no wire → view-model frontier exists for the Projects section
+(§7.10), and the matrix's UI state plus its future actions had no owner
+design (the emit-chain drift the review banned). T-153 lands the store,
+the boundary, and the owners; unit tests over the mock IPC are the
+done-when.
+
+Solution: `src/stores/projects/` (types.ts, mappers.ts, store.ts, two
+specs), `src/stores/matrix/` (ui.ts, actions.ts, two specs), the
+seed's re-export of the moved types, fourteen component-side import
+flips (lines only), and App.vue's additive provide block.
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- _Extraction scope._ The card's "types the components read" moves the
+  PROJECTS family only — `Project`, `ProjectStatus`, `ProjectOrigin`,
+  `ProjectScheme`, `ExtraFilePosition` — because the review binds the
+  SAME boundary rule to T-154…T-156: each domain's types leave the
+  seed with that domain's card. Of the ~31 dev/seed importers, the
+  fourteen reading the projects family flip here; the rest (sync,
+  help, settings, activity, history, library, scan, exclusions,
+  backups) keep importing the seed until their cards. The card's
+  "(сейчас 30 файлов…)" parenthetical describes the dependency being
+  inverted, not this card's flip set. Recorded follow-up: the
+  remaining domains' extractions (T-154…T-156), and
+  `ArchivedProject`/`Scan*Row`/`ExcludedPath` stay seed-side.
+- _Two project shapes, honestly._ The seed `Project` moves VERBATIM:
+  strict-mode components read `description`/`baseFile`/`origin`/
+  `syncedAt` (SettingsGeneralTab, SettingsSchemeTab,
+  ProjectColumnHeader), and import-line-only flips must typecheck —
+  any reshaping would have been a components change, outside the
+  zone. The store's view-model is a SECOND type, `ProjectColumn`,
+  carrying exactly what `projects_list` serves (MAIN-028's facts +
+  SYS-010's notice class) plus the derived status; the demo-only
+  fields are never fabricated. The seed's Project remains the UI's
+  project model that the project-settings read surface (a future
+  card) will serve; until then the seed materializes it, DEV-only.
+- _Status precedence._ MAIN-028 shows ONE state; SYS-008 makes dirty
+  and external independent. `toColumnStatus` is a precedence, most
+  blocking for the next sync first: unavailable (D-09 — the sync
+  skips) > deleted (SYS-009 — no target) > external (SYS-008 — the
+  next sync would overwrite outside changes) > dirty (DB-021) > ok.
+  Table-pinned in mappers.spec.ts; a different owner ruling is a
+  one-table change.
+- _Stamps._ The view-model carries the instant in BOTH forms: the RAW
+  DB-002 string (`lastSyncedAt`) and the DISPLAY stamp (`syncedAt`),
+  the latter formatted only through src/date (`formatDateTime`;
+  UI-020's local time with the zone), null before the first sync
+  (OUT-020). Round 1's P2-1 added the raw half: MAIN-028's clean
+  column shows a SHORT sub-line ("19 Nov, 09:14") while the tooltip
+  carries the long form — a consumer must be able to render a second
+  form through src/date without re-parsing a rendered string (the
+  short form's exact shape is the header's adopting card's rendering
+  decision over the raw instant). The mapper accepts
+  `FormatDateOptions` so tests pin `en`/`UTC` and the exact literal
+  ("Nov 17, 2026, 1:03:22 PM GMT+00:00", hand-verified against the
+  date module's documented GMT±hh:mm form); production calls with the
+  system defaults, and the store spec pins that wiring by comparing
+  the store's output against the same no-options call.
+- _The events seam._ `src/ipc` serves commands only — one `ipc.events`
+  serving both backends is the facade task's recorded line (D-112's
+  follow-up), and src/ipc/** is frozen for this card. The store
+  therefore defines the minimal `AvailabilityEvents` seam and takes it
+  as a parameter (`watchAvailability`); tests drive the REAL mock bus
+  accessor (`mockEvents.stateProjectAvailability`) plus a hand-rolled
+  bus for the unsubscribe semantics. The wire payload type arrives as
+  a type-only import from `src/ipc/contract` (the facade's own module;
+  D-003 holds — no bindings import outside src/ipc/**), because the
+  facade index's curated re-export does not carry event payloads yet.
+  The production wiring is a recorded follow-up for the facade card.
+  The store imports no mock module — the mock layer must stay out of
+  the production bundle (the T-141 dist/ grep proof posture).
+- _Identity._ Everything keys by the row id (D-112's posture: "a
+  listener that sets state keyed by id"; the event payload carries the
+  id alone on purpose): the store exposes `byId` (a computed Map) and
+  the fold matches changes by id. An unknown id is dropped — a benign
+  race under the event's at-least-once delivery (a row archived
+  between the read and the event), reconciled by the next
+  `projects_list` (the read is the truth). A failed load keeps the
+  last good list and records the §7.10 envelope (`loadError`) — or
+  `loadFailed` alone when a rejection is not an envelope (outside the
+  wire contract; never disguised as a presentable error).
+- _Scope of the read._ The store loads the ACTIVE columns only
+  (`projects_list(null)` — the wire's default read, ALG-001's order);
+  the `include_archived` widening belongs to the "Archived projects"
+  screen's card (D-10).
+- _The matrix owners._ `useMatrixUi()`/`MatrixActions` live outside
+  Pinia (view state of one screen) under src/stores/matrix/, created
+  once in App.vue and provided through typed InjectionKeys — the
+  app-dialogs.ts idiom (T-149): factory names are the factories, the
+  injectors (`injectMatrixUi`/`injectMatrixActions`) throw outside the
+  provider. MatrixUi's state starts at the resting defaults (empty
+  query, hidden concealed, nothing filtered/selected/collapsed), all
+  id-keyed; MatrixActions is ONE typed object (cell/row/header
+  sections, ids in every signature) whose methods are throwing stubs —
+  the behavior cards replace a stub in the same change that first
+  calls it, and until then a call is a LOUD wiring bug, not an inert
+  click.
+- _Adoption posture._ Nothing consumes the store or the owners yet:
+  App.vue only creates and provides (the ТЗ's demand); the shell keeps
+  rendering the seed (the store's `ProjectColumn` lacks the demo
+  fields the shell's props still carry, and `load()` would be a dead
+  fetch). The matrix conversion cards (T-169's family) make the first
+  wiring: load, watch through the facade's seam, render `ProjectColumn`s,
+  and adopt the owners instead of threading emits. `ProjectColumnHeader`'s
+  regex over the seed's long stamp is a seed-format reader — it dies
+  with that adoption, not here.
+
+Falsification (each mutation run red, then the restore byte-identical
+and green): (1) `toColumnStatus` reporting `dirty` for the external
+verdict → the precedence table's two SYS-008 rows redden; (2)
+`watchAvailability` not subscribing (`unlisten = null`) → the three
+seam tests redden, including the real-mock-bus one; (3) `byId` keyed
+by name instead of id → seven tests redden, `resolves columns by id`
+first; (4) the mid-load buffer dropped → the gated-read replay test
+reddens; (5) the generation gate off (the aftermath unconditional) →
+the overlap test reddens; (6) the replay moved off the failure path →
+the gated-rejection test reddens. The seed re-import's red-first was
+observed live: the first `pnpm typecheck` after the move failed TS2304
+on the seed's own uses (`ArchivedProject.origin`, `Settings.scheme`,
+the extra-position defaults) until the store-module import landed —
+the dependency flip is typecheck-enforced in both directions.
+
+A trap the falsification run caught in the TEST itself (recorded for
+the next gated-read author): the gate's continuation must call the
+ORIGINAL read captured before the spy — writing
+`gate.then(() => mockCommands.projectsList(null))` inside a
+`mockImplementation` re-enters the spy (the property IS the mock),
+each resolution scheduling the next call — an endless microtask chain
+that starves the event loop (no timer can fire, so the test cannot
+time out) and burns the fork's heap to its 4 GB cap in ~40 s. The
+nondeterministic-looking full-suite OOMs of 2026-11-28 12:30–12:45
+were this runaway, surfacing only when the file's worker crossed the
+cap. The fix is the captured `realProjectsList`; the event must also
+actually reach the store through a wired seam (a bus emit with no
+`watchAvailability` is a silent no-op — the test wires it first).
+
+Checks at commit: lint, format:check, typecheck, test — all exit 0;
+710 tests (45 new: the mapper table, the store over the mock IPC and
+the mock bus — load, failure arms, the fold, single- and overlapping-
+load ordering — and the owners' shape/loudness/injection pins; the
+counting rule: every `it()` in the four new spec files, with the
+mapper's precedence table counted by its nine table rows, not by one
+declarative `it`).
+
+_Load/fold ordering (round 1's P2-2, taken; round 2's P2, taken)._ A
+diff arriving while a read is in flight is newer than the snapshot the
+read installs, and D-112's no-re-emit-on-unchanged rule means a lost
+diff would stick until some other change: `applyAvailability`
+therefore buffers while a read is in flight and the aftermath replays
+the buffer (on a failed read too, over the kept list). A verdict older
+than the event needs no replay — `projects_list` probes every folder
+fresh, so the read's own answer contains it; only the post-probe
+window does. Overlapping reads are the generation-gated case: a read
+is superseded by any later start, and only the NEWEST generation
+drains the buffer and drops `loading` — otherwise an early settler
+folds a diff into its own snapshot and the later install buries it.
+Pinned by a gated-read test (emit mid-flight, then release the read),
+a two-gate overlap test (read A, read B, emit mid-flight, settle A,
+settle B: the fold must survive both installs), and a gated-rejection
+test (the envelope recorded, the last good list kept, the buffered
+diff still folded over it). The same window for `state://dirty` is
+the dirty-event consumer's seam, not this store's — recorded for that
+card.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — the
+reviewer independently re-ran typecheck, the suite (706), prettier and
+eslint, re-drove all three mutation batteries, and verified the frozen
+zones and the import-flip diff are clean): 2×P2, 6×P3, all taken by
+amend. P2-1 — the view-model carried only the pre-formatted long
+stamp, forcing the adopting header card to choose between MAIN-028's
+short sub-line and the timestamp rule: taken, the raw DB-002 instant
+joins the display form (the _Stamps_ reading above amended; the
+mapper and both spec pairs pin it). P2-2 — no load/fold sequencing:
+taken, the buffered replay above with the gated-read test (whose own
+first draft carried the self-referencing-spy trap — see the
+falsification section). P3-3 —
+`asAppErrorWire` accepted a two-field impostor: taken, `params` must
+be a plain record, pinned by a new rejection case. P3-4 — the `try`
+spanned the mapper, making a mapper bug indistinguishable from a
+non-envelope rejection and silent: taken, the try narrowed to the
+awaited call; a mapper throw now propagates loudly (the load doc
+states it). P3-5 — the afterEach comment claimed a hygiene
+`restoreAllMocks` does not provide: taken, `mockEventBus.listenerCount()`
+is pinned to 0 after every test. P3-6 — no test pinned production's
+system-default formatting: taken, the load test compares the store's
+`syncedAt` against the same no-options `formatDateTime` call. P3-7 —
+the wire's `state` dropped without a note: taken, the types module
+states the deliberate omission and the D-10 card's widening. P3-8 —
+this entry's dangling review placeholder: taken, this paragraph.
+Rejected: none.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT — the reviewer
+verified every round-1 fix landed with file:line citations,
+independently re-ran the battery (708/708 then, 710/710 after these
+fixes), and confirmed the frozen zones, the import-flip scope, the
+boundary purity, the id identity, the timestamp rule and the T-149
+idiom fresh): 1×P2, 2×P3, all taken by amend. P2 — overlapping
+`load()` calls shared one `loading` boolean, so an early settler
+drained the buffer onto its own snapshot and the later install buried
+the fold: taken, the generation gate (only the newest generation
+performs the aftermath; the ordering paragraph above amended), pinned
+by the two-gate overlap test. P3 — the failed-read replay arm existed
+but nothing falsified it: taken, the gated-rejection test. P3 — this
+entry counted "44 new" where the four spec files carry 45 `it()`s
+(after round 2's additions): taken, the count corrected and the
+counting rule stated. Rejected: none.
+
+Follow-ups recorded for the adopting cards: the facade's `ipc.events`
+seam (the production subscription wiring), the matrix conversion
+family's first store wiring (load, watch, render `ProjectColumn`s,
+adopt the owners), the short-form stamp rendering over `lastSyncedAt`,
+and the remaining domains' seed-type extractions (T-154…T-156).

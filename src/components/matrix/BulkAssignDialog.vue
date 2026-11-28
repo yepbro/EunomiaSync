@@ -1,7 +1,7 @@
 <script lang="ts">
 // The dialog's contract types (T-149): the payload the owner's
 // show() carries and the form's submit values + the canonical 'close'.
-import type { Project } from '../../dev/seed'
+import type { Project } from '../../stores/projects/types'
 
 /** One variant choice of the single-instruction block. */
 export type BulkVariantChoice = {

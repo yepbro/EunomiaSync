@@ -55,8 +55,8 @@ import type {
   LibraryRow,
   LibraryHeading,
   LibraryInstruction,
-  Project,
 } from '../../dev/seed'
+import type { Project } from '../../stores/projects/types'
 
 const props = defineProps<{
   /** The tracked projects: one pinned-width column each. */

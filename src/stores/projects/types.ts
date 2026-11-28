@@ -1,0 +1,131 @@
+// The projects domain's component-facing types (T-153, the wire →
+// view-model boundary of the 2026-11-26 architecture review).
+//
+// The `Project` family below moved here VERBATIM from src/dev/seed/
+// types.ts: these are the types the components read, and production
+// code must not depend on the DEV seed for them — the seed now imports
+// them FROM this module (the dependency is inverted: dev depends on
+// production, never the reverse). The shapes are unchanged on purpose:
+// the import flips are line-only, and every field the components read
+// (SettingsGeneralTab's description/origin/syncedAt, SettingsSchemeTab's
+// baseFile/extra flags, ProjectColumnHeader's baseFile) stays exactly
+// as the seed carried it.
+//
+// `ProjectColumn` is the OTHER half of the boundary: the view-model the
+// projects store serves (src/stores/projects/store.ts), mapped from the
+// `projects_list` wire entry by src/stores/projects/mappers.ts. It
+// carries exactly what the wire serves (MAIN-028's column facts) — the
+// demo-only `Project` fields (description, path, origin, scheme,
+// baseFile, the extra-file options, runs) are NOT fabricated here; they
+// belong to the project-settings read surface, a future card's. Until
+// the matrix conversion cards land, components keep rendering the seed's
+// `Project`; from T-169's family on, the matrix reads `ProjectColumn`s
+// from the store.
+
+/** Where a project came from (the wire's `added_via` vocabulary). */
+export type ProjectOrigin = 'manual' | 'scan'
+
+/** The managed-block scheme (spec 5.x; the wire's `scheme`). */
+export type ProjectScheme = 'A' | 'B' | 'C'
+
+/**
+ * Which position an extra file takes in the built document (the wire's
+ * `extra_local_position`/`extra_project_position`).
+ */
+export type ExtraFilePosition = 'start' | 'end'
+
+/**
+ * The per-project column state the matrix header shows as a sub-line:
+ * ok (the short last-sync date), dirty (unsynced changes), external
+ * (modified outside the app), unavailable (folder unreachable), deleted
+ * (target file gone). The mapper derives it from the wire verdicts
+ * (MAIN-028); cells of an unavailable project render disabled.
+ */
+export type ProjectStatus = 'ok' | 'dirty' | 'external' | 'unavailable' | 'deleted'
+
+/** A tracked project — the UI's project model (the seed renders it;
+ * the project-settings modal consumes it once its read surface lands). */
+export type Project = {
+  readonly name: string
+  /** The short uppercase column label (demo `label`). */
+  readonly label: string
+  /** The column color chip, 6-digit hex (demo `color` / PS_PALETTE). */
+  readonly color: string
+  readonly description: string
+  /** Absolute path of the target repository (demo data). */
+  readonly path: string
+  readonly origin: ProjectOrigin
+  readonly scheme: ProjectScheme
+  readonly baseFile: string
+  readonly extraLocal: boolean
+  readonly extraLocalPos: ExtraFilePosition
+  readonly extraProject: boolean
+  readonly extraProjectPos: ExtraFilePosition
+  /** The long last-sync stamp the header tooltip shows (demo `syncedAt`). */
+  readonly syncedAt: string
+  readonly runs: number
+  readonly status: ProjectStatus
+}
+
+/**
+ * One matrix column's project, as the projects store serves it (T-153):
+ * the `projects_list` facts (MAIN-028) plus the derived status — never
+ * the raw wire entry. The identity is the row `id` (UUIDv7, DB-002):
+ * every lookup, key and action address rides it, never the display name
+ * (D-112: the availability event carries the id alone on purpose). The
+ * order of the store's list is the wire order (`sort_order`, ALG-001).
+ */
+export type ProjectColumn = {
+  /** The row id — the identity every project command addresses. */
+  readonly id: string
+  /** The display name (§6.9); travels beside the label for tooltips. */
+  readonly name: string
+  /** The color-badge label, 1–6 visible characters (DB-042). */
+  readonly label: string
+  /** The palette color (DB-040), the wire's stored member string. */
+  readonly color: string
+  /** The column state, derived by `toColumnStatus` (MAIN-028). */
+  readonly status: ProjectStatus
+  /**
+   * Why the column is unavailable, in the D-084 verdict spellings
+   * (`missing`, `not_a_directory`, `not_readable`, `no_git_entry`);
+   * null while the folder is available (D-09's text half).
+   */
+  readonly unavailableReason: string | null
+  /** DB-021's unsynced-changes flag (MAIN-028's dot icon). */
+  readonly dirty: boolean
+  /** SYS-008's external-change flag ("externally modified"). */
+  readonly externalChanged: boolean
+  /** SYS-009's target-deleted hint ("target deleted"). */
+  readonly fileDeleted: boolean
+  /**
+   * SYS-010's lost-watch notice class (`gone` | `limit` | `other`),
+   * null while the target file is watched — a polled fact (D-137's
+   * P2-4), carried for the header's non-blocking notice.
+   */
+  readonly unwatchedReason: string | null
+  /**
+   * The last successful sync's instant, RAW — the wire's DB-002 UTC
+   * ISO-8601 string, null until the first sync writes it (OUT-020).
+   * Carried beside the display stamp so a consumer can render a
+   * DIFFERENT form through src/date without re-parsing a rendered
+   * string — MAIN-028's short sub-line ("19 Nov, 09:14") is exactly
+   * that, the header's adopting card's rendering decision. Whatever
+   * renders it, only src/date formats (the boundary rule).
+   */
+  readonly lastSyncedAt: string | null
+  /**
+   * The same stamp in DISPLAY form — `formatDateTime`'s rendering
+   * (UI-020's local time with the zone; the date module's system
+   * defaults in production), null before the first sync. The tooltip's
+   * long form.
+   */
+  readonly syncedAt: string | null
+}
+
+/*
+ * Note on the wire's `state` field: deliberately unmodeled — the store
+ * serves the default ACTIVE read, where the wire itself documents the
+ * field as always `"active"`; the "Archived projects" card (D-10) widens
+ * the read and the type together.
+ */
