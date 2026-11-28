@@ -1352,6 +1352,17 @@ fn app_defines_no_acl_manifest() {
 /// `'` that does not close a char literal within the escape/scalar
 /// bound is a lifetime and passes through.
 ///
+/// Line endings normalize first: every `\r\n` pair folds to a single
+/// `\n`, so a CRLF checkout (Git's `autocrlf` on windows-latest — CI
+/// run 46170697061) reads exactly like the LF tree the pins' needles
+/// were written against (`include_str!` and `read_to_string` both
+/// hand the file's bytes verbatim, and a multi-line needle embeds
+/// `\n`). On an LF tree the fold is a byte-for-byte no-op (no
+/// workspace source commits a `\r`), and a lone `\r` is left
+/// untouched — the same CRLF-only fold as `lib.rs`'s
+/// bindings-freshness check and eunomia-store's variant-text
+/// `fold_crlf` (§6.9).
+///
 /// Shared with the other test modules (`errors_tests.rs` pins its wiring
 /// markers over comment-stripped sources the same way).
 pub(crate) fn strip_comments(source: &str) -> String {
@@ -1366,6 +1377,21 @@ pub(crate) fn strip_comments(source: &str) -> String {
         Raw(usize),
     }
 
+    // The CRLF fold runs on the whole input before any state sees it:
+    // every scanner state survives it — a line comment's `\r` was
+    // dropped content anyway, block contents are dropped either way,
+    // raw strings keep their text with the line ending canonicalized
+    // (a `\n`-embedded needle now matches their CRLF form too), and a
+    // normal string's `\`-newline line-continuation pairs with the
+    // `\n` exactly as on the LF tree (without the fold the escape arm
+    // would swallow the lone `\r` and the bare `\n` would end the
+    // literal early — the one place the fold changes `Str`-state
+    // behavior, toward the LF tree's own answer; the crafted twin
+    // fixture below pins it). The remaining arithmetic that could
+    // shift is the char-literal/lifetime bound, and a compiling source
+    // never puts a line break inside a `'…'` pair, so the documented
+    // scope (compiling sources) is unaffected.
+    let source = source.replace("\r\n", "\n");
     let bytes = source.as_bytes();
     let len = bytes.len();
     // The output is assembled byte-wise and converted at the end: byte
@@ -1630,6 +1656,101 @@ fn borrow<'a>(text: &'a str) -> &'a str { text }"##;
         stripped.contains("fn borrow<'a>(text: &'a str) -> &'a str { text }"),
         "lifetimes must not be parsed as char literals (a `'a` with no \
          near closing quote is a lifetime): {stripped}"
+    );
+}
+
+#[test]
+fn a_crlf_source_strips_to_the_same_text_as_its_lf_twin() {
+    // Arrange: one source exercising the scanner's states — live code,
+    // a line comment, a nested block comment, a normal string carrying
+    // a backslash line-continuation (the one string form whose escape
+    // pairing crosses a line ending and therefore depends on the fold:
+    // without it the escape arm swallows the lone `\r` and the bare
+    // `\n` ends the literal early), and a raw string spanning a
+    // newline — held in both line-ending spellings. The CRLF twin is
+    // what Git's `autocrlf` hands a windows-latest checkout (CI run
+    // 46170697061), and `include_str!` passes those bytes verbatim to
+    // every source pin.
+    let lf = r#"let url = "https://api.example.com"; live_after();
+let adjacent = "follows the line above";
+// a comment line
+let continued = "a backslash \
+still the string";
+let re = r"line one
+line two";
+/* outer /* nested */ still outer */ let b = 2;"#;
+    let crlf = lf.replace('\n', "\r\n");
+
+    // Act & Assert: the reader presents ONE canonical text — the CRLF
+    // twin strips to exactly what the LF twin strips to.
+    let stripped = strip_comments(&crlf);
+    assert_eq!(
+        stripped,
+        strip_comments(lf),
+        "a CRLF source must strip to the same text as its LF twin"
+    );
+
+    // The concrete failure shape of the run: a pin needle with an
+    // embedded `\n` (the T-134/T-135 wiring-pin style) must match the
+    // CRLF copy too — here across two adjacent live lines and inside
+    // a raw string's multi-line content.
+    assert!(
+        stripped.contains("live_after();\nlet adjacent = \"follows the line above\";"),
+        "multi-line needles must match a CRLF checkout (the \
+         windows-latest failure of run 46170697061): {stripped}"
+    );
+    assert!(
+        stripped.contains("r\"line one\nline two\";"),
+        "a needle spanning a raw string's lines must match a CRLF \
+         checkout: {stripped}"
+    );
+}
+
+#[test]
+fn the_real_updater_needles_match_a_crlf_checkout() {
+    // The exact CI 46170697061 shape, replayed on the real consumed
+    // source: windows-latest checked the tree out with CRLF, the two
+    // T-134/T-135 pins' multi-line `\n`-embedded needles stopped
+    // matching, and that leg went red while every LF leg stayed green.
+    // The final authority stays the re-run of CI on Windows, so this
+    // replay must hold on BOTH checkouts — the canonicalize-first step
+    // (the round-1 review's P0) is what buys that: on a CRLF checkout
+    // `include_str!` already hands CRLF bytes (the compiler normalizes
+    // the crate's OWN source before lexing, never an `include_str!`
+    // target — the Rust reference's input-format note), so mangling
+    // without canonicalizing first would double every line ending into
+    // `\r\r\n`, and the reader's non-overlapping fold leaves a residual
+    // `\r` there — the replay would fail on the very leg it exists to
+    // guard. On the LF tree the first fold is a no-op. The three
+    // needles are spelled exactly as `updater_tests.rs` pins them
+    // (verbatim on purpose: the proof is tied to the failing run's own
+    // shape; when a pin's needle changes, this mirror changes with it).
+    let lf = include_str!("updater.rs").replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    let module = strip_comments(&crlf);
+    // The two needles below are the run's own two panics, spelled
+    // exactly as `updater_tests.rs` pins them. The class's third
+    // needle (the check-glue composition, the tail-spawn test's later
+    // assert, never reached in the run) is deliberately NOT mirrored:
+    // T-372's a6c74fd rewrote the `update_check` body on main after
+    // this branch's base, so that pin no longer exists there, and
+    // mirroring it would couple this proof to text the merged tree
+    // does not carry — the reader's CRLF-safety for the needle SHAPE
+    // is already pinned by the crafted twin fixture above.
+    assert!(
+        module
+            .contains("fn spawn_startup_check<R: Runtime>(\n    app: AppHandle<R>,\n) -> tauri::async_runtime::JoinHandle<()>"),
+        "the tail-spawn pin's needle must match a CRLF checkout (the \
+         run's updater_tests::the_tail_spawns_the_startup_check_and_\
+         never_awaits_it failure)"
+    );
+    assert!(
+        module.contains(
+            "reject_during_sync(app)?;\n    if confirmed != Some(true) {\n        return Ok(UpdateInstallOutcome::NeedsConfirmation);"
+        ),
+        "the install-gate pin's needle must match a CRLF checkout (the \
+         run's updater_tests::the_install_command_wires_the_gate_\
+         confirmation_timeout_and_installer failure)"
     );
 }
 

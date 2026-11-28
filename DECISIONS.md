@@ -35762,3 +35762,234 @@ the payload (the owner's shape) — the preview/save assertions are
 semantically unchanged. No reading above changes: the v-html
 confinement, the SEC-005 verbatim render, the tab wiring and the
 announcement split are untouched by the rebase.
+
+### D-263 — CI 46170697061: the CRLF checkout class — the shared source reader folds `\r\n` to `\n`, and every multi-line source pin closes with it — 2026-11-28
+
+Problem: the windows-latest leg of CI run 46170697061 (push of main @
+9195b1b, T-134's 586728d and T-135's 8523099 first seen in that run)
+failed exactly two tests, both new structural source pins in
+`updater_tests.rs`:
+`the_install_command_wires_the_gate_confirmation_timeout_and_installer`
+(panic at updater_tests.rs:1485) and
+`the_tail_spawns_the_startup_check_and_never_awaits_it` (panic at
+updater_tests.rs:1108). Every other job — deny, lint, e2e, all builds,
+the macos and ubuntu test legs — was green: 992 passed, 2 failed, and
+the two failures were the only platform-sensitive tests in the run.
+
+The mechanism (confirmed against the code, not assumed): both pins
+read the production source through
+`crate::config_tests::strip_comments(include_str!("updater.rs"))` and
+match needles with embedded `\n` —
+`"fn spawn_startup_check<R: Runtime>(\n    app: AppHandle<R>,\n) -> tauri::async_runtime::JoinHandle<()>"`,
+`"let updater = live_updater(app)?;\n    check_release(app, &updater).await"`,
+and
+`"reject_during_sync(app)?;\n    if confirmed != Some(true) {\n        return Ok(UpdateInstallOutcome::NeedsConfirmation);"`
+— three needles total; the tail-spawn test panicked at its first
+before reaching its second. windows-latest checks the tree out with
+Git's `autocrlf`, so the working-tree files are CRLF; `include_str!`
+hands the file's bytes verbatim; and `strip_comments`'s `State::Code`
+catch-all passes `\r` through as live text (the line-comment arm
+pushes its own `\n` terminator, comment content is dropped — the
+`\r` before it never mattered there). The needles then face `\r\n`
+where they spell `\n` and stop matching. Single-line needles and
+`lines()`-based scanners are line-ending-blind, which is why every
+other source pin over the same reader (69 call sites) stayed green on
+the same leg. The house already documented this exact checkout
+behavior: `lib.rs`'s `export_bindings_are_up_to_date` comment —
+"a Windows checkout translates text files to CRLF (the runner's git
+runs autocrlf), so the compile-time `include_str!` bytes carry CRLF"
+— and its fix normalizes both sides with
+`.replace("\r\n", "\n")`. T-134/T-135's multi-line pins simply did
+not inherit the guard.
+
+The class hunt (the fix closes the class, not the instance): a
+`\n`-escape hunt over every workspace test file — all of
+`src-tauri/src/*_tests.rs` (T-371's new `ipc_tests.rs` pins,
+`db_tests.rs`, `db_verify_tests.rs`, `sync_kill_tests.rs`,
+`startup_tests.rs`, `config_tests.rs`'s own pins, and the
+`workspace_rust_sources()` disk-walking scans) and
+`crates/eunomia-store/tests/*.rs` — found exactly three multi-line
+needles over stripped sources, all three in `updater_tests.rs`, all
+three over `updater.rs`: the two the run failed plus the tail-spawn
+test's second needle. Every other `\n` in test strings is runtime
+fixture content (sync markers, markdown vectors, HTTP replies, PRAGMA
+SQL executed at runtime) — data the tests write and read themselves,
+not source pins. A `\r`-escape hunt over the same files found no
+needle carrying a `\r` either (all `\r` occurrences are runtime
+fixtures), which matters for the safety argument below. eunomia-store
+consumes its `include_str!` migrations (`schema_v*.rs`) by executing
+them, not by matching them.
+
+The choice: the fold lives in the shared reader (`strip_comments` in
+`config_tests.rs`), not in a helper at the two failing call sites,
+and not in a `.gitattributes` `eol=lf` policy. (a) The reader is the
+one place every pin OVER IT already passes through — all 69 call
+sites and every future one become CRLF-safe at once, while a
+call-site helper leaves the class open for the next multi-line
+needle (T-134/T-135 landed multi-line needles precisely because
+nothing had ever broken the single-line ones). (b) The house already
+owns the idiom twice — the bindings-freshness check above and
+eunomia-store's variant-text `fold_crlf` (§6.9), both CRLF-only folds
+that leave a lone `\r` untouched. (c) It is the most surgical diff
+for the parallel window: T-372 is actively editing
+`updater_tests.rs` and `updater.rs`, and the reader fix touches
+neither — the two failing pins become CRLF-safe through the reader
+they already call, with zero edits to the frozen-zone files. (d)
+`.gitattributes` was considered and rejected as a bigger, blunter
+lever: it changes the checkout of every file on every leg and every
+Windows dev's working tree to fix a test-reader property, while the
+fold keeps the pins correct under any checkout mode — strictly
+stronger for the suite's own robustness.
+
+The claim's honest boundary (the round-1 review's P2): NOT every
+source pin in the repo goes through this reader. The residual
+readers — `errors_tests.rs`'s `strip_ts_doc_comments` over
+`include_str!("../../src/bindings.ts")`, and the raw `include_str!`
+pins (`dirty_recalc_tests.rs` over `lib.rs`;
+`config_tests.rs` over `../Cargo.toml`, `windows/app.manifest`,
+`tauri.conf.json` and `../build.rs`) — carry only single-line needles
+today (the class hunt checked them), so nothing is red on any leg;
+but a future multi-line needle on those paths would reintroduce
+exactly this Windows-only failure. Folding `strip_ts_doc_comments`
+alike (one line, the same idiom) was considered and left as an owner
+decision: the emergency diff stays out of `errors_tests.rs` with no
+failing needle there to prove the change by, and the residual is
+recorded here instead of being silently fixed or silently ignored.
+
+Safety of the fold (the scanner's line/char arithmetic): the fold
+runs on the whole input before any scanner state sees it. Line
+comments: the `\r` was dropped comment content either way; the
+terminator the arm pushes is `\n` in both spellings. Block comments:
+contents dropped either way. String literals: a raw newline inside
+`"…"` is the malformed-literal fallback that ends the `Str` state —
+same semantics, one byte fewer pushed — and the one string form whose
+pairing crosses a line ending, the `\`-newline line-continuation
+escape, only pairs with the `\n` the way the LF tree spells it AFTER
+the fold (without it the escape arm swallows the lone `\r` and the
+bare `\n` ends the literal early — the round-1 review's P3-1, now
+named in the reader's own comment and pinned by the crafted twin
+fixture's continued-string line). Raw strings: contents are kept
+with the line ending canonicalized, so a `\n`-embedded needle now
+matches their CRLF form too (strictly more correct — and the same
+form the CI needles needed). The remaining arithmetic that could
+shift is the char-literal/lifetime closing-quote bound (byte
+distances shrink by the removed `\r`s, which can only flip a
+lifetime toward being read as a char literal, never the reverse),
+and a compiling source never puts a line break inside a `'…'` pair —
+the scanner's documented scope is compiling sources, which is all
+the pins ever read (the D-229 round-2 P3-3 wording). The fold is a
+byte-for-byte no-op on this tree: `grep -rlP '\r'` over every
+workspace `.rs` source finds none committed, so the LF legs'
+stripped outputs are identical to before — proven by the full
+workspace suite passing unchanged. And no existing pin can flip red
+from the fold: a pin that required a `\r` in the stripped output
+would need a `\r` in its needle, and the `\r` hunt above shows none
+exists.
+
+The honest proof (a Linux tree cannot reproduce the checkout, so the
+proof mangles the text): two new tests in `config_tests.rs`, beside
+the reader's own unit battery.
+`a_crlf_source_strips_to_the_same_text_as_its_lf_twin` feeds one
+crafted source (live code, a line comment, a nested block comment, a
+string literal with a backslash line-continuation, a raw string
+spanning lines) in both line-ending spellings and asserts the reader
+presents ONE canonical text — the CRLF twin strips to exactly what
+the LF twin strips to — plus the run's failure shape: a multi-line
+needle matches the CRLF copy both across adjacent live lines and
+inside the raw string's multi-line content.
+`the_real_updater_needles_match_a_crlf_checkout` replays the run on
+the real consumed source — `include_str!("updater.rs")`
+canonicalized with `.replace("\r\n", "\n")` and then mangled with
+`.replace('\n', "\r\n")` through the same reader the pins use — and
+asserts the run's two panic needles exactly as `updater_tests.rs`
+spells them (the spawn signature and the install gate; verbatim on
+purpose: the proof is tied to the failing run's shape;
+when a pin's needle changes, the mirror changes with it). The
+class's third needle (the check-glue composition, the tail-spawn
+test's later assert, never reached in the run) is deliberately not
+mirrored — see the merge-interplay note at the end of this entry.
+The canonicalize-first step is the round-1 review's P0 and is what makes
+the replay checkout-independent: on a CRLF checkout `include_str!`
+ALREADY hands CRLF bytes (the compiler normalizes the crate's own
+source, never an `include_str!` target — the Rust reference's
+input-format note), so mangling without canonicalizing would double
+every line ending into `\r\r\n` and the reader's non-overlapping
+fold would leave a residual `\r` — the replay would fail on the very
+leg it exists to guard (reproduced in simulation: the doubled
+mangling leaves 579 residual `\r` in `updater.rs`'s folded text and
+all three needles miss; canonicalize-first leaves zero and all three
+match). Red first: before the fold, both tests fail — the twin
+comparison shows the `\r\n` bytes surviving the reader, and the
+updater replay fails with the run's own message shape.
+Mutation-verified: with the fold disabled, both tests redden (the
+fold swapped for a no-op passthrough); restored, both green. The
+final authority is the re-run of CI on Windows — the Linux-side
+green proves the mechanism, not the checkout.
+
+Checks (all exit-code gated, `CARGO_BUILD_JOBS=2`): `cargo fmt --all
+-- --check` green; `cargo clippy --workspace --all-targets --
+-D warnings` green; `cargo test --workspace -- --test-threads=4`
+green — 1022 lib tests (the 1020 baseline plus the two proofs), 2273
+`ok` lines across all targets; `cargo test --doc --workspace` green
+(87 + 12); `pnpm format:check` green. No known flake fired (the
+D-256 watcher re-arm race and the startup budget test both stayed
+green under four threads).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, REVISE — one
+blocking finding; every accepted finding taken by amend. The reviewer
+verified the mechanism, the class hunt and the fold's consumer safety
+against the code, re-implemented the scanner as a faithful port to
+reproduce both the CI failure and the fold's outputs, and cited the
+Rust reference's input-format note for the `include_str!` no-
+normalization fact): P0 — the replay test's mangling was not
+idempotent on a CRLF checkout: `include_str!` there already hands
+CRLF bytes, so `.replace('\n', "\r\n")` doubles every line ending
+into `\r\r\n` and the fold's non-overlapping replace leaves a
+residual `\r` — the new test would have kept the Windows leg red
+under its own name (the reviewer reproduced it on the real
+`updater.rs`; independently re-verified here — 579 residual `\r`,
+all three needles miss — before accepting). Taken: the
+canonicalize-first step, `replace("\r\n", "\n")` before the
+mangling. P2 — the entry said 71 call sites where the true
+invocation count is 69, and "the one place every pin already passes
+through" overclaimed: `strip_ts_doc_comments` over `bindings.ts` and
+the raw `include_str!` pins do not pass through the reader. Taken:
+the count corrected, the claim scoped to "every pin over it", the
+residual readers recorded as the owner's call in the boundary
+paragraph above. P3 — the fold comment's "only arithmetic that could
+shift" sentence omitted the `Str` escape arm: a `\` before a line
+ending pre-fold swallows the lone `\r` and the bare `\n` fires the
+malformed-literal fallback, post-fold the escape pairs with the `\n`
+exactly as on LF. Taken: named in the reader's comment and here, and
+pinned by the crafted fixture's continued-string line (the twin
+equality is the discriminator — pre-fold the twins diverge there).
+P3 — the fixture never exercised `Str` across a line ending, so
+"every scanner state" was not yet true. Taken: the line-continuation
+string joined the fixture. P3 (declined) — the replay's verbatim
+needles couple `config_tests.rs` to `updater_tests.rs`'s active
+window; exporting the needles as consts from `updater_tests` would
+edit T-372's frozen zone for a P3, and the "mirror changes with it"
+note already names the coupling. The same check battery re-ran green
+after the round-1 fixes (fmt, clippy, the full workspace suite, doc
+tests, prettier), so the Checks paragraph's claims hold for the
+amended commit too.
+
+Merge interplay (recorded for the orchestrator; main moved while
+this branch worked): the shared `main` ref advanced from this
+branch's base 9195b1b to 6052b25 — T-149's dialog contract
+(dcd8ffb), T-372's check-cancel rework (a6c74fd) and T-393's backup
+path helper (6052b25) landed. The relevant facts, checked against
+the new main without merging (that is the orchestrator's half):
+`config_tests.rs` is untouched on main, so this commit's code file
+merges clean; `updater_tests.rs` on main now carries exactly the two
+multi-line needles this fix exists for — the spawn signature
+(main:1187) and the install gate — while T-372's rewrite removed the
+check-glue needle (its old text no longer matches main's
+`updater.rs`), so the windows-latest failure persists on the new
+main without this fix and is closed by it; the replay test mirrors
+only the two surviving needles precisely so it stays green on the
+merged tree (mirroring the removed one would re-redden main under
+this test's own name); and `DECISIONS.md` is a pure tail-append here
+versus main's own appends (D-254, D-264, …) — the merge keeps both
+sides, ideally ordered by D-number. The final authority remains the
+re-run of CI on Windows after the merge.
