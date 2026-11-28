@@ -32954,3 +32954,52 @@ dead (a probe connect that succeeds draws another port), making the
 no-network arm deterministic under both runners; nextest's
 process-per-test execution never had the window. No production code
 was touched.
+
+### D-244 — T-371 ruling: the crash half of D-234 point 5 — crash-interrupted runs join the journal as `sync.run_interrupted`, written by the recovery sweep — 2026-11-28
+
+Problem: D-234 point 5 scoped the crash half out by design ("a crash
+is not a cancel — nobody decided"), and the scoping left a structural
+asymmetry: every deliberate terminal has a journal entry closing the
+run's started bracket (`sync.run_finished` for success/partial/failed,
+sync_phase4.rs:473; `sync.run_aborted` for the error stops, D-223;
+`sync.run_cancelled` for the user stop, D-234), while a process-killed
+run's bracket stays open — the journal holds its `sync.run_started`
+(sync_phase0.rs:297) with no terminal entry, the row goes
+`running → interrupted` through the startup sweep
+(`mark_interrupted_runs`, crates/eunomia-store/src/sync_runs.rs:992),
+and the death is recorded only by the file-log warn
+`sync_runs_interrupted(count)` (src-tauri/src/logging.rs:2123, the
+T-258 class-only count). The journal is the Activity window's source
+from M6 (T-213): without an entry a crash run renders as
+started-never-ended, and the invariant "every `run_started` carries
+exactly one terminal journal entry" holds for all three deliberate
+terminals and fails only for the crash.
+
+Ruling (owner, 2026-11-28; decision card 6j5VP4Qm6jr5WpGw → T-371,
+TODO, labels backend+flash): option B of the three presented — the
+closed vocabulary grows 25 → 26 with `Action::SyncRunInterrupted` →
+`"sync.run_interrupted"`, and the recovery sweep produces one entry
+per corpse run inside its existing single transaction (corpse ids
+selected before the bulk UPDATE; both callers — the `setup` hook and
+the recovery commands' reopen tail — behave alike). The shape follows
+the D-234 cancel precedent: info/user/skipped, entity `sync_run`,
+`sync_run_id` set, `project_id` and `details` none — nobody decided,
+so not an error level; the entry's `ts` is the recovery moment, the
+row's `finished_at` semantics. The entry is unmirrored (the D-051
+family): the file log already carries the fact through its own warn
+line, which stays unchanged. The reuse options were refused for
+honesty — `aborted` demands a `Details::Failure` code and §10 names
+none for a process death (the sweep doc's own reading),
+`cancelled` would claim a decision nobody made (D-234 point 5's
+literal), `finished` would claim a verdict that never happened.
+
+Scope guards: the command half of D-234 point 5 stands unchanged —
+`sync_cancel` journals nothing (D-210), the D-25 gate stays
+unjournaled, the too-late latch is the no-op. Spec §9.4's text is
+untouched (the code now carries the fact more fully; a spec addendum,
+if ever wanted, is a separate ruling). The mock `syncRun` gains no
+crash path (the D-223/D-234 deferred-mock class; the sibling card
+6j5VP4HCr2hq5Pvw tracks the mock tail, and the mock's
+vocabulary-count doc word follows the T-371 diff under rule 10 if the
+file is frozen at that moment). Timing: T-371 lands before T-213 so
+the Activity window never ships over dangling brackets.
