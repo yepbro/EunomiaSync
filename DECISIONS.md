@@ -34111,3 +34111,162 @@ findings taken by amend — this entry's own corrections included):
   stability contract broken, no scope drift — 22 files, no
   Cargo.toml/CI/TS/docs changes, no new crate, no unsafe) recorded as
   the round's confirmation.
+
+### D-256 — T-384: the watcher re-arm flake diagnosed as notify's same-path re-arm race, not delivery starvation — the deadline budget is the wrong lever and was not shipped; the evidence and the fix directions go to the owner — 2026-11-28
+
+Problem: the T-384 card carried a triage premise — the
+`a_recreated_directory_is_re_armed_by_the_next_set` flake
+(`crates/eunomia-fs/tests/watcher.rs`) is kernel-event delivery
+exceeding the 60 s `DELIVERY_DEADLINE` under a parallel build, and the
+only honest lever is a starvation budget (a longer deadline for the
+re-arm test). The card directed: implement a ~240-300 s budget, audit
+D-188's timeouts (same test or not), reproduce under load, and — the
+dispatching brief's own clause — if a red still appears, investigate
+and report honestly instead of forcing green. A red did appear, and
+the investigation falsified the premise.
+
+The audit's answer (recorded first, per the card): D-188's landing
+addendum names the timeout verbatim —
+`a_recreated_directory_is_re_armed_by_the_next_set`, one first-run
+timeout on 2026-11-24. The fuller history (D-153, D-156, D-214's
+"known watcher flake") is the same single test. The file's one MASS
+red is the 2026-11-22 macOS FSEvents event (CI 45006557685, the
+macos-15-intel leg): the whole real-FS delivery family went red — ten
+tests, the re-arm test among them (`a_repeated_identical_set_is_idempotent`,
+`a_sibling_file…`, `an_external_edit…`, the rest of the
+delivery and silence assertions; the suite answered 4 passed,
+10 failed) — and that platform is now cfg-gated out of the real-FS
+tests, so on the gated platforms every recorded red of this file is
+the re-arm test. So the audit branch fired (same test → consider the
+file-wide knob), and the file-wide raise was evaluated and REJECTED on
+cost grounds discovered while measuring: the two
+`events_within(receiver, DELIVERY_DEADLINE)` call sites hold the FULL
+window by design (the helper returns only on timeout), so every run's
+wall time — green included — grows from ~60 s to ~300 s under a
+file-wide raise, a permanent cost paid per run to guard tests with no
+recorded red on the gated platforms.
+
+The falsification (all runs today, binary
+`crates/eunomia-fs/tests/watcher.rs`, synchronous batteries): with the
+budget raised to 300 s — first file-wide, then the card's local
+constant shape — three loaded suite runs still went red on the re-arm
+test at the 300 s ceiling (302.5 s, 300.0 s, 300.0 s), each with the
+identical "no matching event within 300s, saw []" signature as the
+recorded 60 s reds, each solo rerun green. In those same runs the
+sibling watchers (`a_sibling_file…`, `two_files_in_one_directory…`)
+delivered their events inside their own 60 s windows: delivery as such
+worked while the re-arm test's channel stayed EMPTY. A deadline bounds
+delay; it cannot fix a watch that receives nothing.
+
+The verified mechanism (Rule 2, every claim against the installed
+registry source, notify 8.2.2 `src/inotify.rs`): (1) the project's
+re-arm runs `Debouncer::watch` → `watch_inner` (`:573-586`), which
+sends `AddWatch` to notify's single event-loop thread and blocks for
+its `Ok`; (2) `add_single_watch` (`:441-443`) sees the path still in
+notify's internal watches map (the stale entry — the kernel's
+IN_IGNORED for the deleted directory has not been read yet), re-adds
+via `MASK_ADD`, and the `inotify_add_watch` syscall re-resolves the
+path to the recreated directory's NEW inode: a fresh watch descriptor,
+`Ok` returned, the project's map records the watch; (3) the event loop
+iterates whatever mio's poll returned (`:142-144`) and dispatches by
+token (`:154-165`) — mio documents no ordering between the two
+readable sources, so under load the queued `MESSAGE` (AddWatch) can be
+processed BEFORE the inotify fd's `IN_DELETE_SELF` from the deletion,
+a scheduling coin-flip; (4) the `DELETE_SELF` handler keys by PATH
+STRING (`:305-315`) and the post-batch cleanup (`:379-381`) calls
+`remove_watch(dir, true)`, which removes the map entry and runs
+`inotify_rm_watch` on the CURRENT descriptor for that path — the
+freshly armed one (`:475-499`). Net: the re-armed watch is silently
+killed after `watch()` already answered `Ok`; no refusal is recorded
+(the seam stays silent, `unwatched_files()` = {}), nothing ever
+delivers, and the test reds at ANY deadline. Solo reruns are green
+because the unloaded event loop consumes the DELETE_SELF before the
+re-arm arrives, so no stale entry is left when the add lands — the
+race needs the stale entry AND the ordering flip, which is why every
+gated-platform red on record is this test: it is the only real-backend
+test that deletes a watched directory, re-arms the SAME path, and
+asserts EVENT DELIVERY through that re-arm (the gone-for-good sibling
+asserts map state only; the watch-limit battery drives the injected
+backend).
+
+The runtime proof: a temporary probe test (added to the file for
+evidence gathering only, removed before the commit — the final diff
+leaves `watcher.rs` byte-identical to base) ran inside the full suite
+under synthetic CPU load and caught the phantom end to end: after the
+re-arm `watched_files()` claimed the target; 90 s passed with an empty
+channel while the map still claimed the watch and the seam reported
+nothing; a SECOND `set_files` healed it and the event delivered
+immediately. The probe's evidence core (kept here so the record stays
+auditable; `watched_files()`/`unwatched_files()` are the project's own
+maps — "the map claims the watch" is the project-side fact, the empty
+channel the delivery-side fact):
+
+```rust
+watcher.set_files(&one_file(&target)); // the re-arm — backend.watch() answered Ok
+watcher.watched_files() // -> {target}: the map CLAIMS the watch
+write(&target, "an edit the healed watch must see");
+// a recv_timeout(1 s) loop for 90 s: NO event arrives; then —
+watcher.watched_files()   // -> still {target}
+watcher.unwatched_files() // -> {}: the seam is silent (no refusal recorded)
+watcher.set_files(&one_file(&target)); // the SECOND pass heals; the next
+// write's Changed event arrives immediately (logged at ~40 ms)
+```
+
+Production's exposure shape is the same, but its bound is NOT "one
+pass of blindness": only a FULL pass calls `set_files`
+(`src-tauri/src/file_watch.rs:909`), and the full passes are startup,
+the SYS-010 `Backend` rescan, a sync finish and a project mutation —
+an ordinary external edit is a PARTIAL pass
+(`src-tauri/src/file_watch.rs:1340-1354`, no `set_files`) and no timer
+re-arms. Between full passes the loss is silent (the seam stays empty)
+and, for an idle session, unbounded — the edit that would wake the
+service is exactly the one the dead watch cannot see. The test's
+one-pass pin therefore matches production's exposure rather than
+overstrictness, and the race makes that pin load-flaky.
+
+Decision: the deadline budget is NOT shipped — neither the card's
+local constant nor the file-wide raise. Raising the ceiling cannot fix
+a lost watch; it only makes every false red five times slower while
+the justification comment would claim a starvation absorption that
+does not exist (Rule 11). `crates/eunomia-fs/tests/watcher.rs` is
+reverted byte-identical to base; `DELIVERY_DEADLINE` stays 60 s and
+false reds remain possible under load until the real fix lands. The
+real fix is not test infrastructure and needs the owner's ruling
+(Rules 1 and 9 — a production behavior change and/or a dependency
+limitation): (i) harden the same-path re-arm in `NotifyBackend`
+(disarm-then-arm around a same-path re-arm, or verify the arm with a
+probe write the watcher must echo back) — production-side, its own
+card; (ii) upstream it to notify (the path-keyed cleanup racing the
+re-add is arguably notify's defect — the fresh descriptor is killed by
+the OLD watch's cleanup); (iii) or re-scope the test's pin (e.g. to a
+retry-until-delivered shape) — a spec-level change to what the test
+pins; note the pin currently MATCHES production's exposure (a lost
+re-arm is unbounded on an idle session), so relaxing it removes the
+only witness of the gap, decided before coding (Rule 1). Until one
+lands, the flake's honest handling stays what the dispatching brief
+already prescribes: rerun, and treat a red as environmental.
+
+Review round 1 (deepseek-v4.1-flash, one round per the session rule):
+the scope, the mechanism and both rejections held ("could not break");
+the record fixes taken by amend — the production bound corrected (a
+lost re-arm heals on the next FULL pass, not "one pass of blindness";
+partial passes and idle sessions leave it unbounded, and direction
+(iii)'s old justification rode on the overstated bound), the 2026-11-22
+macOS mass red stated accurately (ten tests, CI 45006557685, verified
+against the run's log), the notify citation ranges tightened
+(`:573-586`; mio's ordering stated as undocumented), the solo-green
+explanation corrected (scheduling, not a fresh-watcher property), and
+the probe's evidence core embedded for auditability. Declined: the
+reviewer's rebase onto main (the dispatching brief forbids rebasing —
+the orchestrator resolves the DECISIONS.md tail union at merge; main's
+tail grew in parallel and the same-tail conflict is expected), and a
+rewording of the Checks paragraph (it states exactly what was run).
+
+Checks (all on the final tree, exit-code gated): `cargo fmt --all --
+--check` exit 0; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings` exit 0; `CARGO_BUILD_JOBS=2 cargo test
+--workspace -- --test-threads=4` exit 0 (the watcher suite green
+inside it); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` exit 0
+(D-195). The diff itself is md-only; `watcher.rs` byte-identical to
+base (verified: `git diff` empty for the file); `pnpm format:check`
+gates this entry. One commit, ONE review round.
