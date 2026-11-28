@@ -33102,3 +33102,35 @@ with the signal in hand.
 
 Scope guards: nothing changes in code; the covered copy-record
 window and the D-088/retention behaviors stand unchanged.
+### D-246 — T-373: the mode-copy comment's vanished-target parenthetical corrected — rename(2) recreates a vanished destination from the phase-1 snapshot, it does not fail at the replace — 2026-11-28
+
+Problem: D-242's round-1 review addendum (P3-4) discovered, while
+verifying the mid-run deletion sub-case, that the `copy_existing_mode`
+NotFound comment's parenthetical — "and a target that vanished mid-run
+fails honestly at the replace instead" (atomic.rs:578-580 then) — is
+itself false: rename(2) CREATES the missing destination (verified on
+the host there; the same code path the new-file happy-path tests and
+D-133's creation-case behavior pin), so a target that vanished mid-run
+is silently recreated from the phase-1 snapshot and no honest replace
+refusal exists. The md-only D-242 could not carry a .rs edit without
+breaking its diff discipline, so Rule 11 (docs must not lie) owned the
+follow-up card — this task.
+
+Solution: the one comment parenthetical replaced by the fact and the
+mechanism, with the ruling cited — "(a target that vanished mid-run is
+silently recreated from the phase-1 snapshot: rename(2) creates a
+missing destination — D-242)" (crates/eunomia-fs/src/atomic.rs:578-581).
+No behavior change; no new test: this NotFound arm is the SAME code
+path the new-file happy-path tests already drive
+(`a_new_file_is_written_settled_and_verified`,
+`an_empty_write_creates_an_empty_verified_file` in the crate's own
+battery) — a never-existing target and one that vanished mid-run both
+land NotFound here, so a vanished-target test would re-run the same
+branch through a different story.
+
+Checks (all green, exit-code gated, CARGO_BUILD_JOBS=2): cargo fmt
+--all -- --check; cargo clippy --workspace --all-targets -- -D
+warnings; cargo test -p eunomia-fs; cargo test --doc --workspace
+(D-195's mandatory doc-test discipline); prettier --check on this file
+(the md half of the diff). One commit, ONE review round (the owner's
+flash-session override of 2026-11-28).

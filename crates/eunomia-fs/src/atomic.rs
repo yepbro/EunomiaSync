@@ -576,8 +576,9 @@ fn copy_existing_mode(target: &Path, staging_path: &Path) -> Result<(), WriteFai
     let mode = match fs::metadata(target) {
         Ok(metadata) => metadata.permissions().mode() & 0o7777,
         // A vanished or never-existing target: a first sync creates
-        // the file; the default mode is correct (and a target that
-        // vanished mid-run fails honestly at the replace instead).
+        // the file; the default mode is correct (a target that
+        // vanished mid-run is silently recreated from the phase-1
+        // snapshot: rename(2) creates a missing destination — D-242).
         Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(source) => {
             return Err(WriteFailed {
