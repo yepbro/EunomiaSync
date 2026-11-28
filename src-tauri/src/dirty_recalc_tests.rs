@@ -12,7 +12,11 @@
 //!   cannot prove a pass ran) and the typed event receiver (Rust
 //!   listeners deliver synchronously inside `emit`, so post-call
 //!   `try_recv` assertions are deterministic — the availability
-//!   suite's rule);
+//!   suite's rule). Every test that spawns the service stops it
+//!   through the teardown seam (`stop_service`, the T-342
+//!   convention) before its temp root drops: the task's `AppHandle`
+//!   clone would otherwise keep the managed `Db` — whose sqlite file
+//!   lives in the temp root — open to process exit;
 //! * the **executor seam** `Db::set_commit_hook` on a real database —
 //!   the row-change discrimination: a write commits and fires, a
 //!   read-only transaction and a zero-row write stay silent.
@@ -145,6 +149,17 @@ fn wait_for_passes(app: &tauri::App<tauri::test::MockRuntime>, at_least: u64) {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Stops the dirty service a test spawned and waits until its handles
+/// are released — the teardown seam's call (T-342's convention; the
+/// watch suite's `stop_watch_service` shape). The call returns only
+/// after the loop dropped its `AppHandle` clone — and with it the
+/// managed `Db`'s service-side claim — so everything the task held is
+/// gone before the test's temp root drops at scope end (on Windows
+/// the still-open sqlite handle would fail the `remove_dir_all`).
+fn stop_service(app: &tauri::App<tauri::test::MockRuntime>) {
+    tauri::async_runtime::block_on(app.state::<DirtyState>().shutdown());
 }
 
 // ---- seeding ----------------------------------------------------------
@@ -501,6 +516,7 @@ fn editing_a_hidden_instruction_without_assignments_leaves_every_project_clean()
         events.try_recv().is_err(),
         "an edit outside every build must not mark any project dirty"
     );
+    stop_service(&app);
 }
 
 // ---- the read side: projects_list serves the cache (T-254) -----------
@@ -749,8 +765,10 @@ fn the_startup_pass_reports_never_synced_projects_with_assignments_dirty() {
             }]
         }
     );
-    // The service is still alive; dropping the app tears it down with
-    // the runtime.
+    // The service is stopped before the temp root drops — the
+    // teardown seam, the T-342 convention (the spawned task would
+    // otherwise keep the temp root's database open to process exit).
+    stop_service(&app);
 }
 
 #[test]
@@ -813,6 +831,7 @@ fn a_write_burst_coalesces_into_one_debounced_pass() {
         settled + 1,
         "the burst must coalesce into exactly one pass"
     );
+    stop_service(&app);
 }
 
 #[test]
@@ -844,6 +863,149 @@ fn read_only_transactions_do_not_trigger_a_pass() {
         app.state::<DirtyState>().pass_count(),
         settled,
         "read-only transactions must not schedule a recalculation"
+    );
+    stop_service(&app);
+}
+
+#[test]
+fn the_service_stops_on_the_teardown_seam() {
+    // The dirty twin of the watch seam's pin (ipc_tests'
+    // `the_watch_service_stops_on_the_teardown_seam`, T-342): a live
+    // service is stopped, the call returns only after the loop's ack,
+    // and a second stop is the quiet no-op (the bus's receiving half
+    // went with the task — a stop with no consumer must not wait). A
+    // broken ack path hangs the first call instead of passing
+    // silently.
+    let (temp, app, triggers) = dirty_app();
+    let database = database_of(&app);
+    let root = temp.path().join("p1");
+    let project_id = seed_project(&database, root.display().to_string(), "/p1");
+    let (instruction_id, variant_id) = seed_instruction(&database, "Style", "Be brief.");
+    seed_assignment(&database, project_id, instruction_id, variant_id);
+
+    dirty_recalc::spawn_service(app.handle().clone(), triggers);
+    wait_for_passes(&app, 1);
+    let state = || app.state::<DirtyState>();
+    assert!(state().service_alive(), "the spawned task holds the bus");
+
+    stop_service(&app);
+
+    assert!(
+        !state().service_alive(),
+        "the stop's ack comes after the task dropped its receiving \
+         half — a task that acked but kept running would still hold it"
+    );
+    // A second stop finds no consumer and returns instead of waiting —
+    // the seam's own no-op contract.
+    stop_service(&app);
+
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn a_stop_beating_a_pending_trigger_ends_the_task_without_the_pass() {
+    // The drain rule, live: the stop travels by the blocking send
+    // (`shutdown`), so it is delivered while a debounced pass is
+    // pending; it surfaces at the loop's drain and ends the task —
+    // the queued pass never runs (the watch seam's rule: queued work
+    // is moot at stop), and the ack returns. (That a FULL bus cannot
+    // swallow the stop is pinned deterministically, without a loop,
+    // by `a_full_bus_cannot_swallow_the_stop` below; this test's
+    // oracle is about the drain, and its wall-clock margin is the
+    // window between two adjacent statements on the test thread —
+    // 1 s, the same widening class the burst test's BURST_WINDOW
+    // took against CI 44947235666's descheduling.)
+    const PENDING_WINDOW: Duration = Duration::from_millis(1000);
+    let (temp, app, triggers) = dirty_app();
+    let database = database_of(&app);
+    let root = temp.path().join("p1");
+    seed_project(&database, root.display().to_string(), "/p1");
+
+    dirty_recalc::spawn_service_with_window(app.handle().clone(), triggers, PENDING_WINDOW);
+    wait_for_passes(&app, 1);
+    // The pending traffic: one commit permit — the loop picks it up
+    // (the bus frees) and sleeps the widened window. Whether the stop
+    // below queues behind the pending permit or lands after the pickup,
+    // it is delivered: the blocking send never drops it.
+    app.state::<DirtyState>().trigger(Trigger::Commit);
+    stop_service(&app);
+
+    assert_eq!(
+        app.state::<DirtyState>().pass_count(),
+        1,
+        "the stop ended the task before the pending pass could run"
+    );
+    assert!(
+        !app.state::<DirtyState>().service_alive(),
+        "the task is gone after the ack"
+    );
+
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn a_full_bus_cannot_swallow_the_stop() {
+    // The card's constructive point, deterministically and without a
+    // service task: the stop is delivered by the BLOCKING send, so a
+    // full capacity-1 bus — a commit permit sitting unconsumed, the
+    // exact state the coalescing try_send would swallow the stop in —
+    // parks `shutdown` until a slot frees instead of failing or
+    // dropping. Under the try_send mutation the send fails at once
+    // and the "has not returned yet" assertion reds deterministically
+    // (the recorded M3). The bus's receiver is held here — no loop
+    // consumes it, the slot only frees when this test frees it.
+    let (state, mut triggers) = DirtyState::new();
+    let state = std::sync::Arc::new(state);
+    state.trigger(Trigger::Commit);
+
+    let (finished, done_flag) = std::sync::mpsc::channel::<()>();
+    {
+        let state = std::sync::Arc::clone(&state);
+        tauri::async_runtime::spawn(async move {
+            state.shutdown().await;
+            let _ = finished.send(());
+        });
+    }
+    // The send is parked on the full bus; an early return would be
+    // the swallow. The margin dwarfs the mutation's microsecond
+    // early-return (and the parked send proves nothing here if the
+    // scheduler starves the task — the delivery half below is the
+    // real oracle).
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        done_flag.try_recv().is_err(),
+        "the stop must wait for a slot on a full bus — an early \
+         return is the swallowed stop the blocking send prevents"
+    );
+
+    // Free the slot: the pending commit permit leaves, the parked
+    // stop surfaces behind it.
+    assert!(
+        matches!(triggers.try_recv(), Ok(Trigger::Commit)),
+        "the pending commit permit occupies the bus's one slot"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stop = loop {
+        if let Ok(stop) = triggers.try_recv() {
+            break stop;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the parked stop must surface once the slot freed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let done = match stop {
+        Trigger::Stop { done } => done,
+        other => panic!("the permit behind the commit must be the stop, got {other:?}"),
+    };
+    // Answer the ack: the shutdown returns.
+    let _ = done.try_send(());
+    assert!(
+        done_flag.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "the answered ack returns the shutdown"
     );
 }
 

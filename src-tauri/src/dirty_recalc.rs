@@ -108,6 +108,27 @@
 //! queue-jumped. The single consumer task serializes every pass; no
 //! in-flight slot is needed (the channel is the slot).
 //!
+//! **The stop seam is tests-only (T-342's shape over the watch
+//! service).** In production the task dies with the process and the
+//! seam never fires. In tests the spawned task otherwise outlives the
+//! test that spawned it: its `AppHandle` clone keeps the app — and
+//! through it the managed `Db`, whose sqlite file lives in the test's
+//! temp data root — alive to process exit, which on Windows fails the
+//! temp root's `remove_dir_all` on the still-open handle. [`Trigger`]
+//! therefore carries a `#[cfg(test)] Stop { done }` command,
+//! delivered by [`DirtyState::shutdown`]'s BLOCKING send — never by
+//! the coalescing `try_send`, so a full debounce window cannot
+//! swallow a stop — and the service loop answers it only after
+//! dropping the `AppHandle` clone and the bus's receiving half; a
+//! stop queued behind a pending permit ends the task at the drain,
+//! the pass it scheduled is moot. [`DirtyState::service_alive`] is the
+//! "the task is gone" observable (the closed bus). Every test in this
+//! module's suite stops the service before its temp root drops — the
+//! convention T-342 established for the watch service. One out-of-zone
+//! site still spawns without stopping (the ipc_tests dirty+watch
+//! integration test) and is the recorded follow-up (D-267): its one
+//! stop line waits for the file to leave its frozen zone.
+//!
 //! **Logging gap, recorded honestly:** this window's parallel task
 //! owns `logging.rs`, so the facade lines this service deserves (a
 //! `dirty_check_failed`/`dirty_emit_failed` pair in the
@@ -189,7 +210,8 @@ impl Event for DirtyEvent {
 }
 
 /// What wakes the service task: a committed write (DB-022's debounced
-/// trigger) or a pass wanted now (the startup spawn).
+/// trigger) or a pass wanted now (the startup spawn) — plus, in test
+/// builds only, the teardown stop (below).
 ///
 /// The distinction is only the debounce: [`Trigger::Commit`] waits
 /// [`DEBOUNCE`] first so a burst of transactions collapses into one
@@ -197,7 +219,14 @@ impl Event for DirtyEvent {
 /// picks the permit up. Both coalesce on the capacity-1 bus — an
 /// `Immediate` dropped behind a pending `Commit` (or the reverse)
 /// still runs exactly one pass, which is the guarantee that matters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The pass triggers keep that coalescing contract; the stop does not
+/// ride it — [`DirtyState::shutdown`] delivers [`Trigger::Stop`] with
+/// a blocking send, so a full window can never swallow a stop.
+// `Copy`/`PartialEq`/`Eq` went with the stop variant's ack channel
+// (a command carries a `Sender`, not a value — the watch
+// `Command`'s trait posture); `Clone` stays legal, the ack `Sender`
+// is one.
+#[derive(Debug, Clone)]
 pub(crate) enum Trigger {
     /// A transaction committed with row changes: recalculate no
     /// sooner than [`DEBOUNCE`] after the commit.
@@ -205,6 +234,28 @@ pub(crate) enum Trigger {
     /// Recalculate now: the DB-022 startup pass (sent by
     /// [`spawn_service`] itself).
     Immediate,
+    /// Stop the service task (the tests' deterministic teardown seam,
+    /// T-342's shape over the watch service's `Command::Shutdown`):
+    /// the loop releases the `AppHandle` clone — and with it the
+    /// managed `Db`'s service-side claim — and the bus's receiving
+    /// half, then answers `done` and returns; without this the task
+    /// outlives every test that spawned it and keeps the temp data
+    /// root's database file open to process exit (a `remove_dir_all`
+    /// failure on Windows). Production never sends it: there the task
+    /// dies with the process, and an app that stops recalculating
+    /// mid-run would be a behaviour change, not a teardown nicety. It
+    /// shares the bus with the pass triggers but never the coalescing
+    /// `try_send` (see [`DirtyState::shutdown`]), and a stop permit
+    /// queued behind a pending trigger ends the task at the loop's
+    /// drain — the pass it was scheduled behind is moot.
+    #[cfg(test)]
+    Stop {
+        /// Receives the `()` once the loop has returned (the tests'
+        /// "the handles are released" fact;
+        /// [`DirtyState::service_alive`] is the closed-bus
+        /// observable).
+        done: tauri::async_runtime::Sender<()>,
+    },
 }
 
 /// The session state behind the service: the diff cache, the bus's
@@ -369,6 +420,52 @@ impl DirtyState {
         let _ = self.trigger.try_send(trigger);
     }
 
+    /// Stops the service task and waits until it has returned — the
+    /// tests' teardown seam (T-342's shape, the
+    /// `FileWatchState::shutdown` precedent). The loop releases the
+    /// `AppHandle` clone — and with it the managed `Db`'s service-side
+    /// claim — and the bus's receiving half FIRST and only then
+    /// answers this ack, so a caller that awaits knows everything the
+    /// task held is gone before it drops its temp data root; without
+    /// the seam the task lives to process exit and keeps a temp
+    /// root's database file open (the module docs' stop-seam
+    /// contract).
+    ///
+    /// The send is the channel's BLOCKING half, never the coalescing
+    /// `try_send` the pass triggers travel by: a stop queued on a full
+    /// capacity-1 bus WAITS for a slot (the loop's next `recv` frees
+    /// one) instead of being dropped — a stop permit then surfaces at
+    /// the loop's drain and ends the task, the pass it was scheduled
+    /// behind moot. A stop after the task has ended — the bus closed,
+    /// the receiving half gone with it — fails the send and the call
+    /// returns at once: the second stop after a completed shutdown is
+    /// that quiet no-op, the watch seam's own contract.
+    ///
+    /// # Panics
+    ///
+    /// Never on the happy path: a task that died before the ack closes
+    /// the ack channel, which also returns. Only being called from
+    /// outside a runtime panics, the same as every `block_on`-driven
+    /// seam here.
+    #[cfg(test)]
+    pub(crate) async fn shutdown(&self) {
+        let (done, mut ack) = tauri::async_runtime::channel::<()>(1);
+        if self.trigger.send(Trigger::Stop { done }).await.is_err() {
+            return;
+        }
+        let _ = ack.recv().await;
+    }
+
+    /// Whether the service's bus still has a receiver — the tests'
+    /// "the task is gone" observable (T-342's
+    /// `FileWatchState::service_alive`): after [`Self::shutdown`] the
+    /// receiving half is dropped with the task, so a trigger can no
+    /// longer be delivered.
+    #[cfg(test)]
+    pub(crate) fn service_alive(&self) -> bool {
+        !self.trigger.is_closed()
+    }
+
     /// Notes that one pass ran. Private: only the service task counts.
     fn note_pass(&self) {
         self.passes.fetch_add(1, Ordering::Release);
@@ -501,6 +598,18 @@ pub(crate) fn spawn_service<R: Runtime>(
 /// `block_on` writes can straddle a 150 ms window, splitting the
 /// burst — the coalescing proof needs the window to dominate the
 /// commit cadence, not the wall clock to be kind).
+///
+/// The loop ends two ways: a bus that closed (the state went with the
+/// app — the production end) or a [`Trigger::Stop`] (the tests'
+/// teardown seam, T-342's shape). The stop's ack is answered LAST:
+/// the `AppHandle` clone and the bus's receiving half are dropped
+/// first, so a caller awaiting [`DirtyState::shutdown`] knows
+/// everything the task held is gone when the call returns — the
+/// ordering that lets a test drop its temp data root behind the
+/// service (the module docs' stop-seam contract). A pass trigger
+/// still queued behind the stop is not run: the drain that finds the
+/// stop ends the task there, the queued pass is moot — the watch
+/// service's own drain rule.
 pub(crate) fn spawn_service_with_window<R: Runtime>(
     app: AppHandle<R>,
     mut triggers: tauri::async_runtime::Receiver<Trigger>,
@@ -508,19 +617,66 @@ pub(crate) fn spawn_service_with_window<R: Runtime>(
 ) {
     app.state::<DirtyState>().trigger(Trigger::Immediate);
     tauri::async_runtime::spawn(async move {
-        while let Some(trigger) = triggers.recv().await {
-            if matches!(trigger, Trigger::Commit) {
-                // DB-022's window. Tokio's sleep is the house-approved
-                // timer (the retention task's D-054 precedent — the
-                // `time` feature src-tauri already declares).
-                tokio::time::sleep(window).await;
+        // The tests' stop ack (T-342): taken out of the command and
+        // answered only after this task has dropped everything it
+        // holds — see the tail below.
+        #[cfg(test)]
+        let mut stop_ack: Option<tauri::async_runtime::Sender<()>> = None;
+        #[cfg(test)]
+        let mut stopping = false;
+        // The label is consumed by the `cfg(test)` stop arms only, so
+        // a production build sees it unused (the trait of a test seam
+        // living inside the production loop).
+        #[cfg_attr(not(test), allow(unused_labels))]
+        'service: while let Some(trigger) = triggers.recv().await {
+            match trigger {
+                #[cfg(test)]
+                Trigger::Stop { done } => {
+                    stop_ack = Some(done);
+                    stopping = true;
+                    break 'service;
+                }
+                Trigger::Commit => {
+                    // DB-022's window. Tokio's sleep is the
+                    // house-approved timer (the retention task's D-054
+                    // precedent — the `time` feature src-tauri already
+                    // declares).
+                    tokio::time::sleep(window).await;
+                }
+                Trigger::Immediate => {}
             }
             // Triggers that arrived during the sleep (or during an
-            // earlier pass) collapse here: their recalculation IS this
-            // pass.
-            while triggers.try_recv().is_ok() {}
+            // earlier pass) collapse here: their recalculation IS
+            // this pass. A Stop that arrived among them ends the task
+            // at once — the pass it was queued behind is moot (the
+            // watch service's drain rule).
+            while let Ok(next) = triggers.try_recv() {
+                match next {
+                    #[cfg(test)]
+                    Trigger::Stop { done } => {
+                        stop_ack = Some(done);
+                        stopping = true;
+                        break 'service;
+                    }
+                    Trigger::Commit | Trigger::Immediate => {}
+                }
+            }
             let _ = recalc_and_emit(&app).await;
             app.state::<DirtyState>().note_pass();
+        }
+        // The stop's ack is answered LAST (T-342): the loop only ends
+        // on a stop (or a bus that closed, where no ack exists), and
+        // the caller awaits this before dropping its temp data root —
+        // so the `AppHandle` clone (and with it the managed `Db`'s
+        // service-side claim) and the bus's receiving half are
+        // released first, not concurrently.
+        #[cfg(test)]
+        if stopping {
+            drop(app);
+            drop(triggers);
+            if let Some(done) = stop_ack.take() {
+                let _ = done.try_send(());
+            }
         }
     });
 }

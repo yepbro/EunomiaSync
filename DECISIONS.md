@@ -35993,3 +35993,184 @@ this test's own name); and `DECISIONS.md` is a pure tail-append here
 versus main's own appends (D-254, D-264, …) — the merge keeps both
 sides, ideally ordered by D-number. The final authority remains the
 re-run of CI on Windows after the merge.
+
+### D-267 — T-376: the dirty_recalc service's stop seam — the shared-bus blocking-send reading, the drop-before-ack ordering, and the mutation battery — 2026-11-28
+
+Problem: the dirty service's loop (`spawn_service_with_window`) holds
+its `AppHandle` clone forever, so every test that spawns the service
+keeps the app — and through it the managed `Db`, whose sqlite file
+lives in the test's temp data root — alive past the test body to
+process exit; on Windows the still-open handle fails the TempDir's
+`remove_dir_all`. The same leak class T-342 closed for the watch
+service (review round-1 P3-3 of T-342), now for `dirty_recalc`.
+
+Readings (recorded per Rule 1 before the code):
+
+1. The channel choice — the card's trap, answered by the blocking
+   send, not by a second channel. The card offered "a separate
+   command channel, as in watch, or a blocking send", believing watch
+   uses a separate channel; the pattern source says otherwise:
+   `file_watch.rs:550-561` sends `Command::Shutdown` with
+   `.send().await` on the SAME command bus (capacity 64), never by
+   the fire-and-forget `try_send` the pump uses. The watch-literal
+   arm was chosen: `Trigger` gains a `#[cfg(test)] Stop { done }`
+   variant, delivered by `DirtyState::shutdown`'s blocking send. A
+   separate channel was rejected for three reasons: (a) it either
+   changes `DirtyState::new()`'s arity — rippling into lib.rs:781's
+   parked `StateServices` pair (lib.rs:803/:1141), startup_tests.rs:166,
+   ipc_tests.rs:234 and :10859, db_verify_tests.rs:108, all outside
+   this task's zone — or hides a `Mutex<Option<Receiver>>` in
+   production state for a test-only seam; (b) the separate-channel
+   loop needs `tokio::select!`, unavailable here (src-tauri/
+   Cargo.toml:62 declares tokio with `features = ["time"]` only, and
+   a feature addition is an owner decision, Rule 9); (c) the
+   capacity-1 trap the card names is answered structurally by the
+   blocking send: a stop queued on a full bus WAITS for a slot (the
+   loop's next `recv` frees one) instead of being dropped, and a stop
+   permit behind a pending trigger is honored at the loop's drain —
+   the watch `FilesChanged` drain's rule — rather than coalesced
+   away. The pass triggers keep the coalescing `try_send` contract
+   unchanged. The `select!` unavailability is a verified graph fact,
+   not a Cargo.toml read: `cargo tree -p eunomia-sync -e features
+-i tokio` (182 feature lines in this tree) contains no `macros`
+   feature — feature unification brings `bytes`, `fs`, `io-util`,
+   `net`, `rt`, `rt-multi-thread`, `sync`, `time` from elsewhere, but
+   `macros`, the one `select!` needs, enters from nothing.
+2. The ack ordering — drop the handles FIRST, ack LAST. The loop's
+   tail (cfg(test)) drops the `AppHandle` clone (the managed `Db`'s
+   service-side claim) and the bus's receiving half, then `try_send`s
+   the ack; a queued pass trigger is not run (the watch rule: queued
+   work is moot at stop). The pin reads `service_alive() == false`
+   after `shutdown` returns — the T-342 observable form (the
+   `the_watch_service_stops_on_the_teardown_seam` twin,
+   ipc_tests.rs:10787-10814): on the mock runtime the Db's release
+   itself is not directly assertable (the test's own app binding
+   holds the managed state alive regardless), so the closed bus is
+   what the pin observes — the receiving half's release. Its scope,
+   named honestly (round 1's P3-2): the `AppHandle`-before-ack ORDER
+   has no mock-runtime oracle; it is enforced by construction (the
+   explicit `drop(app)` precedes the ack `try_send` in the tail) and
+   by reading, not by a test — a tail mutation that dropped the
+   receiver first, acked, and released the handle after the ack would
+   stay green while reintroducing the Windows leak. T-342 shipped the
+   same gap for the watch seam. `is_closed` on the sender is tokio-1.54.1
+   `sync/mpsc/bounded.rs:504`; `tauri::async_runtime::Sender` IS
+   tokio's mpsc `Sender` (tauri-2.12.6 `async_runtime.rs:17`), and
+   `Sender<T>: Debug`/`Clone` (bounded.rs:1637 and the standard
+   multi-producer `Clone`) — hence `Trigger` keeps `Debug, Clone`
+   and drops `Copy, PartialEq, Eq` (the variant carries the ack
+   `Sender`, the watch `Command`'s trait posture). Grep census: no
+   `Trigger` trait consumer exists outside this module and its
+   suite.
+3. Harness application — `dirty_app()` itself is unchanged: it never
+   spawned (it returns the bus receiver so the test decides when the
+   service runs), so the stop is applied at the four spawn sites the
+   card names (`editing_a_hidden_instruction…`, `the_startup_pass…`,
+   `a_write_burst…`, `read_only_transactions…`), each ending with
+   `stop_service(&app)` — a `block_on(shutdown())` whose ack precedes
+   the TempDir drop at scope end. The helper is private to the suite
+   (`dirty_app`'s own-copy rule; no shared harness file). Recorded
+   follow-up: ipc_tests.rs:10681's dirty+watch integration test
+   spawns the service too and leaks the same way — outside this
+   task's zone, the fix there is a one-line `block_on(shutdown())`
+   call site, and this seam's arity-preserving design keeps that site
+   compiling and green meanwhile.
+
+Production semantics unchanged: the `Stop` variant, `shutdown()`,
+`service_alive()` and the loop's tail are `#[cfg(test)]`; the
+production loop's only textual change is the drain inspecting the
+permits it already discarded (the `Commit`/`Immediate` collapse is
+byte-equivalent), and production never sends a stop — the task dies
+with the process, as documented in the module docs and `Trigger::Stop`'s
+docs.
+
+Tests: `the_service_stops_on_the_teardown_seam` (the T-342 pin form:
+alive before, gone after the ack, a second stop the quiet no-op) and
+`a_stop_beating_a_pending_trigger_ends_the_task_without_the_pass`
+(the live-traffic form: a stop behind a pending debounced commit is
+delivered by the blocking send, the queued pass never runs, the task
+is gone after the ack).
+
+Mutation battery (each applied to the tree, run, then restored
+byte-for-byte — sha1-verified against `/tmp/opencode/t-376/`
+snapshots):
+
+- M1 — the loop's `Stop` arms match the command but never end the
+  loop (the shutdown arm's effect removed): the pin test HANGS, the
+  `timeout 90` kill ends it exit 124 — the watch seam's own broken-ack
+  failure mode, red as a hang.
+- M2 — the ack precedes the drops, a 1 s sleep isolating the ordering
+  (no race): exit 101, the task-is-gone pin reds deterministically —
+  the bus is still open when `shutdown` has already returned.
+- M3 — the stop rides the coalescing `try_send` instead of the
+  blocking send: exit 101 in the recorded run — the stop was dropped
+  behind the pending commit permit, `shutdown` early-returned, and
+  the task-is-gone pin reds. Caveat recorded honestly: the red
+  depends on the interleaving where the permit is still queued (the
+  loop-wins ordering lands the permit and the suite goes green) —
+  precisely the silent-swallow trap the card warns about; the
+  blocking send removes the race by construction.
+- M4 — the drain discards the stop like a coalesced permit: exit 101 —
+  and the mechanism is worse than a hang: the discarded stop's ack
+  sender drops with it, so `shutdown` returns early while the task
+  lives on (and the queued pass runs); the task-is-gone pin reds.
+
+Checks (all exit 0, CARGO_BUILD_JOBS=2): `cargo fmt --all -- --check`;
+`cargo clippy --workspace --all-targets -- -D warnings`;
+`cargo test --workspace -- --test-threads=4` (2295 passed, 0 failed);
+D-195's `cargo test --doc --workspace` (87 + 12). No watcher flake
+occurred (D-256) and no startup-budget flake.
+
+Round-1 review (deepseek-v4.1-flash, report `/tmp/opencode/t-376/
+review-r1.md`, exit 0): REQUEST CHANGES — 0×P0, 0×P1, 2×P2, 5×P3; the
+seam's contract itself verified correct (drop-before-ack, non-swallowable
+delivery, production parity, all six spawn sites of the suite stopped,
+19/19 then-green, the derive change safe, the D-267 source citations
+re-checked against installed sources). All seven findings taken in the
+amend:
+
+- P2-1 — the module docs' universal "every suite stops it" claim was
+  false (ipc_tests.rs:10681 spawns without stopping — the same site
+  D-267 records as the follow-up): the sentence is now scoped to this
+  module's suite and names the out-of-zone exception.
+- P2-2 — the live-traffic pin did not pin the anti-swallow property
+  its comment advertised (under the try_send mutation it greens on
+  the loop-wins ordering — M3's own caveat). The comment now states
+  what the test pins (the drain rule), and the deterministic
+  falsification was added as the unit pin
+  `a_full_bus_cannot_swallow_the_stop`: a full capacity-1 bus (an
+  unconsumed commit permit, no loop), a spawned `shutdown`, an
+  assert that it has NOT returned (an early return is the swallow),
+  then the slot freed by hand and the parked `Stop` permit observed
+  and answered. Mutation M3' (shutdown's send → try_send) re-ran
+  against the new pin: red 3/3 runs, exit 101, at the "the stop must
+  wait for a slot on a full bus" assertion — the recorded M3
+  interleaving caveat is closed by an oracle that cannot miss.
+- P3-1 — the module docs' drain sentence was inverted ("a permit
+  queued behind the stop…"): now "a stop queued behind a pending
+  permit ends the task at the drain".
+- P3-2 — reading 2 now names the closed-bus pin's scope: the
+  `AppHandle`-before-ack order has no mock-runtime oracle; it is
+  enforced by construction (the explicit drops in the tail) and by
+  reading, not by a test — the same gap T-342 shipped for the watch
+  seam.
+- P3-3 — the live-traffic pin's wall-clock margin widened 300 ms →
+  1 s (the descheduling window between two adjacent test statements,
+  the same widening class as the burst test's BURST_WINDOW); the
+  margin and its reasoning recorded in the test's comment.
+- P3-4 — `shutdown`'s docs reworded: the early-return contract is the
+  closed bus ("a stop after the task has ended"), not "no service to
+  receive it" (a live-but-unpolled receiver would wait — unreachable
+  today, and the wording now says what the code does).
+- P3-5 — the `select!` unavailability citation replaced with the
+  verified graph fact (`cargo tree -p eunomia-sync -e features -i
+tokio`, no `macros` feature in the 182-line unified tree), re-verified
+  in this tree before the amend.
+
+Post-fix checks (all exit 0, CARGO_BUILD_JOBS=2, on the amended tree):
+`cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets
+-- -D warnings`; `cargo test --workspace -- --test-threads=4` (2296
+passed, 0 failed — the new pin is the +1); `cargo test --doc
+--workspace` (87 + 12). The mutations were applied and restored
+byte-for-byte (sha1-verified); M3' ran 3/3 red as recorded. No second
+review round (the session rule for flash tasks).
