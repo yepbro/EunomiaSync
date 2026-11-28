@@ -65,7 +65,20 @@
       "helpQuery": "Help — search query (HLP-001…004)",
       "helpQueryHint": "The query prop \"sync\": matching titles and body texts highlight, the counter shows; clear it to nothing for the empty state.",
       "about": "About (UPD-005, REL-004)",
-      "aboutHint": "The product rows, the channel line and the collapsible licenses; the check button is inert — the update card's."
+      "aboutHint": "The product rows, the channel line and the collapsible licenses; the check button is inert — the update card's.",
+      "confirm": "Confirm dialog — plain mode (UI-010, NFR-021)",
+      "confirmHint": "The shared renderer's plain arm (T-150): title, explanation line, Cancel/Continue in the primary tone. Esc resolves 'close'.",
+      "confirmDemoTitle": "Continue with the bulk assign?",
+      "confirmDemoMessage": "The same variant is applied to 10 or more changed assignments at once.",
+      "confirmDemoConfirm": "Continue",
+      "confirmDemoCancel": "Cancel",
+      "confirmName": "Confirm dialog — name confirmation (UI-010)",
+      "confirmNameHint": "The shared renderer's name arm (T-150): the confirm button stays disabled until the typed name matches the payload's (compared trimmed, fail-closed on an empty target); Enter in the field submits through the confirm button. The demo copy is UI-010's one name-typing case (archiving a project); the name to type is the seed's first project.",
+      "confirmNameDemoTitle": "Archive project",
+      "confirmNameDemoMessage": "\"{name}\" will be archived. The project stops taking part in syncs; the folder and assignments stay — you can restore it later from \"Archived projects\".",
+      "confirmNameDemoLabel": "Type the project name to confirm",
+      "confirmNameDemoConfirm": "Archive",
+      "confirmNameDemoCancel": "Cancel"
     }
   }
 }

@@ -37341,3 +37341,205 @@ amended tree): `cargo fmt --all -- --check`; `cargo clippy
 second review round (the session rule for flash tasks). The
 escalation rides the task report: T-387's macOS quit half is unmet
 and needs an owner ruling.
+
+### D-276 — T-150: the shared confirmation renderer lands — one `ConfirmDialog.vue` for the nine confirm call sites, the payload-carried copy with the typed name-confirmation arm (the disabled-until-match gate), both tones, and the canonical confirm/cancel/close results — 2026-11-28
+
+Problem: the architectural review (2026-11-26, M1) ruled one
+src/components/ui/ConfirmDialog.vue instead of the nine nearly
+identical confirm dialogs the T-365/366 skeleton stage ported
+(UnsavedChanges, HideInstruction, HeadingDelete, RestoreVariant,
+VariantDelete, BulkConfirm, ArchiveProject, RestoreProject,
+RemoveExclusion); the T-150 card asks for the renderer with the
+explanation-of-consequences shape and the «введите имя проекта» mode,
+the component test of both modes, and the confirm button inactive
+until the typed name matches (UI-010, NFR-021).
+
+Solution: `src/components/ui/ConfirmDialog.vue` on the landed T-149
+contract (D-260) — a required `dialog: Dialog<ConfirmPayload,
+ConfirmResult>` prop, BaseModal as the shell (labelledBy, the owned
+Esc, the focus trap, mount-on-demand come free), `toResult` mapping
+the raw close onto `'confirm' | 'cancel' | 'close'`, and the payload
+carrying FINISHED COPY: `title`, `message` (optional — the `#message`
+slot replaces the line for composed content, VariantDelete's question +
+count shape), `confirmLabel`, `cancelLabel`, `tone` (`'danger' |
+'primary'` → btn-danger/btn-primary). Readings recorded (Rule 1):
+
+- **No AppDialogs registration.** The card's invocation sentence names
+  both layers of the D-260 contract, but every one of the nine confirm
+  windows is a locally-owned window (the owner rule: the component that
+  opens it owns it — the editor's chain per D-260's point (2) reading;
+  today none has a production open site at all — the wrappers mount
+  only from the dev showcases). The registry stays at its five kinds;
+  the renderer serves LOCAL owners via `useDialog<ConfirmPayload,
+ConfirmResult>()` and its types are exported from the SFC for a
+  future registry kind should one ever become catalog-opened (the
+  "wrappers stay call sites with their own keys" clause).
+- **The renderer owns no catalog copy.** The payload carries the
+  callers' `t()` results (the nine sites' labels vary — UnsavedChanges'
+  "Keep editing" is not a Cancel), so `cancelLabel` joins the payload
+  beside the card's `confirmLabel`; the component imports no i18n.
+- **The name mode is payload-driven, not slot-driven.** The card's
+  "необязательный слот для поля «введите имя»" reads as satisfied by
+  the payload arm: the acceptance pins the disabled-until-match gate ON
+  THIS COMPONENT, and a slot-supplied field would move the gate into
+  the consumer's markup. The payload's `confirmName` + `nameLabel`
+  (a two-field union arm — a half-specified mode is a compile error at
+  the call site) render the standard ps-field; the `#name-field` slot
+  still replaces the input, with `{ value, update, inputId, onEnter }`
+  slot props — `inputId` keeps the visible label's for/id association
+  and `onEnter` is the gated confirm handler (an unhandled Enter would
+  submit through the form's FIRST submit button — Cancel; HTML
+  Standard §4.10.21.2, "a form element's default button is the first
+  submit button in tree order") — so the gate and the Enter path stay
+  here even for a replaced field (the slot is pinned by its own spec
+  test). The mode serves the archive card first (T-165, the
+  type-to-confirm gate); per-project custom text (MAIN-007) confirms
+  through the plain arm unless its card rules otherwise.
+- **Gate semantics are the demo's, hardened for a shared renderer**
+  (review round 1): the typed value compares TRIMMED against the
+  target on BOTH sides — the demo trims the input only (app.js ~3292),
+  which dead-locks a padded target — and the gate FAILS CLOSED on an
+  empty target (it would otherwise open the confirm at rest, with
+  nothing typed). Each opening starts from an empty field and a
+  disabled confirm (app.js ~3285): the reset keys on the open flip AND
+  the payload (a show() does one or both), so it covers the close→open
+  cycle AND a re-show while open; a re-show with the identical payload
+  object while staying open produces no reactive signal (every caller
+  constructs its payload inline — the ownerless case is recorded in
+  the watcher's comment). The owners' v-if mount-on-demand usually
+  provides the reset by the fresh mount.
+- **Enter in the name field confirms** through the confirm button (a
+  `.click()` forward, gated, the keydown preventDefaulted in the
+  handler — not by a template modifier — so the same handler serves
+  the slot's consumer; the implicit-submitter fact cited above). The
+  name mode is where the hazard exists; the plain mode has no text
+  input.
+- **Focus and announcement** ride BaseModal unchanged (NFR-021): the
+  dialog's native role + labelledBy announces the window, opening
+  focus lands on the first focusable — the cancel button in plain
+  mode, the name field in name mode (the demo also hands the field
+  over, app.js ~3288); the field is a labelled input (for/id via
+  useId). No live region: D-259's split targets dynamic panel content,
+  not a modal opening. TWO recorded limitations (round 1): the
+  explanation line is not associated with the dialog (no
+  aria-describedby — a `describedBy` prop on BaseModal is a later
+  card's one-liner when a consumer needs it; the title-only
+  announcement is the native dialog baseline), and the BaseModal
+  `error` prop is NOT passed through yet — a wrapper whose confirm
+  triggers an IPC call adds the one-line passthrough in its adoption
+  card (the D-260 error-region precedent: API grows when a consumer
+  needs it).
+
+Showcases: `ConfirmShowcase.vue` (plain, primary tone) and
+`ConfirmNameShowcase.vue` (name mode, danger tone) — the gallery's
+demo copy in dev.json keys, composed into the payload by the
+showcase; the name-mode demo uses UI-010's one name-typing case
+(archiving a project — round 1 replaced the invented custom-text
+copy) with the seed's first project as the name to type; registered
+as the registry's ui family (`ui-confirm`, `ui-confirm-name`). The
+nine wrappers and their screens are untouched (frozen zone: their
+adoption is the consumers' cards).
+
+Tests: ConfirmDialog.spec.ts, 25 pins — the plain mode (title/message
+from the payload in a <p>, both tone classes with the confirm ENABLED
+and labeled by the payload — the enabled half is the dead-end guard
+for the disabled-blind assertions (round 1, P1-1), the ghost cancel,
+the cancel-first actions order (the Enter hazard analysis rests on
+it, round 2 P3-4), cancel/confirm results through REAL explicit
+submit clicks (round 2 P2-1: happy-dom 21 implements the explicit
+submit-click end to end — returnValue, close, close event — verified
+by both reviewers' harnesses and this suite's green run; the
+round-1-era "happy-dom lacks form submission" claim in this entry
+and the spec header was inaccurate and is corrected: only the
+IMPLICIT Enter submission is unimplemented), Esc resolving the
+canonical 'close' through BaseModal's owned flow, opening focus on
+the cancel button, the #message slot replacing the line (a <div>,
+block content safe, round 2 P3-2's tag pin), the honest no-line
+absence) and the name mode (label/for association, opening focus on
+the field, disabled at rest, the exact match enabling with the
+payload label, a wrong name keeping it shut, the trimmed match
+enabling, the symmetric-trim padded-target pin, the fail-closed
+empty-target pin, a real confirm click after a matched name closing
+with the confirm result, the Enter seam pins (the gated click the
+handler forwards; the unmatched Enter additionally pinned on the
+OUTCOME (stays open, result null), round 1 P3-8), the fresh-opening
+and re-show-while-open resets, and the #name-field slot keeping the
+label association, the value mirror (round 2 P3-3), the gate and the
+Enter path through a consumer-rendered field wired with withKeys).
+Mutation-verified (each reverted byte-for-byte, suite green after
+restore; exit codes recorded): M1 the gate reduced to `typed !==
+confirmName?` (the round-1 P1-1 regression) → the plain enabled pins
+AND the empty-target pin red (exit 1); M2 the tone arms swapped →
+both tone pins red; M3 the explanation blocks dropped → the
+payload-line and slot-replace pins red; M4 the Enter forward dropped
+→ both Enter pins red; M5 the reset watcher dropped → both reset
+pins red; M6 the fail-closed arm dropped → the empty-target pin red;
+M7 type="button" added to the confirm button (the round-2 P2-1
+regression class) → both real-submit pins red; M8 the slot arm
+reverted to a `<p>` → the tag pin red; M9 the slot's `value` prop
+dropped → the output-mirror pin red; M10 the actions order swapped →
+the order pin red (and the plain focus pin — the first stop moves).
+Battery: pnpm lint /
+format:check / typecheck / test all exit 0 (741 tests, +25).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, REQUEST CHANGES, 0×P0
+1×P1 4×P2 7×P3, report /tmp/opencode/t-150/review-r1.md): all eleven
+distinct findings taken by amend. P1-1 (no pin that the plain-mode
+confirm is enabled — the UA replay bypasses `disabled`, so a gate
+regression disabling every plain confirm shipped green across all 19
+pins; the reviewer traced it with a mutation) → the enabled+labeled
+pins in both tone tests. P2-2 (trimmed input vs untrimmed target:
+`confirmName: ''` opened the confirm at rest; a padded target
+dead-locked the gate) → the symmetric trim and the fail-closed empty
+arm, two edge pins, mutation M6. P2-3 (the #name-field slot broke the
+label's for/id and lost the gated Enter; zero tests) → the
+`{ inputId, onEnter }` slot props, the preventDefault moved into the
+handler (off the template modifier) so one handler serves both arms,
+and the slot spec pin. P2-4 (D-276 misidentified T-165 as the
+custom-text card — the board and two repo citations name it the
+archive type-to-confirm gate) → this entry and the component header
+corrected. P2-5 (the confirm button's label never asserted) → both
+arms. P3-6 (the demo copy invented a spec behavior — custom-text
+deletion is not a name-typing case) → the archive scenario copy. P3-7
+(block slot content nested in a `<p>`) → the slot arm renders in a
+`div.modal-text`, the string arm stays the mock-up's `<p>`. P3-8 (the
+unmatched-Enter pin observed clicks only) → the outcome half added.
+P3-9 (the reset watched only the open transition; a re-show while
+open kept the typed value) → the reset keyed on the payload, the
+re-show pin added. P3-10 (the implicit-submitter fact uncited) → the
+HTML Standard §4.10.21.2 citation. P3-11 (the wrappers' domain
+results vs the canonical union — the mapping unrecorded) → the
+adoption-mapping sentence in the header paragraph above. P3-12 (the
+explanation not aria-describedby-associated) → recorded as the
+known-limitation reading above. Rejected: none.
+
+Review round 2 (opencode-go/hy4-flash-free, REQUEST CHANGES, 0×P0
+1×P2 3×P3, report /tmp/opencode/t-150/review-r2.md; verdict text:
+all twelve round-1 fixes verified present, the behavior correct, the
+suites green): all four findings taken by this amend. P2-1 (the real
+confirm→submit→close path never pinned — every result pin replayed
+the UA step by hand, so a type="button" on the confirm button or a
+dropped method="dialog" shipped green; and the header's "happy-dom
+does not implement dialog form submission" is FALSE for the explicit
+path — the reviewer's harness showed a real submit click writes
+returnValue, closes and fires close on the installed happy-dom
+21.0.4; only IMPLICIT Enter submission is unimplemented; the stale
+claim was inherited from BaseModal.spec.ts's header) → the result
+pins now drive REAL clicks (plain cancel/confirm, name-mode confirm
+after a match), the spec header claim rescoped to the implicit path,
+mutation M7 proving the new pins catch the type="button" regression.
+FOLLOW-UP recorded for the next card touching BaseModal.spec.ts (not
+this task's zone): its header's unscoped happy-dom sentence deserves
+the same rescope. P3-2 (the round-1 div/p split implemented but
+unpinned — reverting to a <p> passed all 23) → the tag pins (string
+arm P, slot arm DIV with an intact two-item list), mutation M8. P3-3
+(the slot's documented `value` prop never pinned; the JSDoc silent
+on the value/update wiring) → the <output> mirror in the slot
+fixture tracking setValue, the JSDoc sentence added, mutation M9.
+P3-4 (the "Cancel is the implicit submitter" hazard analysis rests
+on the uncited-in-tests button order) → the cancel-first order pin,
+mutation M10. The reviewer also verified the round-1 readings —
+the identical-object re-show limitation judged "honest and
+acceptable" (with the caveat recorded above for adoption cards), the
+withKeys lowercase-key nuance confirmed against Vue 3.5.45's source.
+Rejected: none.

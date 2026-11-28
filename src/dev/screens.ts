@@ -64,6 +64,11 @@ import ActivityShowcase from './showcases/ActivityShowcase.vue'
 import HelpRestShowcase from './showcases/HelpRestShowcase.vue'
 import HelpQueryShowcase from './showcases/HelpQueryShowcase.vue'
 import AboutShowcase from './showcases/AboutShowcase.vue'
+/* The ui family (T-150): the shared confirmation renderer's two arms —
+   the plain mode and the name-confirmation mode (one showcase each,
+   the established pattern). */
+import ConfirmShowcase from './showcases/ConfirmShowcase.vue'
+import ConfirmNameShowcase from './showcases/ConfirmNameShowcase.vue'
 
 export type Screen = {
   /** Stable id used in the `#screen=<id>` hash. */
@@ -214,4 +219,16 @@ export const screens: readonly Screen[] = [
     component: HelpQueryShowcase,
   },
   { id: 'about', title: 'About (UPD-005, REL-004)', component: AboutShowcase },
+  /* The ui family (T-150): the shared confirmation renderer (M1) —
+     both arms, the gallery's demo copy over the payload. */
+  {
+    id: 'ui-confirm',
+    title: 'Confirm dialog — plain mode (UI-010, NFR-021)',
+    component: ConfirmShowcase,
+  },
+  {
+    id: 'ui-confirm-name',
+    title: 'Confirm dialog — name confirmation (UI-010)',
+    component: ConfirmNameShowcase,
+  },
 ]
