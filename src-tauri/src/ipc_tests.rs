@@ -703,13 +703,6 @@ fn listen_dirty(
 /// fails the test instead of hanging it.
 const EVENT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The quiescence window the one-shot tests hold before and after
-/// their act: every service starts with its own trigger, which runs
-/// its pass within milliseconds, so a duplicated start moves the
-/// pass counters well inside this window while an idle session moves
-/// none of them.
-const START_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
-
 /// The `log.max_entries` value the restored copy carries — the §6.5
 /// range's own floor, written through the settings repository.
 const RECOVERY_JOURNAL_LIMIT: i64 = 1000;
@@ -1341,9 +1334,12 @@ fn a_second_recovery_in_one_session_arms_no_second_set_of_services() {
     // managed), and the rejection must leave the armed services
     // exactly as they were. Every service begins with its own startup
     // trigger, which runs a pass at once — so over the idle empty
-    // database a duplicated spawn would move a pass counter inside
-    // the settle window, and the availability listener registered
-    // twice would turn one recheck diff into two full watch passes.
+    // database a duplicated spawn would move a pass counter, and the
+    // availability listener registered twice would turn one recheck
+    // diff into two full watch passes. The silences below are named
+    // by probe passes fired after each act (their acks and
+    // payload-identified emissions the edges, the counters the
+    // oracles), never by a wait that hopes nothing happens.
     let _serial = IPC_RECOVERY_TESTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1351,6 +1347,7 @@ fn a_second_recovery_in_one_session_arms_no_second_set_of_services() {
     let db_path = temp.path().join("db").join("eunomiasync.sqlite3");
     std::fs::write(&db_path, b"this is not a database at all")
         .expect("writing the damaged fixture must work");
+    let dirty_events = listen_dirty(&app);
     let webview = main_webview(&app);
     tauri::test::get_ipc_response(
         &webview,
@@ -1362,11 +1359,36 @@ fn a_second_recovery_in_one_session_arms_no_second_set_of_services() {
     wait_for_dirty_passes(&app, 1);
     wait_for_watch_passes(&app, 1);
     wait_for_availability_slot(&app);
-    std::thread::sleep(START_SETTLE);
+    // The settled baseline, deterministically: one probe pass per
+    // service, fired after the observed startup chain and observed
+    // through the very counters the act-window deltas below assert
+    // against. Over this project-less world the queues are
+    // otherwise empty — the availability recheck never emits an
+    // empty diff, the retention startup deletes nothing (the commit
+    // hook fires only on row-writing transactions) — so each probe
+    // drains an empty queue, and each baseline read sits after an
+    // observed pass. The availability lane is the one source this
+    // cannot fully observe: the recheck task is spawned by the tail
+    // and merely queued, and the slot poll sees it free until it
+    // BEGINS — a recheck still queued-but-unpolled past the seeds
+    // below would news-emit and run one extra watch pass, the
+    // residual window the old fixed sleep covered by time (D-278's
+    // round-1 record).
+    let dirty_started = app.state::<crate::dirty_recalc::DirtyState>().pass_count();
+    app.state::<crate::dirty_recalc::DirtyState>()
+        .trigger(crate::dirty_recalc::Trigger::Immediate);
+    wait_for_dirty_passes(&app, dirty_started + 1);
+    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        .expect("the baseline probe pass must succeed");
+    assert!(
+        probe.is_empty(),
+        "an empty world re-diffs to nothing: {probe:?}"
+    );
     let dirty_settled = app.state::<crate::dirty_recalc::DirtyState>().pass_count();
     let watch_settled = app
         .state::<crate::file_watch::FileWatchState>()
         .pass_count();
+    let database = recovered_database_of(&app);
 
     // Act: the retry.
     let error = tauri::test::get_ipc_response(
@@ -1380,25 +1402,65 @@ fn a_second_recovery_in_one_session_arms_no_second_set_of_services() {
         serde_json::json!("a database is already running")
     );
 
-    // Assert: nothing started a second time.
-    std::thread::sleep(START_SETTLE);
+    // Assert: nothing started a second time — each silence named by
+    // a probe pass fired AFTER the act: any pass the refusal RAN
+    // notes ahead of the probe and shows in the count; a still-
+    // pending permit the probe's pass already covers is absorbed by
+    // the documented coalescing (not a hole — its recalculation ran
+    // inside the absorbing pass, and the emission below still names
+    // the seeded project alone); a second service's startup
+    // Immediate would run at once and be observed. Dirty: the probe
+    // is a real commit (a seeded project — never-synced with a build
+    // is dirty on first observation, DB-021), whose pass emits the
+    // diff the wire names; the payload-identified emission is the
+    // edge (the loop emits before it counts), the catch-up wait
+    // absorbs the one-statement gap, and the equality read after it
+    // names the exact total. Watch: the probe is the awaited seam,
+    // its ack the edge.
+    let probe_project = seed_assigned_project(
+        &database,
+        temp.path().join("probe").display().to_string(),
+        "/probe",
+        "Probe",
+        "Be brief.",
+    );
+    assert_eq!(
+        dirty_events.recv_timeout(EVENT_DEADLINE).expect(
+            "the probe commit's recalculation must report the \
+                     seeded project"
+        ),
+        crate::dirty_recalc::DirtyEvent {
+            changes: vec![dirty_change(&probe_project, true)],
+        },
+        "the probe pass emitted exactly the seeded project's dirty news"
+    );
+    wait_for_dirty_passes(&app, dirty_settled + 1);
     assert_eq!(
         app.state::<crate::dirty_recalc::DirtyState>().pass_count(),
-        dirty_settled,
-        "the rejected retry started no second dirty service (its own \
-         startup trigger would have run a pass)"
+        dirty_settled + 1,
+        "the rejected retry started no second dirty service — the \
+         probe's own pass is the only one (its startup trigger would \
+         have run a pass that shows here)"
+    );
+    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        .expect("the silence probe pass must succeed");
+    assert!(
+        probe.is_empty(),
+        "the refused retry left no watched world behind — the probe \
+         re-diffs to nothing: {probe:?}"
     );
     assert_eq!(
         app.state::<crate::file_watch::FileWatchState>()
             .pass_count(),
-        watch_settled,
-        "the rejected retry started no second watch service"
+        watch_settled + 1,
+        "the rejected retry started no second watch service — the \
+         probe's own pass is the only one"
     );
     // And the one set that exists still answers — the listener
-    // exactly once: a recheck that reports a gone folder reaches the
-    // watch service as ONE full pass (the folder is never watched, so
-    // the listener is the pass's only source).
-    let database = recovered_database_of(&app);
+    // exactly once: a recheck that reports the now-two missing
+    // folders (the probe project's and the gone one below) reaches
+    // the watch service as ONE full pass per diff (neither folder is
+    // watched, so the listener is the pass's only source).
     seed_project(
         &database,
         temp.path().join("gone").display().to_string(),
@@ -1409,14 +1471,29 @@ fn a_second_recovery_in_one_session_arms_no_second_set_of_services() {
     );
     tauri::async_runtime::block_on(crate::availability::spawn_recheck(app.handle().clone()))
         .expect("the recheck must not fail");
-    wait_for_watch_passes(&app, watch_settled + 1);
-    std::thread::sleep(START_SETTLE);
+    wait_for_watch_passes(&app, watch_settled + 2);
+    // The exact count, deterministically: the probe pass fired after
+    // the recheck's — the listener fires its Refresh synchronously
+    // inside the emit, so a second registration's Refresh would sit
+    // ahead of this probe and run its own full pass (Refreshes never
+    // coalesce with each other); the ack proves every command queued
+    // before it completed, and the count names them all: the refused
+    // retry's probe (+1), the recheck's one pass (+1), this probe
+    // (+1).
+    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        .expect("the listener probe pass must succeed");
+    assert!(
+        probe.is_empty(),
+        "the missing-folder projects are unwatched — the probe \
+         re-diffs to nothing: {probe:?}"
+    );
     assert_eq!(
         app.state::<crate::file_watch::FileWatchState>()
             .pass_count(),
-        watch_settled + 1,
+        watch_settled + 3,
         "exactly one full pass per availability diff — the listener is \
-         registered once, and still registered"
+         registered once, and still registered (after the recheck's \
+         own pass, the probe's is the only one)"
     );
 
     // Teardown order (the Windows rule): the app and its handles go
@@ -1549,10 +1626,42 @@ fn the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session()
     wait_for_dirty_passes(&app, 1);
     wait_for_watch_passes(&app, 1);
     let managed = recovered_database_of(&app);
+    // The read PRECEDES the write it measures — the mirror of the
+    // composed-offset drift the first draft made at the recheck
+    // count: a counter read after the write could already include
+    // the write's own pass and send the wait below chasing a pass
+    // that never comes.
+    let before_marker = app.state::<crate::dirty_recalc::DirtyState>().pass_count();
     write_probe_marker(&managed, "first");
     assert_eq!(read_probe_marker(&managed), "first");
     wait_for_availability_slot(&app);
-    std::thread::sleep(START_SETTLE);
+    // The settled baseline, deterministically (the one-shot recovery
+    // test's probe shape): the marker write is itself a commit
+    // through the hooked handle, so its recalculation pass is
+    // observed first — the wait below is satisfied by that pass
+    // whether it is still pending or already noted — then one probe
+    // pass per service drains whatever else could be queued. Over
+    // this project-less world the queues are otherwise empty: the
+    // retention startup deletes nothing (the commit hook fires only
+    // on row-writing transactions) and the recheck never emits an
+    // empty diff. The availability lane is the one source this
+    // cannot fully observe: the recheck task is spawned by the tail
+    // and merely queued, and the slot poll sees it free until it
+    // BEGINS — a recheck still queued-but-unpolled past the seeds
+    // below would news-emit and run one extra watch pass, the
+    // residual window the old fixed sleep covered by time (D-278's
+    // round-1 record). The counts are read only after observed
+    // completions.
+    wait_for_dirty_passes(&app, before_marker + 1);
+    app.state::<crate::dirty_recalc::DirtyState>()
+        .trigger(crate::dirty_recalc::Trigger::Immediate);
+    wait_for_dirty_passes(&app, before_marker + 2);
+    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        .expect("the baseline probe pass must succeed");
+    assert!(
+        probe.is_empty(),
+        "a project-less world re-diffs to nothing: {probe:?}"
+    );
     let dirty_settled = app.state::<crate::dirty_recalc::DirtyState>().pass_count();
     let watch_settled = app
         .state::<crate::file_watch::FileWatchState>()
@@ -1567,31 +1676,21 @@ fn the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session()
 
     // Assert: the session kept its first database and its one set of
     // services — the second database was not published, and no
-    // service started again (a duplicated spawn would run its startup
-    // pass inside the settle window). The marker is read through a
-    // handle fetched AFTER the second call — the state as it is now,
-    // not a clone taken before it (a clone of the first handle would
-    // answer "first" whatever the second call did): had the second
-    // database been published, this read would answer "second".
-    std::thread::sleep(START_SETTLE);
-    assert_eq!(
-        read_probe_marker(&recovered_database_of(&app)),
-        "first",
-        "the second database was not published — the first stays the session's"
-    );
-    assert_eq!(
-        app.state::<crate::dirty_recalc::DirtyState>().pass_count(),
-        dirty_settled,
-        "the second call armed no second dirty service"
-    );
-    assert_eq!(
-        app.state::<crate::file_watch::FileWatchState>()
-            .pass_count(),
-        watch_settled,
-        "the second call armed no second watch service"
-    );
-    // And the one set that exists is the first call's: a commit
-    // through the managed handle still reaches the wire.
+    // service started again. Each silence is named by a probe pass
+    // fired AFTER the second call: any pass the repeated call RAN
+    // notes ahead of the probe and shows in the count; a still-
+    // pending permit is absorbed by the documented coalescing (its
+    // recalculation ran inside the absorbing pass); a second
+    // service's startup Immediate would run at once and be observed.
+    // The dirty probe is the commit below (a seeded project —
+    // never-synced with a build is dirty on first observation), its
+    // payload-identified emission the edge (the loop emits before it
+    // counts); the watch probe is the awaited seam, its ack the edge.
+    // The marker is read through a handle fetched AFTER the second
+    // call — the state as it is now, not a clone taken before it (a
+    // clone of the first handle would answer "first" whatever the
+    // second call did): had the second database been published, this
+    // read would answer "second".
     let beta = repo_dir(temp.path(), "beta");
     let project_id = seed_assigned_project(
         &managed,
@@ -1600,7 +1699,6 @@ fn the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session()
         "Style",
         "Be brief.",
     );
-    wait_for_dirty_passes(&app, dirty_settled + 1);
     assert_eq!(
         dirty_events
             .recv_timeout(EVENT_DEADLINE)
@@ -1609,6 +1707,33 @@ fn the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session()
             changes: vec![dirty_change(&project_id, true)],
         },
         "the first call's commit hook and service still serve the session"
+    );
+    wait_for_dirty_passes(&app, dirty_settled + 1);
+    assert_eq!(
+        app.state::<crate::dirty_recalc::DirtyState>().pass_count(),
+        dirty_settled + 1,
+        "the second call armed no second dirty service — the commit \
+         probe's own pass is the only one (its startup trigger would \
+         have run a pass that shows here)"
+    );
+    assert_eq!(
+        read_probe_marker(&recovered_database_of(&app)),
+        "first",
+        "the second database was not published — the first stays the session's"
+    );
+    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        .expect("the silence probe pass must succeed");
+    assert!(
+        probe.is_empty(),
+        "a project-less world is unwatched — the probe re-diffs to \
+         nothing: {probe:?}"
+    );
+    assert_eq!(
+        app.state::<crate::file_watch::FileWatchState>()
+            .pass_count(),
+        watch_settled + 1,
+        "the second call armed no second watch service — the probe's \
+         own pass is the only one"
     );
 
     // Teardown order (the Windows rule): the app and its handles go
@@ -7764,10 +7889,10 @@ pub(crate) fn converge_startup_watch(
     /// they observe a pass completion or an ack instead; only this
     /// startup drain among them still needs a window, per D-181's
     /// macOS straggler class — the pass-count silence settles that
-    /// stay, the refused-add's 300 ms and the START_SETTLE battery,
-    /// are D-227's recorded out-of-scope remainder); at 7 × the 40 ms
-    /// test debounce it is deep enough that a delivery still pending
-    /// behind it is a pathology the bound catches, not noise.
+    /// stayed after D-227, the refused-add's 300 ms and the
+    /// START_SETTLE battery, are converted too, D-278); at 7 × the
+    /// 40 ms test debounce it is deep enough that a delivery still
+    /// pending behind it is a pathology the bound catches, not noise.
     const QUIESCENCE: std::time::Duration = std::time::Duration::from_millis(300);
 
     /// The drain bound: each round absorbs every delivery that lands
@@ -9544,14 +9669,30 @@ fn a_refused_add_runs_no_watch_pass() {
         "the refusal arm answers about the existing row"
     );
 
-    // Assert: settled silence — no pass ran for the refusal.
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    // Assert: settled silence, deterministically — one awaited FULL
+    // pass fired AFTER the refusal, through the same seam the
+    // committed arm refreshes by. The bus is FIFO with one consumer
+    // task, and the loop counts a pass before it acks, so when the
+    // probe's ack returns every command queued ahead of it has
+    // completed and been counted: a refusal that armed a pass — its
+    // own refresh or a stray batch — sits between the committed add's
+    // awaited pass and this probe and shows in the count. The probe's
+    // diff is the second oracle: the refusal wrote nothing, so the
+    // re-read over the world it left diffs empty.
+    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        .expect("the silence probe pass must succeed");
+    assert!(
+        probe.is_empty(),
+        "a refused add leaves the world unchanged — the probe re-diffs \
+         to nothing: {probe:?}"
+    );
     assert_eq!(
         app.state::<crate::file_watch::FileWatchState>()
             .pass_count(),
-        2,
-        "a refused add runs no watch pass — the refresh is the \
-         committed arm's alone"
+        3,
+        "a refused add runs no watch pass — the probe's own pass is \
+         the only one after the committed add's (the refresh is the \
+         committed arm's alone)"
     );
     // Windows teardown rule.
     stop_watch_service(app.handle());
@@ -10794,8 +10935,11 @@ fn a_project_can_be_dirty_and_externally_modified_at_once() {
         !columns[0].file_deleted,
         "the file exists — the watch flags stay mutually exclusive"
     );
-    // Windows teardown rule.
+    // Windows teardown rule: both services' tasks release their
+    // handles before the roots go (the watch seam, T-342's shape; the
+    // dirty seam, D-267's — this test spawned both).
     stop_watch_service(app.handle());
+    tauri::async_runtime::block_on(app.state::<crate::dirty_recalc::DirtyState>().shutdown());
     drop(app);
     drop(temp);
 }

@@ -38098,3 +38098,282 @@ the amended suite (not re-recorded from reading): 2 pins red, exit 1,
 the mutation reverted byte-for-byte (sha256-checked). The commit
 message's M3 half-sentence stays "the way back dropped" without a
 count — the true count lives here. Rejected: none.
+
+### D-278 — T-388: `ipc_tests`' six pass-count silence sites go deterministic — the refused-add's 300 ms and the five `START_SETTLE` 500 ms sleeps become observed pass completions (the awaited watch seam, the payload-identified dirty probe commit, the `Trigger::Immediate` probe) whose deadlines are safety nets, never oracles; the `START_SETTLE` constant is deleted, and the dirty+watch integration test's leaked dirty service gets its one-line stop (the D-267 follow-up) — 2026-11-28
+
+Source: T-326's recorded out-of-scope remainder (D-227's closing
+paragraph), taken as T-388 together with the owner-approved T-376/D-267
+follow-up. The site inventory at the worktree base 93c439e (the card's
+line numbers had drifted): the refused-add's
+`sleep(300)`+`assert_eq!(pass_count, 2)`
+(`a_refused_add_runs_no_watch_pass`, `:9493`) and five
+`std::thread::sleep(START_SETTLE)` sites — two in
+`a_second_recovery_in_one_session_arms_no_second_set_of_services`
+(`:1310` the baseline read, `:1329` the post-act silence,
+`:1358` the one-listener exact count) and two in
+`the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session`
+(`:1500` the baseline, `:1521` the post-act silence). Six sites, none
+deferred; the grep census finds no seventh (the remaining
+`START_SETTLE` matches are the constant's own definition and the
+QUIESCENCE doc's pointer to this entry).
+
+Readings (recorded per Rule 1 before the code):
+
+1. **The service-loop edge, re-verified in this branch's source rather
+   than inherited.** Watch: `Command::Refresh` → `refresh_pass` →
+   `note_pass()` (`file_watch.rs:1277`) → ack (`:1278-1280`) on a
+   FIFO bus with ONE consumer task; consecutive `Refresh` commands
+   each run their own full pass (the coalescing drain lives only in
+   the `FilesChanged` arm, `:1304-1321`), so an awaited
+   `refresh_after_sync` ack proves every command queued ahead of it
+   has completed and been counted, plus the probe's own pass. Dirty:
+   `recalc_and_emit` → `note_pass()` (`dirty_recalc.rs:664-665`) —
+   the emit precedes the count, so a wire emission identifies the
+   pass that produced it, and the counter reaches that pass's value
+   one short statement later (the catch-up wait absorbs the gap; the
+   20 s deadline is the safety net, never the oracle). The commit
+   hook fires only on transactions that WROTE rows
+   (`db.rs:762-766`, the `total_changes` delta) — the retention
+   task's startup pass over an empty database deletes nothing and
+   queues no permit, and the availability recheck never emits an
+   empty diff (`availability.rs:382`), so over these tests' project-less
+   worlds every pass on either bus is enumerable and each enumerated
+   pass is observed before a baseline is read from it.
+2. **The dirty service has no awaited seam in zone.** The watch
+   side's translation tool is the awaited `refresh_after_sync`; the
+   dirty side's bus carries no ack-carrying command, and adding one
+   would touch `dirty_recalc.rs` — outside this task's zone. The
+   sanctioned equivalents already in `ipc_tests.rs`: the pass trigger
+   (`DirtyState::trigger`'s doc, `dirty_recalc.rs:416-422`; the
+   "the documented test way to fire a pass" comment at the dirty+watch
+   integration test's trigger site) and the wire. The post-act dirty
+   silences are therefore proven by a PROBE COMMIT: a
+   `seed_assigned_project` write through the hooked handle fires the
+   hook (a row-writing transaction), its pass emits `state://dirty`
+   naming the seeded project, and the payload-identified emission is
+   the happens-after edge — a mutant pass that has NOTED notes before
+   the probe's own pass and inflates the total the equality names (a
+   writing mutant also emits its own diff first, which the payload
+   assert rejects); a still-pending permit is absorbed into the
+   probe's pass by the coalescing contract and greens — the T2
+   first-form run below records that green honestly, and the
+   emission still naming the probe project alone is why the absorbed
+   shape is the contract working, not a missed mutant (the round-1
+   review's P3, the wording superseded-pointer: an earlier sentence
+   here claimed the ≥-wait "cannot premature-satisfy in a way that
+   greens", which the T2 first form refutes).
+3. **The baseline reads become barrier probes, not bare counter
+   reads.** After the observed startup passes the permit queue is
+   provably empty (reading 1), but the baseline's role — a reference
+   the act-window deltas are asserted against — is only safe if no
+   pass can land between the read and the act. One probe per service
+   (a dirty `Trigger::Immediate` — the no-debounce startup permit
+   shape — observed through the counter delta; one awaited watch
+   probe, diff asserted empty) drains anything enumeration missed,
+   and the counts are read only after an observed completion. The
+   probe passes are subtracted from the count by construction: the
+   baselines they produce include them, and every later assert names
+   its deltas from that settled reference.
+4. **`START_SETTLE` dies with its last user.** All five sites
+   converted; the constant and its doc go (the D-261 precedent of
+   deleting `SETTLE` with its last sleep), and the QUIESCENCE doc's
+   pointer to "the refused-add's 300 ms and the START_SETTLE battery,
+   D-227's recorded out-of-scope remainder" is restated to the
+   converted state (rule 11 — the battery's out-of-scope status is
+   what this entry retires).
+5. **The one-shot structural guard is not weakened by these
+   conversions.** A duplicated arming in these tests is structurally
+   unreachable without a compound mutation: the tail publishes once
+   (`app.manage` returns false the second time, `lib.rs:1126-1135`)
+   and the parked `StateServices` pair is spent once (a second
+   `take_parked` panics, `lib.rs:1141-1143` — a loud, timing-free
+   red the tests already pin by not panicking). The counter asserts
+   pin the second layer — "and no pass ran" — for every shape that
+   can move a counter on the EXISTING services' buses; the harness
+   facts are recorded here so a future reader does not re-tighten
+   the asserts against a phantom second-bus race.
+
+The teardown addendum (T-376/D-267's recorded follow-up, owner-approved
+into this task's scope): the dirty+watch integration test
+`a_project_can_be_dirty_and_externally_modified_at_once` spawns the
+dirty service (`:10681`) and stops only the watch one at teardown —
+the same leak class D-267 closed for the four dirty-suite spawn sites.
+The fix is the one-line call site the D-267 record prescribed: a
+`block_on(DirtyState::shutdown())` beside the existing
+`stop_watch_service` line. No arity changes, no production code; the
+seam's own contract and mutation battery are D-267's, not re-proven
+here.
+
+The translated shapes, per site (base line → today's form):
+
+- **S0** the refused-add (`:9493`): the sleep became the awaited
+  `refresh_after_sync` probe — its ack the edge (the loop counts
+  before it acks, FIFO single consumer), its diff asserted empty the
+  re-diff oracle, the count `== 3` naming the probe's own pass as
+  the only one after the committed add's awaited pass.
+- **S1** `a_second_recovery`, the baseline (`:1310`): one probe per
+  service fired after the observed startup chain — a dirty
+  `Trigger::Immediate` (the no-debounce startup permit shape)
+  observed through the counter delta, one awaited watch probe with
+  its diff asserted empty — then the counts read. Over the
+  project-less world the queues are provably empty (reading 1); the
+  probes are the drain that keeps the enumeration honest.
+- **S2** same test, the post-act silence (`:1329`): the dirty probe
+  is a real commit (`seed_assigned_project` through the hooked
+  handle), its payload-identified emission the edge and the wire
+  oracle in one (the test gained `listen_dirty` — an inert listener,
+  the reactive availability one deliberately not added); the catch-up
+  wait absorbs the emit→note gap; the count `== dirty_settled + 1`
+  and the watch probe's `== watch_settled + 1` name the totals.
+- **S3** same test, the one-listener exact count (`:1358`): the
+  probe's `== watch_settled + 3` names the composed deltas
+  explicitly (the refused retry's probe, the recheck's one pass,
+  this probe) — the composition is IN the assert message, the drift
+  the first draft made here (a stale `+1` wait that was already
+  satisfied, red at `5 ≠ 4` on the first run) is the recorded
+  lesson: name the composition, never inherit an offset.
+- **S4** `the_shared_tail`, the baseline (`:1500`): the counter read
+  moved BEFORE the marker write (the round-1 review's P2-1 — a read
+  after the write could already include the write's own pass and
+  send the wait chasing a pass that never comes, a 20 s false red;
+  the mirror of the S3 drift lesson), the marker write's own
+  recalculation pass observed next (the wait is satisfied by that
+  pass whether it is still pending or already noted), then the same
+  probe pair as S1.
+- **S5** same test, the post-act silence (`:1521`): the tail's own
+  seed-commit became the dirty probe — its emission observed first
+  ("the first call's commit hook and service still serve the
+  session" — the original assert, now the EDGE), then the count
+  equality, the marker read, the awaited watch probe and its
+  equality. The tail's later wait arithmetic restated to the
+  composed baseline (the same drift lesson as S3).
+
+`START_SETTLE` and its doc are deleted (no users remain); the
+QUIESCENCE doc's out-of-scope pointer restated to this entry (rule
+11).
+
+Mutation runs (each applied to the tree, run synchronously, then
+restored byte-identical — sha1 `ae175df` verified after every
+restore; all test-side, no production file touched):
+
+- **R1** (the refused-add restored to `sleep(300)` + `assert_eq!(2)`):
+  GREEN — the M-B1 second arm (D-261's precedent): on a correct
+  pipeline the restore cannot express red, the sleep form's
+  discriminating power provably gone. Stated per rule 4's
+  disjunction for the whole family: the same verdict covers the
+  START_SETTLE sites, whose restore merely waits longer on a correct
+  pipeline; the coverage the restore loses is the timing window
+  itself.
+- **T1** (the translated refused-add + a spurious `Refresh` through
+  the production trigger path, fired between the refusal and the
+  probe): RED at its own assert — `left: 4, right: 3`, exit 101.
+- **T2** (the translated site 2 + a spurious dirty pass armed after
+  the act): first form — the permit fired immediately before the
+  probe commit — GREEN: the loop won the race and the drain coalesced
+  the spurious permit into the probe's own pass (the D-267 M3
+  caveat, recorded honestly); deterministic form — the spurious pass
+  armed and OBSERVED complete before the probe commit (the idle-loop
+  timing a mutant refusal arm's pass would take) — RED at its own
+  assert, `left: 4, right: 3`, exit 101. The first form's green is
+  the coalescing contract working, not a hole: an absorbed permit's
+  recalculation ran inside the absorbing pass, and the emission the
+  probe asserts still names the seeded project alone.
+- **T3** (the translated site 3 + a second availability listener
+  registered — the test's own subject mutation): RED at its own
+  assert — `left: 6, right: 5`, exit 101; the second listener's
+  Refresh ran its own full pass (Refreshes never coalesce), exactly
+  the shape the assert names.
+- The teardown line's evidence base is D-267's mutation battery
+  (M1–M4) of the seam it calls; the call site's absence is green on
+  Linux by platform (the leak is Windows's `remove_dir_all`), so no
+  separate run was staged for it — recorded, not silently skipped.
+
+Checks (all exit 0, CARGO_BUILD_JOBS=2, synchronous):
+`cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets
+-- -D warnings`; `cargo test --workspace -- --test-threads=4` (1052
+lib tests + 88 + 12, no watcher-re-arm or startup-budget flake);
+D-195's `cargo test --doc --workspace` (88 + 12). The translated
+four-test subset runs in 0.40 s (`--test-threads=4`); the five
+START_SETTLE sleeps and the refused-add's 300 ms (2.8 s of fixed
+waiting per run across the battery) are gone.
+
+Round-1 review addendum (D-278, same task; report
+`/tmp/opencode/t-388/review-r1.md`, deepseek-v4.1-flash, VERDICT:
+CHANGES REQUESTED — 0 × P0, 0 × P1, 2 × P2, 6 × P3; the reviewer
+independently re-verified the loop orderings, the coalescing drain's
+location, the arithmetic of 8 of the 9 compositions (the ninth is
+P2-1 below), the teardown line, the zone, the D-278 base-line
+citations, and re-ran fmt, clippy and ~80 targeted runs green) —
+findings processed:
+
+- **P2 (the S4 baseline read its counter AFTER the marker write — a
+  ≥150 ms stall between the write and the read would make
+  `wait_for(before + 1)` chase a pass that never comes, a 20 s false
+  red) TAKEN.** The read moved before the write — the sibling shape
+  the file already uses at the seed-commit waits — and the S4 bullet
+  restated. The reviewer verified the shape is satisfiable whether
+  the marker's pass is pending or already noted.
+- **P2 (both baselines' "no other pass source exists" leaned on
+  `wait_for_availability_slot`, which polls a slot the spawned
+  startup recheck takes only once the task BEGINS — a recheck still
+  queued-but-unpolled past the seeds would news-emit, drop a Refresh
+  through the production listener, and run one extra watch pass; the
+  deleted 500 ms window covered that by time) RECORDED, NOT
+  CLOSED-ON-FAKE-GROUNDS.** An in-zone deterministic ordering of the
+  tail's fire-and-forget recheck task does not exist: the slot cannot
+  distinguish "completed" from "not yet begun", an awaited second
+  `spawn_recheck` proves nothing about the first (it coalesces on the
+  slot, and the first then runs later regardless), and
+  `recheck_and_emit` awaited inline runs a DIFFERENT recheck, not the
+  startup one. An availability-lane ack/counter would be a
+  production change outside this task's zone (rule 9, an owner
+  ruling). The honest close, the reviewer's own stated alternative:
+  both baseline comments restated to the true claim (the residual
+  late-scheduling window named where it stands), and this paragraph
+  as the record. Direction of the residual: a FALSE RED under
+  pathological scheduling (the D-256/D-181 load-flake family, the
+  owner's fix-direction card pending) — never a false green, the
+  direction this task's class is about.
+- **P3 (the post-act comments overstated the dirty probe's sight —
+  "anything the act had armed shows in the count": a still-pending
+  permit is coalesced into the probe's pass, exactly the T2
+  first-form green) TAKEN** — both comments restated to the true
+  property (any pass the act RAN shows; a pending permit is the
+  documented coalescing, not a hole; a second service's startup
+  Immediate would run at once and be observed).
+- **P3 (reading 2's "the ≥-catch-up wait cannot premature-satisfy in
+  a way that greens" was refuted by the entry's own T2 first-form
+  record) TAKEN** — reading 2 qualified with the superseded-pointer
+  parenthetical, the D-227 posture (point, never rewrite).
+- **P3 (citation drift: reading 2's `:10700-10705` named pre-edit
+  lines) TAKEN** — the citation now names `dirty_recalc.rs:416-422`
+  and the trigger-comment site without the stale number.
+- **P3 (the checks paragraph's "no flakes" was scoped too wide — the
+  reviewer's own run hit
+  `updater_tests::a_cancel_latched_before_task_attachment_aborts_the
+_task` 1/1052 in a full-lib run and 1/5 isolated, a pre-existing
+  race at `updater_tests.rs:1430` (`release_tx.try_send` panicking
+  `Closed` — the pre-attachment `abort()` can drop the receiver
+  before the task polls), a file this task never touched) TAKEN** —
+  the flake-free claim is scoped to this commit's files and runs;
+  the reviewer-observed updater flake is recorded here as
+  pre-existing and outside T-388's scope, a follow-up candidate for
+  the orchestrator's board.
+- **P3 (`refresh_after_sync`'s ack await is unbounded — no deadline
+  on the probe itself) NO CHANGE** — the house posture (D-137's hang
+  note, the D-227/D-261 precedent; the reviewer's own acceptability
+  judgment: house precedent).
+- **P3 (the refused-add's exact `== 3` still carries the D-181
+  macOS-straggler class — the AGENTS.md fixture is written before
+  `spawn_service`, the pre-change `sleep(300)` form had the
+  identical exposure, so not a regression) RECORDED** — the residual
+  class is named here; the structural fix (the
+  `converge_startup_watch` drain over the test's target) would
+  re-add a 300 ms quiescence hold per run — the fixed-wait cost this
+  task exists to remove — so it belongs with the owner's D-181/D-256
+  fix-direction card, not this one.
+
+Post-fix verification (synchronous, CARGO_BUILD_JOBS=2): the four
+translated tests re-run green; `cargo fmt --all -- --check` and
+`cargo clippy --workspace --all-targets -- -D warnings` green; the
+findings-amended tests re-run green after the amend.
