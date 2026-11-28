@@ -89,7 +89,6 @@
     },
     "archive": {
       "title": "Archive project",
-      "placeholder": "Placeholder.",
       "intro": "\"{name}\" will be archived. The project folder is not touched, assignments are kept, and the project stops taking part in syncs",
       "scanSuffix": "; its path goes to the exclusions list",
       "wayBack": ". You can restore it later from the \"Archived projects\" screen.",
@@ -109,7 +108,6 @@
     },
     "restore": {
       "title": "Restore project",
-      "placeholder": "Placeholder.",
       "text": "\"{name}\" will be restored. The project comes back active with all its assignments, and its path is removed from the excluded paths so a scan can find it again.",
       "cancel": "Cancel",
       "confirm": "Restore"
@@ -128,7 +126,6 @@
     },
     "removeExclusion": {
       "title": "Remove excluded path",
-      "placeholder": "Placeholder.",
       "text": "\"{path}\" will be removed from the excluded paths. The path will be found by the scan again, and its projects can be added as usual.",
       "cancel": "Cancel",
       "confirm": "Remove"

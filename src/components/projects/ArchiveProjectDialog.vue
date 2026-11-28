@@ -1,52 +1,67 @@
+<script lang="ts">
+// The dialog's contract types (T-149): the payload the owner's
+// show() carries and the form's submit values + the canonical 'close'.
+import type { ProjectOrigin } from '../../dev/seed'
+
+export type ArchiveProjectPayload = {
+  /** The project the dialog names. */
+  readonly projectName: string
+  /** The project's origin — a scan-found project's line gains the
+   * exclusions clause (PRJ-017). */
+  readonly origin: ProjectOrigin
+}
+export type ArchiveProjectResult = 'cancel' | 'archive' | 'close'
+</script>
+
 <script setup lang="ts">
 // The archive confirmation (T-366, PRJ-013…018, UI-010, NFR-021): the
 // mock-up's #archive-dialog (docs/prototype/index.html 3140–3162) on
-// the T-363 dialog contract. The explanation states the spec's facts
+// the T-149 dialog contract. The explanation states the spec's facts
 // — the folder is not touched, assignments are kept, the project
 // leaves the syncs; a scan-found project's path goes to the
 // exclusions (PRJ-017); the way back through "Archived projects"
 // (PRJ-013…018) — composed from catalog keys like the demo composes
-// it (app.js ~3280). With no props the mock-up's static
-// "Placeholder." stands in (the BulkConfirmDialog precedent), so the
-// registered gallery entry shows the reference's static state. The
-// confirm button is disabled at rest: matching the typed name is
-// T-165's behavior (the field is inert here).
+// it (app.js ~3280). The name arrives through the payload — required
+// since T-149: the mock-up's static "Placeholder." fallback is gone,
+// a caller always names the project (the dev gallery's showcase passes
+// the seed's demo project). The confirm button is disabled at rest:
+// matching the typed name is T-165's behavior (the field is inert
+// here).
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
-import type { ProjectOrigin } from '../../dev/seed'
+import { toResult, type Dialog } from '../ui/useDialog'
 
-const props = withDefaults(
-  defineProps<{
-    /** The project the dialog names (absent: the mock-up's
-     * "Placeholder." static state). */
-    readonly projectName?: string
-    /** The project's origin — a scan-found project's line gains the
-     * exclusions clause (PRJ-017). */
-    readonly origin?: ProjectOrigin
-  }>(),
-  { projectName: undefined, origin: 'manual' },
-)
+const props = defineProps<{
+  /** The owner's dialog state (T-149): open flag, payload, hide(). */
+  readonly dialog: Dialog<ArchiveProjectPayload, ArchiveProjectResult>
+}>()
 
 const { t } = useI18n()
-
-/** The dialog contract (T-363): v-model:open drives the BaseModal. */
-const open = defineModel<boolean>('open', { default: false })
 
 const titleId = useId()
 const inputId = useId()
 
+/** The window's payload (the dialog is mounted only while open). */
+const payload = computed((): ArchiveProjectPayload => {
+  const value = props.dialog.payload
+  if (value === null) throw new Error('ArchiveProjectDialog mounted while not open')
+  return value
+})
+
 /** The explanation line: intro + the scan clause + the way back. */
 const line = computed(() => {
-  if (props.projectName === undefined) return t('projects.archive.placeholder')
-  const intro = t('projects.archive.intro', { name: props.projectName })
-  const scanClause = props.origin === 'scan' ? t('projects.archive.scanSuffix') : ''
+  const intro = t('projects.archive.intro', { name: payload.value.projectName })
+  const scanClause = payload.value.origin === 'scan' ? t('projects.archive.scanSuffix') : ''
   return intro + scanClause + t('projects.archive.wayBack')
 })
+
+/** The close event's raw result mapped onto the typed union. */
+const onClose = (raw: string): void => props.dialog.hide(toResult<ArchiveProjectResult>(raw))
 </script>
 
 <template>
-  <BaseModal v-model:open="open" :labelled-by="titleId">
+  <BaseModal :open="props.dialog.open" :labelled-by="titleId" @close="onClose">
     <form method="dialog">
       <h2 :id="titleId">{{ t('projects.archive.title') }}</h2>
       <p class="modal-text">{{ line }}</p>

@@ -18,12 +18,25 @@
 // src/locales/en/matrix.json (the temporary per-feature split, D-207
 // ruling 3). The UI-021 theme bridge stays: useOsTheme() wires the OS
 // light/dark setting to <html data-theme>.
-import { defineAsyncComponent, onMounted, ref, shallowRef } from 'vue'
+//
+// The app-level dialog owner (T-149 point 2) lives here: created once,
+// provided to every descendant through the typed appDialogsKey, and
+// rendered below — only the open windows mount (point 4). Window-level
+// error presentation note (point 3's second half): errors of the
+// main-window REGIONS (UI-011 — e.g. the E_NOT_A_REPO project-add
+// failure) belong to ONE AppErrorAlert at THIS level, outside the
+// dialog stack — with a modal open everything outside it is inert, so
+// a dialog's own error renders through BaseModal's `error` prop
+// instead. The region-level alert itself lands with T-157's wiring
+// (no region errors exist in the skeleton yet).
+import { defineAsyncComponent, onMounted, provide, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
 import AppToolbar from './components/shell/AppToolbar.vue'
 import MatrixFrame from './components/shell/MatrixFrame.vue'
 import SyncPanel from './components/shell/SyncPanel.vue'
+import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
+import { useDialogs } from './components/ui/useDialogs'
 import type { AssignmentMatrix, LibraryRow, Project } from './dev/seed'
 
 // The DEV-only gallery: dynamic import + the static DEV guard keep it
@@ -35,6 +48,14 @@ const DevGallery = import.meta.env.DEV
 useOsTheme()
 
 const { t } = useI18n()
+
+// The one app-level dialog owner (T-149): App.vue creates it, provides
+// it, and renders its open windows. The stack mounts bottom→top; each
+// entry's component consumes its own dialog state through the
+// `dialog` prop.
+const dialogs = useDialogs<AppDialogs>(appDialogComponents)
+provide(appDialogsKey, dialogs)
+const { current: openDialogs } = dialogs
 
 /** The tracked projects (the filter options; the columns per seed). */
 const projects = shallowRef<readonly Project[]>([])
@@ -76,6 +97,15 @@ const SELECTED_ROWS = 0
     <MatrixFrame :projects="projects" :rows="library" :assignments="assignments" />
 
     <SyncPanel :last-sync-at="lastSyncAt" :dirty-projects="dirtyProjects" />
+
+    <!-- The app-level dialog windows (T-149): mounted on demand — only
+         the open stack entries render; a closed window costs nothing. -->
+    <component
+      :is="entry.component"
+      v-for="entry in openDialogs"
+      :key="entry.uid"
+      :dialog="entry.dialog"
+    />
 
     <DevGallery v-if="DevGallery !== null" />
   </div>

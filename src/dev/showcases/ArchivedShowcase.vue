@@ -2,23 +2,28 @@
 // DEV showcase (T-366): the archived-projects window (PRJ-013…018)
 // with the seed's demo list — color dot, name, path, "Archived <date>"
 // and the origin wording, each row ending in the inert Restore action.
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ArchivedProjectsDialog from '../../components/projects/ArchivedProjectsDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type { AppDialogs } from '../../components/ui/app-dialogs'
 import { archivedProjects } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<
+  AppDialogs['projects.archived']['payload'],
+  AppDialogs['projects.archived']['result']
+>()
+dialog.show({ rows: archivedProjects })
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.projectsArchived') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.projectsArchivedHint') }}</p>
-    <ArchivedProjectsDialog v-model:open="open" :rows="archivedProjects" />
+    <ArchivedProjectsDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

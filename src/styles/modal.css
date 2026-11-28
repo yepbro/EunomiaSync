@@ -44,6 +44,15 @@
   color: var(--ink-muted);
 }
 
+/* The dialog's error region (T-149 point 3, UI-011/NFR-018): the
+   BaseModal error prop / #error slot render here, leading the dialog's
+   content flow — everything outside an open dialog is inert, so the
+   error a Save button raised must live inside it. The AppErrorAlert
+   inside carries its own role="alert" (the announcement). */
+.modal-error {
+  padding: 16px 22px 0;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

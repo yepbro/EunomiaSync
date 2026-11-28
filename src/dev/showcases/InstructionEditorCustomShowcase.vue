@@ -6,9 +6,10 @@
 // (app.js 2680–2692): the cell's replace draft starts as the base
 // variant's text, and the "Appended after" label names the instruction
 // and base variant the supplement appends to ("Response tone — Main").
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import InstructionEditorDialog from '../../components/library/InstructionEditorDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type { AppDialogs } from '../../components/ui/app-dialogs'
 import { library, previewSample } from '../seed'
 
 defineOptions({ inheritAttrs: false })
@@ -20,22 +21,25 @@ if (toneRow === undefined || toneRow.kind !== 'instruction') {
   throw new Error('showcase seed drift: no instruction named Response tone')
 }
 
-const open = ref(true)
+const dialog = useDialog<
+  AppDialogs['library.editor']['payload'],
+  AppDialogs['library.editor']['result']
+>()
+dialog.show({
+  instruction: toneRow,
+  mode: 'custom',
+  projectName: 'quotameter',
+  customText: toneRow.text ?? '',
+  customBaseLabel: 'Response tone — Main',
+  previewBlocks: previewSample,
+})
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.editorCustom') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.editorCustomHint') }}</p>
-    <InstructionEditorDialog
-      v-model:open="open"
-      mode="custom"
-      :instruction="toneRow"
-      project-name="quotameter"
-      :custom-text="toneRow.text ?? ''"
-      custom-base-label="Response tone — Main"
-      :preview-blocks="previewSample"
-    />
+    <InstructionEditorDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

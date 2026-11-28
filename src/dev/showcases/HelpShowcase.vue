@@ -4,9 +4,10 @@
 // mark-highlighted list, the match counter and (at zero matches) the
 // empty state with the open article staying. The gallery registers one
 // wrapper per state.
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HelpDialog from '../../components/help/HelpDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type { HelpPayload, HelpResult } from '../../components/help/HelpDialog.vue'
 import { helpArticles } from '../seed'
 
 const props = defineProps<{
@@ -18,7 +19,8 @@ defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<HelpPayload, HelpResult>()
+dialog.show({ articles: helpArticles, query: props.query })
 
 const titleKey = props.query === '' ? 'dev.showcase.help' : 'dev.showcase.helpQuery'
 const hintKey = props.query === '' ? 'dev.showcase.helpHint' : 'dev.showcase.helpQueryHint'
@@ -28,7 +30,7 @@ const hintKey = props.query === '' ? 'dev.showcase.helpHint' : 'dev.showcase.hel
   <section class="showcase">
     <h2 class="showcase-title">{{ t(titleKey) }}</h2>
     <p class="showcase-hint">{{ t(hintKey) }}</p>
-    <HelpDialog v-model:open="open" :articles="helpArticles" :query="props.query" />
+    <HelpDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

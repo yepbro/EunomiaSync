@@ -4,9 +4,13 @@
 // demo's range-error state (aria-invalid, the inline error, the typed
 // 300 shown while the stored 10 keeps its place), the exclusions as
 // chips. Nothing applies — the settings card's.
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppSettingsDialog from '../../components/settings/AppSettingsDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type {
+  AppSettingsPayload,
+  AppSettingsResult,
+} from '../../components/settings/AppSettingsDialog.vue'
 import { settingNumberRanges, settings, settingsRangeError } from '../seed'
 
 defineOptions({ inheritAttrs: false })
@@ -16,20 +20,20 @@ const { t } = useI18n()
 /** The base-file options (the mock-up's static select options). */
 const BASE_FILES: readonly string[] = ['AGENTS.md', 'CLAUDE.md']
 
-const open = ref(true)
+const dialog = useDialog<AppSettingsPayload, AppSettingsResult>()
+dialog.show({
+  values: settings,
+  ranges: settingNumberRanges,
+  rangeError: settingsRangeError,
+  baseFiles: BASE_FILES,
+})
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.settings') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.settingsHint') }}</p>
-    <AppSettingsDialog
-      v-model:open="open"
-      :values="settings"
-      :ranges="settingNumberRanges"
-      :range-error="settingsRangeError"
-      :base-files="BASE_FILES"
-    />
+    <AppSettingsDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

@@ -4,27 +4,25 @@
 // builder produces (src/dev/seed/history.ts): the deleted "Old
 // wording" row carries the inert Restore variant button, the
 // "Conventional Commits" hide/restore pair sits on top.
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HistoryDialog from '../../components/library/HistoryDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type { HistoryPayload, HistoryResult } from '../../components/library/HistoryDialog.vue'
 import { historyInstruction, historyRevisions } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<HistoryPayload, HistoryResult>()
+dialog.show({ instructionName: historyInstruction, revisions: historyRevisions })
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.history') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.historyHint') }}</p>
-    <HistoryDialog
-      v-model:open="open"
-      :instruction-name="historyInstruction"
-      :revisions="historyRevisions"
-    />
+    <HistoryDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

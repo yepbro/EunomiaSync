@@ -4,9 +4,13 @@
 // badge and the four counter chips derived from the rows) or the
 // pending list (MAIN-026). The gallery registers one wrapper per
 // view.
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SyncSummaryDialog from '../../components/sync/SyncSummaryDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type {
+  SyncSummaryPayload,
+  SyncSummaryResult,
+} from '../../components/sync/SyncSummaryDialog.vue'
 import { syncPendingRows, syncSummaryRows } from '../seed'
 
 const props = defineProps<{
@@ -18,7 +22,8 @@ defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<SyncSummaryPayload, SyncSummaryResult>()
+dialog.show({ view: props.view, rows: syncSummaryRows, pendingRows: syncPendingRows })
 
 const titleKey = props.view === 'summary' ? 'dev.showcase.syncSummary' : 'dev.showcase.syncPending'
 const hintKey =
@@ -29,12 +34,7 @@ const hintKey =
   <section class="showcase">
     <h2 class="showcase-title">{{ t(titleKey) }}</h2>
     <p class="showcase-hint">{{ t(hintKey) }}</p>
-    <SyncSummaryDialog
-      v-model:open="open"
-      :view="props.view"
-      :rows="syncSummaryRows"
-      :pending-rows="syncPendingRows"
-    />
+    <SyncSummaryDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

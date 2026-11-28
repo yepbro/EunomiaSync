@@ -1,71 +1,71 @@
 <script setup lang="ts">
 // The About window (T-367, UPD-005, REL-004): the mock-up's
-// #about-dialog (docs/prototype/index.html 3844–3934) on the T-363
+// #about-dialog (docs/prototype/index.html 3844–3934) on the T-149
 // dialog contract — BaseModal (size md — the reference's bare .modal
-// width) + defineModel<boolean>('open'). The product facts render as
-// definition rows from props (the brand line with the version chip,
-// the identifier, the author, the dual license with its two links,
-// the repository, the stable-channel line — D-27); the dependency
-// licenses are the collapsible <details> (REL-004); the update block
-// renders its at-rest state — the "Check for updates" button and the
-// initial "Last check: never" hint in the aria-live area (the check
-// itself, its result states and the install flow are the update
-// card's, UPD-001…003). No behavior: the links are real anchors (the
-// mock-up's hrefs), the button is inert.
-import { useId } from 'vue'
+// width) driven by the owner's Dialog object (the app-level registry's
+// 'help.about' kind: the settings section's link opens it). The
+// product facts render as definition rows from the payload (the brand
+// line with the version chip, the identifier, the author, the dual
+// license with its two links, the repository, the stable-channel line
+// — D-27); the dependency licenses are the collapsible <details>
+// (REL-004); the update block renders its at-rest state — the "Check
+// for updates" button and the initial "Last check: never" hint in the
+// aria-live area (the check itself, its result states and the install
+// flow are the update card's, UPD-001…003). No behavior: the links are
+// real anchors (the mock-up's hrefs), the button is inert; Close is
+// the form's method="dialog" return value, re-emitted as the typed
+// result.
+import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
+import { toResult } from '../ui/useDialog'
+import type { AppDialogOf, AppDialogs } from '../ui/app-dialogs'
 
-defineProps<{
-  /** The brand line's product name (the seed's fact). */
-  readonly productName: string
-  /** The version the brand chip and the row show. */
-  readonly version: string
-  /** The bundle identifier (REL-004). */
-  readonly identifier: string
-  /** The author row's value (REL-004). */
-  readonly author: string
-  /** The repository link (REL-004). */
-  readonly repositoryUrl: string
-  /** The repository link's visible label (the demo's scheme-less form). */
-  readonly repositoryLabel: string
-  /** The dependency-license demo list (REL-004). */
-  readonly licenses: readonly string[]
+const props = defineProps<{
+  /** The owner's dialog state (T-149): open flag, payload, hide(). */
+  readonly dialog: AppDialogOf<'help.about'>
 }>()
 
 const { t } = useI18n()
 
-/** The dialog contract (T-363): v-model:open drives the BaseModal. */
-const open = defineModel<boolean>('open', { default: false })
-
 const titleId = useId()
+
+/** The window's payload (the dialog is mounted only while open). */
+const payload = computed((): AppDialogs['help.about']['payload'] => {
+  const value = props.dialog.payload
+  if (value === null) throw new Error('AboutDialog mounted while not open')
+  return value
+})
+
+/** The close event's raw result mapped onto the typed union. */
+const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
 </script>
 
 <template>
-  <BaseModal v-model:open="open" size="md" :labelled-by="titleId">
+  <BaseModal :open="props.dialog.open" size="md" :labelled-by="titleId" @close="onClose">
     <form method="dialog">
       <h2 :id="titleId">{{ t('about.title') }}</h2>
 
       <div class="about-brand">
         <span class="brand-mark about-brand-mark" aria-hidden="true"></span>
-        <span>{{ productName }}</span>
-        <span class="chip">{{ version }}</span>
+        <span>{{ payload.productName }}</span>
+        <span class="chip">{{ payload.version }}</span>
       </div>
 
       <dl class="about-info">
         <div class="about-row">
           <dt>{{ t('about.versionKey') }}</dt>
-          <dd>{{ version }}</dd>
+          <dd>{{ payload.version }}</dd>
         </div>
         <div class="about-row">
           <dt>{{ t('about.identifierKey') }}</dt>
           <dd>
-            <code>{{ identifier }}</code>
+            <code>{{ payload.identifier }}</code>
           </dd>
         </div>
         <div class="about-row">
           <dt>{{ t('about.authorKey') }}</dt>
-          <dd>{{ author }}</dd>
+          <dd>{{ payload.author }}</dd>
         </div>
         <div class="about-row">
           <dt>{{ t('about.licenseKey') }}</dt>
@@ -98,12 +98,12 @@ const titleId = useId()
           <dt>{{ t('about.repositoryKey') }}</dt>
           <dd>
             <a
-              :href="repositoryUrl"
+              :href="payload.repositoryUrl"
               target="_blank"
               rel="noopener noreferrer"
               :title="t('about.repositoryTitle')"
             >
-              {{ repositoryLabel }}
+              {{ payload.repositoryLabel }}
             </a>
           </dd>
         </div>
@@ -116,7 +116,7 @@ const titleId = useId()
       <details class="about-licenses">
         <summary>{{ t('about.licensesSummary') }}</summary>
         <ul class="about-license-list">
-          <li v-for="license in licenses" :key="license">{{ license }}</li>
+          <li v-for="license in payload.licenses" :key="license">{{ license }}</li>
         </ul>
         <p class="ps-hint">{{ t('about.licensesHint') }}</p>
       </details>

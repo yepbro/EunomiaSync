@@ -133,8 +133,9 @@ src/                      # Frontend
   components/              # UI components, one folder per family (working)
     about/ activity/ help/ library/ matrix/ projects/ settings/ shell/ sync/ ui/
                            # ten family folders, 47 components; every dialog wraps
-                           # ui/BaseModal.vue — contract: v-model:open, the close
-                           # event carries the form's result, beforeClose guards Esc
+                           # ui/BaseModal.vue — contract: the owner's Dialog<Payload, Result>
+                           # object via the required `dialog` prop, the close event carries
+                           # the form's result, beforeClose guards Esc (T-149)
     AppErrorAlert.vue, app-error-actions.ts
                            # UI-011 error alert + its action-key table (the only
                            # component files outside a family folder)

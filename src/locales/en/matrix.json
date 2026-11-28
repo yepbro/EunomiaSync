@@ -71,7 +71,6 @@
     },
     "bulkConfirm": {
       "title": "Bulk change",
-      "placeholder": "Placeholder.",
       "cancel": "Cancel",
       "continue": "Continue"
     }

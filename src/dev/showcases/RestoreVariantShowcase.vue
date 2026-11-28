@@ -2,22 +2,27 @@
 // DEV showcase (T-365): the restore-variant confirmation (LIB-027)
 // naming the seed history's deleted alternative — "Old wording", the
 // variant whose delete row carries the panel's Restore button.
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import RestoreVariantDialog from '../../components/library/RestoreVariantDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type {
+  RestoreVariantPayload,
+  RestoreVariantResult,
+} from '../../components/library/RestoreVariantDialog.vue'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<RestoreVariantPayload, RestoreVariantResult>()
+dialog.show({ variantName: 'Old wording' })
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.restoreVariant') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.restoreHint') }}</p>
-    <RestoreVariantDialog v-model:open="open" variant-name="Old wording" />
+    <RestoreVariantDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

@@ -3,23 +3,28 @@
 // the seed's demo list — path, the human-readable reason badge and
 // the "Added <date>" stamp, each row ending in the inert Remove
 // action.
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ExcludedPathsDialog from '../../components/projects/ExcludedPathsDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type { AppDialogs } from '../../components/ui/app-dialogs'
 import { exclusions } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<
+  AppDialogs['projects.excluded']['payload'],
+  AppDialogs['projects.excluded']['result']
+>()
+dialog.show({ rows: exclusions })
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.projectsExcluded') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.projectsExcludedHint') }}</p>
-    <ExcludedPathsDialog v-model:open="open" :rows="exclusions" />
+    <ExcludedPathsDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

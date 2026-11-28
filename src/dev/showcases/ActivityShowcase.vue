@@ -3,28 +3,28 @@
 // seed's demo entries newest first, the four filters rendered inert
 // (the combining query is the activity card's), the limits hint from
 // the seed settings.
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ActivityDialog from '../../components/activity/ActivityDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type {
+  ActivityPayload,
+  ActivityDialogResult,
+} from '../../components/activity/ActivityDialog.vue'
 import { activityEntries, activityLogLimits, activityProjects } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<ActivityPayload, ActivityDialogResult>()
+dialog.show({ entries: activityEntries, projects: activityProjects, logLimits: activityLogLimits })
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.activity') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.activityHint') }}</p>
-    <ActivityDialog
-      v-model:open="open"
-      :entries="activityEntries"
-      :projects="activityProjects"
-      :log-limits="activityLogLimits"
-    />
+    <ActivityDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

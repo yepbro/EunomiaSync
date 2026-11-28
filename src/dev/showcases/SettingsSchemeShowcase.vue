@@ -4,9 +4,11 @@
 // block is visible from the gallery: A the extra files with their
 // disabled-while-off position selects, B the marker hint, C the ready
 // snippet. The Backups tab carries the seed rows of the same project.
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProjectSettingsDialog from '../../components/projects/ProjectSettingsDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type { AppDialogs } from '../../components/ui/app-dialogs'
 import { backupsByProject, projectPalette, projects } from '../seed'
 import type { ProjectScheme } from '../seed'
 
@@ -22,14 +24,23 @@ defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
-
 const project = computed(() => {
   const found = projects.find((p) => p.scheme === props.scheme)
   return found ?? projects[0]
 })
 
 const backups = computed(() => backupsByProject[project.value.name] ?? [])
+
+const dialog = useDialog<
+  AppDialogs['projects.settings']['payload'],
+  AppDialogs['projects.settings']['result']
+>()
+dialog.show({
+  project: project.value,
+  palette: projectPalette,
+  baseFiles: BASE_FILES,
+  backups: backups.value,
+})
 </script>
 
 <template>
@@ -40,13 +51,7 @@ const backups = computed(() => backupsByProject[project.value.name] ?? [])
     <p class="showcase-hint">
       {{ t('dev.showcase.projectsSettingsHint', { name: project.name }) }}
     </p>
-    <ProjectSettingsDialog
-      v-model:open="open"
-      :project="project"
-      :palette="projectPalette"
-      :base-files="BASE_FILES"
-      :backups="backups"
-    />
+    <ProjectSettingsDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

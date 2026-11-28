@@ -1,41 +1,36 @@
 <script setup lang="ts">
 // The project settings window (T-366, PRJ-008…012, 021, BKP-004/012):
 // the mock-up's #project-settings-dialog (docs/prototype/index.html
-// 2874–3126) on the T-363 dialog contract — BaseModal (size lg) +
-// defineModel<boolean>('open'). The reference's two tabs (General /
-// Backups) are ARIA tabs; the active tab is the skeleton's ONLY local
-// UI state (click switching; the arrow-key roving focus is a feature
-// card's). The panels compose the three tab components: the General
-// panel carries the fields (SettingsGeneralTab) and the sync-settings
-// section (SettingsSchemeTab) — the mock-up renders both inside the
-// General panel; the Backups panel the copies table
-// (SettingsBackupsTab). Every field carries the seed project's value
-// through props; nothing here edits, validates, saves, copies or
-// archives — the save/validation flow is T-158's family, the copy
-// feedback T-160's, the archive flow T-165's.
-import { ref, useId } from 'vue'
+// 2874–3126) on the T-149 dialog contract — BaseModal (size lg)
+// driven by the owner's Dialog object (the app-level registry's
+// 'projects.settings' kind: the column header pencil opens it). The
+// reference's two tabs (General / Backups) are ARIA tabs; the active
+// tab is the skeleton's ONLY local UI state (click switching; the
+// arrow-key roving focus is a feature card's). The panels compose the
+// three tab components: the General panel carries the fields
+// (SettingsGeneralTab) and the sync-settings section
+// (SettingsSchemeTab) — the mock-up renders both inside the General
+// panel; the Backups panel the copies table (SettingsBackupsTab).
+// Every field carries the payload project's value; nothing here
+// edits, validates, saves, copies or archives — the save/validation
+// flow is T-158's family, the copy feedback T-160's, the archive flow
+// T-165's. Cancel/Save are the form's method="dialog" return values,
+// re-emitted as the typed result.
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
+import { toResult } from '../ui/useDialog'
+import type { AppDialogOf, AppDialogs } from '../ui/app-dialogs'
 import SettingsGeneralTab from './SettingsGeneralTab.vue'
 import SettingsSchemeTab from './SettingsSchemeTab.vue'
 import SettingsBackupsTab from './SettingsBackupsTab.vue'
-import type { BackupRow, Project } from '../../dev/seed'
 
 const props = defineProps<{
-  /** The project the window shows (the seed project a caller picks). */
-  readonly project: Project
-  /** The palette the color fieldset offers (the demo's PS_PALETTE). */
-  readonly palette: readonly (readonly [hex: string, name: string])[]
-  /** The base-file options (the mock-up's static select options). */
-  readonly baseFiles: readonly string[]
-  /** The Backups tab's rows (BKP-004). */
-  readonly backups: readonly BackupRow[]
+  /** The owner's dialog state (T-149): open flag, payload, hide(). */
+  readonly dialog: AppDialogOf<'projects.settings'>
 }>()
 
 const { t } = useI18n()
-
-/** The dialog contract (T-363): v-model:open drives the BaseModal. */
-const open = defineModel<boolean>('open', { default: false })
 
 const titleId = useId()
 const generalTabId = useId()
@@ -43,12 +38,24 @@ const backupsTabId = useId()
 const generalPanelId = useId()
 const backupsPanelId = useId()
 
+/** The window's payload (the dialog is mounted only while open). */
+const payload = computed((): AppDialogs['projects.settings']['payload'] => {
+  const value = props.dialog.payload
+  if (value === null) throw new Error('ProjectSettingsDialog mounted while not open')
+  return value
+})
+
 /** Which panel is open; General is the mock-up's initial tab. */
 const activeTab = ref<'general' | 'backups'>('general')
+
+/** The close event's raw result mapped onto the typed union. */
+const onClose = (raw: string): void => {
+  props.dialog.hide(toResult<'save' | 'cancel' | 'close'>(raw))
+}
 </script>
 
 <template>
-  <BaseModal v-model:open="open" size="lg" :labelled-by="titleId">
+  <BaseModal :open="props.dialog.open" size="lg" :labelled-by="titleId" @close="onClose">
     <form method="dialog" novalidate>
       <h2 :id="titleId">{{ t('projects.settings.title') }}</h2>
 
@@ -87,8 +94,8 @@ const activeTab = ref<'general' | 'backups'>('general')
           :aria-labelledby="generalTabId"
           :hidden="activeTab !== 'general'"
         >
-          <SettingsGeneralTab :project="props.project" :palette="props.palette" />
-          <SettingsSchemeTab :project="props.project" :base-files="props.baseFiles" />
+          <SettingsGeneralTab :project="payload.project" :palette="payload.palette" />
+          <SettingsSchemeTab :project="payload.project" :base-files="payload.baseFiles" />
         </div>
         <div
           :id="backupsPanelId"
@@ -97,7 +104,7 @@ const activeTab = ref<'general' | 'backups'>('general')
           :aria-labelledby="backupsTabId"
           :hidden="activeTab !== 'backups'"
         >
-          <SettingsBackupsTab :backups="props.backups" />
+          <SettingsBackupsTab :backups="payload.backups" />
         </div>
       </div>
 

@@ -13,18 +13,12 @@
 //
 // The shell entry's component is `null` (it is the running app):
 // selecting it clears the hash. A screen WITH a component is mounted
-// below the launcher and opened through `v-model:open` (the dialog
-// contract of T-364…T-367); closing it from inside returns the hash to
-// the shell. The registry holds the shell, the matrix family's five
-// showcases and its two dialogs (T-364), the library family's
-// editor/ history/dialog screens (T-365), the projects family's
-// scan/ settings/ preview/ archived/ excluded windows plus its three
-// confirmation dialogs (T-366) and the service screens' sync summary
-// (both views), settings, activity, help (two states) and About
-// (T-367); the showcases are not dialogs and simply ignore the model
-// binding.
+// below the launcher. Dialog screens take the gallery's Dialog object
+// (the gallery is their owner — the owner rule of T-149); showcase
+// screens own their own dialogs internally and ignore the binding.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useDialog } from '../components/ui/useDialog'
 import { screens } from './screens'
 
 const { t } = useI18n()
@@ -43,18 +37,29 @@ const readHash = (): void => {
 /** True while the hash names a screen this registry knows. */
 const activeScreen = computed(() => screens.find((screen) => screen.id === activeId.value) ?? null)
 
-/** Open state forwarded to the mounted screen component (v-model:open). */
-const screenOpen = ref(true)
+/**
+ * The gallery's dialog state for the directly-registered dialog
+ * screens (payload-less ones — the data windows ride showcases that
+ * own their controllers). Opened on every screen selection; a close
+ * from inside the dialog returns to the shell.
+ */
+const galleryDialog = useDialog<void, unknown>()
 
-watch(activeId, () => {
-  screenOpen.value = true
+watch(activeId, (id) => {
+  if (id !== null) galleryDialog.show()
 })
 
-// Closing the mounted screen from inside (its close event) returns to
-// the shell: the hash clears, the component unmounts.
-watch(screenOpen, (value) => {
-  if (!value && activeScreen.value !== null) window.location.hash = ''
-})
+// Closing the mounted dialog screen from inside (its hide through the
+// gallery's controller) returns to the shell: the hash clears, the
+// component unmounts. Showcase screens never hide this controller, so
+// this only fires for the direct registrations — the same behavior as
+// the pre-T-149 screenOpen binding.
+watch(
+  () => galleryDialog.open,
+  (isOpen) => {
+    if (!isOpen && activeScreen.value !== null) window.location.hash = ''
+  },
+)
 
 // The shell entry IS the running app: selecting it clears the hash
 // (unmounting any open screen) instead of writing its own.
@@ -104,12 +109,13 @@ onBeforeUnmount(() => {
       <p class="dev-gallery-hint">{{ t('dev.gallery.hint') }}</p>
     </div>
 
-    <!-- A registered screen with a component (a dialog): mounted open;
-         the shell entry (component null) never lands here. -->
+    <!-- A registered screen with a component: mounted open. Dialog
+         screens consume the gallery's controller; showcases ignore it
+         (the shell entry, component null, never lands here). -->
     <component
       :is="activeScreen.component"
       v-if="activeScreen !== null && activeScreen.component !== null"
-      v-model:open="screenOpen"
+      :dialog="galleryDialog"
     />
   </div>
 </template>

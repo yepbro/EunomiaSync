@@ -1,46 +1,64 @@
+<script lang="ts">
+// The dialog's contract types (T-149): the payload the owner's
+// show() carries and the form's submit values + the canonical 'close'.
+export type HeadingPayload = {
+  /** Which flow opens the dialog: the title follows it. */
+  readonly mode?: 'add' | 'rename'
+  /** The field's prefill (the rename flow's current name). */
+  readonly initialName?: string
+}
+export type HeadingResult = 'cancel' | 'save' | 'close'
+</script>
+
 <script setup lang="ts">
 // The add/rename section dialog (T-365, MAIN-015…023, LIB-030/031):
 // the mock-up's #heading-dialog (docs/prototype/index.html 2829–2855)
-// on the T-363 dialog contract — shared by the header "+", a heading's
-// "+" and the heading's pencil. The title follows the `mode` prop the
-// way the demo's openHeadingDialog sets it (app.js ~840–845): add →
-// "Add section", rename → "Rename section" with the field prefilled
+// on the T-149 dialog contract — shared by the header "+", a heading's
+// "+" and the heading's pencil. The title follows the payload's `mode`
+// the way the demo's openHeadingDialog sets it (app.js ~840–845): add
+// → "Add section", rename → "Rename section" with the field prefilled
 // through `initialName` (the demo's headingNameInput.value fact; the
 // parent-context "Add sub-section under …" title is the create flow's
 // data, T-185's). No behavior: no validation, no create/rename
 // (T-185's family); Cancel/Save are the form's method="dialog" return
-// values. The .ps-field/.ps-input/.ps-error/.ps-hint styles live in
-// src/styles/form.css (the shared form primitives).
+// values, re-emitted as the typed result. The .ps-field/.ps-input/
+// .ps-error/.ps-hint styles live in src/styles/form.css (the shared
+// form primitives).
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
+import { toResult, type Dialog } from '../ui/useDialog'
 
-const props = withDefaults(
-  defineProps<{
-    /** Which flow opens the dialog: the title follows it. */
-    readonly mode?: 'add' | 'rename'
-    /** The field's prefill (the rename flow's current name). */
-    readonly initialName?: string
-  }>(),
-  { mode: 'add', initialName: '' },
-)
+const props = defineProps<{
+  /** The owner's dialog state (T-149): open flag, payload, hide(). */
+  readonly dialog: Dialog<HeadingPayload, HeadingResult>
+}>()
 
 const { t } = useI18n()
-
-/** The dialog contract (T-363): v-model:open drives the BaseModal. */
-const open = defineModel<boolean>('open', { default: false })
 
 const titleId = useId()
 const nameId = useId()
 const nameErrorId = useId()
 
+/** The window's payload (the dialog is mounted only while open). */
+const payload = computed((): HeadingPayload => {
+  const value = props.dialog.payload
+  if (value === null) throw new Error('HeadingDialog mounted while not open')
+  return value
+})
+
 const title = computed(() =>
-  props.mode === 'rename' ? t('library.heading.titleRename') : t('library.heading.titleAdd'),
+  payload.value.mode === 'rename'
+    ? t('library.heading.titleRename')
+    : t('library.heading.titleAdd'),
 )
+
+/** The close event's raw result mapped onto the typed union. */
+const onClose = (raw: string): void => props.dialog.hide(toResult<HeadingResult>(raw))
 </script>
 
 <template>
-  <BaseModal v-model:open="open" :labelled-by="titleId">
+  <BaseModal :open="props.dialog.open" :labelled-by="titleId" @close="onClose">
     <form method="dialog" novalidate>
       <h2 :id="titleId">{{ title }}</h2>
       <div class="ps-field">
@@ -51,7 +69,7 @@ const title = computed(() =>
           type="text"
           autocomplete="off"
           maxlength="200"
-          :value="initialName"
+          :value="payload.initialName ?? ''"
           :aria-describedby="nameErrorId"
         />
         <p :id="nameErrorId" class="ps-error" hidden></p>

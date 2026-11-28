@@ -4,9 +4,10 @@
 // configuration from the settings seed, and the three result groups
 // (New checked by default, Already added muted, Skipped with the
 // reason badges and fix hints).
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ScanDialog from '../../components/projects/ScanDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type { ScanPayload, ScanResult } from '../../components/projects/ScanDialog.vue'
 import {
   scanCurrentPath,
   scanFoldersChecked,
@@ -23,26 +24,26 @@ defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<ScanPayload, ScanResult>()
+dialog.show({
+  root: scanRoot,
+  rootPath: scanRootPath,
+  maxDepth: settings.scan.maxDepth,
+  excludeNames: settings.scan.excludeNames,
+  foldersChecked: scanFoldersChecked,
+  reposFound: scanReposFound,
+  currentPath: scanCurrentPath,
+  newRows: scanNew,
+  knownRows: scanKnown,
+  skippedRows: scanSkipped,
+})
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.projectsScan') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.projectsScanHint') }}</p>
-    <ScanDialog
-      v-model:open="open"
-      :root="scanRoot"
-      :root-path="scanRootPath"
-      :max-depth="settings.scan.maxDepth"
-      :exclude-names="settings.scan.excludeNames"
-      :folders-checked="scanFoldersChecked"
-      :repos-found="scanReposFound"
-      :current-path="scanCurrentPath"
-      :new-rows="scanNew"
-      :known-rows="scanKnown"
-      :skipped-rows="scanSkipped"
-    />
+    <ScanDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

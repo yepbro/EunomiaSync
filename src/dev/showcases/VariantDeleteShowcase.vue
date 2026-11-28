@@ -3,9 +3,14 @@
 // with its affected-projects count derived from the seed matrix — the
 // "Spanish" variant of "Language of responses", assigned to one seeded
 // project ("yepbro/site").
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import VariantDeleteDialog from '../../components/library/VariantDeleteDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type {
+  VariantDeletePayload,
+  VariantDeleteResult,
+} from '../../components/library/VariantDeleteDialog.vue'
 import { assignments } from '../seed'
 
 defineOptions({ inheritAttrs: false })
@@ -23,18 +28,15 @@ const affectedProjects = computed(
     ).length,
 )
 
-const open = ref(true)
+const dialog = useDialog<VariantDeletePayload, VariantDeleteResult>()
+dialog.show({ variantName, affectedProjects: affectedProjects.value })
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.variantDelete') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.variantDeleteHint') }}</p>
-    <VariantDeleteDialog
-      v-model:open="open"
-      :variant-name="variantName"
-      :affected-projects="affectedProjects"
-    />
+    <VariantDeleteDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

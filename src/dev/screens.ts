@@ -2,9 +2,11 @@
  * The dev screens registry (T-363; the matrix family's screens since
  * T-364): the screens the frontend skeleton has ported, listed by the
  * DEV-only gallery (DevGallery.vue) and opened through `#screen=<id>`.
- * The dialog contract for dialog components: wrap `BaseModal` and
- * expose `defineModel<boolean>('open')`; the gallery mounts them with
- * `v-model:open`. The showcase screens under src/dev/showcases/ are
+ * The dialog contract for dialog components (T-149): wrap `BaseModal`
+ * and take the owner's Dialog object through the required `dialog`
+ * prop; a screen mounts through an owner that calls show() — the
+ * gallery for the payload-less direct registrations, a showcase for
+ * the rest. The showcase screens under src/dev/showcases/ are
  * small wrappers around the matrix components; they import the seed —
  * allowed here because the whole registry is reachable ONLY through
  * DevGallery.vue, which App.vue mounts behind the statically-replaced
@@ -16,9 +18,10 @@
  * rendered through interpolation, not template literals).
  *
  * The projects family (T-366) rides the same split as the library's:
- * the data windows through showcases under src/dev/showcases/, the
- * three confirmation dialogs directly (optional props, the mock-up's
- * static "Placeholder." fallback).
+ * every dialog screen through a showcase under src/dev/showcases/ —
+ * since T-149 the dialogs take the owner's Dialog object (a required
+ * payload; the mock-up's static "Placeholder." fallbacks are gone), so
+ * a screen always mounts through an owner that calls show().
  */
 import type { Component } from 'vue'
 import MatrixCellStates from './showcases/MatrixCellStates.vue'
@@ -27,8 +30,8 @@ import MatrixEmptyStates from './showcases/MatrixEmptyStates.vue'
 import ColumnMenuShowcase from './showcases/ColumnMenuShowcase.vue'
 import VariantPopoverShowcase from './showcases/VariantPopoverShowcase.vue'
 import TooltipShowcase from './showcases/TooltipShowcase.vue'
-import BulkAssignDialog from '../components/matrix/BulkAssignDialog.vue'
-import BulkConfirmDialog from '../components/matrix/BulkConfirmDialog.vue'
+import BulkAssignShowcase from './showcases/BulkAssignShowcase.vue'
+import BulkConfirmShowcase from './showcases/BulkConfirmShowcase.vue'
 import InstructionEditorShowcase from './showcases/InstructionEditorShowcase.vue'
 import InstructionEditorEmptyShowcase from './showcases/InstructionEditorEmptyShowcase.vue'
 import InstructionEditorCustomShowcase from './showcases/InstructionEditorCustomShowcase.vue'
@@ -46,9 +49,9 @@ import SettingsSchemeCShowcase from './showcases/SettingsSchemeCShowcase.vue'
 import FilePreviewShowcase from './showcases/FilePreviewShowcase.vue'
 import ArchivedShowcase from './showcases/ArchivedShowcase.vue'
 import ExcludedShowcase from './showcases/ExcludedShowcase.vue'
-import ArchiveProjectDialog from '../components/projects/ArchiveProjectDialog.vue'
-import RestoreProjectDialog from '../components/projects/RestoreProjectDialog.vue'
-import RemoveExclusionDialog from '../components/projects/RemoveExclusionDialog.vue'
+import ArchiveProjectShowcase from './showcases/ArchiveProjectShowcase.vue'
+import RestoreProjectShowcase from './showcases/RestoreProjectShowcase.vue'
+import RemoveExclusionShowcase from './showcases/RemoveExclusionShowcase.vue'
 /* The service screens (T-367): the sync summary in both views, the
    app settings, the activity, the help (at rest and with a query)
    and About — the data windows ride one showcase each (the registry
@@ -92,8 +95,8 @@ export const screens: readonly Screen[] = [
   { id: 'matrix-popover', title: 'Variant popover', component: VariantPopoverShowcase },
   { id: 'matrix-tooltip', title: 'Instruction text tooltip', component: TooltipShowcase },
   { id: 'matrix-empty', title: 'Empty states (UI-012)', component: MatrixEmptyStates },
-  { id: 'matrix-bulk', title: 'Bulk assign dialog', component: BulkAssignDialog },
-  { id: 'matrix-bulk-confirm', title: 'Bulk confirm dialog', component: BulkConfirmDialog },
+  { id: 'matrix-bulk', title: 'Bulk assign dialog', component: BulkAssignShowcase },
+  { id: 'matrix-bulk-confirm', title: 'Bulk confirm dialog', component: BulkConfirmShowcase },
   /* The library family (T-365): the editor in its three states, the
      history panel and the six confirmation/restore dialogs. */
   {
@@ -144,11 +147,10 @@ export const screens: readonly Screen[] = [
   },
   /* The projects family (T-366): the scan window, the settings (one
      wrapper per scheme so every conditional block is visible), the
-     file preview, the archived and excluded windows. The prop-ful
-     data windows ride one showcase each (the registry stays
-     seed-free, D-212); the three confirmation dialogs register
-     directly — with no props the mock-up's static "Placeholder."
-     stands in (the BulkConfirmDialog precedent). */
+     file preview, the archived and excluded windows. Every dialog
+     screen rides a showcase (the registry stays seed-free, D-212):
+     since T-149 the dialogs take the owner's Dialog object — a
+     required payload, no mock-up "Placeholder." fallback. */
   {
     id: 'projects-scan',
     title: 'Scan window (PRJ-002…007, NFR-015)',
@@ -179,17 +181,17 @@ export const screens: readonly Screen[] = [
   {
     id: 'projects-archive',
     title: 'Archive confirmation (UI-010)',
-    component: ArchiveProjectDialog,
+    component: ArchiveProjectShowcase,
   },
   {
     id: 'projects-restore',
     title: 'Restore project confirmation (UI-010)',
-    component: RestoreProjectDialog,
+    component: RestoreProjectShowcase,
   },
   {
     id: 'projects-remove-exclusion',
     title: 'Remove exclusion confirmation (UI-010)',
-    component: RemoveExclusionDialog,
+    component: RemoveExclusionShowcase,
   },
   /* The service screens (T-367): the sync summary's two views, the
      settings, the activity, the help's two states and About. */

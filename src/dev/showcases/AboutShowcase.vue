@@ -2,9 +2,10 @@
 // DEV showcase (T-367): the About window (UPD-005, REL-004) — the
 // product rows, the stable-channel line and the collapsible
 // dependency licenses; the check button is inert (the update card's).
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AboutDialog from '../../components/about/AboutDialog.vue'
+import { useDialog } from '../../components/ui/useDialog'
+import type { AppDialogs } from '../../components/ui/app-dialogs'
 import {
   appAuthor,
   appIdentifier,
@@ -19,23 +20,23 @@ defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const open = ref(true)
+const dialog = useDialog<AppDialogs['help.about']['payload'], AppDialogs['help.about']['result']>()
+dialog.show({
+  productName,
+  version: productVersion,
+  identifier: appIdentifier,
+  author: appAuthor,
+  repositoryUrl,
+  repositoryLabel,
+  licenses: dependencyLicenses,
+})
 </script>
 
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.about') }}</h2>
     <p class="showcase-hint">{{ t('dev.showcase.aboutHint') }}</p>
-    <AboutDialog
-      v-model:open="open"
-      :product-name="productName"
-      :version="productVersion"
-      :identifier="appIdentifier"
-      :author="appAuthor"
-      :repository-url="repositoryUrl"
-      :repository-label="repositoryLabel"
-      :licenses="dependencyLicenses"
-    />
+    <AboutDialog v-if="dialog.open" :dialog="dialog" />
   </section>
 </template>
 

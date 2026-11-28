@@ -1,41 +1,57 @@
-<script setup lang="ts">
-// The Activity window (T-367, LOG-001…006, §7.7 UI row): the mock-up's
-// #activity-dialog (docs/prototype/index.html 3716–3791) on the T-363
-// dialog contract — BaseModal (size lg) + defineModel<boolean>('open').
-// The four filters (date presets, project, the five type groups, the
-// result) render with their options and the demo's at-rest selections
-// ("All …"); the entries render newest-first in prop order (the seed's
-// order) with their type chip, the E_* code chip, the ok/skipped/error
-// result chip and the file-write path under the project (LOG-004).
-// The limits hint interpolates the settings' log limits (LOG-006). No
-// behavior: nothing filters — the combining query is the activity
-// card's; the selects and the Close button are the mock-up's inert
-// controls.
-import { useId } from 'vue'
-import { useI18n } from 'vue-i18n'
-import BaseModal from '../ui/BaseModal.vue'
+<script lang="ts">
+// The dialog's contract types (T-149): the payload the owner's
+// show() carries and the form's submit value + the canonical 'close'.
 import type { ActivityEntry, ActivityResult, ActivityType } from '../../dev/seed'
-import type { CatalogKey } from '../../i18n'
 
-const props = defineProps<{
+export type ActivityPayload = {
   /** The entries, newest first (the seed's demo list). */
   readonly entries: readonly ActivityEntry[]
   /** The project filter's options (the seed's demo projects). */
   readonly projects: readonly string[]
   /** The log limits the hint names (LOG-006; the seed settings' values). */
   readonly logLimits: { readonly entries: number; readonly days: number }
+}
+export type ActivityDialogResult = 'close'
+</script>
+
+<script setup lang="ts">
+// The Activity window (T-367, LOG-001…006, §7.7 UI row): the mock-up's
+// #activity-dialog (docs/prototype/index.html 3716–3791) on the T-149
+// dialog contract — BaseModal (size lg) driven by the owner's Dialog
+// object. The four filters (date presets, project, the five type
+// groups, the result) render with their options and the demo's
+// at-rest selections ("All …"); the entries render newest-first in
+// payload order (the seed's order) with their type chip, the E_* code
+// chip, the ok/skipped/error result chip and the file-write path under
+// the project (LOG-004). The limits hint interpolates the settings'
+// log limits (LOG-006). No behavior: nothing filters — the combining
+// query is the activity card's; the selects and the Close button are
+// the mock-up's inert controls.
+import { computed, useId } from 'vue'
+import { useI18n } from 'vue-i18n'
+import BaseModal from '../ui/BaseModal.vue'
+import { toResult, type Dialog } from '../ui/useDialog'
+import type { CatalogKey } from '../../i18n'
+
+const props = defineProps<{
+  /** The owner's dialog state (T-149): open flag, payload, hide(). */
+  readonly dialog: Dialog<ActivityPayload, ActivityDialogResult>
 }>()
 
 const { t, n } = useI18n()
-
-/** The dialog contract (T-363): v-model:open drives the BaseModal. */
-const open = defineModel<boolean>('open', { default: false })
 
 const titleId = useId()
 const dateFilterId = useId()
 const projectFilterId = useId()
 const typeFilterId = useId()
 const resultFilterId = useId()
+
+/** The window's payload (the dialog is mounted only while open). */
+const payload = computed((): ActivityPayload => {
+  const value = props.dialog.payload
+  if (value === null) throw new Error('ActivityDialog mounted while not open')
+  return value
+})
 
 /** The closed type vocabulary, in the filter's option order (the
  * demo's ACT_TYPES keys). */
@@ -59,6 +75,9 @@ const resultKey = {
   error: 'activity.result.error',
 } satisfies Record<ActivityResult, CatalogKey>
 
+/** The close event's raw result mapped onto the typed union. */
+const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialogResult>(raw))
+
 /** The result chip's tint class per result. */
 const resultClass: Record<ActivityResult, string> = {
   ok: 'act-res--ok',
@@ -78,7 +97,7 @@ const datePresets: readonly {
 </script>
 
 <template>
-  <BaseModal v-model:open="open" size="lg" :labelled-by="titleId">
+  <BaseModal :open="props.dialog.open" size="lg" :labelled-by="titleId" @close="onClose">
     <form method="dialog">
       <h2 :id="titleId">{{ t('activity.title') }}</h2>
       <p class="modal-text act-subtitle">{{ t('activity.subtitle') }}</p>
@@ -103,7 +122,7 @@ const datePresets: readonly {
         </label>
         <select :id="projectFilterId">
           <option value="all" selected>{{ t('activity.projectAll') }}</option>
-          <option v-for="name in props.projects" :key="name" :value="name">{{ name }}</option>
+          <option v-for="name in payload.projects" :key="name" :value="name">{{ name }}</option>
         </select>
 
         <label class="visually-hidden" :for="typeFilterId">
@@ -130,8 +149,8 @@ const datePresets: readonly {
       <p class="ps-hint act-limits">
         {{
           t('activity.limits', {
-            entries: n(props.logLimits.entries),
-            days: n(props.logLimits.days),
+            entries: n(payload.logLimits.entries),
+            days: n(payload.logLimits.days),
           })
         }}
       </p>
@@ -152,7 +171,7 @@ const datePresets: readonly {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="entry in props.entries" :key="entry.when">
+            <tr v-for="entry in payload.entries" :key="entry.when">
               <td class="hist-when">{{ entry.when }}</td>
               <td class="act-action">
                 <span class="chip act-type">{{ t(typeKey[entry.type]) }}</span>{{ entry.action }}
@@ -170,7 +189,7 @@ const datePresets: readonly {
             </tr>
           </tbody>
         </table>
-        <p class="hist-empty" :hidden="props.entries.length > 0">
+        <p class="hist-empty" :hidden="payload.entries.length > 0">
           {{ t('activity.empty') }}
         </p>
       </div>

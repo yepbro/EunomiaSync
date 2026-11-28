@@ -34569,3 +34569,229 @@ red); F2 — reading 1's residual "allocates nothing" reworded to
 match the F6 correction (Rule 11); F3 — the round-1 record's F7
 disposition made explicit instead of an unlabeled parenthetical
 inside F6.
+
+### D-260 — T-149: the dialog contract lands — `useDialog<Payload, Result>` and the app-level `useDialogs` owner behind one typed registry, BaseModal's owned Esc, focus trap and in-dialog error region, mount-on-demand, and typed confirm/cancel/close results replacing the "Placeholder." stubs — 2026-11-28
+
+Problem: UI-002's thirteen windows existed as T-363-era components on a
+boolean contract (`defineModel<boolean>('open')` + a native
+method="dialog" close) with untyped string close values and optional
+props falling back to the mock-up's static "Placeholder." text; the
+architectural review (2026-11-26, findings H1/R1/R2) and the owner's
+five-point decision (the T-149 card, points (1)–(5) quoted verbatim on
+the card) require the typed dialog-management contract a dozen later
+cards build on (T-150, T-157, T-165, T-182, T-192, T-194, T-202,
+T-204, T-211, T-219…T-221 — the card lists them), landing before
+T-151 and T-153.
+
+Solution: the five points as decided, with these readings where the
+card left the shape open (Rule 1).
+
+- **Point (1), the per-dialog primitive.** `useDialog<Payload,
+Result>()` in src/components/ui/useDialog.ts returns the one object
+  `{ open, payload, result, show(payload), hide(result) }`; the refs
+  surface through getters so the generic payload/result types survive
+  (`reactive()`'s UnwrapRef erodes an unconstrained generic to
+  unknown — verified in the typecheck of the first draft). The dialog
+  component receives the SAME object through its required `dialog`
+  prop (type `Dialog<Payload, Result>`; for the five app-registry
+  windows through `AppDialogOf<kind>`), reads `dialog.payload`, and
+  closes with `dialog.hide(result)`. (The round-1 review corrected the
+  typing claim: method-syntax bivariance does NOT make
+  `Dialog<unknown, unknown>` assignable to a concrete
+  `Dialog<Payload, Result>` — the readonly `payload: Payload | null`
+  property blocks it, reproduced with tsc. The app render seam compiles
+  because `<component :is>` over `Component` is untyped; the map's
+  values are pinned to `Component`, so a key↔component SWAP would
+  compile too — that pairing is review-pinned, not compiler-pinned.
+  Recorded so nobody trusts the wrong sentence.)
+- **Point (2), the app-level owner.** `useDialogs<M>()` in
+  src/components/ui/useDialogs.ts returns `{ open(kind, payload) →
+Promise<result>, current }`; App.vue creates it once, provides it
+  through the typed `appDialogsKey` (src/components/ui/app-dialogs.ts,
+  `useAppDialogs()` throws outside the provider), and renders
+  `current` as the app's dialog stack. The registry
+  (`AppDialogs` + `appDialogComponents`, pinned by `satisfies`) keys
+  exactly the five windows the card enumerates as useDialogs-opened:
+  'projects.archived', 'projects.excluded', 'help.about',
+  'library.editor', 'projects.settings'. The editor's internal chain
+  (History, VariantDelete, RestoreVariant, UnsavedChanges) is
+  deliberately NOT in the registry — the owner rule ("a window's owner
+  is the component that opens it") keeps those local to the editor's
+  future wiring via the local primitive. READINGS recorded: (a)
+  `current` is an ordered bottom→top stack, not a single window —
+  §11.3 specs Settings (Ctrl/Cmd+,) and Help (F1) opening ON TOP of an
+  open dialog, and a single-value current would unmount the window
+  underneath and strand its promise. THE GATE READING, corrected in
+  review round 1: `current.value.length` counts the APP-REGISTRY
+  windows only — §11.3's "any dialog is open" also covers
+  locally-owned windows (the matrix's bulk windows, the editor's
+  chain, Hide, Heading-delete, Unsaved), so the shortcut gate for
+  T-151 is `useAnyDialogOpen()` from BaseModal's module — every dialog
+  is a BaseModal, so one reactive gate spans both layers; the registry
+  stack remains the render point's data and the app-window-scoped
+  state. (c) the stack entries live in a
+  shallowRef — a deep ref wrapped them in reactive proxies and the
+  close filter's identity check silently kept every entry (found by
+  the contract test, fixed); (d) the promise's result typing is
+  narrowed at the `open()` seam from the runtime-erased unknown — the
+  contract types are checked at every concrete call site, which is
+  where a mistake would be made; the `<component :is>` render point is
+  the one untyped binding (dev-only props validation warns on a
+  missing `dialog` prop).
+- **Point (3), the error region.** BaseModal takes `error:
+AppErrorWire | null` (rendering AppErrorAlert, whose message cluster
+  is the `role="alert"` live region — NFR-018/UI-011) and a `#error`
+  slot replacing the default rendering at the same position. READING
+  (a deliberate deviation, recorded): the card's "слот error над
+  .modal-actions" is not structurally reachable from BaseModal — every
+  dialog owns its `<form method="dialog">` and the actions row lives
+  inside it, so BaseModal cannot interleave a node above the buttons;
+  the region renders as the dialog's FIRST content block instead (the
+  standard form-level banner position: announced first, visible before
+  the tab cycle reaches the fields). A consumer card that needs the
+  region inside its own form can move its rendering there; the prop
+  and slot API stay. The card's other half is honored as stated: App.vue
+  keeps the ONE AppErrorAlert for window-region errors at the window
+  level, outside the dialog stack (the contract comment in App.vue;
+  the actual alert arrives with T-157's E_NOT_A_REPO wiring).
+- **Point (4), mount-on-demand.** Two layers: BaseModal renders its
+  slot content only while open (`v-if` on the model — a closed dialog
+  carries no content DOM), and the useDialogs stack mounts only the
+  open entries; local owners mount with `v-if="dlg.open"`, so a
+  not-yet-opened window costs nothing and every opening starts from a
+  fresh render.
+- **Point (5), typed results for all windows.** Every one of the 22
+  dialog components now declares its Payload/Result contract (local
+  windows export them from the SFC's plain script block; the five
+  registry windows take theirs from `AppDialogs`), maps BaseModal's
+  raw close value through `toResult` ('' — Esc or a plain close —
+  becomes the canonical 'close' member every union carries; the single
+  deliberate cast, documented in useDialog.ts), and binds BaseModal
+  with `:open="props.dialog.open" @close="onClose"`. The four
+  "Placeholder." fallbacks are gone: BulkConfirmDialog's text,
+  ArchiveProjectDialog's projectName/origin, RestoreProjectDialog's
+  projectName and RemoveExclusionDialog's path are required payload
+  fields, the mock-up's static placeholder strings are deleted from
+  matrix.json/projects.json, and the dev gallery's five directly
+  registered dialog screens became seed-feeding showcases
+  (BulkAssignShowcase, BulkConfirmShowcase, ArchiveProjectShowcase,
+  RestoreProjectShowcase, RemoveExclusionShowcase — the established
+  parameterized-showcase pattern, the registry stays seed-free,
+  D-212). The gallery keeps owning the three payload-less direct
+  registrations (Unsaved, Hide, HeadingDelete) through its own
+  `useDialog` controller — the gallery is their owner.
+- **The owned Esc.** The Escape keydown rides a document-level capture
+  listener installed only while the dialog is open; it is
+  preventDefaulted (claiming the UA's cancel+close default so the
+  beforeClose guard fires exactly once) and `requestClose()`
+  synthesizes the cancelable `cancel` event the guard flow already
+  speaks. The dialog-level `cancel` listener remains for cancel events
+  from elsewhere. A dialog-level keydown listener cannot see focus
+  that escaped the dialog's subtree — the document-level capture
+  listener is what makes "Esc closes" and the Tab wrap hold even in
+  hosts without the native top layer.
+- **The focus trap.** Real (not just initial focus): on open the
+  opener is remembered and focus moves to the first focusable
+  descendant (the dialog itself, tabindex="-1", as fallback); Tab and
+  Shift+Tab wrap at both ends of the dialog's focusable list and pull
+  escaped or never-entered focus back inside; on close — and on an
+  unmount that tears an open dialog down (the owner's v-if path, which
+  fires no close event) — focus returns to the opener.
+  `aria-modal="true"` is set while open (NFR-019).
+
+Tests: BaseModal.spec.ts carries the acceptance pins — focus never
+leaves the open dialog (initial focus, both wrap directions, escaped
+focus pulled back), Esc closes (and stays open under beforeClose=false,
+exactly one cancel event), the error region renders role=alert inside
+the dialog (prop, none, slot variants), and the mount-on-demand pin
+(closed dialog renders no content; opening mounts and traps focus);
+useDialog.spec.ts pins the show/hide/result lifecycle; useDialogs.spec.ts
+drives the real render point through a harness: open→promise resolution
+with the typed result, mount-on-demand, the registry stack length
+(render-point state; the §11.3 shortcut gate itself is
+`useAnyDialogOpen()` — see the point (2) correction), and
+top-over-bottom stacking with independent
+promise resolution. Mutation-verified (each reverted byte-for-byte,
+suite green after restore): M1 the Tab wrap disabled → trap pins red
+(exit 1); M2 requestClose removed from the Esc branch → the Esc pins
+red; M3 the slot's v-if forced true → the mount-on-demand pin red;
+M4 the initial focus dropped → red; M5 the opener restore dropped →
+red (both the close and the unmount paths); M6 the close filter
+disabled → the resolve-and-unmount pins red. Two real defects the new
+tests caught before any review: the deep-reactive stack proxying its
+own entries (identity check dead, windows never unmounted), and the
+unmount-time focus restore reading a template ref already cleared
+(onBeforeUnmount now).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict FIX): the P0
+— with two dialogs open one Esc closed BOTH and a lower dialog's trap
+hijacked the top dialog's Tab (reproduced by the reviewer in a scratch
+suite; the single-dialog acceptance battery could not see it) — taken
+by amend: BaseModal's module now keeps the open dialogs' elements in
+open order and only the TOPMOST instance acts on Esc/Tab (open order =
+showModal order = the owners' render order, matching the native top
+layer); the stacked pins added (Esc closes the top alone, the lower is
+then the top; Tab cycles within the top; the top's close returns focus
+into the still-open lower) and mutation-verified (M7: the topmost gate
+removed → the stacked pins red, exit 1, reverted byte-for-byte). The
+P1 — the recorded §11.3 gate `current.value.length` missed
+locally-owned windows (the bulk/hide/heading/unsaved dialogs and the
+editor's chain are local per the owner rule; §11.3's "while any dialog
+is open" covers them) — taken by amend: `useAnyDialogOpen()` exported
+from BaseModal's module (a reactive count over every open BaseModal —
+both layers gate through it), useDialogs' and D-260's gate sentences
+corrected as above. The P2s, all taken by amend: focusables now filter
+by rendered-ness (`checkVisibility?.() ?? true` — the editor's custom
+mode hides its variant pane through a stylesheet rule and focusing the
+dead buttons would strand focus in hosts without the native top
+layer; happy-dom resolves checkVisibility permissively, verified
+against the installed source, so the tests pin the selector level);
+the owner-driven close no longer re-emits `close` (a `closingFromModel`
+marker set by the model-watcher's close branch — the dialog-side
+onClose mapping `''` → hide('close') would otherwise overwrite the
+owner's recorded result; pinned by the spec), App.vue's header now
+states the window-level AppErrorAlert in the future tense (nothing
+renders before T-157's wiring — rule 11), ARCHITECTURE.md's dialog
+line states the T-149 contract, the payload pin asserts the payload
+VALUE (41 / 'payload-b') instead of mere existence, and D-260's wrong
+bivariance rationale is corrected (see point 1 above). The P3s: the
+duplicated header fragment in useDialog.ts deleted; the one-cancel
+test's comment reworded (happy-dom fires no native Esc default — the
+pin is the component's own exactly-once flow, M2 reddens it); a new
+pin drops the key listener after close (a post-close Esc emits
+nothing); `useAppDialogs()`'s provider-throw got its three-line pin;
+the InstructionEditorShowcase header's stale `v-model:open` sentence
+corrected; the show-before-watch ordering documented in useDialogs.
+Two P3 nits DECLINED, recorded: a DEV warning in `toResult` (converting
+the review-only cast into a runtime check would need the Result unions
+threaded through the runtime signature of all 22 dialogs — the cast
+stays the single documented seam); BaseModal's header sentence about
+`v-model:open` (now clarified — the model is bindable both ways, the
+adoption binds one-way — rather than reworded away, since the model
+API is what the specs and the gallery-era callers use).
+
+Review round 2 (opencode-go/hy4-flash-free, verdict ACCEPT — no P0/
+P1; all round-1 dispositions verified in place): two P2s and two P3s,
+all taken by amend. The stale-gate wording that survived the round-1
+P1 fix (the useDialogs.spec header, the test name and D-260's Tests
+sentence still pointed the §11.3 gate at `current.value.length`) —
+reworded to the registry-stack reading, the gate claim pointed at
+`useAnyDialogOpen()`. The registry race (spec-based, not locally
+reproducible: real browsers queue the `close` event as a task, so a
+hide()+show() inside one task would re-register the element and then
+let the stale close pop the fresh entry, re-emit and restore focus
+outside the open window; happy-dom dispatches synchronously) —
+hardened: `registerOpen` is idempotent, `onDialogClose` skips a close
+event arriving while the dialog is open again, `showModal` resets the
+`closingFromModel` marker; the spec plays the UA (a manual stale
+`close` dispatch after a reopen) and the pin is mutation-verified
+(M8: the stale-close guard removed → red, exit 1, reverted
+byte-for-byte). The SyncSummaryShowcase's leftover per-view bindings
+(`:view`/`:rows`/`:pending-rows` — undeclared props falling through
+as stray DOM attributes; the payload already carries all three) —
+deleted. The "listener gone" pin replaced by a falsifiable spy pin
+(`removeEventListener('keydown', fn, true)` must be called on close;
+M9: the uninstall dropped → red, exit 1, reverted byte-for-byte)
+beside the behavioral post-close-Esc assertion. Checked green after
+the amend: 615 tests across 17 files, typecheck, lint,
+format:clean; frozen zones still untouched.

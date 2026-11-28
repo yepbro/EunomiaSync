@@ -10,9 +10,10 @@ import VariantPopover from '../../components/matrix/VariantPopover.vue'
 import { anchorOf, type Anchor } from '../../components/matrix/floating'
 import { library } from '../seed'
 
-// The gallery binds v-model:open on every mounted screen; these roots
-// are not dialogs and declare no model, so drop the attribute
-// fallthrough (otherwise the binding lands as a stray open="…" attr).
+// The gallery binds the dialog controller on every mounted screen;
+// these roots are not dialogs and declare no such prop, so drop the
+// attribute fallthrough (otherwise the binding lands as a stray
+// dialog="…" attr).
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()

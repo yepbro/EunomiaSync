@@ -1,32 +1,51 @@
-<script setup lang="ts">
-// The restore-variant confirmation (T-365, LIB-027): the mock-up's
-// #restore-dialog (docs/prototype/index.html 3200–3220) on the T-363
-// dialog contract. The variant's name arrives through the prop (the
-// demo fills the line from the delete row's snapshot, app.js ~2532).
-// No behavior: Cancel/Restore are the form's method="dialog" return
-// values; the real restore is a behavior card's.
-import { useId } from 'vue'
-import { useI18n } from 'vue-i18n'
-import BaseModal from '../ui/BaseModal.vue'
-
-defineProps<{
+<script lang="ts">
+// The dialog's contract types (T-149): the payload the owner's
+// show() carries and the form's submit values + the canonical 'close'.
+export type RestoreVariantPayload = {
   /** The variant the confirmation names. */
   readonly variantName: string
+}
+export type RestoreVariantResult = 'cancel' | 'restore' | 'close'
+</script>
+
+<script setup lang="ts">
+// The restore-variant confirmation (T-365, LIB-027): the mock-up's
+// #restore-dialog (docs/prototype/index.html 3200–3220) on the T-149
+// dialog contract. The variant's name arrives through the payload
+// (the demo fills the line from the delete row's snapshot,
+// app.js ~2532). No behavior: Cancel/Restore are the form's
+// method="dialog" return values, re-emitted as the typed result; the
+// real restore is a behavior card's.
+import { computed, useId } from 'vue'
+import { useI18n } from 'vue-i18n'
+import BaseModal from '../ui/BaseModal.vue'
+import { toResult, type Dialog } from '../ui/useDialog'
+
+const props = defineProps<{
+  /** The owner's dialog state (T-149): open flag, payload, hide(). */
+  readonly dialog: Dialog<RestoreVariantPayload, RestoreVariantResult>
 }>()
 
 const { t } = useI18n()
 
-/** The dialog contract (T-363): v-model:open drives the BaseModal. */
-const open = defineModel<boolean>('open', { default: false })
-
 const titleId = useId()
+
+/** The window's payload (the dialog is mounted only while open). */
+const payload = computed((): RestoreVariantPayload => {
+  const value = props.dialog.payload
+  if (value === null) throw new Error('RestoreVariantDialog mounted while not open')
+  return value
+})
+
+/** The close event's raw result mapped onto the typed union. */
+const onClose = (raw: string): void => props.dialog.hide(toResult<RestoreVariantResult>(raw))
 </script>
 
 <template>
-  <BaseModal v-model:open="open" :labelled-by="titleId">
+  <BaseModal :open="props.dialog.open" :labelled-by="titleId" @close="onClose">
     <form method="dialog">
       <h2 :id="titleId">{{ t('library.restore.title') }}</h2>
-      <p class="modal-text">{{ t('library.restore.text', { name: variantName }) }}</p>
+      <p class="modal-text">{{ t('library.restore.text', { name: payload.variantName }) }}</p>
       <div class="modal-actions">
         <button value="cancel" class="btn btn-ghost">{{ t('library.restore.cancel') }}</button>
         <button value="restore" class="btn btn-primary">{{ t('library.restore.restore') }}</button>
