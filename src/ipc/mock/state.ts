@@ -19,6 +19,8 @@ import type {
   ProjectColumnEntryWire,
   RevisionRecordWire,
   SettingItem,
+  UpdateCheckResultWire,
+  UpdateStartupStatusWire,
   VariantRecordWire,
 } from '../contract'
 import type { SyncRunSummary_Serialize } from '../../bindings'
@@ -34,6 +36,7 @@ import {
 import { isoUtc } from '../fixtures/rng'
 import { DEFAULT_SETTINGS } from '../fixtures/settings'
 import { mockEventBus } from './events'
+import { version as appVersion } from '../../../package.json'
 
 /** The §6.2 CHECK vocabularies, as literal unions for the mock rows. */
 export type MockProjectState = 'active' | 'archived'
@@ -82,6 +85,33 @@ export type MockProjectRow = {
    */
   unwatchedReason: string | null
   lastSyncedAt: string | null
+  /**
+   * The sync-run stand-in's D-25 trigger (§9.4 phase 1 step 6, T-394):
+   * the preflight finds this row's build EMPTY over a NON-EMPTY target
+   * file — the situation a run stops to confirm. A UI test flags the
+   * row; `syncRun` consumes it as the confirmation list whenever
+   * `confirm_empty` is not `true`.
+   */
+  emptyBuildOverNonEmptyFile: boolean
+  /**
+   * The sync-run stand-in's phase-1 fact for the row (T-394): the
+   * target file already matches the build, so the write step answers
+   * `unchanged` — nothing is written, and phase 4's unchanged stamp
+   * still moves the row's sync time. The verdict needs the §6.5
+   * `sync.skip_identical` setting too (phase 1 step 5's own
+   * conjunction: with the setting off, the run rewrites the matching
+   * file like any other and the row is `written`). Precedence over
+   * `writeFails`: a file that is not written cannot fail the write.
+   */
+  targetMatchesBuild: boolean
+  /**
+   * The sync-run stand-in's phase-3 fact for the row (T-394): the
+   * write step refuses, the row answers `failed` with its typed code,
+   * and its §5.7 state and sync stamp keep their previous values
+   * (OUT-020) — the file was not written. The RUN continues (§9.4
+   * phase 3 step 3: a failed write stops one project, never the run).
+   */
+  writeFails: boolean
 }
 
 /** The whole mutable store the mock commands serve from. */
@@ -140,13 +170,16 @@ export type MockState = {
   /**
    * The `syncRun` stand-in's memory of its last completed run (T-121):
    * the answer's summary payload remembered verbatim plus the
-   * run-level §10 code (always `null` here — the stand-in has no
-   * abort paths, its verdicts are `success`/`partial`/`failed` over
-   * per-project rows that carry their own codes). A one-run memory,
-   * not a history: a later run replaces it, a reset clears it, and
-   * the seeded fixture carries none (the mock writes no run rows —
-   * `syncRun`'s own documented limit, so the two sync reads serve
-   * from this memory instead of mirroring the store).
+   * run-level §10 code. The verdicts include the two user-shaped
+   * stops' `aborted` (T-394); the code stays `null` because those
+   * stops carry the empty §10 literal the D-138 first-reader seam
+   * collapses to "no code" — the error abort's coded entry
+   * (`sync.run_aborted`) is the stand-in's documented unmodelled
+   * path, and the per-project rows carry their own codes either way.
+   * A one-run memory, not a history: a later run replaces it, a reset
+   * clears it, and the seeded fixture carries none (the mock writes
+   * no run rows — `syncRun`'s own documented limit, so the two sync
+   * reads serve from this memory instead of mirroring the store).
    */
   lastSyncRun: { summary: SyncRunSummary_Serialize; errorCode: string | null } | null
   /**
@@ -157,6 +190,60 @@ export type MockState = {
    * derive from).
    */
   lastSyncSuccessAt: string | null
+  /**
+   * The live mock sync run's three facts (T-394, §9.4's own state):
+   * `syncing` is the flag guard phase 0 holds (the second start's
+   * `E_SYNC_RUNNING` arm — the scanStart twin), `syncCancelled` is
+   * the cancel latch `syncCancel` flips (the run's one consultation
+   * reads it), and `syncPastNoReturn` is the point-of-no-return mark
+   * (a cancel latched after it answers `tooLate` and the run
+   * finishes). All three clear on every exit of the mock run, the
+   * flag-guard's RAII posture.
+   */
+  syncing: boolean
+  syncCancelled: boolean
+  syncPastNoReturn: boolean
+  /**
+   * The live mock update check's cancel window (T-394, the
+   * `scanCancelled` twin): `updateChecking` is held while the
+   * one-yield check promise is in flight, `updateCheckCancelled` is
+   * the latch `updateCancel` flips inside that window — the check
+   * observes it and answers the payload-less `cancelled` outcome.
+   * Both clear on every exit of the check.
+   */
+  updateChecking: boolean
+  updateCheckCancelled: boolean
+  /**
+   * The startup-check sim's settled state (T-394, §7.10
+   * `update_startup_status`): one of the six wire literals, driven by
+   * tests through `setMockStartupUpdateStatus` the way
+   * `applyMockAvailability` drives the probe verdicts. The default is
+   * the deterministic settled verdict (the completed up-to-date arm
+   * — the mock has no startup task, no network and no feed, so the
+   * honest settled answer is what `updateCheck` answers); production's
+   * `notStarted`/`checking`/`disabled`/`cancelled`/`failed` lifecycle
+   * has no mock driver of its own — the status command READS this
+   * state, it never advances it.
+   */
+  startupUpdateStatus: UpdateStartupStatusWire
+  /**
+   * The confirmed-install sim's feed fact (T-394): whether the
+   * post-confirmation re-check finds a newer release. The default
+   * `false` is the deterministic up-to-date feed every mock check
+   * answers — so the honest confirmed answer is `upToDate`; a UI test
+   * flips the flag to drive the `installed` arm (an update the feed
+   * announced and the platform installer accepted).
+   */
+  installFindsUpdate: boolean
+  /**
+   * The §10 Backups export's dialog stand-in (T-394, BKP-012): the
+   * OS save dialog is not model-able in a browser mock, so the cancel
+   * arm (`null` — "the user cancelled the dialog") is drivable through
+   * this one-shot latch. `backupSave` CONSUMES it (clears the flag)
+   * when it answers the cancel — the next export opens a fresh
+   * dialog, the way the real per-call dialog does.
+   */
+  backupExportCancelled: boolean
   /**
    * The close-confirmation flow's one-way latch (T-123/D-219): `true`
    * once a mock `syncConfirmExit` call was accepted. The stand-in's
@@ -512,6 +599,12 @@ function rowsFromFixtures(
     fileDeleted: project.file_deleted,
     unwatchedReason: project.unwatched_reason,
     lastSyncedAt: project.last_synced_at,
+    // The sync stand-in's row facts start neutral: no D-25 trigger,
+    // no matched target, no refused write — a fresh world syncs clean
+    // (the fixtures' own posture: the flags are test-driven state).
+    emptyBuildOverNonEmptyFile: false,
+    targetMatchesBuild: false,
+    writeFails: false,
   }))
 }
 
@@ -605,6 +698,34 @@ export function mockState(): MockState {
 }
 
 /**
+ * The mock's deterministic settled feed verdict (no network/feed):
+ * `package.json`'s own version, nothing announced. The ONE spelling
+ * the update commands share — `updateCheck`'s completed arm and the
+ * startup sim's default state are the same fact, so they cannot
+ * disagree (the real `current_version`'s one-source rule).
+ */
+export function settledUpToDateUpdate(): UpdateCheckResultWire {
+  return {
+    available: false,
+    current_version: appVersion,
+    version: null,
+    notes: null,
+  }
+}
+
+/**
+ * Drives the startup-check sim's settled state (T-394): the mock twin
+ * of the backend's `UpdateStartupState::set` — a test stands in for
+ * the session tail that publishes the real verdict. The value is the
+ * wire union verbatim, so an invented literal cannot compile; the
+ * command serves whatever was last set (it never advances the state
+ * itself).
+ */
+export function setMockStartupUpdateStatus(status: UpdateStartupStatusWire): void {
+  mockState().startupUpdateStatus = status
+}
+
+/**
  * Replaces the store with fresh data for a profile. Tests call this in
  * `beforeEach` to pin their own small worlds.
  */
@@ -675,6 +796,25 @@ export function resetMockState(profile: FixtureProfile): MockState {
     // rows, and the stand-in's memory starts empty with it).
     lastSyncRun: null,
     lastSyncSuccessAt: null,
+    // No run is live in a fresh world: the flag guard, the cancel
+    // latch and the point-of-no-return mark all start clear (T-394).
+    syncing: false,
+    syncCancelled: false,
+    syncPastNoReturn: false,
+    // No update check is live either (T-394), and the startup sim
+    // answers its settled deterministic verdict — the same fact
+    // `updateCheck` answers, so the two updaters cannot disagree.
+    updateChecking: false,
+    updateCheckCancelled: false,
+    startupUpdateStatus: {
+      status: 'completed',
+      result: settledUpToDateUpdate(),
+    },
+    // The feed has announced nothing (the settled verdict above), so
+    // the confirmed install's honest re-check answer is up-to-date.
+    installFindsUpdate: false,
+    // The export dialog's cancel stand-in starts unconsumed.
+    backupExportCancelled: false,
     // No close was confirmed in a fresh world (the latch's per-process
     // posture mirrored: the fresh session starts unconfirmed).
     exitConfirmed: false,

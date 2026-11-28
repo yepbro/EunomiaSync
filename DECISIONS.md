@@ -36906,3 +36906,256 @@ and the waiter's untouched teeth) and the re-run of
 CI on windows-latest is the final authority. Both owning tasks
 (T-393, T-372) are merged; no frozen zone was touched. D-271 (the
 number taken from task-id-mcp `next_id`, the house counter).
+
+### D-273 — T-394: the mock IPC layer's batch alignment with the real backend — the updater arms, the sync run's user-shaped stops, the settings sentences, the key sweep, the 26th vocabulary member — 2026-11-28
+
+Problem: the 2026-11-28 IPC-fidelity audit found the mock layer
+drifting from the real commands in five known packages (A: the
+updater's cancelled/startup/install arms; B: `sync_run`'s dropped
+`confirm_empty`, missing `needsConfirmation`/`aborted`/
+unchanged/failed/second-run arms and its shallow journal; C:
+`settings_set`'s missing empty/duplicate refusals and invented
+rejection shapes; D: the invented `validation.*` message keys and
+wrong params mock-wide; E: the 25-member vocabulary pin against the
+D-250 26-member store). All five landed as one batch, every reading
+verified against the installed Rust sources before relying on it
+(rule 2).
+
+Readings (each verified at the cited source, recorded per rule 1):
+
+1. **The sync run stands in over a LIVE WINDOW (the scanStart
+   pattern).** The real second-run refusal, D-25 gate and cancel
+   point all need a run that is live for some time; a synchronous
+   stand-in cannot answer any of them honestly (the old mock's own
+   doc said so). The window is two microtask yields inside the flag
+   guard (`syncing`), the scanStart walk's own trick: yield 1 before
+   the consultation (a cancel latching there stops the run; a second
+   start inside either window is `E_SYNC_RUNNING`), the consultation,
+   the point-of-no-return mark, yield 2 (a cancel there is
+   `tooLate`, the run finishes). Sources: commands.rs:1449-1718
+   (`sync_run`/`sync_run_with`: the flag take, the D-25 gate's
+   `NeedsConfirmation` answer with the row terminal `aborted`, the
+   cancel point's `Completed{aborted}` summary), sync_phase0.rs
+   (`create_running` + the flag RAII).
+2. **The D-25 gate journals NOTHING; the cancel stop journals the
+   cancel entry.** stop_run's `UserStop` enum (commands.rs:1993-2000)
+   records the reading: the gate is "a question, not a cancel", the
+   decline rides no code path; the cancel point journals
+   `sync.run_cancelled` (info/user/skipped, the `sync_run` entity,
+   `sync_run_id` set, no details — commands.rs:2051-2065). The mock
+   mirrors both, pinned as a negative on the gate.
+3. **The aborted summary's counters stay at the abort's cells.**
+   `abort_run` (crates/eunomia-store/src/sync_runs.rs) writes
+   status/finished_at/error_code/details only — the four verdict
+   counters are finish_run's (the finish is the only writer), so a
+   stopped run's summary reads total = phase 0's recorded count,
+   written/unchanged/skipped/failed = 0, while the per-project ROWS
+   (phase 1's decided `skipped`/`unchanged`, the undecided
+   `not_started`) carry their verdicts. The mock mirrors this
+   apparently-contradictory shape exactly and pins it. The user
+   stops' error code is the empty literal through the D-138 seam →
+   the memory's `errorCode` stays null.
+4. **Per-project verdict facts are row flags; the precedence and the
+   OUT-020 tail.** The mock cannot see files, so `unchanged`
+   (targetMatchesBuild) and `failed` (writeFails) are test-driven row
+   flags, named by FACT like the §5.7 flags. Precedence: skipped >
+   unchanged > failed (a file that is not written cannot fail the
+   write — sync_phase3.rs's loop: the failed write "stops ONE
+   project, never the run", `mark_project_failed` + continue, so the
+   run finishes with a counted verdict; the failed row keeps its
+   previous `last_synced_at`/§5.7 state — OUT-020). The failed row's
+   code is `E_WRITE_FAILED` with a class-only message: the write
+   step's own refusal table `write_code` (sync_phase3.rs:466) is
+   exhaustive over E_WRITE_FAILED/E_DISK_FULL/E_FILE_LOCKED/
+   E_VERIFY_FAILED, and `E_NO_WRITE_ACCESS` is a phase-1 SKIP
+   verdict's code (the rights refusal, sync_phase1.rs
+   `skip_access_refusal`) — a `failed` row can never carry it (the
+   review round 1's P0-1; this entry's first spelling had the skip
+   code and was wrong). The `unchanged` verdict also needs the §6.5
+   `sync.skip_identical` setting (phase 1 step 5's own conjunction,
+   sync_phase1.rs:703 — with the setting off the run rewrites the
+   matching file; review round 1's P2-1). The finish's verdict rule
+   is the store's own counted rule (written+unchanged good; all
+   good = success, none = failed, between = partial; the empty
+   run's details message) — finish_run, sync_runs.rs:901.
+5. **The journal depth: run id on every sync entry, the `sync_run`
+   entity on the run-level ones.** sync_phase0.rs's start entry,
+   sync_phase4.rs's per-project (`EntityType::Project`,
+   `project_id` set) and finish entries all set `sync_run_id`; the
+   run-level ones carry `EntityType::SyncRun` with the run id as the
+   entity id. The per-project entry shapes: written/unchanged
+   info/ok, skipped warn/skipped, failed error/error (`project_entry_shape`);
+   the finish: success info/ok, partial warn/skipped, failed
+   error/error (`run_entry_shape`). The mock's `journal` helper grew
+   the `syncRunId` field. `sync.run_aborted` (error/error,
+   `Details::Failure`) has NO mock driver — the stand-in has no `Err`
+   path after its phase 0; documented, not faked.
+6. **settings_set validates through the store's own sentences.** The
+   real boundary (commands.rs:2649-2707 `validated_settings_changes`
+   - `rejected_setting`): `E_VALIDATION` with params
+     key/value/reason, the message key the `ErrorCode::Validation`
+     default (`errors.validation`, errors.rs:225); the shape reason IS
+     the store's `SettingsError` Display text. The mock's validators
+     were rebuilt to return those sentences (Type/Range/Member/Shape —
+     crates/eunomia-store/src/settings.rs's `Display` impl and the
+     `extra_file_from_json` field order: enabled, position, unknown
+     fields, with the singular/plural `unknown field(s)` spelling; the
+     member quote is the store's `{:?}` — `JSON.stringify`'s escaping).
+     New arms: the empty list answers key `changes`, value `""`,
+     reason `at least one change is required` (the loud-choice
+     comment); the duplicate key `the same key appears more than
+once`, checked before the repeated entry's own parse, against the
+     keys already validated. The JSON-parse reason keeps the real
+     sentence's head (`the value is not valid JSON`) without the
+     parenthetical serde detail — the mock's engine text is
+     transport-local; the recorded approximation. Known divergence
+     (accepted): beyond `Number.isInteger`'s safe span the kind word
+     can differ from serde_json's (a huge integer reads as
+     floating-point there) — always rejected either way, outside §6.5's
+     ranges.
+7. **The updater's windows and sims.** `update_check`'s real body is
+   a spawned cancellable task (updater.rs:727-776); the mock's twin
+   is a one-yield window with an `updateCancel` latch — the
+   `scanCancelled` образец — answering `cancelled` (the protocol
+   state, never a false verdict); a cancel with NOTHING live latches
+   nothing and the NEXT check completes (the slot's own semantics,
+   updater.rs:787-808). `update_startup_status` reads the six-literal
+   sim state (`UpdateStartupState`'s mirror), driven by
+   `setMockStartupUpdateStatus` like `applyMockAvailability` drives
+   the probes; the DEFAULT stays the deterministic settled up-to-date
+   (the owner's reading of the card's "дефолт — детерминированный
+   up-to-date": the settled answer the undriven mock serves,
+   production's `notStarted` lifecycle having no mock driver of its
+   own — the command READS, never advances). `update_install`:
+   confirmed=true re-checks the feed the sim describes —
+   deterministically up-to-date, so the honest default is `upToDate`
+   and `installed` is the driven arm (`installFindsUpdate`), the
+   real "stale check that no longer finds an update" arm's own
+   shape (updater.rs:224-235). The `E_SYNC_RUNNING` gate on install
+   is explicitly DECLINED (the owner's either/or resolved): the mock
+   run's window exists for the run's own gate, no other command
+   reads it — the projectArchive/projectRelink no-flag posture
+   stands, recorded in the header.
+8. **The key sweep: every `E_VALIDATION` answers
+   `errors.validation`.** The invented `validation.invalid_value`
+   (six activityList arms, the projectRestore/projectArchive/
+   projectUpdate id arms, projectsReorder's ordered_ids arm,
+   exclusionRemove's id arm), `validation.unknown_setting`/
+   `invalid_setting_json`/`invalid_setting_value` (settings_set's
+   three), `validation.unknown_backup` (db_restore_backup) and
+   `validation.path_required` (project_add_manual's empty path) are
+   retired. Sources: `rejected_field`'s field/value/reason params
+   (commands.rs), the recovery module's `InvalidBackupName` envelope
+   ({name, reason}, the `Missing` word "no such copy" — recovery.rs
+   `as_str`), the add gate's `rejected_ui_path` (session_paths.rs —
+   the RAW spelling echoed, unbounded; the relink reaches the same
+   gate for its empty path and bounds only its id/occupier arms,
+   project_relink.rs:168/236 — the mock's relink empty-path echo is
+   a pre-existing minor divergence, value `''` either way, left to
+   its own follow-up). The two "a mock-wide sweep is carded"
+   comments (round-1 P3-1/P3-7 leftovers) now name the sweep as
+   landed.
+9. **backupSave's dialog cancel is a one-shot latch.** The real
+   `backup_save` answers `None` when the user cancels the OS save
+   dialog (backups.rs:188-195 + the doc) — not model-able in a
+   browser mock, so the honest stand-in is the one-shot
+   `backupExportCancelled` latch: the dialog's answer for exactly
+   one export, consumed on use, reached only after both gates (the
+   unknown-id and status refusals do not consume it — the real order
+   reads the row before the dialog opens). Pinned including the
+   non-consumption on refusal.
+10. **The vocabulary's 26th member.** `sync.run_interrupted` (D-250)
+    joins `ACTION_MEMBERS` between `sync.run_cancelled` and
+    `sync.project_result` (the store enum's order) and the generator
+    pin grows 25→26 with the member named (D-108's literals-are-the-
+    pin rule); the mock's activityList filter now accepts the value
+    the real boundary accepts.
+
+Tests: every new arm landed red-first (31 pins red against the old
+mock: the full-arm-set startup pin drives all six literals; the
+journal-depth pin asserts the run id on every sync entry and the
+run entity on the run-level ones; the D-25 pins cover the answer,
+the sort order, the journal negative, the untouched rows, the
+aborted memory with the zero counters and the `not_started` rows;
+the cancel pins cover the cancelled answer, the stop summary, the
+cancel entry, the tooLate arm and the idempotent no-op). Mutations,
+each red at exactly its own pin, each reverted byte-identical:
+M1 — updateCheck's cancelled arm dropped (the window test red);
+M2 — the D-25 gate disabled (exactly the two gate pins red);
+M3 — the empty-list rejection dropped (its pin red); M4 — the old
+`backup_name` envelope restored (the name-envelope pin red); M5 —
+the 26th member removed (the length pin red at 25≠26); M6 — the
+cancel consultation dropped, the latch never read (exactly the two
+cancel-family pins red; the review's first suggestion — moving the
+point-of-no-return mark above the consultation — is unobservable BY
+CONSTRUCTION in the one-yield window, the consultation and the mark
+sharing one synchronous block, and was discarded before the
+consultation drop was run instead). Battery: pnpm lint (0 errors;
+the three pre-existing vue/one-component-per-file warnings
+untouched), format:check, typecheck, test (691 total, +21 its in
+commands.spec: 190 → 210, plus one generator rename, net 0;
+31 pins red against the old mock — several pins live inside
+restructured existing tests) — all green. mode.spec untouched (the
+command set does not grow); no Rust file in the diff.
+
+Follow-ups: none carded — the absorbed T-106/T-124 volumes are
+closed by this batch; the mock's remaining known divergences (the
+recovery-mode guard, the name-shape gates, the add's §6.9 length
+gate, `markdown_preview`) keep their documented stand-in posture in
+the header, which now also records the sync/updater fidelity state.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict
+REQUEST_CHANGES) taken by amend — the P0/P1 fixed, the P2s taken,
+the P3s judged:
+
+- P0-1 (fixed): the `failed` write verdict carried
+  `E_NO_WRITE_ACCESS` — a phase-1 SKIP code the real phase 3 can
+  never emit (`write_code`, sync_phase3.rs:466, is exhaustive over
+  E_WRITE_FAILED/E_DISK_FULL/E_FILE_LOCKED/E_VERIFY_FAILED). Now
+  `E_WRITE_FAILED`; the pin and this entry's item 4 corrected.
+- P1-1 (fixed): `sync_status.is_running` answered a hardcoded false
+  while the same commit gave the mock a live run window — the real
+  command reads the managed flag (sync_reads.rs:200). Now reads
+  `state.syncing`, pinned mid-run (true) and after (false); the four
+  stale "the stand-in is synchronous / has no abort paths" claims
+  (syncStatus's and syncLastResult's docs, the state.ts memory doc,
+  two test comments) rewritten to the honest readings (the code
+  stays null through the D-138 seam, not for lack of stops;
+  syncConfirmExit's limit is the uninterceptable write tail, not a
+  synchronous run).
+- P2-1 (fixed): the `unchanged` verdict now requires the §6.5
+  `sync.skip_identical` setting (phase 1 step 5's conjunction) and
+  pins both settings' outcomes; P2-2 (fixed): the unknown-field
+  listing is sorted (the store's serde_json BTreeMap order) with the
+  plural two-field case pinned; P2-3 (fixed): the two stale
+  "25 members/25-member" comments now say 26; P2-4 (fixed): the
+  test-count claim corrected (691 total; +21 its; the red-first
+  count is 31 PINS, not 31 tests); P2-5 (fixed): item 8's
+  "relink's bounded twin" contrast replaced with the verified source
+  reading (the relink reaches the same gate raw for its empty path;
+  the mock's echo divergence recorded as pre-existing, `''` either
+  way); P2-6 (taken with a correction): the suggested
+  mark-above-consultation mutation is unobservable by construction
+  (one synchronous block after the single yield) — the consultation
+  drop ran instead and reddened exactly the two cancel pins (M6).
+- P3 (all taken): `tooLate` now latches like the real command's
+  unconditional latch; syncCancel's doc carries the ADVISORY caveat
+  (a pre-consultation stop ignores the latch); `confirm_empty=false`
+  driven beside null; the duplicate-before-parse pin now uses an
+  invalid repeated value (a mock moving the duplicate check after
+  the parse reddens); the plural unknown-fields and the
+  unchanged>failed precedence pinned; updateCheck's doc records the
+  one-latch overlapping-checks simplification; updateStartupStatus
+  returns a shallow copy (the answer is a snapshot, the sim state is
+  the mock's own memory).
+- Recorded as follow-ups, out of this card's zones: scanStart's
+  empty-path reason text is the mock's invention (the real
+  `scan_start("")` answers the SEC-003 sentence, scan.rs) — the same
+  sweep class as this card's, its own task; and the settled verdict's
+  version source (package.json) has no pin tying it to
+  tauri.conf.json's `package_info` mirror (app_info's comment notes
+  they move together).
+
+Re-checked after the fixes: pnpm lint / format:check / typecheck /
+test green (the suite at 691); the six-file diff boundary and the
+untouched mode.spec re-verified.

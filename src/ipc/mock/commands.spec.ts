@@ -1,11 +1,22 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mockCommands } from './commands'
-import { mockState, resetMockState, type MockLibraryRow, type MockProjectRow } from './state'
+import {
+  mockState,
+  resetMockState,
+  setMockStartupUpdateStatus,
+  type MockLibraryRow,
+  type MockProjectRow,
+} from './state'
 import { mockEvents } from './events'
 import { BASE_TS_MS, PALETTE, type FixtureProfile } from '../fixtures/generator'
 import { isoUtc } from '../fixtures/rng'
 import { pathKeyOf } from '../fixtures/domain'
-import type { ActivityEntryWire, AppErrorWire, LibraryTreeItemWire } from '../contract'
+import type {
+  ActivityEntryWire,
+  AppErrorWire,
+  LibraryTreeItemWire,
+  UpdateStartupStatusWire,
+} from '../contract'
 
 /** A small pinned world: 4 projects (last one archived), 3 instructions. */
 const PROFILE: FixtureProfile = {
@@ -565,6 +576,7 @@ describe('projectsReorder', () => {
       commands.projectsReorder([...sorted.map((r) => r.id), archivedId]),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: {
         field: 'ordered_ids',
         value: archivedId,
@@ -684,10 +696,21 @@ describe('projectAddManual', () => {
     expect(result.existing?.state).toBe('archived')
   })
 
-  it('rejects an empty path with E_VALIDATION', async () => {
+  it('rejects an empty path with the real SEC-003 envelope (the relink twin, T-394)', async () => {
+    // The real add gate is `session_paths::validate_ui_path`, the same
+    // gate the relink mirrors: an unresolvable/never-picked path — an
+    // empty string first of all — answers `rejected_ui_path`'s
+    // field envelope, not the mock's old invented
+    // `validation.path_required` key (T-394's audit D sweep).
     await expect(commands.projectAddManual('   ', null)).rejects.toMatchObject({
       code: 'E_VALIDATION',
-      params: { field: 'path' },
+      message_key: 'errors.validation',
+      params: {
+        field: 'path',
+        value: '   ',
+        reason:
+          'must be a registered project or a folder picked in the dialog this session (SEC-003)',
+      },
     })
   })
 
@@ -770,6 +793,7 @@ describe('projectArchive', () => {
 
     await expect(commands.projectArchive('no-such-row')).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: {
         field: 'project_id',
         value: 'no-such-row',
@@ -783,6 +807,7 @@ describe('projectArchive', () => {
     const longId = 'x'.repeat(70)
     await expect(commands.projectArchive(longId)).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: {
         field: 'project_id',
         value: `${'x'.repeat(64)} (+6 more code points)`,
@@ -1117,6 +1142,7 @@ describe('projectRestore', () => {
 
     await expect(commands.projectRestore('no-such-row')).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: {
         field: 'project_id',
         value: 'no-such-row',
@@ -1130,6 +1156,7 @@ describe('projectRestore', () => {
     const longId = 'x'.repeat(70)
     await expect(commands.projectRestore(longId)).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: {
         field: 'project_id',
         value: `${'x'.repeat(64)} (+6 more code points)`,
@@ -1669,6 +1696,7 @@ describe('projectUpdate', () => {
       commands.projectUpdate('no-such-row', 'New Name', null, null, null, null, null, null, null),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: {
         field: 'project_id',
         value: 'no-such-row',
@@ -2035,10 +2063,55 @@ describe('settingsGet / settingsSet', () => {
     expect(fresh.every((e) => e.result === 'ok' && e.visibility === 'user')).toBe(true)
   })
 
-  it('rejects an unknown key with E_VALIDATION', async () => {
+  it('rejects the empty list with the real changes-field envelope (T-394)', async () => {
+    // The real boundary's loud choice (commands.rs `validated_settings_changes`):
+    // an empty save that "succeeds" would hide a frontend bug — the
+    // rejection names the LIST (key `changes`), not a member of it.
+    const before = await commands.settingsGet()
+    await expect(commands.settingsSet([])).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: { key: 'changes', value: '', reason: 'at least one change is required' },
+    })
+    // Nothing applied.
+    expect(await commands.settingsGet()).toEqual(before)
+  })
+
+  it('rejects a duplicated key with the real envelope (T-394, review round 1)', async () => {
+    // A JSON object would collapse duplicates silently (last-wins);
+    // the list shape makes them visible, and visible means rejected
+    // — before this entry's own value parses (the repeated value is
+    // NOT valid JSON, so a mock that moved the duplicate check after
+    // the parse would answer the JSON sentence and redden here).
+    await expect(
+      commands.settingsSet([
+        { key: 'backup.retention', value: '30' },
+        { key: 'backup.retention', value: 'not json' },
+      ]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: {
+        key: 'backup.retention',
+        value: 'not json',
+        reason: 'the same key appears more than once',
+      },
+    })
+    // The store keeps the seed value: nothing applied.
+    expect((await commands.settingsGet()).find((s) => s.key === 'backup.retention')?.value).toBe(
+      '10',
+    )
+  })
+
+  it('rejects an unknown key with the real key/value/reason envelope (T-394)', async () => {
     await expect(commands.settingsSet([{ key: 'nope.mode', value: '1' }])).rejects.toMatchObject({
       code: 'E_VALIDATION',
-      params: { key: 'nope.mode' },
+      message_key: 'errors.validation',
+      params: {
+        key: 'nope.mode',
+        value: '1',
+        reason: 'unknown setting key (spec 6.5)',
+      },
     })
   })
 
@@ -2046,10 +2119,16 @@ describe('settingsGet / settingsSet', () => {
     const before = mockState().activity.length
     await expect(commands.settingsSet([{ key: 'toString', value: '1' }])).rejects.toMatchObject({
       code: 'E_VALIDATION',
-      params: { key: 'toString' },
+      message_key: 'errors.validation',
+      params: {
+        key: 'toString',
+        value: '1',
+        reason: 'unknown setting key (spec 6.5)',
+      },
     })
     await expect(commands.settingsSet([{ key: 'constructor', value: '1' }])).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
     })
     expect(mockState().activity).toHaveLength(before)
   })
@@ -2061,19 +2140,39 @@ describe('settingsGet / settingsSet', () => {
     expect(freshMin.find((s) => s.key === 'backup.retention')?.value).toBe('1')
   })
 
-  it('rejects a wrong-shape value for another key (default.scheme)', async () => {
+  it('rejects a wrong-shape value for another key with the store reason text (T-394)', async () => {
+    // The real `reason` is the store's `SettingsError` Display text
+    // (the single validation boundary's own sentence, commands.rs's
+    // `rejected_setting(key.as_str(), &change.value, &source.to_string())`):
+    // a closed-vocabulary member error quotes the sent member.
     await expect(
       commands.settingsSet([{ key: 'default.scheme', value: '"D"' }]),
-    ).rejects.toMatchObject({ code: 'E_VALIDATION', params: { key: 'default.scheme' } })
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: {
+        key: 'default.scheme',
+        value: '"D"',
+        reason: '"D" is not an allowed value',
+      },
+    })
   })
 
-  it('rejects an extra field inside the extra-hint object, journaling nothing', async () => {
+  it('rejects an extra field inside the extra-hint object with the store shape text, journaling nothing', async () => {
     const before = mockState().activity.length
     await expect(
       commands.settingsSet([
         { key: 'default.extra_local', value: '{"enabled":true,"position":"start","typo":1}' },
       ]),
-    ).rejects.toMatchObject({ code: 'E_VALIDATION', params: { key: 'default.extra_local' } })
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: {
+        key: 'default.extra_local',
+        value: '{"enabled":true,"position":"start","typo":1}',
+        reason: 'malformed object: unknown field "typo"',
+      },
+    })
     expect(mockState().activity).toHaveLength(before)
   })
 
@@ -2086,16 +2185,126 @@ describe('settingsGet / settingsSet', () => {
     )
   })
 
-  it('rejects a value outside the key range (§6.5: backup.retention 1–200)', async () => {
+  it('rejects a value outside the key range with the store range text (T-394)', async () => {
     await expect(
       commands.settingsSet([{ key: 'backup.retention', value: '0' }]),
-    ).rejects.toMatchObject({ code: 'E_VALIDATION', params: { key: 'backup.retention' } })
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: {
+        key: 'backup.retention',
+        value: '0',
+        reason: '0 is outside the range 1..=200',
+      },
+    })
   })
 
-  it('rejects a non-JSON value', async () => {
+  it('rejects a non-JSON value with the real envelope (T-394)', async () => {
+    // The real reason wraps the serde detail in the fixed sentence;
+    // the mock's engine text is transport-local, so the pin holds the
+    // sentence and the full key/value echo (the mock's recorded
+    // approximation — the parenthetical is the real serde_json's).
     await expect(
       commands.settingsSet([{ key: 'ui.language', value: 'not json' }]),
-    ).rejects.toMatchObject({ code: 'E_VALIDATION' })
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: {
+        key: 'ui.language',
+        value: 'not json',
+        reason: expect.stringMatching(/^the value is not valid JSON/),
+      },
+    })
+  })
+
+  it('mirrors the store type-error sentences at the boundary (T-394)', async () => {
+    // The store's `SettingsError::Type` Display texts, mirrored: a
+    // boolean key sent a string, a list key sent an object, a list
+    // with a non-string element, and a fractional number where an
+    // integer belongs — each answered in the store's own words.
+    await expect(
+      commands.settingsSet([{ key: 'sync.skip_identical', value: '"yes"' }]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: {
+        key: 'sync.skip_identical',
+        value: '"yes"',
+        reason: 'expected boolean, found string',
+      },
+    })
+    await expect(
+      commands.settingsSet([{ key: 'scan.exclude_names', value: '{"a":1}' }]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: {
+        key: 'scan.exclude_names',
+        reason: 'expected array of strings, found object',
+      },
+    })
+    await expect(
+      commands.settingsSet([{ key: 'scan.exclude_names', value: '["ok",7]' }]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: {
+        key: 'scan.exclude_names',
+        reason: 'expected string array element, found integer',
+      },
+    })
+    await expect(
+      commands.settingsSet([{ key: 'backup.retention', value: '10.5' }]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: {
+        key: 'backup.retention',
+        reason: 'expected integer, found floating-point number',
+      },
+    })
+  })
+
+  it('mirrors the extra-hint missing-field and position-member sentences (T-394)', async () => {
+    await expect(
+      commands.settingsSet([{ key: 'default.extra_project', value: '{"position":"end"}' }]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: {
+        key: 'default.extra_project',
+        reason: 'malformed object: missing field "enabled"',
+      },
+    })
+    await expect(
+      commands.settingsSet([{ key: 'default.extra_project', value: '{"enabled":true}' }]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: {
+        key: 'default.extra_project',
+        reason: 'malformed object: missing field "position"',
+      },
+    })
+    await expect(
+      commands.settingsSet([
+        { key: 'default.extra_project', value: '{"enabled":true,"position":"End"}' },
+      ]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: {
+        key: 'default.extra_project',
+        reason: '"End" is not an allowed value',
+      },
+    })
+    // The plural form lists the unknown fields SORTED (the store's
+    // `serde_json::Map` iterates its BTreeMap in key order — the
+    // review round 1's P2-2).
+    await expect(
+      commands.settingsSet([
+        { key: 'default.extra_project', value: '{"enabled":true,"position":"end","z":1,"a":2}' },
+      ]),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: {
+        key: 'default.extra_project',
+        reason: 'malformed object: unknown fields "a", "z"',
+      },
+    })
   })
 
   it('applies nothing when any entry of the list is invalid (one transaction)', async () => {
@@ -2215,8 +2424,35 @@ describe('activityList', () => {
       }),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: { field: 'from_ts', reason: expect.stringContaining('inverted') },
     })
+  })
+
+  it('answers every validation rejection with the real errors.validation key (T-394)', async () => {
+    // The audit D sweep: the six boundary arms validate exactly like
+    // the real `validated_activity_query` — including its envelope's
+    // message key, the `ErrorCode::Validation` default. The params
+    // (field/value/reason) were already the real shape; the invented
+    // `validation.invalid_value` key is what this pin retires.
+    const rejections: Parameters<typeof commands.activityList>[0][] = [
+      { limit: 0 },
+      { offset: -1 },
+      { from_ts: 'yesterday' },
+      {
+        from_ts: '2026-11-20T10:00:00.000Z',
+        to_ts: '2026-11-19T10:00:00.000Z',
+      },
+      { actions: ['sync.run.aborted'] },
+      { result: 'nope' },
+    ]
+    for (const query of rejections) {
+      await expect(commands.activityList(query)).rejects.toMatchObject({
+        code: 'E_VALIDATION',
+        message_key: 'errors.validation',
+        params: expect.objectContaining({ field: expect.any(String), reason: expect.any(String) }),
+      })
+    }
   })
 })
 
@@ -2237,12 +2473,17 @@ describe('appInfo and the system commands', () => {
     expect(stamps).toEqual([...stamps].sort().reverse())
   })
 
-  it('restores a known copy and rejects an unknown one', async () => {
+  it('restores a known copy and rejects an unknown one with the real name envelope', async () => {
     const backups = await commands.dbBackupsList()
     await expect(commands.dbRestoreBackup(backups[0]?.name ?? '')).resolves.toBeNull()
+    // The real refusal is `RecoveryError::InvalidBackupName` (the
+    // recovery module's own `Missing` arm): `E_VALIDATION` with the
+    // selection in `name` and the reason word — not the mock's old
+    // invented `backup_name` param (T-394's audit D).
     await expect(commands.dbRestoreBackup('nope.sqlite3')).rejects.toMatchObject({
       code: 'E_VALIDATION',
-      params: { backup_name: 'nope.sqlite3' },
+      message_key: 'errors.validation',
+      params: { name: 'nope.sqlite3', reason: 'no such copy' },
     })
   })
 
@@ -2268,6 +2509,20 @@ describe('appInfo and the system commands', () => {
     })
   })
 
+  it('updateCheck answers cancelled when update_cancel lands inside the live window (T-394)', async () => {
+    // The scanCancel twin: the check promise holds a one-yield window
+    // (the mock's stand-in for the in-flight request), `updateCancel`
+    // latches inside it, and the check answers the payload-less
+    // `cancelled` outcome — the real command's "no verdict is
+    // claimed and no request is retried" arm, never a false
+    // up-to-date result and never an error envelope.
+    const check = commands.updateCheck()
+    await commands.updateCancel()
+    await expect(check).resolves.toEqual({ outcome: 'cancelled' })
+    // The window is closed after the check: a fresh check completes.
+    await expect(commands.updateCheck()).resolves.toMatchObject({ outcome: 'completed' })
+  })
+
   it('updateCancel is the idempotent no-op and startup status is network-free', async () => {
     await expect(commands.updateCancel()).resolves.toBeNull()
     await expect(commands.updateCancel()).resolves.toBeNull()
@@ -2282,17 +2537,82 @@ describe('appInfo and the system commands', () => {
     })
   })
 
-  it('updateInstall asks first and reports the confirmed installed arm (T-135)', async () => {
+  it('updateCancel with nothing live never cancels a LATER check (T-394)', async () => {
+    // The real slot's own semantics: cancel drains the live tokens —
+    // with none, the no-op latches nothing and the next check
+    // completes normally (a stale window close must not poison the
+    // next verdict).
+    await expect(commands.updateCancel()).resolves.toBeNull()
+    await expect(commands.updateCheck()).resolves.toEqual({
+      outcome: 'completed',
+      result: {
+        available: false,
+        current_version: '0.1.0',
+        version: null,
+        notes: null,
+      },
+    })
+  })
+
+  it('updateStartupStatus serves each of the six wire literals through the sim (T-394)', async () => {
+    // The full-arm-set pin (the audit's typecheck-weakness rule: a
+    // narrow literal slips the union, so EVERY literal is driven and
+    // pinned). The status command READS the sim state verbatim — it
+    // never advances it — and the undriven default above is the
+    // settled up-to-date answer.
+    const failedError = {
+      code: 'E_UPDATE_FAILED' as const,
+      message_key: 'errors.update_failed',
+      params: {},
+      details: null,
+    }
+    const sixLiterals: UpdateStartupStatusWire[] = [
+      { status: 'notStarted' },
+      { status: 'checking' },
+      { status: 'disabled' },
+      { status: 'cancelled' },
+      {
+        status: 'completed',
+        result: { available: true, current_version: '0.1.0', version: '0.2.0', notes: null },
+      },
+      { status: 'failed', error: failedError },
+    ]
+    for (const literal of sixLiterals) {
+      setMockStartupUpdateStatus(literal)
+      await expect(commands.updateStartupStatus()).resolves.toEqual(literal)
+    }
+    // The settled up-to-date literal, driven too (the same shape the
+    // undriven default answers).
+    const settled = {
+      status: 'completed' as const,
+      result: { available: false, current_version: '0.1.0', version: null, notes: null },
+    }
+    setMockStartupUpdateStatus(settled)
+    await expect(commands.updateStartupStatus()).resolves.toEqual(settled)
+  })
+
+  it('updateInstall asks first, answers upToDate on the settled feed, and installed when the re-check finds a release (T-135/T-394)', async () => {
     // The mock models the confirmation protocol, not a real installer:
-    // null/false cannot claim success, while the confirmed call returns
-    // the exact wire discriminator the About card branches on.
+    // null/false cannot claim success; the confirmed call re-checks
+    // the feed the mock simulates — deterministically up-to-date, so
+    // the honest default answer is `upToDate` (the real "stale check
+    // that no longer finds an update" arm), and `installed` needs the
+    // driven update fact. The E_SYNC_RUNNING gate is deliberately NOT
+    // modelled (the header's recorded decision: the mock sync run has
+    // a window for its own gate, but no other command reads it).
     await expect(commands.updateInstall(null)).resolves.toEqual({
       outcome: 'needsConfirmation',
     })
     await expect(commands.updateInstall(false)).resolves.toEqual({
       outcome: 'needsConfirmation',
     })
+    await expect(commands.updateInstall(true)).resolves.toEqual({ outcome: 'upToDate' })
+    mockState().installFindsUpdate = true
     await expect(commands.updateInstall(true)).resolves.toEqual({ outcome: 'installed' })
+    // The re-check is state-driven per call, not latched: clearing the
+    // fact returns the stale-feed answer.
+    mockState().installFindsUpdate = false
+    await expect(commands.updateInstall(true)).resolves.toEqual({ outcome: 'upToDate' })
   })
 
   it('dialog_pick_folder answers a path project_add_manual accepts', async () => {
@@ -2372,6 +2692,7 @@ describe('exclusionsList / exclusionRemove (the D-10 screen, T-078/D-106)', () =
 
     await expect(commands.exclusionRemove(victim?.id ?? '')).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: { field: 'id', value: victim?.id, reason: 'no exclusion with this id' },
     })
 
@@ -2406,6 +2727,13 @@ describe('markdownPreview', () => {
 })
 
 describe('syncRun (the mock stand-in, T-118/D-144)', () => {
+  /** The active fixture rows in the order the run serves them. */
+  function activeRows(): MockProjectRow[] {
+    return mockState()
+      .projects.filter((row) => row.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+  }
+
   it('opens the run journal bracket the real backend opens (T-124/D-223)', async () => {
     // The honest mirror: the real `sync_run` writes a
     // `sync.run_started` entry in phase 0's record transaction before
@@ -2424,6 +2752,34 @@ describe('syncRun (the mock stand-in, T-118/D-144)', () => {
     // The start bracket is the run's FIRST row in append order (the
     // per-project and summary rows follow it).
     expect(entries[0]?.action).toBe('sync.run_started')
+  })
+
+  it('carries the run id on every sync journal entry, with the run entity (T-394, T-124)', async () => {
+    // The audit B journal depth: the real entries carry the
+    // `sync_run_id` column, and the run-level entries (the start and
+    // finish brackets) carry the `sync_run` ENTITY — the entry names
+    // the run through its entity id, the store's designated carrier.
+    const before = mockState().activity.length
+    const outcome = await commands.syncRun(null)
+    expect(outcome.outcome).toBe('completed')
+    if (outcome.outcome !== 'completed') return
+    const runId = outcome.summary.run_id
+    const entries = mockState().activity.slice(before)
+    for (const entry of entries.filter((entry) => entry.action.startsWith('sync.'))) {
+      expect(entry.sync_run_id, `${entry.action} names its run`).toBe(runId)
+    }
+    const startEntry = entries.find((entry) => entry.action === 'sync.run_started')
+    expect(startEntry?.entity_type).toBe('sync_run')
+    expect(startEntry?.entity_id).toBe(runId)
+    const finishedEntry = entries.find((entry) => entry.action === 'sync.run_finished')
+    expect(finishedEntry?.entity_type).toBe('sync_run')
+    expect(finishedEntry?.entity_id).toBe(runId)
+    // The per-project entries keep the PROJECT entity and their
+    // project_id, gaining only the run link.
+    const projectEntry = entries.find((entry) => entry.action === 'sync.project_result')
+    expect(projectEntry?.entity_type).toBe('project')
+    expect(projectEntry?.entity_id).toBe(projectEntry?.project_id)
+    expect(projectEntry?.sync_run_id).toBe(runId)
   })
 
   it("clears a written row's §5.7 markings and dirty flag with the sync", async () => {
@@ -2466,17 +2822,301 @@ describe('syncRun (the mock stand-in, T-118/D-144)', () => {
     expect(byId.get(skipped.id)?.external_changed).toBe(true)
     expect(byId.get(skipped.id)?.file_deleted).toBe(false)
   })
+
+  it('answers unchanged for a row whose target matches the build (T-394)', async () => {
+    // The phase-1 verdict the mock never served: the target file
+    // already matches the build, so nothing is written, the verdict
+    // still counts as good (§9.4's rule: written+unchanged are the
+    // success half), phase 4's unchanged stamp moves the row's sync
+    // time, and the journal entry is the routine info/ok one.
+    const row = activeRows()[0]!
+    row.targetMatchesBuild = true
+    const outcome = await commands.syncRun(null)
+    expect(outcome.outcome).toBe('completed')
+    if (outcome.outcome !== 'completed') return
+    expect(outcome.summary.verdict).toBe('success')
+    expect(outcome.summary.projects_unchanged).toBe(1)
+    expect(outcome.summary.projects_written).toBe(activeRows().length - 1)
+    const served = outcome.summary.projects.find((entry) => entry.project_id === row.id)
+    expect(served?.status).toBe('unchanged')
+    expect(served?.error_code).toBeNull()
+    // Phase 4's unchanged stamp: the sync time moves like a write.
+    const columns = await commands.projectsList(true)
+    expect(columns.find((entry) => entry.id === row.id)?.last_synced_at).toBe(
+      outcome.summary.finished_at,
+    )
+    // The entry is the routine good one.
+    const entry = mockState().activity.find(
+      (candidate) => candidate.action === 'sync.project_result' && candidate.entity_id === row.id,
+    )
+    expect(entry?.level).toBe('info')
+    expect(entry?.result).toBe('ok')
+    // The precedence (review round 1's P3-5): a file that is not
+    // written cannot fail the write — `unchanged` outranks
+    // `writeFails` on the same row. (A later run, so the stamp pin
+    // above stays the FIRST run's fact.)
+    row.writeFails = true
+    const both = await commands.syncRun(null)
+    expect(both.outcome).toBe('completed')
+    if (both.outcome !== 'completed') return
+    expect(both.summary.projects.find((entry) => entry.project_id === row.id)?.status).toBe(
+      'unchanged',
+    )
+    expect(both.summary.projects_failed).toBe(0)
+  })
+
+  it('answers failed for a flagged write and the run continues past it (T-394)', async () => {
+    // §9.4 phase 3 step 3: a failed write stops ONE project, never
+    // the run — the row carries the typed code, its §5.7 state and
+    // sync stamp keep their previous values (OUT-020), the journal
+    // entry is the error/error one, and the counted verdict degrades
+    // to `partial` over the healthy rest.
+    const rows = activeRows()
+    const failing = rows[0]!
+    failing.writeFails = true
+    failing.dirty = true
+    // OUT-020's oracle: the row's PREVIOUS sync stamp (the seeded
+    // world's own) — the failed write must keep it, not clear it.
+    const previousStamp = failing.lastSyncedAt
+    const outcome = await commands.syncRun(null)
+    expect(outcome.outcome).toBe('completed')
+    if (outcome.outcome !== 'completed') return
+    expect(outcome.summary.verdict).toBe('partial')
+    expect(outcome.summary.projects_failed).toBe(1)
+    const served = outcome.summary.projects.find((entry) => entry.project_id === failing.id)
+    expect(served?.status).toBe('failed')
+    expect(served?.error_code).toBe('E_WRITE_FAILED')
+    expect(served?.error_message).toBe('the mock row is flagged to refuse the write step')
+    // OUT-020: the failed row keeps its previous sync state whole.
+    const columns = await commands.projectsList(true)
+    const failedColumn = columns.find((entry) => entry.id === failing.id)
+    expect(failedColumn?.last_synced_at).toBe(previousStamp)
+    expect(failedColumn?.dirty).toBe(true)
+    // The entry is the failure one.
+    const entry = mockState().activity.find(
+      (candidate) =>
+        candidate.action === 'sync.project_result' && candidate.entity_id === failing.id,
+    )
+    expect(entry?.level).toBe('error')
+    expect(entry?.result).toBe('error')
+  })
+
+  it('counts an all-failed run as failed (T-394)', async () => {
+    // §9.4's verdict rule over the counted rows: no good row at all
+    // (every write refused) is the `failed` verdict.
+    for (const row of activeRows()) row.writeFails = true
+    const outcome = await commands.syncRun(null)
+    expect(outcome.outcome).toBe('completed')
+    if (outcome.outcome !== 'completed') return
+    expect(outcome.summary.verdict).toBe('failed')
+    expect(outcome.summary.projects_failed).toBe(activeRows().length)
+    expect(outcome.summary.projects_written).toBe(0)
+  })
+
+  it('rejects a second start while a run is live with E_SYNC_RUNNING (T-394)', async () => {
+    // The flag guard's mock twin (the scanStart pattern): the run
+    // promise holds a live window, and a second call inside it is
+    // the typed phase-0 refusal — the mock run is no longer
+    // unwindowed. The window is also what `syncStatus.is_running`
+    // reads (review round 1's P1-1: the real command reads the
+    // managed flag, `sync_reads.rs`).
+    const first = commands.syncRun(null)
+    // The second start rejects synchronously inside the window (no
+    // await in between: draining microtasks would finish the run).
+    const second = commands.syncRun(null)
+    // The mid-run read: the status command's body is synchronous, so
+    // this call reads the held flag while the run is suspended in
+    // its window (review round 1's P1-1 — the real command reads the
+    // managed flag, `sync_reads.rs`).
+    const midRun = commands.syncStatus()
+    await expect(second).rejects.toMatchObject({
+      code: 'E_SYNC_RUNNING',
+      message_key: 'errors.sync_running',
+    })
+    expect((await midRun).is_running).toBe(true)
+    await expect(first).resolves.toMatchObject({ outcome: 'completed' })
+    expect((await commands.syncStatus()).is_running).toBe(false)
+    // The flag is free after the run: the next start goes through.
+    await expect(commands.syncRun(null)).resolves.toMatchObject({ outcome: 'completed' })
+  })
+
+  it('stops at the D-25 gate: needsConfirmation in sort order, nothing changed, no closing entry (T-394/D-25)', async () => {
+    // The real gate (§9.4 phase 1 step 6, commands.rs's own reading):
+    // a non-empty confirmation list without `confirm_empty=true`
+    // answers the list and stops the run — the run ROW is terminal
+    // `aborted` ("changes nothing" is about the target files: no
+    // write, no backup, no stamp), the gate journals NOTHING (the
+    // gate is a question, not a cancel), and the aborted row is what
+    // `sync_last_result` serves until the next run.
+    const rows = activeRows()
+    const flagged = rows[1]!
+    flagged.emptyBuildOverNonEmptyFile = true
+    flagged.dirty = true
+    const journalBefore = mockState().activity.length
+    const lastSyncBefore = mockState().lastSyncSuccessAt
+
+    const outcome = await commands.syncRun(null)
+    expect(outcome).toEqual({
+      outcome: 'needsConfirmation',
+      projects: [flagged.id],
+    })
+
+    // The journal carries only the start bracket — no per-project
+    // rows, no finish, no cancel entry (the gate's recorded reading).
+    const entries = mockState().activity.slice(journalBefore)
+    expect(entries.map((entry) => entry.action)).toEqual(['sync.run_started'])
+
+    // The target files: nothing changed (the flag stays, the row is
+    // untouched), and no success time moved.
+    expect(mockState().projects.find((row) => row.id === flagged.id)?.dirty).toBe(true)
+    expect(mockState().lastSyncSuccessAt).toBe(lastSyncBefore)
+
+    // The run row is terminal aborted, read back through the
+    // one-run memory: verdict `aborted`, the run-level code "no
+    // code" (the user stop's empty literal through the seam), and
+    // the counters the store's abort keeps at zero — the total is
+    // phase 0's recorded count, the four verdict cells are never
+    // written on a stop.
+    const answered = await commands.syncLastResult()
+    expect(answered.outcome).toBe('completed')
+    if (answered.outcome !== 'completed') return
+    expect(answered.error_code).toBeNull()
+    expect(answered.summary.verdict).toBe('aborted')
+    expect(answered.summary.projects_total).toBe(rows.length)
+    expect(answered.summary.projects_written).toBe(0)
+    expect(answered.summary.projects_unchanged).toBe(0)
+    expect(answered.summary.projects_skipped).toBe(0)
+    expect(answered.summary.projects_failed).toBe(0)
+    expect(answered.summary.details).toBe(
+      'awaiting the empty-build confirmation for 1 project(s) (D-25)',
+    )
+    // The per-project rows: the flagged (ready) project never got a
+    // verdict — phase 4's vocabulary keeps it `not_started`.
+    const served = answered.summary.projects.find((entry) => entry.project_id === flagged.id)
+    expect(served?.status).toBe('not_started')
+    expect(served?.error_code).toBeNull()
+
+    // The flag is free after the stopped run.
+    expect(mockState().syncing).toBe(false)
+  })
+
+  it('answers the D-25 list over every flagged row in sort order (T-394)', async () => {
+    const rows = activeRows()
+    rows[0]!.emptyBuildOverNonEmptyFile = true
+    rows[2]!.emptyBuildOverNonEmptyFile = true
+    const outcome = await commands.syncRun(null)
+    expect(outcome).toEqual({
+      outcome: 'needsConfirmation',
+      projects: [rows[0]!.id, rows[2]!.id],
+    })
+  })
+
+  it('runs through the flagged rows when confirm_empty is true (T-394)', async () => {
+    // The UI's confirm re-calls the command as a full new run with
+    // the flag set — the confirmation list no longer stops it. The
+    // real branch is `confirm_empty != Some(true)`, so an explicit
+    // FALSE gates exactly like null (both pins).
+    const flagged = activeRows()[0]!
+    flagged.emptyBuildOverNonEmptyFile = true
+    await expect(commands.syncRun(false)).resolves.toEqual({
+      outcome: 'needsConfirmation',
+      projects: [flagged.id],
+    })
+    const outcome = await commands.syncRun(true)
+    expect(outcome.outcome).toBe('completed')
+    if (outcome.outcome !== 'completed') return
+    expect(outcome.summary.verdict).toBe('success')
+    const served = outcome.summary.projects.find((entry) => entry.project_id === flagged.id)
+    expect(served?.status).toBe('written')
+  })
+
+  it('answers unchanged only while sync.skip_identical holds (T-394, review round 1)', async () => {
+    // Phase 1 step 5's conjunction (the reviewer's P2-1): the flag
+    // alone is not the verdict — with the setting off, the run
+    // rewrites the matching file like any other and the row is
+    // `written`.
+    const row = activeRows()[0]!
+    row.targetMatchesBuild = true
+    await expect(
+      commands.settingsSet([{ key: 'sync.skip_identical', value: 'false' }]),
+    ).resolves.toBeDefined()
+    const rewritten = await commands.syncRun(null)
+    expect(rewritten.outcome).toBe('completed')
+    if (rewritten.outcome !== 'completed') return
+    const rewrittenRow = rewritten.summary.projects.find((entry) => entry.project_id === row.id)
+    expect(rewrittenRow?.status).toBe('written')
+    // The setting back on: the same flag answers unchanged again.
+    await expect(
+      commands.settingsSet([{ key: 'sync.skip_identical', value: 'true' }]),
+    ).resolves.toBeDefined()
+    const skipped = await commands.syncRun(null)
+    expect(skipped.outcome).toBe('completed')
+    if (skipped.outcome !== 'completed') return
+    const skippedRow = skipped.summary.projects.find((entry) => entry.project_id === row.id)
+    expect(skippedRow?.status).toBe('unchanged')
+  })
+
+  it('a cancel mid-run stops the run: the aborted summary, the cancel entry, the cancelled answer (T-394/D-234)', async () => {
+    // The real cancel point (§9.4 phase 2 step 3): the stop is the
+    // D-131 tail shape — the row `aborted`, phase 1's verdicts stay
+    // — and the answer is the `aborted` SUMMARY (the user asked for
+    // this), with the run's `sync.run_cancelled` entry journaled
+    // inside the stop (T-337/D-234: info/user/skipped, the sync_run
+    // entity, the run id). No success time moves.
+    const rows = activeRows()
+    const skippedRow = rows[2]!
+    skippedRow.available = false
+    skippedRow.unavailableReason = 'missing'
+    const journalBefore = mockState().activity.length
+    const lastSyncBefore = mockState().lastSyncSuccessAt
+
+    const run = commands.syncRun(null)
+    void commands.syncCancel()
+    const outcome = await run
+    expect(outcome.outcome).toBe('completed')
+    if (outcome.outcome !== 'completed') return
+    expect(outcome.summary.verdict).toBe('aborted')
+    expect(outcome.summary.projects_total).toBe(rows.length)
+    expect(outcome.summary.projects_written).toBe(0)
+    expect(outcome.summary.projects_unchanged).toBe(0)
+    expect(outcome.summary.projects_skipped).toBe(0)
+    expect(outcome.summary.projects_failed).toBe(0)
+    expect(outcome.summary.details).toBe('cancelled by the user before the backups')
+    // Phase 1's decided rows keep their verdicts; the undecided rest
+    // stays `not_started` (the D-131 tail posture, spelled).
+    const served = outcome.summary.projects.find((entry) => entry.project_id === skippedRow.id)
+    expect(served?.status).toBe('skipped')
+    expect(served?.error_code).toBe('E_PROJECT_UNAVAILABLE')
+    const undecided = outcome.summary.projects.find((entry) => entry.project_id === rows[0]!.id)
+    expect(undecided?.status).toBe('not_started')
+
+    // The stop's journal claim: exactly the start bracket and the
+    // cancel entry — no per-project rows, no finish.
+    const entries = mockState().activity.slice(journalBefore)
+    expect(entries.map((entry) => entry.action)).toEqual(['sync.run_started', 'sync.run_cancelled'])
+    const cancelEntry = entries[1]
+    expect(cancelEntry?.level).toBe('info')
+    expect(cancelEntry?.result).toBe('skipped')
+    expect(cancelEntry?.entity_type).toBe('sync_run')
+    expect(cancelEntry?.entity_id).toBe(outcome.summary.run_id)
+    expect(cancelEntry?.sync_run_id).toBe(outcome.summary.run_id)
+
+    // MAIN-027: an aborted run moves no success time; the memory
+    // serves the aborted summary with the "no code" run-level cell.
+    expect(mockState().lastSyncSuccessAt).toBe(lastSyncBefore)
+    const answered = await commands.syncLastResult()
+    expect(answered.outcome).toBe('completed')
+    if (answered.outcome !== 'completed') return
+    expect(answered.summary.verdict).toBe('aborted')
+    expect(answered.error_code).toBeNull()
+  })
 })
 
 describe('syncCancel (the mock stand-in, T-120)', () => {
-  it('answers nothing to cancel — the mock run is synchronous', async () => {
-    // The stand-in's documented limit, pinned: the mock `syncRun` has
-    // no live-run window (it is synchronous), so the slot this
-    // command would read is always empty — every call converges on
-    // `nothingToCancel`, the arm the real backend gives the
-    // stale-click and window-close races (the `scanCancel` twin's
-    // idempotence). Nothing was latched, nothing written: the mock
-    // store is unchanged.
+  it('answers nothing to cancel when no run is live', async () => {
+    // The real arm for the stale-click and window-close races (the
+    // `scanCancel` twin's idempotence): with no run live nothing is
+    // latched and nothing written.
     const before = structuredClone(mockState().projects)
     const outcome = await commands.syncCancel()
     expect(outcome).toEqual({ outcome: 'nothingToCancel' })
@@ -2484,18 +3124,43 @@ describe('syncCancel (the mock stand-in, T-120)', () => {
     await expect(commands.syncCancel()).resolves.toEqual({ outcome: 'nothingToCancel' })
     expect(mockState().projects).toEqual(before)
   })
+
+  it('answers cancelled while the run is before its consultation, tooLate after it (T-394)', async () => {
+    // The three-arm wire over the mock run's two windows: a cancel
+    // inside the first (the run has not consulted its latch yet)
+    // latches and answers `cancelled`; a cancel after the
+    // point-of-no-return mark answers `tooLate` and the run finishes
+    // on its own — the run's OWN answer is the authoritative outcome
+    // in both cases.
+    const early = commands.syncRun(null)
+    await expect(commands.syncCancel()).resolves.toEqual({ outcome: 'cancelled' })
+    const earlyOutcome = await early
+    expect(earlyOutcome).toMatchObject({ outcome: 'completed' })
+    if (earlyOutcome.outcome !== 'completed') return
+    expect(earlyOutcome.summary.verdict).toBe('aborted')
+
+    // Window two: the run has consulted (not cancelled) and marked
+    // the point of no return; the test's single microtask await
+    // lands inside the write window.
+    const late = commands.syncRun(null)
+    await Promise.resolve()
+    await expect(commands.syncCancel()).resolves.toEqual({ outcome: 'tooLate' })
+    const lateOutcome = await late
+    expect(lateOutcome).toMatchObject({ outcome: 'completed' })
+    if (lateOutcome.outcome !== 'completed') return
+    expect(lateOutcome.summary.verdict).toBe('success')
+  })
 })
 
 describe('syncStatus / syncLastResult (the mock stand-ins, T-121)', () => {
   it('answers the cold-start facts from the rows before any run', async () => {
     // A fresh reset carries no run memory (the stand-in writes no run
-    // rows): the panel's pre-first-sync facts — no run live (the
-    // stand-in is synchronous), no success time, no partial attempt —
-    // and the dirty count aggregated over the ACTIVE rows' flags the
-    // way the backend aggregates its verdicts. The pinned world
-    // (seed 21): exactly one of the three active rows is dirty, and
-    // DB-014's archived arm means the archived row's flag never
-    // counts.
+    // rows): the panel's pre-first-sync facts — no run live (nothing
+    // started yet), no success time, no partial attempt — and the
+    // dirty count aggregated over the ACTIVE rows' flags the way the
+    // backend aggregates its verdicts. The pinned world (seed 21):
+    // exactly one of the three active rows is dirty, and DB-014's
+    // archived arm means the archived row's flag never counts.
     const rows = mockState().projects
     expect(rows.filter((row) => row.state === 'active' && row.dirty)).toHaveLength(1)
 
@@ -2545,9 +3210,10 @@ describe('syncStatus / syncLastResult (the mock stand-ins, T-121)', () => {
     expect(answered.outcome).toBe('completed')
     if (answered.outcome !== 'completed') return
     expect(answered.summary).toEqual(success.summary)
-    // The stand-in has no abort paths: the run-level code is the
-    // honest "no code" (the real backend's finished runs answer the
-    // same through the seam).
+    // A finished run's run-level code is the honest "no code" — the
+    // real backend's finished runs answer the same through the D-138
+    // seam (only a stopped run's row carries a coded cell, and the
+    // stand-in's stops are the user-shaped "empty literal" ones).
     expect(answered.error_code).toBeNull()
 
     // The partial attempt: one active row goes unavailable → skipped,
@@ -4875,12 +5541,35 @@ describe('backupSave (T-353)', () => {
     // The unknown id is the typed refusal naming `id`.
     await expect(commands.backupSave('missing')).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.validation',
       params: { field: 'id', reason: 'no backup record has this id' },
     })
 
     // Read-only: no journal entry, no row change, no new row.
     expect(state.activity).toHaveLength(journalBefore)
     expect(state.backupRecords.filter((row) => row.projectId === project.id)).toHaveLength(4)
+  })
+
+  it('answers null when the dialog is cancelled, and the next export answers again (T-394)', async () => {
+    // The real command's `None` arm (BKP-012: "or `None` when the
+    // user cancelled the dialog"): the OS save dialog is not
+    // model-able in a browser mock, so the arm is drivable through
+    // the one-shot latch — the gate consumes it, and the next export
+    // opens a fresh dialog (the per-call dialog's own posture).
+    const project = mockState().projects[0]!
+    mockState().backupExportCancelled = true
+    await expect(commands.backupSave(`${project.id}-bak-3`)).resolves.toBeNull()
+    // Consumed: the fresh dialog answers the destination again.
+    await expect(commands.backupSave(`${project.id}-bak-3`)).resolves.toBeTypeOf('string')
+    // The cancel is a dialog fact, not a refusal: the gates still run
+    // first — a cancelled latch never answers for an unknown row.
+    mockState().backupExportCancelled = true
+    await expect(commands.backupSave('missing')).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+    })
+    // The refusal did not consume the latch (the gates run before the
+    // dialog): the next ok export still answers the cancel.
+    await expect(commands.backupSave(`${project.id}-bak-3`)).resolves.toBeNull()
   })
 })
 

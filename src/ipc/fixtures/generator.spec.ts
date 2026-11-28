@@ -194,16 +194,18 @@ describe('generateFixtures: domain rules', () => {
 })
 
 describe('generateActivityEntries: closed vocabularies', () => {
-  it('ACTION_MEMBERS mirrors the store vocabulary exactly once over (D-108/D-119)', () => {
+  it('ACTION_MEMBERS mirrors the store vocabulary exactly once over (D-108/D-119/D-250)', () => {
     // The D-108 strict-coverage mirror: the mock's `activity_list`
     // filter validates against this list, so a member lost here
     // would make the mock reject a filter value the real boundary
-    // accepts. The length literal (25, `Action::ALL` today) catches
-    // an accidental deletion; the dedup check catches a copy-paste
-    // double. No cross-language oracle exists (bindings.ts carries no
-    // enum), so the two literals are the pin.
-    expect(ACTION_MEMBERS).toHaveLength(25)
+    // accepts. The length literal (26, `Action::ALL` today — the
+    // D-250 crash entry `sync.run_interrupted` is the 26th member)
+    // catches an accidental deletion; the dedup check catches a
+    // copy-paste double. No cross-language oracle exists
+    // (bindings.ts carries no enum), so the literals are the pin.
+    expect(ACTION_MEMBERS).toHaveLength(26)
     expect(new Set(ACTION_MEMBERS).size).toBe(ACTION_MEMBERS.length)
+    expect(ACTION_MEMBERS).toContain('sync.run_interrupted')
   })
 
   it('writes only real action_log members and their enums', () => {

@@ -22,9 +22,33 @@
 // paths the last completed `scanStart` reported are admitted) but none of
 // its filesystem gates (a reported path that vanished or lost its `.git`
 // since the scan is added here); `db_restore_backup`/`db_recreate` do not
-// model the recovery-mode-only guard; `markdown_preview` is a small
-// escaper with the one D-15 warning, not a pulldown-cmark mirror; D-29's
-// tie-break is palette order, not an id hash.
+// model the recovery-mode-only guard, and the restore answers the
+// well-shaped-name `Missing` refusal only (the name-shape gates live in
+// the recovery module); `markdown_preview` is a small escaper with the
+// one D-15 warning, not a pulldown-cmark mirror; D-29's tie-break is
+// palette order, not an id hash.
+//
+// Sync/updater fidelity (T-394's batch alignment, the audit's deltas):
+// the sync run stands in over a LIVE WINDOW (the scanStart pattern) —
+// the second start's `E_SYNC_RUNNING` refusal, the D-25 empty-build
+// gate (row flags, `confirm_empty` honored), the cancel point (the
+// `aborted` summary, the `sync.run_cancelled` entry) and the
+// point-of-no-return `tooLate` arm are mirrored, with per-project
+// `unchanged`/`failed` verdicts and the run id on every sync entry.
+// NOT modelled: the error abort's `sync.run_aborted` entry (the mock
+// has no `Err` path after its phase 0) and the SYS-005 gate on every
+// command but the run itself (`project_archive`/`project_relink`/
+// `project_restore`/`update_install` keep their documented no-flag
+// posture — the window exists for the run's own gate). The updater's
+// `update_cancel` cancels a LIVE check through its own one-yield
+// window (`cancelled`, never a false verdict); `update_startup_status`
+// reads the six-literal sim state (default: the settled up-to-date
+// arm — the mock has no startup task); `update_install` answers the
+// settled-feed `upToDate` by default, `installed` behind the driven
+// update fact. `settings_set` validates through the store's own
+// sentences (key/value/reason params), and every `E_VALIDATION`
+// rejection answers the real `errors.validation` key — the invented
+// `validation.*` keys are retired (T-394's audit D sweep).
 
 import type {
   ActivityPageWire,
@@ -50,12 +74,12 @@ import type {
   SettingItem,
   ScanSkipWire,
   UpdateCheckOutcomeWire,
-  UpdateCheckResultWire,
   UpdateInstallOutcomeWire,
   UpdateStartupStatusWire,
 } from '../contract'
 import type {
   SyncRunOutcome_Serialize,
+  SyncRunSummary_Serialize,
   SyncCancelOutcome,
   SyncStatus_Serialize,
   SyncLastResult_Serialize,
@@ -69,6 +93,7 @@ import {
   defaultsFromSettings,
   freshRowId,
   mockState,
+  settledUpToDateUpdate,
   toAddedProject,
   toAssignmentRecord,
   toBackupCopyRecord,
@@ -107,40 +132,109 @@ function isDb002Shape(value: string): boolean {
 // ---------------------------------------------------------------------------
 // Settings value shapes (§6.5 ranges): the mock's stand-in for the store's
 // `SettingValue::from_json` — a change that cannot be a value of its key
-// is an `E_VALIDATION` rejection, like the real boundary.
+// is an `E_VALIDATION` rejection CARRYING THE STORE'S OWN SENTENCE (the
+// `SettingsError` Display texts; T-394's alignment: the real boundary
+// puts `source.to_string()` in the `reason` param), never a silent drop.
+// Each validator answers `null` when the value fits, the reason word
+// otherwise — the single validation boundary's words, one owner.
 // ---------------------------------------------------------------------------
 
 const isString = (v: unknown): v is string => typeof v === 'string'
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean'
-const isIntBetween =
-  (min: number, max: number) =>
-  (v: unknown): boolean =>
-    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
-// The store's `extra_file_from_json` shape: EXACTLY `enabled` (bool) and
-// `position` (start|end) — any other field is a `SettingsError::Shape`
-// rejection there, so the mock rejects it too, never silently drops it.
-const isExtraHint = (v: unknown): boolean => {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false
-  const keys = Object.keys(v).sort()
-  if (keys.length !== 2 || keys[0] !== 'enabled' || keys[1] !== 'position') return false
-  const hint = v as { enabled?: unknown; position?: unknown }
-  return isBool(hint.enabled) && (hint.position === 'start' || hint.position === 'end')
+
+/** A setting value's validator: `null` means the value fits the key. */
+type SettingValueValidator = (v: unknown) => string | null
+
+/**
+ * The JSON kind of a value, for the store's type-error sentences (the
+ * store's own `json_kind` spelling: integers and floats split, so a
+ * fractional input reads "found floating-point number"). The trailing
+ * fallback names the kinds `JSON.parse` cannot produce — unreachable,
+ * kept total.
+ */
+function jsonKind(v: unknown): string {
+  if (v === null || v === undefined) return 'null'
+  if (typeof v === 'boolean') return 'boolean'
+  if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'floating-point number'
+  if (typeof v === 'string') return 'string'
+  if (Array.isArray(v)) return 'array'
+  return 'object'
 }
 
-const SETTING_VALUE_SHAPES: Map<string, (v: unknown) => boolean> = new Map([
-  ['default.scheme', (v) => v === 'A' || v === 'B' || v === 'C'],
-  ['default.base_name', (v) => v === 'AGENTS.md' || v === 'CLAUDE.md'],
-  ['default.extra_local', isExtraHint],
-  ['default.extra_project', isExtraHint],
-  ['backup.retention', isIntBetween(1, 200)],
-  ['sync.skip_identical', isBool],
-  ['scan.max_depth', isIntBetween(1, 20)],
-  ['scan.exclude_names', (v) => Array.isArray(v) && v.every(isString)],
-  ['history.max_revisions', isIntBetween(10, 1000)],
-  ['log.max_entries', isIntBetween(1000, 100000)],
-  ['log.max_days', isIntBetween(7, 3650)],
-  ['ui.language', isString],
-  ['update.check_on_start', isBool],
+/** The store's `SettingsError::Type` sentence. */
+const typeError = (expected: string, found: unknown): string =>
+  `expected ${expected}, found ${jsonKind(found)}`
+
+/** The closed-vocabulary member check (the `Member` sentence; the
+ * quoted spelling is the store's `{:?}` — JSON's escaping). */
+const memberOf =
+  (allowed: readonly string[]): SettingValueValidator =>
+  (v) => {
+    if (!isString(v)) return typeError('string', v)
+    return allowed.includes(v) ? null : `${JSON.stringify(v)} is not an allowed value`
+  }
+
+/** The inclusive-range integer check (the `Range` sentence). */
+const intInRange =
+  (min: number, max: number): SettingValueValidator =>
+  (v) => {
+    if (typeof v !== 'number' || !Number.isInteger(v)) return typeError('integer', v)
+    return v >= min && v <= max ? null : `${v} is outside the range ${min}..=${max}`
+  }
+
+const boolValue: SettingValueValidator = (v) => (isBool(v) ? null : typeError('boolean', v))
+
+const stringListValue: SettingValueValidator = (v) => {
+  if (!Array.isArray(v)) return typeError('array of strings', v)
+  for (const item of v) {
+    if (!isString(item)) return typeError('string array element', item)
+  }
+  return null
+}
+
+/**
+ * The store's `extra_file_from_json` shape: EXACTLY `enabled` (bool)
+ * and `position` (start|end) — checked in the store's own order
+ * (enabled, position, then the unknown fields), any other field or
+ * type answering the `Shape`/`Type` sentence there.
+ */
+const extraHintValue: SettingValueValidator = (v) => {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+    return typeError('object with "enabled" and "position"', v)
+  }
+  const fields = v as Record<string, unknown>
+  if (!('enabled' in fields)) return 'malformed object: missing field "enabled"'
+  if (!isBool(fields.enabled)) return typeError('boolean', fields.enabled)
+  if (!('position' in fields)) return 'malformed object: missing field "position"'
+  if (!isString(fields.position)) return typeError('string ("start" or "end")', fields.position)
+  if (fields.position !== 'start' && fields.position !== 'end') {
+    return `${JSON.stringify(fields.position)} is not an allowed value`
+  }
+  const unknown = Object.keys(fields)
+    .filter((name) => name !== 'enabled' && name !== 'position')
+    .sort()
+  if (unknown.length > 0) {
+    const listed = unknown.map((name) => JSON.stringify(name)).join(', ')
+    const plural = unknown.length === 1 ? '' : 's'
+    return `malformed object: unknown field${plural} ${listed}`
+  }
+  return null
+}
+
+const SETTING_VALUE_VALIDATORS: Map<string, SettingValueValidator> = new Map([
+  ['default.scheme', memberOf(['A', 'B', 'C'])],
+  ['default.base_name', memberOf(['AGENTS.md', 'CLAUDE.md'])],
+  ['default.extra_local', extraHintValue],
+  ['default.extra_project', extraHintValue],
+  ['backup.retention', intInRange(1, 200)],
+  ['sync.skip_identical', boolValue],
+  ['scan.max_depth', intInRange(1, 20)],
+  ['scan.exclude_names', stringListValue],
+  ['history.max_revisions', intInRange(10, 1000)],
+  ['log.max_entries', intInRange(1000, 100000)],
+  ['log.max_days', intInRange(7, 3650)],
+  ['ui.language', (v) => (isString(v) ? null : typeError('string', v))],
+  ['update.check_on_start', boolValue],
 ])
 
 // ---------------------------------------------------------------------------
@@ -157,6 +251,10 @@ function journal(
     entityType?: string | null
     entityId?: string | null
     projectId?: string | null
+    /** The sync run this entry belongs to (the store's `sync_run_id`
+     * column — the T-394 journal depth: every sync.* entry names its
+     * run; non-sync entries carry none). */
+    syncRunId?: string | null
     details?: string | null
   } = {},
 ): void {
@@ -170,7 +268,7 @@ function journal(
     entity_type: fields.entityType ?? null,
     entity_id: fields.entityId ?? null,
     project_id: fields.projectId ?? null,
-    sync_run_id: null,
+    sync_run_id: fields.syncRunId ?? null,
     result: fields.result ?? 'ok',
     details: fields.details ?? null,
   }
@@ -656,6 +754,12 @@ function appendProjectRow(
     // D-155).
     unwatchedReason: null,
     lastSyncedAt: null,
+    // The sync stand-in's row facts start neutral (the fresh row's
+    // clean baseline: no D-25 trigger, no matched target, no
+    // refused write — the flags are test-driven state).
+    emptyBuildOverNonEmptyFile: false,
+    targetMatchesBuild: false,
+    writeFails: false,
   }
   state.projects.push(row)
   journal('project.added', { entityType: 'project', entityId: row.id, projectId: row.id })
@@ -1260,13 +1364,50 @@ function mockTargetPath(row: MockProjectRow): string {
   return `${row.path.replace(/\/$/, '')}/${fileName}`
 }
 
-/** The mock's deterministic settled feed verdict (no network/feed). */
-function upToDateUpdate(): UpdateCheckResultWire {
+/** How far phase 1 got with a row: the verdict the stop's summary
+ * keeps, or `ready` — the undecided rest a stop leaves `not_started`. */
+type MockRowVerdict = 'skipped' | 'unchanged' | 'ready'
+
+/**
+ * The stopped run's summary (the store's abort shape, T-394): the
+ * verdict is `aborted`, the run-level code is "no code" (the user
+ * stops' empty literal through the D-138 seam — the memory's
+ * `errorCode` carries null), the four verdict counters stay at the
+ * cells the store's abort keeps (only the finish writes them — the
+ * total is phase 0's recorded count), `details` is the stop's own
+ * class-only reason, and the per-project rows read back as they
+ * stand: phase 1's decided verdicts stay (the D-131 tail posture),
+ * the undecided rest keeps `not_started`.
+ */
+function abortedSummaryOf(
+  runId: string,
+  startedAt: string,
+  rows: readonly MockProjectRow[],
+  decided: ReadonlyMap<MockProjectRow, MockRowVerdict>,
+  details: string,
+): SyncRunSummary_Serialize {
   return {
-    available: false,
-    current_version: appVersion,
-    version: null,
-    notes: null,
+    run_id: runId,
+    verdict: 'aborted',
+    started_at: startedAt,
+    finished_at: new Date().toISOString(),
+    projects_total: rows.length,
+    projects_written: 0,
+    projects_unchanged: 0,
+    projects_skipped: 0,
+    projects_failed: 0,
+    details,
+    projects: rows.map((row) => {
+      const verdict = decided.get(row)
+      const skipped = verdict === 'skipped'
+      return {
+        project_id: row.id,
+        status: skipped ? 'skipped' : verdict === 'unchanged' ? 'unchanged' : 'not_started',
+        target_path: mockTargetPath(row),
+        error_code: skipped ? 'E_PROJECT_UNAVAILABLE' : null,
+        error_message: skipped ? 'the mock row is marked unavailable' : null,
+      }
+    }),
   }
 }
 
@@ -1684,7 +1825,7 @@ export const mockCommands: IpcCommands = {
           : unknown.length <= ECHO_LIMIT
             ? unknown.map(bounded).join(', ')
             : `${unknown.slice(0, ECHO_LIMIT).map(bounded).join(', ')} (+${unknown.length - ECHO_LIMIT} more)`
-      return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'ordered_ids',
         value,
         reason: `the list must name every active project exactly once: ${unknown.length} not an active project, ${missing} missing, ${duplicates} repeated`,
@@ -1720,7 +1861,18 @@ export const mockCommands: IpcCommands = {
     void acceptRepoRoot
     const trimmed = path.trim()
     if (trimmed === '') {
-      return rejectWith('E_VALIDATION', 'validation.path_required', { field: 'path' })
+      // The real add gate is `session_paths::validate_ui_path`, the
+      // same gate the relink mirrors: an unresolvable/never-picked
+      // path — an empty string first of all — answers
+      // `rejected_ui_path`'s field envelope (the raw spelling echoed,
+      // the SEC-003 sentence), not the invented
+      // `validation.path_required` key (T-394's sweep retired it).
+      return rejectWith('E_VALIDATION', 'errors.validation', {
+        field: 'path',
+        value: path,
+        reason:
+          'must be a registered project or a folder picked in the dialog this session (SEC-003)',
+      })
     }
     const state = mockState()
     const key = pathKeyOf(trimmed)
@@ -1761,7 +1913,7 @@ export const mockCommands: IpcCommands = {
       // refusal uses (commands.rs documents "the mock layer mirrors
       // the same cap"): an id from the webview is unbounded by
       // definition, and it must not ride the envelope whole.
-      return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'project_id',
         value: boundedEcho(projectId),
         reason: 'no project has this id',
@@ -1811,9 +1963,8 @@ export const mockCommands: IpcCommands = {
     if (!row) {
       // The real `rejected_field` refusal's own key (the
       // `projectUpdate` twin's correction, round 1's P3-1 here:
-      // `errors.validation`, not the older id arms' drifted
-      // `validation.invalid_value` — a mock-wide sweep is carded,
-      // this command mirrors its own backend) — and D-115's cap: the
+      // `errors.validation` — T-394's sweep has since retired the
+      // drifted `validation.*` keys mock-wide) — and D-115's cap: the
       // real refusal echoes the caller's id bounded.
       return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'project_id',
@@ -1855,7 +2006,7 @@ export const mockCommands: IpcCommands = {
       // refusal uses (commands.rs documents "the mock layer mirrors
       // the same cap"): an id from the webview is unbounded by
       // definition, and it must not ride the envelope whole.
-      return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'project_id',
         value: boundedEcho(projectId),
         reason: 'no project has this id',
@@ -2108,9 +2259,8 @@ export const mockCommands: IpcCommands = {
     )
     if (!row) {
       // The real `rejected_field` refusal's own key (round 1's P3-7:
-      // `errors.validation`, not the older id arms' drifted
-      // `validation.invalid_value` — a mock-wide sweep is carded, this
-      // command mirrors its own backend).
+      // `errors.validation` — T-394's sweep has since retired the
+      // drifted `validation.*` keys mock-wide).
       return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'project_id',
         value: boundedEcho(projectId),
@@ -2178,31 +2328,72 @@ export const mockCommands: IpcCommands = {
 
   /**
    * `settings_set` (§7.10/§6.9): all-or-nothing — every change validates
-   * first (known key, JSON text, a value of the key's shape); only then do
-   * the values apply and one `settings.changed` entry per key join the
-   * journal. The response is the fresh full map.
+   * first (known key, not repeated, JSON text, a value of the key's
+   * shape), only then do the values apply and one `settings.changed`
+   * entry per key join the journal. The response is the fresh full
+   * map. Every rejection is the real boundary's envelope (T-394):
+   * `errors.validation` with `key`/`value`/`reason` — the reason the
+   * store's own sentence for a shape error, the fixed sentences for
+   * the boundary's own checks (the empty list names the `changes`
+   * list: a silent empty save would hide a frontend bug).
    */
   async settingsSet(changes) {
     const state = mockState()
+    if (changes.length === 0) {
+      // The loud choice (the D-039/D-052 explicit-over-silent
+      // policy, the real boundary's own comment): an empty save that
+      // "succeeds" would hide a frontend bug that computes the dirty
+      // set as always-empty — the screen must call only when
+      // something changed.
+      return rejectWith('E_VALIDATION', 'errors.validation', {
+        key: 'changes',
+        value: '',
+        reason: 'at least one change is required',
+      })
+    }
     const parsed: { change: SettingChange; canonical: string }[] = []
+    const seen = new Set<string>()
     for (const change of changes) {
-      const shape = SETTING_VALUE_SHAPES.get(change.key)
-      if (!shape) {
-        return rejectWith('E_VALIDATION', 'validation.unknown_setting', { key: change.key })
+      const validate = SETTING_VALUE_VALIDATORS.get(change.key)
+      if (!validate) {
+        return rejectWith('E_VALIDATION', 'errors.validation', {
+          key: change.key,
+          value: change.value,
+          reason: 'unknown setting key (spec 6.5)',
+        })
+      }
+      if (seen.has(change.key)) {
+        // A JSON object would collapse duplicates silently
+        // (last-wins); the list shape makes them visible, and visible
+        // means rejected — before this entry's own value parses.
+        return rejectWith('E_VALIDATION', 'errors.validation', {
+          key: change.key,
+          value: change.value,
+          reason: 'the same key appears more than once',
+        })
       }
       let value: unknown
       try {
         value = JSON.parse(change.value)
       } catch {
-        return rejectWith('E_VALIDATION', 'validation.invalid_setting_json', {
+        // The real reason wraps the serde detail in this fixed
+        // sentence; the mock's engine text is transport-local, so the
+        // sentence stands alone (the recorded approximation).
+        return rejectWith('E_VALIDATION', 'errors.validation', {
           key: change.key,
+          value: change.value,
+          reason: 'the value is not valid JSON',
         })
       }
-      if (!shape(value)) {
-        return rejectWith('E_VALIDATION', 'validation.invalid_setting_value', {
+      const reason = validate(value)
+      if (reason !== null) {
+        return rejectWith('E_VALIDATION', 'errors.validation', {
           key: change.key,
+          value: change.value,
+          reason,
         })
       }
+      seen.add(change.key)
       // Store the CANONICAL form (the `SettingItem.value` contract: "the
       // exact form stored and re-read") — not the caller's spelling: the
       // extra hints re-serialize in struct order (`enabled`, `position`).
@@ -2227,7 +2418,7 @@ export const mockCommands: IpcCommands = {
    * `activity_list` (§7.10/§7.7): the boundary validates exactly like the
    * real command (`validated_activity_query`): limit 1..=500 (default 50),
    * offset ≥ 0, DB-002-shaped date bounds, a non-inverted range, actions
-   * within the closed 25-member vocabulary, result within {ok, error,
+   * within the closed 26-member vocabulary, result within {ok, error,
    * skipped} — every rejection is `E_VALIDATION` naming field/value/reason.
    * Then: every filter combines with AND; LOG-005 keeps diagnostics out
    * unless `include_diagnostic` explicitly opts in; newest first (`ts`
@@ -2237,7 +2428,7 @@ export const mockCommands: IpcCommands = {
   async activityList(query) {
     const limit = query.limit ?? DEFAULT_PAGE_LIMIT
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_LIMIT) {
-      return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'limit',
         value: String(limit),
         reason: `must be between 1 and ${MAX_PAGE_LIMIT}`,
@@ -2245,7 +2436,7 @@ export const mockCommands: IpcCommands = {
     }
     const offset = query.offset ?? 0
     if (!Number.isInteger(offset) || offset < 0) {
-      return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'offset',
         value: String(offset),
         reason: 'must be 0 or greater',
@@ -2254,7 +2445,7 @@ export const mockCommands: IpcCommands = {
     for (const field of ['from_ts', 'to_ts'] as const) {
       const bound = query[field]
       if (bound !== null && bound !== undefined && !isDb002Shape(bound)) {
-        return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+        return rejectWith('E_VALIDATION', 'errors.validation', {
           field,
           value: bound,
           reason: 'must be a DB-002 UTC timestamp (YYYY-MM-DDTHH:MM:SS.sssZ)',
@@ -2264,7 +2455,7 @@ export const mockCommands: IpcCommands = {
     const from = query.from_ts ?? null
     const to = query.to_ts ?? null
     if (from !== null && to !== null && from > to) {
-      return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'from_ts',
         value: from,
         reason: 'the range is inverted: from_ts is later than to_ts',
@@ -2274,7 +2465,7 @@ export const mockCommands: IpcCommands = {
     if (actions !== null) {
       for (const action of actions) {
         if (!ACTION_MEMBERS.includes(action)) {
-          return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+          return rejectWith('E_VALIDATION', 'errors.validation', {
             field: 'actions',
             value: action,
             reason: 'unknown action',
@@ -2284,7 +2475,7 @@ export const mockCommands: IpcCommands = {
     }
     if (query.result !== null && query.result !== undefined) {
       if (query.result !== 'ok' && query.result !== 'error' && query.result !== 'skipped') {
-        return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+        return rejectWith('E_VALIDATION', 'errors.validation', {
           field: 'result',
           value: query.result,
           reason: 'must be ok, error or skipped',
@@ -2345,14 +2536,20 @@ export const mockCommands: IpcCommands = {
 
   /**
    * `db_restore_backup` (§7.10/§10): a known copy resolves (the mock has
-   * nothing to reopen, so the store is untouched); an unknown name is the
-   * boundary's `E_VALIDATION`.
+   * nothing to reopen, so the store is untouched); an unknown name is
+   * the recovery module's own `InvalidBackupName::Missing` envelope —
+   * `errors.validation` with the selection in `name` and the reason
+   * word (T-394's audit D: the mock's invented `backup_name` param and
+   * `validation.unknown_backup` key are retired). The name-shape gates
+   * (separators, staging suffix, non-copy names) stay unmodelled — the
+   * documented trusted-strings posture.
    */
   async dbRestoreBackup(backupName) {
     const known = mockState().backups.some((b) => b.name === backupName)
     if (!known) {
-      return rejectWith('E_VALIDATION', 'validation.unknown_backup', {
-        backup_name: backupName,
+      return rejectWith('E_VALIDATION', 'errors.validation', {
+        name: backupName,
+        reason: 'no such copy',
       })
     }
     return null
@@ -2402,7 +2599,7 @@ export const mockCommands: IpcCommands = {
     const state = mockState()
     const index = state.exclusions.findIndex((row) => row.id === id)
     if (index === -1) {
-      return rejectWith('E_VALIDATION', 'validation.invalid_value', {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'id',
         value: id,
         reason: 'no exclusion with this id',
@@ -2802,133 +2999,292 @@ export const mockCommands: IpcCommands = {
 
   /**
    * `sync_run` (§7.10, §9.4; T-118): a stand-in over the mock state,
-   * not a pipeline mirror (D-108's limits posture): no library or
-   * assignment state exists here, so no build is possible — every
-   * AVAILABLE active project is `written` (its `dirty` flag and both
-   * §5.7 watch markings clear and `lastSyncedAt` stamps, readable
-   * back through `projectsList` — the mock twin of the backend's
-   * after-sync pass), every UNAVAILABLE one skips with `E_PROJECT_UNAVAILABLE` (D-09:
-   * skipped, never stopping the run), and the run journals the
-   * `sync.run_started` bracket opener (T-124/D-223), one
-   * `sync.project_result` per project plus the `sync.run_finished`
-   * summary (the helper's `sync_run_id` stays null and its entries name
-   * no entity — the mock journal has no run link, a documented
-   * approximation; the backend's backup-creation and abort entries are
-   * likewise not modelled — the stand-in's follow-up class). The D-25
-   * `needsConfirmation` arm and the `E_SYNC_RUNNING` refusal are not
-   * modelled (no builds, no flag state): the `confirmEmpty` argument
-   * is accepted and ignored (hence no named parameter).
+   * not a pipeline mirror (D-108's limits posture) — but the run's
+   * USER-SHAPED structure is mirrored (T-394's batch alignment): the
+   * flag guard over a live window (a second start inside it is the
+   * typed `E_SYNC_RUNNING` refusal, the scanStart twin), phase 1's
+   * per-row decisions, the D-25 empty-build gate (`confirm_empty`
+   * honored; the answer is `needsConfirmation` in `sort_order`, the
+   * run row terminal `aborted`, nothing written, and — the gate's own
+   * recorded reading — NO closing journal entry), the one cancel
+   * consultation before the point of no return (a latched cancel
+   * answers the `aborted` SUMMARY and journals `sync.run_cancelled`,
+   * T-337/D-234's shape), and phase 3's write step with the full
+   * verdict vocabulary: `written` clears the §5.7 markings and stamps,
+   * `unchanged` (a row whose target matches its build — the row-flag
+   * twin of phase 1 step 5) counts as good and takes phase 4's stamp,
+   * `failed` (a refused write) stops one project, never the run
+   * (OUT-020: its state keeps its previous values), `skipped` for the
+   * unavailable. The finish is the store's counted rule over
+   * written+unchanged (`success`/`partial`/`failed`, the empty run
+   * message), and every sync entry carries the run id — the
+   * run-level ones name the run through the `sync_run` entity
+   * (T-124's absorbed journal depth). NOT modelled: the error abort's
+   * `sync.run_aborted` entry (the stand-in has no `Err` path after
+   * its phase 0), phase 2's backups, and the build itself (no library
+   * state — the rows' verdict facts are the test-driven flags).
    */
-  async syncRun(): Promise<SyncRunOutcome_Serialize> {
+  async syncRun(confirmEmpty: boolean | null): Promise<SyncRunOutcome_Serialize> {
     const state = mockState()
-    // The run's start bracket (T-124/D-223): the real backend journals
-    // `sync.run_started` in phase 0's record transaction — the mock
-    // mirrors the member here so the Activity data the mock serves
-    // shows the run beginning. The stand-in's documented limits stand
-    // (no `sync_run_id` on its entries, no backup or abort shapes —
-    // its own follow-up class).
-    journal('sync.run_started')
-    const rows = [...state.projects]
-      .filter((row) => row.state === 'active')
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-    const now = new Date().toISOString()
-    const runId = freshRowId()
-    const projects = rows.map((row) => {
-      const target = mockTargetPath(row)
-      if (!row.available) {
-        journal('sync.project_result', {
-          level: 'warn',
+    // The flag guard precedes everything (the real phase 0's first
+    // act): with a run live, "wait" is the answer whatever the input.
+    if (state.syncing) {
+      return rejectWith('E_SYNC_RUNNING', 'errors.sync_running')
+    }
+    state.syncing = true
+    state.syncCancelled = false
+    state.syncPastNoReturn = false
+    try {
+      const runId = freshRowId()
+      const startedAt = new Date().toISOString()
+      // Phase 0's bracket opener (T-124/D-223): info/user/ok, the
+      // `sync_run` entity, the run id on the column.
+      journal('sync.run_started', { entityType: 'sync_run', entityId: runId, syncRunId: runId })
+      // Phase 1 over the active rows in `sort_order`: the per-row
+      // decision — unavailable skips, a matching target is unchanged
+      // (phase 1 step 5's own conjunction: the D-24/ALG-033 rule
+      // needs the `sync.skip_identical` setting too — off, the run
+      // rewrites the matching file like any other), everything else
+      // is ready for the write step.
+      const skipIdentical = settingBool(state.settings, 'sync.skip_identical')
+      const rows = [...state.projects]
+        .filter((row) => row.state === 'active')
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+      type RowVerdict = 'skipped' | 'unchanged' | 'ready'
+      const decided = new Map<MockProjectRow, RowVerdict>()
+      for (const row of rows) {
+        decided.set(
+          row,
+          !row.available
+            ? 'skipped'
+            : row.targetMatchesBuild && skipIdentical
+              ? 'unchanged'
+              : 'ready',
+        )
+      }
+      const confirmation = rows
+        .filter((row) => decided.get(row) === 'ready' && row.emptyBuildOverNonEmptyFile)
+        .map((row) => row.id)
+      // The live window (the scanStart pattern): the yield is what
+      // makes `syncCancel` and the second-start guard observable.
+      await Promise.resolve()
+      // The D-25 gate (§9.4 phase 1 step 6): a non-empty confirmation
+      // list without the flag stops the run BEFORE the backups — the
+      // aborted row is the command's recorded reading of "changes
+      // nothing" (§9.4's phrase is about the target files), and the
+      // gate journals nothing: it is a question, not a cancel, and
+      // the decline rides no code path.
+      if (confirmation.length > 0 && confirmEmpty !== true) {
+        const summary = abortedSummaryOf(
+          runId,
+          startedAt,
+          rows,
+          decided,
+          `awaiting the empty-build confirmation for ${confirmation.length} project(s) (D-25)`,
+        )
+        state.lastSyncRun = { summary, errorCode: null }
+        return { outcome: 'needsConfirmation', projects: confirmation }
+      }
+      // The one cancel consultation (the point §9.4 phase 2 step 3
+      // names): a cancel latched inside the window stops the run —
+      // the D-131 tail shape (the row `aborted`, phase 1's verdicts
+      // stay) answering the `aborted` summary, with the stop's own
+      // journal claim (the T-337/D-234 entry, the entity and id set).
+      if (state.syncCancelled) {
+        journal('sync.run_cancelled', {
           result: 'skipped',
+          entityType: 'sync_run',
+          entityId: runId,
+          syncRunId: runId,
+        })
+        const summary = abortedSummaryOf(
+          runId,
+          startedAt,
+          rows,
+          decided,
+          'cancelled by the user before the backups',
+        )
+        state.lastSyncRun = { summary, errorCode: null }
+        return { outcome: 'completed', summary }
+      }
+      state.syncPastNoReturn = true
+      // The point of no return is PASSED. The write window: a cancel
+      // latching here is the `tooLate` arm (the run finishes on its
+      // own — nothing consults the latch again).
+      await Promise.resolve()
+      // Phases 3+4 (the write step and the finish, one synchronous
+      // tail): per-project verdicts, then the counted finish.
+      const now = new Date().toISOString()
+      const projects: SyncRunSummary_Serialize['projects'] = rows.map((row) => {
+        const target = mockTargetPath(row)
+        const verdict = decided.get(row)
+        if (verdict === 'skipped') {
+          journal('sync.project_result', {
+            level: 'warn',
+            result: 'skipped',
+            entityType: 'project',
+            entityId: row.id,
+            projectId: row.id,
+            syncRunId: runId,
+          })
+          return {
+            project_id: row.id,
+            status: 'skipped',
+            target_path: target,
+            error_code: 'E_PROJECT_UNAVAILABLE',
+            error_message: 'the mock row is marked unavailable',
+          }
+        }
+        if (verdict === 'ready' && row.writeFails) {
+          // §9.4 phase 3 step 3: the failed write stops ONE project —
+          // the row keeps its previous sync state (OUT-020), the run
+          // takes the next project. The code is the write step's own
+          // class (`write_code`, sync_phase3.rs: E_WRITE_FAILED /
+          // E_DISK_FULL / E_FILE_LOCKED / E_VERIFY_FAILED — the
+          // phase-1 rights code E_NO_WRITE_ACCESS is a SKIP verdict's,
+          // never a failed row's).
+          journal('sync.project_result', {
+            level: 'error',
+            result: 'error',
+            entityType: 'project',
+            entityId: row.id,
+            projectId: row.id,
+            syncRunId: runId,
+          })
+          return {
+            project_id: row.id,
+            status: 'failed',
+            target_path: target,
+            error_code: 'E_WRITE_FAILED',
+            error_message: 'the mock row is flagged to refuse the write step',
+          }
+        }
+        // Written or unchanged: the file matches its build again, so
+        // the §5.7 markings clear with `dirty` (the mock twin of the
+        // backend's after-sync pass, D-137/D-144) and the sync stamps
+        // (phase 4's unchanged stamps, the one instant for both).
+        // The lost-watch notice deliberately does NOT clear: the
+        // backend's after-sync full pass re-arms every wanted
+        // directory, and a standing refusal (the watch budget) simply
+        // refuses again — the class is a fact about the WATCH, not
+        // about the file's content (D-155).
+        row.dirty = false
+        row.externalChanged = false
+        row.fileDeleted = false
+        row.lastSyncedAt = now
+        journal('sync.project_result', {
+          entityType: 'project',
+          entityId: row.id,
           projectId: row.id,
+          syncRunId: runId,
         })
         return {
           project_id: row.id,
-          status: 'skipped',
+          status: verdict === 'unchanged' ? 'unchanged' : 'written',
           target_path: target,
-          error_code: 'E_PROJECT_UNAVAILABLE',
-          error_message: 'the mock row is marked unavailable',
+          error_code: null,
+          error_message: null,
         }
+      })
+      // The store's counted verdict over the finished rows (§9.4's
+      // rule): written+unchanged are the good half; all good (the
+      // empty run included) is `success`, none is `failed`, between
+      // is `partial`.
+      const written = projects.filter((entry) => entry.status === 'written').length
+      const unchanged = projects.filter((entry) => entry.status === 'unchanged').length
+      const skipped = projects.filter((entry) => entry.status === 'skipped').length
+      const failed = projects.filter((entry) => entry.status === 'failed').length
+      const good = written + unchanged
+      const verdict = good === projects.length ? 'success' : good === 0 ? 'failed' : 'partial'
+      // The finish entry's level/result pair (the phase-4 shape):
+      // success is the routine good run, partial warn/skipped, failed
+      // error/error.
+      const finishShape =
+        verdict === 'success'
+          ? { level: 'info' as const, result: 'ok' as const }
+          : verdict === 'partial'
+            ? { level: 'warn' as const, result: 'skipped' as const }
+            : { level: 'error' as const, result: 'error' as const }
+      journal('sync.run_finished', {
+        ...finishShape,
+        entityType: 'sync_run',
+        entityId: runId,
+        syncRunId: runId,
+      })
+      const summary: SyncRunSummary_Serialize = {
+        run_id: runId,
+        verdict,
+        started_at: startedAt,
+        finished_at: now,
+        projects_total: projects.length,
+        projects_written: written,
+        projects_unchanged: unchanged,
+        projects_skipped: skipped,
+        projects_failed: failed,
+        details: projects.length === 0 ? 'no active projects to synchronize' : null,
+        projects,
       }
-      // The after-sync row update, mock twin of the backend's
-      // post-sync pass (D-137/D-144): a written file matches its
-      // build again, so the §5.7 markings clear with `dirty` — the
-      // real `state://file-changed` diff would carry the clearing.
-      // The lost-watch notice deliberately does NOT clear: the
-      // backend's after-sync full pass re-arms every wanted
-      // directory, and a standing refusal (the watch budget) simply
-      // refuses again — the class is a fact about the WATCH, not
-      // about the file's content (D-155).
-      row.dirty = false
-      row.externalChanged = false
-      row.fileDeleted = false
-      row.lastSyncedAt = now
-      journal('sync.project_result', { projectId: row.id })
+      // The one-run memory the two sync reads serve (T-121): the
+      // stand-in writes no run rows, so `syncStatus`/`syncLastResult`
+      // answer from this verbatim copy of the answer. The run-level
+      // code is always `null` — the stand-in has no abort paths.
+      // MAIN-027's rule mirrored: only a `success` verdict moves the
+      // last-success time.
+      state.lastSyncRun = { summary, errorCode: null }
+      if (verdict === 'success') {
+        state.lastSyncSuccessAt = now
+      }
       return {
-        project_id: row.id,
-        status: 'written',
-        target_path: target,
-        error_code: null,
-        error_message: null,
+        outcome: 'completed',
+        summary,
       }
-    })
-    const written = projects.filter((entry) => entry.status === 'written').length
-    const skipped = projects.filter((entry) => entry.status === 'skipped').length
-    const verdict = skipped === 0 ? 'success' : written > 0 ? 'partial' : 'failed'
-    journal('sync.run_finished', {
-      level: verdict === 'success' ? 'info' : 'warn',
-      result: verdict === 'success' ? 'ok' : 'skipped',
-    })
-    const summary = {
-      run_id: runId,
-      verdict,
-      started_at: now,
-      finished_at: now,
-      projects_total: projects.length,
-      projects_written: written,
-      projects_unchanged: 0,
-      projects_skipped: skipped,
-      projects_failed: 0,
-      details: projects.length === 0 ? 'no active projects to synchronize' : null,
-      projects,
-    }
-    // The one-run memory the two sync reads serve (T-121): the
-    // stand-in writes no run rows (the documented limit above), so
-    // `syncStatus`/`syncLastResult` answer from this verbatim copy of
-    // the answer. The run-level code is always `null` — the stand-in
-    // has no abort paths. MAIN-027's rule mirrored: only a `success`
-    // verdict moves the last-success time.
-    state.lastSyncRun = { summary, errorCode: null }
-    if (verdict === 'success') {
-      state.lastSyncSuccessAt = now
-    }
-    return {
-      outcome: 'completed',
-      summary,
+    } finally {
+      // The flag guard's RAII posture (the phase-0 guard's drop is
+      // §9.4's own reset): every exit — the gate, the cancel stop,
+      // the finish — frees the window and clears the latch and the
+      // mark.
+      state.syncing = false
+      state.syncCancelled = false
+      state.syncPastNoReturn = false
     }
   },
 
   /**
    * `sync_cancel` (§7.10, §9.4 phase 2 step 3; T-120): the mock twin
-   * of the live-run latch — with the documented limit that the mock
-   * `syncRun` stand-in is SYNCHRONOUS, so no live-run window exists
-   * and the slot this command would read is always empty: every call
-   * answers `nothingToCancel` and converges on the re-send (the
-   * stale-click race the real backend's arm protects). The `cancelled`
-   * and `tooLate` arms need a live run — the mock models neither,
-   * exactly like the `E_SYNC_RUNNING` gate and the D-25 confirmation
-   * the `syncRun` stand-in already documents as not modelled.
+   * of the live-run latch, over the run stand-in's own window
+   * (T-394): with a run live BEFORE its consultation the latch lands
+   * and the answer is `cancelled` — ADVISORY, exactly like the real
+   * variant's doc: a run stopped before the consultation (the D-25
+   * gate answers first, the mock checks the gate before the window
+   * opens) ignores the latch, and the run's OWN answer — the
+   * summary — is the authoritative outcome in every case; this
+   * command names the state it acted on. After the point-of-no-return
+   * mark the answer is `tooLate` (the latch still lands — the
+   * harmless no-op a token nobody consults again defines, and the
+   * run finishes on its own); with nothing live it is the documented
+   * idempotent no-op (the stale-click race must not error).
    */
   async syncCancel(): Promise<SyncCancelOutcome> {
-    return { outcome: 'nothingToCancel' }
+    const state = mockState()
+    if (!state.syncing) {
+      return { outcome: 'nothingToCancel' }
+    }
+    // The real command latches unconditionally before its knowledge
+    // read (the tooLate arm's own "still latched" posture).
+    state.syncCancelled = true
+    if (state.syncPastNoReturn) {
+      return { outcome: 'tooLate' }
+    }
+    return { outcome: 'cancelled' }
   },
 
   /**
    * `sync_status` (§7.10, MAIN-024…027; T-121): the mock twin of the
    * panel's cold-start read, served from the stand-in's own memory
-   * and the row flags — with the documented limits: `is_running` is
-   * always `false` (the `syncRun` stand-in is SYNCHRONOUS, so no
-   * live-run window exists — the same limit `syncCancel` documents),
-   * and the time facts come from the one-run memory, not a run
+   * and the row flags — with the documented limits: `is_running`
+   * reads the run stand-in's live flag (T-394's window — the real
+   * command reads the managed sync flag, `sync_reads.rs`), and the
+   * time facts come from the one-run memory, not a run
    * history (MAIN-027's "newest success run" is approximated by the
    * last-success time the stand-in itself moved; the seeded world
    * carries none, so a fresh mock answers `null`). The dirty count
@@ -2939,7 +3295,7 @@ export const mockCommands: IpcCommands = {
     const state = mockState()
     const dirtyProjects = state.projects.filter((row) => row.state === 'active' && row.dirty).length
     return {
-      is_running: false,
+      is_running: state.syncing,
       last_success_finished_at: state.lastSyncSuccessAt,
       last_attempt_partial: state.lastSyncRun?.summary.verdict === 'partial',
       dirty_projects: dirtyProjects,
@@ -2952,8 +3308,11 @@ export const mockCommands: IpcCommands = {
    * one-run memory — `noRuns` before any mock run (the stand-in
    * writes no run rows, its documented limit; a reset clears the
    * memory the same way), the remembered summary verbatim afterwards,
-   * with the run-level `error_code` always `null` (the stand-in has
-   * no abort paths — its per-project rows carry their own codes).
+   * with the run-level `error_code` always `null`: the stops the
+   * stand-in models are the USER-shaped ones, whose empty §10
+   * literal the D-138 first-reader seam collapses to "no code"; the
+   * error abort's coded entry (`sync.run_aborted`) stays unmodelled,
+   * and the per-project rows carry their own codes either way.
    */
   async syncLastResult(): Promise<SyncLastResult_Serialize> {
     const state = mockState()
@@ -2977,8 +3336,9 @@ export const mockCommands: IpcCommands = {
    * the call is accepted (the latch records it, the converging
    * re-send answers the same `null` the real double-click arm gives)
    * and nothing else in the mock store changes — the wait has no
-   * mock meaning (the `syncRun` stand-in is synchronous, no write is
-   * ever in flight).
+   * mock meaning (the run stand-in's write tail is not interceptable:
+   * no close machinery exists to wait on it, T-394's window serves
+   * the gate and cancel arms only).
    */
   async syncConfirmExit(): Promise<null> {
     mockState().exitConfirmed = true
@@ -2986,48 +3346,94 @@ export const mockCommands: IpcCommands = {
   },
 
   /**
-   * `update_cancel` (§7.10, T-372): the mock has no in-flight request —
-   * `updateCheck` resolves immediately — so the honest twin is the real
-   * command's idempotent no-op. UI tests can still exercise a stale close
-   * without inventing an error or a cancellation state.
+   * `update_cancel` (§7.10, T-372): with a check live the latch lands
+   * inside its window (T-394's `scanCancelled` twin) and the check
+   * answers the payload-less `cancelled` outcome; with nothing live
+   * it is the real command's idempotent no-op — the stale window
+   * close latches nothing and must not poison a LATER check. The
+   * startup sim's state is deliberately NOT touched here: the mock
+   * has no live startup task for the real slot's `Cancelled`
+   * publication to describe, and the sim is the tests' seam.
    */
   async updateCancel(): Promise<null> {
+    const state = mockState()
+    if (state.updateChecking) {
+      state.updateCheckCancelled = true
+    }
     return null
   },
 
   /**
    * `update_check` (§7.10 System module, UPD-001/002; T-134/T-372):
-   * the About window's on-demand check. The mock layer has no network and
-   * no feed, so the deterministic verdict is the real command's UP-TO-DATE
-   * arm, now carried by the explicit `completed` outcome. A future update
-   * card test that needs `available` changes this shared verdict helper.
+   * the About window's on-demand check. The mock layer has no network
+   * and no feed, so the deterministic verdict is the real command's
+   * UP-TO-DATE arm, carried by the explicit `completed` outcome; the
+   * one-yield window is what makes `updateCancel` observable
+   * mid-check (T-394) — a latched cancel answers `cancelled` (the
+   * protocol state, never an error envelope and never a false
+   * up-to-date result). The latch is the mock's simplification of
+   * the real per-token slot: a check starting clears it, so in an
+   * overlapping-checks race a cancel latched against one check can
+   * be erased by the next (the real slot keeps per-token latches) —
+   * a contrived composition the documented stand-in does not model.
+   * A future update card test that needs
+   * `available` changes the shared settled-verdict helper in
+   * `state.ts`.
    */
   async updateCheck(): Promise<UpdateCheckOutcomeWire> {
-    return { outcome: 'completed', result: upToDateUpdate() }
+    const state = mockState()
+    state.updateChecking = true
+    state.updateCheckCancelled = false
+    try {
+      // The inter-step yield is the seam `updateCancel` lands through.
+      await Promise.resolve()
+      if (state.updateCheckCancelled) {
+        return { outcome: 'cancelled' }
+      }
+      return { outcome: 'completed', result: settledUpToDateUpdate() }
+    } finally {
+      state.updateChecking = false
+      state.updateCheckCancelled = false
+    }
   },
 
   /**
-   * `update_startup_status` (§7.10, T-372): a settled deterministic
-   * startup verdict for the future About badge. Production starts at
-   * `notStarted` and publishes the real gate/check outcome; the mock has no
-   * startup task, so it serves the same network-free up-to-date hand as
-   * `updateCheck` without a second request.
+   * `update_startup_status` (§7.10, T-372): the six-literal wire
+   * answer read from the sim state (T-394, the `applyMockAvailability`
+   * posture — the command READS, it never advances). The undriven
+   * default is the deterministic settled verdict (the completed
+   * up-to-date arm — the mock has no startup task, no gate to read
+   * and no feed), the same fact `updateCheck` answers; tests drive
+   * the other five literals through `setMockStartupUpdateStatus`,
+   * standing in for the session tail that publishes the real
+   * verdict.
    */
   async updateStartupStatus(): Promise<UpdateStartupStatusWire> {
-    return { status: 'completed', result: upToDateUpdate() }
+    // A shallow copy: the sim state is the mock's OWN memory, and a
+    // caller mutating the ANSWER must not rewrite it (the wire
+    // answer is a snapshot posture, review round 1's P3-7).
+    return { ...mockState().startupUpdateStatus }
   },
 
   /**
    * `update_install` (§7.10 System module, UPD-003/UPD-006; T-135):
-   * the mock has no feed, signer or OS installer, so it models the
-   * command's confirmation protocol rather than a real installation.
-   * `null`/`false` asks for confirmation and starts nothing; `true`
-   * returns the successful installed arm for About-card UI tests. The
-   * real command's signed-artifact and failure arms live in the Rust
-   * loopback battery.
+   * the mock models the command's confirmation protocol and the
+   * settled-feed fact, not a real installer: `null`/`false` asks for
+   * confirmation and starts nothing; the confirmed call re-checks the
+   * feed the sim describes — deterministically up-to-date, so the
+   * honest default answer is `upToDate` (the stale-check arm: nothing
+   * downloaded, no success claimed), and `installed` needs the driven
+   * update fact (`installFindsUpdate`). The real `E_SYNC_RUNNING`
+   * gate is deliberately NOT modelled (T-394's recorded decision, the
+   * header): the mock run's window exists for the run's own gate, and
+   * no other command reads it. The real signed-artifact and failure
+   * arms live in the Rust loopback battery.
    */
   async updateInstall(confirmed: boolean | null): Promise<UpdateInstallOutcomeWire> {
-    return { outcome: confirmed === true ? 'installed' : 'needsConfirmation' }
+    if (confirmed !== true) {
+      return { outcome: 'needsConfirmation' }
+    }
+    return { outcome: mockState().installFindsUpdate ? 'installed' : 'upToDate' }
   },
 
   // -------------------------------------------------------------------------
@@ -3755,7 +4161,13 @@ export const mockCommands: IpcCommands = {
   /**
    * `backup_save` (§7.10, BKP-012): exports the id-addressed copy —
    * the mock answers the would-be destination path; the refusals are
-   * the real shapes.
+   * the real shapes (checked in the real order: the row, then the
+   * status — the dialog comes last). The real command's third answer,
+   * `None` ("the user cancelled the dialog"), is drivable through the
+   * one-shot `backupExportCancelled` latch (T-394's dialog stand-in:
+   * the OS save dialog is not model-able in a browser mock — the
+   * latch IS the dialog's answer for exactly one export, consumed on
+   * use, and only an export that passes both gates reaches it).
    */
   async backupSave(id) {
     const state = mockState()
@@ -3770,6 +4182,11 @@ export const mockCommands: IpcCommands = {
       return rejectWith('E_RESTORE_SOURCE_MISSING', 'errors.restore_source_missing', {
         status: row.status,
       })
+    }
+    if (state.backupExportCancelled) {
+      // The dialog stand-in consumed: the user cancelled this one.
+      state.backupExportCancelled = false
+      return null
     }
     return `/home/dev/exports/${suggestedExportName(row.backup_path)}`
   },
@@ -3864,6 +4281,20 @@ async function runMockScan(root: string): Promise<ScanRunOutcomeWire> {
   }
 }
 
+/** One §6.5 boolean setting's current value (`false` when unset or
+ * malformed — the value rides the wire as canonical JSON text, the
+ * `SettingItem.value` contract; the store's own parse accepts only
+ * the boolean kind for a boolean key). */
+function settingBool(settings: SettingItem[], key: string): boolean {
+  const found = settings.find((item) => item.key === key)
+  if (!found) return false
+  try {
+    return JSON.parse(found.value) === true
+  } catch {
+    return false
+  }
+}
+
 /** One §6.5 string-list setting's current values ([] when unset or
  * malformed — the value rides the wire as canonical JSON text, the
  * `SettingItem.value` contract). */
@@ -3879,5 +4310,3 @@ function settingStrings(settings: SettingItem[], key: string): string[] {
     return []
   }
 }
-
-export { SETTING_VALUE_SHAPES }
