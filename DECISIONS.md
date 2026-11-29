@@ -46885,3 +46885,108 @@ pre-existing warnings), format:check, typecheck, vitest 1576 passed
 (63 files; the two suites contribute 47: +2 the showPicker pin and
 the changed+unavailable parity pin). No cargo — the diff touches no
 Rust.
+
+### D-312 — T-162 closes as a NO-DELTA record: the scheme-B marker-block copy card's whole acceptance surface was already live in the base (T-160/D-289 + T-161/D-304), verified item by item against the installed sources — the cycle lands as this evidence record, not a code change — 2026-11-29
+
+Problem: the board card «[Фронтенд] Добавить кнопку Copy marker block для
+схемы B» (copy the ready D-19 marker block to the clipboard; the
+explanation that the app does not insert the markers itself; §7.5 Scheme
+B, D-19, OUT-B-001…006; done when a component test of the clipboard
+content; dependent on the T-160 settings card) was dispatched as a
+dev-cycle task, but the worktree base (the branch point e6e498c — main
+had already advanced to c816a37 by the time of this record; that diff
+touches only DECISIONS.md and docs/spec.md's MAIN-032 sentence, so every
+cited file is byte-identical on main and the finding holds there too)
+already contains every item of that acceptance surface:
+
+- **The button.** `SchemeFields.vue:220-228`: the scheme-B block renders
+  `Copy marker block` (`projects.settings.copyMarkers`) and its click
+  calls `copyMarkerBlock(markerBlock())` through the shared
+  `useCopyFeedback` extraction at PRJ-008's 1.5 s, with the
+  visually-hidden `role="status"` announcement (the button sits outside
+  the live region). Live since T-160/D-289 ("the two copy buttons over
+  the M5 extraction"); the T-366 skeleton had carried the inert markup
+  and the catalog key since b1ed19a (`git log -S copyMarkers`).
+- **The copied payload.** `settings-facts.ts:136-149`: `markerBlock()`
+  returns the D-19 pair, each marker on its own line —
+  `<!-- EUNOMIASYNC:BEGIN -->\n<!-- EUNOMIASYNC:END -->` — with the
+  literals themselves pinned at `settings-facts.spec.ts:191-193`.
+- **The explanation.** `SchemeFields.vue:219` renders
+  `projects.settings.schemeBHint`: "The file must contain exactly one
+  marker pair, each marker on its own line; the app does not insert them
+  itself." The app-does-not-insert clause is the card's second sentence
+  verbatim; it matches the frozen mock-up's hint byte for byte
+  (docs/prototype/index.html `ps-scheme-b`, ~3055-3062), and it carries
+  the same RULE as §7.5's sentence (docs/spec.md:531 — "does not insert
+  the markers by itself") rather than its exact bytes (round-1 P3-1).
+- **The AC — the component test of the clipboard content.** Present at
+  two levels over the house clipboard oracle (the `writeText` spy —
+  happy-dom has no real OS clipboard, the D-289 useCopy precedent): the
+  block level `SchemeFields.spec.ts:313-326` (click → `writeText` pinned
+  to the exact pair + the "Copied" feedback) landed by T-161/D-304 ("the
+  two copy payloads"); the window level `ProjectSettingsDialog.spec.ts:568-582`
+  (the exact marker literal through the mounted settings window) plus the
+  failed arm with its announcement at `:533-549` landed by T-160/D-289.
+- **The supporting truthing.** Help article 04
+  (src/components/help/articles/04-schemes-a-b-c.md:11) and the limits
+  article (08-limits-and-common-errors.md:7) name the button; the DEV
+  showcase (src/dev/showcases/SettingsSchemeBShowcase.vue) mounts the
+  live window on the scheme-B seed project; the seed's sync hint names it
+  (src/dev/seed/sync.ts:44); docs/manual-smoke.md:1075,1113 document it.
+
+Solution: no code change. Manufacturing a delta (a redundant test, a
+cosmetic edit) to justify a dev-cycle commit would violate the rules the
+card itself is governed by (every test ties to the task; no useless
+tests; docs must not lie — a fabricated "landing" is the worst kind of
+lie). The dependency card over-delivered: T-160 implemented the button as
+part of the scheme-conditional blocks, T-161 carried the block-level
+clipboard-content pin, so the card's premise (the button awaiting its
+card) no longer matches the tree. Verification performed on the base
+tree, read-only: the three relevant suites pass (`vitest run
+SchemeFields.spec.ts ProjectSettingsDialog.spec.ts settings-facts.spec.ts`
+— 76 passed, 3 files); `grep -rn 'T-162' docs/ src/ e2e/` finds nothing
+to true up (rule 11 clean — no doc claims this card pending); the
+prototype carries exactly one "Copy marker block" BUTTON (the project
+settings modal — its other three occurrences, app.js:3637/4683/4729, are
+prose references in the demo's seed/help strings; round-1 P3-2), so no
+second surface is missing — the defaults section's
+marker-less copy is T-206's recorded scope anyway (D-304 reading 6), and
+scheme C's snippet button is T-163's separate card. Process: the md-only
+exception (AGENTS.local.md, owner ruling 2026-11-22) governs this record
+— the diff touches ONLY this DECISIONS.md append; the test suites are NOT
+re-run as a check chain (stated per the ruling; prettier/format checks
+still apply); ONE review round on the first available model
+(opencode-go/deepseek-v4.1-flash) audits the FINDING — the reviewer's
+assignment is to falsify the no-delta claim against the tree — and the
+second round is waived. Disposition for the orchestrator: the card is
+closable as done-by-the-dependency (T-160/T-161 carry the substance, this
+record carries the evidence); the recommended board action is DONE with a
+comment citing D-312, per the owner's flow. No mutations: a no-code
+record has no code to mutate. The honesty note (round-1 P3-3): no DIRECT
+mutation covers the scheme-B marker payload pins — D-289's M9 and
+D-304's M8 target the scheme-C copy pins, and D-304's M1 reddens the B/C
+copy pins only collaterally — but the pins are falsifiable without one:
+the pure pin holds the literal pair (settings-facts.spec.ts:191-193),
+and the component/window pins hold the exact `writeText` argument.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0/P1/P2, 5×P3, all record-precision wordings, all TAKEN by this
+amend; the reviewer falsified the no-delta claim item by item against
+the tree AND against current main (c816a37), re-ran the three cited
+suites read-only (76 passed) plus format:check, lint and typecheck, and
+confirmed the diff touches only DECISIONS.md; report
+/tmp/opencode/t-162/review-r1.md): P3-1 the "byte-identical to §7.5"
+claim overstated (same rule, different bytes) — the bullet above now
+says "carries the same RULE"; P3-2 "the prototype's only 'Copy marker
+block'" literally false (four occurrences: one button + three prose
+references) — reworded to "exactly one BUTTON"; P3-3 the mutation
+attribution wrong (D-289's M9 and D-304's M8 are scheme-C pins; no
+direct mutation covers the scheme-B payload pins) — the honesty note
+above replaces it; P3-4 the commit message conflated the failed arm
+with the content pin — the amended message separates them; P3-5 the
+base mislabelled "main @ e6e498c" (main was c816a37 by commit time;
+e6e498c is the branch point) — corrected above, the consequence checked
+by both sides (the finding holds on main). The verdict: the no-delta
+finding is TRUE, nothing of the card's scope is missing; the card is
+closable as done-by-the-dependency. Second round waived per the md-only
+exception.
