@@ -668,6 +668,177 @@ describe('useLibraryStore.assignmentsBulk', () => {
 })
 
 // ---------------------------------------------------------------------------
+// createVariant / setVariantMain — the variant commands and their folds
+// (T-193; the family answers its own records, D-283's triage, and the
+// store folds them per the D-277 posture)
+// ---------------------------------------------------------------------------
+
+/** The instruction's first non-main variant row (the mock world's). */
+function someAlternative(instruction: ReturnType<typeof someInstruction>) {
+  const variant = instruction.variants.find((candidate) => !candidate.isMain)
+  if (variant === undefined) throw new Error('world instruction has no alternative variant')
+  return variant
+}
+
+/** The store's view-model row of the instruction (mapped, by id). */
+function storeInstruction(store: ReturnType<typeof useLibraryStore>, id: string) {
+  const row = store.byId.get(id)
+  if (row === undefined || row.kind !== 'instruction') throw new Error('row left the tree')
+  return row
+}
+
+describe('useLibraryStore.createVariant', () => {
+  it('the empty arm folds the created row into the tree — the answer id, not main, empty', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const before = storeInstruction(store, instruction.id).variants.length
+
+    const outcome = await store.createVariant(instruction.id, 'Variant 9', 'empty')
+
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    const row = storeInstruction(store, instruction.id)
+    expect(row.variants.length).toBe(before + 1)
+    expect(row.variantCount).toBe(row.variants.length)
+    const created = row.variants[row.variants.length - 1]
+    expect(created?.id).toBe(outcome.variantId)
+    expect(created?.name).toBe('Variant 9')
+    expect(created?.isMain).toBe(false)
+    // The empty arm stores '' — the trivially-empty verdict.
+    expect(created?.isEmpty).toBe(true)
+  })
+
+  it('the copy_main arm inherits the CURRENT main emptiness flag — both crossings', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+
+    // Arm 1: the world's mains are filled — the copy is not empty.
+    const filled = await store.createVariant(instruction.id, 'Copy of filled', 'copy_main')
+    expect(filled.ok).toBe(true)
+    expect(storeInstruction(store, instruction.id).variants.slice(-1)[0]?.isEmpty).toBe(false)
+
+    // Arm 2: the main emptied behind the last read (through the mock's
+    // own update — an empty variant is a legal stored state), the
+    // copy inherits the EMPTY verdict.
+    const main = instruction.variants[0]!
+    await ipc.commands.variantUpdate(main.id, null, '')
+    await store.load()
+    const emptied = await store.createVariant(instruction.id, 'Copy of empty', 'copy_main')
+    expect(emptied.ok).toBe(true)
+    expect(storeInstruction(store, instruction.id).variants.slice(-1)[0]?.isEmpty).toBe(true)
+  })
+
+  it('a committed create is newer than an in-flight read — the fold survives', async () => {
+    // The setAssignment generation pin's variant twin: a read holding
+    // a pre-write snapshot must not bury the created row when it
+    // settles last (the stale payload is a REAL pre-write answer,
+    // captured before the spy — D-272's trap).
+    const real = ipc.commands.libraryGet
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+
+    const preWrite = await real(true)
+    let releasePreWrite!: (value: LibraryGetResultWire) => void
+    const gate = new Promise<LibraryGetResultWire>((resolve) => {
+      releasePreWrite = resolve
+    })
+    let gated = true
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation((includeHidden) => {
+      if (gated) {
+        gated = false
+        return gate
+      }
+      return real(includeHidden)
+    })
+
+    const inFlight = store.load() // holds the pre-write picture
+    const outcome = await store.createVariant(instruction.id, 'Late add', 'empty')
+    expect(outcome.ok).toBe(true)
+    expect(storeInstruction(store, instruction.id).variants.slice(-1)[0]?.name).toBe('Late add')
+
+    releasePreWrite(preWrite)
+    await inFlight
+
+    // The stale install skipped: the created row still stands.
+    expect(storeInstruction(store, instruction.id).variants.slice(-1)[0]?.name).toBe('Late add')
+  })
+
+  it('a refusal returns the envelope and touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const before = JSON.stringify(store.rows)
+
+    // 'Main' is taken (NOCASE): the command's own uniqueness refusal.
+    const outcome = await store.createVariant(instruction.id, 'Main', 'empty')
+
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? null : outcome.error
+    expect(error?.code).toBe('E_VALIDATION')
+    expect(error?.message_key).toBe('errors.validation')
+    expect(error?.params['field']).toBe('variant_name')
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
+describe('useLibraryStore.setVariantMain', () => {
+  it('the fold moves the flag — the promoted row up, every sibling down (DB-010)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const promoted = someAlternative(instruction)
+    const oldMain = instruction.variants[0]!
+
+    const outcome = await store.setVariantMain(promoted.id)
+
+    expect(outcome).toEqual({ ok: true })
+    const row = storeInstruction(store, instruction.id)
+    const mainFlags = row.variants.filter((variant) => variant.isMain)
+    expect(mainFlags).toHaveLength(1)
+    expect(mainFlags[0]?.id).toBe(promoted.id)
+    expect(row.variants.find((variant) => variant.id === oldMain.id)?.isMain).toBe(false)
+  })
+
+  it('re-promoting the current main is the wire no-op — the fold is idempotent', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const main = instruction.variants[0]!
+    const before = JSON.stringify(store.byId.get(instruction.id))
+
+    const outcome = await store.setVariantMain(main.id)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(JSON.stringify(store.byId.get(instruction.id))).toBe(before)
+  })
+
+  it('the LIB-036 refusal surfaces as the typed envelope naming id — nothing written', async () => {
+    // The defensive surface behind the editor's disabled star (the
+    // D-237 shape): an empty variant cannot be promoted; the envelope
+    // names `id`, and the tree keeps its flags.
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const before = JSON.stringify(store.byId.get(instruction.id))
+    const created = await ipc.commands.variantCreate(instruction.id, 'Blank', 'empty')
+
+    const outcome = await store.setVariantMain(created.id)
+
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? null : outcome.error
+    expect(error?.code).toBe('E_VALIDATION')
+    expect(error?.message_key).toBe('errors.validation')
+    expect(error?.params['field']).toBe('id')
+    expect(error?.params['value']).toBe(created.id)
+    expect(error?.params['reason']).toBe('an empty variant cannot be made the main variant')
+    expect(JSON.stringify(store.byId.get(instruction.id))).toBe(before)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Identity (R3): everything keys by id, never by a display name
 // ---------------------------------------------------------------------------
 

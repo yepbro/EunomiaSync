@@ -1,9 +1,12 @@
 // The variant list's empty-variant marking (T-191, LIB-014/D-13,
-// LIB-015): the behaviors the card's "done" names — the empty variant
-// in the list carries the dashed mark and the dimmed style, a filled
-// one carries neither, and an empty variant stays assignable. Every
-// mount drives the list through its user path (reading the rendered
-// rows, clicking a row), never through the internals.
+// LIB-015) and its action intents (T-193, LIB-017/LIB-036): the
+// behaviors the cards' "done" lines name — the empty variant in the
+// list carries the dashed mark and the dimmed style, a filled one
+// carries neither, an empty variant stays assignable, and the
+// component is behavior-free: it emits the row's select and make-main
+// intents and the Add pair's source, addressed by the row ID (R5).
+// Every mount drives the list through its user path (reading the
+// rendered rows, clicking a row), never through the internals.
 //
 // The oracles are independent literals, not the implementation:
 // the marking's copy is the shipped en locale (the same strings the
@@ -18,8 +21,10 @@
 // families' one-import-line rule).
 //
 // The display keys on the row's `isEmpty` flag — the single source the
-// dialog derives — and never re-derives emptiness from `text`: one
-// derivation owner, the pin documents the split.
+// dialog derives — and can never re-derive emptiness from text: the
+// row type carries no text field (T-193 made T-191's derivation split
+// structural — the crossing fixtures of the old flag-driven test are
+// unconstructible), so the flag is the only thing to read.
 //
 // @ts-expect-error node builtins are not part of the src tsconfig
 // project (it declares no node types; adding them is a tsconfig change
@@ -47,22 +52,23 @@ const readSource = (relative: string): string =>
 const EMPTY_TITLE = 'Empty variant — outputs no text, can be assigned (D-13)'
 const EMPTY_MARK = '(empty variant)'
 
-/** One list fixture per scenario — row names stay unique (the
- * v-for's key). The middle row is the card's subject: an empty
- * alternative variant between the filled main and a filled one. */
-const listWith = (rows: readonly EditorVariantRow[]): VueWrapper => {
+/** One list fixture per scenario — row ids stay unique (the v-for's
+ * key AND the selection's identity, R5). The middle row is the
+ * marking's subject: an empty alternative variant between the filled
+ * main and a filled one. */
+const listWith = (rows: readonly EditorVariantRow[], selectedId = 'main-1'): VueWrapper => {
   const list = mount(EditorVariantList, {
     global: { plugins: [i18n] },
-    props: { variants: rows, selected: 0 },
+    props: { variants: rows, selectedId },
   })
   mounted.push(list)
   return list
 }
 
 const STANDARD_ROWS: readonly EditorVariantRow[] = [
-  { name: 'Main', text: 'Be brief.', main: true, isEmpty: false },
-  { name: 'Empty', text: '', main: false, isEmpty: true },
-  { name: 'Full', text: 'Full text', main: false, isEmpty: false },
+  { id: 'main-1', name: 'Main', main: true, isEmpty: false },
+  { id: 'empty-1', name: 'Empty', main: false, isEmpty: true },
+  { id: 'full-1', name: 'Full', main: false, isEmpty: false },
 ]
 
 const mounted: VueWrapper[] = []
@@ -136,10 +142,41 @@ describe('EditorVariantList — the empty-variant marking (LIB-014)', () => {
     // A filled row's tooltip is just its name — no false "empty".
     expect(buttons[2]!.attributes('title')).toBe('Full')
   })
+
+  it('displays emptiness from the dialog-derived flag only — the row type carries no text to re-derive from', () => {
+    // The flagged arms render exactly the flag: an empty main and an
+    // empty alternative carry the marking, the filled rows carry
+    // nothing. The component CANNOT key on `row.text === ''` — the
+    // row type has no text field (T-193): the emptiness semantics are
+    // the wire flag's alone, the T-191 derivation split made
+    // structural. The flagged-empty main keeps its badge while empty
+    // (LIB-036's literal) — visually only: the badge's text duplicates
+    // the row's fixed "Main" label in the accessibility tree ("Main
+    // Main"), so it is aria-hidden; the status suffix completes the
+    // name.
+    const list = listWith([
+      { id: 'm', name: 'Main', main: true, isEmpty: true },
+      { id: 'f', name: 'Filled', main: false, isEmpty: false },
+    ])
+    const buttons = rowButtons(list)
+    expect(buttons[0]!.classes()).toContain('ie-variant-empty')
+    expect(buttons[0]!.find('.empty-mark').exists()).toBe(true)
+    expect(buttons[1]!.classes()).not.toContain('ie-variant-empty')
+    expect(buttons[1]!.find('.empty-mark').exists()).toBe(false)
+    expect(buttons[0]!.find('.ie-main-badge').exists()).toBe(true)
+    expect(buttons[0]!.find('.ie-main-badge').attributes('aria-hidden')).toBe('true')
+    expect(buttons[0]!.find('.visually-hidden').text()).toBe(EMPTY_MARK)
+    // LIB-036's star gate consumes the same flag: disabled on the
+    // flagged-empty rows (the main all along; the empty alternative
+    // by its body), enabled on the filled one.
+    const stars = list.findAll('.ie-variant-row .cell-icon--main')
+    expect(stars[0]!.attributes('disabled')).toBeDefined()
+    expect(stars[1]!.attributes('disabled')).toBeUndefined()
+  })
 })
 
 describe('EditorVariantList — the empty variant stays assignable (LIB-015)', () => {
-  it('keeps the empty row enabled and selectable — clicking it emits select with its index', async () => {
+  it('keeps the empty row enabled and selectable — clicking it emits select with its ID', async () => {
     const list = listWith(STANDARD_ROWS)
     const emptyButton = rowButtons(list)[1]!
 
@@ -148,52 +185,66 @@ describe('EditorVariantList — the empty variant stays assignable (LIB-015)', (
     expect(emptyButton.attributes('aria-disabled')).toBeUndefined()
 
     await emptyButton.trigger('click')
-    expect(list.emitted('select')).toEqual([[1]])
+    expect(list.emitted('select')).toEqual([['empty-1']])
 
     // The dialog's selection follows: the empty row renders pressed.
-    await list.setProps({ selected: 1 })
+    await list.setProps({ selectedId: 'empty-1' })
     expect(emptyButton.attributes('aria-pressed')).toBe('true')
     expect(rowButtons(list)[0]!.attributes('aria-pressed')).toBe('false')
   })
+})
 
-  it('displays emptiness from the dialog-derived flag only — never a local re-derivation from text', () => {
-    // The four rows CROSS the flag with the raw text, so a component
-    // keying the marking on `row.text === ''` fails both arms: Blank
-    // (whitespace-only, flagged empty) must render marked, Textless
-    // (empty string, flagged NOT empty) must not. (The flag's own
-    // semantics — D-13's normalize-emptiness — are the dialog's
-    // derivation, a documented split, not this component's.)
+describe('EditorVariantList — the action intents (T-193, LIB-017/LIB-036)', () => {
+  it('the star emits makeMain with its row ID and is disabled for the current main', async () => {
+    const list = listWith(STANDARD_ROWS, 'empty-1')
+    const stars = list.findAll('.ie-variant-row .cell-icon--main')
+
+    // The current main's star is disabled (LIB-036's "disabled for the
+    // current main"); its tooltip names the already-main fact.
+    expect(stars[0]!.attributes('disabled')).toBeDefined()
+    expect(stars[0]!.attributes('aria-label')).toBe('Already the main variant')
+
+    // A gated row's star stays disabled with the reason (the tooltip
+    // names it — the empty variant's LIB-036 wording).
+    expect(stars[1]!.attributes('disabled')).toBeDefined()
+    expect(stars[1]!.attributes('aria-label')).toBe(
+      'An empty variant — no name or no text — cannot be made main',
+    )
+
+    // The filled row's star is enabled and offers the action by name.
+    expect(stars[2]!.attributes('disabled')).toBeUndefined()
+    expect(stars[2]!.attributes('aria-label')).toBe('Make main — Full')
+
+    await stars[2]!.trigger('click')
+    expect(list.emitted('makeMain')).toEqual([['full-1']])
+  })
+
+  it('the Add pair emits the chosen source (LIB-017: a copy of the main one or empty)', async () => {
+    const list = listWith(STANDARD_ROWS)
+    const addButtons = list.findAll('.ie-add-row button')
+    expect(addButtons).toHaveLength(2)
+
+    await addButtons[0]!.trigger('click')
+    expect(list.emitted('add')).toEqual([['copy_main']])
+
+    await addButtons[1]!.trigger('click')
+    expect(list.emitted('add')).toEqual([['copy_main'], ['empty']])
+  })
+
+  it('keys the selection by id, not by index — a same-named row is a different identity', async () => {
+    // Two rows sharing a display name (legal upstream — DB-041
+    // allows duplicate names across instructions, and the R3 rule
+    // bans name-keyed identity): only the addressed id renders
+    // pressed, and a click emits the row's own id.
     const list = listWith([
-      { name: 'Main', text: '', main: true, isEmpty: true },
-      { name: 'Spaces', text: '   ', main: false, isEmpty: false },
-      { name: 'Blank', text: ' ', main: false, isEmpty: true },
-      { name: 'Textless', text: '', main: false, isEmpty: false },
+      { id: 'a', name: 'Twin', main: true, isEmpty: false },
+      { id: 'b', name: 'Twin', main: false, isEmpty: false },
     ])
     const buttons = rowButtons(list)
-    // The flagged arms: the empty main and Blank carry the marking.
-    expect(buttons[0]!.classes()).toContain('ie-variant-empty')
-    expect(buttons[0]!.find('.empty-mark').exists()).toBe(true)
-    expect(buttons[2]!.classes()).toContain('ie-variant-empty')
-    expect(buttons[2]!.find('.empty-mark').exists()).toBe(true)
-    // The unflagged arms: Spaces and Textless carry nothing.
-    expect(buttons[1]!.classes()).not.toContain('ie-variant-empty')
-    expect(buttons[1]!.find('.empty-mark').exists()).toBe(false)
-    expect(buttons[3]!.classes()).not.toContain('ie-variant-empty')
-    expect(buttons[3]!.find('.empty-mark').exists()).toBe(false)
-    // The flagged-empty main keeps its badge while empty (LIB-036's
-    // literal) — visually only: the badge's text duplicates the row's
-    // fixed "Main" label in the accessibility tree ("Main Main"), so
-    // it is aria-hidden; the status suffix completes the name.
-    expect(buttons[0]!.find('.ie-main-badge').exists()).toBe(true)
-    expect(buttons[0]!.find('.ie-main-badge').attributes('aria-hidden')).toBe('true')
-    expect(buttons[0]!.find('.visually-hidden').text()).toBe(EMPTY_MARK)
-    // LIB-036's star gate consumes the same flag: disabled on the
-    // flagged-empty rows (the main all along; Blank by its body),
-    // live on Spaces — whose whitespace-only text must not gate
-    // through a second local derivation.
-    const stars = list.findAll('.ie-variant-row .cell-icon--main')
-    expect(stars[0]!.attributes('disabled')).toBeDefined()
-    expect(stars[2]!.attributes('disabled')).toBeDefined()
-    expect(stars[1]!.attributes('disabled')).toBeUndefined()
+    await list.setProps({ selectedId: 'b' })
+    expect(buttons[1]!.attributes('aria-pressed')).toBe('true')
+    expect(buttons[0]!.attributes('aria-pressed')).toBe('false')
+    await buttons[0]!.trigger('click')
+    expect(list.emitted('select')).toEqual([['a']])
   })
 })

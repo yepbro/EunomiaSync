@@ -1,49 +1,68 @@
 <script setup lang="ts">
-// The instruction editor's left pane (T-365, UI-003, LIB-009…016): the
-// mock-up's #ie-variants aside (docs/prototype/index.html 2557–2586)
-// with the variant rows app.js builds in renderVariantList
-// (app.js ~1785–1860). Every row state is data-derived: the main
-// variant first with its badge (LIB-021), an empty body marked with
-// the matrix's dashed .empty-mark and a dimmed name (LIB-014/D-13,
-// T-191) whose state also rides the accessibility tree — the mark is
-// aria-hidden decoration and a title attribute alone is not a
-// reliable announcement, so the empty row's button carries a
-// visually-hidden "(empty variant)" suffix (the MAIN-006 matrix-row
-// idiom); the row itself stays enabled — an empty variant can be
-// assigned (LIB-015, D-13: it counts as assigned);
-// the "Make main" star is disabled for the current main and for a
-// variant with no name or no body — the body emptiness consumed from
-// the row's own flag, never re-derived from the text (LIB-036's UI
-// gate); Delete is disabled for the main variant with
-// the "Make another variant main first" hint (LIB-024) — and that
-// hint is NOT rendered when the instruction has only the main variant
-// (the owner ruling D-207: no alternative text, the button stays
-// disabled all the same). The row's select action is the only event:
-// selection is the editor dialog's local state (no IPC). The add,
-// make-main and delete actions are the behavior cards' (T-189…T-192);
-// the Add variant buttons render the mock-up's titles and stay inert.
-import { useId } from 'vue'
+// The instruction editor's left pane (T-365, UI-003, LIB-009…016; the
+// Add/Make-main actions are T-193's): the mock-up's #ie-variants aside
+// (docs/prototype/index.html 2557–2586) with the variant rows app.js
+// builds in renderVariantList (app.js ~1785–1860). Every row state is
+// data-derived: the main variant first with its badge (LIB-021), an
+// empty body marked with the matrix's dashed .empty-mark and a dimmed
+// name (LIB-014/D-13, T-191) whose state also rides the accessibility
+// tree — the mark is aria-hidden decoration and a title attribute
+// alone is not a reliable announcement, so the empty row's button
+// carries a visually-hidden "(empty variant)" suffix (the MAIN-006
+// matrix-row idiom); the row itself stays enabled — an empty variant
+// can be assigned (LIB-015, D-13: it counts as assigned); the "Make
+// main" star is disabled for the current main and for a variant with
+// no name or no body — the body emptiness consumed from the row's own
+// flag, never re-derived from the text (LIB-036's UI gate); Delete is
+// disabled for the main variant with the "Make another variant main
+// first" hint (LIB-024) — and that hint is NOT rendered when the
+// instruction has only the main variant (the owner ruling D-207: no
+// alternative text, the button stays disabled all the same).
+//
+// The rows key by the variant ID (R5, the 2026-11-26 review): the
+// selection the dialog holds is the id, so adding and removing
+// variants cannot shift it — the row's `aria-pressed` compares ids,
+// and the v-for's key is the id (a display name is not an identity,
+// the R3 rule). The component is behavior-free: it emits the row's
+// select and make-main intents and the Add pair's source, and the
+// dialog owns the writes (the store's variant commands). The Delete
+// button stays inert — its behavior is the variant-delete card's
+// (T-192); its gates are the landed LIB-024/D-207 display rules.
+import { useId, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 /** One derived row of the variant list (the dialog derives the rows
- * from the seed's instruction: the implicit main first). */
+ * from the store's instruction row, the selected row's live draft
+ * overlaid). No text field: emptiness is the row's flag — a text
+ * re-derivation here is unconstructible by type (the T-191 split made
+ * structural). */
 export type EditorVariantRow = {
+  /** The variant's row id — the selection's identity (R5) and the
+   * make-main intent's address. */
+  readonly id: string
   readonly name: string
-  readonly text: string
   readonly main: boolean
-  /** No body (LIB-014/D-13): the seed main is `text: null`, an
-   * alternative an empty string. */
+  /** No body (LIB-014/D-13): the wire's own verdict for a stored row;
+   * the selected row's live draft overlays it in the dialog. */
   readonly isEmpty: boolean
 }
+
+/** The Add pair's source (LIB-017: a copy of the main one or empty) —
+ * the wire's own `VariantSource` vocabulary. */
+export type VariantAddSource = 'copy_main' | 'empty'
 
 const props = defineProps<{
   /** The rows in display order — the main variant is always first. */
   readonly variants: readonly EditorVariantRow[]
-  /** The selected row's index (the dialog's local state). */
-  readonly selected: number
+  /** The selected row's id (the dialog's local state — R5). */
+  readonly selectedId: string
 }>()
 
-const emit = defineEmits<{ select: [index: number] }>()
+const emit = defineEmits<{
+  select: [id: string]
+  makeMain: [id: string]
+  add: [source: VariantAddSource]
+}>()
 
 const { t } = useI18n()
 
@@ -55,7 +74,10 @@ const addLabelId = useId()
  * displays — so the gate consumes the flag and cannot drift from it
  * into a second local derivation (round-1 review: `row.text === ''`
  * here would fork the emptiness semantics; the flag is the one source
- * the dialog derives). */
+ * the dialog derives). The name arm reads the row's name — for the
+ * selected row that is the dialog-overlaid live draft, so the gate
+ * follows typing (LIB-036's "live"); stored names are never empty
+ * (§6.9), so the arm bites only on the draft. */
 const isStarBlocked = (row: EditorVariantRow): boolean =>
   row.main || row.name.trim() === '' || row.isEmpty
 
@@ -86,19 +108,45 @@ const deleteLabel = (row: EditorVariantRow): string =>
     : t('library.editor.deleteVariant', { name: row.name })
 
 const isDeleteDisabled = (row: EditorVariantRow): boolean => row.main || props.variants.length === 1
+
+/** The row select buttons' list element (the expose queries it live —
+ * a cached button array would go stale on the next fold's re-render,
+ * and a miss would drop focus to body). */
+const listEl = useTemplateRef<HTMLDivElement>('listEl')
+
+/**
+ * Moves focus to a row's select button — the seam the dialog uses
+ * after a make-main fold: the star that launched the action becomes
+ * disabled by it, and focus must not drop to body (the demo's own
+ * refocus of the now-disabled star is a browser no-op). The query is
+ * live: the rows the fold just replaced are the ones searched.
+ */
+function focusRow(id: string): void {
+  const buttons = listEl.value?.querySelectorAll<HTMLButtonElement>('.ie-variant-item')
+  if (buttons === undefined) return
+  for (const button of buttons) {
+    if (button.dataset.variantId === id) {
+      button.focus()
+      return
+    }
+  }
+}
+
+defineExpose({ focusRow })
 </script>
 
 <template>
   <aside class="ie-variants" :aria-label="t('library.editor.variantsLabel')">
     <span :id="listLabelId" class="field-label">{{ t('library.editor.variantsLabel') }}</span>
-    <div class="ie-variant-list" :aria-labelledby="listLabelId">
-      <div v-for="(row, index) in variants" :key="row.name" class="ie-variant-row">
+    <div ref="listEl" class="ie-variant-list" :aria-labelledby="listLabelId">
+      <div v-for="row in variants" :key="row.id" class="ie-variant-row">
         <button
           type="button"
+          :data-variant-id="row.id"
           :class="row.isEmpty ? 'ie-variant-item ie-variant-empty' : 'ie-variant-item'"
-          :aria-pressed="index === props.selected"
+          :aria-pressed="row.id === props.selectedId"
           :title="row.isEmpty ? t('library.editor.variantEmptyTitle') : row.name"
-          @click="emit('select', index)"
+          @click="emit('select', row.id)"
         >
           <span v-if="row.isEmpty" class="empty-mark" aria-hidden="true"></span>
           <span class="ie-variant-label">{{ row.name }}</span>
@@ -118,6 +166,7 @@ const isDeleteDisabled = (row: EditorVariantRow): boolean => row.main || props.v
           :disabled="isStarBlocked(row)"
           :title="starTitle(row)"
           :aria-label="starTitle(row)"
+          @click="emit('makeMain', row.id)"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -143,10 +192,20 @@ const isDeleteDisabled = (row: EditorVariantRow): boolean => row.main || props.v
     <div class="ie-add-variant">
       <span :id="addLabelId" class="field-label">{{ t('library.editor.addLabel') }}</span>
       <div class="ie-add-row" role="group" :aria-labelledby="addLabelId">
-        <button type="button" class="btn btn-ghost" :title="t('library.editor.addCopyTitle')">
+        <button
+          type="button"
+          class="btn btn-ghost"
+          :title="t('library.editor.addCopyTitle')"
+          @click="emit('add', 'copy_main')"
+        >
           {{ t('library.editor.addCopy') }}
         </button>
-        <button type="button" class="btn btn-ghost" :title="t('library.editor.addEmptyTitle')">
+        <button
+          type="button"
+          class="btn btn-ghost"
+          :title="t('library.editor.addEmptyTitle')"
+          @click="emit('add', 'empty')"
+        >
           {{ t('library.editor.addEmpty') }}
         </button>
       </div>

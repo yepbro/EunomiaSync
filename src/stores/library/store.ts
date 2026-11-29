@@ -1,7 +1,8 @@
-// The library and assignments store (T-154): the library tree, its
-// inline variants and labels, and the Assignments-section command
-// calls — `library_get`, `assignment_set`, `assignment_set_custom`,
-// `assignments_bulk` (§7.10).
+// The library and assignments store (T-154; the variant commands
+// joined in T-193): the library tree, its inline variants and labels,
+// and the command calls — `library_get`, `assignment_set`,
+// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
+// `variant_set_main` (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -64,6 +65,8 @@ import type {
   BulkAssignmentResultWire,
   CustomTextModeWire,
   LibraryGetResultWire,
+  VariantRecordWire,
+  VariantSource,
 } from '../../ipc/contract'
 import { useProjectsStore } from '../projects/store'
 import {
@@ -72,13 +75,16 @@ import {
   labelFromRecord,
   toBulkWriteResult,
   toTreeRows,
+  variantRowFromRecord,
 } from './mappers'
 import { NONE_CELL } from './types'
 import type {
   AssignmentCell,
   AssignmentCellMatrix,
   BulkWriteResult,
+  LibraryInstructionRow,
   LibraryTreeRow,
+  LibraryVariantRow,
   ProjectLabel,
 } from './types'
 
@@ -115,6 +121,16 @@ export type WriteOutcome =
  */
 export type BulkWriteOutcome =
   | { readonly ok: true; readonly result: BulkWriteResult }
+  | { readonly ok: false; readonly error: AppErrorWire | null }
+
+/**
+ * The variant-create outcome carries the created row's id — the
+ * identity the caller selects by (R5: the editor's selection is the
+ * id, never an index; the deliberate move to the new variant comes
+ * from the answer, not from a position).
+ */
+export type VariantCreateOutcome =
+  | { readonly ok: true; readonly variantId: string }
   | { readonly ok: false; readonly error: AppErrorWire | null }
 
 /** The library store: call `useLibraryStore()` inside a Pinia scope. */
@@ -264,6 +280,84 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
+   * Rebuilds one instruction row's variant list (immutably, like
+   * `replaceLabels`) and keeps the served count in step — the wire's
+   * `variant_count` equals the active list's length on every read
+   * (T-154's view-model note), so the fold must not let them drift.
+   */
+  function replaceVariants(instructionId: string, variants: readonly LibraryVariantRow[]): void {
+    rows.value = rows.value.map((row) =>
+      row.id === instructionId && row.kind === 'instruction'
+        ? { ...row, variants, variantCount: variants.length }
+        : row,
+    )
+  }
+
+  /**
+   * Folds a `variant_create` record into the tree: the new row appends
+   * to its instruction's active list. The record serves no emptiness
+   * flag (the family's record shape — only `variant_get` answers
+   * `is_empty`), so the flag derives from wire-served facts alone, no
+   * oracle fork (D-290 reading 7): the `empty` arm stores `''` —
+   * trivially empty; the `copy_main` arm copies the main's CURRENT
+   * stored content inside the command's own transaction (D-189 reading
+   * 2), so the copied verdict is the main row's own wire flag — this
+   * store being the only writer (the D-277 no-events reasoning) keeps
+   * the tree's flag true for that content.
+   *
+   * Returns false when the fold cannot place the row — the tree does
+   * not hold the instruction, or the copy arm finds no main row — and
+   * the caller reloads instead of guessing (the read is the truth).
+   * Through the command contract the arm is unreachable (the command
+   * refuses an unknown instruction and a main-less instruction before
+   * any write); it is the stale-tree case's defensive shape.
+   */
+  function foldCreatedVariant(
+    instructionId: string,
+    record: VariantRecordWire,
+    source: VariantSource,
+  ): boolean {
+    const instruction = byId.value.get(instructionId)
+    if (instruction === undefined || instruction.kind !== 'instruction') return false
+    let isEmpty: boolean
+    if (source === 'empty') {
+      isEmpty = true
+    } else {
+      const main = instruction.variants.find((variant) => variant.isMain)
+      if (main === undefined) return false
+      isEmpty = main.isEmpty
+    }
+    supersedeInFlightReads()
+    replaceVariants(instructionId, [...instruction.variants, variantRowFromRecord(record, isEmpty)])
+    return true
+  }
+
+  /**
+   * Folds a `variant_set_main` record: DB-010 keeps exactly one active
+   * main, so the promoted row's siblings of the same instruction all
+   * demote — the tree holds ACTIVE variants only, making "every other
+   * row" exact. The wire's own no-op (re-promoting the current main)
+   * answers the same record shape, so one fold serves both arms
+   * idempotently. A variant id no tree row holds cannot be placed —
+   * false, and the caller reloads.
+   */
+  function foldPromotedVariant(record: VariantRecordWire): boolean {
+    const instruction = rows.value.find(
+      (row): row is LibraryInstructionRow =>
+        row.kind === 'instruction' && row.variants.some((variant) => variant.id === record.id),
+    )
+    if (instruction === undefined) return false
+    supersedeInFlightReads()
+    replaceVariants(
+      instruction.id,
+      instruction.variants.map((variant) =>
+        variant.id === record.id ? { ...variant, isMain: true } : { ...variant, isMain: false },
+      ),
+    )
+    return true
+  }
+
+  /**
    * `assignment_set` (§7.10): assign the main variant (`variantId`
    * null), a named variant, or clear the cell (`enabled` false). On
    * success the returned record folds into the tree — or a gated
@@ -338,6 +432,48 @@ export const useLibraryStore = defineStore('library', () => {
     return { ok: true, result: toBulkWriteResult(result) }
   }
 
+  /**
+   * `variant_create` (§7.10, LIB-017…022): a new variant of the
+   * instruction — a copy of the main's current text or empty — under
+   * the caller's §6.9 name (the editor's first-free "Variant N"). The
+   * record folds into the tree (or a gated reload repairs a fold that
+   * cannot place the row); the outcome carries the created row's id —
+   * the identity the editor selects by (R5). A refusal returns the
+   * envelope to the caller and touches nothing.
+   */
+  async function createVariant(
+    instructionId: string,
+    name: string,
+    source: VariantSource,
+  ): Promise<VariantCreateOutcome> {
+    let record: VariantRecordWire
+    try {
+      record = await ipc.commands.variantCreate(instructionId, name, source)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    if (!foldCreatedVariant(instructionId, record, source)) await load()
+    return { ok: true, variantId: record.id }
+  }
+
+  /**
+   * `variant_set_main` (§7.10, LIB-036): the demote-and-promote keeps
+   * exactly one active main (DB-010); the fold maps the flags from the
+   * record. The command's LIB-036 refusal — promoting a variant whose
+   * normalized text is empty, the defensive surface behind the
+   * editor's disabled star — returns the envelope and touches nothing.
+   */
+  async function setVariantMain(id: string): Promise<WriteOutcome> {
+    let record: VariantRecordWire
+    try {
+      record = await ipc.commands.variantSetMain(id)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    if (!foldPromotedVariant(record)) await load()
+    return { ok: true }
+  }
+
   return {
     rows,
     hiddenCount,
@@ -351,5 +487,7 @@ export const useLibraryStore = defineStore('library', () => {
     setAssignment,
     setAssignmentCustom,
     assignmentsBulk,
+    createVariant,
+    setVariantMain,
   }
 })

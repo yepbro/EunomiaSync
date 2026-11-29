@@ -40745,3 +40745,362 @@ seven findings taken by amend, none behavioral:
 
 Declined: none. Battery re-run green after the fixes (below), and
 the amended commit message carries this round.
+
+### D-290 — T-193: the editor adds a variant and makes one main — the store's variant_create/variant_set_main actions with the record folds, the editor's data source flipped to the library store (the payload shrinks to the id), the star's live gate over the lifted ALG-002 mirror, and the id-keyed selection (R5) — 2026-11-28
+
+The requirement (LIB-017…022, LIB-036): "Add variant" (a copy of the
+main one or empty, the first free name "Variant N"); "Make main"
+changes the main variant, disabled for the current main; the star is
+disabled for a variant with no name or no body — live, following the
+text as typed — with a tooltip naming the reason; an already-main
+variant keeps its badge while empty. The 2026-11-26 review's R5: the
+selection is by id, not by index — adding and removing variants must
+not shift it.
+
+Readings (rule 1, taken before the code):
+
+1. **The editor's data source is the library store; the payload
+   shrinks to the id.** The card's actions mutate the LIBRARY, whose
+   single owner is the store (D-277's R3 boundary; one read populates
+   tree and editor alike). The payload's seed-shaped
+   `LibraryInstruction` (no ids, no flags, texts inline) cannot carry
+   the writes — a payload-borne list would be a second owner drifting
+   from the store on the first add. So `library.editor`'s payload
+   becomes `instructionId` (+ the custom-mode fields), the dialog
+   reads `store.byId`, and the list derives from the row's `variants`
+   — id/name/isMain/isEmpty, the wire flags, closing D-269 reading 4's
+   recorded gap (the dialog's local `text === ''` derivation) for
+   every non-selected row. Forced consequences (rule 10): the three
+   DEV showcases rebuild over the store + mock (the fixture world's
+   generated rows replace the seed's named rows; each showcase stages
+   its state through the mock's own commands — dev-fixture code, the
+   shared in-memory state is dev-only), and the dialog spec's fixture
+   builder does the same. No production opener exists yet: the payload
+   constructors were the showcases and the spec alone (verified — grep
+   over src). The custom mode reads the title from the store row too.
+2. **The selected variant's TEXT is the editor's own `variant_get`
+   read (D-277's command-surface note), fetched per selection; the
+   draft lives in the dialog.** The tree carries no content by design
+   (D-187); §7.10 names variant_get the instruction editor's body
+   surface. The dialog calls it through the facade (the T-190
+   component-served precedent; the fetched content is dialog-local
+   draft seed, never store state) and consumes the awaited wire type —
+   no bindings import. The fetch is token-guarded (only the latest
+   answer lands); on selection the draft clears BEFORE the answer
+   lands (another variant's text must never show under the new
+   selection), the answer fills it — the millisecond fill window is
+   the recorded cost of the no-loading-surface posture. A rejection
+   that is the §7.10 envelope surfaces in BaseModal's error region
+   (UI-011's interaction-scoped presentation — the calling card's duty
+   per D-277's failure posture); a non-envelope rejection is outside
+   the wire contract (a wiring bug) and propagates.
+3. **The live draft is ONE state in the dialog; the text field and
+   the variant-name input become controlled.** D-262 reading 5's
+   recorded follow-up lands here (this is the dialog-wiring card):
+   VariantTextField takes `defineModel('text')` and EditorFields
+   `defineModel('variantName')` — the child-local draft (and the
+   equal-text swap limitation) dies, because the dialog owns
+   `nameDraft`/`textDraft` keyed to the selection. The recorded T-190
+   follow-up lands with it: the preview's `text` prop is now the live
+   draft, so an open Preview tab follows typing through its existing
+   watch — no change in EditorTextTabs. Unsaved drafts are discarded
+   on selection switch (the backend is not told): the save and the
+   unsaved-changes tracking are the later cards' (LIB-002's Keep
+   editing/Discard flow); this card writes only through the two
+   variant commands.
+4. **The star's live gate mirrors the ORACLE for the draft, the flag
+   for stored rows.** LIB-036's "live, following the text as typed"
+   must carry D-13's semantics: a naive `draft === ''` would enable
+   the star on a whitespace-only body and walk the click into the
+   backend's LIB-036 refusal — the UI contradicting its own defensive
+   surface. The faithful in-repo mirror of ALG-002 (the mock layer's
+   `OUTPUTS_NO_TEXT`) lifts into the shared non-mock module
+   `src/components/library/variant-text.ts` exactly as D-269's
+   follow-up prescribed (importing the mock's const would pin the mock
+   layer into the production graph — the import-time flag fold drops
+   it there); its one recorded boundary (a lone CR behind a BOM reads
+   not-empty where the backend answers empty — reachable only through
+   import or older databases, D-269 reading 4) rides along. Stored
+   rows consume the wire flag — the component never re-derives
+   emptiness for stored state (T-191's split holds; the list's row
+   type loses its `text` field outright, so a text re-derivation is
+   unconstructible, the crossing-fixture pin's point made structural).
+   The NAME arm mirrors the demo's `trim() === ''` (§6.9: the backend
+   trims then length-checks, so a whitespace-only name refuses the
+   same way; stored names are never empty, so the arm bites only on
+   the live draft).
+5. **variant_create's name is the UI's first-free "Variant N"
+   (LIB-017), computed NOCASE over the stored names.** The command
+   takes the caller's name (the backend validates trim, 1–100,
+   NOCASE-unique). The UI computes the smallest positive N with
+   "variant n" absent among the instruction's stored names, lowercased
+   — the prototype's `freeVariantName` rule (app.js ~1905) — through
+   one i18n key whose en value is the spec's own literal. A refusal
+   (a name taken since the list rendered) returns `{ ok, error }` into
+   the error region and touches nothing.
+6. **The Add selects the created variant — deliberately, by id
+   (R5).** LIB-017 names no selection rule; the prototype is the
+   visual reference: `addVariant` selects the new row, loads it into
+   the fields and focuses the variant-name input (a variant is added
+   to be edited). The selection state is the variant's ID
+   (`selectedId: string`), so no fold can shift it; the move to the
+   created id comes from the store action's answer, not from an index.
+   After make-main the selection stays on the promoted id. Focus
+   moves deliberately: after an add, to the variant-name input
+   (focused and selected, the demo's flow); after make-main, to the
+   promoted row's select button — the star that launched the action
+   becomes disabled by the fold, and focus must not drop to body (the
+   demo's own refocus of the now-disabled star is a browser no-op).
+   R5's delete-half teeth (the index-shift scenario) belong to the
+   variant-delete card (T-192); this card lands the id-based state
+   that makes the shift impossible, pinned by the id assertions and
+   the list's id-keyed rows.
+7. **The store extensions fold the VariantRecord (D-277's write
+   posture; the family answers its own records, D-283's triage).**
+   `createVariant(instructionId, name, source)` appends the mapped row
+   to the instruction's variants (`toVariantRow`-shaped; is_main false
+   in the record). The created row's `isEmpty` derives WITHOUT an
+   oracle fork, consuming only wire-served facts: the `empty` arm is
+   trivially empty (the command stores `''`; normalize('') is empty),
+   the `copy_main` arm inherits the current main row's wire flag (the
+   command copies the main's CURRENT stored content inside the same
+   transaction — D-189 reading 2 — and the tree's flag is that
+   content's verdict; the single-user store is the only writer, the
+   D-277 no-events reasoning). FORWARD OBLIGATION (round 1's catch,
+   recorded): the inheritance is a today-fact — nothing writes variant
+   text through this store yet; when the save card folds a
+   `variant_update` record, that fold must also re-true the affected
+   row's `isEmpty` (the record serves no flag), or the copy arm's
+   inherited verdict goes stale — the save card's brief inherits the
+   obligation. The record itself serves no flag (the
+   family's record shape — only variant_get answers `is_empty`). A
+   fold that cannot place the row (the tree lacks the instruction, or
+   the copy arm lacks the main row) falls back to the gated reload —
+   the read is the truth; through the mock contract the arm is
+   unreachable (the command refuses unknown instructions and
+   main-less instructions before any write), so it is pinned
+   structurally, not by a contrived world. The fold bumps the
+   generation (a committed write supersedes any in-flight read) and
+   keeps `variantCount === variants.length`.
+   `setVariantMain(id)` folds DB-010 exactly: promote the record's
+   row, demote every sibling of the same instruction (the tree holds
+   ACTIVE variants only, so "every other row" is exact). The current
+   main's re-send is the wire's own no-op record — the fold is
+   idempotent. Refusals return `{ ok: false, error }` (the envelope
+   via the facade guard), touching nothing; the LIB-036 refusal (the
+   defensive surface behind the disabled star) surfaces through the
+   same shape, pinned by the store spec reading the envelope's
+   field/value/reason.
+8. **`selectedId` initializes to the main variant; the list's
+   DISPLAY order is LIB-002's own rule — the main variant always
+   first.** The store serves the wire's creation order (the T-154
+   type contract: "the main one is the isMain flag, never the
+   place"), so the editor's derivation splits stably — the main row
+   first, the alternatives keeping their relative order — re-derived
+   on every fold, which re-orders the list in the same breath a
+   make-main moves the badge. The prototype's flags-only promote
+   leaves the promoted row at its old index — the demo contradicts
+   the spec sentence, and the spec wins (AGENTS.md); round 2's
+   review surfaced the drift my data-source flip introduced (the
+   landed T-191-era derivation had the main first by construction).
+   Selection, focus and the drafts key by id, so the reorder shifts
+   nothing but the row's position (R5).
+
+9. **`selectedId` initializes to the main variant.** The mock-up's
+   initial selection is the first row — the main; the create-mode
+   "empty Main" case renders selected + empty + badge (T-191's
+   pressed-contrast state). An instruction row without variants is
+   impossible per DB-010 for an active row; the derivation throws —
+   the loud contract-bug posture.
+
+Implementation map: `src/stores/library/store.ts` (the two actions +
+folds), `src/stores/library/mappers.ts` (`variantRowFromRecord`), the
+editor family (`InstructionEditorDialog.vue`, `EditorVariantList.vue`,
+`EditorFields.vue`, `EditorTextTabs.vue` untouched,
+`VariantTextField.vue`, `variant-text.ts`, new `variant-names.ts`),
+`src/components/ui/app-dialogs.ts` (the `library.editor` payload
+line), the en locale (+1 editor key, 2 dev hints reworded), the three
+editor showcases, and the four specs. No Rust, no bindings, no mock
+layer change — the card touches none of it.
+
+Tests (all oracles independent — the spec's literals, the demo flow,
+the store's mapped tree read back, the DOM the user sees; every mount
+drives the user path):
+
+- `src/stores/library/store.spec.ts` (+7): the empty arm's fold (the
+  answer id, not main, empty, `variantCount` in step), the copy arm's
+  flag inheritance with BOTH crossings (the filled main's copy not
+  empty; the main emptied through the mock's own update, the copy
+  empty), the generation pin's variant twin (a pre-write read in
+  flight settles last and must not bury the created row — a REAL
+  pre-write answer captured before the spy, D-272's trap), the
+  create's refusal (the envelope's code/message_key/field, the tree
+  untouched), the DB-010 fold (exactly one main, the old one demoted),
+  the re-promotion no-op (idempotent, the row bytes unchanged), and
+  the LIB-036 refusal (the typed envelope naming `id` with the
+  command's own reason, the flags untouched).
+- `src/stores/library/mappers.spec.ts` (+3): the record → row mapping
+  (identity/name/main flag), the caller-supplied flag carried verbatim
+  both values, a promoted record's flag riding.
+- `src/components/library/InstructionEditorDialog.spec.ts` (15): the
+  T-190 Preview acceptance re-keyed onto the store world (the typed
+  fence, Save stays available), the Add flow (the first free name
+  "Variant 2" over Main/Variant 1; the created id IS the selection —
+  the pressed row, the name field, the empty text; the copy arm not
+  empty with its fetched body in the field; the NOCASE skip of a
+  stored lowercase twin → "Variant 3"; the refused add's envelope in
+  the error region and the tree untouched), the Make-main flow (the
+  badge moves, the store flags follow, the selection stays on the
+  promoted id, focus on the promoted row's button; the current main's
+  star disabled with the already-main tooltip), the live gate (the
+  star follows the typed text — clearing disables with the reason
+  tooltip and the marking, typing back re-enables; the whitespace-only
+  body stays disabled; the NBSP-only body is CONTENT and enables —
+  D-269's ASCII-whitespace edge; the typed name clears/engages the
+  star and re-labels the row; the emptied main keeps its badge while
+  selected — the draft re-keyed through re-selection), and the
+  selection/draft pins (switching re-keys both drafts to the stored
+  facts; the dialog-owned draft drives the Preview tab — the D-262
+  follow-up's observable). The write assertions drain the macrotask
+  queue against a named predicate (`settleUntil`): the mock's
+  `recordMockRevision` hashes through REAL webcrypto — a libuv
+  round-trip a bare microtask flush does not wait for; exceeding the
+  bound fails the setup loudly instead of passing on a race. The
+  mounts attach to the document: the focus pins need a connected
+  tree (the BaseModal.spec pattern; focus() is inert for detached
+  nodes).
+- `src/components/library/EditorVariantList.spec.ts` (7, re-keyed):
+  the T-191 marking/a11y/style pins ride (the row type lost its
+  `text` field — the crossing fixtures are unconstructible, the split
+  documented), the assignability pin emits the row's ID, the action
+  intents (the star's makeMain with its id, the disabled arms and
+  tooltips; the Add pair's source emit), and the id-vs-name identity
+  pin (two same-named rows are distinct identities).
+- `src/components/library/VariantTextField.spec.ts` (+1): the model
+  emit (`update:text` per typed value) beside the landed counter/
+  warning battery, whose mounts keep working under the controlled
+  field (the prop path drives the model).
+
+Mutation battery (rule 4; each applied, run red at the named tests,
+reverted and cmp-verified byte-identical):
+
+- M1: the create fold dropped (foldCreatedVariant a counting no-op) →
+  6 red (the three store create/fold tests; the three dialog add
+  tests).
+- M2: the set-main demote half dropped → 2 red across the two suites
+  (the store's DB-010 fold test; the dialog's make-main pin, which
+  asserts the old main's demotion — the battery's first run scoped to
+  the store spec alone, the dual-suite re-run recorded here, round
+  1's P3 catch).
+- M3: the selected row's live text overlay dropped (stored flag
+  always) → exactly the two live-text tests.
+- M4: the live name overlay dropped → exactly the name-live test (the
+  row-label pin rides in it).
+- M5: the name walk's case-fold dropped (the taken set not
+  lowercased) → the three name oracles (the plain adds collide with
+  the stored "Variant 1" and refuse; the NOCASE twin no longer
+  skipped).
+- M6: the created-id selection dropped → exactly the add-selection
+  test.
+- M7: the set-main refusal's envelope swallowed (`error: null`) →
+  exactly the LIB-036 envelope test.
+- M8: the fetch-on-selection dropped → 5 red (every draft-fetch-
+  dependent pin, the re-keys test named).
+- M9: the draft emptiness re-keyed to `draft === ''` → exactly the
+  whitespace-only test.
+- M10: the fold's `variantCount` maintenance dropped → exactly the
+  empty-arm test's count pin.
+- M11: the refused add not surfaced → exactly the error-region test.
+- M12: the lifted mirror re-spelled `content.trim() === ''` → exactly
+  the NBSP-content test (JS trim strips NBSP; the oracle does not).
+- M13: the add's name-field focus dropped → exactly the add-focus pin.
+- M14: the make-main's focusRow dropped → the make-main focus pins
+  (2 red after the round-1 refactor: the direct pin and the
+  add-then-promote order's pin).
+- M15 (round 1's P1 guard): the custom mode's early return dropped
+  from `seedDrafts` (the selection fetch running over the payload
+  customText) → exactly the custom-mode test.
+- M16 (round 1's P2 guard): `focusRow` re-keyed to a button list
+  cached at the first call → exactly the add-then-promote order test
+  (the rows re-rendered between the two focusRow calls).
+- M17 (round 2's P2 guard): the fetch catch's non-envelope
+  discrimination dropped (the swallow restored — error.value =
+  asAppError(caught) unconditionally) → exactly the propagation test
+  (the process-level unhandledRejection capture; the error region
+  stays empty in both arms, so the throw is the only observable).
+- M18 (round 2's display-order guard): the LIB-002 reorder dropped
+  (the derivation returning store order) → both make-main order pins.
+- M2's dual-suite re-run, M13/M14 re-verified against the round-1
+  refactored seams; every mutation again reverted byte-identical
+  (cmp).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 1×P1, 2×P2, 7×P3, report /tmp/opencode/t-193/review-r1.md; all
+ten taken by this amend):
+
+- P1 (the custom mode's payload `customText` silently discarded): the
+  setup's `seedDrafts` call cleared the draft and fetched the main
+  variant's body over it — MAIN-007's restore-the-stored-text rule
+  broken for the future custom-editor opener (the custom showcase
+  passed `customText` equal to the base body, hiding the bug). Fix:
+  `seedDrafts` is mode-aware (the custom mode returns after the name;
+  no body fetch), the doc comment now true, and the custom-mode mount
+  test pins the payload text surviving the flush (M15's guard).
+- P2-1 (`focusRow` cached the row buttons once — the computed's only
+  dependency was the template ref, so a fold's re-render made the
+  second focusRow miss and focus drop to body): the query is live
+  inside the call; the add-then-promote order test pins it (M16's
+  guard — a test the battery lacked, every mount doing one action).
+- P2-2 (the live gate judges the draft while variant_set_main judges
+  the stored text — the unsaved-body refusal seam unrecorded and
+  untested end-to-end): recorded as reading 4's boundary (the
+  acceptance literal leaves no other reading; the save card owns the
+  resolution) and pinned by the end-to-end test — Add empty, fill the
+  draft, click the enabled star, the REAL E_VALIDATION envelope in
+  the error region, the store's flags untouched (no store stub).
+- P3-1 (focus/select ordering — `select()` ran before the draft
+  re-key, the re-render collapsing the selection): `await nextTick()`
+  before `focusVariantName()`.
+- P3-2 (a failed variant_get envelope never cleared on a later
+  selection): `seedDrafts` clears the error region at every
+  selection's start.
+- P3-3 (the lifted oracle an unguarded duplicate): the source-scan pin
+  comparing the `OUTPUTS_NO_TEXT` literal in variant-text.ts and the
+  mock layer byte for byte (the CSS-source-pin pattern).
+- P3-4 (the copy-arm inheritance a today-fact, not structural):
+  reading 7's forward-obligation sentence — the save card must re-true
+  the affected row's flag when it folds variant_update records.
+- P3-5 (imprecise records): M2's scope corrected (2 red across the
+  two suites; the first run was store-spec-only), "3 dev hints" → 2.
+- P3-6 (the name walk unbounded — a template dropping {n} spins
+  forever): the 10,000-candidate bound with a loud throw naming the
+  contract bug.
+- P3-7 (the name arm's `trim()` vs Rust's `str::trim()` — a U+FEFF
+  name classified differently): no change (the reviewer's own note:
+  variant_set_main never validates the name; the arm is the demo's
+  rule), the boundary rides the D-269-class record here.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0,
+0×P1, 1×P2, 2×P3, report /tmp/opencode/t-193/review-r2.md; all three
+taken by this amend):
+
+- P2 (the fetch catch swallowed a non-envelope rejection —
+  `error.value = asAppError(caught)` assigns null for it, contradicting
+  the comment and reading 2's "propagates loudly"): the catch
+  discriminates now — the envelope surfaces in the error region, a
+  non-envelope rejection rethrows (the void'd selection fetch leaves
+  it as an unhandled rejection, the loudness), and the test pins the
+  propagation through a process-level unhandledRejection capture plus
+  the region staying empty (M17's guard).
+- P3-1 (the commit message's M2 clause carried the pre-correction
+  count): the amended message states the dual-suite result.
+- P3-2 (the "main first" comments vs the post-promote order): the
+  reviewer's two options were store-level reorder (rejected — the
+  store's creation order is the T-154 type contract) or soften; the
+  third reading is the right one: LIB-002's sentence is the EDITOR's
+  display rule ("the main variant is always first", always), the
+  landed T-191-era derivation had it by construction, and the demo's
+  flags-only promote contradicts the spec — so the dialog's
+  derivation re-orders stably (main first, alternatives in their
+  order), the comments are true again, and the make-main pins assert
+  the moved row (M18's guard). Reading 8 records the rule.

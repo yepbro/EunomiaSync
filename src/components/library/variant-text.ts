@@ -40,3 +40,26 @@ export function countCodePoints(text: string): number {
   while (!iterator.next().done) count += 1
   return count
 }
+
+/**
+ * LIB-014/D-13's emptiness ("outputs no text"), decided by the build's
+ * own oracle — ALG-002's `normalize::variant_text(content).is_empty()`.
+ * This is the frontend mirror of that predicate, lifted from the mock
+ * layer's `OUTPUTS_NO_TEXT` (the T-358 twin, byte-for-byte) into this
+ * shared non-mock module: the mock layer must not enter the production
+ * graph (the import-time flag fold drops it), and the editor's live
+ * LIB-036 star gate needs the ORACLE's semantics for the typed draft —
+ * a naive `draft === ''` would enable the star on a whitespace-only
+ * body and walk the click into the backend's LIB-036 refusal (the D-290
+ * reading). Stored state never passes through here: stored rows carry
+ * the wire's own `is_empty` verdict (the tree's inline flag), and the
+ * one recorded boundary of this mirror — a lone CR behind a BOM reads
+ * not-empty where the backend answers empty (reachable only through
+ * import or older databases; the stores fold CRLF on save) — rides
+ * along from D-269 reading 4.
+ */
+const OUTPUTS_NO_TEXT = /^(\u{FEFF}|[ \t\f\r ]*\n)*[ \t\f\r ]*$/u
+
+export function outputsNoText(content: string): boolean {
+  return OUTPUTS_NO_TEXT.test(content)
+}

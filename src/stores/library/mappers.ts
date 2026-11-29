@@ -38,6 +38,7 @@ import type {
   LibraryTreeItemWire,
   LibraryVariantEntry,
   ProjectLabelEntry,
+  VariantRecordWire,
 } from '../../ipc/contract'
 import type { ProjectColumn } from '../projects/types'
 import type {
@@ -70,6 +71,27 @@ export function toVariantRow(entry: LibraryVariantEntry): LibraryVariantRow {
     name: entry.name,
     isMain: entry.is_main,
     isEmpty: entry.is_empty,
+  }
+}
+
+/**
+ * Maps one variant command's record (the family answers its own
+ * records, D-283's triage) into the tree's variant view-model. The
+ * record serves no emptiness flag (only `variant_get` answers
+ * `is_empty`), so the caller supplies it — a wire-served fact, never a
+ * client-side derivation: the store's create fold passes the `empty`
+ * arm's trivial truth or the copied main row's own flag (D-290
+ * reading 7), the set-main fold maps its rows from the tree.
+ */
+export function variantRowFromRecord(
+  record: VariantRecordWire,
+  isEmpty: boolean,
+): LibraryVariantRow {
+  return {
+    id: record.id,
+    name: record.name,
+    isMain: record.is_main,
+    isEmpty,
   }
 }
 

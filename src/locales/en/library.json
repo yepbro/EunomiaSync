@@ -17,6 +17,7 @@
       "addCopyTitle": "Add a copy of the main variant (LIB-017)",
       "addEmpty": "Empty",
       "addEmptyTitle": "Add an empty variant — outputs no text, can be assigned (D-13, LIB-015)",
+      "variantNameTemplate": "Variant {n}",
       "sectionLabel": "Section",
       "nameLabel": "Instruction name",
       "variantNameLabel": "Variant name",

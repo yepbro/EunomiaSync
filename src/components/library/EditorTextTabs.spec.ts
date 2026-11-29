@@ -9,7 +9,11 @@
 // split on blank lines, fences as <pre><code>, raw HTML escaped into
 // visible text, the one D-15 warning (the unclosed fence) with the
 // opening line's number — is the oracle, hand-derived per case from
-// that documented behavior, not a mirror of the component.
+// that documented behavior, not a mirror of the component. Since
+// T-193 the `text` binding is a MODEL (the dialog owns the live
+// draft, the D-262 dialog-wiring follow-up): these mounts drive the
+// prop path through setProps, which the model syncs from; the
+// emit-side contract is the dialog spec's.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'

@@ -4,7 +4,11 @@
 // the field through its user path (typing into the textarea, or the
 // dialog's selection re-render through setProps), never through the
 // internals: the counter and the warning are read off the DOM the
-// user sees.
+// user sees. Since T-193 the field is CONTROLLED (the D-262
+// reading-5 follow-up, the dialog-wiring card): the value is a
+// `defineModel` — the dialog owns the draft — so the tests also pin
+// the model emit (typing reports `update:text` upward) and the prop
+// path re-syncs the displayed value.
 //
 // The oracles are independent literals, not the implementation:
 // the code-point expectations are hand-counted per the validator's
@@ -71,6 +75,15 @@ describe('VariantTextField — the counter', () => {
 
     await field.get('textarea').setValue('\u{1F600}e\u{301}')
     expect(counterText(field)).toBe('3 / 262,144')
+  })
+
+  it('reports every typed value upward — the model contract the dialog binds (T-193)', async () => {
+    // The field is controlled: the dialog owns the draft and the
+    // LIB-036 star gate reads it — the emit IS the wiring path, so a
+    // field that stops reporting breaks the live gate upstream.
+    const field = mountField('Be brief.')
+    await field.get('textarea').setValue('Typed.')
+    expect(field.emitted('update:text')).toEqual([['Typed.']])
   })
 
   it('formats the count through the locale against the spec literal', async () => {

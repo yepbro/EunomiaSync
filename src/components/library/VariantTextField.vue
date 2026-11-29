@@ -34,22 +34,23 @@
 // save-time validator (E_VALIDATION, §8) carry the rule; the reading
 // is the D-entry's.
 //
-// The typed text stays a LOCAL draft re-synced from the prop: the
-// watch fires when the PROP VALUE changes (the dialog re-renders the
-// field on selection), no input events leave this component — the
-// dialog's draft and unsaved-changes wiring is its own behavior
-// card's (T-365's note stands). Two variants sharing the exact same
-// stored text swap without firing the watch, so a draft typed in one
-// stays — the selection identity that would re-key the draft is the
-// dialog-wiring card's input (the D-entry's recorded follow-up).
-import { computed, ref, useId, watch } from 'vue'
+// The field is CONTROLLED (T-193; the D-262 reading-5 follow-up —
+// this is the dialog-wiring card): the value is a `defineModel`, the
+// dialog owns the draft keyed to the selection, so the child-local
+// draft and its recorded equal-text swap limitation (two variants
+// sharing the exact same stored text swapping without re-keying it)
+// are gone by construction — there is no child state left to go
+// stale.
+import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VARIANT_TEXT_LIMIT, countCodePoints } from './variant-text'
 
+/** The field's live value — the dialog's draft (the fetched stored
+ * text, then the typed text). */
+const text = defineModel<string>('text', { required: true })
+
+/** The text field's placeholder (mode-dependent in the dialog). */
 const props = defineProps<{
-  /** The text field's value (the dialog's selected variant's text). */
-  readonly text: string
-  /** The text field's placeholder (mode-dependent in the dialog). */
   readonly placeholder: string
 }>()
 
@@ -59,21 +60,12 @@ const charCountId = useId()
 const overLimitId = useId()
 const markerErrorId = useId()
 
-/** The field's live value: what the counter and the warning read. */
-const draft = ref(props.text)
-watch(
-  () => props.text,
-  (value) => {
-    draft.value = value
-  },
-)
-
 function onInput(event: Event) {
-  draft.value = (event.target as HTMLTextAreaElement).value
+  text.value = (event.target as HTMLTextAreaElement).value
 }
 
 /** The live code-point count (the validator's unit). */
-const count = computed(() => countCodePoints(draft.value))
+const count = computed(() => countCodePoints(text.value))
 
 /** Strictly over the limit — 262,144 itself is legal (§6.9 "up
  * to"; the validator errors only above it). */
@@ -90,8 +82,8 @@ const describedBy = computed(() => `${charCountId} ${overLimitId} ${markerErrorI
     :aria-label="t('library.editor.textLabel')"
     :aria-describedby="describedBy"
     :aria-invalid="overLimit || undefined"
-    :placeholder="placeholder"
-    :value="draft"
+    :placeholder="props.placeholder"
+    :value="text"
     @input="onInput"
   ></textarea>
   <p :id="overLimitId" class="ps-error" :hidden="!overLimit">

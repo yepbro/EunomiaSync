@@ -19,6 +19,7 @@ import type {
   LibraryTreeItemWire,
   LibraryVariantEntry,
   ProjectLabelEntry,
+  VariantRecordWire,
 } from '../../ipc/contract'
 import {
   cellFromLabel,
@@ -29,6 +30,7 @@ import {
   toProjectLabel,
   toTreeRow,
   toTreeRows,
+  variantRowFromRecord,
 } from './mappers'
 import type { LibraryVariantRow, ProjectLabel } from './types'
 
@@ -497,5 +499,44 @@ describe('toInstructionState (the §6.4 vocabulary, narrowed)', () => {
   it('throws on anything else', () => {
     expect(() => toInstructionState('deleted')).toThrow(/state literal/)
     expect(() => toInstructionState('')).toThrow(/state literal/)
+  })
+})
+
+describe("variantRowFromRecord (a variant command's record maps into the tree row)", () => {
+  // The record shape is the family's own answer (D-283's triage): the
+  // row as it stands after the command, snake_case on the wire. The
+  // emptiness flag is the CALLER's wire-served fact — the record
+  // serves none (only variant_get answers is_empty), so the mapper
+  // takes it as an argument and never derives it (the LIB-014/D-13
+  // split; the store feeds the copy arm's main-row flag or the empty
+  // arm's trivial truth, D-290 reading 7).
+  const record: VariantRecordWire = {
+    id: '0197c0b2-0000-7000-8000-000000000009',
+    instruction_id: '0197c0b3-0000-7000-8000-000000000001',
+    name: 'Variant 2',
+    content: 'Copied body.',
+    is_main: false,
+    state: 'active',
+    created_at: '2026-11-28T10:00:00.000Z',
+    updated_at: '2026-11-28T10:00:00.000Z',
+    deleted_at: null,
+  }
+
+  it('maps the row identity, name and main flag to the view-model', () => {
+    expect(variantRowFromRecord(record, false)).toEqual({
+      id: '0197c0b2-0000-7000-8000-000000000009',
+      name: 'Variant 2',
+      isMain: false,
+      isEmpty: false,
+    })
+  })
+
+  it('carries the caller-supplied flag verbatim, both values', () => {
+    expect(variantRowFromRecord(record, true).isEmpty).toBe(true)
+    expect(variantRowFromRecord(record, false).isEmpty).toBe(false)
+  })
+
+  it("keeps a promoted record's main flag (the set_main fold maps its rows from the record)", () => {
+    expect(variantRowFromRecord({ ...record, is_main: true }, false).isMain).toBe(true)
   })
 })

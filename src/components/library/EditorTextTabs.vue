@@ -13,18 +13,18 @@
 // HTML and the warnings to the composite — the v-html render and the
 // warnings block live there.
 //
-// The preview follows the dialog's `text` prop — the SELECTED
-// variant's stored text, not the live draft: the draft lives inside
-// VariantTextField with no emit (the equal-text draft limitation,
-// D-262 reading 5), so the live-draft preview rides the same
-// dialog-wiring follow-up. Refresh policy: on every Preview open and
-// when the text changes while Preview is active (variant selection is
-// reachable while the tab shows); a request-token guard keeps only
-// the latest answer, so a stale response cannot land. No loading
-// surface (the bindings contract puts the render in the milliseconds
-// range) and no error surface (the contract: no `Err` is reachable
-// today — a rejection leaves the previous preview standing, the
-// catch is the documented no-op).
+// The preview follows the dialog's `text` model — the SELECTED
+// variant's text, then the LIVE draft: T-193 made the chain
+// controlled (the D-262 dialog-wiring follow-up), so the live-draft
+// preview landed here — an open Preview tab refreshes as the draft
+// types, through the same watch. Refresh policy: on every Preview
+// open and when the text changes while Preview is active (variant
+// selection is reachable while the tab shows); a request-token guard
+// keeps only the latest answer, so a stale response cannot land. No
+// loading surface (the bindings contract puts the render in the
+// milliseconds range) and no error surface (the contract: no `Err` is
+// reachable today — a rejection leaves the previous preview standing,
+// the catch is the documented no-op).
 import { ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
@@ -34,9 +34,11 @@ import VariantTextField from './VariantTextField.vue'
 /** The markdown_preview payload — the real wire type via the facade. */
 type PreviewPayload = Awaited<ReturnType<typeof ipc.commands.markdownPreview>>
 
+/** The field's live value — the dialog's draft, passed through: the
+ * model chain is controlled end to end (the dialog owns the state). */
+const text = defineModel<string>('text', { required: true })
+
 const props = defineProps<{
-  /** The text field's value (the dialog's selected variant's text). */
-  readonly text: string
   /** The text field's placeholder (mode-dependent in the dialog). */
   readonly placeholder: string
 }>()
@@ -62,7 +64,7 @@ const refreshPreview = async (): Promise<void> => {
   const request = ++previewRequest
   let answer: PreviewPayload
   try {
-    answer = await ipc.commands.markdownPreview(props.text)
+    answer = await ipc.commands.markdownPreview(text.value)
   } catch {
     // Unreachable per the command's contract (the pipeline is
     // total); keeping the previous preview beats blanking the panel.
@@ -78,12 +80,9 @@ watch(activeTab, (tab) => {
   if (tab === 'preview') void refreshPreview()
 })
 
-watch(
-  () => props.text,
-  () => {
-    if (activeTab.value === 'preview') void refreshPreview()
-  },
-)
+watch(text, () => {
+  if (activeTab.value === 'preview') void refreshPreview()
+})
 </script>
 
 <template>
@@ -121,7 +120,7 @@ watch(
     :aria-labelledby="editTabId"
     :hidden="activeTab !== 'edit'"
   >
-    <VariantTextField :text="text" :placeholder="placeholder" />
+    <VariantTextField v-model:text="text" :placeholder="props.placeholder" />
   </div>
 
   <div
