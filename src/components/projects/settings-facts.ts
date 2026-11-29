@@ -116,12 +116,10 @@ export type SchemeFieldsValue = {
  * The extra files' names derived from the base file (D-20: the names
  * depend on the stem — `<STEM>.local.md` and `<STEM>.project.md`).
  * PURE — the block's rendered labels, its hint slots and scheme C's
- * snippet all read it, so the derivation lives in one tested place for
- * the project-settings consumers. The inert defaults rendering
- * (src/components/settings/SettingsDefaultsSection.vue) still carries
- * its own inline copy until T-206 adopts this block wholesale — the
- * recorded follow-up (D-304 reading 6); until then the two must stay
- * behavior-identical.
+ * snippet all read it, so the derivation lives in one tested place
+ * for both consumers of the shared block: the project settings and
+ * the Settings window's Defaults section, which mounts this block
+ * since T-206 (D-304 reading 6's follow-up closed there; D-317).
  * The stem strips ONE trailing `.md` (case-sensitive: `NOTES.MD` keeps
  * its extension — the demo's stemOf behavior, byte-identical).
  */

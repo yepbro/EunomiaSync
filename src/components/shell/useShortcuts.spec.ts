@@ -409,17 +409,30 @@ describe('the shell’s §11.3 rows through the real App (T-151)', () => {
   })
 
   it('the pending rows stay inert at the shell: no window, no stolen key', async () => {
-    // The pending set shrank twice: F1 with T-214 (the Help window's
-    // row) and Ctrl/Cmd+N with T-185 (the create-instruction
-    // window's row) — both landed sides have their shell tests below.
-    // The remaining pendings: Run sync, Settings.
+    // The pending set shrank three times: F1 with T-214 (the Help
+    // window's row), Ctrl/Cmd+N with T-185 (the create-instruction
+    // window's row) and Ctrl/Cmd+, with T-206 (the Settings window's
+    // row — its shell test below). The remaining pending: Run sync.
     const shell = await mountShell()
-    const events = [press('Enter', { ctrl: true, shift: true }), press(',', { ctrl: true })]
+    const events = [press('Enter', { ctrl: true, shift: true })]
     await flushPromises()
     expect(shell.findAll('dialog.modal')).toHaveLength(0)
     for (const event of events) {
       expect(event.defaultPrevented).toBe(false)
     }
+  })
+
+  it('the Ctrl+, row opens the Settings window at the shell (T-206 lands the row)', async () => {
+    const shell = await mountShell()
+    const event = press(',', { ctrl: true })
+    await flushPromises()
+    await flushPromises()
+    // The window opened over its own opening load (the settings
+    // store's read landed over the mock fixtures) — and the app
+    // acted, so the keydown is the app's (preventDefault).
+    expect(shell.findAll('dialog.modal')).toHaveLength(1)
+    expect(shell.get('h2').text()).toBe('Settings')
+    expect(event.defaultPrevented).toBe(true)
   })
 
   it('the Ctrl+N row opens the create-instruction window at the shell (T-185 lands the row)', async () => {

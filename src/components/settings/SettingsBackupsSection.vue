@@ -13,7 +13,7 @@ import { useI18n } from 'vue-i18n'
 import type { SettingNumberRange } from '../../stores/settings/types'
 
 const props = defineProps<{
-  /** The stored retention value (the seed's backup.retention). */
+  /** The stored retention value (the store's settled backup.retention). */
   readonly value: number
   /** The §6.5 closed range (the input's min/max and the error's
    * wording facts). */

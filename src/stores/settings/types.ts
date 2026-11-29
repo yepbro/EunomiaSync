@@ -21,9 +21,9 @@
 // `settingNumberRanges` moved with the family on purpose: it is the
 // §6.5 closed ranges keyed by the Settings window's field identity —
 // production schema, not demo data (the mapper's per-key validators
-// build on it; a future converting card serves the window's `ranges:`
-// payload from here, never from the DEV seed). The demo's
-// `settingsRangeError` state (a rendered demo fact) stays seed-side.
+// build on it; the Settings window serves its number fields' ranges
+// from here since T-206, never from the DEV seed — the seed's demo
+// settings module retired with the live window, D-317).
 
 import type { ExtraFilePosition, ProjectScheme } from '../projects/types'
 

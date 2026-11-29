@@ -16,7 +16,11 @@ export * from './types'
 export * from './projects'
 export * from './library'
 export * from './assignments'
-export * from './settings'
+/* The settings family's demo data left with T-206: the Settings
+   window is live over the settings store (D-317 reading 1) — the §6.5
+   map is the wire's, the range table is the store's own
+   (stores/settings/types, D-284), and the demo range-error state had
+   no renderer left (the range-error arm is T-207's). */
 /* The library family's history demo died with T-195: the panel is
    live over the wire (LIB-026/027) and its view-models are the
    library store's own (D-303 reading 1). The editor Preview's static

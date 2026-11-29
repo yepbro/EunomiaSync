@@ -47649,3 +47649,350 @@ ui.spec). Review round 2 appends here by amend.
 - **P3-3 TAKEN** — the held-Space pin's comment named the wrong failure mode ("fires the OFF"): in the pin's static-props world an unguarded post-settle repeat re-sends the STALE arm (the ON); the OFF-storm is the LiveHarness shape. The comment now says "re-sends the stale arm" — the pin itself was already falsifiable (the default-capture and the call-count both redden, R1-M2's verification).
 
 No third round per the house rule; no open findings. Final state: ONE commit (the round-1 and round-2 fixes and this record folded in by amend), checks all exit 0 — lint (0 errors; the 13 tolerated warnings, the harness class), format:check, typecheck, vitest 1642 passed / 66 files. No cargo — the diff touches no Rust file. (T-173, D-314 — the record is closed.)
+
+### D-317 — T-206: the app Settings window goes live — the shell-local owner over the settings store with a void payload, the Defaults section mounting the M3 shared SchemeFields block, apply-on-change serialized into the store's save, and the §11.3 Ctrl/Cmd+, row landed — 2026-11-29
+
+Problem: DEF-001…004's window was the T-367 skeleton — five inert
+sections fed by the display-only `AppSettingsPayload` (the seed's demo
+values, ranges and one range-error state; the DEV showcase the only
+mount), with no store, no application, no window entry, and the
+§11.3 Ctrl/Cmd+, row an unserved seam (D-288's boundary record). The
+dependencies had all landed: BaseModal's dialog contract (T-149,
+D-260), the settings Pinia store (T-156, D-284 — the §7.10 read/write
+with the fresh-map install), SchemeFields.vue (T-161, D-304 — the M3
+shared block built for exactly this second consumer), and the
+shortcut layer (T-151, D-288).
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- **The window is a SHELL-LOCAL owner with a VOID payload.** The
+  owner of the window is App.vue: the card's named entry is the
+  §11.3 Ctrl/Cmd+, row, and App.vue owns the seams table. The T-149
+  owner rule ("a window's owner is the component that opens it")
+  plus the recorded house pattern for App-owned self-contained
+  windows — the ActivityDialog posture (T-213/D-302, `useDialog<void,
+…>`, "not a registry kind"), reused verbatim by the Help window
+  (T-214/D-306) and the create-instruction window (T-185/D-309) —
+  decide the posture; D-260's registry enumerates exactly five kinds
+  and D-288's record notes no settings kind exists, so this card does
+  not grow the registry either. The window fetches its own facts
+  (D-302 reading 2's self-contained posture): the display-only
+  `AppSettingsPayload` (values/ranges/rangeError/baseFiles — the
+  seed-feeding shape) DIES; production must not read the DEV seed
+  (the T-212 boundary), and the number ranges serve from the store's
+  own `settingNumberRanges` table — D-284 recorded its purpose as
+  "a future converting card serves the window's `ranges:` payload
+  from it, never from the DEV seed"; this card is that converting
+  card for the window level. The toolbar's Settings button stays
+  inert: its file is the t-180 frozen zone, its emit-and-wire is a
+  follow-up for that file's owner (recorded, not done here).
+- **The Defaults section mounts the M3 SHARED block; no second
+  copy, no widening.** The section renders SchemeFields.vue
+  (T-161/D-304) — the 2026-11-26 architecture review's M3 ruling —
+  and the skeleton's inline radios/select/derivation copy is
+  deleted, not migrated. No widening is needed: `SchemeFieldsValue.
+baseFile` stays `string` (the projects world's shape, its pins
+  untouched), and the defaults world's `BaseFileName` narrowing
+  happens at the section's fold (a member lookup over
+  `PROJECT_BASE_FILES` that throws on drift — a closed-vocabulary
+  member is nameable, SEC-008; a cast would launder a markup lie).
+  D-304 reading 5 recorded the `projects.settings.*` keys' move to a
+  shared namespace as "that card's churn": the reading taken is NO
+  churn — the keys stay put (one wording, two screens, the D-215
+  precedent; SchemeFields hard-keys them internally regardless).
+- **Apply-on-change is the store's save, serialized.** DEF-001: no
+  Save button, every control applies on change, the status line says
+  so. The section folds SchemeFields' whole-object emission into the
+  window's defaults draft (one group object per control event, the
+  D-304 whole-object contract) and each fold is an ask: the window
+  saves `{ ...store.values, default: draft }` through
+  `useSettingsStore().save()`. The draft exists because consecutive
+  control changes across an in-flight save must not lose changes
+  (the D-304 same-tick caveat's async twin: a live binding over the
+  store values would spread the pre-save value into the second
+  emission). The window serializes: ONE save in flight; a fold
+  during flight marks a pending convergence, and when the flight
+  settles the loop re-saves the draft — the follow-up save diffs
+  against the FRESHLY installed map, so it carries only the true
+  delta. A fold that converges back onto the in-flight save's own
+  value (revert-and-reapply inside one flight) is a NO-OP ask: the
+  convergence iteration compares the draft with the installed map
+  member-by-member and SKIPS the dial (the store refuses empty
+  diffs — calling would be the caller bug its alarm names; the
+  round-1 review reproduced the refusal for the three-step B→A→B
+  hammering before the skip existed, and the skip is the fix). The
+  store's superseded-save arm IS reachable — through the
+  close-mid-save path: a save whose wire write commits while the
+  window is closing has its store install superseded by the next
+  opening's read (the generation gate) — and harmless, because the
+  reopened window's draft seeds from its own opening read (reading
+  4), whose answer IS the wire's truth; there is no attempt counter
+  (the serialization makes the outcomes strictly ordered). A
+  refusal renders the §7.10 envelope in BaseModal's error region and
+  the region clears on every new ask (the T-160 posture); the store
+  touches nothing on refusal (D-284's "the previous value stays",
+  DEF-001), while the draft keeps the user's value visible — the
+  control shows the intent, the region explains why it did not
+  apply. No control rests and the window closes freely mid-save:
+  apply-on-change is not a guarded save button (T-160's region rule
+  governs the button posture); the wire commits regardless of the
+  window, the store's install follows the generation gate (see the
+  superseded arm above — the reopened window heals from its read),
+  and the window never calls `hide()` programmatically (no
+  stale-tail hazard).
+- **Every opening loads (the ActivityDialog posture).** onMounted →
+  `store.load()` — T-213's recorded posture; DEF-001's "Reopening
+  the window syncs the controls with the stored settings" is
+  structural: every opening is a fresh mount (T-149 point 4) plus a
+  fresh read. THE DRAFT SEEDS FROM THE OPENING READ once it
+  settles — never from a cached map: the Pinia store outlives the
+  window, and a cached map can disagree with the wire (a save whose
+  wire write committed while the previous opening was closing has
+  its store install superseded by the reopen's read — the read's
+  answer is the wire's truth, and seeding from it heals the
+  controls; the round-1 review reproduced the stale-controls
+  revert before the seeding moved into the read's completion).
+  Only a SUCCESSFUL read seeds: over a failed read the window shows
+  NO controls even when a cached map exists — showing the cache
+  would claim a freshness the failed read just denied, and a
+  stale-cache edit would write stale members back over the wire's
+  newer values; the §7.10 envelope renders and reopening retries.
+  While the read is in flight the window renders a loading line —
+  a PERSISTENT polite live region toggled `hidden` (the
+  `activity.loading` posture; a region that only mounts with its
+  text is not reliably announced, the D-313 P3-3 correction). The
+  draft, once seeded, is the mutation surface and never re-seeds:
+  the store installs what the window saved.
+- **The skeleton sections re-plug inert.** Backups/Scanning/Logs/
+  Updates stay the T-367 skeleton (T-207/T-208/T-209's cards) with
+  their value props re-plugged from the store's settled values and
+  the imported range table — a field showing the seed's demo number
+  while the store holds the real one would be a lie (DEF-001's sync
+  arm covers every section). The clean error state (null) feeds the
+  number sections: the range-error arm is T-207's behavior card, and
+  the demo's `settingsRangeError` state dies with the seed-feeding
+  payload (the D-289 "the demo maxlengths die with the inert
+  skeleton" precedent — the seed's settings module retires with it,
+  its consumers were the showcase alone). One-line prop-comment
+  re-truing in the section files (rule 11).
+- **DEF-005 needs no code.** The card's own sentence is the
+  reading: the UI provides no path from the defaults section that
+  mutates existing projects — the section's writes go only to the
+  `default.*` keys through the store's diff (toChanges' key set is
+  the store spec's pinned table), and nothing in the section
+  addresses a project. The user-facing truth is the mock-up's hint
+  sentence (`settings.defaultsHint`, verbatim) rendered under the
+  block — presence-pinned, nothing else to build.
+- **The AC's oracle shape.** "The change applies without a
+  restart" is the store contract (D-284): save → `settings_set` →
+  the response's fresh full map installed under the newest
+  generation → every consumer reading the store sees the new value
+  with nothing remounted. The component test proves it over the
+  REAL mock IPC: a control change lands in the mock's stored map AND
+  the store's values AND a second consumer (a probe component
+  mounted before the change, reading the same Pinia) re-renders the
+  new value — the probe and the window stay mounted throughout.
+
+Tests: `src/components/settings/AppSettingsDialog.spec.ts` (NEW, 15
+pins through the REAL mock backend — the house pattern: a fresh Pinia
+per test, the window mounted attached over `settings_get`'s real
+answer, canned answers only where a pin's arm needs one; 12 at the
+landing + 3 from the round-1 review): the
+acceptance's oracle — the AC pin mounts a probe component (a second
+store consumer) BEFORE the change and proves the scheme change lands
+on the mock's stored map AND the store's values AND the probe's
+re-render, with the window still open and nothing remounted; the
+fields table (base file + the derived names following it, the
+extra-local flag with the mock's canonical `{"enabled":…,"position":…}`
+wire form, the local and project positions); the scheme switch's
+window-level conditional arm (the extra block gone under B, the
+marker-copy block in its place); the serialized fold-during-flight
+pin (a gated REAL save whose answer is held — the mock commits, only
+the response waits — then the pending fold converges as a second save
+whose diff is exactly the base-file delta); the §7.10 refusal in the
+error region with the window open and the store untouched and the
+next attempt clearing; the non-envelope rejection marking nothing;
+the opening load's states (the settled values across the
+sections, the loading line in flight — a persistent live region
+toggled hidden — the failed first read's envelope with no controls,
+the retry, and the failed REOPEN read leaving no controls over the
+cache); the close contract (the Close button and Esc both 'close');
+DEF-001's reopen-sync — via the per-opening read, not the cache (the
+wire moves under the cached store while closed; the reopened
+controls carry the WIRE's value); the close-mid-save heal (a save
+committed while the window closes supersedes into the store's
+superseded arm — the reopened controls show the wire's committed
+value, seeded from the reopen's read); the converged no-op ask
+(revert-and-reapply B→A→B inside one gated flight: no second dial,
+no empty-diff refusal); the DEF-005 pin (the hint sentence verbatim
+
+- the write surface: the section's save sends exactly the one
+  `default.*` change). `useShortcuts.spec.ts` +1 (the shell pin:
+  Ctrl+, opens the real Settings window over the mock fixtures,
+  preventDefaulted) and the inert-rows battery re-trued (',' left the
+  pending set — Run sync is the one row left). Suite: 1647 passed (67
+  files; the base 4cc9d08 runs 1631 — the D-315 count was its own
+  pre-union base, T-354's +6 merged underneath).
+
+Mutation battery — run TWICE: the pre-fix tree (the landing, M1–M8,
+pristine snapshots taken after the last accepted landing edit) and
+the post-round-1-fix tree (M1–M10, FRESH pristine snapshots per the
+D-304 round-2 lesson — a pristine snapshot is valid for one fix
+generation). Each red at exactly its named oracles on its tree, then
+restored byte-identical (cmp + sha256, never `git checkout --`).
+
+Pre-fix tree: (M1) `commitDefaults` drops the `store.save` call → 7
+red (every pin asserting an applied change); (M2) the serialization
+guard dropped → exactly the delta pin (the second call carried both
+keys, not the delta alone); (M3) the refusal envelope never set →
+exactly the refusal pin; (M4) `regionError` drops `store.loadError`
+→ exactly the failed-open pin; (M5) the section's fold keeps the
+stale `baseName` → exactly the fields pin (the wire map keeps
+`AGENTS.md`); (M6) the opening load dropped → recorded as "exactly
+the opening-render pin" — the round-1 review's P2-3 measured the
+record FALSE on this tree (the load removed wholesale redden 11/12;
+the reviewer's narrower `if (!store.loaded)` guard kept 11/12 green —
+the reopen pin passed from the cache, which is exactly the finding);
+the honest red sets live in the post-fix battery below, where the
+load is load-bearing for the seed; (M7) the loading hint's condition
+inverted → exactly the loading pin; (M8) the App.vue `openSettings`
+seam unwired → exactly the new shell pin. Honesty note: the first M8
+measurement attempt filtered with `vitest -t` and the pattern matched
+nothing (16 skipped — no run); the mutation was re-applied and
+measured on the full shell file, which is the recorded red above; the
+restore from the first attempt was byte-identical throughout.
+
+Post-fix tree (the amended commit's battery): (M1) the save call
+dropped → 9 red (every pin asserting an applied change, the two
+reopen pins included); (M2) the serialization guard dropped → the
+delta pin AND the converged no-op pin (the unserialized folds dial
+concurrently; both pins' call-shape assertions break); (M3) the
+refusal envelope never set → exactly the refusal pin; (M4)
+`regionError` drops `store.loadError` → exactly the two failed-read
+pins; (M5) the fold keeps the stale `baseName` → 4 red (the fields
+pin, the delta pin, the refusal pin, the DEF-005 write-surface pin —
+the baseFile fold family); (M6) the opening load dropped → 14/15 red
+(everything except the close-contract pin — the load is load-bearing
+for the seed; the round-1 P2-3 correction applied); (M7) the loading
+line's `hidden` expression inverted → 3 red (the loading family);
+(M8) the App.vue seam unwired → exactly the shell pin; (M9, new) the
+converged-no-op skip removed → exactly the B/A/B pin (the store's
+empty-diff envelope renders in the error region); (M10, new) the
+seeding reverted to the cached-map watch (the pre-P1-fix shape, the
+load kept) → exactly 3 red — the failed-reopen pin, the
+wire-differs reopen pin, and the close-mid-save heal pin (the
+seeding family). No cargo — the diff touches no Rust file.
+
+Checks, final tree, all exit 0, gated on the real exit codes: lint
+(0 errors; the 11 pre-existing one-component-per-file warnings sit in
+other tasks' files), format:check, typecheck, test (1647 passed, 67
+files). Readings and this battery in DECISIONS.md (T-206, D-317).
+Review rounds append to D-317 and the commit message by amend.
+
+Forced deviation (the rule-10 record, the D-313 P2-2 precedent): the
+toolbar's Settings button and its `AppToolbar.vue` comment ("that row
+is an unserved seam … the combo dispatches nothing today") turn stale
+with this card — the row IS served — but the file is the t-180 frozen
+zone. Not edited; the comment's correction is handed to that file's
+owner as a follow-up (the orchestrator carries it to a card).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 1×P1, 3×P2, 3×P3; the reviewer re-ran the whole check chain
+exit 0 at HEAD (1644/67) and the focused suites 28/28, verified the
+M3 reuse (SchemeFields untouched, T-163's pins green), the frozen
+zones, the seed retirement (no dangling importer), reproduced the P1
+and the P2-1 scenarios on a `git archive` scratch copy over the real
+mock, and mutation-probed the reopen pin; report
+/tmp/opencode/t-206/review-r1.md). All seven findings dispositioned
+by this amend, none deferred:
+
+- **P1-1 TAKEN** — the draft seeded from the cached store map (the
+  immediate watch): on every reopen the controls rendered the
+  PREVIOUS opening's map, the `=== null` guard blocked re-seeding,
+  and a save committed mid-close (whose store install the reopen's
+  read supersedes) left the controls stale and one edit away from
+  silently reverting the user's saved default (reproduced: wire B,
+  store B, the reopened radio A). FIX: the draft seeds from the
+  opening read's completion (`onMounted` → `await store.load()` →
+  seed on success), the watch deleted; reading 4 re-trued. Two new
+  pins: the reopen whose wire differs from the cached store (the
+  controls carry the WIRE's value) and the close-mid-save heal.
+  Mutation M10 (the seeding reverted to the cached watch) reddens
+  exactly those three pins (the failed-reopen pin included).
+- **P2-1 TAKEN** — the store's empty-diff refusal was REACHABLE:
+  revert-and-reapply inside one flight (B→A→B) converged the draft
+  onto the installed map and the convergence save dialed an empty
+  diff — the store's `E_VALIDATION` "at least one change is
+  required" rendered for a legitimate no-op (reproduced). FIX: the
+  convergence iteration compares the draft with the installed map
+  (`sameDefaults`, member-by-member) and skips the dial; the
+  readings' "never produces the empty-diff refusal" re-trued (true
+  NOW, via the skip — the reviewer proved the unguarded claim false).
+  New pin: B→A→B over a gated flight → one call, no envelope.
+  Mutation M9 reddens exactly it.
+- **P2-2 TAKEN** — the reopen-sync pin passed from the cached store
+  even without any per-opening read (the reviewer's `if
+(!store.loaded)` probe kept it green), so it proved nothing; the
+  M6 record ("exactly the opening-render pin") was measured false on
+  the pre-fix tree. FIX: the pin now moves the WIRE under the cached
+  store before reopening (the mock mutated directly — the honest
+  stand-in for the divergence the read exists to heal), so it fails
+  unless the reopened controls are seeded from the read; the M6
+  entry corrected to the measured post-fix red set (14/15, the
+  close-contract pin the survivor).
+- **P3-4 TAKEN** — two stale comments pointed at the retired seed
+  module (`stores/settings/types.ts`'s "settingsRangeError … stays
+  seed-side"; `dev/seed/types.ts`'s "(./settings re-exports it)") —
+  both re-trued (rule 11).
+- **P3-5 TAKEN** — the frozen-zone decision needed the rule-10
+  forced-deviation record: appended above (the AppToolbar handoff).
+- **P3-6 TAKEN** — the loading line was a `v-if` mount (a live
+  region that appears with its text is not reliably announced; the
+  cited `activity.loading` posture keeps a persistent `aria-live`
+  region toggling `hidden`, the D-313 P3-3 correction) — the line is
+  now persistent, `hidden`-toggled off the draft's absence and the
+  read's failure; the loading/failed pins assert the attribute.
+  Mutation M7 reddens the family.
+- **P1-1's sub-claim (the failed-read posture) TAKEN as the recorded
+  reading** — the reviewer offered "cached values + envelope OR no
+  controls"; taken: NO controls over ANY failed read (the draft
+  seeds only from a successful read — showing the cache would claim
+  a freshness the failed read denied, and a stale-cache edit would
+  write stale members back over the wire's newer values); the new
+  failed-reopen pin pins it (M10 reddens it), reading 4 states it.
+
+Post-fix battery and checks: see the paragraphs above (M1–M10, all
+exit 0, 1647/67).
+
+Review round 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT WITH FIXES — 0×P0, 0×P1, 1×P2, 2×P3; the reviewer verified
+every round-1 fix landed AND matches D-317 (the seeding shape, the
+skip, the wire-differs reopen pin, the persistent live region, the
+failed-read posture), the AC oracle's falsifiability, the serialized
+flow, the frozen zones, the seed retirement and the forced-deviation
+record, ran the checks read-only (all exit 0, 1647/67, focused suites
+31/31) and passed the four-point test audit (the `,` deviation judged
+honest); report /tmp/opencode/t-206/review-r2.md). All three
+findings TAKEN by this amend — each a stale comment, no behavioral
+surface, so no mutation applies (the comment-only precedent of
+D-315's round 1):
+
+- **P2 TAKEN** — two inline comments in
+  `AppSettingsDialog.vue` (the `onMounted` JSDoc and the loading
+  line's template comment) still described the PRE-fix failed-read
+  behavior ("a cached map keeps the cached controls") that round 1
+  removed — a maintenance trap: "fixing" the code to match would
+  reintroduce the closed P1. Both re-trued to the no-controls-over-
+  any-failed-read posture the code and reading 4 state.
+- **P3 TAKEN** — `settings-facts.ts`'s `extraFileNames` doc still
+  said the Defaults section "carries its own inline copy until
+  T-206" — the follow-up (D-304 reading 6) closed by this very card;
+  re-trued (both consumers of the shared block named).
+- **P3 TAKEN** — `useShortcuts.ts`'s `openSettings` property doc
+  still said "Pending its card" while the file's header and App.vue
+  mark the row landed; re-trued ("Landed (T-206)").
+
+Checks after the round-2 fixes re-run all exit 0 (the final tree):
+lint, format:check, typecheck, test. The cycle is complete: ONE
+commit, two review rounds on two different models, every finding
+dispositioned.

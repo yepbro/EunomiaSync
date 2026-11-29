@@ -72,9 +72,12 @@
 //   facade line that T-155 records, and the panel's own Run button is
 //   still skeleton — the shortcut must not run real syncs ahead of its
 //   own button and presentation.
-// - `openSettings` → pending the settings window card: the window's
-//   controls are inert and its payload feeding is unwired (it is not an
-//   app-registry kind yet).
+// - `openSettings` → LANDED (T-206): App.vue binds the Settings
+//   window's owner (useDialog) — the row dispatches its show(). The
+//   window is self-contained (the void payload): it reads the
+//   settings store itself (the shell-local owner posture, D-317
+//   reading 1). The row is ungated: it opens on top of an open
+//   dialog, the spec's own sentence.
 // - `openHelp` → LANDED (T-214): App.vue binds the Help window's
 //   owner (useDialog) — the row dispatches its show(). The window
 //   renders the app-resources registry (the seed is not a
@@ -100,7 +103,8 @@ export type ShortcutActions = {
   readonly addProject?: ShortcutAction
   /** Run sync — Ctrl/Cmd+Shift+Enter. Pending the sync panel card. */
   readonly runSync?: ShortcutAction
-  /** Settings — Ctrl/Cmd+, (ungated: opens on top). Pending its card. */
+  /** Settings — Ctrl/Cmd+, (ungated: opens on top). Landed: the
+   * Settings window's show() (T-206). */
   readonly openSettings?: ShortcutAction
   /** Help — F1 (ungated: opens on top). Landed: the Help window's
    * show() (T-214). */

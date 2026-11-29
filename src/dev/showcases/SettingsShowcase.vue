@@ -1,32 +1,21 @@
 <script setup lang="ts">
-// DEV showcase (T-367): the app Settings window (DEF-001…005) — the
-// §6.5 seed values in the five sections, the Backups field in the
-// demo's range-error state (aria-invalid, the inline error, the typed
-// 300 shown while the stored 10 keeps its place), the exclusions as
-// chips. Nothing applies — the settings card's.
+// DEV showcase (T-206): the REAL app Settings window in the gallery —
+// mounted the way App.vue mounts it (the shell-local owner, the void
+// payload). The window reads the settings store, so the gallery shows
+// the §6.5 map over the mock IPC, the Defaults section applies its
+// changes live, and the Backups/Scanning/Logs/Updates sections stay
+// the skeleton until their cards (T-207/T-208/T-209).
 import { useI18n } from 'vue-i18n'
 import AppSettingsDialog from '../../components/settings/AppSettingsDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
-import type {
-  AppSettingsPayload,
-  AppSettingsResult,
-} from '../../components/settings/AppSettingsDialog.vue'
-import { settingNumberRanges, settings, settingsRangeError } from '../seed'
+import type { AppSettingsResult } from '../../components/settings/AppSettingsDialog.vue'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-/** The base-file options (the mock-up's static select options). */
-const BASE_FILES: readonly string[] = ['AGENTS.md', 'CLAUDE.md']
-
-const dialog = useDialog<AppSettingsPayload, AppSettingsResult>()
-dialog.show({
-  values: settings,
-  ranges: settingNumberRanges,
-  rangeError: settingsRangeError,
-  baseFiles: BASE_FILES,
-})
+const dialog = useDialog<void, AppSettingsResult>()
+dialog.show(undefined)
 </script>
 
 <template>

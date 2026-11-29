@@ -47,7 +47,10 @@ export type { SyncPendingRow, SyncStatus, SyncSummaryRow } from '../../stores/sy
    object, the Settings window's number-field identity and its §6.5
    ranges — moved to src/stores/settings/types.ts (the wire →
    view-model boundary). The `settingNumberRanges` const moved with
-   them (./settings re-exports it). */
+   them; the seed's demo settings module (the demo values and the
+   demo range-error state) retired with T-206 — the live Settings
+   window reads the store over the wire, and the range table is the
+   store module's own (D-317). */
 export type { SettingNumberField, SettingNumberRange, Settings } from '../../stores/settings/types'
 
 /* The seed's own shapes below still build on the moved families'

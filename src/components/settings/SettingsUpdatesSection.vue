@@ -11,7 +11,7 @@ import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 defineProps<{
-  /** The stored check-at-startup flag (the seed's update.checkOnStart). */
+  /** The stored check-at-startup flag (the store's settled update.checkOnStart). */
   readonly checkOnStart: boolean
 }>()
 

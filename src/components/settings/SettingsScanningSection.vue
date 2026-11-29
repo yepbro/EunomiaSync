@@ -12,14 +12,14 @@ import { useI18n } from 'vue-i18n'
 import type { SettingNumberRange } from '../../stores/settings/types'
 
 const props = defineProps<{
-  /** The stored depth value (the seed's scan.maxDepth). */
+  /** The stored depth value (the store's settled scan.maxDepth). */
   readonly depth: number
   /** The §6.5 closed range. */
   readonly range: SettingNumberRange
   /** The range-error state (the typed out-of-range value); null is
    * the clean state. */
   readonly error: { readonly value: number } | null
-  /** The excluded folder names (the seed's scan.excludeNames). */
+  /** The excluded folder names (the store's settled scan.excludeNames). */
   readonly excludeNames: readonly string[]
 }>()
 

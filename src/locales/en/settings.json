@@ -31,6 +31,7 @@
     "openAbout": "About…",
     "checkUpdates": "Check for updates",
     "statusLine": "Settings are applied immediately — there is no Save button.",
+    "loading": "Loading settings…",
     "error": {
       "backupRetention": "Backup limit: an integer from 1 to 200 (§6.5).",
       "scanDepth": "Scan depth: an integer from 1 to 20 (§6.5).",

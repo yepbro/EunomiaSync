@@ -64,7 +64,8 @@
 // create window below; the row is gated like every library row).
 // The pending rows' windows are their own cards' (the boundary
 // record: DECISIONS.md, D-288 and useShortcuts.ts's header): Run
-// sync the sync panel card's, Settings the settings window's card.
+// sync the sync panel card's. Settings landed (T-206, D-317 — the
+// window below, the ungated Ctrl/Cmd+, row).
 // Esc is no row of the table: BaseModal's owned Esc flow (D-260) is
 // the "Close window" row's implementation.
 //
@@ -99,6 +100,8 @@ import HelpDialog from './components/help/HelpDialog.vue'
 import type { HelpResult } from './components/help/HelpDialog.vue'
 import CreateInstructionDialog from './components/library/CreateInstructionDialog.vue'
 import type { CreateInstructionResult } from './components/library/CreateInstructionDialog.vue'
+import AppSettingsDialog from './components/settings/AppSettingsDialog.vue'
+import type { AppSettingsResult } from './components/settings/AppSettingsDialog.vue'
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
@@ -205,6 +208,17 @@ const openHelp = (): void => helpDialog.show(undefined)
 const createDialog = useDialog<void, CreateInstructionResult>()
 const openCreateInstruction = (): void => createDialog.show(undefined)
 
+// The Settings window (T-206, DEF-001…005): the same shell-local
+// owner posture (the T-149 owner rule — the ActivityDialog/Help
+// precedent). The §11.3 Ctrl/Cmd+, row lands here (the row is
+// UNGATED: it opens on top of an open dialog, the spec's own
+// sentence); the toolbar's Settings button stays inert — its file is
+// the t-180 frozen zone, its wiring is that owner's follow-up. The
+// window is self-contained (the void payload): it loads the settings
+// store on mount and applies every control change (D-317 reading 1).
+const settingsDialog = useDialog<void, AppSettingsResult>()
+const openSettings = (): void => settingsDialog.show(undefined)
+
 // The §11.3 dispatch (T-151): the layer owns the gate; this component
 // passes only the seams. The toolbar's template ref serves the search
 // seam (the input's focus is the toolbar's own expose).
@@ -215,6 +229,7 @@ useShortcuts({
     addProject: startAddEntry,
     openHelp,
     newInstruction: openCreateInstruction,
+    openSettings,
   },
 })
 
@@ -380,6 +395,15 @@ const SELECTED_ROWS = 0
          stacked registry owns the Esc semantics; the section select
          derives from the library store's own read (D-309 reading 6). -->
     <CreateInstructionDialog v-if="createDialog.open" :dialog="createDialog" />
+
+    <!-- The Settings window (T-206, DEF-001…005): the shell-local
+         owner (the ActivityDialog/Help posture above). Opened by the
+         ungated §11.3 Ctrl/Cmd+, row (it stacks onto an open dialog
+         per the spec's own sentence); BaseModal's stacked registry
+         owns the Esc semantics. The window reads the settings store
+         itself (the void payload) and applies every Defaults change
+         through the store's save. -->
+    <AppSettingsDialog v-if="settingsDialog.open" :dialog="settingsDialog" />
 
     <!-- The manual-add flow's own windows (T-157): the flow owner's
          locals per the T-149 owner rule (none is a registry kind).
