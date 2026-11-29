@@ -909,11 +909,23 @@ the refusal step below.
 Source: spec §8 S4; §7.3 LIB-017…025; §7.4 MAIN-001…005; D-02; D-13;
 D-207; §11.2 cell states.
 
-Pending: the matrix cell select's live write — the select renders
-(MAIN-001), the assignment behind it is the assignments family's card.
-The editor's variant list landed (T-194: the delete confirmation with
-the affected-projects count live); the variant commands and
-`assignment_set` backend are registered (T-329/T-331).
+Landed (T-174, D-318): the matrix cell select's live write — the
+select's change sends `assignment_set` through the matrix actions
+(picking a variant sends its served id, picking `Main` the wire's null
+active-main selector), unassigning stays the assign checkbox's and
+removes only the assignment (the variant stays in the library and is
+re-choosable — LIB-019), and a variant deleted by another action
+leaves the option list in the same store fold that follows the cell to
+the main variant (LIB-023's successor move). Component tests pin all
+of it over the real mock IPC backend. The editor's variant list landed
+earlier (T-194: the delete confirmation with the affected-projects
+count live); the variant commands and the `assignment_set` backend are
+registered (T-329/T-331). Pending: the matrix column is still seed-fed
+— the conversion card (T-212) must map the served assignment facts
+into the grid's cells before the steps below are executable against
+the real app, and the real IPC mode has not shipped this surface's
+run; the mock-mode component tests prove the UI contract, not the Rust
+commands' live behavior.
 
 **Prepare.** One instruction, two projects, assigned to both (Main).
 Add a second variant (a copy) and an empty one ("Add variant" →

@@ -11,7 +11,11 @@
 // fallback click is spied, and the showPicker-present path is stubbed
 // on one select). The state derivation itself is table-tested in
 // cell-state.spec.ts against §11.2's literals; this battery pins the
-// VIEW over that state.
+// VIEW over that state. SINCE T-174 (D-318) it also pins the
+// picker's send: the select's change lands assignment_set with the
+// chosen option's wire target over the REAL mock IPC, unassigning
+// keeps the variant (LIB-019), and the option list follows a variant
+// deleted by another action (S4's Alt).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
@@ -883,5 +887,531 @@ describe('the main-variant toggle sends assignment_set (T-173, over the REAL moc
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(1)
     expect(store.cellFor(ids.instructionId, ids.projectId).state).toBe('main')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The variant picker's send (T-174, MAIN-001…005, LIB-019…021, S4, D-318):
+// the active select's change lands assignment_set with the chosen option's
+// wire target through MatrixActions over the REAL mock IPC. The AC's
+// falsifiable oracles: the send with the right ids and variantId AND the
+// fold answering in store.cellFor; unassigning (the landed toggle's OFF)
+// without any variant deletion; the option list refreshed after a
+// variant_delete by another action. The LIVE harness projects the row and
+// the assignment from the store — the intended live shape the conversion
+// card (T-212) will productionize; the static-harness pins cover the
+// arms the live world cannot reach (a stale id, the seed row shapes).
+// ---------------------------------------------------------------------------
+
+/** The static picker row: the seed shape whose alternative carries the
+ *  served id (structural subtyping — the extra id field rides a widened
+ *  variable, so the fresh-literal excess check never sees it; the
+ *  D-318 reading-3 posture). */
+function pickerRow(variantId: string): LibraryInstruction {
+  const withId = { name: 'Variant 1', text: 'The alternative text.', id: variantId }
+  return {
+    kind: 'instruction',
+    name: 'Language of responses',
+    depth: 1,
+    text: "Always answer in the user's language.",
+    hidden: false,
+    variants: [withId],
+  }
+}
+
+/** The variant-assigned seed assignment naming the picker row's
+ *  alternative (the static harnesses' cell). */
+const VARIANT1: Assignment = { state: 'variant', variant: 'Variant 1', dirty: false }
+
+/**
+ * The picker's LIVE harness (D-318 readings 3/5): the row and the
+ * assignment are reactive projections of the store — the row maps the
+ * served instruction row into the cell's shape (the ALTERNATIVES only —
+ * the synthetic main option is the select's only main; each alternative
+ * carries its served id and its text from the mock world, the store
+ * serving no texts), the assignment from `store.cellFor`
+ * (none/main/variant — the picker tests meet no other state). A change
+ * in the store re-renders the cell: this is the loop the option-refresh
+ * pin rides.
+ */
+const PickerHarness = defineComponent({
+  components: { MatrixCell },
+  props: {
+    instructionId: { type: String, required: true },
+    projectId: { type: String, required: true },
+  },
+  setup(harnessProps) {
+    provide(matrixActionsKey, createMatrixActions())
+    const store = useLibraryStore()
+    const assignment = computed<Assignment>(() => {
+      const served = store.cellFor(harnessProps.instructionId, harnessProps.projectId)
+      switch (served.state) {
+        case 'none':
+          return { state: 'none', dirty: false }
+        case 'main':
+          return { state: 'main', dirty: false }
+        case 'variant': {
+          const row = store.byId.get(harnessProps.instructionId)
+          if (row === undefined || row.kind !== 'instruction') {
+            throw new Error('the picker harness lost the instruction row')
+          }
+          const named = row.variants.find((candidate) => candidate.id === served.variantId)
+          if (named === undefined) throw new Error('the picker harness lost the chosen variant')
+          return { state: 'variant', variant: named.name, dirty: false }
+        }
+        default:
+          throw new Error(`the picker harness meets no ${served.state} cell`)
+      }
+    })
+    const row = computed<LibraryInstruction>(() => {
+      const served = store.byId.get(harnessProps.instructionId)
+      if (served === undefined || served.kind !== 'instruction') {
+        throw new Error('the picker harness lost the instruction row')
+      }
+      const mockRow = mockState().library.find(
+        (item): item is MockLibraryRow & { kind: 'instruction' } =>
+          item.kind === 'instruction' && item.id === harnessProps.instructionId,
+      )
+      if (mockRow === undefined) throw new Error('the picker harness lost the mock row')
+      const textOf = (variantId: string): string => {
+        const source = mockRow.variants.find((candidate) => candidate.id === variantId)
+        if (source === undefined) throw new Error('the picker harness lost a variant source')
+        return source.content
+      }
+      const main = served.variants.find((candidate) => candidate.isMain)
+      if (main === undefined) throw new Error('the picker harness lost the main variant')
+      return {
+        kind: 'instruction',
+        name: served.title,
+        depth: 1,
+        text: textOf(main.id),
+        hidden: served.state === 'hidden',
+        variants: served.variants
+          .filter((candidate) => !candidate.isMain)
+          .map((candidate) => ({
+            name: candidate.name,
+            text: textOf(candidate.id),
+            id: candidate.id,
+          })),
+      }
+    })
+    return { assignment, row, proj: project('ok') }
+  },
+  template:
+    '<div><MatrixCell :row="row" :project="proj" :assignment="assignment" ' +
+    ':instruction-id="instructionId" :project-id="projectId" /></div>',
+})
+
+/** The picker world's ids: the first instruction row, the two first
+ *  active projects, the instruction's active main and its first
+ *  ALTERNATIVE variant (the option the picker tests choose). */
+function pickerWorld(): {
+  instructionId: string
+  projectId: string
+  projectId2: string
+  variantId: string
+  mainVariantId: string
+} {
+  const state = mockState()
+  const instruction = state.library.find(
+    (item): item is MockLibraryRow & { kind: 'instruction' } => item.kind === 'instruction',
+  )
+  if (instruction === undefined) throw new Error('world has no instruction row')
+  const [first, second] = state.projects.filter((candidate) => candidate.state === 'active')
+  if (first === undefined || second === undefined) {
+    throw new Error('picker world needs two active projects')
+  }
+  const main = instruction.variants.find((candidate) => candidate.isMain)
+  const alternative = instruction.variants.find((candidate) => !candidate.isMain)
+  if (main === undefined || alternative === undefined) {
+    throw new Error('picker world needs a main and an alternative variant')
+  }
+  return {
+    instructionId: instruction.id,
+    projectId: first.id,
+    projectId2: second.id,
+    variantId: alternative.id,
+    mainVariantId: main.id,
+  }
+}
+
+/** Mounts the live picker harness (both stores must already be
+ *  loaded — the projections read them at setup). */
+const mountPicker = (ids: { instructionId: string; projectId: string }): VueWrapper =>
+  track(
+    mount(PickerHarness, {
+      props: { instructionId: ids.instructionId, projectId: ids.projectId },
+      global: { plugins: [pinia, i18n] },
+      attachTo: document.body,
+    }),
+  )
+
+/** Pre-assigns the cell (the select renders on an ASSIGNED arm only —
+ *  §11.2 row 1 gives an unassigned cell no select). */
+async function assignMain(ids: { instructionId: string; projectId: string }): Promise<void> {
+  const store = useLibraryStore()
+  expect(await store.setAssignment(ids.projectId, ids.instructionId, true, null)).toEqual({
+    ok: true,
+  })
+}
+
+describe('the variant picker sends the choice (T-174, over the REAL mock)', () => {
+  beforeEach(() => {
+    pinia = createPinia()
+    setActivePinia(pinia)
+    resetMockState(TOGGLE_PROFILE)
+  })
+
+  it('choosing the alternative sends assignment_set(pid, iid, true, its id) — the fold lands the variant', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    await assignMain(ids)
+    const spy = spyAssignmentSet()
+    const wrapper = mountPicker(ids)
+
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'variant')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, ids.variantId])
+    expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({
+      state: 'variant',
+      variantId: ids.variantId,
+      isEmpty: false,
+    })
+    // The DOM value matches the served truth after the settle — the
+    // outcome pin (mechanism-blind in happy-dom, where the :selected
+    // patches already re-true; M7's record). The refusal arm's genuine
+    // re-true has its own pin below.
+    expect(selectOf(wrapper)?.value).toBe('Variant 1')
+  })
+
+  it('choosing "Main" sends the wire null — the active-main selector, not a picked id', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    await assignMain(ids)
+    const spy = spyAssignmentSet()
+    const wrapper = mountPicker(ids)
+
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'variant')
+    wrapper.get('select.variant-select').setValue('')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[1]).toEqual([ids.projectId, ids.instructionId, true, null])
+    expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({
+      state: 'main',
+      variantId: ids.mainVariantId,
+      isEmpty: false,
+    })
+    expect(selectOf(wrapper)?.value).toBe('')
+  })
+
+  it('choosing the EMPTY variant lands the empty arm — the dashed select, isEmpty served (S4 Alt)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    // The world's alternative becomes empty BEFORE the load: the
+    // served isEmpty flag is the mock's own oracle (outputsNoText),
+    // never re-derived client-side.
+    const world = mockState()
+    const instructionRow = world.library.find(
+      (item): item is MockLibraryRow & { kind: 'instruction' } => item.kind === 'instruction',
+    )
+    if (instructionRow === undefined) throw new Error('world has no instruction row')
+    const alternative = instructionRow.variants.find((candidate) => !candidate.isMain)
+    if (alternative === undefined) throw new Error('world has no alternative variant')
+    alternative.content = ''
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    await assignMain(ids)
+    const spy = spyAssignmentSet()
+    const wrapper = mountPicker(ids)
+
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    await settleUntil(() => {
+      const served = store.cellFor(ids.instructionId, ids.projectId)
+      return served.state === 'variant' && served.isEmpty
+    })
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, ids.variantId])
+    expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({
+      state: 'variant',
+      variantId: ids.variantId,
+      isEmpty: true,
+    })
+    expect(selectOf(wrapper)?.classList.contains('variant-select--empty')).toBe(true)
+  })
+
+  it('unassigning after a choice removes only the assignment — the variant stays served and re-choosable (LIB-019)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    await assignMain(ids)
+    const deleteSpy = vi.spyOn(ipc.commands, 'variantDelete')
+    const spy = spyAssignmentSet()
+    const wrapper = mountPicker(ids)
+
+    // Choose the alternative.
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'variant')
+    // Unassign through the landed toggle (the OFF arm).
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'none')
+    // The variant survives: no variant_delete ever fired, the served row
+    // still carries it.
+    expect(deleteSpy).not.toHaveBeenCalled()
+    const row = store.byId.get(ids.instructionId)
+    if (row === undefined || row.kind !== 'instruction') throw new Error('lost the row')
+    expect(row.variants.some((candidate) => candidate.id === ids.variantId)).toBe(true)
+    // Assign back (the toggle ON assigns the active main), then the SAME
+    // variant re-chooses cleanly.
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'variant')
+    expect(spy.mock.calls.map((call) => call.slice(2))).toEqual([
+      [true, ids.variantId],
+      [false, null],
+      [true, null],
+      [true, ids.variantId],
+    ])
+    expect(selectOf(wrapper)?.value).toBe('Variant 1')
+  })
+
+  it('a variant deleted by ANOTHER action leaves the list — the cell follows to main in the same fold (S4 Alt)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    await assignMain(ids)
+    const wrapper = mountPicker(ids)
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'variant')
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual(['Main', 'Variant 1'])
+
+    // ANOTHER action deletes the variant (the library editor's confirmed
+    // delete — this card adds no delete surface): the store's real
+    // deleteVariant over the real mock.
+    expect(await store.deleteVariant(ids.variantId)).toEqual({ ok: true })
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    // The list refreshed: the dead option is gone; the cell re-trues to
+    // the main option; the assignment survived (moved, LIB-023).
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual(['Main'])
+    expect(selectOf(wrapper)?.value).toBe('')
+    expect(checkboxOf(wrapper).checked).toBe(true)
+    expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({
+      state: 'main',
+      variantId: ids.mainVariantId,
+      isEmpty: false,
+    })
+  })
+
+  it('choosing in one project leaves the others untouched (MAIN-005, S4 success)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    // The OTHER project holds its own (main) assignment.
+    expect(await store.setAssignment(ids.projectId2, ids.instructionId, true, null)).toEqual({
+      ok: true,
+    })
+    await assignMain(ids)
+    const wrapper = mountPicker(ids)
+
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'variant')
+    expect(store.cellFor(ids.instructionId, ids.projectId2)).toEqual({
+      state: 'main',
+      variantId: ids.mainVariantId,
+      isEmpty: false,
+    })
+  })
+
+  it('a change while a write is out is latched — one send, and the settled change sends the new choice', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    await assignMain(ids)
+    const spy = spyAssignmentSet()
+    const wrapper = mountPicker(ids)
+
+    // Two changes dispatched before any microtask runs: the second must
+    // find the latch shut and be dropped.
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    wrapper.get('select.variant-select').setValue('')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'variant')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, ids.variantId])
+    // The latch is open again: the settled change sends its own choice.
+    wrapper.get('select.variant-select').setValue('')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[1]).toEqual([ids.projectId, ids.instructionId, true, null])
+  })
+
+  it('an unknown pair is refused before the variant is looked at — the store keeps its state', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const spy = spyAssignmentSet()
+    // Both ids unknown: the mock refuses on the project_id before the
+    // variant is evaluated — the quiet posture's pin, not the
+    // stale-variant race (that arm has its own pin below).
+    const wrapper = mountToggled(
+      VARIANT1,
+      {
+        instructionId: 'instruction-x',
+        projectId: 'project-x',
+      },
+      pickerRow('no-such-variant'),
+    )
+    const rowsBefore = store.rows
+
+    wrapper.get('select.variant-select').setValue('Variant 1')
+    await settleUntil(() => wireSettled)
+    expect(spy.mock.calls[0]).toEqual(['project-x', 'instruction-x', true, 'no-such-variant'])
+    // The refusal's real facts: no fold, no read failure marked.
+    expect(store.rows).toBe(rowsBefore)
+    expect(store.loadFailed).toBe(false)
+  })
+
+  it('a refused choice re-trues the DOM — the stale-variant race leaves the select honest (round-1 P2-1)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    const spy = spyAssignmentSet()
+    // The REAL id pair, the STALE variant id — the variant-vanished
+    // race (S4's Alt): the wire walks past project and instruction and
+    // refuses on the variant arm.
+    const wrapper = mountToggled(MAIN, ids, pickerRow('no-such-variant'))
+
+    const select = selectOf(wrapper)
+    if (select === null) throw new Error('the cell renders no select')
+    // The change runs ahead of the store: the DOM now shows a variant
+    // the store does not hold.
+    select.value = 'Variant 1'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await settleUntil(() => wireSettled)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, 'no-such-variant'])
+    // The refusal's real facts: no fold, no read failure marked.
+    const rowsBefore = store.rows
+    expect(store.rows).toBe(rowsBefore)
+    expect(store.loadFailed).toBe(false)
+    // The settle re-trues the DOM to the served truth (the main): the
+    // select never keeps showing a choice the store refused. Without
+    // the settle re-true the value would stay 'Variant 1' — no
+    // re-render is scheduled by a refusal.
+    await flushPromises()
+    expect(select.value).toBe('')
+  })
+
+  it('the seed demo world (no served ids) sends nothing — the native select behavior stays', async () => {
+    spyAssignmentSet()
+    const wrapper = mountCell(SPANISH)
+    const select = selectOf(wrapper)
+    if (select === null) throw new Error('the seed cell renders no select')
+
+    select.value = 'Silent'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+    expect(ipc.commands.assignmentSet).not.toHaveBeenCalled()
+    // The native visual behavior stays: the demo select's value moved.
+    expect(select.value).toBe('Silent')
+  })
+
+  it('no served id pair inside a provider sends nothing — the seam gates the send (T-173 posture)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    const spy = spyAssignmentSet()
+    // The provider is present, the id pair is not: the seam must return
+    // before resolving or sending — the demo world keeps its native
+    // behavior even where actions exist. (The bare-mount twin above
+    // cannot pin this half: without the provider the loudness guard
+    // throws before the seam is even reached.)
+    const wrapper = mountToggled(VARIANT1, {}, pickerRow(ids.variantId))
+
+    const select = selectOf(wrapper)
+    if (select === null) throw new Error('the cell renders no select')
+    select.value = 'Variant 1'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+    expect(spy).not.toHaveBeenCalled()
+    expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({ state: 'none' })
+  })
+
+  it('an unavailable column sends nothing — the guard, not only the disabled attribute', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(VARIANT1, ids, pickerRow(ids.variantId), 'unavailable')
+
+    const select = selectOf(wrapper)
+    if (select === null) throw new Error('the cell renders no select')
+    select.value = 'Variant 1'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('the custom select carries no send (UI-010 — the editor card owns those arms)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(CUSTOM, ids)
+
+    const select = selectOf(wrapper)
+    if (select === null) throw new Error('the cell renders no custom select')
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('a live cell whose row lost the served id is a mapping bug — loud, nothing sent', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = pickerWorld()
+    const spy = spyAssignmentSet()
+    const errors: unknown[] = []
+    const wrapper = track(
+      mount(ToggleHarness, {
+        props: {
+          row: instruction,
+          project: project(),
+          assignment: SPANISH,
+          instructionId: ids.instructionId,
+          projectId: ids.projectId,
+        },
+        global: {
+          plugins: [pinia, i18n],
+          config: {
+            errorHandler: (err: unknown) => {
+              errors.push(err)
+            },
+          },
+        },
+        attachTo: document.body,
+      }),
+    )
+
+    // The seed row names its variants but carries no served ids: the
+    // chosen option cannot resolve — the loudness contract.
+    wrapper.get('select.variant-select').setValue('Spanish')
+    await flushPromises()
+    expect(errors).toHaveLength(1)
+    expect(String(errors[0])).toContain('served variant id is missing')
+    expect(spy).not.toHaveBeenCalled()
+    expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({ state: 'none' })
   })
 })

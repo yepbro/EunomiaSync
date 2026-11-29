@@ -48552,3 +48552,338 @@ mutation in the battery (M1–M4, R1-M1/M2) as consistent with the
 code paths, and ran its own read-only checks (51/51 focused,
 vue-tsc/eslint/prettier exit 0). No third round per the house rule;
 no open findings. (T-215, D-320 — the record is closed.)
+
+### D-318 — T-174: the inline select's variant choice goes live — choosing a variant (or Main) sends `assignment_set` through MatrixActions, unassigning keeps the variant (LIB-019), and the option list follows a variant deleted by another action (S4) — 2026-11-29
+
+(Readings recorded before implementation, rule 1; the mutation
+battery and the two review rounds' dispositions close the entry.)
+
+Problem: the cell's inline select is a bare display control — the
+options render and `change` reaches nothing (no store, no wire), while
+the toggle pair this card rides (`assignVariant`/`removeAssignment`)
+has been live since T-173/D-314 with no picker caller. The card:
+"Enter или стрелка открывает список вариантов; выбор, снятие
+назначения без удаления варианта; список обновляется, если вариант
+удалён другим действием" — MAIN-001…005's chooser, LIB-019's
+removal-without-deletion, S4's Alt list refresh. The AC's oracle: a
+component test of choosing and unassigning over the REAL mock IPC
+(the send with the right ids and variantId; the fold answering in
+`store.cellFor`; the unassign without any variant deletion; the
+options refreshed after a `variant_delete` by another action).
+
+Sources: card T-174; spec MAIN-001…005 ("Enter opens the select's
+variant picker"; the AC "Changing the variant in one project does not
+change other projects" on LIB-017…022), LIB-019…021 (the
+LIB-017…022 block's removal sentence), D-02 (one variant per
+project), §8 S4 ("Main: open the variant list in a cell, pick a
+variant. Alt: the variant is empty, the variant was deleted by another
+action (the list refreshes). Success: other projects are not
+affected"), §11.2 (rows 1–8; row 1 shows no select), §11.3 (the
+keyboard table), UI-010, NFR-019/020; D-314 (the toggle, the latch,
+the served-id seam — this card's direct base), D-311 (the picker
+reading and the Enter rule), D-277 (the store's write/fold posture),
+D-192 (`assignment_set`), D-13 (the empty main), D-268 (the label
+mode), D-299 (the variant-delete fold's successor move);
+bindings.ts's `assignment_set` doc ("On an unassigned cell,
+`variant_id = null` selects the active main … Disabling removes the
+row"); the frozen demo (app.js 235–282 buildVariantSelects — the
+options are "Default" then the alternatives, no unassign option;
+1429–1456 the Enter picker mechanics); DECISIONS.md D-314, D-311,
+D-277, D-192, D-13, D-268.
+
+1. **The «стрелка» reading: the spec wins — this card claims NO arrow
+   key.** The card's "Enter или стрелка" compresses two facts the
+   spec states precisely: MAIN-001's sentence is "Enter opens the
+   select's variant picker", and §11.3's table assigns the ARROWS to
+   grid navigation ("Navigate the matrix — Arrows") — T-175's card,
+   not this cell's. The landed T-172/D-311 Enter rule already opens
+   the picker on this card's every arm (it guards on the same
+   `activeSelect` arms and available columns); the «стрелка» half is
+   the FOCUSED select's own native list handling (the UA opens and
+   works a focused native select's list with the arrow keys — the
+   demo relies on the same native behavior once `showPicker()`/focus
+   lands). Claiming arrows at the cell root would fight T-175's
+   roving navigation; suppressing them inside the select would fight
+   the native list. So: Enter — landed (verified composing, the
+   T-172 battery green); arrows — never claimed, never suppressed by
+   this card (the cell's keydown returns early on every non-Enter,
+   non-Space key, MatrixCell.vue's `onCellKeydown` guard). The
+   round-1 P3-5 note: on a CLOSED select that native arrow handling
+   CHANGES the value and fires `change`, so a choice made with the
+   arrows writes immediately (MAIN-011, demo-consistent) — recorded
+   because the card names arrows. The same review's other note:
+   §11.3's "Escape from an open variant select returns focus to the
+   cell's checkbox" is implemented nowhere — T-175's surface,
+   reported as a follow-up card (the sentence is cited as composing
+   by D-311 and by this record, so it must be owned somewhere).
+
+2. **The choose-send's wire shape: "Main" sends the wire's null
+   selector; a named variant sends its SERVED id.** The select's
+   first option is the synthetic "Main" (the seed markup, app.js's
+   "Default" twin) — choosing it sends
+   `assignment_set(projectId, instructionId, true, null)`: the wire's
+   OWN active-main selector (the D-314 reading-1 posture — the
+   backend resolves the current main in its own transaction, DB-010;
+   no client-picked main id can go stale). Choosing a named variant
+   sends `true` with that variant's id (DB-002/DB-012 — the wire
+   addresses variants by id; the mock refuses a name).
+   `enabled: false` is NOT this select's arm: §11.2 row 1 gives an
+   unassigned cell NO select, so the select cannot carry an unassign
+   option, and the wire refuses a variant id on a disable anyway
+   (bindings doc + the mock's first guard).
+
+3. **The served ids ride the row's variants — no new prop, the
+   structural-typing posture.** The seed rows' variants name only;
+   the served `LibraryVariantRow` carries `id`. The cell's `row` prop
+   stays `LibraryInstruction`: TypeScript's structural subtyping
+   admits rows whose variant objects carry the extra `id` field (the
+   tree.ts `MatrixProjectChip` precedent — "the structural subtyping
+   keeps the served labels verbatim-assignable (extra fields
+   allowed); the seed rows omit the fact entirely"). The projected
+   row EXCLUDES the served main variant from the list (the main is
+   the isMain flag, types.ts's own note; the cell's variants slice is
+   the ALTERNATIVES by contract — cell-state.ts's
+   `CellStateInstruction`/tree.ts's "the seed's ALTERNATIVE
+   variants") — the synthetic "Main" option is the only main the
+   select offers, else the option would render twice. The send is
+   LIVE exactly when the cell carries the served id pair (the T-173
+   seam posture — optional props, the matrix conversion T-212 feeds
+   them); the seed demo world returns before touching anything (the
+   demo select keeps its native visual behavior — the T-173
+   demo-world posture, pinned by test). A live cell whose row lacks
+   the CHOSEN variant's id is a mapping bug (T-212's projection lost
+   the id): the send throws LOUDLY instead of going inert (the
+   actions module's loudness contract; the id claim is narrowed by
+   the `in` operator — the narrowing hierarchy's sanctioned step, no
+   cast).
+
+4. **The unassign reading (LIB-019 at the cell): the landed toggle's
+   OFF arm, pinned without deletion — no select-carried removal.**
+   LIB-019's "an assignment can be removed without deleting the
+   variant" lives in the matrix as the assign checkbox's OFF (click
+   or Space — T-173's landed `removeAssignment`, the wire removes the
+   assignment row and nothing else). This card's unassign obligation
+   is the INVARIANT over the whole cell flow, pinned end-to-end:
+   choose a variant → unassign through the toggle → the assignment is
+   gone AND the variant still exists (still in the served row's
+   variants, `variant_delete` never called) → re-choosing the same
+   variant works. The custom arms stay out of every removal path
+   (UI-010's confirmed flow — D-314 reading 4 stands).
+
+5. **The options-refresh reading: the list is the served row's own
+   facts; the deletion-by-another-action update is the props/fold
+   flow.** The options derive from `row.variants` (the cell's props)
+   — no private option cache. When a variant is deleted by ANOTHER
+   action (the library editor's confirmed delete — this card adds no
+   delete surface), the store's `deleteVariant` folds
+   `foldDeletedVariant` (D-299's successor move): the variant leaves
+   the served row and every label naming it re-points to the
+   surviving main (LIB-023/D-125-C3). A cell whose props project the
+   store therefore re-renders the options WITHOUT the deleted name
+   and follows to main in the same fold — S4's Alt, pinned over the
+   REAL mock IPC end-to-end (the store's own `deleteVariant`, not a
+   stub).
+
+6. **The choose-send shares the cell's ONE write-in-flight latch.**
+   The select's `change` reads the same `toggleInFlight` latch the
+   toggle arms: a change dispatched while a write is out is DROPPED
+   (the user re-chooses after the settle — the same posture as the
+   toggle's latched double-click, D-314's P2-4 fix), and the choice's
+   own send shuts the latch until it settles. One guarded region for
+   the whole cell write path (house rule 7); the floating-owner
+   structural pin's name-anchored strip stays exact (no new refs, the
+   latch declaration byte-identical).
+
+7. **The visual posture: the select's DOM value runs ahead; the cell
+   re-trues it on BOTH paths.** A `change` event is not cancelable
+   (no preventDefault equivalent — the UA has already moved the
+   value), so the live world's select can momentarily show a value
+   the store does not hold. Two re-true paths close the gap (the
+   round-1 P2-1 fix): the declarative `:value` binding re-trues the
+   DOM on every re-render the fold triggers, and the handler's
+   settle re-true (nextTick-awaited, so a successful fold's
+   re-render has applied first) writes the served value when the
+   send settles — a REFUSAL schedules no re-render, so without the
+   settle re-true the refusal would leave the user's choice shown
+   against the store's truth (the reading's first draft wrongly
+   deferred that arm to T-212's mapping: nothing maps a fact that
+   never arrives). A mapper-bug rejection skips the settle re-true
+   and stays loud (the toggle's posture). The binding is explicit
+   belt-and-braces, not the sole mechanism: Vue's `shouldSetAsProp`
+   answers `key in el` (true for `selected` on an option), so the
+   `:selected` patches already write the option's IDL property —
+   which moves a real select's value — and mirror the attribute
+   (happy-dom re-trues the same way; the round-1 P3-2 correction of
+   this reading's first draft).
+
+8. **The unavailable and custom arms stay inert.** Row 8's select
+   renders disabled (its own shape, D-311) and the change handler
+   guards `!unavailable` anyway — the T-173 posture (inertness
+   through the guard, not only the attribute, so a raw dispatched
+   event sends nothing; pinned). The custom arms' disabled "Custom"
+   select carries NO change binding (the custom-editor card owns
+   those arms' actions); a dispatched change sends nothing (pinned).
+
+Tests: MatrixCell.spec.ts — a new picker describe over the REAL mock
+IPC with a LIVE harness (the row projected from the store's served
+row — alternatives with ids, texts from the mock world; the
+assignment projected from `store.cellFor`, the LiveHarness posture):
+the AC's chooser pin (a change sends assignment_set with the right
+ids; the fold answers in `store.cellFor`), the "Main" choice's null
+selector pin, the empty-variant choice pin (S4's Alt first arm), the
+unassign-without-deletion pin (choose → toggle OFF → the variant
+still served, `variant_delete` never called → re-choose works), the
+options-refresh pin (the store's `deleteVariant` — another action —
+drops the option and follows the cell to main), the MAIN-005
+other-projects pin, the latch pin, the refusal pin (the store's real
+no-fold facts), the seed-world deadness pin, the unavailable and
+custom inertness pins, and the missing-served-id loudness pin. No
+actions.ts change (the wiring pins for the string variantId landed
+with T-173); no i18n keys (the select's strings all exist).
+Mutations: recorded below after the battery runs; review rounds
+append here by amend.
+
+**The mutation battery** (every mutant red at exactly its named
+oracles, then restored byte-identical — cmp against the pristine
+snapshot + sha256, cp-from-pristine, never git checkout --; filtered
+vitest runs `-t <name>`; the battery is complete at M8):
+
+- M1 — the choose send's variantId dropped to null: every test whose
+  flow rides a variant-id send (the chooser pin, the Main pin's
+  precondition, the empty-variant args, the unassign-and-rechoose
+  sequence, the options-refresh and other-projects preconditions, the
+  latch pin's first send, the refusal pin's args — 8 red).
+- M2 — the null-selector sentinel corrupted (`''` → `'main'`, the
+  fall-through now throws on the Main choice): the "Main" pin.
+- M3 — the `@change` binding removed: every send pin (the chooser,
+  the unassign sequence, the options refresh); the seed-world,
+  unavailable and custom inertness pins stayed green by their own
+  design (absence pins — their mutations are M5/M6).
+- M4 — the latch guard dropped (`toggleInFlight` out of the armed
+  read): the latch pin (the second change re-sends → 2 calls).
+- M5 — the unavailable guard dropped: the unavailable inertness pin
+  (a raw dispatched change sends).
+- M6 — the served-id seam dropped (the ids early return removed): the
+  provider-without-ids seam pin AND the bare-mount seed-world pin
+  (the loudness throw now precedes the send). The seam pin was ADDED
+  on M6's own planning evidence — the bare-mount twin cannot pin the
+  seam (without the provider the throw masks the seam), a real
+  coverage gap caught before the battery ran.
+- M7 — the `:value` re-true binding dropped: GREEN — happy-dom
+  re-trues the select's value from the patched `:selected` patches on
+  re-render (the option's IDL `selected` property plus the attribute
+  mirror — reading 7's round-1 P3-2 correction), so the outcome pins
+  (the DOM value after the fold) hold through either mechanism. The
+  binding stays as explicit belt-and-braces (the installed Vue
+  sources' `patchDOMProp` writes `el.value` whenever the bound value
+  differs — runtime-dom.esm-bundler.js 650–678, house rule 2). The
+  D-314 P3-1 masking lesson: recorded, not worked around.
+- M8 — the missing-served-id loudness weakened to `return null`: the
+  loudness pin (no error captured and the null send rides — both red).
+
+**REVIEW ROUND 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 1×P2, 5×P3; the reviewer verified the working
+tree clean and exactly one commit above the base, re-read the wire
+contract against the mock and bindings, cross-checked the spec lines,
+the frozen demo and the installed Vue sources, re-ran the battery on
+a throwaway copy (M1, M2, M4–M7 reproduced; M2's extra red on the
+latch pin recorded as harmless), probed the refusal-lie and the
+custom-arm falsifiability (an injected `@change` on the custom select
+reddens the absence pin — not a tautology), and re-ran lint,
+typecheck, format and the full 1664 suite; report
+/tmp/opencode/t-174/review-r1.md). Dispositions:
+
+- **P2-1 TAKEN** — the refusal-arm DOM lie, probed by the reviewer: a
+  refusal schedules no re-render, so reading 7's first draft
+  ("the visible truth stays the store fold until T-212's props
+  mapping") was mis-scoped — nothing maps a fact that never arrives.
+  The fix: the settle re-true in the handler (nextTick-awaited so a
+  successful fold's re-render applies first, an `isConnected` guard
+  for an unmounted cell); the reading re-trued inline above. The
+  honest pin: the REAL id pair with a STALE variant id — the
+  variant-vanished race S4's Alt names — asserts the value back to
+  the served truth after the settle; the old refusal pin keeps its
+  facts under a truthful name ("an unknown pair is refused before
+  the variant is looked at" — the round-1 P3-4 fix). The
+  `assignVariant` answer stays `Promise<void>` (the D-314 landed
+  surface; the reviewer's alternative arm would move the shape pin
+  for no caller need).
+- **P3-1 TAKEN** — the sentinel argument's limit corrected: variant
+  names are §6.9's 1–100 after trimming (the D-076 one-line rule;
+  library_validators.rs:17, re-verified), not the instruction row's
+  1–200; the collision argument itself stands (the trimmed, non-empty
+  name can legally be "main" once the main variant is renamed; `''`
+  can never be a name). Fixed in the component comment, the commit
+  message and this record's reading 2 text is unaffected (it carried
+  no limit).
+- **P3-2 TAKEN (the record correction)** — the real-browser
+  justification for the `:value` binding was not the mechanism: the
+  `:selected` patches already re-true real browsers through the IDL
+  property write (shouldSetAsProp's `key in el` arm, re-verified);
+  the binding stays as explicit belt-and-braces. Reading 7 and the
+  component comment corrected, not the code.
+- **P3-3 TAKEN** — the chooser pin's "(the re-true binding)" comment
+  overstated a mechanism-blind assertion (`setValue` had already set
+  the value; M7's record says exactly that); the comment now names
+  the assertion an OUTCOME pin and points at the genuine re-true
+  assertion, which lives in the P2-1 refusal pin where the DOM
+  carries a value the props do not.
+- **P3-4 TAKEN** — the refusal pin's scenario comment named a cause
+  the mock never reaches (the unknown `project_id` refuses before the
+  variant is evaluated); the pin relabeled to the honest cause, and
+  the claimed stale-variant race is now exercised for real by the
+  P2-1 pin.
+- **P3-5 TAKEN (the record notes)** — (a) reading 1 extended: an
+  arrow on the focused closed select is the UA's own value change and
+  fires `change`, so the write lands immediately (MAIN-011) —
+  demo-consistent, recorded because the card names arrows; (b)
+  §11.3's "Escape from an open variant select returns focus to the
+  cell's checkbox" is implemented nowhere (no Escape handler in the
+  cell; only the floating layer's dismissal) — T-175's surface,
+  reported as a follow-up card for the orchestrator.
+
+The review's audit note — the `chosen-option-names-no-variant` throw
+branch unpinned — is recorded in the helper's doc comment: the arm is
+unreachable through the rendered select (the options derive from the
+same row the lookup reads), the defensive shape, never pinned through
+the component (the same posture as the store's unreachable arms).
+
+Round-1 fix mutations: R1-M1 the settle re-true block dropped → the
+P2-1 pin red at exactly its value assertion (the fix re-applied — the
+pin and its neighbor green again). The suite is 14 pins (13 + the
+stale-variant-race pin; the old refusal pin renamed, its facts kept).
+
+**REVIEW ROUND 2** (the next different model,
+opencode-go/hy4-flash-free, ACCEPT — 0×P0, 0×P1, 0×P2, 0×P3, ZERO
+findings; the reviewer verified the tree clean and exactly one commit
+above the base, re-read the whole commit against the spec, the
+mock/binding contracts, the store fold and the T-173 composition, and
+independently mutation-probed three pins on a throwaway copy — the
+settle re-true dropped reddens exactly the P2-1 pin ("expected
+'Variant 1' to be ''"), the seam early-return dropped reddens exactly
+the seam pin, an injected `@change` on the custom select reddens the
+custom-arm pin; report /tmp/opencode/t-174/review-r2.md). All six
+round-1 dispositions verified LANDED AND CORRECT (P2-1's block,
+P3-1's 1–100 against library_validators.rs:307-312 and the boundary
+tests, P3-2's template-comment and reading-7 correction, P3-3's
+outcome-pin relabel, P3-4's relabel against the mock's
+project-before-variant check order, P3-5's reading-1 note and the
+Escape follow-up); the commit message's truths verified (the pin
+count, the totals, the 1–100 correction); the fresh-eyes checks found
+no new defect (the latch's id-before-latch order, the byte-identical
+structural-strip needle surviving the nextTick import, the served-id
+seam's guards, the LIB-019 four-call wire sequence, the S4-Alt fold
+path, the no-duplicate-name hazard — library_get serves only active
+variants, so the name-based find cannot hit a soft-deleted twin). The
+test audit's four checks all PASS (coverage, task match, falsifiability
+— mutation-probed, no evasion). The one red full-suite run the
+reviewer observed under a load average of ~24 (the parallel executors)
+is the documented flake: different untouched tests each time, green in
+isolation, and four green full runs at 1665/66 around it.
+
+No third round per the house rule; no open findings. Final state: ONE
+commit (the round-1 fixes and this record folded in by amend), checks
+all exit 0 — lint (0 errors; the 14 tolerated warnings, the harness
+class), format:check, typecheck, vitest 1665 passed / 66 files. No
+cargo — the diff touches no Rust file. (T-174, D-318 — the record is
+closed.)

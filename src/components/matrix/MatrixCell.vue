@@ -47,6 +47,24 @@
 // adoption (the checked binding following the fold) is the conversion
 // card's props mapping: the binding reads the assignment prop, which
 // tracks the store only once T-212 maps served facts into it.
+// THE VARIANT PICKER'S SEND (T-174, MAIN-001…005, S4, D-318): the
+// active select's change sends assignment_set through the ONE
+// MatrixActions object — the synthetic main option (value "") sends
+// the wire's null active-main selector, a named variant sends its
+// SERVED id (the row's variants carry it once the served rows do —
+// structural subtyping, no new prop). The send is live exactly when
+// the cell carries the served id pair; the seed demo world returns
+// first (its select keeps the native visual behavior). A change while
+// a write is out is dropped — the cell's ONE write-in-flight latch
+// guards the whole write path. Unassigning is NOT this select's arm:
+// §11.2 row 1 gives an unassigned cell NO select — removal is the
+// assign checkbox's (LIB-019), and this card pins it WITHOUT
+// deletion: the variant stays served, re-choosing works. The option
+// list is the served row's own facts: a variant deleted by another
+// action leaves the list in the same store fold that follows the cell
+// to main (LIB-023's successor move). The card claims NO arrow key:
+// §11.3 assigns arrows to the grid navigation (T-175); the focused
+// select's arrow handling is the UA's own native list behavior.
 // BARE-MOUNT FALLBACK (D-294 reading 3): without a provider this cell
 // falls back to the same module singleton and renders its own
 // MatrixFloatingLayer instance (the DEV showcases and the component
@@ -61,7 +79,7 @@
 // absolutely-positioned virtual window) — and takes the OPTIONAL
 // `gridColumn` fact from the grid; without it (the bare-mounted
 // showcases and specs) the cell renders the pre-T-169 static markup.
-import { computed, inject, ref, useTemplateRef, type CSSProperties } from 'vue'
+import { computed, inject, nextTick, ref, useTemplateRef, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
 import { FloatingLayerKey, useFloatingLayer, type VariantEntry } from './floating'
@@ -322,6 +340,90 @@ const onAssignClick = (event: Event): void => {
 }
 
 /**
+ * The chosen option's wire target (T-174, D-318 readings 2–3): the
+ * EMPTY value is the synthetic main option — the wire's null
+ * active-main selector. The sentinel is the empty string because §6.9
+ * variant names are 1–100 characters after trimming (never empty; the
+ * D-076 one-line rule): a variant can legally be NAMED "main" once the
+ * main variant itself is renamed, and the literal 'main' would collide
+ * with that option's name value — silently sending the main selector
+ * for a named variant. A variant option carries its NAME (the landed
+ * scheme; display-unique NOCASE among the row's active variants) and
+ * resolves to its SERVED id — a live cell whose row lost the id is a
+ * mapping bug (the T-212 projection) and throws instead of going inert
+ * (the actions module's loudness contract); the id claim is narrowed
+ * by the `in` step of the narrowing hierarchy, no cast. Class-only
+ * diagnostics: the stored name never travels (house rule 8). The
+ * chosen-option-names-no-variant arm is unreachable through the
+ * rendered select (the options derive from the same row the lookup
+ * reads) — the defensive shape, never pinned through the component.
+ */
+const servedVariantId = (optionValue: string): string | null => {
+  if (optionValue === '') return null
+  const named = props.row.variants.find((candidate) => candidate.name === optionValue)
+  if (named === undefined) {
+    throw new Error('MatrixCell variant change: the chosen option names no variant of the row')
+  }
+  if (!('id' in named) || typeof named.id !== 'string') {
+    throw new Error('MatrixCell variant change: the served variant id is missing on a live cell')
+  }
+  return named.id
+}
+
+/**
+ * The variant picker's choose-send (T-174, MAIN-001…005, S4, D-318):
+ * the active select's change sends assignment_set through the ONE
+ * MatrixActions object — the synthetic main option sends the wire's
+ * null active-main selector (the backend resolves the current main in
+ * its own transaction, D-314 reading 1's posture), a named variant
+ * sends its served id. The send is live exactly when the cell carries
+ * the served id pair (the T-173 seam posture): the seed demo world
+ * returns before reading the event, the demo select keeps its native
+ * visual behavior. The guards mirror the toggle's: an unavailable
+ * column stays inert through the guard (not only the disabled
+ * attribute), and a change while a write is out is DROPPED — the same
+ * latch the toggle's double-click pin proves; the user re-chooses
+ * after the settle (one guarded region for the whole write path,
+ * house rule 7). The id resolves BEFORE the latch shuts, so a
+ * resolution throw cannot strand it.
+ */
+const onVariantChange = (event: Event): void => {
+  const instructionId = props.instructionId
+  const projectId = props.projectId
+  if (instructionId === undefined || projectId === undefined) return
+  if (actions === undefined) {
+    throw new Error('MatrixCell variant change outside the matrix actions provider')
+  }
+  if (cell.value.unavailable || toggleInFlight.value) return
+  const select = event.target
+  if (!(select instanceof HTMLSelectElement)) return
+  const variantId = servedVariantId(select.value)
+  toggleInFlight.value = true
+  const write = actions.cell.assignVariant(instructionId, projectId, variantId)
+  // The latch clears on BOTH arms — the fold and the quiet refusal
+  // alike (the toggle's posture); a rejection here is a mapper or
+  // contract bug and stays loud, the latch still clearing.
+  void write.finally(() => {
+    toggleInFlight.value = false
+  })
+  // The DOM re-trues on BOTH arms (the round-1 P2-1 fix): the change
+  // already ran ahead of the store (a change is not cancelable), and a
+  // refusal schedules no re-render — the fold's own re-render re-trues
+  // through the :selected/:value patches, but without this settle
+  // re-true the refusal would leave the user's choice shown against
+  // the store's truth. After the settle (nextTick-awaited, so a
+  // successful fold's re-render has applied first) the value re-trues
+  // from the served props. A mapper or contract bug (a rejection)
+  // stays loud and skips the re-true — the console carries the truth
+  // (the toggle's posture).
+  void write.then(async () => {
+    await nextTick()
+    if (!select.isConnected) return
+    select.value = selectedName.value ?? ''
+  })
+}
+
+/**
  * Enter opens the select's variant picker (§11.3; D-311 reading 3).
  * The cell claims the key only from ITSELF or its assign checkbox —
  * the demo's guard (app.js 1431–1432): a button's Enter keeps its
@@ -417,15 +519,27 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
       />
       <!-- Inline variant select on an assigned cell (MAIN-001); a
            custom cell shows the DISABLED "Custom" select (§11.2 rows
-           4/5), an empty variant adds the dashed border (§11.2 row 6). -->
+           4/5), an empty variant adds the dashed border (§11.2 row 6).
+           The change sends the choice (T-174). The DOM value is
+           re-trued from the served facts on BOTH paths: the :value
+           binding on every re-render the fold triggers, and the
+           handler's settle re-true for the refusal arm (which
+           schedules no re-render — the round-1 P2-1 fix). The binding
+           itself is explicit belt-and-braces: the :selected patches
+           already carry a re-true (Vue writes the option's IDL
+           `selected` property, which moves a real select's value, and
+           mirrors the attribute — happy-dom re-trues the same way,
+           M7's masking); what neither reaches alone is the refusal. -->
       <select
         v-if="activeSelect"
         class="variant-select"
         :class="{ 'variant-select--empty': cell.kind === 'empty' }"
         :disabled="cell.unavailable"
         :aria-label="selectLabel"
+        :value="selectedName ?? ''"
+        @change="onVariantChange"
       >
-        <option value="main" :selected="selectedName === null">
+        <option value="" :selected="selectedName === null">
           {{ t('matrix.cell.mainVariant') }}
         </option>
         <option
