@@ -43556,3 +43556,151 @@ re-absolute (exactly the round-2's new e2e height assertion).
 format:check, typecheck, vitest 1170 passed (1152 − 13 + 3 + 28: the
 new flow-placement pin), e2e `pnpm exec playwright test` 5/5 twice
 consecutively. No cargo — the card touches no Rust.
+
+### D-301 — T-385: the `E_NOT_A_REPO` and DB-015 wordings cover both producers — add and relink (D-208's routed follow-up lands) — 2026-11-29
+
+The lineage is direct: D-208's review round routed exactly this fix —
+"§10's `E_NOT_A_REPO` says 'is being added' and DB-015 says 'when the
+user ADDS the path' — the relink is now a second producer and a second
+offer carrier. ROUTED, not fixed here … follow-up card material for
+the orchestrator" — and T-385 is that follow-up executed. The relink
+edge's facts stay D-208's, verbatim: the root probe (`find_git_root`'s
+`NoGitEntry`) answers `E_NOT_A_REPO` (D-208 point 2), and the archived
+`path_key` collision refuses with `E_VALIDATION` naming `path`, the
+archived arm carrying `params.existing_project_id` (D-208 point 5).
+The rewordings extend two add-only sentences to both producers without
+moving a wire fact: §7.10's command-notes paragraph already documents
+the relink refusal shape ("the archived arm carries
+`existing_project_id`, the id `project_restore` consumes"), so the
+DB-015 sentence's "adds or relinks" stays consistent with it.
+
+The chosen wordings, recorded BEFORE the edit (rule 1):
+
+1. `docs/spec.md` §10 `E_NOT_A_REPO` row, Situation: "A folder without
+   `.git` is being added" → "A folder without `.git` is being added or
+   relinked as a project path" (the card's example verbatim). Effect:
+   "Project not added" → "Command rejected" — the table's own generic
+   vocabulary (the `E_SYNC_RUNNING` row); both producers refuse the
+   whole command and write nothing (D-208 points 2 and 5), so the
+   add-specific effect would have read add-only against the widened
+   Situation (rule 11). User action stays "Pick the repository root" —
+   D-208 point 2 already quotes it as the relink probe's action.
+2. `docs/spec.md` DB-015: "When the user adds the path of an archived
+   project, the app offers to restore it." → "When the user adds or
+   relinks the path of an archived project, the app offers to restore
+   it." (the card's example verbatim; the offer's id fact lives in
+   §7.10's paragraph and does not move).
+3. `src-tauri/src/errors.rs`, the `NotARepo` registry doc: "A folder
+   without `.git` is being added as a project." → "A folder without
+   `.git` is being added or relinked as a project path." (the doc
+   comment IS the source of the bindings doc line — one fact, one
+   place).
+4. `src/bindings.ts`: regenerated through the export pin (D-034 —
+   `export_bindings_are_up_to_date` reddens on run 1 and performs the
+   regeneration, green from run 2). Only the `NotARepo` doc line moves;
+   the structural union literal `"E_NOT_A_REPO"` stays (the pin strips
+   doc comments before comparing — `errors_tests.rs`'s
+   `strip_ts_doc_comments`).
+5. `src/locales/en/projects.json`, `archived.hint`: "If you add the
+   folder of an archived project again, the app offers to restore it
+   (DB-015)." → "If you add the folder of an archived project again,
+   or relink a project to that path, the app offers to restore it
+   (DB-015)." ("that path" points back at the archived folder's path;
+   "its path" would misread as the relinked project's own location —
+   the converging no-op, D-208 point 3.)
+
+The sweep map (the card's mandated grep — "is being added" / "adds the
+path" / "add the folder" / "offers to restore" / "A folder without"
+over `docs/` and `src/`, then the whole tree):
+
+- CHANGED: the five wordings above.
+- STAYS — the add flows' own carriers (the D-208 carrier precedent:
+  `scan_commit`'s "archived" outcome and `project_add_manual`'s
+  `archived_duplicate` are the ADD flows' own): spec.md:446
+  (PRJ-001/003/004's AC — the add flow's four-case battery),
+  docs/manual-smoke.md:658-666 (the add flow's smoke steps),
+  src/locales/en/projects.json:51 (the scan skipHint "archived" — the
+  scan's own skip vocabulary), src/dev/seed/help.ts:51 and
+  src/locales/en/dev.json:55 (the DEV showcase's add-flow help, one
+  carrier class), src/components/projects/useAddProjectFlow.ts:38
+  (the add flow's own flow file).
+- STAYS — the shared map with no producer wording:
+  src/components/app-error-actions.ts:50 is NOT an add-flow file (the
+  first sweep's gloss said so; corrected) — it is the shared
+  `ErrorCode` → §10 action-group map every producer's envelope
+  renders through, and its `pickRepoRoot` action already serves both
+  producers.
+- STAYS — frozen zones (rule 10), recorded as follow-up material
+  (one-line textual syncs for the orchestrator; the files stay
+  untouched): crates/eunomia-fs/src/paths.rs:905-907 and
+  src-tauri/src/commands.rs:4388-4389 quote the OLD §10 Situation
+  verbatim in doc comments; src-tauri/src/commands.rs:7304-7305 (a
+  `#[cfg(test)]` comment) quotes the OLD Effect cell — "Project not
+  added … Pick the repository root", the only quote of the old Effect
+  in the tree; crates/eunomia-fs/src/scan_classify.rs:207 attributes
+  the DB-015 offer to the add flow alone ("DB-015's restore offer is
+  the add flow's" — the intended spelling is "the add and relink
+  flows'"); src-tauri/src/project_restore.rs:61-63 counts "the two
+  DB-015 offer carriers" where the relink arm is the third. Also
+  frozen and untouched: docs/prototype/ (index.html:3619/3634,
+  app.js:4159/4657) — the visual reference frozen byte-identical at
+  cc24a86; DECISIONS.md's D-208 disposition text itself — history is
+  not rewritten. The spec.md:898 NFR-021 mention ("a kept copy the
+  app offers to restore") is the generic destructive definition, not
+  a producer wording.
+
+Test pins: none exist on the old wordings — grep over
+`errors_tests.rs`, `ipc_tests.rs`, `project_relink_tests.rs` and the
+frontend specs finds no sentence pin ("being added" / "offers to
+restore" / "add the folder" appear in no test file); the suites pin
+the serialized literals (structural, doc-stripped) and those do not
+move. The bindings doc-contract pin exercises exactly the changed
+line: red on run 1 is the documented regeneration (D-034), not a
+regression. The diff is textual; the full discipline still runs (fmt,
+clippy, the workspace tests, `cargo test --doc`, the TS battery).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0 P0, 2 P1, 4 P3; report /tmp/opencode/t-385/review-r1.md; the
+reviewer re-ran the sweep greps, the export pin — green with the
+bindings hash unchanged — and fmt, and verified the sweep map and the
+D-208 facts independently):
+
+- P1-1 (the entry reused the decision number D-298, which main had
+  already issued to T-261 and cross-referenced in eight source
+  comments): taken with the SERVICE's number, not the reviewer's own
+  derivation. The numbering rule's failure mode happened here
+  verbatim: the executor's task-id `next_id` call ISSUED 301 for this
+  entry, and the local DECISIONS.md tail (which still ended at
+  D-297 on this pre-merge base) was read instead — a manual number.
+  The entry is renumbered to the issued D-301 (the service never
+  re-issues a number; main's max is D-299); the commit subject and
+  body follow.
+- P1-2 (the frozen-zone follow-up list was incomplete): taken — the
+  sweep's pattern set caught wording-shaped quotes but missed
+  attribution-style claims and the Effect-cell quote; three more
+  sites recorded above (commands.rs:7304-7305, scan_classify.rs:207,
+  project_restore.rs:61-63), all record-only.
+- P3-1 (project_restore.rs's "two carriers"): taken — part of the
+  same recorded list.
+- P3-2 (app-error-actions.ts:50 mis-filed under "the add flow's own
+  components"; dev.json:55 unlisted): taken — the gloss corrected,
+  dev.json:55 added.
+- P3-3 (the hint's "restore it" antecedent moved after the relink
+  clause): taken — the final hint says "restore the archived
+  project".
+- P3-4 (DB-015's "relinks the path of an archived project" reads as
+  relinking the archived row itself, which `project_relink` refuses —
+  active-only, D-208 point 3): taken — the final sentence is "When
+  the user adds the path of an archived project, or relinks another
+  project to it, the app offers to restore it." The card's example
+  form ("adds or relinks the path") was a suggestion; rule 11 (the
+  sentence must not describe a refusal the command does not have)
+  outranks the example's letter, and the add+relink coverage the card
+  mandates is intact. The §10 row's Situation stays the card's
+  example verbatim (reviewed and accepted: it reads acceptably).
+
+The amended diff after the round: spec.md's DB-015 sentence and the
+projects.json hint in the final forms above, this entry's renumber
+and sweep-map corrections; the Rust/bindings bytes are unchanged from
+the green runs (fmt/clippy/workspace-tests/doc-tests verified over a
+superset). The commit stays ONE (the fixes amend it).

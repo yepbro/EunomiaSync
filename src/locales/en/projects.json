@@ -148,7 +148,7 @@
       "title": "Archived projects",
       "subtitle": "Archived projects keep their assignments, do not take part in syncs, and their folders are not touched (DB-014).",
       "empty": "No archived projects.",
-      "hint": "If you add the folder of an archived project again, the app offers to restore it (DB-015).",
+      "hint": "If you add the folder of an archived project again, or relink a project to that path, the app offers to restore the archived project (DB-015).",
       "archivedAt": "Archived {date}",
       "restore": "Restore",
       "restoreAria": "Restore {name}",

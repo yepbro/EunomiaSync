@@ -101,7 +101,7 @@ pub(crate) enum ErrorCode {
     /// A second sync run, or a project edit during a sync.
     #[serde(rename = "E_SYNC_RUNNING")]
     SyncRunning,
-    /// A folder without `.git` is being added as a project.
+    /// A folder without `.git` is being added or relinked as a project path.
     #[serde(rename = "E_NOT_A_REPO")]
     NotARepo,
     /// The project folder moved, was deleted, or cannot be read.
