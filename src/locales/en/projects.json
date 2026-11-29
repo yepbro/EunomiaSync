@@ -1,5 +1,25 @@
 {
   "projects": {
+    "add": {
+      "context": "Adding a project",
+      "rootOffer": {
+        "title": "Add the repository root?",
+        "text": "The selected folder \"{picked}\" is inside the repository at \"{root}\". Nothing has been added yet: confirming tracks the repository root as a new project, cancelling keeps everything unchanged.",
+        "confirm": "Add repository root",
+        "cancel": "Cancel"
+      },
+      "duplicate": {
+        "title": "Project already tracked",
+        "text": "\"{name}\" is already tracked ({path}). Nothing was changed.",
+        "ok": "OK",
+        "close": "Close"
+      },
+      "warning": {
+        "folder_not_writable": "\"{name}\" was added, but the folder is not writable — sync will fail until the write rights are fixed.",
+        "file_read_only": "\"{name}\" was added, but the target file is read-only — sync will fail until the file is made writable.",
+        "fallback": "\"{name}\" was added, but the folder may not be writable — sync will fail until write access is fixed."
+      }
+    },
     "scan": {
       "title": "Scan — {root}",
       "rootHint": "{root}",

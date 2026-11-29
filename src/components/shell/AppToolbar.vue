@@ -7,7 +7,9 @@
 // classes are the mock-up's (docs/prototype/index.html 67–158); the
 // Activity/Settings glyphs are the ICONS markup facts app.js injects
 // in the demo (app.js ~2590), inlined here as plain template SVG.
-// No behavior: the controls render, the wiring belongs to later cards.
+// One behavior since T-157: "+ Add project" emits `add-project` (the
+// shell owns the flow); every other control renders inert — the wiring
+// belongs to its own card.
 import { useI18n } from 'vue-i18n'
 import type { Project } from '../../stores/projects/types'
 
@@ -19,6 +21,14 @@ defineProps<{
   /** Selected row count; the chip and the bulk button stay hidden at 0. */
   readonly selectedCount: number
 }>()
+
+// The one wired control (T-157, PRJ-001): "+ Add project" emits; the
+// shell (App.vue) owns the manual-add flow (the pick, the command, the
+// offers) — the toolbar is an entry, not the owner. The other controls
+// stay stubs: the search/filter/toggle wiring is the search card's,
+// New instruction the library card's, Activity/Settings/Help their
+// windows' cards.
+const emit = defineEmits<{ 'add-project': [] }>()
 
 const { t, n } = useI18n()
 </script>
@@ -101,7 +111,16 @@ const { t, n } = useI18n()
         />
       </svg>
     </button>
-    <button type="button" class="btn btn-ghost" :title="t('shell.toolbar.addProjectTitle')">
+    <!-- "+ Add project" (PRJ-001, T-157): the shell runs the flow —
+         the system folder picker, the add command, the offers. The
+         title names the §11.3 shortcut (Ctrl/Cmd+Shift+N), whose
+         window-level wiring is the shell's too. -->
+    <button
+      type="button"
+      class="btn btn-ghost"
+      :title="t('shell.toolbar.addProjectTitle')"
+      @click="emit('add-project')"
+    >
       {{ t('shell.toolbar.addProject') }}
     </button>
     <button type="button" class="btn btn-ghost" :title="t('shell.toolbar.newInstructionTitle')">

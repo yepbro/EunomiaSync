@@ -32,6 +32,7 @@
 // line.
 
 import { realCommands, type IpcCommands } from './contract'
+import type { AppErrorWire } from './contract'
 import { mockCommands } from './mock/commands'
 import type { IpcBackendKind } from './mode'
 
@@ -59,3 +60,32 @@ export type { IpcBackendKind }
 // Wire types UI code may need (the AppError alert renders one; D-003:
 // components reach the contract through this facade, never bindings).
 export type { AppErrorWire, ErrorCode } from './contract'
+
+/**
+ * Is this rejection the §7.10 envelope the contract promises? The
+ * discriminative fields all must hold — an envelope without its `params`
+ * record is not one either (a consumer would render `params` as
+ * undefined). A rejection that fails the guard is a wiring bug, not a
+ * presentable error: callers mark nothing and keep their previous state
+ * (the projects store's quiet posture).
+ *
+ * The D-282 follow-up's lift: the guard had two local twins (the
+ * projects store's and the Archived-projects window's) with the rule
+ * "lifts into the facade when a fourth caller lands" — T-157's
+ * manual-add flow is that caller, so this copy is canonical for new
+ * consumers; the two older twins re-point in their own cards' pass
+ * (their files are landed dependencies, not this flow's zone).
+ */
+export function asAppErrorWire(value: unknown): AppErrorWire | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as { code?: unknown; message_key?: unknown; params?: unknown }
+  const paramsIsRecord =
+    typeof candidate.params === 'object' &&
+    candidate.params !== null &&
+    !Array.isArray(candidate.params)
+  return typeof candidate.code === 'string' &&
+    typeof candidate.message_key === 'string' &&
+    paramsIsRecord
+    ? (value as AppErrorWire)
+    : null
+}

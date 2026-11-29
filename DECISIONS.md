@@ -39157,3 +39157,238 @@ recorded), `cargo test --doc --workspace` (D-195), `pnpm typecheck`,
 load-flake fired in a workspace leg: the D-256 watcher re-arm race
 (`a_recreated_directory_is_re_armed_by_the_next_set`, eunomia-fs),
 solo green in 0.04 s, file untouched; the final leg ran clean.
+
+### D-285 — T-157: the manual-add flow goes live — the three "Add project" entries (the toolbar button, the UI-012 empty-state button, the §11.3 Ctrl/Cmd+Shift+N shortcut) drive one composable over the real `project_add_manual` arms: the add, the repo-root offer, the duplicate message, the archived-restore offer, the typed refusals, the write-access warning — 2026-11-28
+
+Problem: PRJ-001's add-project flow was the skeleton stage's stubs —
+the toolbar and empty-state buttons rendered inert (T-363/T-152) and no
+shortcut existed; the backend (`project_add_manual` T-074,
+`dialog_pick_folder` T-073), the store (T-153), the shared confirmation
+renderer (T-150) and the AppError machinery (T-143) had all landed.
+This card lands the flow's frontend: the entries, the pick, the
+command, the four answer arms, the error region, and the post-add S1
+tail. The zone: the flow's frontend only — the mock's Rust side is
+T-379's parallel zone (read-only here), the landed dialogs
+(ConfirmDialog/RestoreProjectDialog) and stores are dependencies, the
+systematic shortcut layer is T-151's.
+
+Solution: `useAddProjectFlow.ts` (the projects family) owns the state
+machine; App.vue is the flow OWNER (the T-149 owner rule — none of the
+flow's windows is an app-registry kind, so none enters `AppDialogs`):
+it instantiates the composable once, renders the three windows (the
+shared ConfirmDialog renderer twice — the root offer and the duplicate
+message — and the landed RestoreProjectDialog for the restore offer)
+and the region facts, and feeds the entries down: the toolbar button
+and the empty-state button emit `add-project` (one level of prop-less
+emit threading each), the shortcut is App.vue's own window keydown.
+The arms (the wire outcome → the UI answer, PRJ-001/003/004, DB-015,
+S1, D-08; the REAL contract, bindings.ts `ProjectAddResult`):
+
+- `"added"` — the columns refresh through the projects store's own
+  `load()` (the T-153 seam; a failed refresh stays the store's
+  last-good posture — its own recorded `loadFailed`, never this flow's
+  region), the §6.9 write-access verdict shows as the region warning
+  (the D-094 class rendered through the catalog with the project name;
+  `null` — writable OR unprovable, D-090 — shows nothing; the sync
+  preflight re-checks before any write either way), and the S1 tail
+  calls the `openSettings` seam with the wire facts.
+- `"repo_root_offered"` — PRJ-003/D-08's offer names BOTH paths (the
+  picked folder and the offered root); confirming re-sends the SAME
+  picked path with `accept_repo_root: true` back into the same
+  `attempt` (never the app-derived root — the wire contract's D-100
+  rule; the retry's answer goes through the same arms again), cancel
+  ends with nothing written (the command's own guarantee).
+- `"duplicate_active"` — the spec's "a message is shown": the shared
+  renderer as a message window (OK confirm, Close cancel — two
+  dismissals of one fact; the reading recorded), naming the existing
+  project and its path; nothing follows.
+- `"archived_duplicate"` — DB-015's restore offer through the LANDED
+  RestoreProjectDialog (exactly its payload: the project name); only
+  the confirmed `'restore'` sends `project_restore(existing.id)` and
+  refreshes the columns; a refused restore closes the offer and shows
+  the §7.10 envelope in the region — the region is the
+  outside-the-dialog-stack surface (App.vue's T-149 point-3 note,
+  realized here).
+- rejection — the ONE region-level AppErrorAlert (UI-011), rendered by
+  the envelope's own `message_key` (E_NOT_A_REPO's catalog text with
+  the code, the path param, and the §10 action), cleared by the next
+  start; a rejection that is not the §7.10 envelope marks nothing (the
+  wiring-bug posture).
+
+Readings recorded (Rule 1):
+
+- **The settings seam is an optional parameter, passed by no one yet.**
+  S1's tail says "Project settings opens", but the settings payload
+  cannot be filled faithfully from the wire answer today: the
+  `projects.settings` kind's payload wants the demo `Project`
+  view-model whose `color` is a 6-digit hex, while the wire's
+  `AddedProject.color` is the stored DB-040 member string; the palette
+  (`projectPalette`) and the base-file list (`['AGENTS.md',
+'CLAUDE.md']`) exist only in the DEV seed, which production must not
+  import (the seed barrel is the DEV-only dynamic import; the T-212
+  boundary). The T-160 settings card — next in stream A — owns the
+  settings read surface and will land the opener; until then the
+  composable takes `openSettings?: (added: AddedProjectWire) => void`,
+  calls it after a successful add when given, and completes without it
+  when not. The tests pin both halves (the seam called once with the
+  created row's wire facts; a refused add calls it never). The S1
+  success line splits the same way (round-1 P3-5): the landed half is
+  the store's — the columns re-read through the projects store, pinned
+  on `store.columns` — while the VISIBLE half (a matrix column) waits
+  for the matrix conversion card (T-212), because the shell still
+  renders the DEV seed; the split is spelled in the manual smoke
+  checklist's S1 entry (rule 11).
+- **The shortcut is the ONE direct wiring; T-151 generalizes over it.**
+  §11.3's "Add project" shortcut is a window-level keydown handler in
+  App.vue (Ctrl OR Cmd — the platform modifier — with Shift and N/n),
+  gated by BaseModal's `useAnyDialogOpen()` so it does not fire while
+  ANY dialog is open (the spec's sentence; D-260's gate spans the
+  registry windows and the local ones alike — the flow's own offers
+  gate it too, pinned by test). T-151 (the shortcuts card, stream B)
+  replaces this handler with the systematic layer; the boundary is the
+  handler's own doc comment and this record.
+- **The pick needs its own re-entrancy guard.** The §11.3 gate covers
+  BaseModal dialogs; the system folder dialog is NOT one — during the
+  pick (and during the command) a second start would run a second
+  concurrent flow. `start()` while flow activity is live is ignored
+  (pinned by a never-settling command stub). The guard protects the
+  WHOLE region (rule 7, round-1 P2-2's fix): the pick, an add attempt,
+  and the offer-resolution tails — the flagged retry and the restore —
+  all run under it, because once an offer dialog closes the §11.3 gate
+  no longer covers the window while the tail is still live (pinned by
+  a never-settling retry stub).
+- **The envelope guard lifts into the facade — the D-282 follow-up's
+  fourth caller.** The `asAppErrorWire` guard had two local twins (the
+  projects store's, the Archived window's) with the recorded rule
+  "lifts into the facade when a fourth caller lands"; this flow is the
+  fourth. `ipc.asAppErrorWire` is now canonical for new consumers; the
+  two older twins stay as they are (their files are landed
+  dependencies, not this card's zone) and re-point in their own
+  consolidation pass.
+- **The region facts are mutually exclusive and start-clear.** A new
+  start clears both the error and the warning before the pick (the
+  previous attempt's facts stop showing the moment the user asks
+  again); one attempt sets at most one (a failed add has no warning; a
+  successful one has no error). The unknown D-094 class still warns —
+  in the fallback words (the fact is real; only the wording generalizes).
+- **mount-app.ts installs Pinia.** The flow consumes the projects
+  store, so the shell harness's mount needs the app-level Pinia
+  instance (production main.ts already installs it); the harness gains
+  `createPinia()` and an `attach` option (the flow's windows are
+  native dialogs — the form method="dialog" submission only runs on a
+  connected tree, the happy-dom fact every native-dialog spec already
+  handles with `attachTo: document.body`; attached mounts MUST
+  unmount, the BaseModal.spec pattern, or BaseModal's module-level
+  open registry leaks across tests).
+
+Tests: `AddProjectFlow.spec.ts`, 18 pins through the REAL shell
+(mountApp attached) over the REAL mock backend — the mock answers the
+arms it can produce; the two arms needing a filesystem the mock does
+not model (`repo_root_offered`, `E_NOT_A_REPO`) are synthesized at the
+facade seam by stubbing the commands object (the App.spec idiom, no
+module mocks), each stub capturing the original BEFORE the assignment
+and calling it — unbound, sound because the mock commands read no
+`this` — wherever the command has other arms to serve (the single-
+answer stubs — the fixed pick, the refusals — replace the command
+whole; there is nothing to delegate to): the four PRJ-001 AC cases
+(the repository root add — the row lands and the store's columns
+refresh; the subfolder offer — the window names both paths, the
+confirm re-sends the SAME picked path with the flag (the stub records
+the args), the cancel writes nothing; adding again — the message names
+the project and path, the store stays untouched, OK closes; the
+non-Git refusal — the alert renders the message_key's catalog text,
+NOT the fallback title, with the code, the path param and the §10
+action); the DB-015 pair (the restore offer reuses RestoreProjectDialog,
+a confirmed restore flips the mock row active and refreshes the
+columns; a refused restore closes the offer and renders the envelope
+outside the dialog stack, the row stays archived); the §6.9 warning
+(the refused probe warns with the project name, the project stays
+added; an unknown class falls back to the generic words; null — the
+mock's writable arm — shows nothing); the region-clear rule; the
+cancelled pick (null) asks nothing; the shortcut (Ctrl and Cmd both
+fire; the gate suppresses it while the offer is open and it fires
+again after the close; the busy guard ignores a start while a run is
+live); the seam pins (called once with the wire facts; never on a
+refusal). Plus `MatrixFrame.spec.ts`: the empty-state Add button
+emits `add-project` once and the Scan button stays silent. The refusal
+wording pin asserts the REAL key's catalog text plus the
+not-the-fallback guard (the synthetic envelope carries the real
+`errors.not_a_repo` key, so the message_key-display path is pinned
+end to end). Mutation-verified (each reverted byte-for-byte,
+sha256-checked, suite green after restore): M1 the refusal arm dropped
+(the catch swallows) → the non-Git pin red; M2 the guard skipped (the
+caught value cast into the region) → the wiring-bug pin red; M3 the
+§11.3 gate removed → the gate pin red; M4 the busy guard removed → the
+re-entrancy pin red; M5 the confirmed restore sending nothing → the
+DB-015 confirm pin red; M6 the refresh dropped → the columns pin red;
+M7 the retry re-sent without the flag → the args pin red; M8 the
+warning dropped → the warning pin red; M9 the shortcut start dropped →
+the shortcut pin red; M10 the empty-state emit dropped → the
+MatrixFrame pin red. Checks all exit 0: lint (0 errors; the two
+harness `vue/one-component-per-file` warnings match the existing spec
+idiom), format:check, typecheck, test (865 passed, +18).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, REQUEST CHANGES,
+0×P0 2×P1 2×P2 5×P3, report /tmp/opencode/t-157/review-r1.md) — all
+accepted findings fixed by this amend, each mutation-verified where it
+changed code: **P1-1** the folder pick's Err arm was unhandled (the
+real command refuses when the picked folder cannot be canonicalized —
+E_PROJECT_UNAVAILABLE on a vanished removable drive, DB-032; the mock
+never rejects) → the pick now catches through `asAppErrorWire` into
+the region like the other two commands, two pins added (the typed
+refusal renders, no follow-up ask; a non-envelope pick rejection marks
+nothing); M11 (the catch swallowed) reddens the pick-Err pin. **P1-2**
+docs/manual-smoke.md's S1 section still claimed the whole flow
+"Pending" → narrowed honestly: the entries and the pick→add→offer flow
+are live since this card (steps 1–5 runnable), the settings-open tail
+flagged pending (T-160) and the visible-matrix-column line pending
+(T-212, with the store half component-tested). **P2-1** (S1's settings
+tail unmet) — no change: the re-scope is the owner's own instruction
+(the card brief pre-recorded the seam reading and T-160 as the
+completing card); D-285 records it, and the reviewer verified the
+payload cannot be filled faithfully (the hex color, the seed-only
+constants). **P2-2** the re-entrancy guard's region was narrower than
+its record (the offer-resolution tails ran outside `inFlight`, so a
+start during a pending retry was possible) → one `guarded` wrapper
+now carries every flow step (the pick, an attempt, the flagged retry,
+the restore), the comments state it, and a new pin drives the exact
+window (the offer closed, the retry never-settling, the shortcut
+ignored); M12 (the tail guard dropped) reddens it. **P3-1** the
+MatrixFrame pin clicked both buttons before asserting → now asserts
+one emit after the Add click and still one after the Scan click (a
+swap reddens). **P3-2** the i18n raw-key gate scans .vue sources only
+and this composable is the first useI18n consumer in a .ts module → a
+key-resolution pin loops every `projects.add.*` literal the flow asks
+for (te() plus the not-the-key guard; M13, a renamed key, reddens
+it). **P3-3** D-285's stub-discipline sentence overstated the
+delegation → reworded ("calls it wherever the command has other arms
+to serve"). **P3-4** the region comment claimed "outside the dialog
+stack, so a modal never covers it" — backwards → reworded to the real
+rule (dialog-owned refusals render in the modal's own region; this
+region serves the flow's refusals, which arise while no flow dialog is
+open). **P3-5** the S1 success-line split recorded in D-285 and the
+manual checklist (see P1-2). Round-1 tally in the amended suite:
+mutation battery M1–M13 (M11–M13 for the new pins), all red at their
+own pin, all restores sha256-verified; checks all exit 0 post-amend:
+lint, format:check, typecheck, test (869 passed, +22 over main).
+
+Review round 2 (opencode-go/hy4-flash-free, APPROVE, 0×P0 0×P1 1×P2
+1×P3, report /tmp/opencode/t-157/review-r2.md; the round verified all
+eight round-1 fixes present and correct file-by-file, plus a fresh
+pass over the arms vs the mock's documented limits, the D-100 retry,
+the §11.3 gate, the message_key display, the D-272 stub discipline and
+the zone): both findings were documentation-accuracy fixes taken by
+this amend — **P2** the DEV-gallery hint (and the showcase comment)
+falsely lumped the archived-restore arm into "the arms the mock never
+answers" (the mock DOES answer `archived_duplicate` — its own doc and
+the DB-015 pin over the real mock prove it) → the hint and the comment
+now split the three honestly (the filesystem arms unreachable in the
+mock world; the archived arm served when the pick names an archived
+row; the duplicate arm needing a fixed pick the gallery's clicks never
+produce); **P3** the attempt doc overclaimed "the typed wire makes
+them unreachable" for the null-payload arms (the generated TS types
+leave `outcome: string` and the nullable arms perfectly legal) →
+reworded to the backend's closed-vocabulary contract with the guards
+kept because the types stay legal. No code behavior changed in this
+amend; the full battery re-run green post-amend (lint 0 errors,
+format:check, typecheck, test 869/869).

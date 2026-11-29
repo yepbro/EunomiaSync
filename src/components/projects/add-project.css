@@ -1,0 +1,34 @@
+/*
+ * The manual-add flow's region (T-157, PRJ-001/UI-011): the strip
+ * between the toolbar and the matrix where the flow's region facts
+ * render — the refusal's AppErrorAlert (the alert's own look is that
+ * component's) and the §6.9 write-access warning banner.
+ *
+ * Theme tokens only (the root-warning-banner.css vocabulary): the
+ * warning-on-surface-2 pair is pinned AA in both themes by
+ * src/assets/theme.spec.ts, so the banner is contrast-covered wherever
+ * it renders. No authored motion (D-257's stylesheet gate is the
+ * single motion switch): a condition banner has none.
+ */
+
+/* The alert's strip: keeps the shell column's fixed-row rhythm
+   (MAIN-025 — the matrix scrolls between fixed rows), the alert
+   inside keeps its own max-width. */
+.add-flow-region {
+  flex: none;
+  padding: 8px 12px;
+}
+
+.add-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border-block-end: 1px solid var(--border);
+  color: var(--warning);
+  font-size: 14px;
+  font-weight: 600;
+}

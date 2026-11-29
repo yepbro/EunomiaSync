@@ -39,12 +39,15 @@
 // skeleton never shows the search state, and the DEV gallery's
 // MatrixEmptyStates showcase is its only surface.
 //
-// The empty-state actions are stubs, like the toolbar's own buttons:
-// the dialogs they would open are the projects/library cards' (and
-// the dialog infrastructure is T-149's window). The frame stays the
-// CONTAINER: the row and cell components are container-agnostic
-// (props in, no DOM-order traversal), so T-169 can re-host them in a
-// virtualized container.
+// The empty-state actions (UI-012): "Add project" emits `add-project`
+// since T-157 (the shell owns the manual-add flow — in a bare mount
+// without a listener the button stays inert, the pre-T-157 behavior);
+// "Scan folder" is still a stub (the scan card's). The other toolbar
+// buttons stay stubs too: the dialogs they would open are the
+// projects/library cards' (and the dialog infrastructure is T-149's
+// window). The frame stays the CONTAINER: the row and cell components
+// are container-agnostic (props in, no DOM-order traversal), so T-169
+// can re-host them in a virtualized container.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProjectColumnHeader from '../matrix/ProjectColumnHeader.vue'
@@ -73,6 +76,8 @@ const props = defineProps<{
    */
   readonly searchQuery?: string
 }>()
+
+const emit = defineEmits<{ 'add-project': [] }>()
 
 const { t } = useI18n()
 
@@ -238,12 +243,12 @@ const liveMessage = computed(() => {
     <p class="visually-hidden" aria-live="polite">{{ liveMessage }}</p>
 
     <!-- The UI-012 empty states (one at a time, the emptyKind
-         precedence). The actions are stubs — the dialogs are the
-         projects/library cards'. -->
+         precedence). "Add project" emits to the shell's flow (T-157);
+         "Scan folder" stays a stub — the scan card's. -->
     <div v-if="emptyKind === 'projects'" class="empty-state">
       <p>{{ t('shell.matrix.emptyProjectsMessage') }}</p>
       <div class="empty-actions">
-        <button type="button" class="btn btn-ghost">
+        <button type="button" class="btn btn-ghost" @click="emit('add-project')">
           {{ t('shell.matrix.emptyProjectsAdd') }}
         </button>
         <button type="button" class="btn btn-ghost">

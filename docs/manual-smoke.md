@@ -577,11 +577,18 @@ Per OS — the release condition is per OS:
 Source: spec §8 S1; §7.1 PRJ-001…004, PRJ-010 (D-29), PRJ-012; §6.8
 DB-040…042.
 
-Pending: the "+ Add project" button, the system folder picker flow and
-the "Project settings" modal — spec §16 M1. (The backend
-`project_add_manual`, `dialog_pick_folder` and the modal's save arm
-`project_update` are registered — the §6.9 fields and the PRJ-012
-scheme/file-name/extra-file half both.)
+Pending: the "Project settings" open tail (the flow records the added
+row's wire facts; the settings card, T-160, lands the opener) and the
+matrix-column half (the flow refreshes the projects store, but the
+shell still renders the DEV seed until the matrix conversion, T-212) —
+spec §16 M1. Live since T-157: the "+ Add project" entries (the
+toolbar button, the empty state, Ctrl/Cmd+Shift+N) and the whole
+pick → add → offer flow — steps 1–5 below run end to end against the
+real backend, and the pass bullets are reachable except the two
+flagged pending. (The backend `project_add_manual`,
+`dialog_pick_folder` and the modal's save arm `project_update` are
+registered — the §6.9 fields and the PRJ-012 scheme/file-name/extra-
+file half both.)
 
 **Prepare.** Four throwaway repos (`r1`–`r4`), one plain non-Git
 folder, one Git folder with read access denied (Windows: `icacls
@@ -612,7 +619,9 @@ archived branch of step 5, archive one added project first
   pick offers to restore the project (DB-015).
 - Each completed add opens "Project settings" on the new entry; the
   settings show the defaults copied at creation — scheme A,
-  `AGENTS.md` (PRJ-012).
+  `AGENTS.md` (PRJ-012). (Pending — T-160: the flow records the added
+  row's wire facts; the settings-open tail is the seam the settings
+  card completes.)
 - The color rule: from a clean project list, `r1`–`r4` get
   pairwise-different palette colors (D-29 assigns the least-used
   color; PRJ-010's full criterion is 12 projects in a row — the
@@ -620,6 +629,9 @@ archived branch of step 5, archive one added project first
   plus the default label: the first up to 6 characters of the name,
   upper case (DB-042).
 - S1's success line: the project is visible as a matrix column.
+  (Pending — T-212: the flow refreshes the projects store; the shell
+  still renders the DEV seed, so the visible-column check waits for
+  the matrix conversion. The store half is component-tested.)
 
 **Restore.** Remove the deny (`icacls … /remove:d "${env:USERNAME}"`)
 or `chmod 755` the denied folder.

@@ -83,6 +83,11 @@
 @import '../components/shell/matrix-frame.css';
 @import '../components/shell/sync-panel.css';
 
+/* The manual-add flow's region strip (T-157): the refusal alert's
+   placement and the write-access warning banner, between the toolbar
+   and the matrix. */
+@import '../components/projects/add-project.css';
+
 /* The matrix family's ported sections (T-364), after the shell's. */
 @import '../components/matrix/matrix-columns.css';
 @import '../components/matrix/matrix-rows.css';

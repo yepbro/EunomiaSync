@@ -51,6 +51,7 @@ import ArchivedShowcase from './showcases/ArchivedShowcase.vue'
 import ExcludedShowcase from './showcases/ExcludedShowcase.vue'
 import ArchiveProjectShowcase from './showcases/ArchiveProjectShowcase.vue'
 import RestoreProjectShowcase from './showcases/RestoreProjectShowcase.vue'
+import AddProjectShowcase from './showcases/AddProjectShowcase.vue'
 import RemoveExclusionShowcase from './showcases/RemoveExclusionShowcase.vue'
 /* The service screens (T-367): the sync summary in both views, the
    app settings, the activity, the help (at rest and with a query)
@@ -192,6 +193,11 @@ export const screens: readonly Screen[] = [
     id: 'projects-restore',
     title: 'Restore project confirmation (UI-010)',
     component: RestoreProjectShowcase,
+  },
+  {
+    id: 'projects-add',
+    title: 'Add-project flow (PRJ-001/003/004, T-157)',
+    component: AddProjectShowcase,
   },
   {
     id: 'projects-remove-exclusion',

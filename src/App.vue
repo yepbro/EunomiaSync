@@ -32,9 +32,32 @@
 // failure) belong to ONE AppErrorAlert at THIS level, outside the
 // dialog stack — with a modal open everything outside it is inert, so
 // a dialog's own error renders through BaseModal's `error` prop
-// instead. The region-level alert itself lands with T-157's wiring
-// (no region errors exist in the skeleton yet).
-import { defineAsyncComponent, onMounted, provide, ref, shallowRef } from 'vue'
+// instead. The region-level alert lands with T-157's wiring: it is
+// the manual-add flow's refusal surface.
+//
+// The manual-add flow (T-157, PRJ-001/003/004, S1): this component is
+// the flow OWNER — all three "Add project" entries (the toolbar
+// button, the empty-state button, the §11.3 Ctrl/Cmd+Shift+N
+// shortcut) trigger the one composable (useAddProjectFlow: the pick,
+// the add command, the four answer arms, the offers), whose dialogs
+// (the shared ConfirmDialog renderer twice, the landed
+// RestoreProjectDialog) and region facts (the error alert above, the
+// write-access warning) render here. The S1 tail — "Project settings
+// opens" — is the composable's optional `openSettings` seam, passed
+// by NO ONE yet: the settings payload cannot be filled faithfully
+// from the wire answer today (the view-model's hex color vs the
+// wire's stored palette member; the palette/base-file constants are
+// the DEV seed's) — T-160, the settings window card, lands the
+// opener; until then the flow completes without it (recorded in
+// DECISIONS.md).
+//
+// The shortcut (§11.3): a window-level keydown is THIS card's one
+// direct wiring — Ctrl OR Cmd (the platform modifier), Shift, N —
+// gated by BaseModal's useAnyDialogOpen() so it does not fire while
+// ANY dialog is open (the spec's sentence; D-260's gate). T-151 (the
+// shortcuts card) generalizes over this handler when the systematic
+// layer lands; the boundary is recorded in DECISIONS.md.
+import { defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
 import { ipc } from './ipc'
@@ -42,8 +65,13 @@ import AppToolbar from './components/shell/AppToolbar.vue'
 import MatrixFrame from './components/shell/MatrixFrame.vue'
 import RootWarningBanner from './components/shell/RootWarningBanner.vue'
 import SyncPanel from './components/shell/SyncPanel.vue'
+import AppErrorAlert from './components/AppErrorAlert.vue'
+import ConfirmDialog from './components/ui/ConfirmDialog.vue'
+import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue'
+import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
+import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
 import { matrixUiKey, useMatrixUi } from './stores/matrix/ui'
 import type { AssignmentMatrix, LibraryRow } from './stores/library/types'
@@ -66,6 +94,42 @@ const { t } = useI18n()
 const dialogs = useDialogs<AppDialogs>(appDialogComponents)
 provide(appDialogsKey, dialogs)
 const { current: openDialogs } = dialogs
+
+// The manual-add flow (T-157): the one composable behind all three
+// entries; the dialog states and region facts render below. No
+// `openSettings` seam yet — T-160 lands it (the header's record).
+const {
+  start: startAddProject,
+  error: addError,
+  warning: addWarning,
+  rootOffer: addRootOffer,
+  duplicateNotice: addDuplicateNotice,
+  restoreOffer: addRestoreOffer,
+} = useAddProjectFlow()
+
+// The §11.3 gate (D-260): the shortcut does not fire while ANY dialog
+// is open — BaseModal's open count spans the registry windows and the
+// locally owned ones alike (the flow's own offers included).
+const anyDialogOpen = useAnyDialogOpen()
+
+/**
+ * The one direct shortcut wiring (§11.3, "Add project"):
+ * Ctrl/Cmd+Shift+N — the platform modifier is Ctrl everywhere and Cmd
+ * on macOS, Shift+N both cases. A keydown while any dialog is open is
+ * ignored (the gate above); the flow's own re-entrancy guard covers
+ * the pick, which is NOT a dialog. preventDefault only when the app
+ * acts (the gated keydown stays the browser's business).
+ */
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return
+  if (event.key !== 'N' && event.key !== 'n') return
+  if (anyDialogOpen.value) return
+  event.preventDefault()
+  startAddProject()
+}
+
+onMounted(() => window.addEventListener('keydown', onWindowKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 
 // The matrix's UI-state owner and its ONE actions object (T-153, the
 // 2026-11-26 review's ruling): created here, exactly once, and passed
@@ -130,12 +194,42 @@ const SELECTED_ROWS = 0
          renders nothing while the flag is false. -->
     <RootWarningBanner :running-as-root="runningAsRoot" />
 
-    <AppToolbar :projects="projects" :hidden-count="hiddenCount" :selected-count="SELECTED_ROWS" />
+    <AppToolbar
+      :projects="projects"
+      :hidden-count="hiddenCount"
+      :selected-count="SELECTED_ROWS"
+      @add-project="startAddProject"
+    />
+
+    <!-- The manual-add flow's region (T-157, UI-011): the ONE
+         region-level error alert (the header's point-3 note) and, on
+         a successful add whose folder refused the write probe, the
+         §6.9 warning. The region serves the flow's refusals — which
+         arise while NO dialog of the flow is open (the offer windows
+         close before a refusal lands): a dialog-owned error would
+         render through BaseModal's own error region instead, since
+         everything outside a modal is inert. At most one of the two
+         facts shows: every new start clears both, and one attempt
+         sets at most one. -->
+    <div v-if="addError" class="add-flow-region">
+      <AppErrorAlert :error="addError" context-key="projects.add.context" />
+    </div>
+    <p v-else-if="addWarning" role="alert" class="add-warning">
+      <span aria-hidden="true">⚠</span>
+      {{ addWarning }}
+    </p>
 
     <!-- The seed's library rows and assignment cells (T-364): the
          frame renders them in its tbody; with an empty library the
-         UI-012 no-instructions empty state shows. -->
-    <MatrixFrame :projects="projects" :rows="library" :assignments="assignments" />
+         UI-012 no-instructions empty state shows. The empty state's
+         "Add project" button joins the toolbar entry through the
+         same emit. -->
+    <MatrixFrame
+      :projects="projects"
+      :rows="library"
+      :assignments="assignments"
+      @add-project="startAddProject"
+    />
 
     <SyncPanel :last-sync-at="lastSyncAt" :dirty-projects="dirtyProjects" />
 
@@ -147,6 +241,15 @@ const SELECTED_ROWS = 0
       :key="entry.uid"
       :dialog="entry.dialog"
     />
+
+    <!-- The manual-add flow's own windows (T-157): the flow owner's
+         locals per the T-149 owner rule (none is a registry kind).
+         BaseModal's stacked registry gives the topmost-owns-Esc
+         semantics; while any of them is open the §11.3 gate suppresses
+         the shortcut (the keydown handler's gate). -->
+    <ConfirmDialog v-if="addRootOffer.open" :dialog="addRootOffer" />
+    <ConfirmDialog v-if="addDuplicateNotice.open" :dialog="addDuplicateNotice" />
+    <RestoreProjectDialog v-if="addRestoreOffer.open" :dialog="addRestoreOffer" />
 
     <DevGallery v-if="DevGallery !== null" />
   </div>

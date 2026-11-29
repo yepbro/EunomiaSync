@@ -137,6 +137,21 @@ describe('MatrixFrame empty states (T-152, UI-012)', () => {
     expect(state.text()).not.toContain('New instruction')
   })
 
+  it('emits add-project from the Add button; the Scan button stays a stub (T-157)', async () => {
+    // The shell owns the manual-add flow (T-157): a bare mount without
+    // a listener renders the same buttons, and the emit contract is
+    // what the shell binds to. The pin tells the buttons APART (the
+    // round-1 review's P3-1): the Add emits exactly once, the Scan's
+    // click changes nothing (there is no scan emit for a consumer to
+    // bind).
+    const frame = mountFrame({ projects: [], rows: [], assignments: {} })
+    const buttons = frame.findAll('.empty-actions button')
+    await buttons[0]!.trigger('click')
+    expect(frame.emitted('add-project')).toHaveLength(1)
+    await buttons[1]!.trigger('click')
+    expect(frame.emitted('add-project')).toHaveLength(1)
+  })
+
   it('keeps the no-projects state over a non-empty library — no rows without columns', () => {
     // D-259's precedence reading: a matrix without project columns
     // cannot render, whatever the library holds; the onboarding pair
