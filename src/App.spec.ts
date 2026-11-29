@@ -75,12 +75,18 @@ describe('App (the main-window shell, T-363)', () => {
   it('renders the seed library rows — no empty state once rows exist', async () => {
     const wrapper = await mountApp()
     // T-364 renders the seed's library in the grid's body (9 headings
-    // + 24 instructions; the T-169 virtualized grid renders them as
-    // row windows — the 33-row seed fits the unmeasured top window);
-    // the UI-012 empty state shows only when the row list is empty.
+    // + 24 instructions); since T-181/D-321 the Show hidden gate
+    // conceals the seed's two hidden rows while the toggle is off
+    // (the card's own behavior — this pin re-trues with the card),
+    // so the at-rest grid renders 9 + 22 rows (the 33-row seed fits
+    // the unmeasured top window); the UI-012 empty state shows only
+    // when the row list is empty.
     expect(wrapper.find('.empty-state').exists()).toBe(false)
-    expect(wrapper.findAll('.grid-body .matrix-row')).toHaveLength(33)
+    expect(wrapper.findAll('.grid-body .matrix-row')).toHaveLength(31)
     expect(wrapper.find('.grid-body .matrix-row.row-heading').text()).toContain('General')
+    // The concealed rows are out of the body entirely — not rendered
+    // unmarked.
+    expect(wrapper.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(0)
   })
 
   it('imports no bindings module', () => {
@@ -465,32 +471,34 @@ describe('App — the create-instruction window opens from the toolbar (T-185)',
 // behavior and just counts).
 // ---------------------------------------------------------------------------
 
-describe('App: the D-14 filter rides zero commands (T-180, D-316)', () => {
-  /** The mutation families the filter could plausibly leak into, plus
-   *  the two domain reads (the no-re-read claim). TS checks every name
-   *  against the facade's own surface — a stale name fails here. */
-  const WATCHED = [
-    'assignmentSet',
-    'assignmentSetCustom',
-    'assignmentsBulk',
-    'instructionCreate',
-    'instructionUpdate',
-    'instructionHide',
-    'instructionRestore',
-    'headingCreate',
-    'headingUpdate',
-    'headingDelete',
-    'itemsMove',
-    'projectAddManual',
-    'projectUpdate',
-    'projectArchive',
-    'projectRestore',
-    'projectsReorder',
-    'exclusionRemove',
-    'projectsList',
-    'libraryGet',
-  ] as const
+/** The mutation families the D-14 filter could plausibly leak into,
+ *  plus the two domain reads (the no-re-read claim). TS checks every
+ *  name against the facade's own surface — a stale name fails here.
+ *  Shared by the D-316 battery below and the T-181 toggle oracle: both
+ *  filter surfaces ride the same zero-command AC. */
+const WATCHED = [
+  'assignmentSet',
+  'assignmentSetCustom',
+  'assignmentsBulk',
+  'instructionCreate',
+  'instructionUpdate',
+  'instructionHide',
+  'instructionRestore',
+  'headingCreate',
+  'headingUpdate',
+  'headingDelete',
+  'itemsMove',
+  'projectAddManual',
+  'projectUpdate',
+  'projectArchive',
+  'projectRestore',
+  'projectsReorder',
+  'exclusionRemove',
+  'projectsList',
+  'libraryGet',
+] as const
 
+describe('App: the D-14 filter rides zero commands (T-180, D-316)', () => {
   it('a filter choice, a search and a caret toggle call no change command and no re-read', async () => {
     const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
     try {
@@ -557,13 +565,99 @@ describe('App: the D-14 filter rides zero commands (T-180, D-316)', () => {
         .find('.caret-btn')
       expect(codeStyleCaret.attributes('aria-expanded')).toBe('false')
       // The seed's 24 instruction rows minus the collapsed section's
-      // five — the exact restored count (round-1 P3-1's tightened
-      // oracle: `< 24` passed for any count below 24, including the
-      // wrong ones).
-      expect(shell.findAll('.grid-body .row-instruction').length).toBe(19)
+      // five (one of them, "Docstring format", is itself hidden — the
+      // conceal overlaps the collapse) minus the other hidden row,
+      // "PR review checklist" (T-181/D-321: the hidden gate conceals
+      // it while the toggle is off — this session never turns it on)
+      // — the exact restored count (round-1 P3-1's tightened oracle:
+      // `< 24` passed for any count below 24, including the wrong
+      // ones).
+      expect(shell.findAll('.grid-body .row-instruction').length).toBe(18)
 
       // The AC's oracle itself: not ONE watched method fired across
       // the whole session — no change command, no re-read.
+      for (const { name, spy } of watched) {
+        expect(spy.mock.calls.length, name).toBe(0)
+      }
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+})
+
+describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)', () => {
+  it('the count equals the hidden number while they are concealed, the toggle reveals them marked, and zero commands ride it', async () => {
+    const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
+    try {
+      const shell = await mountApp()
+
+      // THE NO-RECOUNT ARM (D-321 reading 2): both hidden rows are
+      // CONCEALED at rest (no .row-hidden row in the body), yet the
+      // chip shows the served number — a recount over the rendered
+      // rows would answer 0. The words beside it carry the same total
+      // (the MAIN-026 plural shape).
+      expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(0)
+      expect(shell.get('.toggle-count').text()).toBe('2')
+      expect(shell.get('.toggle .visually-hidden').text()).toBe('2 hidden instructions')
+
+      // THE SWITCH, ON: the two seed rows appear, each with its
+      // dashed "hidden" chip (the MAIN-013 marking — distinguishable
+      // without color); the visible rows stay unmarked.
+      await shell.get('input#show-hidden').setValue(true)
+      const hiddenRows = shell.findAll('.grid-body .matrix-row.row-hidden')
+      expect(hiddenRows).toHaveLength(2)
+      expect(hiddenRows.map((row) => row.text()).join(' ')).toContain('Docstring format')
+      expect(hiddenRows.map((row) => row.text()).join(' ')).toContain('PR review checklist')
+      expect(shell.findAll('.grid-body .row-hidden .hidden-chip')).toHaveLength(2)
+      for (const chip of shell.findAll('.grid-body .row-hidden .hidden-chip')) {
+        expect(chip.text()).toBe('hidden')
+      }
+      expect(shell.findAll('.grid-body .matrix-row:not(.row-hidden) .hidden-chip')).toHaveLength(0)
+      // LIB-006/D-11's own sentence — the row comes back WITH its
+      // assignments: the revealed "Docstring format" row renders its
+      // kept assignment (the checked assign checkbox, the Main select
+      // — the seed assigns it to yepbro/site, round-1 P3-5).
+      const docstringRow = hiddenRows.find((row) => row.text().includes('Docstring format'))!
+      expect(docstringRow.findAll('input.assign:checked')).toHaveLength(1)
+      expect((docstringRow.get('select.variant-select').element as HTMLSelectElement).value).toBe(
+        'main',
+      )
+      // The chip's number is the TOTAL, unchanged by the reveal (the
+      // served count is scope-independent — not "the number now shown").
+      expect(shell.get('.toggle-count').text()).toBe('2')
+
+      // THE SWITCH, OFF: they leave again.
+      await shell.get('input#show-hidden').setValue(false)
+      expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(0)
+
+      // THE COLLAPSE MACHINERY UNTOUCHED: with the toggle on, a
+      // collapsed section still conceals its subtree (including its
+      // hidden row), while the other section's hidden row shows.
+      await shell.get('input#show-hidden').setValue(true)
+      const codeStyleCaret = shell
+        .findAll('.grid-body .row-heading')
+        .find((row) => row.text().includes('Code Style'))!
+        .find('.caret-btn')
+      await codeStyleCaret.trigger('click')
+      expect(codeStyleCaret.attributes('aria-expanded')).toBe('false')
+      const revealed = shell.findAll('.grid-body .matrix-row.row-hidden').map((row) => row.text())
+      expect(revealed).toHaveLength(1)
+      expect(revealed[0]).toContain('PR review checklist')
+      expect(revealed.join(' ')).not.toContain('Docstring format')
+      // The search bypass beside the gate: with the toggle on, the
+      // hidden row inside the COLLAPSED section still matches the
+      // search (UI-004's bypass is the search's alone — D-321
+      // reading 1), and clearing hands the visibility back to the
+      // collapse walk.
+      await shell.get('input#search').setValue('docstring')
+      const searched = shell.findAll('.grid-body [role="row"]').map((row) => row.text())
+      expect(searched).toHaveLength(2) // the Code Style heading + the row
+      expect(searched.join(' ')).toContain('Docstring format')
+      await shell.get('input#search').setValue('')
+      expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(1)
+
+      // THE AC'S ORACLE ITSELF: not ONE watched method fired across
+      // the whole session — the filter does not change data.
       for (const { name, spy } of watched) {
         expect(spy.mock.calls.length, name).toBe(0)
       }

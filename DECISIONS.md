@@ -49901,3 +49901,273 @@ amend). The diff remains md-only; test suites remain NOT run. The
 cycle is complete on the md-only path: ONE commit (amended), ONE
 review round, every finding dispositioned. (T-217, D-325 — the record
 is closed.)
+
+### D-321 — T-181: the D-14 "Show hidden" toggle goes live — the toolbar adopts the owner's `showHidden`, the grid gains the hidden gate (the demo's byHidden law composed into both walks), and the count on the toggle is the serving layer's number, never a client recount — 2026-11-29
+
+Problem: the D-14/LIB-005…007/LIB-012 row had its state and its
+rendering half landed but no behavior: `useMatrixUi.showHidden` exists
+as resting state (T-153, the owner landed with D-272/D-277; the
+toolbar adoption note rides D-316), the toolbar's `#show-hidden`
+checkbox is INERT markup (no binding), the grid's `visibleRows` walk
+conceals nothing by the hidden flag (the seed's two hidden rows render
+unconditionally today, marked but unrevealable — the count chip
+renders the served number already), and nothing composes the hidden
+gate with the T-180 search and collapse machinery. The card's done-when:
+a component test of the switching; the number on the toggle equals the
+number of hidden instructions.
+
+Solution (composed with the D-316 machinery — no fork): AppToolbar.vue
+binds the checkbox to the owner's `showHidden` (the search input's
+v-model-over-the-injected-ref pattern) and carries the count chip's
+pluralized accessible text; MatrixGrid.vue's `visibleRows` gains the
+hidden gate as one AND-arm in BOTH walks (the search match set and the
+collapse walk) — the ALG-021 attribution law untouched (the D-316
+round-2 F1 unified walk applies verbatim); ui.ts's adoption ledger
+trues up. App.vue needs no edit: the `hiddenCount` prop (T-363's seam)
+already flows, the owner is provided once, `showHidden` travels by
+injection. No new i18n file: the toolbar's keys live in shell.json
+(the T-363 landing — the card brief's matrix.json pointer checked
+against the installed sources; the toolbar catalog IS shell.toolbar).
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- _The hidden gate composes as the demo's AND-law; the search bypasses
+  COLLAPSE only, never the hidden gate._ The spec's D-14 sentence
+  bypasses exactly one state while the search is active — "section
+  collapse states are ignored" — and names no hidden-gate bypass; the
+  hidden gate is LIB-005…007's own visibility rule (a data-scope fact:
+  a hidden instruction is out of the surface unless explicitly
+  requested), not view state. The demo composes `byHidden` INTO the
+  match set before either walk reads it (app.js ~120: `matches.set(tr,
+byName && byHidden)`; the search arm reads `matches` directly), so:
+  an instruction is visible iff `(showHidden ∨ ¬hidden) ∧ (¬searching ∨
+nameMatch) ∧ (searching ∨ ¬insideCollapsed)`; a heading is visible
+  iff `searching ? some descendant instruction matches (the match set
+already gated) : ¬insideCollapsedStrict` — the demo's heading rule,
+  unchanged. Consequences pinned: with the toggle off, a search
+  matching only hidden rows shows the UI-012 search empty state (a
+  heading whose only matching descendants are hidden stays concealed);
+  with the toggle on, hidden rows match the search like any row and
+  their headings follow; the collapse walk still applies while the
+  toggle is on and no search runs (the bypass stays the search's
+  alone — the landed UI-004 machinery untouched).
+- _The count is the serving layer's number — the UI never recounts
+  client-side._ D-14's own sentence (§7.10 command notes): the toggle
+  shows `hidden_count`, "the same number under either scope … the UI
+  never recounts client-side". The library store already serves it
+  verbatim (`hiddenCount` ← the answer's `hidden_count`; D-277's
+  battery pins the widened read and the no-recount at store level,
+  store.spec "serves the tree … hidden rows included": `hiddenCount`
+  `toBe(1)` with the served answer's number). This card binds the UI
+  half: the toolbar renders the `hiddenCount` PROP verbatim (the
+  T-363 seam) — the toolbar receives no row data at all (its props
+  carry no rows), the grid derives visibility and never counts. In
+  the demo world the prop's source is the seed's fabricated constant
+  (`seed.hiddenInstructionCount` — the seed module plays the serving
+  layer for the demo model, fabricating rows and count together, the
+  wire's own relationship); the matrix conversion card (T-212's
+  recorded follow-up) re-points the prop's source to the store's
+  served `hiddenCount` — the seam and every pin carry over unchanged.
+  The behavioral no-recount oracle is the at-rest arm: the chip shows
+  the served number while the rows it counts are CONCEALED (a recount
+  over the rendered rows would answer 0) — that reachable bug is what
+  the battery kills.
+- _The count is the TOTAL, at all times._ The chip shows the number of
+  hidden instructions (the served `hidden_count` — scope-independent
+  per §7.10), not the number currently revealed: the prototype's chip
+  renders unconditionally (index.html:100, static "0" at rest) and the
+  demo's `setHiddenCount()` runs regardless of the toggle state
+  (app.js:611). The pluralized accessible text (the MAIN-026/n()
+  shape, SyncPanel's badge posture) states the same total — the bare
+  number chip goes aria-hidden (the badge), the words carry the count
+  to the reader, the static title key graduates to the plural form
+  ("no hidden instructions | 1 hidden instruction | {count} hidden
+  instructions") riding BOTH the chip's mouse title and the sr text
+  (the parity pattern).
+- _The marking is the landed MAIN-013 pair; this card makes it
+  reachable._ A hidden row shows the dashed "hidden" chip
+  (MatrixInstructionRow's `.hidden-chip`, the catalog's
+  `matrix.row.hiddenChip`) and the dimmed name (`.row-hidden .name`,
+  matrix-states.css — in place since T-364, unreached because the grid
+  never concealed). Distinguishable without color (NFR-020): the chip
+  is TEXT with a dashed border — the non-color signal; the dimming is
+  supported by the css source pin (the house pattern for css facts).
+  No new marking markup, no cell suppression: a revealed hidden row
+  renders like any row — its assignments, labels and cells from the
+  data (DB-013: the hide keeps variants and labels; LIB-005…012's
+  acceptance lives in the build, not the matrix).
+- _The AC's boundary._ The hide/restore eye button is MAIN-012's
+  behavior card (the row component's own header note); the confirm
+  dialog is UI-010's hide arm. This card lands the TOGGLE + the
+  revealed rows' rendering + the count — `instruction_hide`/
+  `instruction_restore` stay uncalled by it, and the whole filter
+  rides zero commands (the AC "the filter does not change data" — the
+  App-level watched-command battery covers a toggle step).
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)
+
+Tests: +11 over the base tree (the stash-measured base 1696/68 → 1707/68;
+no new file). AppToolbar.spec.ts +5 (the toggle's describe): the checking
+write arm with the other-refs-untouched pin, the unchecking arm, the
+out-of-band round-trip, the count chip's verbatim-render-and-follow pin
+(the prop is the serving layer's number — the component receives no row
+data to recount from), and the plural sr text over 0/1/2 with the chip's
+aria-hidden badge posture. MatrixGrid.spec.ts +5 (the Show-hidden-gate
+describe): the at-rest conceal with the all-hidden section's heading
+staying, the reveal with the marking (the row-hidden class, one dashed
+chip per hidden row, none on visible rows) and the off arm, the search's
+no-bypass pin (toggle off + a query matching only a hidden row → the
+UI-012 search state; the toggle on reveals the row AND its heading chain,
+the chip riding the revealed match), the collapse-composition pin (a
+collapsed section conceals its subtree with the toggle on, the search
+bypass intact beside the gate, clearing hands the visibility back to the
+untouched collapse state), and the NFR-020 css source pin (the dashed
+chip and the dimmed name rules read from matrix-states.css — the readFileSync
+pattern). App.spec.ts +1: the AC's end-to-end oracle over the real mock
+and the rendered seed — the no-recount arm (the chip shows 2 and the sr
+text "2 hidden instructions" while both hidden rows are CONCEALED — a
+recount over the rendered rows would answer 0), the switch's both arms
+(the two seed rows appear with their dashed chips; off conceals again;
+the chip's number is the TOTAL, unchanged by the reveal), the collapse
+machinery untouched (Code Style collapsed with the toggle on conceals its
+subtree including its hidden row while Git Workflow's shows; the search
+bypass beside the gate; the clear restores), and the zero-command oracle
+(the WATCHED battery hoisted to module scope, shared with the T-180
+describe — every method at zero across the whole toggle session). Two
+pins re-trued WITH the card as their task-tied justification (the
+check-evasion rule's demanded justification is the card itself):
+"renders the seed library rows" 33 → 31 (the at-rest conceal is the
+card's own behavior; the pin also gained the no-row-hidden-at-rest arm)
+and the T-180 restored count 19 → 18 (the arithmetic corrected honestly:
+24 − 5 collapsed − 1 hidden outside the collapsed section — "Docstring
+format" is hidden INSIDE Code Style, so the conceal overlaps the
+collapse; the first landing of this amend wrote 17 by double-subtracting
+and the test caught it — the comment now states the overlap).
+
+Falsification (each mutation run red at its named pins, then the restore
+byte-identical — cp-from-pristine, cmp + sha256; pristine snapshots taken
+once after the last accepted edit and verified on every restore): M1 the
+toolbar binding dropped (the checkbox's v-model removed) → exactly 4 red
+(the three toolbar write pins, the App AC test's first toggle step); M2
+the at-rest gate dropped (the not-searching walk's AND-arm) → exactly 4
+red (the grid at-rest pin + the reveal pin's precondition, the App 31-row
+pin, the T-180 18-count pin — the search-side pins green, clean
+targeting); M3 the search-side gate dropped → exactly 1 red (the
+search-no-bypass pin at its empty-state assertion); M4 the gate inverted
+→ 4 red + the App at-rest pin (an inversion breaks every state arm — the
+css source pin stays green, correctly); M5 the composition broken (the
+not-searching AND → OR) → exactly 2 red (the grid collapse pin, the App
+collapse step — 2 revealed rows where one must be); M6 the chip binding
+dropped (hard-coded 0) → 3 red (the toolbar chip-verbatim pin, the App
+seed-count pin, the App AC's no-recount arm — the plural pin green, the
+sr text carrying its own binding); M6b the sr text binding dropped →
+exactly 1 red (the plural pin); M7 an ADDED defect, the plausible
+"number now shown" bug (the chip renders the total only while the toggle
+is on, 0 otherwise) → exactly the at-rest no-recount arms red (the
+toolbar chip pin at rest, the App seed-count pin, the App AC's first
+arm), the reveal arms and the plural pin green — the reading's named
+oracle demonstration. The M-arithmetic note: the first landing of the
+re-trued T-180 count (17) was ITSELF falsified by the clean run — the
+test went red before any mutation, the overlap arithmetic corrected to
+18, recorded above.
+
+Checks all exit 0: lint (0 errors; 13 warnings — measured on the stashed
+BASE tree as 13 too: zero new), format:check, typecheck, vitest 1707
+passed / 68 files. No cargo — the diff touches no Rust file.
+
+Review round 1 appends below; review fixes amend the commit and this
+entry. (T-181, D-321)
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — 0×P0, 0×P1,
+0×P2, 6×P3; the reviewer re-ran the whole battery green (1707/68 at
+HEAD), verified the demo-law match (app.js matches.set(byName &&
+byHidden)), the fast-path equivalence, the no-recount honesty, the
+marking's css being actually loaded (main.css:97), the a11y name story,
+and both re-trued counts arithmetically against the seed; report
+/tmp/opencode/t-181/review-r1.md). Dispositions: 5 TAKEN, 1 DECLINED
+with cause.
+
+- _P3-1 (the count composed twice; the chip rendered the raw number
+  beside the n()-formatted words — a 4+-digit disagreement), TAKEN._
+  The plural text composes once (`hiddenCountText` computed) and the
+  chip renders the SAME locale-formatted number (`n(hiddenCount)`);
+  the chip pin gained the 1234 arm ('1,234' both surfaces). Mutation
+  R1-M1 (the raw chip) reddens exactly that arm ('1234' vs '1,234').
+- _P3-2 (the count rides the accessible name; no live announcement
+  when the number later changes), DECLINED with cause._ The number
+  moves only through instruction_hide/instruction_restore — MAIN-012's
+  unwired card; until a writer exists the live region serves no
+  reachable path (the D-316 P3-3 house precedent: machinery with no
+  reachable path is not landed preemptively). The reviewer's own
+  confidence is medium and names it "an idea, not a defect"; the
+  posture matches the landed SyncPanel. Recorded as the MAIN-012
+  card's obligation in the orchestrator follow-ups.
+- _P3-3 (the component comment named "the served `hidden_count` in
+  production" that is not wired yet — App.vue seeds 0 outside DEV;
+  rule 11), TAKEN._ The comment now states the truth: the seed
+  fabricates the number in the demo world and a production build
+  shows the initial 0 until the matrix conversion card wires the
+  store's served number.
+- _P3-4 (a dead guard on `hiddenVisible` — both call sites live in
+  the walks' instruction arms, so the heading arm was unreachable
+  while the doc comment said "headings never pass through here"),
+  TAKEN._ The parameter is typed `LibraryInstruction` and the dead
+  arm dropped (the D-317 deliberate-dead-code-removal precedent).
+  Recorded honestly: a dead-arm removal has NO runtime oracle — the
+  falsification is structural (the narrowed type itself now forbids
+  the heading argument); no mutation exists to run.
+- _P3-5 (the reveal arms never assert a revealed row's kept
+  assignments — LIB-006/D-11's own sentence), TAKEN._ The App AC test
+  asserts the revealed "Docstring format" row renders its kept
+  assignment (the checked assign checkbox, the Main select — the seed
+  assigns it to yepbro/site). Mutation R1-M4 (the seed's assignment
+  dropped) reddens exactly that assertion (0 checked boxes).
+- _P3-6 (two uncovered gaps), TAKEN both._ (a) The whole-library-
+  hidden pin: a library whose only instructions are hidden renders
+  its heading and NO empty state while the toggle is off (the UI-012
+  "no instructions" state keys on the library's rows, not the visible
+  ones) — mutation R1-M2 (hasInstructions keyed on SHOWN rows — the
+  plausible refactor) reddens exactly it (the state fires, the rows
+  vanish). (b) The css source pin gained the main.css `@import` arm —
+  mutation R1-M3 (the import dropped) reddens exactly it while the
+  two rule pins stay green (the reviewer's gap demonstrated: the
+  rules exist in the file and never reach the app).
+
+The round-1 battery ledger: R1-M1–R1-M4 each red at exactly its named
+pin, every restore cmp+sha256-verified (pristine-r1 snapshots; P3-3's
+comment and P3-4's typing carry no runtime oracle — recorded above,
+not fabricated). Tests after round 1: +1 (1708/68 — the
+whole-library-hidden pin; the P3-5 assertion and the @import arm live
+inside already-counted tests). Checks re-run all exit 0: lint (0
+errors, the same 13 pre-existing warnings), format:check, typecheck,
+vitest 1708 passed / 68 files.
+
+Review round 2 appends below. (T-181, D-321)
+
+Review round 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 0×P3, ZERO findings; the disposition is the
+ACCEPT record itself; report /tmp/opencode/t-181/review-r2.md): the
+reviewer cross-checked the demo law against app.js's own composition
+(matches.set(tr, byName && byHidden); visible = matches && (searching ||
+!insideCollapsed) — the exact law the record states), verified every
+fact behind the re-trued counts against the seed sources (library.ts's
+two hidden rows and their section membership, assignments.ts's Docstring
+→ yepbro/site main), confirmed the fast-path equivalence and the stack
+law's untouchedness (the gate only guards the push/add decisions), the
+no-recount oracle's independence (not a mirror), the a11y name story,
+and the marking's css route (source + @import both pinned); re-ran the
+whole check chain on the committed tree (touched specs 86/86, typecheck
+exit 0, full vitest 1708/68 exit 0, git status clean). Verified all six
+round-1 dispositions landed and correct; the round-1 decline (no live
+region — no writer until MAIN-012) explicitly upheld: no new evidence.
+The four test-audit checks all pass (real coverage incl. the boundary
+arms; every test task-tied; every pin falsifiable — the two re-trued
+counts' justification audited and accepted; no check evasion). Nothing
+to disposition; the cycle is complete. (T-181, D-321)
+
+Final state: ONE commit (amended twice by the review rounds' records —
+the code changed only in round 1, the second amend is the round-2
+record alone), checks all exit 0 (lint — 0 errors, 13 pre-existing
+warnings, 0 new on the stashed base; format:check; typecheck; vitest
+1708 passed / 68 files), no cargo — the diff touches no Rust file.

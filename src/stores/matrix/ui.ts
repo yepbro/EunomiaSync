@@ -11,9 +11,11 @@
 // concealed, nothing selected, all sections expanded). SINCE T-180
 // the adoption is LIVE for the search input and the project filter
 // (AppToolbar writes `searchQuery`/`hiddenProjectIds`; the grid and
-// the heading caret read/write `collapsedSectionIds` — D-316); the
-// Show hidden toggle (T-181) and the row checkboxes (the bulk card)
-// still adopt their refs in their own behavior cards.
+// the heading caret read/write `collapsedSectionIds` — D-316), and
+// SINCE T-181/D-321 for the Show hidden toggle (the toolbar's
+// checkbox writes `showHidden`; the grid's hidden gate consumes it).
+// The row checkboxes (the bulk card) still adopt their ref in their
+// own behavior card.
 //
 // Identity: the sets hold the serving layer's row identity token —
 // the DB-002 row id once the matrix conversion card serves the store's

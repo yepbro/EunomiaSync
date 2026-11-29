@@ -174,14 +174,18 @@ const visibleProjects = computed<readonly Project[]>(() => {
  * The rows the grid presents. Nothing — while the region shows one of
  * the two library states (no project columns, or a library without
  * instructions: the state owns the region, the D-259 reading). Without
- * a query — every row no collapsed section conceals: a heading is
- * visible unless a STRICT ancestor heading is collapsed (its own
- * collapsedness conceals its descendants, not itself), an instruction
- * unless ANY ancestor in its owner chain is (UI-004's collapse walk).
- * While searching — the collapse state is NOT CONSULTED at all (UI-004:
- * "collapse states are ignored", both directions): the matched
- * instructions plus the headings with a matching descendant. The
- * match: the name contains the trimmed, lower-cased query
+ * a query — every row the hidden gate and no collapsed section
+ * conceals: a heading is visible unless a STRICT ancestor heading is
+ * collapsed (its own collapsedness conceals its descendants, not
+ * itself), an instruction unless the hidden gate or ANY ancestor in
+ * its owner chain conceals it (UI-004's collapse walk + the D-321
+ * hidden gate, one AND-arm each). While searching — the collapse state
+ * is NOT CONSULTED at all (UI-004: "collapse states are ignored", both
+ * directions), but the hidden gate still applies (D-321 reading 1: the
+ * demo composes `byHidden` into the match set — app.js ~120 — and the
+ * spec bypasses collapse only): the matched instructions plus the
+ * headings with a matching descendant, the match set already gated.
+ * The match: the name contains the trimmed, lower-cased query
  * (case-insensitive substring — the landed semantics, pinned).
  *
  * ONE attribution rule drives both walks (round-2 F1: the two walks
@@ -199,13 +203,25 @@ const visibleProjects = computed<readonly Project[]>(() => {
  * order by identity. Clearing the query returns to the collapse walk
  * with the set untouched — the bypass never destroys the state, which
  * IS the restore (UI-004).
+ *
+ * THE HIDDEN GATE (T-181/D-321, LIB-005…007): `showHidden` (the
+ * owner's) off conceals every hidden instruction in BOTH walks — one
+ * AND-arm, never bypassed by the search; on, they render like any
+ * row, the `row-hidden` class (the grid puts it on the row element)
+ * carrying the dimmed name and the row fragment's dashed chip (the
+ * MAIN-013 marking, distinguishable without color). A heading keeps
+ * the demo's rule either way: not searching it shows whenever its own
+ * ancestors are expanded (an all-hidden section's heading stays);
+ * searching it follows the gated match set (a heading whose only
+ * matching descendants are hidden stays concealed with the toggle
+ * off). Read-only over the props — no command, no mutation (the AC).
  */
 const visibleRows = computed<readonly LibraryRow[]>(() => {
   if (props.projects.length === 0) return []
   if (!hasInstructions.value) return []
   if (!searching.value) {
     const collapsed = ui.collapsedSectionIds.value
-    if (collapsed.size === 0) return props.rows
+    if (collapsed.size === 0 && ui.showHidden.value) return props.rows
     const visible: LibraryRow[] = []
     const open: LibraryHeading[] = []
     for (const row of props.rows) {
@@ -224,7 +240,7 @@ const visibleRows = computed<readonly LibraryRow[]>(() => {
         const insideCollapsed = open.some(
           (heading) => heading.depth < row.depth && isCollapsed(heading, collapsed),
         )
-        if (!insideCollapsed) visible.push(row)
+        if (!insideCollapsed && hiddenVisible(row)) visible.push(row)
       }
     }
     return visible
@@ -237,7 +253,7 @@ const visibleRows = computed<readonly LibraryRow[]>(() => {
         openHeadings.pop()
       }
       openHeadings.push(row)
-    } else if (row.name.toLowerCase().includes(query.value)) {
+    } else if (hiddenVisible(row) && row.name.toLowerCase().includes(query.value)) {
       matched.add(row)
       // Mark the matching instruction's owner chain — the strictly
       // shallower open headings — WITHOUT popping: the stack mutation
@@ -254,6 +270,17 @@ const visibleRows = computed<readonly LibraryRow[]>(() => {
  *  note: the serving layer's own key — the demo model's name today). */
 const isCollapsed = (heading: LibraryHeading, collapsed: ReadonlySet<string>): boolean =>
   collapsed.has(heading.name)
+
+/**
+ * LIB-005…007's hidden gate (D-321 reading 1): an instruction renders
+ * only while Show hidden is on — or it is not hidden. One AND-arm in
+ * both walks (the collapse walk's instruction branch and the search
+ * match), never bypassed by the search. Typed to the instruction row:
+ * both call sites live in the walks' instruction arms (the heading
+ * arms never call it — their rule is the demo's own, stated in the
+ * visibleRows comment above).
+ */
+const hiddenVisible = (row: LibraryInstruction): boolean => ui.showHidden.value || !row.hidden
 
 // --- The two virtualizers. The scroll element is the role=grid div
 // --- itself; the refs bind on mount and the watchers inside

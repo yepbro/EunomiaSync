@@ -24,7 +24,9 @@
 // (the demo's semantics: a chosen project shows ONLY its own column —
 // the conceal set holds all the OTHERS; "All projects" writes the
 // empty set; the set never calls a command and never mutates data —
-// the AC). The Show hidden toggle is T-181's card; the row-selection
+// the AC), and since T-181/D-321 the Show hidden checkbox writes
+// `showHidden` (the grid's hidden gate consumes it) while the count
+// chip renders the serving layer's number verbatim. The row-selection
 // cluster is the bulk card's.
 import { computed, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -49,9 +51,10 @@ const props = defineProps<{
 // create window the same way — T-185, D-309 reading 10). The search
 // input exposes its focus for the shell's shortcut layer (T-151) and,
 // since T-180/D-316, binds the owner's `searchQuery` — the filtering
-// behavior landed with this card. The filter select binds the owner's
-// `hiddenProjectIds` the same way; the Show hidden toggle and the
-// selection cluster stay their own cards' (T-181, the bulk card).
+// behavior landed with that card. The filter select binds the owner's
+// `hiddenProjectIds` the same way; the Show hidden checkbox binds
+// `showHidden` since T-181/D-321 and the selection cluster stays the
+// bulk card's.
 const emit = defineEmits<{
   'add-project': []
   'open-activity': []
@@ -70,7 +73,8 @@ function focusSearch(): void {
 defineExpose({ focusSearch })
 
 // The matrix's UI state (T-153's owner, injected from below — D-316):
-// the search input and the filter select are its two writers here.
+// the search input, the filter select and the Show hidden toggle are
+// its writers here.
 const ui = injectMatrixUi()
 
 /**
@@ -135,6 +139,17 @@ watch(
 )
 
 const { t, n } = useI18n()
+
+/**
+ * The count's words, composed once (round-1 P3-1): the plural form
+ * with the locale-formatted count, riding both the chip's title and
+ * the visually-hidden text below — the chip renders the same
+ * locale-formatted number (`n`), so the two cannot disagree at 4+
+ * digits.
+ */
+const hiddenCountText = computed(() =>
+  t('shell.toolbar.hiddenCountTitle', { count: n(props.hiddenCount) }, props.hiddenCount),
+)
 </script>
 
 <template>
@@ -170,12 +185,26 @@ const { t, n } = useI18n()
       </option>
     </select>
 
+    <!-- The "Show hidden" toggle (D-14/LIB-005…007, live since
+         T-181/D-321): checking lands in the owner's `showHidden` — the
+         grid's hidden gate consumes it — unchecking conceals again.
+         The chip is the serving layer's number (the `hiddenCount`
+         prop — the seed fabricates it in the demo world; the store's
+         served `hidden_count` wires in when the matrix conversion
+         card lands, until then a production build shows the initial
+         0 — D-321's no-recount reading): the total at all times, shown
+         while the rows it counts are concealed too. The number renders
+         through the locale's format (the same `n()` the words use) and
+         the words pluralize for the reader (the MAIN-026 shape),
+         carrying the count to screen readers; the bare number goes
+         aria-hidden (the badge posture). -->
     <label class="toggle">
-      <input id="show-hidden" type="checkbox" />
+      <input id="show-hidden" v-model="ui.showHidden.value" type="checkbox" />
       {{ t('shell.toolbar.showHidden') }}
-      <span class="toggle-count" :title="t('shell.toolbar.hiddenCountTitle')">
-        {{ hiddenCount }}
+      <span class="toggle-count" aria-hidden="true" :title="hiddenCountText">
+        {{ n(hiddenCount) }}
       </span>
+      <span class="visually-hidden">{{ hiddenCountText }}</span>
     </label>
 
     <span class="spacer"></span>

@@ -10,7 +10,7 @@
       "filterLabel": "Project filter",
       "filterAll": "All projects",
       "showHidden": "Show hidden",
-      "hiddenCountTitle": "Hidden instructions",
+      "hiddenCountTitle": "no hidden instructions | 1 hidden instruction | {count} hidden instructions",
       "selectedChip": "no rows selected | {count} row selected | {count} rows selected",
       "bulkAssign": "Assign to projects…",
       "activityTitle": "Activity",

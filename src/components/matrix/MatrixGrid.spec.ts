@@ -1428,3 +1428,236 @@ describe('MatrixGrid: the DEV showcase rides the injected owner (round-1 P2-1)',
     expect(source).toMatch(/searchQuery\.value =/)
   })
 })
+
+// ---------------------------------------------------------------------------
+// The Show hidden gate (T-181/D-321, LIB-005…007, D-14): the owner's
+// `showHidden` off conceals every hidden instruction in BOTH walks —
+// the collapse walk's instruction branch and the search match set —
+// never bypassed by the search (D-321 reading 1: the demo composes
+// byHidden into the match set; the spec bypasses collapse only); on,
+// the rows render like any row with the MAIN-013 marking. The
+// attribution walks themselves are the landed D-316 machinery — the
+// gate adds one AND-arm, the stack law untouched.
+// ---------------------------------------------------------------------------
+
+const hiddenLibrary: readonly LibraryRow[] = [
+  { kind: 'heading', name: 'General', depth: 0 },
+  { kind: 'heading', name: 'Sub', depth: 1 },
+  {
+    kind: 'instruction',
+    name: 'Visible one',
+    depth: 2,
+    text: 'a.',
+    hidden: false,
+    variants: [],
+  },
+  {
+    kind: 'instruction',
+    name: 'Hidden one',
+    depth: 2,
+    text: 'b.',
+    hidden: true,
+    variants: [],
+  },
+  { kind: 'heading', name: 'Only Hidden', depth: 0 },
+  {
+    kind: 'instruction',
+    name: 'Concealed A',
+    depth: 1,
+    text: 'c.',
+    hidden: true,
+    variants: [],
+  },
+  {
+    kind: 'instruction',
+    name: 'Concealed B',
+    depth: 1,
+    text: 'd.',
+    hidden: true,
+    variants: [],
+  },
+]
+
+describe('MatrixGrid: the Show hidden gate (T-181/D-321, LIB-005…007)', () => {
+  it('hidden rows stay concealed while Show hidden is off — an all-hidden section still shows its heading', () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: hiddenLibrary,
+      assignments: assignmentsFor(hiddenLibrary, [solo]),
+    })
+    // The demo's at-rest arm: the three hidden instructions are gone,
+    // the visible row and BOTH headings stay (the heading rule is the
+    // collapse's alone — an all-hidden expanded section keeps its
+    // heading). aria-rowcount states the rendered slice (4 + header).
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Sub', 'Visible one', 'Only Hidden'])
+    expect(wrapper.get('[role="grid"]').attributes('aria-rowcount')).toBe('5')
+    expect(wrapper.findAll('.grid-body .row-hidden')).toHaveLength(0)
+  })
+
+  it('Show hidden reveals the hidden rows with their dashed marking; off conceals again', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: hiddenLibrary,
+      assignments: assignmentsFor(hiddenLibrary, [solo]),
+    })
+    ui!.showHidden.value = true
+    await nextTick()
+    // Every row renders, in document order; the hidden ones carry the
+    // grid's row-hidden class (the dimmed-name hook) and each renders
+    // exactly one dashed chip whose text is the marking (MAIN-013 —
+    // the text mark is the signal, NFR-020).
+    expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(hiddenLibrary.length)
+    const hiddenRows = wrapper.findAll('.grid-body .matrix-row.row-hidden')
+    expect(hiddenRows).toHaveLength(3)
+    const hiddenTexts = hiddenRows.map((row) => row.text())
+    expect(hiddenTexts.some((text) => text.includes('Hidden one'))).toBe(true)
+    expect(hiddenTexts.some((text) => text.includes('Concealed A'))).toBe(true)
+    expect(hiddenTexts.some((text) => text.includes('Concealed B'))).toBe(true)
+    const chips = wrapper.findAll('.grid-body .row-hidden .hidden-chip')
+    expect(chips).toHaveLength(3)
+    for (const chip of chips) expect(chip.text()).toBe('hidden')
+    // The visible rows carry no hidden marking.
+    expect(wrapper.findAll('.grid-body .matrix-row:not(.row-hidden) .hidden-chip')).toHaveLength(0)
+    // The second arm: off conceals again — the toggle switches both ways.
+    ui!.showHidden.value = false
+    await nextTick()
+    expect(wrapper.findAll('.grid-body .row-hidden')).toHaveLength(0)
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Sub', 'Visible one', 'Only Hidden'])
+  })
+
+  it('the search does not bypass the hidden gate — a match that is only hidden rows shows the empty search state', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: hiddenLibrary,
+      assignments: assignmentsFor(hiddenLibrary, [solo]),
+    })
+    // "Hidden one" matches by name; the gate keeps it out of the match
+    // set while the toggle is off — and "General", whose only matching
+    // descendant it is, stays concealed with it: the whole slice is
+    // empty and the UI-012 search state shows (the demo's matches map
+    // composes byHidden before the search arm reads it).
+    ui!.searchQuery.value = 'hidden one'
+    await nextTick()
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(0)
+    // The toggle on: the same search reveals the row and its heading
+    // chain (the match set is gated, not the search).
+    ui!.showHidden.value = true
+    await nextTick()
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    // The row texts carry the chip's word too ("Hidden one" renders
+    // with its dashed chip), so the assertions are membership-based.
+    const revealed = visibleRowNames(wrapper)
+    expect(revealed).toHaveLength(3)
+    expect(revealed[0]).toContain('General')
+    expect(revealed[1]).toContain('Sub')
+    expect(revealed[2]).toContain('Hidden one')
+    // The chip rides the revealed match (the marking, MAIN-013).
+    expect(wrapper.findAll('.grid-body .row-hidden .hidden-chip')).toHaveLength(1)
+  })
+
+  it('the collapse walk still applies while Show hidden is on — the bypass stays the search’s alone', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: hiddenLibrary,
+      assignments: assignmentsFor(hiddenLibrary, [solo]),
+    })
+    ui!.showHidden.value = true
+    await nextTick()
+    // A collapsed section conceals its subtree even with the toggle
+    // on (the hidden gate is one AND-arm beside the collapse walk —
+    // no bypass): "Sub" and both its instructions go, including the
+    // hidden one; the heading row stays, announced collapsed.
+    ui!.collapsedSectionIds.value = new Set(['Sub'])
+    await nextTick()
+    // The collapsed heading itself stays (its own collapsedness never
+    // conceals it — the strict-ancestor rule); the row texts carry the
+    // chip's word, so the hidden rows assert by membership.
+    const collapsedWorld = visibleRowNames(wrapper)
+    expect(collapsedWorld).toHaveLength(5)
+    expect(collapsedWorld[0]).toContain('General')
+    expect(collapsedWorld[1]).toContain('Sub')
+    expect(collapsedWorld[2]).toContain('Only Hidden')
+    expect(collapsedWorld[3]).toContain('Concealed A')
+    expect(collapsedWorld[4]).toContain('Concealed B')
+    expect(caretOf(wrapper, 'Sub').attributes('aria-expanded')).toBe('false')
+    // And the landed search bypass is intact beside the gate: with the
+    // toggle on and the section still collapsed, a matching hidden
+    // instruction inside it shows anyway (UI-004 — the search ignores
+    // collapse; the gate rides the match set, not the walk's bypass).
+    ui!.searchQuery.value = 'hidden one'
+    await nextTick()
+    const bypassed = visibleRowNames(wrapper)
+    expect(bypassed).toHaveLength(3)
+    expect(bypassed[2]).toContain('Hidden one')
+    // Clearing hands the visibility back to the collapse walk — the
+    // section is still collapsed, the subtree (hidden row included)
+    // conceals again; the restore survives the gate untouched.
+    ui!.searchQuery.value = ''
+    await nextTick()
+    const restored = visibleRowNames(wrapper)
+    expect(restored).toHaveLength(5)
+    expect(restored[1]).toContain('Sub')
+    expect(restored.join(' ')).not.toContain('Hidden one')
+  })
+
+  it('a library whose only instructions are hidden shows headings, never the no-instructions state', async () => {
+    // The whole-library-hidden boundary (round-1 P3-6a): the UI-012
+    // "no instructions" state keys on the library's instruction rows
+    // (the D-259 precedence), not on the VISIBLE ones — a fully
+    // concealed library renders its headings and NO empty state; a
+    // later refactor keying the state on visible instructions flips
+    // here, and this pin holds it.
+    const onlyHidden: readonly LibraryRow[] = [
+      { kind: 'heading', name: 'General', depth: 0 },
+      {
+        kind: 'instruction',
+        name: 'Hidden one',
+        depth: 1,
+        text: 'a.',
+        hidden: true,
+        variants: [],
+      },
+      {
+        kind: 'instruction',
+        name: 'Hidden two',
+        depth: 1,
+        text: 'b.',
+        hidden: true,
+        variants: [],
+      },
+    ]
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: onlyHidden,
+      assignments: assignmentsFor(onlyHidden, [solo]),
+    })
+    expect(visibleRowNames(wrapper)).toEqual(['General'])
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    // The toggle on: the whole library renders.
+    ui!.showHidden.value = true
+    await nextTick()
+    expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(3)
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+  })
+
+  it('the marking is distinguishable without color — the dashed chip and the dimmed name live in the css (NFR-020)', () => {
+    // The readSource indirection is load-bearing (the metric-pin
+    // describe's pattern): vite rewrites a literal-URL new URL() into
+    // an asset reference, so the relative path rides a variable.
+    const cssRelative = './matrix-states.css'
+    const css = readFileSync(new URL(cssRelative, import.meta.url), 'utf8')
+    // The chip is a TEXT mark with a dashed border — the non-color
+    // signal a hidden row always carries; the dimming (a color) is
+    // supported by it, never the only difference.
+    expect(css).toMatch(/\.hidden-chip \{[^}]*border: 1px dashed var\(--ink-muted\);/)
+    expect(css).toMatch(/\.row-hidden \.name \{\s*color: var\(--ink-muted\);/)
+    // And the stylesheet must stay IMPORTED for those rules to reach
+    // the grid at all (round-1 P3-6b): main.css pulls the states css
+    // in — dropping the import would leave the two rules green in the
+    // file while the marking disappears from the app.
+    const mainCssRelative = '../../assets/main.css'
+    const mainCss = readFileSync(new URL(mainCssRelative, import.meta.url), 'utf8')
+    expect(mainCss).toMatch(/@import '\.\.\/components\/matrix\/matrix-states\.css';/)
+  })
+})

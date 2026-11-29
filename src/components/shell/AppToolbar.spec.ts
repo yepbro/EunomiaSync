@@ -1,16 +1,17 @@
-// The toolbar's two live controls over the matrix's UI-state owner
-// (T-180/D-316): the search input (D-14 — typing lands in
-// `searchQuery`; the grid's slice consumes it) and the project filter
-// select (the demo's column rule — a chosen project shows ONLY its
-// own column, so the owner's `hiddenProjectIds` takes all the OTHERS;
-// "All projects" takes the empty set). The owner is INJECTED (T-153's
-// single-owner rule): these tests mount through the provider harness
-// and hold the very instance the toolbar writes, asserting the write
-// path both ways (control → ref, ref → control).
+// The toolbar's live controls over the matrix's UI-state owner
+// (T-180/D-316: the search input — typing lands in `searchQuery`, the
+// grid's slice consumes it — and the project filter select, the demo's
+// column rule: a chosen project shows ONLY its own column, so the
+// owner's `hiddenProjectIds` takes all the OTHERS; "All projects"
+// takes the empty set. T-181/D-321: the Show hidden checkbox — the
+// owner's `showHidden` — plus the count chip, the serving layer's
+// number). The owner is INJECTED (T-153's single-owner rule): these
+// tests mount through the provider harness and hold the very instance
+// the toolbar writes, asserting the write path both ways (control →
+// ref, ref → control).
 //
 // The Ctrl/Cmd+F focus seam is T-151's (useShortcuts.spec.ts pins it
-// at the shell); the Show hidden toggle is T-181's card — neither is
-// this file's subject.
+// at the shell).
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -46,12 +47,12 @@ const mounted: VueWrapper[] = []
 // the refs the way the grid reads them.
 let ui: MatrixUi | null = null
 
-const mountToolbar = (projects: readonly Project[]): VueWrapper => {
+const mountToolbar = (projects: readonly Project[], hiddenCount = 0): VueWrapper => {
   const owner = useMatrixUi()
   ui = owner
   const wrapper = mount(AppToolbar, {
     global: { plugins: [i18n], provide: { [matrixUiKey]: owner } },
-    props: { projects, hiddenCount: 0, selectedCount: 0 },
+    props: { projects, hiddenCount, selectedCount: 0 },
   })
   mounted.push(wrapper)
   return wrapper
@@ -175,5 +176,65 @@ describe('AppToolbar: the project filter adopts the owner (D-14, D-316)', () => 
     expect(optionValues()).toEqual(['all', 'alpha', 'beta'])
     // The tracked list itself is untouched by the write.
     expect(tracked.map((project) => project.name)).toEqual(['alpha', 'beta'])
+  })
+})
+
+describe('AppToolbar: the Show hidden toggle adopts the owner (D-14, T-181/D-321)', () => {
+  it('checking lands in showHidden — and nothing else of the owner moves', async () => {
+    const wrapper = mountToolbar([project('alpha')], 2)
+    await wrapper.get('input#show-hidden').setValue(true)
+    expect(ui!.showHidden.value).toBe(true)
+    // One ref's write: the filter's other state stays at rest (the
+    // toggle is the hidden gate's input, never a second writer).
+    expect(ui!.searchQuery.value).toBe('')
+    expect(ui!.hiddenProjectIds.value.size).toBe(0)
+    expect(ui!.collapsedSectionIds.value.size).toBe(0)
+  })
+
+  it('unchecking conceals again — the switch works both ways', async () => {
+    const wrapper = mountToolbar([project('alpha')], 2)
+    await wrapper.get('input#show-hidden').setValue(true)
+    expect(ui!.showHidden.value).toBe(true)
+    await wrapper.get('input#show-hidden').setValue(false)
+    expect(ui!.showHidden.value).toBe(false)
+  })
+
+  it('an out-of-band showHidden write reaches the checkbox', async () => {
+    const wrapper = mountToolbar([project('alpha')], 1)
+    ui!.showHidden.value = true
+    await wrapper.vm.$nextTick()
+    expect((wrapper.get('input#show-hidden').element as HTMLInputElement).checked).toBe(true)
+    ui!.showHidden.value = false
+    await wrapper.vm.$nextTick()
+    expect((wrapper.get('input#show-hidden').element as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('the count chip renders the served number verbatim and follows it — never recomputed', async () => {
+    const wrapper = mountToolbar([project('alpha')], 7)
+    // The prop IS the serving layer's number (the served hidden_count
+    // in production, D-321's no-recount reading): rendered verbatim.
+    expect(wrapper.get('.toggle-count').text()).toBe('7')
+    // The number changes where it is served, the chip follows — this
+    // component receives no row data to recount from.
+    await wrapper.setProps({ hiddenCount: 3 })
+    expect(wrapper.get('.toggle-count').text()).toBe('3')
+    // The chip renders the LOCALE-formatted number — the same `n()` the
+    // words use — so the two cannot disagree at 4+ digits (round-1 P3-1).
+    await wrapper.setProps({ hiddenCount: 1234 })
+    expect(wrapper.get('.toggle-count').text()).toBe('1,234')
+    expect(wrapper.get('.toggle .visually-hidden').text()).toBe('1,234 hidden instructions')
+  })
+
+  it('the count is announced in words — the plural forms (the MAIN-026 shape)', async () => {
+    const wrapper = mountToolbar([project('alpha')], 2)
+    // The bare number is decorative (the badge posture, SyncPanel's);
+    // the words carry the count to the reader — and to the screen
+    // reader, through the visually-hidden text inside the label.
+    expect(wrapper.get('.toggle-count').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.get('.toggle .visually-hidden').text()).toBe('2 hidden instructions')
+    await wrapper.setProps({ hiddenCount: 1 })
+    expect(wrapper.get('.toggle .visually-hidden').text()).toBe('1 hidden instruction')
+    await wrapper.setProps({ hiddenCount: 0 })
+    expect(wrapper.get('.toggle .visually-hidden').text()).toBe('no hidden instructions')
   })
 })
