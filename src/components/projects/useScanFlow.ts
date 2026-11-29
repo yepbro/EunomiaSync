@@ -42,13 +42,38 @@
 // before the pick (reading 6): the window must not open onto guessed
 // configuration.
 //
-// Re-entrancy: `start()`/`rescan()` while any flow activity is live is
-// ignored — the settings read, the pick and the run all go through one
-// guard (rule 7; the system folder dialog is not a BaseModal, so the
-// §11.3 dialog gate does not cover the pick).
+// The commit step (T-159, PRJ-002's "Add selected"; §7.10
+// `scan_commit`, T-077/D-179): the dialog stays presentational and
+// emits `commit`; this flow sends `scan_commit` with EXACTLY the
+// checked New rows' paths (the selection model — unchecked rows stay
+// uncommitted). A settled answer IS the committed transaction (the
+// wire doc: only failures are `Err`; the entries are per-repository
+// facts): the window closes FIRST (the user's terminal act — the close
+// frees the UI and lifts the §11.3 dialog gate), then the columns
+// refresh through the projects store's own read (the T-157/D-285
+// idiom — a failed refresh keeps the store's last-good posture, never
+// this flow's error). The entries' per-repository presentation (the
+// §6.9 write-access warnings, `probe_failed`) stays unpresented — the
+// bindings doc's own line defers it to the UI-002 design; no project-
+// settings tail runs (the add flow's S1 tail serves ONE added row; a
+// commit adds N and the card asks none). A refusal splits by the
+// envelope: a §7.10 envelope closes the window and surfaces in the
+// region (the scan_start refusal's shape — the region is the
+// outside-dialog surface), while a non-envelope rejection marks
+// nothing AND leaves the window standing (the completed results stay
+// honest — the user can retry; unlike `run()`'s refusal there is no
+// dead walk leaving a lying scanning phase behind). An `archived`
+// entry's id stays a fact too: the restore offer is the PRJ-013…018
+// family's surface, not this card's.
+//
+// Re-entrancy: `start()`/`rescan()`/`commit()` while any flow activity
+// is live is ignored — the settings read, the pick, a run and a commit
+// all go through one guard (rule 7; the system folder dialog is not a
+// BaseModal, so the §11.3 dialog gate does not cover the pick).
 import { reactive, ref, watch, type Ref } from 'vue'
 import { asAppErrorWire, ipc, type AppErrorWire } from '../../ipc'
 import type { ScanProgressEventWire, ScanRunOutcomeWire } from '../../ipc/contract'
+import { useProjectsStore } from '../../stores/projects/store'
 import { useSettingsStore } from '../../stores/settings/store'
 import type { Settings } from '../../stores/settings/types'
 import { toScanResults } from './scan-mappers'
@@ -108,18 +133,34 @@ export type ScanFlow = {
    * `v-model:selection`.
    */
   readonly selection: Ref<readonly string[]>
+  /**
+   * A commit is in flight (round-1 P3-4): the busy fact the window
+   * disables its action row and checkboxes with. True from the belts'
+   * pass to the fold's settlement (success or refusal), false
+   * otherwise.
+   */
+  readonly committing: Ref<boolean>
+  /**
+   * PRJ-002's "Add selected" (the commit card): sends `scan_commit`
+   * with exactly the checked rows, closes the window on the settled
+   * answer and refreshes the columns. Inert with nothing checked or
+   * the window closed (the belts behind the disabled button), and
+   * ignored while any flow activity is live (the guard).
+   */
+  readonly commit: () => void
 }
 
 /**
  * Creates the flow. Call inside a component setup (it installs the
- * close watcher and reads the settings store); the watcher dies with
- * the component's scope. `events` is the `scan://progress` seam —
- * absent, the window still runs and settles (the answer's terminal
- * counters carry the same facts) but nothing streams live; the facade
- * task wires the real seam into the shell.
+ * close watcher and reads the settings and projects stores); the
+ * watcher dies with the component's scope. `events` is the
+ * `scan://progress` seam — absent, the window still runs and settles
+ * (the answer's terminal counters carry the same facts) but nothing
+ * streams live; the facade task wires the real seam into the shell.
  */
 export function useScanFlow(options: { events?: ScanProgressEvents } = {}): ScanFlow {
   const settings = useSettingsStore()
+  const projects = useProjectsStore()
 
   const error = ref<AppErrorWire | null>(null)
   const dialog = useDialog<ScanPayload, ScanResult>()
@@ -133,6 +174,15 @@ export function useScanFlow(options: { events?: ScanProgressEvents } = {}): Scan
 
   /** The checked New rows (PRJ-006), as the window's checkboxes hold them. */
   const selection = ref<readonly string[]>([])
+
+  /**
+   * A commit is in flight (round-1 P3-4): the window's action row and
+   * the checkboxes disable while the sent copy is being committed —
+   * the selection the user sees must not drift from the frozen copy
+   * `scan_commit` received, and a second click gets an honest disabled
+   * button instead of a silently swallowed one.
+   */
+  const committing = ref(false)
 
   /**
    * The flow-activity guard (rule 7): EVERY async step the flow runs —
@@ -334,6 +384,62 @@ export function useScanFlow(options: { events?: ScanProgressEvents } = {}): Scan
     })
   }
 
+  /** Re-reads the columns through the store's own read (the T-153 seam;
+   * the useAddProjectFlow idiom). A failed read keeps the store's
+   * last-good posture — the flow's error stays out of it. */
+  async function refreshColumns(): Promise<void> {
+    await projects.load()
+  }
+
+  /**
+   * PRJ-002's "Add selected" (the commit card): `scan_commit` with
+   * EXACTLY the checked rows — the selection model is the truth the
+   * checkboxes wrote through, and the unchecked rows stay
+   * uncommitted. The step rides the same guard (rule 7), with the two
+   * belts behind the UI: no commit without the window (its button is
+   * `v-if`'d away with it) and none with nothing checked (the button
+   * is disabled then) — a queued second click or a stray call lands
+   * on the belts, not on the wire.
+   */
+  async function commit(): Promise<void> {
+    await guarded(async () => {
+      if (!dialog.open) return
+      if (selection.value.length === 0) return
+      committing.value = true
+      try {
+        try {
+          await ipc.commands.scanCommit([...selection.value])
+        } catch (caught: unknown) {
+          // The refusal splits by the envelope (the module header's
+          // commit posture): a §7.10 envelope closes the window and
+          // surfaces in the region — the region is the outside-dialog
+          // surface, and the user's terminal view must not swallow the
+          // refusal. A non-envelope rejection is a wiring bug: it marks
+          // nothing and leaves the window standing — the completed
+          // results stay honest and the user can retry (unlike run()'s
+          // refusal, no dead walk lies behind the window here).
+          const envelope = asAppErrorWire(caught)
+          if (envelope !== null) {
+            error.value = envelope
+            if (dialog.open) dialog.hide('close')
+          }
+          return
+        }
+        // The settled answer IS the committed transaction (the wire
+        // doc: only failures are `Err`; the entries are the
+        // per-repository facts, unpresented by recorded reading — the
+        // bindings doc defers their UI to UI-002). The window closes
+        // FIRST — the user's terminal act; the close frees the UI and
+        // lifts the §11.3 dialog gate — then the columns refresh
+        // through the store's own read.
+        dialog.hide('close')
+        await refreshColumns()
+      } finally {
+        committing.value = false
+      }
+    })
+  }
+
   // Closing the window means cancel (NFR-015, reading 4): ANY close
   // (the Cancel button's hide('cancel'), Esc, a programmatic hide)
   // latches the live walk. Fire-and-forget: the cancelled answer
@@ -354,9 +460,11 @@ export function useScanFlow(options: { events?: ScanProgressEvents } = {}): Scan
   return {
     start: () => void start(),
     rescan: () => void rescan(),
+    commit: () => void commit(),
     error,
     dialog,
     state,
     selection,
+    committing,
   }
 }

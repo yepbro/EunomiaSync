@@ -40,14 +40,17 @@ export type ScanResult = 'cancel' | 'close'
 // The flow checks every New row when a completed answer folds (PRJ-006)
 // and empties it on a fresh pass; toggling a checkbox writes the model
 // through. "Add selected" reads the same gating PRJ-002 states
-// (disabled while nothing is checked) — its commit behavior is the
-// commit card's (D-295 reading 9), the click stays inert.
+// (disabled while nothing is checked) and emits `commit` — the flow
+// owner sends `scan_commit` with exactly the checked rows (the commit
+// card, T-159; D-295 reading 9's recorded follow-up landed). The
+// dialog stays presentational: props in, emits out.
 //
 // The buttons: Cancel hides with 'cancel' (the flow's close watcher
 // turns the close into `scan_cancel` while a walk is live — NFR-015's
 // closing-means-cancel); "Scan again" emits `again` (PRJ-002's fresh
-// pass — the flow re-runs the same root); both are the demo's
-// phase-dependent visibilities.
+// pass — the flow re-runs the same root); "Add selected" emits
+// `commit` (PRJ-002's one transaction over the checked rows); all
+// three are the demo's phase-dependent visibilities.
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
@@ -60,12 +63,19 @@ const props = defineProps<{
   readonly dialog: Dialog<ScanPayload, ScanResult>
   /** The ONE window state object (the M6 ruling): phase, progress, results. */
   readonly state: ScanWindowState
+  /**
+   * A commit is in flight (T-159, round-1 P3-4): the action row's
+   * buttons and the New rows' checkboxes disable while the sent copy
+   * is being committed — what the user sees as selected must not
+   * drift from the frozen copy `scan_commit` received.
+   */
+  readonly committing: boolean
 }>()
 
 /** The checked New rows' paths (the commit card's input). */
 const selection = defineModel<readonly string[]>('selection', { required: true })
 
-const emit = defineEmits<{ again: [] }>()
+const emit = defineEmits<{ again: []; commit: [] }>()
 
 const { t } = useI18n()
 
@@ -195,6 +205,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ScanResult>(ra
                 type="checkbox"
                 class="scan-check"
                 :checked="selectionSet.has(row.path)"
+                :disabled="props.committing"
                 @change="toggleRow(row.path, ($event.target as HTMLInputElement).checked)"
               />
               <span class="scan-row-name">{{ row.name }}</span>
@@ -248,6 +259,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ScanResult>(ra
           type="button"
           class="btn btn-ghost"
           :hidden="state.phase !== 'completed'"
+          :disabled="props.committing"
           @click="emit('again')"
         >
           {{ t('projects.scan.scanAgain') }}
@@ -257,12 +269,16 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ScanResult>(ra
           {{ t('projects.scan.cancel') }}
         </button>
         <!-- PRJ-002's gating over the landed selection model; the
-             commit behavior is the commit card's (D-295 reading 9). -->
+             click emits `commit` — the flow owner sends
+             `scan_commit` with exactly the checked rows (T-159).
+             The busy disjunct is round-1 P3-4: the sent copy is
+             frozen at the click. -->
         <button
           type="button"
           class="btn btn-primary"
           :hidden="state.phase !== 'completed'"
-          :disabled="selection.length === 0"
+          :disabled="selection.length === 0 || props.committing"
+          @click="emit('commit')"
         >
           {{ t('projects.scan.addSelected') }}
         </button>

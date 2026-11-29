@@ -1,14 +1,15 @@
-// The scan window's component pins (T-158, PRJ-002/005/006, NFR-015)
-// on the wrapper's owner-facing contract: the phase switching the
-// skeleton reserved for this card (the live progress block in the
+// The scan window's component pins (T-158, T-159, PRJ-002/005/006/007,
+// NFR-015) on the wrapper's owner-facing contract: the phase switching
+// the skeleton reserved for T-158 (the live progress block in the
 // scanning phase, the three result groups in the completed one), the
 // configuration line over the payload, the indeterminate indicator,
 // the selection model (PRJ-006's checked-by-default folds in from the
 // flow — here the model is the contract), the Cancel button's typed
-// result, and the "Scan again" emit. The oracles are the spec's
-// literals and the useDialog state — the flow's own suite drives the
-// wire; this suite pins the window's rendering and its model
-// contract with the REAL BaseModal underneath.
+// result, the "Scan again" emit, and — T-159 — the "Add selected"
+// commit emit with the busy commit's disabled controls. The oracles
+// are the spec's literals and the useDialog state — the flow's own
+// suite drives the wire; this suite pins the window's rendering and
+// its model contract with the REAL BaseModal underneath.
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -83,6 +84,7 @@ const accessDeniedState = (): ScanWindowState =>
 const mountWindow = (
   state: ScanWindowState,
   selection: string[] = [],
+  committing = false,
 ): {
   wrapper: VueWrapper
   dialog: Dialog<ScanPayload, ScanResult>
@@ -90,7 +92,7 @@ const mountWindow = (
   const dialog = useDialog<ScanPayload, ScanResult>()
   dialog.show(PAYLOAD)
   const wrapper = mount(ScanDialog, {
-    props: { dialog, state, selection },
+    props: { dialog, state, selection, committing },
     global: { plugins: [i18n] },
     attachTo: document.body,
   })
@@ -231,6 +233,27 @@ describe('ScanDialog — the completed phase (the PRJ-002 result view)', () => {
     expect(buttonByLabel(empty.wrapper, 'Add selected').disabled).toBe(true)
     const checked = mountWindow(completedState(), ['/home/dev/src/alpha'])
     expect(buttonByLabel(checked.wrapper, 'Add selected').disabled).toBe(false)
+  })
+
+  it('"Add selected" emits commit (the flow owner sends scan_commit; T-159)', async () => {
+    const { wrapper } = mountWindow(completedState(), ['/home/dev/src/alpha'])
+    buttonByLabel(wrapper, 'Add selected').click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('commit')).toHaveLength(1)
+    // The dialog stays presentational: it does not close itself and
+    // does not touch the model — the flow owner owns both.
+    expect(wrapper.emitted('update:selection')).toBeUndefined()
+  })
+
+  it('the busy commit disables the action row and the checkboxes (the sent copy is frozen)', () => {
+    const { wrapper } = mountWindow(completedState(), ['/home/dev/src/alpha'], true)
+    expect(buttonByLabel(wrapper, 'Add selected').disabled).toBe(true)
+    expect(buttonByLabel(wrapper, 'Scan again').disabled).toBe(true)
+    for (const check of wrapper.findAll('input.scan-check')) {
+      expect((check.element as HTMLInputElement).disabled).toBe(true)
+    }
+    // Cancel stays the way out (the close is never refused).
+    expect(buttonByLabel(wrapper, 'Cancel').disabled).toBe(false)
   })
 
   it('the phase-2 buttons show in the completed phase', () => {

@@ -42529,3 +42529,228 @@ derivation → exactly the new wire-source test (and the crossings);
 M26 the measured index replaced by the raw UTF-16 index → exactly
 the NUL test. Suite at the final amend: 1168 passed. The record is
 closed.
+
+### D-297 — T-159: the scan window's "Add selected" commits exactly the checked rows through `scan_commit`, closes the window and refreshes the columns — 2026-11-28
+
+Problem: the scan window's result view was display-only at its last
+step — the "Add selected" button carried PRJ-002's disabled gating
+over the landed `v-model:selection` model but stayed inert by D-295
+reading 9's recorded scoping ("the commit behavior is the
+`scan_commit` UI card's"). The card lands that step: the click sends
+`scan_commit` with EXACTLY the checked rows, a settled answer closes
+the window and refreshes the columns, a refusal splits by the
+envelope, and the card's other acceptance lines are re-verified
+against what T-158 already landed rather than re-implemented.
+
+Sources: card T-159; D-295 (readings 3, 9 and the round-1 P1
+`osCode` shape); §7.10 `scan_commit` + the `ScanCommitResult` docs
+(T-077/D-179, D-196's `probe_failed`); spec PRJ-002, PRJ-005, PRJ-006,
+PRJ-007, §8 S2; the useAddProjectFlow precedents (the store refresh
+idiom, the envelope posture, the guard rule); the mock's `scanCommit`
+arms (read-only — the frozen file already carried the full arm set,
+so no mock-layer gap needed reporting).
+
+Readings (resolved before coding, rule 1):
+
+1. **The reconciliation with D-295.** The groups with their
+   checkboxes, PRJ-006's checked-by-default, the disabled-when-
+   nothing-checked gating, the skip reasons with their fix hints (the
+   catalog's `skipHint.*` verified complete: all six reasons, the
+   `os error {code}` interpolation and the code-less fallback), and
+   PRJ-002's "Scan again starts a fresh pass" are T-158's landed
+   surface — this card re-verifies them through the landed tests
+   (the dialog's disabled pin, the flow's re-run suite, the hint
+   oracles) and adds only the commit step. No behavior of the earlier
+   card was rewritten; the dialog's inert-button comment retires.
+2. **The dialog stays presentational (D-295 reading 3).** "Add
+   selected" emits `commit`; the flow owner (App.vue) and the DEV
+   showcase bind it to the flow's `commit()` entry — the same shape
+   as the `again` emit. The flow keeps the wire, the region and the
+   store; the window keeps props in, emits out.
+3. **The success fold: close FIRST, refresh second.** A settled
+   `scan_commit` answer IS the committed transaction (the wire doc:
+   only failures are `Err`; the entries are per-repository facts).
+   The window closes before the refresh — the commit is the user's
+   terminal act in this window, and the close frees the UI and lifts
+   the §11.3 dialog gate while the read runs. The columns refresh
+   through the projects store's own `load()` (the T-157/D-285 idiom);
+   a failed refresh keeps the store's last-good posture and never
+   becomes this flow's error.
+4. **The entries stay unpresented — the deferred UI-002 design.** The
+   bindings doc's own line: "How the UI presents the two live kinds
+   of answers is the deferred UI-002 design" — the per-entry
+   write-access warnings and `probe_failed` are that surface, not
+   this card's. The flow consumes the answer as settled = committed;
+   no settings-modal tail runs (the add flow's S1 tail serves ONE
+   added row; a commit adds N and the card asks none).
+5. **The refusal posture splits by the envelope.** A §7.10 envelope
+   rejection closes the window and surfaces in the region (the
+   `scan_start` refusal's shape — the region is the outside-dialog
+   surface, and the user's terminal view must not swallow the
+   refusal). A NON-envelope rejection marks nothing AND leaves the
+   window standing: the completed results stay honest and the user
+   can retry — unlike `run()`'s refusal there is no dead walk leaving
+   a lying scanning phase behind, so the close is not forced. Pinned
+   both ways.
+6. **The belts.** The commit rides the ONE guard (rule 7 — a second
+   commit while any flow activity is live is ignored), plus two belts
+   behind the UI: no commit without the open window (its button is
+   `v-if`'d away with it) and none with an empty selection (the
+   disabled button's backing). Both pinned at the flow level.
+7. **No restore offer for `archived` entries.** The bindings doc
+   names the entry's id "what the restore offer calls back with
+   (PRJ-013…018)" — the offer window is that family's surface; this
+   card's acceptance has no restore step, so the verdicts fold as
+   facts only.
+8. **Zone note (rule 10).** `src/dev/showcases/ScanShowcase.vue`
+   gains the `commit` binding: the showcase renders the REAL
+   ScanDialog whose new emit would otherwise die unbound (an inert
+   button in the DEV gallery); the showcase is the scan flow's own
+   DEV surface (D-295 reading 10), not a frozen family's file. The
+   frozen files were not touched: `bindings.ts` (import-only),
+   `src/ipc/mock/*`, `mode.spec.ts` — the mock's `scanCommit` arms
+   were checked first and already carry the full arm set (the
+   discovered-set refusal, the empty-selection no-op, `probe_failed:
+false`).
+
+Structure: `useScanFlow.ts` gains the projects store, the
+`refreshColumns` seam (the add-flow idiom) and the guarded `commit()`
+step (exposed on the flow surface); `ScanDialog.vue` gains the
+`commit` emit on the gated button; App.vue destructures
+`commit: commitScan` and binds it; the showcase mirrors the owner
+binding. No i18n change (the catalog's scan namespace already carried
+every key, including the hint copy — verified, not assumed).
+
+Mutation battery (rule 4; each mutation red at its named oracle,
+restored byte-identical, sha256-verified; restores by `cp` from a
+saved pre-battery snapshot, never `git checkout` — the D-294 posture):
+
+- M1 the commit's argument swapped to ALL New rows (the selection
+  ignored): exactly the exactly-checked test red.
+- M2 the post-success close dropped: the close-and-refresh test red
+  (its settle predicate waits for the close).
+- M3 the post-success refresh dropped: the same test red (the
+  predicate's columns half never arrives).
+- M4 the envelope refusal's close dropped: the envelope test red.
+- M5 the envelope refusal's error fold dropped: the envelope test red
+  (the predicate's error half never arrives).
+- M6 the non-envelope arm unconditional close (run()'s shape): the
+  non-envelope test red (the window must stay standing).
+- M7 the guard bypassed in `commit()` alone: the double-click test
+  red (two held calls).
+- M8 the dialog's emit dropped (`@click="undefined"`): the dialog's
+  emit pin red AND the flow's exactly-checked test red (it drives the
+  click — the wiring is part of the acceptance).
+- M9a the closed-window belt dropped: the belt test red (the call
+  went out with the window down).
+- M9b the empty-selection belt dropped: the belt test red (the call
+  went out empty).
+- M10 `probe_failed` treated as not-settled (early return before the
+  fold): the probe_failed test red (the window must close).
+
+Checks (all exit-code gated on the real status, rule 5): `pnpm lint`,
+`pnpm format:check`, `pnpm typecheck`, `pnpm test`. No cargo — the
+diff touches no Rust file, and the task card is frontend-only
+(stated, not run). The commit lands BEFORE the reviews; both rounds'
+dispositions append here.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0/P1/P2, 6×P3, report /tmp/opencode/t-159/review-r1.md; the
+reviewer re-ran the checks read-only — 49 files / 1207 tests, lint 0
+errors, the zone and mutation claims verified accurate; six P3s
+verified against the code, five taken, one declined in part):
+
+- P3-1 (the exactly-checked test could not tell a committed batch
+  from a refused one — the refusal arm closes the window too): taken
+  — the test now also asserts the flow's error stays null and the
+  committed row BECAME a column (the store's list gains `beta`).
+- P3-2 (the empty-selection belt test would pass vacuously over an
+  empty New group): taken — a cardinality guard before the loop.
+- P3-3a (reading 3's close-FIRST order had no oracle — swapping the
+  two lines kept every test green): taken — the order oracle rides a
+  held `projectsList`: when the refresh's read starts, the window is
+  already closed. Mutation M13 (the order swapped): exactly the order
+  oracle red.
+- P3-3b (a failed refresh never becoming the flow's error had no
+  arm; the reviewer also proposed wrapping the seam in try/catch so
+  a `projects.load()` mapper throw cannot become an unhandled
+  rejection): the rejection ARM is taken — a failed `projects_list`
+  during the post-commit refresh pins the window closed, the flow's
+  error null and the store's last-good list kept. The try/catch
+  wrapper is DECLINED per the standing D-295 P3-4 ruling: a mapper
+  throw is a contract bug whose loud detached rejection IS the
+  signal; folding it into the region would disguise a wire lie as a
+  presentable load failure. The add flow shares the exposure —
+  recorded follow-up, not this card's change. Mutation M14 (the
+  store's loadFailed surfaced into the flow's error): exactly the new
+  arm red.
+- P3-4 (no busy affordance while the commit runs; unchecking a row
+  during the commit drifts the view from the frozen copy the wire
+  received): taken in the minimal shape — a `committing` ref on the
+  flow (true from the belts' pass to the fold's settlement), passed
+  as a third dialog prop; the action row's buttons and the New rows'
+  checkboxes disable while it holds, Cancel stays the way out. The
+  guard test's second entry now re-enters the flow directly — with
+  the button disabled, a second click would be stopped by the
+  disabled state, not by the guard, and the pin must exercise the
+  mechanism it names. Mutations M11 (the flag never set), M12 (the
+  button's busy disjunct dropped), M12b (the checkboxes' busy binding
+  dropped): each red at its named oracle.
+- P3-5 (the S2 manual-smoke bullet still promised the visible-column
+  and settings-origin checks the committed shell cannot show — S1
+  records both pending): taken — the bullet now carries the pending
+  note and states what the committed shell shows today (the window
+  closes; a rescan lists the committed rows under "Already added" —
+  the no-duplicates proof).
+- P3-6 (the touched spec files' headers under-describe the suites):
+  taken — both headers carry T-159 and the commit battery.
+
+The battery stands at 15 mutations for this card (M1…M10, M11, M12,
+M12b, M13, M14; M3 re-verified to redden F1's new column assert after
+the P3-1 strengthen), each red at its named oracle, each restored
+byte-identical (sha256, cp-restored).
+
+Process incident (recorded per the D-294 posture): the round-1
+mutation battery's first snapshot-creation block ran WITHOUT the
+session's workdir parameter, so the `cp` sourced the files from the
+MAIN tree (a different, parallel state) — the byte-identical-restore
+checks then passed falsely (both sides of each comparison were the
+wrong tree's bytes) and two restores clobbered the worktree's
+`useScanFlow.ts` and `ScanDialog.vue` with the main tree's bytes. The
+committed state was never at risk; the worktree was recovered by
+`git checkout --` on exactly those two files (discarding only the
+clobbered bytes — no uncommitted work of this task existed in them
+beyond the commit) and re-applying the round-1 edits. The round-1
+mutations (M11…M14, M2r, M3r) were re-run against sha-verified
+snapshots — mutate.sh now aborts unless the snapshot matches the live
+file (the guard that would have caught the stale snapshot before any
+mutation). The M11…M14 results from the poisoned run were themselves
+valid mutations (the applies and test runs happened in the worktree);
+they were re-verified anyway. Every file's final sha matches its
+verified snapshot.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0/P1/P2, 1×P3, report /tmp/opencode/t-159/review-r2.md; the
+reviewer re-ran the checks read-only — 1210 tests / 49 files, lint 0
+errors, format clean, zone clean — and verified all six round-1
+fixes landed AND correct, no vacuous tests, no doc lies): the one
+P3 taken — the busy flag's clearance was pinned only on the success
+arm, so a plausible mutation moving the clear out of the `finally`
+into the success path would leave every test green while freezing
+the window's controls after a retryable non-envelope refusal (the
+window deliberately stays standing there). The envelope and
+non-envelope refusal arms now assert `committing.value === false`
+after settlement, and the non-envelope arm asserts the
+"Add selected" button re-enabled (the retry affordance returns).
+Mutations M15/M15b (the clear moved to the success-only path): each
+new oracle red at its own arm, the success-arm busy test stays green
+(exactly the gap the reviewer named, now closed). The battery stands
+at 17 mutations for this card; checks re-run all exit 0 after the
+fix (lint, format:check, typecheck, test).
+
+Final state after the round-2 amend: test 1210 passed / 49 files
+(the P3 fix added assertions, not tests — the count matches the
+round-2 reviewer's own re-run), lint 0 errors (the 11 warnings are
+other files' pre-existing baseline), format:check and typecheck
+clean. Both review rounds' reports: /tmp/opencode/t-159/review-r1.md
+and /tmp/opencode/t-159/review-r2.md.

@@ -18,7 +18,7 @@ defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const { start, error, dialog, state, selection, rescan } = useScanFlow({
+const { start, error, dialog, state, selection, rescan, commit, committing } = useScanFlow({
   events: { onScanProgress: mockEvents.scanProgress.on },
 })
 </script>
@@ -40,7 +40,9 @@ const { start, error, dialog, state, selection, rescan } = useScanFlow({
       v-model:selection="selection"
       :dialog="dialog"
       :state="state"
+      :committing="committing"
       @again="rescan()"
+      @commit="commit()"
     />
   </section>
 </template>

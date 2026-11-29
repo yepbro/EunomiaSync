@@ -68,14 +68,16 @@
 // The scan flow (T-158, PRJ-002/005, NFR-015, S2): this component is
 // the flow OWNER — the UI-012 empty state's "Scan folder" button (the
 // spec's one scan entry) starts it through the MatrixFrame emit, the
-// window renders below (the flow's dialog state), and the flow's
-// refusal envelope joins the manual-add flow's in the one region
-// alert (the outside-dialog surface, the point-3 note). The
-// `scan://progress` seam stays unwired at this level: `src/ipc`
-// serves commands only, and one `ipc.events` serving both backends is
-// the facade task's recorded line (the D-112 follow-up; D-295
-// reading 2) — the window runs and settles on the answer's terminal
-// counters until then.
+// window renders below (the flow's dialog state), the window's
+// "Add selected" emit drives the flow's scan_commit step (T-159 —
+// the commit closes the window and refreshes the columns through the
+// store), and the flow's refusal envelope joins the manual-add flow's
+// in the one region alert (the outside-dialog surface, the point-3
+// note). The `scan://progress` seam stays unwired at this level:
+// `src/ipc` serves commands only, and one `ipc.events` serving both
+// backends is the facade task's recorded line (the D-112 follow-up;
+// D-295 reading 2) — the window runs and settles on the answer's
+// terminal counters until then.
 import { defineAsyncComponent, onMounted, provide, ref, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
@@ -149,6 +151,8 @@ const {
   state: scanState,
   selection: scanSelection,
   rescan: rescanScan,
+  commit: commitScan,
+  committing: scanCommitting,
 } = useScanFlow()
 
 // The region facts are PER-FLOW, but the region is ONE: either
@@ -300,13 +304,17 @@ const SELECTED_ROWS = 0
          the selection model rides v-model (the commit card's input).
          BaseModal's stacked registry gives the topmost-owns-Esc
          semantics; closing the window IS the cancellation (the
-         flow's close watcher, NFR-015). -->
+         flow's close watcher, NFR-015). "Add selected" emits
+         `commit` — the flow's scan_commit step closes the window on
+         success and refreshes the columns through the store (T-159). -->
     <ScanDialog
       v-if="scanDialog.open"
       v-model:selection="scanSelection"
       :dialog="scanDialog"
       :state="scanState"
+      :committing="scanCommitting"
       @again="rescanScan()"
+      @commit="commitScan()"
     />
 
     <!-- The manual-add flow's own windows (T-157): the flow owner's

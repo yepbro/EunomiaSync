@@ -690,16 +690,16 @@ or `chmod 755` the denied folder.
 Source: spec §8 S2; §7.1 PRJ-002, PRJ-005…007, NFR-015; §9.6
 ALG-051…055; §6.5 scan defaults.
 
-Landed (T-158): the scan window runs for real behind the empty
+Landed (T-158, T-159): the scan window runs for real behind the empty
 state's "Scan folder" button (the spec's one scan entry) — the pick
 opens it, the walk runs and settles on `scan_start`'s answer,
-Cancel/closing cancels, "Scan again" re-runs. Still pending: the
-commit half ("Add selected" adds the checked rows — the `scan_commit`
-UI card) and, until the `ipc.events` facade lands, the REAL-backend
-window does not stream ticks live (the counters move on the answer's
-terminal values; the component tests prove the stream over the mock
-bus, D-295 reading 2). The steps below stay the manual proof of the
-real walk.
+Cancel/closing cancels, "Scan again" re-runs, and "Add selected"
+commits exactly the checked rows through `scan_commit`, closes the
+window and refreshes the columns through the projects store. Still
+pending: until the `ipc.events` facade lands, the REAL-backend window
+does not stream ticks live (the counters move on the answer's terminal
+values; the component tests prove the stream over the mock bus, D-295
+reading 2). The steps below stay the manual proof of the real walk.
 
 **Prepare.** A scratch root containing: two plain repos; a repo nested
 one level inside another repo; a repo under a folder named
@@ -734,7 +734,12 @@ Unix: `chmod 000 "<folder>"`); one repo already added by hand (S1).
   add is one transaction (PRJ-002): the added rows appear as columns
   with the defaults, color and label a manual add would have given
   them (S1), and the project settings modal names their origin as
-  found by scan (PRJ-008).
+  found by scan (PRJ-008) — both checks pending like S1's (the shell
+  renders the DEV seed until the matrix conversion T-212; the
+  settings entry waits for the read-surface card). What the committed
+  shell shows today: the window closes and the commit is durable — a
+  rescan of the same root lists the committed rows under "Already
+  added", the no-duplicates proof.
 - Canceling the big scan added nothing (PRJ-002's criterion), and the
   window stayed responsive during the walk (NFR-015).
 - The rescan produced no duplicates — the earlier adds sit in
