@@ -622,11 +622,11 @@ DB-040…042.
 Pending: the matrix-column half (the flow refreshes the projects
 store, but the shell still renders the DEV seed until the matrix
 conversion, T-212) and the settings READ surface for an ARBITRARY
-project — the column-header pencil's payload cannot be built from the
-wire yet (no registered command serves an existing project's
-description/path/origin/scheme; D-201's recorded follow-up), so the
-pencil stays inert until the read-surface card lands. Live since
-T-160: the settings-OPEN tail — each completed add opens "Project
+project — the read command exists (`project_get`, T-382, D-293), but
+the column-header pencil's payload construction still waits for its
+caller card (the call site sits in the matrix header / App.vue; the
+recorded follow-up, D-304 reading 6), so the pencil stays inert. Live
+since T-160: the settings-OPEN tail — each completed add opens "Project
 settings" on the new entry (step 3's pass bullet below runs; the
 window's Save arm drives the real `project_update`). Live since
 T-157: the "+ Add project" entries (the toolbar button, the empty

@@ -13,6 +13,7 @@ import {
   PROJECT_MARKERS,
   descriptionLength,
   draftOf,
+  extraFileNames,
   markerBlock,
   sameProjectName,
   settingsFactsFromAdded,
@@ -190,5 +191,47 @@ describe('the draft and the constants', () => {
     expect(PROJECT_MARKERS.begin).toBe('<!-- EUNOMIASYNC:BEGIN -->')
     expect(PROJECT_MARKERS.end).toBe('<!-- EUNOMIASYNC:END -->')
     expect(markerBlock()).toBe('<!-- EUNOMIASYNC:BEGIN -->\n<!-- EUNOMIASYNC:END -->')
+  })
+})
+
+describe('extraFileNames (the D-20 derivation, T-161)', () => {
+  // The oracle for the primary rows is D-20's own wording — the names
+  // depend on the stem: `<STEM>.local.md` and `<STEM>.project.md` —
+  // not the regex.
+  it('the D-03 base files derive their stem pairs', () => {
+    expect(extraFileNames('AGENTS.md')).toEqual({
+      local: 'AGENTS.local.md',
+      project: 'AGENTS.project.md',
+    })
+    expect(extraFileNames('CLAUDE.md')).toEqual({
+      local: 'CLAUDE.local.md',
+      project: 'CLAUDE.project.md',
+    })
+  })
+
+  it('a value without the .md suffix keeps its whole name as the stem', () => {
+    expect(extraFileNames('NOTES')).toEqual({
+      local: 'NOTES.local.md',
+      project: 'NOTES.project.md',
+    })
+  })
+
+  it('exactly ONE trailing .md is stripped — a doubled suffix keeps its inner one', () => {
+    // CHARACTERIZATION, not a D-20 requirement: the UI's closed list
+    // (D-03) can never produce these inputs — the rows pin the demo's
+    // stemOf edge behavior the derivation must stay byte-identical to
+    // (docs/prototype/app.js ~2983).
+    expect(extraFileNames('NOTES.md.md')).toEqual({
+      local: 'NOTES.md.local.md',
+      project: 'NOTES.md.project.md',
+    })
+  })
+
+  it('the suffix match is case-sensitive: .MD is part of the stem', () => {
+    // CHARACTERIZATION (see above): pins the demo's stemOf behavior.
+    expect(extraFileNames('NOTES.MD')).toEqual({
+      local: 'NOTES.MD.local.md',
+      project: 'NOTES.MD.project.md',
+    })
   })
 })

@@ -11,12 +11,15 @@
 // `E_VALIDATION` — still renders in the window's error region when a
 // stale or drifted send slips past.
 //
-// The wire carries NO read for an arbitrary project's settings yet
-// (D-201's recorded follow-up: `projects_list` serves the columns
-// alone), so the facts' second producer — the column-header pencil —
-// waits for the read-surface card; today the payload is built by the
-// add flow's opener (AddedProjectWire carries every fact) and by the
-// DEV showcase (the seed's demo rows).
+// The read for an arbitrary project's settings EXISTS on the wire
+// since T-382 (`project_get`, D-293 — the prefill field set, nested
+// extras); D-201's read-surface follow-up is closed. The facts' second
+// PRODUCER — the column-header pencil's payload construction — still
+// waits for its caller card: the pencil's call site sits in the matrix
+// header / App.vue (the consumer wiring is D-304 reading 6's recorded
+// follow-up). Today the payload is built by the add flow's opener
+// (AddedProjectWire carries every fact) and by the DEV showcase (the
+// seed's demo rows).
 
 import type { CatalogKey } from '../../i18n'
 import type { AddedProjectWire } from '../../ipc/contract'
@@ -89,6 +92,42 @@ export function draftOf(facts: ProjectSettingsFacts): SettingsDraft {
     extraProject: facts.extraProject,
     extraProjectPos: facts.extraProjectPos,
   }
+}
+
+/**
+ * The scheme block's value (T-161, the 2026-11-26 architecture
+ * review's M3 ruling): the six sync-settings fields as ONE object, the
+ * `SchemeFields.vue` v-model contract shared by the project settings
+ * and the defaults section (T-206). Structurally a slice of
+ * `SettingsDraft`/`ProjectSettingsFacts` — the dialog folds the whole
+ * object back into its draft, a defaults surface would hold it as its
+ * own state.
+ */
+export type SchemeFieldsValue = {
+  scheme: ProjectScheme
+  baseFile: string
+  extraLocal: boolean
+  extraLocalPos: ExtraFilePosition
+  extraProject: boolean
+  extraProjectPos: ExtraFilePosition
+}
+
+/**
+ * The extra files' names derived from the base file (D-20: the names
+ * depend on the stem — `<STEM>.local.md` and `<STEM>.project.md`).
+ * PURE — the block's rendered labels, its hint slots and scheme C's
+ * snippet all read it, so the derivation lives in one tested place for
+ * the project-settings consumers. The inert defaults rendering
+ * (src/components/settings/SettingsDefaultsSection.vue) still carries
+ * its own inline copy until T-206 adopts this block wholesale — the
+ * recorded follow-up (D-304 reading 6); until then the two must stay
+ * behavior-identical.
+ * The stem strips ONE trailing `.md` (case-sensitive: `NOTES.MD` keeps
+ * its extension — the demo's stemOf behavior, byte-identical).
+ */
+export function extraFileNames(baseFile: string): { local: string; project: string } {
+  const stem = baseFile.replace(/\.md$/, '')
+  return { local: `${stem}.local.md`, project: `${stem}.project.md` }
 }
 
 /** The §6.9 file-name row's closed list (D-03): "a value from the list". */

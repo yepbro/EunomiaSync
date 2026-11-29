@@ -61,12 +61,14 @@
 // - OUT OF THIS CARD'S SCOPE, deliberately: the Backups tab renders
 //   rows (BKP-004) — its save flow is a later card's; the Archive
 //   button stays inert — T-165 landed the archive DIALOG, the consumer
-//   card that opens it owns the call site and the store call; the
-//   read surface for an ARBITRARY project's settings does not exist on
-//   the wire yet (D-201's recorded follow-up), so the column-header
-//   pencil's payload construction waits for the read-surface card —
-//   the added-flow opener (App.vue, ./settings-facts) and the DEV
-//   showcase build today's payloads.
+//   card that opens it owns the call site and the store call. The
+//   read for an ARBITRARY project's settings EXISTS on the wire since
+//   T-382 (`project_get`, D-293); what still waits is its CALLER —
+//   the column-header pencil's payload construction, whose call site
+//   sits in the matrix header / App.vue (the consumer wiring is
+//   D-304 reading 6's recorded follow-up) — so the added-flow opener
+//   (App.vue, ./settings-facts) and the DEV showcase build today's
+//   payloads.
 import { computed, reactive, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
@@ -78,12 +80,12 @@ import SettingsGeneralTab from './SettingsGeneralTab.vue'
 import SettingsSchemeTab from './SettingsSchemeTab.vue'
 import SettingsBackupsTab from './SettingsBackupsTab.vue'
 import {
-  PROJECT_BASE_FILES,
   draftOf,
   sameProjectName,
   validateSettingsDescription,
   validateSettingsLabel,
   validateSettingsName,
+  type SchemeFieldsValue,
 } from './settings-facts'
 
 const props = defineProps<{
@@ -181,6 +183,25 @@ const nameWarning = computed(() => {
     (column) => column.id !== facts.value.id && sameProjectName(column.name, draft.name),
   )
   return other === undefined ? null : t('projects.settings.nameDuplicate', { name: other.name })
+})
+
+/**
+ * The scheme block's value (T-161, the M3 contract): the six
+ * sync-settings fields as ONE object — a computed view over the draft
+ * that folds SchemeFields' emitted object straight back in
+ * (D-304 reading 1). The component never mutates the passed value, so
+ * the get may build a fresh slice per read.
+ */
+const schemeValue = computed<SchemeFieldsValue>({
+  get: () => ({
+    scheme: draft.scheme,
+    baseFile: draft.baseFile,
+    extraLocal: draft.extraLocal,
+    extraLocalPos: draft.extraLocalPos,
+    extraProject: draft.extraProject,
+    extraProjectPos: draft.extraProjectPos,
+  }),
+  set: (value) => Object.assign(draft, value),
 })
 
 // --- The save flow ----------------------------------------------------------
@@ -330,15 +351,7 @@ const onClose = (raw: string): void => {
             :description-error="descriptionError"
             :name-warning="nameWarning"
           />
-          <SettingsSchemeTab
-            v-model:scheme="draft.scheme"
-            v-model:base-file="draft.baseFile"
-            v-model:extra-local="draft.extraLocal"
-            v-model:extra-local-pos="draft.extraLocalPos"
-            v-model:extra-project="draft.extraProject"
-            v-model:extra-project-pos="draft.extraProjectPos"
-            :base-files="PROJECT_BASE_FILES"
-          />
+          <SettingsSchemeTab v-model="schemeValue" />
         </div>
         <div
           :id="backupsPanelId"

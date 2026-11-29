@@ -16,11 +16,14 @@
 // `projects_list` wire entry by src/stores/projects/mappers.ts. It
 // carries exactly what the wire serves (MAIN-028's column facts) — the
 // demo-only `Project` fields (description, path, origin, scheme,
-// baseFile, the extra-file options, runs) are NOT fabricated here; they
-// belong to the project-settings read surface, a future card's. Until
-// the matrix conversion cards land, components keep rendering the seed's
-// `Project`; from T-169's family on, the matrix reads `ProjectColumn`s
-// from the store.
+// baseFile, the extra-file options, runs) are NOT fabricated here; the
+// read for an ARBITRARY project's settings exists since T-382
+// (`project_get`, D-293) — what still waits is its CALLER: the
+// column-header pencil's payload construction, whose call site sits in
+// the matrix header / App.vue (the recorded follow-up, D-304 reading
+// 6). Until the matrix conversion cards land, components keep
+// rendering the seed's `Project`; from T-169's family on, the matrix
+// reads `ProjectColumn`s from the store.
 
 /** Where a project came from (the wire's `added_via` vocabulary). */
 export type ProjectOrigin = 'manual' | 'scan'
@@ -44,7 +47,9 @@ export type ExtraFilePosition = 'start' | 'end'
 export type ProjectStatus = 'ok' | 'dirty' | 'external' | 'unavailable' | 'deleted'
 
 /** A tracked project — the UI's project model (the seed renders it;
- * the project-settings modal consumes it once its read surface lands). */
+ * the project-settings modal reads the add-flow's answer today; the
+ * pencil's payload construction over `project_get` is the recorded
+ * follow-up, D-304 reading 6). */
 export type Project = {
   readonly name: string
   /** The short uppercase column label (demo `label`). */

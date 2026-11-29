@@ -393,7 +393,7 @@ describe('PRJ-008 field behaviors', () => {
     expect(wrapper.find('.ps-extra-row code').text()).toBe('CLAUDE.local.md')
 
     // Scheme C composes the snippet around the same draft.
-    await wrapper.find('input[name="ps-scheme"][value="C"]').setValue(true)
+    await wrapper.find('input[name^="ps-scheme"][value="C"]').setValue(true)
     expect(wrapper.find('.ps-snippet').text()).toContain('CLAUDE.project.md')
   })
 
@@ -420,15 +420,21 @@ describe('PRJ-008 field behaviors', () => {
     const { wrapper } = mountWindow(factsOfRow(row, { scheme: 'A' }))
     expect(wrapper.findAll('.ps-extra-row').length).toBeGreaterThan(0)
 
-    await wrapper.find('input[name="ps-scheme"][value="B"]').setValue(true)
+    await wrapper.find('input[name^="ps-scheme"][value="B"]').setValue(true)
     expect(wrapper.findAll('.ps-extra-row')).toHaveLength(0)
     const markerButton = wrapper
       .findAll('button')
       .find((button) => button.text() === 'Copy marker block')
     expect(markerButton).toBeDefined()
 
-    await wrapper.find('input[name="ps-scheme"][value="C"]').setValue(true)
+    await wrapper.find('input[name^="ps-scheme"][value="C"]').setValue(true)
     expect(wrapper.find('.ps-snippet').exists()).toBe(true)
+
+    // The DB-023 dirty hint renders in the PANEL (not the shared block
+    // — D-304 reading 3): the literal is DB-023's own "old file not
+    // deleted" fact. Positive pin: deleting the line reddens exactly
+    // this assertion.
+    expect(wrapper.text()).toContain('the old file is not deleted')
   })
 })
 
@@ -645,6 +651,44 @@ describe('the close contract (the T-149 result union)', () => {
 
     const saved = mockState().projects.find((candidate) => candidate.id === row.id)
     expect(saved?.baseName).toBe('CLAUDE.md')
+  })
+
+  it('the drafted extra-file values ride the patch — the T-161 v-model object round trip (D-204: the row keeps them under every scheme)', async () => {
+    const row = firstActiveRow()
+    const update = vi.spyOn(ipc.commands, 'projectUpdate')
+    const { wrapper } = mountWindow(
+      factsOfRow(row, {
+        scheme: 'A',
+        baseFile: 'AGENTS.md',
+        extraLocal: false,
+        extraProject: false,
+      }),
+    )
+
+    // The user drafts through the block: include the project file at
+    // "start", then moves the scheme to B — the fields vanish, the
+    // values STAY in the object (the stored-anyway reading, D-204
+    // point 3).
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    await (checkboxes[1] as DOMWrapper<HTMLInputElement>).setValue(true)
+    await (wrapper.findAll('select.ps-pos-select')[1] as DOMWrapper<HTMLSelectElement>).setValue(
+      'start',
+    )
+    await wrapper.find('input[name^="ps-scheme"][value="B"]').setValue(true)
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(0)
+
+    click(wrapper, 'button.btn-primary')
+    await flushPromises()
+
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0]?.[5]).toBe('B')
+    expect(update.mock.calls[0]?.[7]).toEqual({ enabled: false, position: row.extraLocalPosition })
+    expect(update.mock.calls[0]?.[8]).toEqual({ enabled: true, position: 'start' })
+    // The mock world moved with the patch.
+    const saved = mockState().projects.find((candidate) => candidate.id === row.id)
+    expect(saved?.scheme).toBe('B')
+    expect(saved?.extraProjectEnabled).toBe(true)
+    expect(saved?.extraProjectPosition).toBe('start')
   })
 })
 

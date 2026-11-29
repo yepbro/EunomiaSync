@@ -44370,3 +44370,238 @@ test (1339 passed, 51 files).
 
 Checks at the final amend: lint, format:check, typecheck, test — all
 exit 0, suite 1339 passed (51 files). The record is closed.
+
+### D-304 — T-161: the scheme block formalizes into SchemeFields.vue — the M3 v-model-object contract shared with the defaults section, the D-20 name derivation as a pure function, and the scheme-A-only extra-file visibility — 2026-11-28
+
+The card (PRJ-012, DB-023, §7.5 Scheme A, D-01/D-20; the 2026-11-26
+architecture review's M3 ruling) found T-160's live window already
+rendering the whole scheme block — but as SIX per-field `defineModel`s
+on `SettingsSchemeTab.vue` with the D-20 names inline as computeds. The
+M3 ruling wants ONE `SchemeFields.vue` with a v-model OBJECT
+`{ scheme, baseFile, extraLocal, extraLocalPos, extraProject,
+extraProjectPos }`, consumed by both the project settings and the
+defaults section (T-206, future), and the derivation a pure function
+with unit tests. This card formalizes, it does not re-design: the
+rendered DOM and the save path stay behavior-identical.
+
+The contract, and the readings taken BEFORE the code (rule 1):
+
+1. **The v-model object writes a NEW object; it never mutates the
+   passed value.** `defineModel<SchemeFieldsValue>()`'s setter is fed
+   `{ ...model.value, ...patch }` through one `set()` helper; the
+   template keeps per-field writable computeds over the model so the
+   bindings read exactly as before. Rationale: a prop-object mutation
+   (`model.value.extraLocal = v`) only reaches the parent when the
+   parent's value happens to be reactive — T-206's defaults section may
+   hold a plain object — and it trips `vue/no-mutating-props`. The
+   emit-new-object shape is correct for every parent; the dialog folds
+   it into its reactive draft through a get/set computed
+   (`Object.assign(draft, value)`). The SAME-TICK CAVEAT (verified
+   against the installed runtime's `defineModel` — with a v-model
+   listener present the setter emits WITHOUT updating the model's
+   local copy, runtime-core's `hasVModel` arm): one write per control
+   event is the contract; two writes in ONE synchronous tick would
+   spread the pre-first value and silently drop the first change. A
+   consumer batching several members (a reset-style button) folds the
+   WHOLE object in one write.
+2. **`SchemeFieldsValue` lives in `./settings-facts`** (the pure
+   module, no Vue imports): the shared block's consumers (this dialog,
+   T-206) both import it from the one home beside the draft and facts
+   types it slices. The type is structurally a slice of
+   `SettingsDraft`/`ProjectSettingsFacts`.
+3. **The DB-023 dirty hint stays OUT of `SchemeFields`.** The card
+   lists both hints, but they are not the same kind: the
+   `.local.md`-not-in-Git hint is a fact about scheme A itself (spec
+   §7.5's own bullet, true for every consumer of the block, T-206
+   included) — it goes WITH the scheme-A block. The dirty hint is the
+   project-settings dialog's fact (DB-023's own words: "Project
+   settings show a hint"; PRJ-012/DEF-005: changing the DEFAULTS never
+   dirties anything, so a defaults section rendering "makes the project
+   dirty" would be a lie). It stays in `SettingsSchemeTab.vue`, which
+   remains the tab panel: section title + `SchemeFields` + the dirty
+   hint. `SchemeFields.vue` is the BLOCK alone (radios, base-file
+   select, the three scheme-conditional blocks with their copy
+   buttons), a multi-root fragment.
+4. **`SchemeFields` imports `PROJECT_BASE_FILES` itself; the prop is
+   dropped.** The D-03 closed vocabulary is a fixed list imported where
+   needed, not per-caller data (D-289's own payload reading); a
+   self-contained `v`-model-only contract is what makes the component
+   shareable — T-206 mounts it with the object alone. The render is
+   unchanged (the same two options).
+5. **The i18n keys stay in `projects.settings.*`.** Every string the
+   block renders exists (T-160's scheme namespace); no key is added or
+   moved. When the defaults section (T-206) mounts the block, moving
+   keys to a shared namespace is that card's churn — recorded here as
+   its reading, not done speculatively.
+6. **The `project_get` prefill (D-293) is NOT in this card's natural
+   scope; the follow-up is recorded.** The dialog's payload producers
+   are the add-flow opener (App.vue, carrying every fact already) and
+   the DEV showcase; the ARBITRARY-project producer would be the
+   column-header pencil, whose call site sits in the matrix header /
+   App.vue — both frozen zones in this window (rule 10). Wiring a
+   caller-less prefill would be dead code. The follow-up owns: the
+   pencil call site, a `settingsFactsFromGet` mapper over
+   `projectGet`'s nested-extra answer (member-compatible with the patch
+   by D-293 reading 3), the stale-comment sweep this card left as
+   deliberate (the round-1 review's P3-3 took the sweep forward: the
+   read-surface notes in `stores/projects/types.ts` and
+   `docs/manual-smoke.md` are re-truthed by the same commit, per rule
+   11 — the read EXISTS, only the caller card waits), and the
+   `SettingsDefaultsSection.vue` migration to this block (T-206's own
+   scope — the M3 ruling's second consumer; its inline D-20 derivation
+   copy stays until then, the settings-facts comment names it and
+   demands behavior-identity, round-1 P3-2).
+   What THIS card does owe per D-293's round-1 P2-1 (the comments now
+   lie by one task-window): the read-surface comment blocks in
+   `settings-facts.ts` and `ProjectSettingsDialog.vue` are re-truthed —
+   the read command EXISTS (T-382), the missing piece is only its
+   caller card.
+7. **The save path is untouched.** `projectUpdate` still receives the
+   whole modal as one patch with the §6.5 enabled+position pairs built
+   from the draft (D-204's field set, null-keeps unused — the modal
+   sends every field present). The new pin proves the round trip: the
+   drafted scheme/flags/positions move through the v-model object into
+   the patch args.
+
+Tests: `SchemeFields.spec.ts` (NEW, 15 pins through the two-way mount
+harness — the parent test plays the consumer: every emission is
+recorded AND fed back through setProps, the exact flow the dialog's
+computed performs): the acceptance literal (scheme A renders the two
+extra-file rows with the derived names; B and C render none — B's
+marker-copy button and C's snippet present instead, the switch not a
+vanish; the fields re-appear when the model returns to A), the object
+contract (a flag/scheme/base-file/position write emits the WHOLE
+six-member value; the position write preserves the base-file write
+that preceded it in the SAME object; the PROJECT select writes its own
+member, not a mirror of the first; an external model change drives the
+render), the hints' placement (the .local.md-not-in-Git hint travels
+with the block; the DB-023 dirty hint does NOT render in it — the
+wording's literal absent), the D-20 names following the drafted base
+file into labels AND the scheme-C snippet, the resting position
+selects, and the two copy payloads (the D-19 pair byte-exact; the
+snippet around the DERIVED name). `settings-facts.spec.ts` +4: the
+D-20 derivation table (both D-03 files, a suffix-less stem, ONE
+trailing `.md` stripped, the case-sensitive suffix).
+`ProjectSettingsDialog.spec.ts` +1 test, strengthened: the positive
+DB-023 dirty-hint assertion added INSIDE the scheme-conditional-blocks
+pin (the round-1 P2-1: the hint previously had only the block's ABSENCE
+pin — deleting the panel line left every test green; the literal is
+DB-023's own wording) plus the NEW v-model round-trip test — the
+drafted project flag at "start" then a scheme move to B (the fields
+vanish, the values stay per D-204's stored-anyway reading) save as the
+patch args member-for-member and land in the mock row. Suite: 1340
+passed (+20 new tests: 15 + 4 + 1 over main's 1320).
+
+Mutation battery, each red at exactly its targets on the mutated tree,
+then restored byte-identical (cp from the pristine snapshot,
+sha256-verified; never `git checkout --`): M1 the scheme-A `v-if`
+forced true → 14 red — the conditional-chain family (the AC literal's
+"scheme B and C render no extra-file field" among them; the else-if
+branches die with the forced head, so B/C copy pins redden too);
+M2 `set()` pins `extraProjectPos` to the stale value → the round-trip
+patch pin AND (on the final tree, re-verified) the new PROJECT-position
+component pin; M3 `extraFileNames` swaps local/project → the 4-pin
+unit table + 5 component derived-name pins; M4 the extraHint removed →
+exactly the hint pin; M5 the local select's `:disabled` forced false →
+exactly the two disabled-state pins (component + dialog); M6 the dirty
+hint moved into the block → exactly the placement pin; M7 the dialog's
+computed set drops `scheme` from the fold → the round-trip pin + the
+two composition pins that move the drafted scheme; M8 scheme C's copy
+fed `markerBlock()` → the two scheme-C payload pins (component +
+dialog).
+
+Checks, final tree, all exit 0: lint (0 errors; the 11 pre-existing
+warnings sit in other tasks' files), format:check, typecheck, vitest
+1340 passed. No cargo — the diff touches no Rust file.
+
+ROUND-1 REVIEW (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0/P1, 1×P2, 8×P3; report /tmp/opencode/t-161/review-r1.md; all
+findings dispositioned by this amend):
+
+- P2-1 (the DB-023 dirty hint had only the block's ABSENCE pin —
+  deleting the panel line left 1340 green): TAKEN — the positive
+  literal assertion `toContain('the old file is not deleted')` inside
+  the scheme-conditional-blocks dialog pin; mutation-verified
+  (mutation M9: the hint line deleted → exactly that pin reddens;
+  restore byte-identical sha-verified).
+- P3-1 (the radio group's constant `name="ps-scheme"` would merge two
+  live instances into one group when T-206 mounts the block beside
+  this dialog): TAKEN — per-instance `ps-scheme-${useId()}` (the
+  file's existing useId idiom); the five test selectors re-based onto
+  `name^="ps-scheme"` (the palette radios carry no A/B/C values, the
+  prefix stays unambiguous).
+- P3-2 (settings-facts claimed "one tested place" while
+  SettingsDefaultsSection.vue — landed inert by T-367, NOT frozen —
+  still derives the names inline): TAKEN WITHOUT THE MIGRATION — the
+  comment now names the second copy and demands behavior-identity
+  until T-206, whose scope is the defaults section adopting this block
+  wholesale (the M3 ruling's second consumer); migrating only the
+  derivation now would be throwaway work inside another card's future
+  file. Recorded in reading 6.
+- P3-3 (two stale "no read surface" claims left in
+  stores/projects/types.ts and docs/manual-smoke.md): TAKEN — both
+  re-truthed in the same commit (rule 11); reading 6 updated to record
+  the sweep's completion instead of its deferral.
+- P3-4 (the recorded delta said +22; actual new tests 15+4+1 = +20 —
+  the P2-1 fix adds an assertion, not a test): TAKEN — corrected here
+  and in the amended commit message.
+- P3-5 (the PROJECT-position pin's DOM assertion was seed-equal —
+  'end' already on the local select — and a both-members bug passed
+  the equality): TAKEN — the local select now seeds 'start', the
+  project write moves 'end'; a mirror-write and a both-members bug
+  EACH redden the equality, and the DOM confirms the write landed on
+  the second select only.
+- P3-6 (two unit-table rows encode the regex, not D-20's wording):
+  TAKEN — relabeled CHARACTERIZATION (the demo's stemOf edge behavior
+  the derivation must stay byte-identical to; D-03's closed list can
+  never produce those inputs), the describe comment now scopes D-20's
+  oracle to the primary rows.
+- P3-7 ("correct for every parent" missed the same-tick caveat):
+  TAKEN — verified against the installed runtime-core source first
+  (the `hasVModel` arm: the setter emits WITHOUT updating the model's
+  local copy), the caveat added to reading 1 and the `set()` comment:
+  one write per control event; batched consumers fold the whole
+  object.
+- P3-8 (merge readiness: main advanced three commits mid-window, the
+  DECISIONS.md tail will conflict, D-304 remains correct on current
+  main): NOTED, no action — the orchestrator resolves the merge (the
+  brief forbids rebasing); the MatrixGrid.spec timeout the reviewer
+  saw under parallel load is T-169's pre-existing flake, passing
+  alone.
+
+ROUND-2 REVIEW (opencode-go/hy4-flash-free, findings — 1×P2, 2×P3;
+report /tmp/opencode/t-161/review-r2.md; it re-verified every round-1
+fix against the code; all three dispositioned by this amend):
+
+- P2 (the round-1 P3-1 fix DID NOT LAND: the radio still carried the
+  literal `name="ps-scheme"` while the record and the commit message
+  claimed the per-instance fix; only the `name^="ps-scheme"` test
+  selectors landed — and a prefix matches the constant too, so nothing
+  reddened): TAKEN — and the cause is a PROCESS INCIDENT to record:
+  the mutation battery's restore for M2/M2c/M2d copied SchemeFields.vue
+  from the PRISTINE SNAPSHOT TAKEN BEFORE THE ROUND-1 FIXES, wiping
+  both the `schemeGroupName` binding AND the `set()` same-tick comment
+  while the battery's own mutations restored fine; the full-suite run
+  stayed green (the prefix selectors match the constant) and the amend
+  committed the reverted file under the fixed claim. THE LESSON (now
+  the rule): a pristine snapshot is valid for ONE fix generation —
+  re-snapshot after every accepted fix before further mutations (done:
+  the post-fix snapshot dac89ad1 covers the remaining battery). The
+  fix re-applied, plus the round-2 reviewer's suggested regression
+  coverage: TWO new pins mounting the block TWICE in ONE app (the
+  production shape — `useId`'s counter is per app context; separate
+  mount() roots collide by design, the first harness attempt's own
+  lesson): exactly two radio groups of three, and the native-click
+  independence check (a click in one group leaves the other block's
+  radio checked; the `:checked` pseudo-class is unreliable in jsdom —
+  the checked PROPERTY is the oracle). Mutation M10 (the constant name
+  back) reddens BOTH pins; restore byte-identical sha-verified.
+- P3 (the same-tick caveat was recorded as added to the `set()`
+  comment but sat only in reading 1 — the same restore incident's
+  second casualty): TAKEN — the comment re-applied.
+- P3 (the battery recorded M1–M8 while the commit claimed M1–M9 — the
+  P2-1 mutation ran but was never numbered): TAKEN — the round-1 P2-1
+  entry now names M9, and this round's radio-name mutation is M10.
+
+Checks after the round-2 fixes, all exit 0: format:check, typecheck,
+lint, vitest 1342 passed (+2 the two-instance pins).
