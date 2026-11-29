@@ -42754,3 +42754,225 @@ round-2 reviewer's own re-run), lint 0 errors (the 11 warnings are
 other files' pre-existing baseline), format:check and typecheck
 clean. Both review rounds' reports: /tmp/opencode/t-159/review-r1.md
 and /tmp/opencode/t-159/review-r2.md.
+
+### D-298 — T-261: the mock `state://file-changed` emitter — the watch service's mock twin under the D-112 diff contract, the availability trigger's refresh-pending coalescing (P3-5's mirror), and the backend-injection seam for the consumer tests (P3-7's frontend half) — 2026-11-28
+
+Problem: D-137 recorded three follow-ups this card closes on the MOCK
+layer (the card is frontend-only; all Rust stayed frozen this window):
+(3) the mock-IPC bus's `stateFileChanged` emitter ("D-108's layer,
+separate task"); (6) the availability trigger's `try_send` can be
+dropped by a full bus — round-1 P3-5, whose sketched fix is a
+refresh-pending `AtomicBool` coalescing; and (7) the `Backend`
+injection test — round-1 P3-7 — whose frontend half is the seam the
+future consumer tests (T-178's column header, the sync/dirty family)
+inject. The real backend keeps its own two halves: the `AtomicBool`
+fix and the notify fault-injection test stay Rust-side board work
+(recorded below).
+
+Readings (resolved before coding, rule 1):
+
+1. **Scope = follow-ups 3, 6, 7 on the mock layer, nothing else.** The
+   card title names the event family "(file-changed/dirty/
+   availability)"; the body and D-137's follow-up list name only the
+   file-changed emitter. `state://dirty` keeps its posture: its mock
+   source belongs to the dirty service's own lineage (D-121), no
+   D-137 follow-up names it, and the sync store's dirty tests stand on
+   their local `createEventBus` payload map (`stores/sync/store.spec.ts`
+   `makeDirtyBus`) — `IpcEventMap`'s "join when their mock sources
+   land" note now waits on dirty alone. Round-1 P3-4 addendum: three
+   pre-existing comments name THIS card as the dirty mock accessor's
+   future deliverable (`src/stores/sync/store.ts` — the header's
+   "the T-261 card" line and the `SyncDirtyEvents` field doc — and
+   `src/stores/sync/store.spec.ts`'s header) and are stale the moment
+   this card merges; the deliverable is re-homed to the dirty family's
+   own card, which also fixes those three comments under rule 10 (the
+   files are outside this task's frozen-zone allowance).
+2. **The coalescing mirrors the FIX, not the bug (P3-5).** The real
+   fix's semantics: a refresh-pending flag set by the availability
+   listener, cleared by the service, a `Refresh` pushed only on
+   false→true — at most one outstanding availability-triggered pass,
+   and the pass re-derives the whole world, so the LAST state wins and
+   no trigger's information is lost. The mock arms ONE deferred full
+   pass (a macrotask) per burst: triggers within the same tick
+   collapse, the pass observes the rows as of the pass, and the wire
+   sees at most one event. Today's real backend (pre-fix) can DROP the
+   trigger under a full bus — the mock does not model the drop; it
+   models the semantics the fix defines (the behavior consumer tests
+   should target).
+3. **The rows stay the one verdict truth; the flags map verbatim.**
+   The mock has no filesystem, so the watch verdict's input (file
+   bytes, existence) does not exist; the §5.7 row flags
+   (`externalChanged`/`fileDeleted`) are the test-driven world,
+   exactly like `toColumnEntry` already serves them (active rows,
+   verbatim). The passes do not re-run the real classifier's gates
+   (the SYS-009 sync-history gate, the flags' mutual exclusivity):
+   those are constructions of the real classifier over file facts; a
+   mock row flagged both ways is served both ways, by the event and by
+   the column alike (MAIN-028's agree-rule) — a test that sets both
+   has stated a world the real backend cannot produce, and that is the
+   test's lie to make, not a fork of the classifier.
+4. **Two pass shapes, like the real service.** `applyMockFileWatch` is
+   the debounced partial pass twin: handed verdicts for in-set rows,
+   written to rows and cache, leavers skipped entirely (a partial pass
+   never prunes — `file_watch.rs` records with `prune: None`);
+   `runMockFileWatchRefresh` is the full-pass twin (startup,
+   availability-triggered, after-sync, and the SYS-010 `Backend`
+   degrade all ride the real `Refresh` command — "the service cannot
+   tell them apart", and neither can the mock): it re-derives every
+   active+available row's flags, prunes the cache to the covered set
+   (leavers silently — a later return is a first observation against
+   the clean baseline), and emits the contradictions. The seams are
+   the Backend-side injection P3-7's frontend half asks for: consumer
+   tests subscribe through `mockEvents.stateFileChanged.on` (the
+   `watchX({ onFileChanged })` options idiom — the
+   `onAvailabilityChange`/`onDirtyChange`/`onScanProgress` shape) and
+   drive the world through the two seams.
+5. **The diff contract is D-112's shape, third instance, with one
+   stated deviation:** session cache over the rows, the clean baseline
+   for a project never classified this session, contradictions in both
+   directions, empty diffs silent, changes ordered by `sort_order`,
+   all-or-nothing validation (an unknown id throws before any side
+   effect), out-of-set rows skipped in a partial pass. The order of
+   deliver-and-record inverts deliberately: the backend records only
+   after a SUCCESSFUL emit (emit-then-record, at-least-once —
+   `finish_pass`), while the mock's in-memory emit has no failure arm,
+   so it records first and the retry arm has no mock analogue
+   (round-1 P3-5's wording fix).
+6. **Boundaries recorded.** (a) The production `ipc.events` facade is
+   the INBOX card's (the D-112/D-295 line restated): `src/ipc` keeps
+   serving commands only; the mock accessors stay the mock contract;
+   D-137's follow-up text does not demand the facade seam. (b) Wiring
+   the mock `syncRun`'s §5.7 clearing through the new emitter stays
+   with the sync/dirty family's own card: `commands.ts` is outside
+   this task's zone, the seam lets its tests drive the after-sync
+   refresh explicitly (the real pipeline awaits `refresh_after_sync`;
+   the mock's test calls `runMockFileWatchRefresh`), and until that
+   wiring lands the mock's clearing stays silent on the wire — the
+   documented approximation the module comment carries. (c) The Rust
+   halves of follow-ups 6/7 — the `FileWatchState` `AtomicBool` and
+   the notify fault-injection `Backend` test — stay open board work
+   for a task that can run cargo; this entry closes their MOCK
+   mirrors only.
+
+Solution: `src/ipc/contract.ts` re-exports the two generated payload
+types (`FileChangedEvent`, `ProjectFileChange` — forced, minimal, rule
+10: the D-003 access point the new event's wire types must flow
+through, the same list that already carries `DirtyEvent`);
+`src/ipc/mock/events.ts` gains the `state://file-changed` map member
+and the `mockEvents.stateFileChanged` accessor; `src/ipc/mock/state.ts`
+gains the watch-service twin — the session verdict cache (clean
+baseline, reset with the world), the two pass seams of reading 4, and
+the refresh-pending latch the availability twin arms after its own
+emit (`resetMockState` disarms the pending macrotask, so a stale pass
+can never fire into a fresh world). Module headers state the new
+posture (rule 11).
+
+Testing: 19 new tests in `src/ipc/mock/events.spec.ts` over the real
+mock, each falsified by mutation and reverted byte-identical
+(sha256-verified copies, never `git checkout --`): the accessor's
+lifetime pin with the wire vocabulary as the literal oracle (the diff
+entry carries the id and the two §5.7 flags, nothing else); the
+partial pass battery — the contradicting verdict read back through
+`projects_list` (MAIN-028's agree-rule), silence on a confirming pass,
+the clean baseline (a flagged row the session never classified IS a
+first-observation change), the clearing in the other direction, the
+empty pass silent, `sort_order` ordering, last-verdict-wins for a
+doubled id, archived and unavailable rows skipped unwritten,
+all-or-nothing on an unknown id with the cache half pinned; the full
+pass battery — the startup pin (healthy world silent, the flagged
+rows once each, idempotent after record), the leaver pruned silently
+with its return a first observation (the watch set follows
+availability), and the after-sync clearing (the world moved under a
+recorded pass — the MAIN-028 icon clears through the event); the
+coalescing battery — one deferred pass per burst (nothing synchronous,
+one event after the drain), the newer state superseding the pending
+pass (the one event carries the pass-time world — the positive
+last-wins oracle, rewritten at round 1, below), the burst collapsing
+into ONE permit (a world move at the event's delivery fires no second
+pass — the phantom-permit discriminator), and the reset disarming a
+pending pass (no stale pass fires into a fresh world); the injection
+seam driven end to end through the `watchX({ onFileChanged })` options
+idiom.
+
+Mutation battery, each red on the final tree, then byte-identical
+green — the exact spelling recorded so every count reproduces: M1 the
+diff inverted (`!==`/`||` → `===`/`&&` in `settleWatchPass`) — 14
+red; M2 the cache-record loop removed — 6 red; M3 the `sort_order`
+sort dropped — exactly the ordering test; M4 the full-pass prune
+dropped (`if (false)` at the prune loop) — exactly the leaver test;
+M5 the baseline re-diffed from the rows instead of the cache — 14
+red (the canonical pin: the flagged-row first observation); M6 the
+all-or-nothing validation dropped — exactly the unknown-id test; M7
+the pending-latch collapse dropped (`if (false) return` at the arm) —
+exactly the phantom-permit test (its first draft let the mutation
+survive: with real timers both per-trigger timers fire before the
+test's next await, so the discriminating world move happens inside
+the event's delivery); M8 the availability trigger not armed — 3
+red; M9 the reset disarm dropped — exactly the reset test; M10 the
+partial pass's out-of-set skip dropped — its two skip tests; M11 the
+deferred timer replaced by a direct `runMockFileWatchRefresh()` — 6
+red (the nothing-synchronous pin first of all); plus the round-1
+reviewer's snapshot-at-arm mutation (the arm snapshots the rows and
+the timer replays the snapshot instead of re-deriving) — exactly the
+supersede test, the positive proof that the pass re-derives at pass
+time.
+
+Round-1 review addendum (D-298, same task; report
+`/tmp/opencode/t-261/review-r1.md`, deepseek-v4.1-flash — verdict
+approve-with-fixes: 0×P0/P1/P2, 5×P3): all five taken, fixed by
+amend —
+
+- P3-1 (taken): the "newer state supersedes" test could not fail for
+  its stated reason — its absence assertion stayed green under the
+  latch-collapse mutation and under total de-arming (with real timers
+  both per-trigger passes fire after the world has settled, so no
+  pass ever observes the intermediate marking; the reviewer executed
+  both mutations). Rewritten with the positive oracle: the marking
+  moves between the two triggers (row A → row B), the second trigger
+  collapses, and the ONE event must carry exactly row B's entry — a
+  pass-per-trigger emits twice, a snapshot-at-arm emits row A's
+  entry, a missed pass emits nothing; each verified red, the
+  latch-collapse kill staying with the phantom-permit test, and the
+  comment no longer claims the false "two events" shape.
+- P3-2 (taken): the entry's test count was 18, the commit adds 19
+  (the enumeration's own sum); and the M1/M11 counts were recorded
+  without their spellings, so they did not reproduce (the reviewer's
+  `===`/`&&` inversion gives 14, not 6; the direct-call M11 gives 6,
+  not 4 — both re-verified here). The battery is now recorded with
+  the exact mutation spelling per line and the counts re-measured on
+  the final tree.
+- P3-3 (taken): reading 6(b) cited "the documented approximation the
+  module comment carries" but no module comment carried it; the
+  watch-service header in `state.ts` now states the syncRun boundary
+  sentence itself (the clearing emits nothing; a caller runs
+  `runMockFileWatchRefresh` to publish it).
+- P3-4 (taken): the three stale "the T-261 card" comments in the sync
+  store family are named in reading 1, the dirty mock accessor
+  re-homed to the dirty family's own card; the comments themselves
+  are rule-10 work for that card (out of this task's zone).
+- P3-5 (taken): the header said "emit-then-record" while the mock
+  records-then-emits (the in-memory emit has no failure arm); the
+  section header, the `settleWatchPass` doc and reading 5 now state
+  record-then-emit and name the backend's successful-emit record as
+  the contract whose retry arm has no mock analogue.
+
+Round-2 review addendum (D-298, same task; report
+`/tmp/opencode/t-261/review-r2.md`, hy4-flash-free — verdict approve:
+0×P0/P1/P2, 1×P3): the finding is taken —
+
+- R2-P3-1 (taken): the commit-MESSAGE body still carried the pre-fix
+  "emit-then-record" phrasing for the mock (round-1 P3-5 had fixed
+  the header, the `settleWatchPass` doc and reading 5, but not the
+  message); the clause now states record-then-emit with the backend's
+  successful-emit record named as the contract whose retry arm has no
+  mock analogue. Fixed by this amend; no code change.
+
+The round re-verified the round-1 fixes by its own mutations: the
+rewritten supersede test fails exactly as its comment states (the
+snapshot-at-arm mutation — exactly one red, row A's entry received;
+the direct-call mutation — exactly 6 red, the supersede test
+double-emitting), and the phantom-permit test alone kills the
+latch-collapse mutation (exactly one red). Counts, wire fidelity,
+zone compliance and the checks battery (lint 0 errors, format:check,
+typecheck, vitest 1220/49) re-confirmed read-only. Two rounds
+complete, the commit stays ONE.

@@ -15,6 +15,7 @@ import type {
   BackupCopyRecordWire,
   DbBackupInfo,
   ExclusionEntry,
+  FileChangedEventWire,
   ProjectAvailabilityEventWire,
   ProjectColumnEntryWire,
   RevisionRecordWire,
@@ -538,7 +539,250 @@ export function applyMockAvailability(
     })),
   }
   mockEventBus.emit('state://project-availability', event)
+  // The watch service's availability listener (D-137's
+  // `listen_availability`): every availability diff drops a `Refresh`
+  // permit, so the watch set follows folders that die and return. The
+  // mock's permit is the coalescing latch below — one deferred full
+  // pass per burst, the P3-5 fix's semantics (D-298 reading 2).
+  armMockFileWatchRefresh()
   return event
+}
+
+// ---------------------------------------------------------------------------
+// The §7.10 `state://file-changed` source (T-261/D-298): the mock twin of
+// the backend's target-file watch service (`file_watch.rs`, D-137). The
+// mock has no filesystem to watch or re-read, so the §5.7 row flags
+// (`externalChanged`/`fileDeleted`) are the world state — the same
+// test-driven rows `toColumnEntry` serves (reading 3): a pass derives its
+// verdicts from what it is handed (the partial twin) or from the rows
+// (the full twin), diffs them against a per-session verdict cache, and
+// broadcasts over [`mockEventBus`]. The diff contract is D-112's shape,
+// third instance, verbatim (D-137's module docs): the clean baseline for
+// a project never classified this session, contradictions in both
+// directions, empty diffs silent, record-then-emit (the backend
+// records only after a SUCCESSFUL emit — at-least-once; the in-memory
+// emit has no failure arm, so the mock inverts the order deliberately
+// and the retry arm has no mock analogue — D-298 reading 5),
+// changes ordered by `sort_order`, out-of-set rows skipped by a partial
+// pass and pruned by a full one.
+//
+// The seams are the Backend-side injection the consumer tests use
+// (D-137's follow-up 7, frontend half): subscribe through
+// `mockEvents.stateFileChanged.on` (the `watchX({ onFileChanged })`
+// options idiom), drive the world through these two passes —
+// `applyMockFileWatch` stands in for the debounced watch deliveries,
+// `runMockFileWatchRefresh` for every full-pass trigger (startup, the
+// availability listener, the after-sync seam, the SYS-010 `Backend`
+// degrade — the real `Refresh` command serves them all and "the service
+// cannot tell them apart").
+//
+// Recorded approximation (D-298 reading 6b): the mock `syncRun` clears
+// the written rows' §5.7 flags directly and emits nothing — the wire
+// half of the backend's after-sync pass is not wired into the mock
+// command; a caller (a consumer test standing in for the pipeline)
+// runs `runMockFileWatchRefresh` to publish the clearing.
+// ---------------------------------------------------------------------------
+
+/** One handed watch verdict for [`applyMockFileWatch`]. The flags are
+ * the §5.7 verdict pair as the row carries them (`externalChanged`/
+ * `fileDeleted`); both booleans are the wire's own shape
+ * (`ProjectFileChange`), so no state is unrepresentable here — the
+ * classifier's mutual exclusivity is the real backend's construction
+ * over file facts, not the mock's (D-298 reading 3). */
+export type MockFileWatchVerdict = {
+  projectId: string
+  externalChanged: boolean
+  fileDeleted: boolean
+}
+
+/** The verdict pair the session cache records for one classified
+ * project. */
+type RecordedWatchVerdict = { externalChanged: boolean; fileDeleted: boolean }
+
+/**
+ * The implicit baseline for a project never classified this session
+ * (D-137): clean — the startup pass reports exactly the projects found
+ * modified or deleted, and an all-healthy world is silent.
+ */
+const NEVER_WATCHED: RecordedWatchVerdict = { externalChanged: false, fileDeleted: false }
+
+/** The session verdict cache — the mock twin of the backend's
+ * `FileWatchState`; replaced wholesale by `resetMockState`. */
+let fileWatchCache = new Map<string, RecordedWatchVerdict>()
+
+/**
+ * The shared pass half every pass ends with: the diff of the pass's
+ * classified verdicts against the session cache (contradictions only),
+ * the cache recorded with the event built (the backend records only
+ * after a SUCCESSFUL emit — at-least-once; the in-memory emit has no
+ * failure arm, so the mock records first and the retry arm has no mock
+ * analogue), a FULL pass pruning its cache to the covered set (leavers
+ * leave silently: their column shows unavailable/archived, and a later
+ * return is a first observation against the clean baseline — D-137's
+ * module contract), a partial pass never pruning (its covered set is
+ * not the world). Returns the event, or `null` for an empty diff (the
+ * event is never emitted with an empty `changes`); the caller emits.
+ */
+function settleWatchPass(
+  classified: Map<string, RecordedWatchVerdict>,
+  fullPass: boolean,
+): FileChangedEventWire | null {
+  const byId = new Map(mockState().projects.map((row) => [row.id, row]))
+  const changedRows: MockProjectRow[] = []
+  for (const [projectId, verdict] of classified) {
+    const recorded = fileWatchCache.get(projectId) ?? NEVER_WATCHED
+    if (
+      verdict.externalChanged !== recorded.externalChanged ||
+      verdict.fileDeleted !== recorded.fileDeleted
+    ) {
+      changedRows.push(byId.get(projectId)!)
+    }
+  }
+  let event: FileChangedEventWire | null = null
+  if (changedRows.length > 0) {
+    changedRows.sort((a, b) => a.sortOrder - b.sortOrder)
+    event = {
+      changes: changedRows.map((row) => ({
+        project_id: row.id,
+        external_changed: classified.get(row.id)!.externalChanged,
+        file_deleted: classified.get(row.id)!.fileDeleted,
+      })),
+    }
+  }
+  for (const [projectId, verdict] of classified) {
+    fileWatchCache.set(projectId, { ...verdict })
+  }
+  if (fullPass) {
+    for (const projectId of [...fileWatchCache.keys()]) {
+      if (!classified.has(projectId)) fileWatchCache.delete(projectId)
+    }
+  }
+  return event
+}
+
+/**
+ * Applies new target-file watch verdicts the way the backend's debounced
+ * partial pass does (`refresh_pass` with an affected set) and broadcasts
+ * the §7.10 `state://file-changed` event over [`mockEventBus`] —
+ * returning the emitted diff, or `null` when nothing changed (the event
+ * is never emitted with an empty diff).
+ *
+ * Semantics, mirroring the backend's pass:
+ * - the verdicts are handed, not probed — a test stands in for the fs
+ *   watch deliveries the way [`applyMockAvailability`]'s caller stands
+ *   in for the folder probes;
+ * - the pass is all-or-nothing: an unknown project id throws before any
+ *   verdict is applied, cached, or emitted (the availability twin's
+ *   rule);
+ * - only rows IN the watch set are classified (SYS-007: active and
+ *   available): a verdict for an archived or unavailable row is
+ *   skipped — no row write, no cache write, no prune (a partial pass
+ *   never prunes; the stale entry waits for the next full pass);
+ * - a project listed twice keeps its LAST verdict;
+ * - every classified verdict is written to the row, so
+ *   `projects_list` reads back what the event said (MAIN-028's
+ *   agree-rule) and recorded into the cache;
+ * - changes are ordered by `sort_order` and emitted as ONE event per
+ *   call, like one backend pass.
+ */
+export function applyMockFileWatch(
+  verdicts: readonly MockFileWatchVerdict[],
+): FileChangedEventWire | null {
+  const rows = mockState().projects
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  // Phase 1 — validate the whole pass before any side effect: a bad id
+  // throws with the rows and the cache untouched.
+  for (const verdict of verdicts) {
+    if (!byId.has(verdict.projectId)) {
+      throw new Error(`applyMockFileWatch: unknown project id ${verdict.projectId}`)
+    }
+  }
+  // Phase 2 — the pass's net verdict per in-set row (last verdict per
+  // id wins; archived and unavailable rows are outside the watch set).
+  const classified = new Map<string, RecordedWatchVerdict>()
+  for (const verdict of verdicts) {
+    const row = byId.get(verdict.projectId)!
+    if (row.state !== 'active' || !row.available) continue
+    classified.set(verdict.projectId, {
+      externalChanged: verdict.externalChanged,
+      fileDeleted: verdict.fileDeleted,
+    })
+  }
+  // Phase 3 — the rows take the handed verdicts (the world moves with
+  // the wire, like the availability twin's rows), then the shared diff
+  // half.
+  for (const [projectId, verdict] of classified) {
+    const row = byId.get(projectId)!
+    row.externalChanged = verdict.externalChanged
+    row.fileDeleted = verdict.fileDeleted
+  }
+  const event = settleWatchPass(classified, false)
+  if (event) mockEventBus.emit('state://file-changed', event)
+  return event
+}
+
+/**
+ * Runs one FULL watch pass (`refresh_pass` without an affected set) and
+ * broadcasts the §7.10 `state://file-changed` event over
+ * [`mockEventBus`] — returning the emitted diff, or `null` when the
+ * world is already recorded (the event is never emitted with an empty
+ * diff).
+ *
+ * The real full pass re-derives every verdict from the filesystem; the
+ * mock has no filesystem, so the rows' own §5.7 flags ARE the world and
+ * the pass classifies every active+available row from them. The trigger
+ * is the caller's: the real service's full passes (startup, the
+ * availability listener's `Refresh` permit, the after-sync seam, the
+ * SYS-010 `Backend` degrade) all ride one command the service cannot
+ * tell apart, and this seam is that command — the world moved (a sync
+ * cleared the markings, a test edited the rows, a folder returned) and
+ * one pass reports every contradiction it finds. A full pass prunes the
+ * cache to its covered set: a row that left the watch set (archived,
+ * unavailable) loses its entry silently, and its later return is a
+ * first observation against the clean baseline.
+ */
+export function runMockFileWatchRefresh(): FileChangedEventWire | null {
+  const classified = new Map<string, RecordedWatchVerdict>()
+  for (const row of mockState().projects) {
+    if (row.state !== 'active' || !row.available) continue
+    classified.set(row.id, {
+      externalChanged: row.externalChanged,
+      fileDeleted: row.fileDeleted,
+    })
+  }
+  const event = settleWatchPass(classified, true)
+  if (event) mockEventBus.emit('state://file-changed', event)
+  return event
+}
+
+/**
+ * The availability trigger's refresh-pending latch — the mock twin of
+ * D-137's round-1 P3-5 fix (`refresh_pending` `AtomicBool`: set by the
+ * listener, cleared by the service, a `Refresh` pushed only on
+ * false→true). Arming while a pass is pending collapses into it: a
+ * burst of availability diffs yields ONE deferred full pass that
+ * observes the rows as of the pass — last-wins, and nothing a trigger
+ * knew is lost, because the pass re-derives the whole world. The pass
+ * rides a macrotask (the real permit is consumed by the service task
+ * after the delivery, outside any microtask fold — the house settle
+ * idiom drains macrotask yields), and [`resetMockState`] disarms a
+ * pending pass so a stale timer can never fire into a fresh world.
+ */
+let fileWatchRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+function armMockFileWatchRefresh(): void {
+  if (fileWatchRefreshTimer !== null) return
+  fileWatchRefreshTimer = setTimeout(() => {
+    fileWatchRefreshTimer = null
+    runMockFileWatchRefresh()
+  }, 0)
+}
+
+function disarmMockFileWatchRefresh(): void {
+  if (fileWatchRefreshTimer !== null) {
+    clearTimeout(fileWatchRefreshTimer)
+    fileWatchRefreshTimer = null
+  }
 }
 
 /** Default write settings a new project copies from `default.*` (PRJ-012). */
@@ -820,9 +1064,14 @@ export function resetMockState(profile: FixtureProfile): MockState {
     exitConfirmed: false,
   }
   // A fresh world is a fresh session: no project has been probed yet, so
-  // the availability cache restarts from the D-112 baseline.
+  // the availability cache restarts from the D-112 baseline, the watch
+  // verdicts restart from the clean baseline (D-137), and a pending
+  // availability-triggered refresh pass is disarmed — a stale timer must
+  // never fire into a fresh world.
   state = next
   availabilityCache = new Map()
+  fileWatchCache = new Map()
+  disarmMockFileWatchRefresh()
   return next
 }
 

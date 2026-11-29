@@ -14,12 +14,13 @@
 // object uses (the facade task will serve the real and mock sides
 // behind one `ipc.events`). The map carries the events the mock's
 // sources emit or its tests drive (`state://project-availability`,
-// `scan://progress`, `sync://progress`) plus `sync://close-
-// confirmation` (T-123 — no mock source drives it either: the mock
-// has no window machinery, the `sync://progress` posture); the
-// payload types and Rust registrations of all six already exist.
-// `state://dirty` and `state://file-changed` join the map when their
-// mock sources land.
+// `scan://progress`, `sync://progress`, `sync://close-confirmation`,
+// and since T-261 `state://file-changed` — its source lives in
+// `./state`, the watch-service twin `applyMockFileWatch`/
+// `runMockFileWatchRefresh`, D-137's follow-up 3). The payload types
+// and Rust registrations of all six already exist. `state://dirty`
+// joins the map when its mock source lands (the dirty service's own
+// lineage, D-121 — outside T-261's follow-ups, D-298).
 //
 // The bus itself stays deliberately plain: a small typed
 // publish/subscribe bus with listener lifetimes (subscribe →
@@ -35,6 +36,7 @@
 // payload maps.
 
 import type {
+  FileChangedEventWire,
   ProjectAvailabilityEventWire,
   ScanProgressEventWire,
   SyncCloseConfirmationEventWire,
@@ -96,16 +98,18 @@ export function createEventBus<Events extends Record<string, unknown>>(): EventB
  * (T-076/D-153), `sync://progress` (T-119/D-202) and
  * `sync://close-confirmation` (T-123/D-219 — the proposed name, the
  * spec naming no event; no mock source drives it, the mock has no
- * window machinery — the `sync://progress` posture). The next members
- * join with their mock sources, not with their Rust registration —
- * `state://dirty` and `state://file-changed` are already generated
- * and registered (`collect_events!` in `lib.rs`).
+ * window machinery — the `sync://progress` posture). `state://file-
+ * changed` joined with its mock source (T-261/D-298, D-137's follow-up
+ * 3: the watch-service twin in `./state`). The next member joins with
+ * its mock source, not with its Rust registration — `state://dirty` is
+ * already generated and registered (`collect_events!` in `lib.rs`).
  */
 export type IpcEventMap = {
   'state://project-availability': ProjectAvailabilityEventWire
   'scan://progress': ScanProgressEventWire
   'sync://progress': SyncProgressEventWire
   'sync://close-confirmation': SyncCloseConfirmationEventWire
+  'state://file-changed': FileChangedEventWire
 }
 
 /** One event of a bus bound to a standalone accessor (see [`busEvent`]). */
@@ -155,4 +159,5 @@ export const mockEvents = {
   scanProgress: busEvent(mockEventBus, 'scan://progress'),
   syncProgress: busEvent(mockEventBus, 'sync://progress'),
   syncCloseConfirmation: busEvent(mockEventBus, 'sync://close-confirmation'),
+  stateFileChanged: busEvent(mockEventBus, 'state://file-changed'),
 } as const
