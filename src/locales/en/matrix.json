@@ -29,7 +29,9 @@
       "emptyTitle": "Empty instruction — the text is not written yet.",
       "emptyMark": "(empty instruction)",
       "hiddenChip": "hidden",
-      "variantChipTitle": "no variants | 1 variant | {count} variants"
+      "variantChipTitle": "no variants | 1 variant | {count} variants",
+      "levelSkipped": "Section skips a level",
+      "levelSkippedFrom": "Section skips a level — arrives from level {from}"
     },
     "cell": {
       "name": "{instruction} — {project}: {state}",

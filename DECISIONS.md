@@ -44605,3 +44605,268 @@ fix against the code; all three dispositioned by this amend):
 
 Checks after the round-2 fixes, all exit 0: format:check, typecheck,
 lint, vitest 1342 passed (+2 the two-instance pins).
+
+### D-305 — T-170: the matrix's first column renders the library tree — the level↔depth indent facts widened to the full 2–6 range, the LIB-032 level-skip warning icon on the served skip pair, and the headings-have-no-cells form pinned — 2026-11-29
+
+(Readings recorded before implementation, rule 1; the mutation
+battery and the two review rounds' dispositions close the entry.)
+
+Problem: the row fragments (T-364's markup, T-169's cell-fragment
+form) render the tree through the seed's two-level ceiling — the
+prop types cap `depth` at 0|1 (headings) and 1|2 (instructions)
+while the domain allows heading levels 2–6; the LIB-032 level-skip
+warning icon does not exist anywhere; and none of the card's three
+behaviors (indent by level, headings without cells, the icon) was
+pinned by a test. The card's AC is the component test of the
+indentation and the icon.
+
+Sources: card T-170; spec MAIN-001…005 ("rows are library items
+shown as a tree… Headings have no cells"), MAIN-015…023 ("the tree
+shows nesting with indents"), LIB-032 ("skipping a level… is allowed
+and marked with a warning icon"), ALG-021 (an instruction belongs to
+the nearest heading above it); D-199 (the `level_skipped`/
+`from_level` pair, one gap report, never disagreeing); D-300 (the
+grid's row-fragment contract — the fragments render CELL fragments
+inside the grid's row element); the library store's served-tree
+types (src/stores/library/types.ts, read-only).
+
+1. **Reading: the tree facts stay depth-based and widen
+   structurally — no frozen file edited.** The matrix's row
+   view-model keeps `depth` as the indent fact. A served instruction
+   row carries NO depth at all (`LibraryInstructionRow` serves id/
+   title/state/variants/labels — the wire has no tree geometry for
+   instructions), so the served-tree→matrix mapping MUST compute
+   depth somewhere that sees the row list (ALG-021's nearest-heading
+   attribution) — that is the adoption card's seam, not this
+   rendering card's. This card widens the FRAGMENTS' prop types
+   structurally (locally-declared types in the matrix family's new
+   tree.ts): `depth: number` (level 2–6 → depth 0–4) and the heading
+   gains the OPTIONAL skip pair (`levelSkipped?: boolean`,
+   `fromLevel?: number | null`). The frozen grid passes the seed rows
+   through unchanged — vue-tsc proves assignability (the seed's
+   0|1/1|2 are subsets of number; the absent optional facts compile);
+   when the adoption lands, the served facts light the icon with no
+   change to the rendering logic. The seed TYPE file
+   (src/stores/library/types.ts) stays byte-identical — its header
+   comment still names the seed shapes "the types the matrix …
+   components read": still true through the grid's `LibraryRow` prop
+   and the structural alignment (recorded, since this card's
+   fragments stop importing the seed types directly). Consequence
+   stated honestly: today's seed data cannot carry the skip fact (the
+   frozen type has no such field), so the icon shows nowhere in the
+   demo — the component tests exercise the fact directly, which is
+   exactly the card's AC (a component test of the icon).
+2. **Reading: the skip fact is the wire's oracle — never recomputed
+   client-side.** LIB-032's rule lives backend-side: the gaps module
+   flags a heading that arrives more than one level deeper than the
+   heading BEFORE IT (the previous HEADING — instructions are
+   transparent; the mock twin's walk, commands.ts, mirrors it), and
+   `library_get` serves the pair `level_skipped`/`from_level` on
+   exactly the flagged rows (D-199). The UI renders the icon on
+   exactly the rows the flag marks; it never re-derives the skip from
+   neighboring levels (the `is_empty` posture: the backend's oracle,
+   not a client-side walk). The title tooltip interpolates the served
+   `fromLevel` when present (D-199's own motivation — "WHICH level is
+   skipped"), with a fact-free fallback string for an absent half
+   (the optional-fact tolerance; the wire guarantees the half only on
+   real rows).
+3. **Reading: the level↔depth mapping and where the indent
+   arithmetic lives.** Heading level 2–6 ↔ tree depth 0–4
+   (`depth = level − 2`); the inverse `headingLevel(depth) = depth +
+2` is the pure function tree.ts exports, and MatrixHeadingRow
+   renders the mock-up's `data-level` markup fact through it (the
+   comment there said "tree depth 0 is a level-2 heading" — now the
+   mapping is named code, unit-testable through the component's
+   public DOM). Instruction rows indent one step under their owning
+   heading (ALG-021's attribution, precomputed in the demo rows as
+   `depth`; a row before the first heading is the file start's
+   no-heading case — the seed grammar has none, the rendering is
+   depth-agnostic either way). The rendered indent itself stays the
+   CSS rule's (`padding-inline-start: calc(10px + var(--depth) ·
+18px)`, matrix-rows.css — unchanged); the test pins the rule by
+   source (the readFileSync pin pattern), not by re-implementing the
+   arithmetic in JS.
+4. **Reading: "headings have no cells" (MAIN-001's literal) is the
+   fill-cell form.** A heading row renders the aria-hidden check
+   cell, the name cell, and ONE fill cell spanning every project
+   column (`aria-colspan`) — no MatrixCell mounts per column. Pinned
+   at the component level (zero MatrixCell instances in a mounted
+   MatrixHeadingRow) and through the grid (zero project cells in a
+   rendered heading row).
+5. **Reading: the icon's semantics (NFR-020/NFR-019 idiom).** The
+   glyph svg is `aria-hidden` (decorative); the information rides a
+   visually-hidden text label — the empty-mark pattern — and since
+   the round-1 P2-1 the label carries the SAME computed string the
+   tooltip does: the served `fromLevel` interpolated, so the
+   "which level" fact reaches screen-reader users and not only the
+   mouse (a `title` alone is mouse-only). The color is the theme's
+   `--warning` token (contrast-pinned for both themes in theme.css)
+   and the marking is a glyph plus a text label, never color alone.
+   Placement: the name-wrap flex line after the heading name,
+   `flex: none` — the glyph itself never shrinks, and the heading
+   name it shares the line with carries the instruction `.name`'s
+   own squeeze treatment (ellipsis; the round-1 P3-3 made the
+   strip-containment claim TRUE instead of rewording it away — a
+   deviation from the reference's `.hname`, which carries only the
+   weight, recorded here: the reference's demo never exercises a
+   long heading name, and the mock-up's own `.name` rule is the
+   precedent the pinned strip already follows for instruction
+   names). The follow-up that makes the icon reachable in the
+   running app is the matrix↔library-store adoption card — the
+   served-tree→matrix mapping's owner (recorded by description; the
+   card id is the board's to assign, P3-5) — and until it lands the
+   icon cannot be smoke-checked in the app (the seed data cannot
+   carry the flag).
+
+Tests: new MatrixTreeRows.spec.ts (the fragments' own battery — the
+card's AC): the heading indent (`--depth`) across depths 0–4 and the
+`data-level` mapping through the real DOM, both against literal
+oracle tables (the round-1 P2-2: expected values written out, never
+the loop variable or the formula echoed); the instruction indent
+(its given depth with no ceiling, the file-start 0 included —
+retitled per the round-1 P3-1: the attribution itself is the data
+model's ALG-021 walk, not this layer's); the css source pins (the
+calc indent rule; `.skip-warn` on `var(--warning)`; the `.hname`
+squeeze that makes the icon's strip claim true); the grid-level
+depth-agnostic flow (a depth-4 tree through MatrixGrid renders
+`--depth: 4` unclamped — the seed prop type's two-level ceiling does
+not clamp the pipeline); the no-cells form at both levels; the icon
+battery (renders on the flag with label and tooltip carrying the
+same served string, absent on absent/false, the fromLevel
+interpolation, the absent-half fallback, the aria-hidden glyph). 13
+tests; the suite was 1320 before, 1333 after.
+
+**Mutation battery** (each red at its target, then restored
+byte-identical — cmp + sha256 against the pre-battery hashes, the
+cp-from-pristine path, never `git checkout --`):
+
+- M1 the icon's `v-if` dropped (always renders): exactly the
+  absent/false negative arm.
+- M2 the visually-hidden label removed: the parity test AND the
+  absent-half test (both read the label — two reds after the
+  round-1 fix made the label carry the computed string).
+- M3 the heading `--depth` clamped (`Math.min(depth, 1)`): the
+  heading indent range test AND the grid-level unclamped flow.
+- M4 a `<div class="c-cell">` added to the heading template: exactly
+  the grid-level no-cells leg (the component-level
+  `findAllComponents(MatrixCell)` oracle stays green — the mutation
+  renders a cell BOX, not the component; the two oracles are
+  complementary by design).
+- M5 tree.ts's mapping broken (`depth + 1`): exactly the data-level
+  test.
+- M6 the rows css indent `18px` → `4px`: exactly the css arithmetic
+  pin.
+- M7 the `fromLevel` interpolation dropped (always the fact-free
+  string): the tooltip test AND the parity test — two reds after the
+  round-1 fix.
+- M8 `.skip-warn`'s `var(--warning)` → a hex literal: exactly the
+  color pin.
+- M9 the instruction indent off-by-one
+  (`Math.max(row.depth - 1, 0)`): the instruction indent test AND
+  the grid flow test (its depth-5 leg reads the instruction's
+  `--depth`).
+- M10 the `.hname` squeeze dropped (the round-1 fix's own mutation):
+  exactly the squeeze source pin.
+
+M1–M9 ran on the pre-review tree (each red at its target, then
+restored byte-identical — cmp + sha256 against the pre-battery
+hashes, the cp-from-pristine path, never `git checkout --`);
+ALL TEN (M1–M10) were RE-RUN on the post-fix tree (the label parity
+and the squeeze rule changed oracles) after fresh pristine
+snapshots — all red at their targets, all restores hash-verified.
+
+**Checks** (all exit 0, gated on `$?`): lint (0 errors; the 11
+pre-existing warnings, none in this task's files), format:check,
+typecheck, test — 1333 passed (52 files; 1320 before). No cargo —
+the card touches no Rust (frontend-only diff; stated per the brief).
+
+**The frozen-spec timeout (rule 10, recorded per the round-1 P3-4's
+corrected framing):** the full suite exposed a LATENT fragility in
+MatrixGrid.spec.ts — the flow-placement test mounts the L set on the
+vitest-default 5000 ms ceiling while ten neighboring heavy tests
+already carry the file's own `{ timeout: 30_000 }` idiom — and ONE
+full-suite run observed it exceed that ceiling (6172 ms, the run's
+own log line: a pure wall-clock timeout, never an assertion
+failure). It was NOT reproduced afterwards (the file green 4/4
+isolated; the base tree green 3/3 sampled full runs; three
+independent full-suite greens on the fixed tree), so the causal
+attribution to this card's suite growth is likely-but-unproven; the
+raise is PRECAUTIONARY, matching the file's own idiom, and cannot
+mask an assertion — only a hang. The marker comment sits at the test
+in place; the grid owner may re-tune it (the underlying L-set mount
+cost is the grid's perf item). No frozen ASSERTION touched.
+
+**Round-1 review** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 2×P2, 5×P3; the reviewer re-ran the whole
+read-only battery green and independently re-verified mutations M3
+and M4 with byte-identical restores; report
+/tmp/opencode/t-170/review-r1.md). Dispositions:
+
+- P2-1 (the served `fromLevel` was title-only — mouse-only; the
+  visually-hidden label stayed fact-free): TAKEN. The visually-
+  hidden label and the tooltip now render the SAME computed string
+  (the interpolation when the pair's other half is served, the
+  fact-free fallback otherwise) — the D-199 "which level" fact
+  reaches screen-reader users. The parity and fallback tests pin
+  both arms; M2 and M7 re-measured (two reds each).
+- P2-2 (the indent oracles mirrored the binding; the arithmetic
+  pinned only by a css regex): TAKEN IN PART. The `--depth` and
+  `data-level` expectations are now literal oracle tables (the
+  level range written out from §2, the depth facts paired with the
+  exact custom-property values) — the review's own
+  characterization "medium on treating the AC as unmet-in-form"
+  concedes happy-dom cannot measure layout; the DECLINED half is
+  the new e2e geometry assertion: e2e/matrix-grid.spec.ts is the
+  frozen T-169 file (the brief's battery is
+  lint/format/typecheck/vitest; the browser-backed suite is outside
+  it) and the css source pin is the house's established oracle for
+  css facts (the D-300 precedent) — recorded, not evaded.
+- P3-1 (the ALG-021 test title overclaimed; no written contract for
+  a leading instruction's depth): TAKEN. The test retitled to what
+  it proves ("renders its given depth with no ceiling", the
+  file-start 0 included); tree.ts's MatrixInstructionTree.depth doc
+  now states the contract: the file-start case renders depth 0, the
+  adoption mapping implements it.
+- P3-2 (the adoption seam is wider than depth — the served rows
+  also lack the main text and the variant texts; a heading now has
+  three shapes): TAKEN IN PART. tree.ts's header gained the SCOPE
+  NOTE naming all three missing facts plus the ALG-021 walk; the
+  DECLINED half is the Omit-based derivation from the seed types:
+  it would couple the fragments' rendering contract to the demo
+  data model (the seed shapes are demo-only by the store types'
+  own R3 header), and the structural shapes are deliberately
+  self-contained — recorded. The three-shape note stands as written
+  here.
+- P3-3 (the `flex: none` strip claim was unproven — `.hname` had no
+  squeeze): TAKEN — the claim made TRUE instead of reworded away:
+  `.hname` gained the instruction `.name`'s own squeeze treatment
+  (min-inline-size 0 / overflow hidden / ellipsis / nowrap), the
+  deviation from the reference's font-weight-only `.hname` recorded
+  in reading 5, and the css source pin (M10) added.
+- P3-4 ("forced" and the causal flake claim outran the evidence):
+  TAKEN — both the code comment and this entry now say PRECAUTIONARY
+  with the exact numbers (observed once at 6172 ms against the
+  5000 ms default; not reproduced: 4/4 isolated, 3/3 base-sampled,
+  three independent full-suite greens on the fixed tree); the
+  timeout itself kept (it cannot mask an assertion, only a hang).
+- P3-5 (the follow-up unnamed): TAKEN as far as honest — reading 5
+  names the adoption card by description (the mapping's owner);
+  its id is the board's to assign and is not invented here; the
+  manual-smoke impossibility until adoption is stated.
+
+Review round 2 (the next different model, on the amended tree):
+appended below by amend.
+
+**Round-2 review** (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0, 0×P1, 0×P2, 1×P3; the reviewer verified all seven round-1
+fixes landed AND correct, upheld both round-1 declined halves, found
+no new code defect, and re-ran the read-only battery green — 1333
+passed; report /tmp/opencode/t-170/review-r2.md). Disposition:
+
+- P3-1 (the commit-message body still carried the pre-amendment
+  counts — +12/1332/M1–M9 — and the superseded "FORCED DEVIATION"
+  causal framing, contradicting D-305 and the appended round-1
+  paragraph; rule 11 applies to the commit record too): TAKEN by the
+  round-2 amend — the body now states +13/1333/M1–M10 and the
+  PRECAUTIONARY framing with the exact numbers. No repository file
+  changed for this finding (documentation hygiene only).

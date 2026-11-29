@@ -13,6 +13,10 @@
 // (row-hidden) and the aria-rowindex, so this component receives the
 // project COLUMN WINDOW (only the visible columns, each with its
 // absolute index and content x) instead of the whole project list.
+// SINCE T-170 the row's facts are the structural MatrixInstructionTree
+// (tree.ts): the depth ceiling is lifted to the domain's full range —
+// the indent is the owning heading's depth + 1 (ALG-021) whatever the
+// data model above serves.
 // The `row-hidden` styling keys on the row's own flag the grid puts
 // on the row element. CONTAINER-AGNOSTIC: props in, one row's cells
 // out — the script never touches the DOM order.
@@ -20,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 import MatrixCell from './MatrixCell.vue'
 import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
+import type { MatrixInstructionTree } from './tree'
 
 /** One visible project column as the grid hands it to the row. */
 export type GridColumn = {
@@ -32,8 +37,9 @@ export type GridColumn = {
 }
 
 defineProps<{
-  /** The instruction row (name, text, variants, hidden flag). */
-  readonly row: LibraryInstruction
+  /** The instruction row: the tree facts (name, indent depth, the
+   *  empty/hidden/variants facts the name cell renders). */
+  readonly row: MatrixInstructionTree
   /** The visible project columns (the grid's window), in column
    *  order — one MatrixCell each. */
   readonly columns: readonly GridColumn[]
@@ -86,11 +92,17 @@ const { t } = useI18n()
     </span>
   </div>
   <!-- One cell per VISIBLE column (the grid's window); each MatrixCell
-       carries its own absolute aria-colindex and content x. -->
+       carries its own absolute aria-colindex and content x. The row
+       cast: MatrixCell's frozen prop still caps depth at the seed's
+       1|2, and the cell reads name/text/variants only (verified
+       against its usages — depth and hidden never cross it), so the
+       ceiling is invisible to everything it renders; widening that
+       prop is the MatrixCell owner's move (T-170/D-305: the minimal
+       forced seam the frozen wall leaves this card). -->
   <MatrixCell
     v-for="column in columns"
     :key="column.project.name"
-    :row="row"
+    :row="row as LibraryInstruction"
     :project="column.project"
     :assignment="rowAssignments[column.project.name]"
     :grid-column="{ index: column.index, x: column.x }"

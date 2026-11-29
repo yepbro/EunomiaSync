@@ -4,7 +4,9 @@
  * hidden chip, empty-instruction mark) — the mock-up's "Tree rows"
  * section (docs/prototype/styles.css 458–622) ported verbatim with the
  * theme token swap applied (`--text-faint`/`--text-muted` →
- * `--ink-muted`). Rendered by MatrixHeadingRow.vue /
+ * `--ink-muted`). T-170 adds the LIB-032 level-skip warning icon to
+ * the heading name line (the spec's own marking — the mock-up shows
+ * no skip case). Rendered by MatrixHeadingRow.vue /
  * MatrixInstructionRow.vue.
  */
 
@@ -18,6 +20,39 @@
 
 .row-heading .hname {
   font-weight: 600;
+  /* The instruction .name's own squeeze treatment (the mock-up's
+     .name rule at the ported section): the pinned strip must not
+     bleed past its 300px — a long heading name ellipsizes and the
+     LIB-032 skip icon survives (flex: none's rationale made true,
+     the round-1 P3-3; the reference's .hname carried only the
+     weight — recorded in D-305). */
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* LIB-032's level-skip warning icon (T-170, D-305 reading 5): the
+   glyph rides the theme's --warning token (contrast-pinned in
+   theme.css for both themes); the info is the visually-hidden label
+   inside the span, the sighted tooltip its title. flex: none keeps
+   the glyph itself unshrinkable — the heading name it shares the
+   line with carries the .name squeeze (see .hname above), so the
+   icon stays inside the pinned strip when the name is long. */
+.skip-warn {
+  color: var(--warning);
+  inline-size: 16px;
+  block-size: 16px;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  cursor: help;
+}
+
+.skip-warn svg {
+  inline-size: 13px;
+  block-size: 13px;
+  fill: currentColor;
 }
 
 .caret {

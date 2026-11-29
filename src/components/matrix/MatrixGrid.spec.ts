@@ -409,29 +409,48 @@ describe('MatrixGrid: virtual windows under scroll (MAIN-010)', () => {
     },
   )
 
-  it('the header row is flow-placed: the window’s first column carries the strip offset as its flex margin', async () => {
-    const wrapper = mountGrid({
-      projects: L_PROJECTS,
-      rows: L_ROWS,
-      assignments: L_ASSIGNMENTS,
-    })
-    await measureGrid(wrapper, 1280, 800)
-    await scrollGrid(wrapper, 0, 15_000) // 100 columns right
-    const margins = wrapper.findAll('.grid-head .c-proj').map((header) => {
-      const match = /margin-inline-start: (\d+(?:\.\d+)?)px/.exec(header.attributes('style') ?? '')
-      return match === null ? null : Number(match[1])
-    })
-    expect(margins.length).toBeGreaterThan(0)
-    // The first rendered header carries the pinned-strip offset (the
-    // corner pair consumed 340px of the flex line); the rest sit
-    // adjacent at one column width apart, margin 0.
-    expect(margins[0]).not.toBeNull()
-    expect(margins[0]!).toBeGreaterThan(14_000)
-    expect(margins[0]! % 150).toBe(0)
-    for (const margin of margins.slice(1)) {
-      expect(margin).toBe(0)
-    }
-  })
+  // FORCED DEVIATION (rule 10, T-170/D-305) — recorded as
+  // PRECAUTIONARY after the round-1 P3-4: the explicit timeout is the
+  // file's own idiom (ten siblings carry it) — this test mounts the L
+  // set on the vitest-default 5000 ms ceiling, and ONE full-suite run
+  // observed it exceed that ceiling (6172 ms — a pure wall-clock
+  // timeout, never an assertion failure; the run's own log line).
+  // Not reproduced since (the file 4/4 isolated, the base tree 3/3
+  // sampled full runs, three independent full-suite greens on the
+  // fixed tree), so the causal attribution to this card's suite
+  // growth is likely-but-unproven; the raise matches the siblings and
+  // cannot mask an assertion — only a hang. The grid owner may
+  // re-tune (the underlying L-set mount cost is the grid's perf
+  // item).
+  it(
+    'the header row is flow-placed: the window’s first column carries the strip offset as its flex margin',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await scrollGrid(wrapper, 0, 15_000) // 100 columns right
+      const margins = wrapper.findAll('.grid-head .c-proj').map((header) => {
+        const match = /margin-inline-start: (\d+(?:\.\d+)?)px/.exec(
+          header.attributes('style') ?? '',
+        )
+        return match === null ? null : Number(match[1])
+      })
+      expect(margins.length).toBeGreaterThan(0)
+      // The first rendered header carries the pinned-strip offset (the
+      // corner pair consumed 340px of the flex line); the rest sit
+      // adjacent at one column width apart, margin 0.
+      expect(margins[0]).not.toBeNull()
+      expect(margins[0]!).toBeGreaterThan(14_000)
+      expect(margins[0]! % 150).toBe(0)
+      for (const margin of margins.slice(1)) {
+        expect(margin).toBe(0)
+      }
+    },
+  )
 
   it(
     'the header row is still rendered after a vertical scroll (the stickiness rides the css pin and the e2e geometry)',
