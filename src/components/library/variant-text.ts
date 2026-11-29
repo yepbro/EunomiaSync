@@ -63,3 +63,109 @@ const OUTPUTS_NO_TEXT = /^(\u{FEFF}|[ \t\f\r ]*\n)*[ \t\f\r ]*$/u
 export function outputsNoText(content: string): boolean {
   return OUTPUTS_NO_TEXT.test(content)
 }
+
+// ---------------------------------------------------------------------------
+// The §6.9 name-field mirrors (T-192): the backend validator's own
+// primitives, lifted from the mock layer's twins BYTE-IDENTICALLY (the
+// OUTPUTS_NO_TEXT pattern above — a source-scan pin in the dialog spec
+// ties each lift to its mock twin, so a drift edits the pin, not the
+// semantics). The mock layer must not enter the production graph; the
+// editor's live verdicts (useInstructionDraft's validate) need the
+// validator's exact character classes, or a legal draft would be
+// marked invalid the backend would accept — the D-269 NBSP lesson, name
+// edition: JS `trim` strips the BOM U+FEFF that Rust's `str::trim`
+// keeps, and keeps U+0085 that Rust strips.
+// ---------------------------------------------------------------------------
+
+/** Rust `str::trim()`'s character class, not JavaScript's: the Unicode
+ * `White_Space` set — which includes U+0085 (JS `trim` keeps it) and
+ * excludes the BOM U+FEFF (JS `trim` removes it). The editor's live
+ * verdicts must trim exactly like the validator's, or padded-legal
+ * drafts would be marked the backend would store differently. */
+const RUST_TRIM =
+  '[\\t\\n\\u000B\\u000C\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]'
+const RUST_TRIM_RE = new RegExp(`^${RUST_TRIM}+|${RUST_TRIM}+$`, 'g')
+
+/** Rust `str::trim()`'s exact behavior, for the live §6.9 name rules. */
+export function rustTrim(value: string): string {
+  return value.replace(RUST_TRIM_RE, '')
+}
+
+/** SQLite NOCASE's ASCII-only fold — the uniqueness clauses' own
+ * comparison ("unique among visible instructions / within the
+ * instruction, case-insensitive"). A Unicode twin (É/é) must NOT
+ * collide here: the backend's store query folds ASCII letters only, so
+ * marking it would reject a draft the backend saves. */
+export const asciiFold = (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase())
+
+/** The shared name scan's twin: the FIRST offending character of a
+ * trimmed name — a NUL or a line break (`\n`, `\r`), whichever comes
+ * first — with its code-point index and the character's stable name,
+ * so `"a\0b\nc"` answers NUL at index 1 like the backend, not the
+ * break at index 3. */
+export function firstNameOffense(trimmed: string): {
+  index: number
+  kind: 'break' | 'nul'
+  character: string
+} | null {
+  const characters = Array.from(trimmed)
+  for (let index = 0; index < characters.length; index++) {
+    const character = characters[index] as string
+    if (character === '\0') return { index, kind: 'nul', character: 'NUL' }
+    if (character === '\n' || character === '\r') {
+      return { index, kind: 'break', character: character === '\n' ? 'LF' : 'CR' }
+    }
+  }
+  return null
+}
+
+// ---------------------------------------------------------------------------
+// The DB-016 reserved-line walk's twin (T-192): the same scan the
+// envelope's `line` number is computed over — the BUILT form (the
+// CRLF/lone-CR fold and the leading-edge BOM/blank-line drop), each
+// line equal to a D-19 literal modulo ASCII space/tab padding. The
+// live `aria-invalid` marking must agree with the refusal's line
+// number, so the walk lifts whole — including the trailing ASCII
+// trim, the short-escape spelling the `no-control-regex` rule
+// tolerates (`\v`/`\f`, not their `\u`-escape spellings).
+// ---------------------------------------------------------------------------
+
+const BEGIN_MARKER = '<!-- EUNOMIASYNC:BEGIN -->'
+const END_MARKER = '<!-- EUNOMIASYNC:END -->'
+
+/** The ALG-002 built form's line structure: the CRLF/lone-CR split and
+ * the leading edge — the BOM run and the empty lines dropped in
+ * interleaved fixed-point passes (a BOM after a blank line is still
+ * leading). */
+function splitBuiltForm(text: string): string[] {
+  const lines = text.split(/\r\n|\r|\n/)
+  let start = 0
+  let changed = true
+  while (changed) {
+    changed = false
+    while ((lines[start] ?? '').startsWith('\uFEFF')) {
+      lines[start] = (lines[start] ?? '').replace(/^\uFEFF+/, '')
+      changed = true
+    }
+    while (start < lines.length && /^[ \t]*$/.test(lines[start] ?? '')) {
+      start++
+      changed = true
+    }
+  }
+  return lines.slice(start)
+}
+
+/** The first reserved marker line (DB-016) in the text as the build
+ * writes it — the real scan's own trailing ASCII-whitespace trim first
+ * (`char::is_ascii_whitespace`, not JS `\s`), then the built form's
+ * 1-based line number. */
+export function findReservedLine(text: string): { line: number; marker: string } | null {
+  const trailingTrimmed = text.replace(/[\t\n\v\f\r ]+$/, '')
+  const lines = splitBuiltForm(trailingTrimmed)
+  for (let index = 0; index < lines.length; index++) {
+    const line = (lines[index] ?? '').replace(/^[ \t]+|[ \t]+$/g, '')
+    if (line === BEGIN_MARKER) return { line: index + 1, marker: BEGIN_MARKER }
+    if (line === END_MARKER) return { line: index + 1, marker: END_MARKER }
+  }
+  return null
+}

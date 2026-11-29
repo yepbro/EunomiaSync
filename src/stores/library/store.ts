@@ -1,8 +1,9 @@
 // The library and assignments store (T-154; the variant commands
-// joined in T-193): the library tree, its inline variants and labels,
-// and the command calls — `library_get`, `assignment_set`,
-// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
-// `variant_set_main` (§7.10).
+// joined in T-193, the editor's save commands in T-192): the library
+// tree, its inline variants and labels, and the command calls —
+// `library_get`, `assignment_set`, `assignment_set_custom`,
+// `assignments_bulk`, `variant_create`, `variant_set_main`,
+// `instruction_update`, `variant_update` (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -74,6 +75,7 @@ import {
   insertLabelIndex,
   labelFromRecord,
   toBulkWriteResult,
+  toTreeRow,
   toTreeRows,
   variantRowFromRecord,
 } from './mappers'
@@ -358,6 +360,82 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
+   * Folds an `instruction_update` answer row into the tree (the
+   * rename's `library_get` row form, D-283): the row replaces its old
+   * self AT ITS POSITION (the wire order is the §7.3 position order;
+   * the answer carries no position, the tree holds the order) with
+   * every inline fact re-derived through the one served-tree mapping —
+   * the trimmed title, the variants, the labels. An id the tree does
+   * not hold cannot be placed — false, and the caller reloads (the
+   * stale-tree case's defensive shape, the create folds' posture).
+   */
+  function foldInstructionRow(
+    record: Awaited<ReturnType<typeof ipc.commands.instructionUpdate>>,
+  ): boolean {
+    const index = rows.value.findIndex((row) => row.id === record.id)
+    if (index === -1) return false
+    supersedeInFlightReads()
+    const next = [...rows.value]
+    // The answer row is the instruction entry itself (no `kind` — the
+    // tree item union carries the discriminator); one tagged spread
+    // puts it through the one served-tree mapping.
+    next[index] = toTreeRow({ kind: 'instruction', ...record })
+    rows.value = next
+    return true
+  }
+
+  /**
+   * Folds a `variant_update` record's served facts into the tree: the
+   * row's name and main flag map from the record (the family answers
+   * its own records, D-283's triage). The record serves no emptiness
+   * flag, so the row's `isEmpty` rides through unchanged here — the
+   * caller re-trues it from the wire's own verdict right after
+   * (D-290 reading 7's forward obligation, D-296 reading 7). A
+   * variant id no tree row holds cannot be placed — false, and the
+   * caller reloads.
+   */
+  function foldUpdatedVariant(record: VariantRecordWire): boolean {
+    const instruction = rows.value.find(
+      (row): row is LibraryInstructionRow =>
+        row.kind === 'instruction' && row.variants.some((variant) => variant.id === record.id),
+    )
+    if (instruction === undefined) return false
+    supersedeInFlightReads()
+    replaceVariants(
+      instruction.id,
+      instruction.variants.map((variant) =>
+        variant.id === record.id ? variantRowFromRecord(record, variant.isEmpty) : variant,
+      ),
+    )
+    return true
+  }
+
+  /**
+   * Re-trues one variant row's `isEmpty` from the wire's own verdict
+   * (`variant_get`'s `is_empty` — the backend oracle's answer, never a
+   * client-side derivation: the lifted mirror carries a recorded
+   * disagreement with the backend on one built-form edge, and a fold
+   * that baked it into the tree would be the exact stale-flag bug
+   * D-290's obligation exists to prevent). A variant id no tree row
+   * holds is the stale-tree case — nothing to place, the caller's
+   * fallback already covered it.
+   */
+  function foldVariantFlag(id: string, isEmpty: boolean): void {
+    const instruction = rows.value.find(
+      (row): row is LibraryInstructionRow =>
+        row.kind === 'instruction' && row.variants.some((variant) => variant.id === id),
+    )
+    if (instruction === undefined) return
+    supersedeInFlightReads()
+    replaceVariants(
+      instruction.id,
+      instruction.variants.map((variant) =>
+        variant.id === id ? { ...variant, isEmpty } : variant,
+      ),
+    )
+  }
+
+  /**
    * `assignment_set` (§7.10): assign the main variant (`variantId`
    * null), a named variant, or clear the cell (`enabled` false). On
    * success the returned record folds into the tree — or a gated
@@ -474,6 +552,67 @@ export const useLibraryStore = defineStore('library', () => {
     return { ok: true }
   }
 
+  /**
+   * `instruction_update` (§7.10, the rename; the editor's Save, T-192):
+   * the answered row folds into the tree at its position (D-283's row
+   * answer). The command's verified no-op (the same name after
+   * trimming, D-188) answers the unchanged row — folding it is
+   * harmless and keeps one shape for both arms. A refusal returns the
+   * envelope to the caller (the field it names is the caller's mapping,
+   * D-296 reading 3) and touches nothing.
+   */
+  async function updateInstruction(id: string, name: string): Promise<WriteOutcome> {
+    let record: Awaited<ReturnType<typeof ipc.commands.instructionUpdate>>
+    try {
+      record = await ipc.commands.instructionUpdate(id, name)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    if (!foldInstructionRow(record)) await load()
+    return { ok: true }
+  }
+
+  /**
+   * `variant_update` (§7.10, T-088; the editor's Save, T-192): the
+   * patch semantics are the caller's dirty gates — a `null` field is
+   * never sent, so an unchanged field is never re-validated. The
+   * record's served facts fold first (name, main flag), then the row's
+   * `isEmpty` re-trues from the wire's own verdict — the record serves
+   * no flag (D-290 reading 7's forward obligation, landed here: the
+   * create folds' inherited verdicts stay true to the stored bytes
+   * because the update fold re-derives nothing and re-reads the
+   * oracle's answer instead), and the read is a local row fetch. A
+   * failed flag read or an unfoldable row falls back to the gated
+   * reload (the read is the truth). A refusal returns the envelope to
+   * the caller and touches nothing.
+   */
+  async function updateVariant(
+    id: string,
+    name: string | null,
+    content: string | null,
+  ): Promise<WriteOutcome> {
+    let record: VariantRecordWire
+    try {
+      record = await ipc.commands.variantUpdate(id, name, content)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    if (!foldUpdatedVariant(record)) {
+      await load()
+      return { ok: true }
+    }
+    try {
+      const answer = await ipc.commands.variantGet(id)
+      foldVariantFlag(id, answer.is_empty)
+    } catch {
+      // The flag read refused (a busy database, a stale id since the
+      // write): the tree's flag may be stale — the gated reload is the
+      // truth, as for an unfoldable fold.
+      await load()
+    }
+    return { ok: true }
+  }
+
   return {
     rows,
     hiddenCount,
@@ -489,5 +628,7 @@ export const useLibraryStore = defineStore('library', () => {
     assignmentsBulk,
     createVariant,
     setVariantMain,
+    updateInstruction,
+    updateVariant,
   }
 })

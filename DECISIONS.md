@@ -42108,3 +42108,424 @@ this amend):
 Battery after the fixes: fmt, clippy --workspace --all-targets
 -D warnings, the workspace suite, doc tests (D-195), typecheck, lint,
 format:check, vitest — all exit 0 (CARGO_BUILD_JOBS=2).
+
+### D-296 — T-192: the editor saves with confirmation — `instruction_update`/`variant_update` through the store, the typed refusals at their fields, the R5 draft composable, and the guarded close over the UnsavedChanges dialog — 2026-11-28
+
+The requirement (UI-003, LIB-002, §6.9, §10): Save calls
+`instruction_update` and `variant_update`; the `E_CONTENT_RESERVED` and
+`E_VALIDATION` refusals surface at the fields; closing with unsaved
+changes needs confirmation ("Keep editing" / "Discard"). The R5
+ruling (the 2026-11-26 architecture review): the draft lives in a
+window-local composable (`useInstructionDraft` → draft / isDirty /
+validate), never in the library store; the selection stays id-keyed
+(landed, T-193). The T-186 absorbed criterion adds the structural
+component test of the editor (the list left, the fields right, the
+Edit/Preview ARIA tabs, Save/Cancel/History, variant switching by
+click). D-290 reading 7's forward obligation lands here: the save
+card's `variant_update` fold re-trues the affected row's `isEmpty`.
+
+Readings (rule 1, taken before the code):
+
+1. **The save flow: two per-entity commands, sent dirty-gated, run
+   sequentially, stopping at the first refusal.** The editor edits two
+   entities — the instruction row (the title field) and the selected
+   variant (the name and text fields). `instruction_update` is sent
+   only when the title draft differs from the store row's title;
+   `variant_update` only when the variant-name or text draft differs
+   from the stored facts — the patch params (`null` keeps the stored
+   value) match the dirty fields exactly, so an unchanged field is
+   never sent and never re-validated against a drifted world. A refusal
+   stops the sequence and surfaces at its field; the other entity is
+   not sent — the user fixes and saves again, and the sent command is
+   the wire's own transaction (§6.9's "never saved partly" is per
+   operation; §7.10 has no batch command spanning the two entities).
+   A successful save re-keys the drafts to the stored truth (the
+   rename's fold lands the trimmed title into the tree; the variant's
+   stored text re-reads through the editor's own `variant_get` — §7.10
+   names it the editor's body surface, and the store serves no content
+   by D-187's design, so the re-key is a read of that surface, the
+   same token-guarded fetch the selection uses) and closes the window
+   with the typed result 'save'.
+2. **The custom mode is outside this card.** Its save is
+   `assignment_set_custom` (MAIN-007, the matrix family's card — the
+   card names only the two library commands), so the custom mode's
+   Save keeps the skeleton's semantics: it closes with 'save' and calls
+   none of the two commands. The unsaved-changes guard still covers
+   the custom mode's text draft (UI-003's sentence is the editor's,
+   mode-agnostic): the payload's `customText` seeds the baseline, so
+   typed text makes the window dirty and closing confirms.
+3. **The typed refusals surface at their fields; the backend remains
+   the save authority — no client-side send gate.** LIB-002's own
+   sentence is the editor's demand: "validation is inline and live …
+   reserved markers from DB-016 mark the field `aria-invalid`" — a
+   MARKING duty, not a send gate (the contrast is deliberate: the
+   settings modal's block was that card's own acceptance, "an invalid
+   field is not saved" — PRJ-008's row; LIB-002's acceptance says only
+   "validation per table 6.9"). The live verdicts render at the fields
+   as the user types (the R5 composable's `validate`), and a save
+   attempt sends anyway: the backend's own arms decide, and the typed
+   refusal maps back to the field it names — keeping `E_VALIDATION` and
+   `E_CONTENT_RESERVED` end-to-end reachable exactly as the card's
+   literal demands ("ошибки … у полей"), with the drift path (a NOCASE
+   twin created since the render) as the honest way both codes reach
+   their fields through the real command. The mapping consumes the
+   envelope's `params.field` vocabulary — `name` → the instruction-name
+   field, `variant_name`/`variant_text` → the variant fields,
+   `E_CONTENT_RESERVED` (field `variant_text`) → the text field — and
+   any refusal the vocabulary does not field (`id`, `custom_text`, an
+   unknown literal) surfaces in BaseModal's error region unchanged
+   (UI-011). The field messages are the UI's own i18n keys stating the
+   §6.9 rule (NFR-006: backend-composed prose never renders — the
+   envelope's `reason` is not displayed); the measured facts
+   (`length`, `index`, `line`) interpolate.
+4. **The close confirmation: the editor owns the UnsavedChanges dialog
+   through the local `useDialog` chain — the app-dialogs registry's own
+   recorded exclusion — and BaseModal's `beforeClose` guard plus a
+   result watcher drive it.** Esc runs the owned guard flow
+   (`beforeClose`): clean → close; dirty → the guard dialog opens on
+   top and the flow parks (the sync-false verdict keeps the editor
+   open; BaseModal's promise path stays unused). The Cancel button
+   leaves the native submit path (the ProjectSettingsDialog shape — an
+   async save cannot survive a native close) and runs the same flow
+   with its own origin. The guard's typed results: 'keep' and its own
+   Esc ('close') keep the editor open with the draft intact; 'discard'
+   closes the editor with the ORIGIN's result ('cancel' from the
+   button, 'close' from Esc) — the owner sees the outcome the user
+   asked for. While a save is in flight the whole region is one guarded
+   region (rule 7): Save and Cancel rest, and `beforeClose` holds Esc
+   until the commands settle (the settings dialog's landed shape).
+5. **isDirty is verbatim: the drafts as typed against the stored
+   facts.** A trailing space or a pasted CRLF makes the window dirty
+   even though the backend would fold/trim it away — the field shows
+   something the stored bytes do not hold, and closing would lose it,
+   so the question must ask. After a save the drafts re-key to the
+   stored (normalized) truth, so isDirty drops false honestly. On
+   selection switch the drafts AND the text baseline re-key together
+   to a clean empty slate until the fetch lands (D-290 reading 2's
+   clear-first posture, now with the baseline riding: the transient
+   window is clean, not dirty — a user who typed nothing has nothing
+   to confirm).
+6. **The live verdicts mirror the backend's own arms, and the mirror
+   primitives lift from the mock layer byte-identically with source
+   pins (the D-290 P3-3 pattern).** The arms, in the backend's own
+   order: the name-field rules first (Rust-trim, then 1–200 / 1–100
+   code points, one line, no NUL), then the uniqueness clause (NOCASE
+   among the visible instructions / the instruction's active variants,
+   excluding self) — the field rules precede the store query on the
+   real path, so the mirror keeps that order. The lifts into
+   `src/components/library/variant-text.ts` (the shared non-mock text
+   module): `rustTrim` (the Unicode White_Space set — JS `trim` strips
+   the BOM U+FEFF the backend keeps and keeps U+0085 the backend
+   strips), `asciiFold` (SQLite NOCASE's ASCII-only fold — a Unicode
+   twin must NOT collide where the backend accepts), `firstNameOffense`
+   (the shared name scan), and `splitBuiltForm`+`findReservedLine` with
+   the D-19 marker literals (the DB-016 walk over the BUILT form — the
+   BOM/blank-line leading edge and the ASCII padding, so the live line
+   number agrees with the envelope's). Each is byte-identical to the
+   mock's twin and pinned by source extraction. The over-limit text
+   verdict is NOT re-derived here: the field's own counter and warning
+   carry it (T-189/D-262's landed display); the composable adds the
+   NUL and reserved-marker arms only.
+7. **The store gains `updateInstruction`/`updateVariant` with the
+   family's fold-or-reload posture; D-290's obligation lands as a WIRE
+   verdict, not a client derivation.** `updateInstruction` folds the
+   answered row (`instruction_update` answers the `library_get` row
+   form, D-283) into the tree at its position; `updateVariant` folds
+   the record's name/flag and then re-trues the row's `isEmpty` from
+   `variant_get`'s own `is_empty` — the record serves no flag (the
+   family's record shape, D-290 reading 7), and the wire's verdict is
+   taken over a client-side derivation deliberately: the lifted
+   `outputsNoText` mirror carries a recorded disagreement with the
+   backend on one built-form edge (a lone CR behind a BOM, D-269
+   reading 4), and a fold that could bake that disagreement into the
+   tree would be the exact stale-flag bug the obligation exists to
+   prevent. One extra local read per save buys the backend's own
+   verdict; a failed read falls back to the gated reload (the read is
+   the truth), as does a fold that cannot place the row (the
+   stale-tree case, pinned structurally like the create folds'). Both
+   folds bump the generation; refusals return `{ ok, error }` touching
+   nothing.
+8. **Enter in a one-line text field saves** (LIB-002's own sentence;
+   the ProjectSettingsDialog is the landed precedent and cites this
+   very row). The form-level keydown filters the target to
+   `input[type="text"]` — the textarea keeps its newlines, the radios
+   and select keep Enter.
+9. **Zone reading (rule 10): the editor family files are this card's
+   surface.** The field-level marking cannot land without the fields'
+   own components: `EditorFields.vue` (the two name fields' error
+   paragraphs unhide and take `aria-invalid`), `EditorTextTabs.vue`
+   (the pass-through) and `VariantTextField.vue` (the text field's
+   error paragraph beside the landed warning) take props, and
+   `variant-text.ts` takes the lifted mirrors (its recorded home,
+   D-290 reading 4). None of the frozen files is touched: no bindings,
+   no mock layer, no Rust, no projects/activity/matrix families, no
+   App.vue.
+
+Implementation map: `src/components/library/useInstructionDraft.ts`
+(new, the R5 composable + the refusal mapping),
+`src/components/library/variant-text.ts` (the lifts),
+`src/stores/library/store.ts` (the two actions + the three folds),
+`EditorFields.vue`/`EditorTextTabs.vue`/`VariantTextField.vue` (the
+error props), `UnsavedChangesDialog.vue` (the comment only — the
+contract was already the T-149 shape), `InstructionEditorDialog.vue`
+(the save flow, the guard, the field wiring), `src/locales/en/
+library.json` (the error keys), and the three specs.
+
+Tests (all oracles independent — the §6.9 rule literals, the
+validator's own arm order, the envelope's field vocabulary, the DOM
+the user sees; every write assertion drains the macrotask queue
+against a named predicate, settleUntil — the mock's
+`recordMockRevision` hashes through REAL webcrypto, a libuv round
+trip a bare microtask flush misses; the save flows settle on the
+WINDOW's result, never on a stored fact that lands mid-flow, before
+the variant command, the re-key and the close):
+
+- `src/components/library/useInstructionDraft.spec.ts` (new, 20): the
+  re-key trio (the name, the selection's clean-slate with the
+  baseline riding — the phantom-dirty pin re-keying a FETCHED body
+  away), the verbatim isDirty arms (each field; the trailing space
+  and the pasted CRLF a backend fold would hide), the
+  instruction-name battery (empty after the Rust trim — NBSP and
+  U+0085; the BOM-padded name NOT empty, the JS-trim divergence;
+  200/201 code points over the trimmed form with the astral pair;
+  one line / NUL with the first-offender order; the NOCASE duplicate
+  with the ASCII-only fold — the Unicode twin does not collide — and
+  the padded twin colliding), the variant-name battery (100/101,
+  line/NUL, the duplicate within the siblings, the own name the
+  context's exclusion), the text battery (NUL; the plain and padded
+  markers with the built-form line numbers — the LEADING pad the arm
+  that isolates the padding rule, the trailing run falling to the
+  scan's own trim; the BOM/blank-line leading edge landing on line 1;
+  the over-limit arm deliberately absent — the field's own display),
+  and the refusal mapping (the `name`/`variant_name`/`variant_text`
+  vocabulary, the measured `length`/`index` params, `E_CONTENT_
+RESERVED` with its line, the unfielded `id`/`custom_text`/other
+  codes to null).
+- `src/stores/library/store.spec.ts` (+8): the rename fold at its
+  position (the trimmed title, variants/labels byte-stable), the
+  verified no-op converging, the generation pin's instruction_update
+  twin (a REAL pre-write answer captured before the spy; the stale
+  install skips, the rename stands), the rename refusal (the NOCASE
+  twin, the envelope naming `name`, the tree untouched), the
+  variant_update fold with the D-290 obligation's BOTH crossings
+  (the inherited-filled copy emptied → the flag TRUE; the empty
+  variant filled → FALSE — the wire verdict, not a derivation), the
+  padded-name fold, the text-only patch keeping the name, and the
+  refusal naming `variant_name` with the tree untouched.
+- `src/components/library/InstructionEditorDialog.spec.ts` (+24: 20 on
+  the first pass, 4 joining with the round-1 fixes): the
+  structural test (T-186's criterion — the list left of the fields
+  in DOM order, the two name fields prefilled from the store row,
+  the Edit/Preview ARIA tabs with their selected states and
+  labelledby pairs, Save/Cancel/History present with the save/close
+  pair type="button", and a variant switch by click re-keying the
+  selection and the drafts), the save battery (the dirty fields
+  sent and the window closed with 'save'; the CRLF paste stored
+  folded; a clean Save closing with NO command; the custom mode
+  closing with NO library command — D-296 reading 2; Enter in a
+  name input saving), the refusal-at-the-field battery
+  (`E_CONTENT_RESERVED` with its line at the text field, the window
+  open, nothing stored; the drifted NOCASE variant twin refused at
+  the variant-name field; the drifted instruction twin refused at
+  the instruction field WITH the sequence stopped — the variant text
+  never sent, the refused title never folded; the two-stage save
+  re-keying the succeeded half to the stored trimmed title while the
+  refused half stands), the live verdicts (the duplicate
+  instruction name marking and clearing; the reserved marker with
+  the built-form line number; the own names never colliding with
+  themselves), the guarded-close battery (a clean Cancel closing
+  with no guard; a dirty Cancel opening the guard, Keep keeping the
+  draft intact; Discard closing with the CANCEL result and saving
+  nothing; Esc opening the guard, the guard's own Esc keeping the
+  editor, a second Discard closing with the 'close' origin; a
+  successful save never asking), and the two source pins (the
+  lifted mirrors byte-equal to their mock twins — trim/scan/fold
+  and the reserved walk with its markers and split — comment lines
+  and the `export ` prefix stripped, the D-290 P3-3 pattern).
+
+Mutation battery (rule 4; each applied, run red at the named tests,
+reverted, sha256-verified byte-identical):
+
+- M1: the rename fold dropped (updateInstruction returns ok without
+  folding) → 4 red (the store's fold test, the generation pin, the
+  dialog's E2E save, the two-stage re-key test).
+- M2: the flag re-true dropped (the variant_get answer discarded) →
+  exactly the D-290 obligation test (both crossings).
+- M3: the save's instruction_update arm disabled → 4 red (the E2E
+  save, the Enter test, the instruction-drift test, the two-stage
+  test).
+- M4: the save's variant_update arm disabled → 6 red (every text-
+  saving and refusal-mapping test that rides the send).
+- M5: the refusal→field mapping removed (everything to the region) →
+  exactly the three field-refusal tests.
+- M6: the Esc guard removed (beforeClose always true) → exactly the
+  Esc-guard test.
+- M6b: the Cancel button's guard removed (always hides) → exactly
+  the two Cancel-guard tests (Keep and Discard).
+- M7: Discard hides with 'close' regardless of the origin → exactly
+  the Discard-from-Cancel test.
+- M8: the guard's Keep verdict also closes → the Keep test and the
+  Esc-guard test (whose first leg keeps).
+- M9: rustTrim re-spelled `.trim()` → exactly the Rust-trim test
+  (the U+0085 arm; the BOM arm survives JS trim — the divergence's
+  one-sidedness is the point).
+- M10: asciiFold re-spelled `toLowerCase()` → exactly the
+  Unicode-twin test.
+- M11: the reserved walk's per-line padding strip dropped → the
+  source pin AND (after the case was strengthened) the padded-marker
+  behavioral test — the first run exposed the trailing-padding case
+  as masked by the scan's own trailing trim; the test now isolates
+  the padding rule with a LEADING pad (round-1-grade sharpening,
+  recorded).
+- M12: the stop-at-the-first-refusal dropped (the variant command
+  runs after a name refusal) → exactly the sequence-stop test.
+- M13: the instruction sibling exclusion dropped → exactly the
+  own-names-never-collide test.
+- M14: the Enter-save handler disabled → exactly the Enter test.
+- M15: the Save button back on the native submit path (type
+  dropped) → the structural test's type pin plus four save-flow
+  tests (the native close races the async save — the exact seam the
+  type="button" exists for).
+- M18: keyVariant stops riding the text baseline → exactly the
+  phantom-dirty re-key test.
+- Unmutated-by-choice, recorded: the trailing-trim step of the
+  reserved walk has NO observable through `findReservedLine` (the
+  per-line strip and the leading-edge drop cover every case it could
+  distinguish) — it is held by the byte pin, not by a contrived
+  behavioral test; the refusal-clearing-on-edit watch and the
+  in-flight `saving` rests are shaped per the landed settings
+  precedent without dedicated pins (the refusal clearing is covered
+  indirectly by every refusal test re-attempting through clear
+  state; the rests guard a sub-second window the mock cannot hold
+  open honestly).
+
+Checks all exit 0: lint (0 errors, the 11 pre-existing
+one-component-per-file warnings in files this card never touched),
+format:check, typecheck, test (1163 passed). No cargo — the card
+touches no Rust (verified: the diff holds no `src-tauri/`, no
+`crates/`, no `src/bindings.ts`, no mock-layer edits; the frozen
+zones are untouched).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 3×P2, 8×P3, report /tmp/opencode/t-192/review-r1.md; all
+eleven taken by this amend):
+
+- P2-1 (a text-mapped refusal is invisible while the Preview tab is
+  active — the field paragraph lives in the hidden Edit panel, the
+  region stays empty, Save stays clickable): `EditorTextTabs` exposes
+  the `showEdit()` seam and `mapRefusal` brings the Edit panel back
+  for a text-mapped refusal; the reserved-marker end-to-end test now
+  SAVES FROM PREVIEW and settles on the tab switch — the save-driven
+  observable that also repairs P3-1's weak predicate (the live
+  marking was true before the click, so the old settle proved
+  nothing). The text-field spec helper now reads the error paragraph
+  in the VISIBLE panel (a hidden panel hides its paragraph whatever
+  the paragraph's own attributes say).
+- P2-2 (the save guarded only the close controls; the re-key
+  re-read `selectedId` after the awaits): the rule 7 region now
+  freezes the whole editable surface — `disabled` rides the two name
+  fields, the textarea and the variant list's row/star/add controls,
+  the select/add/make-main intents gate on `saving` — and the saved
+  variant id is captured ONCE before the awaits (the command and the
+  re-key address the same entity even if a stale intent ever
+  slipped through). The reviewer's fold-vs-fold ordering note (a
+  make-main mid-save against a stale `variant_update` record) is
+  unreachable through the frozen surface; the selection fetch's
+  millisecond fill window stays D-290's recorded cost.
+- P2-3 (the live NUL verdict rendered a broken `{index}` — the
+  message interpolates a param the arm never passed; verified
+  against the installed vue-i18n): `textVerdict` measures the NUL's
+  code-point index (`indexOf` for presence, a code-point walk over
+  the prefix only when found) and passes it; the dialog test renders
+  the message and asserts "position 1".
+- P3-2 (the rule 7 in-flight guard untested; the record's "the mock
+  cannot hold it open" excuse wrong for the store seam): the new
+  in-flight test spies `updateVariant` behind a gated promise — Save
+  and Cancel disabled, the textarea and the row controls disabled,
+  Esc neither closes nor opens the guard, the release completes with
+  'save'. The record's excuse is corrected.
+- P3-3 (two untested branches): the clean-Esc close lands its own
+  test (a `beforeClose` clean arm returning false would redden) and
+  the dialog-level unfielded refusal lands its own (a variant
+  soft-deleted behind the window; `variant_update` refuses naming
+  `id`; the envelope surfaces in BaseModal's region and no field).
+- P3-4 (the record and the commit message overcounted): the counts
+  were corrected once more on round 2 (its P3-1 — the round-1 fix
+  undercorrected by four): the dialog spec adds 24 tests (20 on the
+  first pass + 4 with the round-1 fixes), the store 8, the composable
+  20 — +52 over the base, suite 1168 at the final amend.
+- P3-5 ("the refusal-clearing watch is covered indirectly" — false):
+  the drift test now edits a draft after the refusal and asserts the
+  field error clears; the coverage claim is true as written.
+- P3-6 (mutation-scope wording): M8's actual mutation was "any
+  non-null verdict closes" (Keep included — the recorded "Keep also
+  closes" reading is now the patch's own words); M9/M10 mutated the
+  SHARED module's primitives and were run scoped to the composable
+  spec — the dialog spec's source pin also throws on such a respelling
+  (its extraction regex no longer matches), recorded.
+- P3-7 (selection switch silently discards the draft — D-290 reading
+  3's interim posture not revisited): the tracking card's recorded
+  reading — the posture STAYS. The spec sentence covers closing
+  (UI-003/LIB-002), not switching; a per-click confirm would fight
+  LIB-002's fast list flow; the drafts die on switch exactly as
+  T-193 recorded, and the close guard is the confirmed surface.
+- P3-8 (the live text verdict paid `Array.from` + a full built-form
+  split per keystroke against the D-262 no-allocation standard): the
+  NUL arm is one `indexOf` scan (its measured index a prefix walk
+  only when a NUL exists) and the marker walk runs only when the
+  text can hold a marker at all (the D-19 literals all carry
+  `EUNOMIASYNC`, so the substring gate is sound); the lifted
+  `findReservedLine` itself stays byte-identical — the gate lives in
+  the composable's own verdict, not in the pinned twin.
+
+New tests for the fixes (+4 dialog: the in-flight region, the clean
+Esc, the unfielded refusal, the NUL position; the reserved-marker
+test rewritten save-driven; the drift test's clearing tail), and new
+mutations each red at exactly its named test then byte-identical
+reverted (sha256): M19 the tab switch removed (exactly the reserved
+test), M20 the in-flight Esc hold removed (exactly the in-flight
+test), M21 the clean arm blocked (exactly the clean-Esc test), M22
+the unfielded branch dropped (exactly the unfielded test), M23 the
+clearing watch removed (exactly the drift test's tail), M24 the NUL
+index dropped (exactly the position test). Round-1 harness note,
+recorded honestly: the first M20–M23 runs executed against a
+clobbered dialog file — the mutation script's restore snapshotted the
+pre-fix bytes, so a mid-battery restore reverted the fixes and the
+first runs' cascades were garbage; the snapshots were refreshed and
+every mutation re-run against the fixed tree (the table above is the
+valid battery; the unmutated suite itself is stable — 8 clean runs —
+and the two anomaly reds under the mutated tree were cascades of the
+clobbered state, not flakes, and did not reproduce once the snapshots
+were fixed).
+
+Suite at the round-1 amend: 1167 passed (+4 over the first pass's
+1163).
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0/P1/P2, 3×P3, report /tmp/opencode/t-192/review-r2.md; all three
+taken by the final amend; the reviewer verified every round-1 fix
+real and pinned, the close semantics end to end, the field mapping
+against the real backend and mock, the frozen zones, and re-ran the
+checks):
+
+- P3-1 (the counts: round 1's "correction" undercorrected — the
+  dialog spec adds 24, total +52, suite 1167): corrected in this
+  entry and in the amended commit message (above).
+- P3-2 (the NUL position pinned only where UTF-16 and code points
+  coincide — 'a\0b' answers 1 in both units): the composable test
+  now asserts params['index'] for 'ab\0cd' (2) and the astral prefix
+  '\u{1F600}\0' (1, where the UTF-16 index is 2), and the dialog
+  render test adds a varied index ("position 2"). M26 guards it: a
+  raw-UTF-16-index mutation reddens exactly that test.
+- P3-3 (the D-290 obligation test pinned the re-true, not the WIRE
+  source — both crossings derive like the mirror would): a store test
+  spies `variantGet` to answer a flag contradicting the stored body's
+  derivable emptiness and asserts the fold takes the wire value (the
+  staged answer a REAL pre-spy capture, the D-272 rule). M25 guards
+  it: a hardcoded-flag mutation reddens it (and the crossings).
+
+Round-2 mutations: M25 the wire flag replaced by a hardcoded
+derivation → exactly the new wire-source test (and the crossings);
+M26 the measured index replaced by the raw UTF-16 index → exactly
+the NUL test. Suite at the final amend: 1168 passed. The record is
+closed.

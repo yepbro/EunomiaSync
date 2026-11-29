@@ -3,9 +3,10 @@
 // DB-006, §6.9): the mock-up's #ie-panel-edit field block
 // (docs/prototype/index.html 2677–2689) — the multi-line monospace
 // textarea (the .edit-text primitive, form.css), the live character
-// counter line (.ie-meta), the over-limit warning, and the inert
-// reserved-marker error slot (DB-016's, a later card's feature, kept
-// from the mock-up markup).
+// counter line (.ie-meta), the over-limit warning, and the field
+// error slot (the reserved-marker paragraph of the mock-up markup —
+// the general field-error slot since T-192: a live NUL/reserved
+// verdict or the mapped save refusal renders in it, D-296 reading 3).
 //
 // The counter counts CODE POINTS (countCodePoints — the validator's
 // unit, variant-text.ts), never String.prototype.length's UTF-16
@@ -44,6 +45,7 @@
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VARIANT_TEXT_LIMIT, countCodePoints } from './variant-text'
+import type { FieldMessage } from './useInstructionDraft'
 
 /** The field's live value — the dialog's draft (the fetched stored
  * text, then the typed text). */
@@ -52,6 +54,13 @@ const text = defineModel<string>('text', { required: true })
 /** The text field's placeholder (mode-dependent in the dialog). */
 const props = defineProps<{
   readonly placeholder: string
+  /** The field error (a live NUL/reserved verdict or the mapped save
+   * refusal); null/absent renders nothing — the slot paragraph stays
+   * out of the layout and contributes no flex gap. */
+  readonly error?: FieldMessage | null
+  /** Rests the textarea (the dialog's save in flight — the rule 7
+   * region freezes the whole editable surface). */
+  readonly disabled?: boolean
 }>()
 
 const { t, n } = useI18n()
@@ -73,6 +82,8 @@ const overLimit = computed(() => count.value > VARIANT_TEXT_LIMIT)
 
 const charCount = computed(() => t('library.editor.charCount', { count: n(count.value) }))
 const describedBy = computed(() => `${charCountId} ${overLimitId} ${markerErrorId}`)
+/** The rendered field error (absent = null). */
+const error = computed(() => props.error ?? null)
 </script>
 
 <template>
@@ -81,7 +92,8 @@ const describedBy = computed(() => `${charCountId} ${overLimitId} ${markerErrorI
     rows="8"
     :aria-label="t('library.editor.textLabel')"
     :aria-describedby="describedBy"
-    :aria-invalid="overLimit || undefined"
+    :aria-invalid="overLimit || error !== null || undefined"
+    :disabled="props.disabled ?? false"
     :placeholder="props.placeholder"
     :value="text"
     @input="onInput"
@@ -92,7 +104,9 @@ const describedBy = computed(() => `${charCountId} ${overLimitId} ${markerErrorI
   <p class="visually-hidden" aria-live="polite">
     {{ overLimit ? t('library.editor.overLimit') : '' }}
   </p>
-  <p :id="markerErrorId" class="ps-error" hidden></p>
+  <p :id="markerErrorId" class="ps-error" :hidden="error === null">
+    {{ error !== null ? t(error.key, error.params) : '' }}
+  </p>
   <p class="ie-meta">
     <span :id="charCountId">{{ charCount }}</span>
   </p>

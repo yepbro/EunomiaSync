@@ -1,23 +1,17 @@
 <script setup lang="ts">
 // The instruction editor (T-365, UI-003; the variant actions are
-// T-193's): the mock-up's #edit-dialog (docs/prototype/index.html
-// 2549–2718) on the T-149 dialog contract — BaseModal driven by the
-// owner's Dialog object (the app-level registry's 'library.editor'
-// kind: the "+" cell opens it in the custom mode, the library edit in
-// the instruction mode), size xl. Two-pane window: the variant list on
-// the left (EditorVariantList), the name fields, the custom-mode radio
-// group and the Edit/Preview tabs on the right. Two modes (the
-// payload's `mode`): 'instruction' — the library edit, the full
-// two-pane window; 'custom' — the per-project custom editor of
-// MAIN-007, where the mock-up's .ie-custom class hides the variant
-// list and the name fields and shows the MAIN-034 replace/extend radio
-// group. Save/Cancel are the form's method="dialog" return values,
-// re-emitted as the typed result; History is an inert type="button"
-// (the history panel is the editor's OWN chain — its owner is this
-// editor's future wiring, never the app registry). The create mode's
-// Section select is ported as inert markup (it is the same form in the
-// reference) — the picker logic is T-185's, and .ie-section-field
-// stays display:none outside .ie-create.
+// T-193's; the save and the guarded close are T-192's): the mock-up's
+// #edit-dialog (docs/prototype/index.html 2549–2718) on the T-149
+// dialog contract — BaseModal driven by the owner's Dialog object
+// (the app-level registry's 'library.editor' kind: the "+" cell opens
+// it in the custom mode, the library edit in the instruction mode),
+// size xl. Two-pane window: the variant list on the left
+// (EditorVariantList), the name fields, the custom-mode radio group
+// and the Edit/Preview tabs on the right. Two modes (the payload's
+// `mode`): 'instruction' — the library edit, the full two-pane
+// window; 'custom' — the per-project custom editor of MAIN-007, where
+// the mock-up's .ie-custom class hides the variant list and the name
+// fields and shows the MAIN-034 replace/extend radio group.
 //
 // The data source is the LIBRARY STORE (T-193, D-290 reading 1): the
 // payload names the instruction's id, the variant list derives from
@@ -29,13 +23,35 @@
 // selection through the facade — the tree carries no content by
 // design (D-187); the answer seeds the dialog's draft, token-guarded,
 // the draft clearing first so another variant's text never shows
-// under a new selection. The live draft is the dialog's ONE state
-// (D-262's follow-up): the variant-name input and the text field are
-// controlled models bound to `nameDraft`/`textDraft`; the selected
-// row's list entry overlays the drafts (its name and emptiness follow
-// typing — LIB-036's "live" star gate), every other row reads its
-// stored facts. Unsaved drafts die on selection switch: the save and
-// the unsaved-changes tracking are the later cards'.
+// under a new selection.
+//
+// The live draft is the R5 composable's (T-192, D-296): the
+// window-local `useInstructionDraft` holds the three fields (the
+// instruction name, the variant name, the text), their stored
+// baselines, the unsaved-changes verdict (`isDirty`) and the §6.9
+// live validation (`validate`) — the LIB-002 sentence's inline and
+// live marking, rendered at the fields through the error props. The
+// verdicts never gate the send: Save sends the DIRTY fields —
+// `instruction_update` for the title draft, `variant_update` for the
+// variant name/text (the wire's `null` keeps a stored value) —
+// sequentially, stopping at the first refusal; the typed refusals
+// (`E_VALIDATION`, `E_CONTENT_RESERVED`) map back to the field their
+// envelope names (`refusalToFieldError`), an unfielded one surfaces in
+// BaseModal's error region (UI-011). A successful save re-keys the
+// drafts to the stored truth (the folded title; the variant's stored
+// body through the same `variant_get` read) and closes with 'save'.
+// The custom mode's Save keeps the skeleton's semantics — its save is
+// `assignment_set_custom`, another family's card (D-296 reading 2).
+//
+// Closing with unsaved changes confirms (UI-003): Esc runs BaseModal's
+// owned guard (`beforeClose`), the Cancel button the same flow with
+// its own origin; dirty, the editor's OWN UnsavedChanges dialog opens
+// on top (the app-dialogs registry's recorded internal chain — the
+// owner is this component, through the local useDialog primitive).
+// "Keep editing" and the guard's own Esc keep the window open with
+// the draft intact; "Discard" closes the editor with the origin's
+// result. While a save is in flight the region is one guarded region
+// (rule 7): Save and Cancel rest and Esc is held.
 //
 // The Add flow (LIB-017): the first free "Variant N" (NOCASE against
 // the stored names), then the store action with the chosen source;
@@ -52,13 +68,24 @@ import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
 import type { AppErrorWire } from '../../ipc'
 import { useLibraryStore } from '../../stores/library/store'
+import type { LibraryInstructionRow } from '../../stores/library/types'
 import BaseModal from '../ui/BaseModal.vue'
-import { toResult } from '../ui/useDialog'
+import { toResult, useDialog } from '../ui/useDialog'
 import type { AppDialogOf, AppDialogs } from '../ui/app-dialogs'
 import EditorVariantList, { type VariantAddSource } from './EditorVariantList.vue'
 import type { EditorVariantRow } from './EditorVariantList.vue'
 import EditorFields from './EditorFields.vue'
 import EditorTextTabs from './EditorTextTabs.vue'
+import UnsavedChangesDialog, {
+  type UnsavedChangesPayload,
+  type UnsavedChangesResult,
+} from './UnsavedChangesDialog.vue'
+import {
+  refusalToFieldError,
+  useInstructionDraft,
+  type DraftField,
+  type FieldMessage,
+} from './useInstructionDraft'
 import { firstFreeVariantName } from './variant-names'
 import { outputsNoText } from './variant-text'
 
@@ -116,24 +143,40 @@ function initialVariantId(): string {
 
 const selectedId = ref<string>(initialVariantId())
 
-/** The selected variant's live name draft (the controlled name field). */
-const nameDraft = ref('')
+/**
+ * The window-local draft (the R5 composable): the three fields, the
+ * stored baselines, the unsaved-changes verdict and the §6.9 live
+ * validation. The baselines re-key with the stored truth below — the
+ * instruction name with every rename fold, the variant name on every
+ * selection, the text with the selection fetch. The refs destructure
+ * reactively (they ARE the composable's refs) — the template binds
+ * them like any setup ref.
+ */
+const draft = useInstructionDraft()
+const nameDraft = draft.instructionName
+const variantNameDraft = draft.variantName
+const textDraft = draft.text
+const isDirty = draft.isDirty
+const dirtyFields = draft.dirtyFields
+const keyInstruction = draft.keyInstruction
+const keyVariant = draft.keyVariant
+const keyText = draft.keyText
+const validateDraft = draft.validate
 
-/** The field's live text — the controlled text field; in the custom
- * mode it starts from the payload's custom text (MAIN-007). */
-const textDraft = ref(payload.value.mode === 'custom' ? (payload.value.customText ?? '') : '')
-
-/** The write-path error (UI-011): the refused fetch or write's §7.10
- * envelope, rendered by BaseModal's error region. */
+/** The write-path error (UI-011): the refused fetch's §7.10 envelope,
+ * rendered by BaseModal's error region. Field-mapped save refusals go
+ * to their fields instead (D-296 reading 3). */
 const error = ref<AppErrorWire | null>(null)
 
 /**
  * The selected variant's stored text, fetched per selection (the
- * editor's own variant_get read; §7.10). Token-guarded: only the
- * latest selection's answer may land. The draft clears before the
- * answer arrives — another variant's text must never show under the
- * new selection — so the fill window briefly shows the empty state
- * (the recorded cost of the no-loading-surface posture; the read is a
+ * editor's own variant_get read; §7.10) — the draft's seed on a
+ * selection and the post-save re-key's source (the store serves no
+ * content by design, D-187). Token-guarded: only the latest
+ * selection's answer may land. The draft clears before the answer
+ * arrives — another variant's text must never show under the new
+ * selection — so the fill window briefly shows the empty state (the
+ * recorded cost of the no-loading-surface posture; the read is a
  * local row fetch, milliseconds-range per the bindings contract).
  * A §7.10 envelope rejection surfaces in the error region; a
  * non-envelope rejection is outside the wire contract (a wiring bug)
@@ -156,7 +199,7 @@ async function fetchSelectedText(id: string): Promise<void> {
     if (request === textRequest) error.value = envelope
     return
   }
-  if (request === textRequest) textDraft.value = answer.content
+  if (request === textRequest) keyText(answer.content)
 }
 
 /** The store seam's envelope guard, copied: the shared extraction
@@ -177,23 +220,108 @@ function asAppError(value: unknown): AppErrorWire | null {
     : null
 }
 
-/** Seeds the drafts for a selection: the name from the row (served by
- * the tree), the text cleared until the fetch lands. In the custom
- * mode the text is the payload's stored custom text (MAIN-007) — not
- * a variant body; the selection machinery (and its variant_get read)
- * idles while the list is hidden, and each selection starts with a
- * clean error region. */
+/**
+ * The last refused save's field errors (the mapped refusals, D-296
+ * reading 3) — cleared by the next save attempt, the next selection's
+ * re-key, and any draft edit (a refusal describes a send; the user
+ * editing the form is the fix in motion).
+ */
+const refusals = ref<Partial<Record<DraftField, FieldMessage>>>({})
+
+function clearFieldRefusals(): void {
+  refusals.value = {}
+}
+
+/** Maps one refused write onto its field, or the error region when the
+ * envelope names no editor field. A null error is the store's
+ * non-envelope posture (a wiring bug folded away) — the landed T-193
+ * treatment: nothing presentable to show. A text-mapped refusal also
+ * brings the Edit panel back: its error paragraph lives there, and
+ * Save is reachable while Preview is active — an error rendering into
+ * a hidden panel is no display at all (round-1 review P2-1). */
+function mapRefusal(failure: AppErrorWire | null): void {
+  if (failure === null) return
+  const mapped = refusalToFieldError(failure)
+  if (mapped === null) {
+    error.value = failure
+    return
+  }
+  refusals.value = { [mapped.field]: { key: mapped.key, params: mapped.params } }
+  if (mapped.field === 'text') textTabsRef.value?.showEdit()
+}
+
+/** Any draft edit invalidates the mapped refusals. */
+watch([nameDraft, variantNameDraft, textDraft], () => {
+  clearFieldRefusals()
+})
+
+/**
+ * Seeds the drafts for a selection: the name from the row (served by
+ * the tree), the text cleared until the fetch lands, the refusals and
+ * the error region cleared. In the custom mode the text is the
+ * payload's stored custom text (MAIN-007) — not a variant body; the
+ * selection machinery (and its variant_get read) idles while the list
+ * is hidden, so the custom mode returns before ANY draft moves.
+ */
 function seedDrafts(id: string): void {
-  const variant = instructionRow.value.variants.find((candidate) => candidate.id === id)
-  nameDraft.value = variant?.name ?? ''
-  error.value = null
   if (payload.value.mode === 'custom') return
-  textDraft.value = ''
+  const variant = instructionRow.value.variants.find((candidate) => candidate.id === id)
+  keyVariant(variant?.name ?? '')
+  error.value = null
+  clearFieldRefusals()
   void fetchSelectedText(id)
 }
 
 watch(selectedId, (id) => seedDrafts(id))
-seedDrafts(selectedId.value)
+
+// The opening's keying: the instruction name from the store row (and
+// from every rename fold — a fold replaces the row object, the watch
+// keeps the baseline true); the variant drafts through seedDrafts, or
+// the payload's custom text in the custom mode (MAIN-007).
+keyInstruction(instructionRow.value.title)
+watch(
+  () => instructionRow.value.title,
+  (title) => keyInstruction(title),
+)
+if (payload.value.mode === 'custom') {
+  keyText(payload.value.customText ?? '')
+  error.value = null
+} else {
+  seedDrafts(selectedId.value)
+}
+
+/**
+ * The §6.9 live verdicts (LIB-002's "validation is inline and live"),
+ * recomputed as the drafts type. The uniqueness clauses' contexts come
+ * from the store row: the OTHER visible instructions' titles (§6.9's
+ * "unique among visible instructions" — hidden rows do not count),
+ * the selected variant's sibling names.
+ */
+const verdicts = computed(() =>
+  validateDraft({
+    instructionNames: library.rows
+      .filter(
+        (row): row is LibraryInstructionRow =>
+          row.kind === 'instruction' &&
+          row.state === 'active' &&
+          row.id !== instructionRow.value.id,
+      )
+      .map((row) => row.title),
+    variantNames: instructionRow.value.variants
+      .filter((variant) => variant.id !== selectedId.value)
+      .map((variant) => variant.name),
+  }),
+)
+
+/** The fields' rendered errors: the mapped refusal (the authoritative
+ * word on the last send) over the live verdict. */
+const nameError = computed<FieldMessage | null>(
+  () => refusals.value.instructionName ?? verdicts.value.instructionName,
+)
+const variantNameError = computed<FieldMessage | null>(
+  () => refusals.value.variantName ?? verdicts.value.variantName,
+)
+const textError = computed<FieldMessage | null>(() => refusals.value.text ?? verdicts.value.text)
 
 /**
  * The variant rows in DISPLAY order — LIB-002's rule "the main
@@ -217,7 +345,7 @@ const variantRows = computed<readonly EditorVariantRow[]>(() => {
     const selected = variant.id === selectedId.value
     return {
       id: variant.id,
-      name: selected ? nameDraft.value : variant.name,
+      name: selected ? variantNameDraft.value : variant.name,
       main: variant.isMain,
       isEmpty: selected ? outputsNoText(textDraft.value) : variant.isEmpty,
     }
@@ -227,6 +355,7 @@ const variantRows = computed<readonly EditorVariantRow[]>(() => {
 
 const variantListRef = useTemplateRef<InstanceType<typeof EditorVariantList>>('variantList')
 const fieldsRef = useTemplateRef<InstanceType<typeof EditorFields>>('fields')
+const textTabsRef = useTemplateRef<InstanceType<typeof EditorTextTabs>>('textTabs')
 
 /**
  * The Add flow (LIB-017): the first free "Variant N" against the
@@ -237,6 +366,7 @@ const fieldsRef = useTemplateRef<InstanceType<typeof EditorFields>>('fields')
  * surfaces in the error region and touches nothing.
  */
 async function onAdd(source: VariantAddSource): Promise<void> {
+  if (saving.value) return
   error.value = null
   const name = firstFreeVariantName(
     instructionRow.value.variants.map((variant) => variant.name),
@@ -263,6 +393,7 @@ async function onAdd(source: VariantAddSource): Promise<void> {
  * the fold, and focus must not drop to body.
  */
 async function onMakeMain(id: string): Promise<void> {
+  if (saving.value) return
   error.value = null
   const outcome = await library.setVariantMain(id)
   if (!outcome.ok) {
@@ -271,6 +402,156 @@ async function onMakeMain(id: string): Promise<void> {
   }
   variantListRef.value?.focusRow(id)
 }
+
+// --- The save flow (T-192; D-296 readings 1–3) ------------------------------
+
+/** A save is in flight — the whole region is one guarded region
+ * (rule 7): the editable surface (the name fields, the text field,
+ * the variant list's controls) rests with Save and Cancel, Esc is
+ * held, and the intents are gated until the commands settle. */
+const saving = ref(false)
+
+/** The selection intent, gated while a save is in flight: the drafts
+ * must not re-key under a write. */
+function onSelect(id: string): void {
+  if (saving.value) return
+  selectedId.value = id
+}
+
+/**
+ * Saves the dirty fields (D-296 reading 1): `instruction_update` for
+ * the title draft when it differs from the store row's title,
+ * `variant_update` for the selected variant's dirty fields (the wire's
+ * `null` keeps a stored value), sequentially — a refusal stops the
+ * sequence at its field (the typed `E_VALIDATION`/`E_CONTENT_RESERVED`
+ * mapping; the unfielded one takes the error region) and the other
+ * entity is not sent. A full success re-keys the drafts to the stored
+ * truth and closes with 'save'. The custom mode keeps the skeleton's
+ * close semantics — its save is `assignment_set_custom`, another
+ * family's card (D-296 reading 2). The variant identity is captured
+ * ONCE before the awaits: the region is frozen while saving, and the
+ * re-key must target the entity that was saved even if a stale intent
+ * ever slipped through.
+ */
+async function onSave(): Promise<void> {
+  if (payload.value.mode === 'custom') {
+    props.dialog.hide('save')
+    return
+  }
+  if (saving.value) return
+  saving.value = true
+  const savedVariantId = selectedId.value
+  try {
+    error.value = null
+    clearFieldRefusals()
+    const dirty = dirtyFields.value
+    if (dirty.instructionName) {
+      const outcome = await library.updateInstruction(instructionRow.value.id, nameDraft.value)
+      if (!outcome.ok) {
+        mapRefusal(outcome.error)
+        return
+      }
+      // The fold replaced the row: the trimmed stored title is the
+      // draft's new truth (a padded send converges to it).
+      keyInstruction(instructionRow.value.title)
+    }
+    if (dirty.variantName || dirty.text) {
+      const outcome = await library.updateVariant(
+        savedVariantId,
+        dirty.variantName ? variantNameDraft.value : null,
+        dirty.text ? textDraft.value : null,
+      )
+      if (!outcome.ok) {
+        mapRefusal(outcome.error)
+        return
+      }
+      // The re-key to the stored truth: the folded name rides the
+      // tree; the stored body re-reads through the editor's own
+      // variant_get (the store serves no content, D-187) — the same
+      // token-guarded fetch a selection uses.
+      const stored = instructionRow.value.variants.find((variant) => variant.id === savedVariantId)
+      keyVariant(stored?.name ?? '')
+      await fetchSelectedText(savedVariantId)
+    }
+    props.dialog.hide('save')
+  } finally {
+    saving.value = false
+  }
+}
+
+/** Enter in a one-line text field saves (LIB-002's own sentence; the
+ * ProjectSettingsDialog precedent): the form-level keydown sees
+ * bubbled events and filters the target — the textarea keeps its
+ * newlines, the radios and select keep Enter. */
+function onFormKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter') return
+  const target = event.target
+  if (!(target instanceof HTMLInputElement) || target.type !== 'text') return
+  event.preventDefault()
+  void onSave()
+}
+
+// --- The guarded close (UI-003; D-296 reading 4) ----------------------------
+
+/**
+ * The editor's OWN unsaved-changes dialog (the app-dialogs registry's
+ * recorded internal chain — the owner is this component, through the
+ * local useDialog primitive; the local owner reads the typed result
+ * without a promise).
+ */
+const unsaved = useDialog<UnsavedChangesPayload, UnsavedChangesResult>()
+
+/** The close path the guard was opened from — Discard closes the
+ * editor with the origin's result. */
+let closeOrigin: 'cancel' | 'close' = 'close'
+
+/** Opens the guard dialog for one close path. */
+function openUnsavedGuard(origin: 'cancel' | 'close'): void {
+  closeOrigin = origin
+  unsaved.show(undefined)
+}
+
+/**
+ * The Cancel button's close flow: clean → close with 'cancel' right
+ * away; dirty → the guard opens. (Rests while a save is in flight —
+ * the button is disabled with the same guard.)
+ */
+function closeFromCancel(): void {
+  if (saving.value) return
+  if (!isDirty.value) {
+    props.dialog.hide('cancel')
+    return
+  }
+  openUnsavedGuard('cancel')
+}
+
+/**
+ * The Esc guard (BaseModal's beforeClose, the owned key flow): clean
+ * → close (BaseModal closes; the '' result maps to 'close'); dirty →
+ * the guard opens and the flow parks with the editor open; in flight
+ * → held (rule 7). The native submit path is gone (all action buttons
+ * are type="button"), so this guard covers every close but the
+ * buttons' own.
+ */
+const beforeClose = (): boolean => {
+  if (saving.value) return false
+  if (!isDirty.value) return true
+  openUnsavedGuard('close')
+  return false
+}
+
+/**
+ * The guard's typed verdicts: 'keep' and the guard's own Esc
+ * ('close') keep the editor open with the draft intact; 'discard'
+ * closes the editor with the ORIGIN's result — the owner sees the
+ * outcome the user asked for.
+ */
+watch(
+  () => unsaved.result,
+  (verdict) => {
+    if (verdict === 'discard') props.dialog.hide(closeOrigin)
+  },
+)
 
 const title = computed(() =>
   payload.value.mode === 'custom'
@@ -311,9 +592,10 @@ const onClose = (raw: string): void => {
     size="xl"
     :labelled-by="titleId"
     :error="error"
+    :before-close="beforeClose"
     @close="onClose"
   >
-    <form method="dialog" novalidate>
+    <form method="dialog" novalidate @keydown="onFormKeydown">
       <h2 :id="titleId">{{ title }}</h2>
 
       <div class="ie-body" :class="bodyClass">
@@ -321,7 +603,8 @@ const onClose = (raw: string): void => {
           ref="variantList"
           :variants="variantRows"
           :selected-id="selectedId"
-          @select="selectedId = $event"
+          :disabled="saving"
+          @select="onSelect"
           @make-main="onMakeMain"
           @add="onAdd"
         />
@@ -339,8 +622,11 @@ const onClose = (raw: string): void => {
 
           <EditorFields
             ref="fields"
-            v-model:variant-name="nameDraft"
-            :instruction-name="instructionRow.title"
+            v-model:instruction-name="nameDraft"
+            v-model:variant-name="variantNameDraft"
+            :name-error="nameError"
+            :variant-name-error="variantNameError"
+            :disabled="saving"
           />
 
           <!-- Custom-instruction mode only (.ie-custom): how the
@@ -378,16 +664,50 @@ const onClose = (raw: string): void => {
             </p>
           </div>
 
-          <EditorTextTabs v-model:text="textDraft" :placeholder="placeholder" />
+          <EditorTextTabs
+            ref="textTabs"
+            v-model:text="textDraft"
+            :placeholder="placeholder"
+            :text-error="textError"
+            :field-disabled="saving"
+          />
         </div>
       </div>
 
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost">{{ t('library.editor.history') }}</button>
         <span class="spacer"></span>
-        <button value="cancel" class="btn btn-ghost">{{ t('library.editor.cancel') }}</button>
-        <button value="save" class="btn btn-primary">{{ t('library.editor.save') }}</button>
+        <!-- Both action buttons leave the native submit path (the
+             ProjectSettingsDialog shape): the save is async and must
+             keep the window open until the commands settle, and the
+             close-with-unsaved-changes confirmation (UI-003) needs the
+             guarded flow, not a native close. Both rest while a save
+             is in flight (rule 7's one guarded region; Esc is held by
+             the beforeClose prop). -->
+        <button
+          type="button"
+          value="cancel"
+          class="btn btn-ghost"
+          :disabled="saving"
+          @click="closeFromCancel"
+        >
+          {{ t('library.editor.cancel') }}
+        </button>
+        <button
+          type="button"
+          value="save"
+          class="btn btn-primary"
+          :disabled="saving"
+          @click="onSave"
+        >
+          {{ t('library.editor.save') }}
+        </button>
       </div>
     </form>
   </BaseModal>
+
+  <!-- The editor's internal chain (the registry's recorded exclusion):
+       the unsaved-changes guard opens on top of the editor while it
+       stays mounted. -->
+  <UnsavedChangesDialog v-if="unsaved.open" :dialog="unsaved" />
 </template>

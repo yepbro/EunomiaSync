@@ -7,13 +7,15 @@ export type UnsavedChangesResult = 'keep' | 'discard' | 'close'
 </script>
 
 <script setup lang="ts">
-// The unsaved-changes guard (T-365, UI-010): the mock-up's
-// #unsaved-dialog (docs/prototype/index.html 2719–2732) on the T-149
-// dialog contract — BaseModal driven by the owner's Dialog object.
-// Opened from the editor's Cancel/Esc when something changed. No
-// behavior: the guard never fires here (change tracking is a behavior
-// card's, T-189's family); Keep editing/Discard are the form's
-// method="dialog" return values, re-emitted as the typed result.
+// The unsaved-changes guard (T-365, UI-010/UI-003; wired by T-192):
+// the mock-up's #unsaved-dialog (docs/prototype/index.html 2719–2732)
+// on the T-149 dialog contract — BaseModal driven by the owner's
+// Dialog object. The OWNER is the instruction editor (the app-dialogs
+// registry's recorded internal chain): it opens the guard when a
+// close path runs against a dirty draft, and reads the typed result —
+// "Keep editing" and the guard's own Esc keep the editor open,
+// "Discard" closes it. Keep/Discard are the form's method="dialog"
+// return values, re-emitted as the typed result.
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'

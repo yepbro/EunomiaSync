@@ -2,25 +2,37 @@
 // The instruction editor's name fields (T-365, UI-003, LIB-002): the
 // mock-up's #ie-fields block (docs/prototype/index.html 2616–2640) —
 // the separate "Instruction name" and "Variant name" inputs with
-// their inline error paragraphs. No validation here: the error
-// paragraphs keep the mock-up's markup hidden until the validation
-// card lands. The variant-name field is CONTROLLED (T-193, the
-// D-262 dialog-wiring follow-up): the dialog owns the live draft —
-// the LIB-036 star gate reads it as typed — so the field binds
-// `v-model:variant-name` instead of keeping child-local state (the
-// child-local draft and its equal-text swap limitation die with this
-// change). The instruction name stays a plain prop (no gate reads
-// it). `focusVariantName()` is the dialog's add-flow seam: the demo
-// focuses the name input and selects its text after adding a variant
-// (a variant is added to be edited). The .ps-input/.ps-error styles
-// live in src/styles/form.css (the shared form primitives).
-import { useId, useTemplateRef } from 'vue'
+// their inline error paragraphs. Both fields are CONTROLLED (the
+// variant name since T-193's D-262 follow-up; the instruction name
+// joins in T-192 — the save flow's dirty gate reads its draft, so a
+// child-local value would fork the draft): the dialog owns the live
+// drafts (the R5 composable), the fields render and report. The
+// verdicts arrive as props (the dialog's live computeds over the
+// composable plus the save refusals mapped to their fields,
+// T-192/D-296 reading 3) and wire the aria-invalid/aria-describedby
+// pair — the SettingsGeneralTab shape: only the rendered notes join
+// the describedby list, in DOM order. `focusVariantName()` is the
+// dialog's add-flow seam: the demo focuses the name input and
+// selects its text after adding a variant (a variant is added to be
+// edited). The .ps-input/.ps-error styles live in src/styles/form.css
+// (the shared form primitives).
+import { computed, useId, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { FieldMessage } from './useInstructionDraft'
 
-defineProps<{
-  /** The instruction name field's value (the store row's title). */
-  readonly instructionName: string
+const props = defineProps<{
+  /** The instruction name's field error (a live verdict or a mapped
+   * save refusal); null renders nothing. */
+  readonly nameError: FieldMessage | null
+  /** The variant name's field error; null renders nothing. */
+  readonly variantNameError: FieldMessage | null
+  /** Rests both inputs while the dialog's save is in flight (the
+   * rule 7 region — the whole editable surface freezes). */
+  readonly disabled?: boolean
 }>()
+
+/** The instruction name field's live value — the composable's draft. */
+const instructionName = defineModel<string>('instructionName', { required: true })
 
 /** The variant name field's live value — the dialog's draft (the
  * selected variant's stored name, then the typed text). */
@@ -34,6 +46,17 @@ const variantNameId = useId()
 const variantNameErrorId = useId()
 
 const variantNameInput = useTemplateRef<HTMLInputElement>('variantNameInput')
+
+/** The aria-describedby lists: only the rendered notes (undefined
+ * renders no attribute at all). */
+const nameDescribedBy = computed(() => (props.nameError !== null ? nameErrorId : undefined))
+const variantNameDescribedBy = computed(() =>
+  props.variantNameError !== null ? variantNameErrorId : undefined,
+)
+
+function onInstructionNameInput(event: Event) {
+  instructionName.value = (event.target as HTMLInputElement).value
+}
 
 function onVariantNameInput(event: Event) {
   variantName.value = (event.target as HTMLInputElement).value
@@ -60,9 +83,14 @@ defineExpose({ focusVariantName })
         autocomplete="off"
         maxlength="200"
         :value="instructionName"
-        :aria-describedby="nameErrorId"
+        :aria-invalid="nameError !== null"
+        :aria-describedby="nameDescribedBy"
+        :disabled="props.disabled ?? false"
+        @input="onInstructionNameInput"
       />
-      <p :id="nameErrorId" class="ps-error" hidden></p>
+      <p v-if="nameError !== null" :id="nameErrorId" class="ps-error">
+        {{ t(nameError.key, nameError.params) }}
+      </p>
     </div>
     <div class="ie-field">
       <label class="field-label" :for="variantNameId">
@@ -76,10 +104,14 @@ defineExpose({ focusVariantName })
         autocomplete="off"
         maxlength="100"
         :value="variantName"
-        :aria-describedby="variantNameErrorId"
+        :aria-invalid="variantNameError !== null"
+        :aria-describedby="variantNameDescribedBy"
+        :disabled="props.disabled ?? false"
         @input="onVariantNameInput"
       />
-      <p :id="variantNameErrorId" class="ps-error" hidden></p>
+      <p v-if="variantNameError !== null" :id="variantNameErrorId" class="ps-error">
+        {{ t(variantNameError.key, variantNameError.params) }}
+      </p>
     </div>
   </div>
 </template>

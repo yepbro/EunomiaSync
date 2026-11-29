@@ -56,6 +56,10 @@ const props = defineProps<{
   readonly variants: readonly EditorVariantRow[]
   /** The selected row's id (the dialog's local state — R5). */
   readonly selectedId: string
+  /** Rests the rows' controls while the dialog's save is in flight
+   * (the rule 7 region: a click here would re-key the drafts under a
+   * write, and a make-main fold could order against it). */
+  readonly disabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -146,6 +150,7 @@ defineExpose({ focusRow })
           :class="row.isEmpty ? 'ie-variant-item ie-variant-empty' : 'ie-variant-item'"
           :aria-pressed="row.id === props.selectedId"
           :title="row.isEmpty ? t('library.editor.variantEmptyTitle') : row.name"
+          :disabled="props.disabled ?? false"
           @click="emit('select', row.id)"
         >
           <span v-if="row.isEmpty" class="empty-mark" aria-hidden="true"></span>
@@ -163,7 +168,7 @@ defineExpose({ focusRow })
         <button
           type="button"
           class="cell-icon cell-icon--main"
-          :disabled="isStarBlocked(row)"
+          :disabled="(props.disabled ?? false) || isStarBlocked(row)"
           :title="starTitle(row)"
           :aria-label="starTitle(row)"
           @click="emit('makeMain', row.id)"
@@ -196,6 +201,7 @@ defineExpose({ focusRow })
           type="button"
           class="btn btn-ghost"
           :title="t('library.editor.addCopyTitle')"
+          :disabled="props.disabled ?? false"
           @click="emit('add', 'copy_main')"
         >
           {{ t('library.editor.addCopy') }}
@@ -204,6 +210,7 @@ defineExpose({ focusRow })
           type="button"
           class="btn btn-ghost"
           :title="t('library.editor.addEmptyTitle')"
+          :disabled="props.disabled ?? false"
           @click="emit('add', 'empty')"
         >
           {{ t('library.editor.addEmpty') }}

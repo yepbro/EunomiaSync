@@ -30,6 +30,7 @@ import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
 import MarkdownPreview from '../ui/MarkdownPreview.vue'
 import VariantTextField from './VariantTextField.vue'
+import type { FieldMessage } from './useInstructionDraft'
 
 /** The markdown_preview payload — the real wire type via the facade. */
 type PreviewPayload = Awaited<ReturnType<typeof ipc.commands.markdownPreview>>
@@ -41,6 +42,12 @@ const text = defineModel<string>('text', { required: true })
 const props = defineProps<{
   /** The text field's placeholder (mode-dependent in the dialog). */
   readonly placeholder: string
+  /** The text field's error (the dialog's live verdict / mapped
+   * refusal), passed through to the field's error slot. */
+  readonly textError?: FieldMessage | null
+  /** Rests the textarea while the dialog's save is in flight (the
+   * rule 7 region — the whole editable surface freezes). */
+  readonly fieldDisabled?: boolean
 }>()
 
 const { t } = useI18n()
@@ -52,6 +59,19 @@ const previewPanelId = useId()
 
 /** Which panel is open; Edit is the mock-up's initial tab. */
 const activeTab = ref<'edit' | 'preview'>('edit')
+
+/**
+ * Brings the Edit panel back — the dialog's seam for a text-mapped
+ * save refusal: the error paragraph lives in the Edit panel, and Save
+ * is reachable while Preview is active, so the refusal would render
+ * into a hidden panel (round-1 review P2-1). The tab is the user's
+ * state; only this refusal path moves it.
+ */
+function showEdit(): void {
+  activeTab.value = 'edit'
+}
+
+defineExpose({ showEdit })
 
 /** The last markdown_preview answer: empty until the first open. */
 const previewHtml = ref('')
@@ -120,7 +140,12 @@ watch(text, () => {
     :aria-labelledby="editTabId"
     :hidden="activeTab !== 'edit'"
   >
-    <VariantTextField v-model:text="text" :placeholder="props.placeholder" />
+    <VariantTextField
+      v-model:text="text"
+      :placeholder="props.placeholder"
+      :error="props.textError ?? null"
+      :disabled="props.fieldDisabled ?? false"
+    />
   </div>
 
   <div

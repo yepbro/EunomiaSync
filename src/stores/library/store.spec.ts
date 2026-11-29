@@ -27,6 +27,7 @@ import { mockState, resetMockState } from '../../ipc/mock/state'
 import { FIXTURE_PROFILE_M, type FixtureProfile } from '../../ipc/fixtures/generator'
 import { useProjectsStore } from '../projects/store'
 import { useLibraryStore } from './store'
+import type { LibraryInstructionRow } from './types'
 
 /** A small pinned world: 4 projects (last one archived), 3
  * instructions with two variants each, NO pre-seeded assignments —
@@ -835,6 +836,204 @@ describe('useLibraryStore.setVariantMain', () => {
     expect(error?.params['value']).toBe(created.id)
     expect(error?.params['reason']).toBe('an empty variant cannot be made the main variant')
     expect(JSON.stringify(store.byId.get(instruction.id))).toBe(before)
+  })
+})
+
+describe('useLibraryStore.updateInstruction (T-192)', () => {
+  it('the rename folds the answered row at its position — title, variants and labels kept', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const index = store.rows.findIndex((row) => row.id === instruction.id)
+    const before = storeInstruction(store, instruction.id)
+    const variants = JSON.stringify(before.variants)
+    const labels = JSON.stringify(before.labels)
+
+    const outcome = await store.updateInstruction(instruction.id, '  Renamed rule  ')
+
+    expect(outcome).toEqual({ ok: true })
+    const rows = store.rows
+    expect(rows.findIndex((row) => row.id === instruction.id)).toBe(index)
+    const after = storeInstruction(store, instruction.id)
+    // The stored (trimmed) name — the command's own trim, folded back.
+    expect(after.title).toBe('Renamed rule')
+    expect(JSON.stringify(after.variants)).toBe(variants)
+    expect(JSON.stringify(after.labels)).toBe(labels)
+  })
+
+  it('the verified no-op answers the unchanged row — the fold converges to the same bytes', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const before = JSON.stringify(store.byId.get(instruction.id))
+
+    const outcome = await store.updateInstruction(instruction.id, instruction.title)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(JSON.stringify(store.byId.get(instruction.id))).toBe(before)
+  })
+
+  it('a committed rename is newer than an in-flight read — the fold survives', async () => {
+    // The generation pin's instruction_update twin (the D-272 trap):
+    // a read holding a pre-write snapshot must not bury the rename
+    // when it settles last. The stale payload is a REAL pre-write
+    // answer captured before the spy.
+    const real = ipc.commands.libraryGet
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+
+    const preWrite = await real(true)
+    let releasePreWrite!: (value: LibraryGetResultWire) => void
+    const gate = new Promise<LibraryGetResultWire>((resolve) => {
+      releasePreWrite = resolve
+    })
+    let gated = true
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation((includeHidden) => {
+      if (gated) {
+        gated = false
+        return gate
+      }
+      return real(includeHidden)
+    })
+
+    const inFlight = store.load() // holds the pre-write picture
+    const outcome = await store.updateInstruction(instruction.id, 'Late rename')
+    expect(outcome).toEqual({ ok: true })
+    expect(storeInstruction(store, instruction.id).title).toBe('Late rename')
+
+    releasePreWrite(preWrite)
+    await inFlight
+
+    // The stale install skipped: the renamed title still stands.
+    expect(storeInstruction(store, instruction.id).title).toBe('Late rename')
+  })
+
+  it('a refusal returns the envelope naming the field and touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const before = JSON.stringify(store.rows)
+
+    // A NOCASE twin among the visible instructions: the command's own
+    // uniqueness refusal.
+    const first = store.rows.find(
+      (row): row is LibraryInstructionRow =>
+        row.kind === 'instruction' && row.id !== instruction.id,
+    )
+    if (first === undefined) throw new Error('world has one instruction row only')
+    const outcome = await store.updateInstruction(instruction.id, first.title.toUpperCase())
+
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? null : outcome.error
+    expect(error?.code).toBe('E_VALIDATION')
+    expect(error?.params['field']).toBe('name')
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
+describe('useLibraryStore.updateVariant (T-192)', () => {
+  it('the name fold lands, and the isEmpty flag re-trues from the wire verdict (D-290 obligation)', async () => {
+    // D-290 reading 7's forward obligation: the record serves no flag,
+    // so the fold re-trues `isEmpty` from `variant_get`'s own
+    // `is_empty` — both crossings, the one the copy arm's inheritance
+    // goes stale without.
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+
+    // Crossing 1: a filled copy (inherited not-empty) emptied through
+    // this action — the flag must go TRUE with the stored bytes.
+    const copy = await ipc.commands.variantCreate(instruction.id, 'Copy', 'copy_main')
+    await store.load()
+    const emptied = await store.updateVariant(copy.id, null, '')
+    expect(emptied).toEqual({ ok: true })
+    const afterEmpty = storeInstruction(store, instruction.id).variants.find(
+      (variant) => variant.id === copy.id,
+    )
+    expect(afterEmpty?.isEmpty).toBe(true)
+    expect(afterEmpty?.name).toBe('Copy')
+
+    // Crossing 2: an empty variant filled through this action — the
+    // flag must go FALSE.
+    const filled = await store.updateVariant(copy.id, null, 'Now it has a body.')
+    expect(filled).toEqual({ ok: true })
+    const afterFill = storeInstruction(store, instruction.id).variants.find(
+      (variant) => variant.id === copy.id,
+    )
+    expect(afterFill?.isEmpty).toBe(false)
+  })
+
+  it('the flag comes from the WIRE verdict, not a local derivation (D-296 reading 7)', async () => {
+    // The obligation's justification: the lifted outputsNoText mirror
+    // disagrees with the backend on one built-form edge, so the fold
+    // consumes variant_get's own answer. The spy stages a flag that
+    // CONTRADICTS the stored body's derivable emptiness — a derivation
+    // refactor (or a stale mirror) would fold `false`; the wire value
+    // must win. The staged answer is a REAL pre-spy capture (the
+    // D-272 trap rule: no mockImplementation re-enters its own spy).
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const alternative = someAlternative(instruction)
+    await store.updateVariant(alternative.id, null, 'A body with content.')
+    const real = await ipc.commands.variantGet(alternative.id)
+
+    vi.spyOn(ipc.commands, 'variantGet').mockResolvedValueOnce({ ...real, is_empty: true })
+    const outcome = await store.updateVariant(alternative.id, null, 'A body with content.')
+
+    expect(outcome).toEqual({ ok: true })
+    const row = storeInstruction(store, instruction.id).variants.find(
+      (variant) => variant.id === alternative.id,
+    )
+    // The wire's verdict folded, not the derivable one.
+    expect(row?.isEmpty).toBe(true)
+  })
+
+  it('a padded name send folds to the stored trimmed name', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const alternative = someAlternative(instruction)
+
+    const outcome = await store.updateVariant(alternative.id, '  Padded  ', null)
+
+    expect(outcome).toEqual({ ok: true })
+    const row = storeInstruction(store, instruction.id).variants.find(
+      (variant) => variant.id === alternative.id,
+    )
+    expect(row?.name).toBe('Padded')
+  })
+
+  it('a text-only send keeps the name (the wire patch semantics)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const alternative = someAlternative(instruction)
+
+    const outcome = await store.updateVariant(alternative.id, null, 'A fresh body.')
+
+    expect(outcome).toEqual({ ok: true })
+    const row = storeInstruction(store, instruction.id).variants.find(
+      (variant) => variant.id === alternative.id,
+    )
+    expect(row?.name).toBe(alternative.name)
+  })
+
+  it('a refusal returns the envelope naming the field and touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const alternative = someAlternative(instruction)
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.updateVariant(alternative.id, '   ', null)
+
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? null : outcome.error
+    expect(error?.code).toBe('E_VALIDATION')
+    expect(error?.params['field']).toBe('variant_name')
+    expect(JSON.stringify(store.rows)).toBe(before)
   })
 })
 

@@ -83,6 +83,8 @@ async function openEditor(
   wrapper: VueWrapper
   store: ReturnType<typeof useLibraryStore>
   row: LibraryInstructionRow
+  /** The dialog state (the typed result reads ride it). */
+  dialog: EditorDialog
 }> {
   const store = useLibraryStore()
   await store.load()
@@ -104,7 +106,7 @@ async function openEditor(
   await flushPromises()
   mounted.push(wrapper)
   dialogs.push(dialog)
-  return { wrapper, store, row }
+  return { wrapper, store, row, dialog }
 }
 
 /** The dialog's variant list rows — the select buttons in display
@@ -595,5 +597,631 @@ describe('InstructionEditorDialog — the fetch rejection outside the wire contr
     } finally {
       nodeProcess.process.off('unhandledRejection', onUnhandled)
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T-192: the save flow, the field-level refusals, and the guarded
+// close (D-296). The same fixture world as the T-193 battery: the
+// dialog over the store, the mock behind it, every write assertion
+// drained with settleUntil.
+// ---------------------------------------------------------------------------
+
+/** The instruction-name input (EditorFields' first field). */
+const instructionNameInput = (wrapper: VueWrapper) => wrapper.findAll('input[type="text"]')[0]!
+
+/** The action button by its value (Save/Cancel; both type="button"
+ * since T-192 — the async save and the guarded close cannot survive a
+ * native submit). */
+const buttonByValue = (wrapper: VueWrapper, value: string) =>
+  wrapper.findAll('button').find((button) => button.attributes('value') === value)
+
+/** The unsaved-changes guard's dialog element (the editor's own
+ * chain — mounted on top of the editor while it stays open). */
+const guardDialog = (wrapper: VueWrapper) =>
+  wrapper
+    .findAll('dialog')
+    .find((dialog) => dialog.element.querySelector('h2')?.textContent === 'Unsaved changes')
+    ?.element as HTMLDialogElement | undefined
+
+/** The guard's verdict button (keep/discard). */
+const guardButton = (wrapper: VueWrapper, value: string) =>
+  wrapper
+    .findAll('dialog')
+    .find((dialog) => dialog.element.querySelector('h2')?.textContent === 'Unsaved changes')
+    ?.findAll('button')
+    .find((button) => button.attributes('value') === value)
+
+const storedInstruction = (id: string) => {
+  const row = mockState().library.find((item) => item.kind === 'instruction' && item.id === id)
+  if (row === undefined || row.kind !== 'instruction') throw new Error('row left the mock world')
+  return row
+}
+
+describe('InstructionEditorDialog — the structural test (T-186 criterion)', () => {
+  it('the variant list left, the fields right, the ARIA tabs, the action buttons, switching by click', async () => {
+    const { wrapper } = await openEditor()
+
+    // The two panes: the variant list rides .ie-variants and precedes
+    // the fields block (.ie-main) — the mock-up's left/right order.
+    const list = wrapper.get('.ie-variants')
+    const main = wrapper.get('.ie-main')
+    expect(
+      list.element.compareDocumentPosition(main.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    // The right pane's fields: the instruction name and the variant
+    // name inputs, prefilled from the store row's facts.
+    expect((instructionNameInput(wrapper).element as HTMLInputElement).value).toBe(
+      payloadRow().title,
+    )
+    expect((variantNameInput(wrapper).element as HTMLInputElement).value).toBe('Main')
+
+    // The Edit/Preview ARIA tabs: the tablist, two tabs, the selected
+    // state, the two panels named by the tabs.
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs.map((tab) => tab.text())).toEqual(['Edit', 'Preview'])
+    expect(tabs[0]!.attributes('aria-selected')).toBe('true')
+    expect(tabs[1]!.attributes('aria-selected')).toBe('false')
+    const panels = wrapper.findAll('[role="tabpanel"]')
+    expect(panels).toHaveLength(2)
+    expect(panels[0]!.attributes('aria-labelledby')).toBe(tabs[0]!.attributes('id'))
+    expect(panels[1]!.attributes('aria-labelledby')).toBe(tabs[1]!.attributes('id'))
+
+    // The action row: Save / Cancel / History — and the save/close
+    // pair is type="button" (the native submit path is gone: the async
+    // save and the guarded close need it, D-296 readings 1/4).
+    const history = wrapper.findAll('button').find((button) => button.text() === 'History')
+    expect(history?.attributes('type')).toBe('button')
+    const cancel = buttonByValue(wrapper, 'cancel')
+    const save = buttonByValue(wrapper, 'save')
+    expect(cancel?.attributes('type')).toBe('button')
+    expect(save?.attributes('type')).toBe('button')
+    expect((cancel?.element as HTMLButtonElement | undefined)?.disabled).toBe(false)
+    expect((save?.element as HTMLButtonElement | undefined)?.disabled).toBe(false)
+
+    // Switching by click: the alternative row takes the selection, the
+    // drafts re-key to its stored facts (the R5 id state; the fetched
+    // body lands in the field).
+    const alternative = variantsOf(useLibraryStore(), payloadRow().id)[1]!
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    expect(pressedIndex(wrapper)).toBe(1)
+    expect((variantNameInput(wrapper).element as HTMLInputElement).value).toBe(alternative.name)
+  })
+})
+
+/** The picked instruction's id for the current world (the first row
+ * the openEditor default picks). */
+function payloadRow(): LibraryInstructionRow {
+  const store = useLibraryStore()
+  const row = store.rows.find((item): item is LibraryInstructionRow => item.kind === 'instruction')
+  if (row === undefined) throw new Error('world has no instruction row')
+  return row
+}
+
+describe('InstructionEditorDialog — the save flow (T-192, D-296 reading 1)', () => {
+  it('Save sends the dirty fields and closes with "save" — the stored bytes and the tree agree', async () => {
+    const { wrapper, store, row, dialog } = await openEditor()
+
+    await instructionNameInput(wrapper).setValue('Renamed by save')
+    await wrapper.get('textarea').setValue('Saved body line.\nSecond line.')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    // The flow settles when the WINDOW resolves — a stored-fact
+    // predicate can pass mid-flow (the title fold lands before the
+    // variant command, the re-key and the close).
+    await settleUntil(() => dialog.result !== null)
+
+    // The stored bytes: the rename stored (trimmed), the text stored,
+    // and the CRLF pasted into the field folds to LF (§6.9's save
+    // clause — the backend's own normalization).
+    const stored = storedInstruction(row.id)
+    expect(stored.title).toBe('Renamed by save')
+    const mainStored = stored.variants.find((variant) => variant.id === row.variants[0]!.id)
+    expect(mainStored?.content).toBe('Saved body line.\nSecond line.')
+
+    // The tree folded: the store row carries the rename.
+    expect(storeInstruction(store, row.id).title).toBe('Renamed by save')
+
+    // The window closed with the typed result.
+    expect(dialog.result).toBe('save')
+  })
+
+  it('a CRLF paste saves folded and the send carries the fold — the stored truth is LF', async () => {
+    const { wrapper, row, dialog } = await openEditor()
+    const alternative = row.variants[1]!
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('textarea').setValue('First\r\nSecond\r\n')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => dialog.result !== null)
+    const stored = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === alternative.id,
+    )
+    expect(stored?.content).toBe('First\nSecond\n')
+    expect(dialog.result).toBe('save')
+  })
+
+  it('a clean Save closes immediately — no command, no guard', async () => {
+    const { wrapper, store, row, dialog } = await openEditor()
+    const updateSpy = vi.spyOn(store, 'updateInstruction')
+    const variantSpy = vi.spyOn(store, 'updateVariant')
+
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    expect(updateSpy).not.toHaveBeenCalled()
+    expect(variantSpy).not.toHaveBeenCalled()
+    expect(dialog.result).toBe('save')
+    expect(storedInstruction(row.id).title).toBe(row.title)
+  })
+
+  it('the custom mode keeps the skeleton close semantics — Save closes with "save", no library command', async () => {
+    // MAIN-007's custom save is assignment_set_custom — another
+    // family's card (D-296 reading 2). The two library commands must
+    // never fire from the custom mode.
+    const { wrapper, store, dialog } = await openEditor(undefined, {
+      mode: 'custom',
+      projectName: 'quotameter',
+      customText: 'Stored per-project text.',
+      customBaseLabel: 'Fixture — Main',
+    })
+    const updateSpy = vi.spyOn(store, 'updateInstruction')
+    const variantSpy = vi.spyOn(store, 'updateVariant')
+
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    expect(updateSpy).not.toHaveBeenCalled()
+    expect(variantSpy).not.toHaveBeenCalled()
+    expect(dialog.result).toBe('save')
+  })
+
+  it('Enter in a one-line text field saves (LIB-002); the textarea keeps its newlines', async () => {
+    const { wrapper, row, dialog } = await openEditor()
+    await instructionNameInput(wrapper).setValue('Saved by Enter')
+    await instructionNameInput(wrapper).trigger('keydown', { key: 'Enter' })
+    await settleUntil(() => dialog.result !== null)
+    expect(storedInstruction(row.id).title).toBe('Saved by Enter')
+    expect(dialog.result).toBe('save')
+  })
+})
+
+describe('InstructionEditorDialog — the typed refusals at their fields (D-296 reading 3)', () => {
+  it('E_CONTENT_RESERVED lands at the text field — the window stays open, nothing stored', async () => {
+    const { wrapper, row, dialog } = await openEditor()
+    const main = row.variants[0]!
+    const before = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === main.id,
+    )?.content
+
+    // A reserved marker typed into the field: the live marking shows
+    // the DB-016 message (with the built-form line number) even before
+    // the save. Then the save runs FROM THE PREVIEW TAB — the field
+    // paragraph is hidden there, so a refusal mapped only to the field
+    // would be invisible; the mapped refusal brings the Edit panel
+    // back, which is the save-driven observable (false before the
+    // click — the live predicate alone cannot prove the refusal).
+    await wrapper.get('textarea').setValue('Be brief.\n<!-- EUNOMIASYNC:END -->')
+    expect(textFieldError(wrapper)).toContain('reserved marker line (2)')
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]')[0]!.attributes('aria-selected')).toBe('false')
+    expect(textFieldError(wrapper)).toBeUndefined()
+
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(
+      () => wrapper.findAll('[role="tab"]')[0]!.attributes('aria-selected') === 'true',
+    )
+    expect(textFieldError(wrapper)).toContain('reserved marker line (2)')
+    expect(wrapper.find('.modal-error').exists()).toBe(false)
+    expect(dialog.result).toBeNull()
+    const after = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === main.id,
+    )?.content
+    expect(after).toBe(before)
+  })
+
+  it('a drifted NOCASE twin refuses the variant save at the variant-name field', async () => {
+    // The drift: a sibling created behind the rendered list (through
+    // the raw command — the store tree never folded it), so the live
+    // duplicate check cannot see it and the send happens. The
+    // backend's own uniqueness arm refuses; the envelope's field
+    // vocabulary maps it to the variant-name field.
+    const { wrapper, row, dialog } = await openEditor()
+    await ipc.commands.variantCreate(row.id, 'fresh name', 'empty')
+    await flushPromises()
+
+    await variantNameInput(wrapper).setValue('Fresh Name')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => variantNameInvalid(wrapper))
+
+    expect(fieldErrorAt(wrapper, 'Variant name')).toContain('must be unique within the instruction')
+    expect(dialog.result).toBeNull()
+    // Nothing stored: the drifted send never landed.
+    const stored = storedInstruction(row.id).variants.find(
+      (variant) => variant.name === 'Fresh Name',
+    )
+    expect(stored).toBeUndefined()
+
+    // An edit clears the mapped refusal — it described a send; the
+    // user editing the form is the fix in motion (round-1 P3-5).
+    await instructionNameInput(wrapper).setValue(row.title + ' ')
+    await flushPromises()
+    expect(fieldErrorAt(wrapper, 'Variant name')).toBeUndefined()
+  })
+
+  it('an instruction-name drift refuses at the instruction field and STOPS the sequence', async () => {
+    // Two dirty fields, the first refused: the variant command must
+    // not run (D-296 reading 1's stop-at-the-first-refusal — the user
+    // fixes and saves again; nothing lands partly).
+    const { wrapper, row, dialog } = await openEditor()
+    await ipc.commands.instructionCreate('renamed by save', 'seed text', null)
+    await flushPromises()
+
+    await instructionNameInput(wrapper).setValue('Renamed by Save')
+    const main = row.variants[0]!
+    await wrapper.get('textarea').setValue('A body that would have saved.')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => instructionNameInvalid(wrapper))
+
+    expect(fieldErrorAt(wrapper, 'Instruction name')).toContain('unique among the visible')
+    expect(dialog.result).toBeNull()
+    // The sequence stopped: the variant text was never sent.
+    const after = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === main.id,
+    )?.content
+    expect(after).not.toBe('A body that would have saved.')
+    // And the refused half did not fold either.
+    expect(storedInstruction(row.id).title).toBe(row.title)
+  })
+
+  it('the succeeded half re-keys to the stored truth while the refused half stands', async () => {
+    // The two-stage save: the rename lands (the command trims and
+    // stores), the variant name meets the drifted twin — the window
+    // stays open, the name field now shows the STORED (trimmed)
+    // title, and the refusal sits at the variant field.
+    const { wrapper, row, dialog } = await openEditor()
+    await ipc.commands.variantCreate(row.id, 'twin name', 'empty')
+    await flushPromises()
+
+    await instructionNameInput(wrapper).setValue('  Padded rename  ')
+    await variantNameInput(wrapper).setValue('Twin Name')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => variantNameInvalid(wrapper))
+
+    expect((instructionNameInput(wrapper).element as HTMLInputElement).value).toBe('Padded rename')
+    expect(fieldErrorAt(wrapper, 'Variant name')).toBeDefined()
+    expect(dialog.result).toBeNull()
+    expect(storedInstruction(row.id).title).toBe('Padded rename')
+  })
+})
+
+/** The text field's aria-invalid state (any cause: the live verdict or
+ * the mapped refusal). */
+function textAreaInvalid(wrapper: VueWrapper): boolean {
+  return wrapper.get('textarea').attributes('aria-invalid') === 'true'
+}
+
+/** The variant-name input's aria-invalid state. */
+function variantNameInvalid(wrapper: VueWrapper): boolean {
+  return variantNameInput(wrapper).attributes('aria-invalid') === 'true'
+}
+
+/** The instruction-name input's aria-invalid state. */
+function instructionNameInvalid(wrapper: VueWrapper): boolean {
+  return instructionNameInput(wrapper).attributes('aria-invalid') === 'true'
+}
+
+/** The text field's error paragraph (VariantTextField's own slot, not
+ * an .ie-field block): the visible .ps-error inside the VISIBLE
+ * panel — a hidden Edit panel hides the paragraph whatever its own
+ * attributes say, and that is exactly what the user sees. */
+function textFieldError(wrapper: VueWrapper): string | undefined {
+  for (const panel of wrapper.findAll('.ie-panel')) {
+    if (panel.attributes('hidden') !== undefined) continue
+    const paragraph = panel.find('p.ps-error:not([hidden])')
+    if (paragraph.exists()) return paragraph.text()
+  }
+  return undefined
+}
+
+/** The store's mapped instruction row by id (the fold's landing). */
+function storeInstruction(store: ReturnType<typeof useLibraryStore>, id: string) {
+  const row = store.byId.get(id)
+  if (row === undefined || row.kind !== 'instruction') throw new Error('row left the tree')
+  return row
+}
+
+/** The field error paragraph's text by the field's label, or undefined
+ * while it renders nothing. */
+function fieldErrorAt(wrapper: VueWrapper, label: string): string | undefined {
+  const fields = wrapper.findAll('.ie-field')
+  const field = fields.find((node) => node.find('label').text() === label)
+  if (field === undefined) return undefined
+  const paragraph = field.find('p.ps-error')
+  if (!paragraph.exists() || paragraph.attributes('hidden') !== undefined) return undefined
+  return paragraph.text()
+}
+
+describe('InstructionEditorDialog — the live inline verdicts (LIB-002)', () => {
+  it('a duplicate instruction name marks the field live — and clears when fixed', async () => {
+    const { wrapper, store } = await openEditor()
+    const edited = payloadRow()
+    const sibling = store.rows.find(
+      (item): item is LibraryInstructionRow => item.kind === 'instruction' && item.id !== edited.id,
+    )
+    if (sibling === undefined) throw new Error('world has one instruction row only')
+
+    // The NOCASE twin of a visible instruction: the live verdict fires
+    // with NO save at all.
+    await instructionNameInput(wrapper).setValue(sibling!.title.toUpperCase())
+    expect(instructionNameInvalid(wrapper)).toBe(true)
+    expect(fieldErrorAt(wrapper, 'Instruction name')).toContain('already carries this name')
+
+    // Fixing the name clears the verdict.
+    await instructionNameInput(wrapper).setValue('A fresh legal name')
+    expect(instructionNameInvalid(wrapper)).toBe(false)
+    expect(fieldErrorAt(wrapper, 'Instruction name')).toBeUndefined()
+  })
+
+  it('the reserved marker marks the text field live with the built-form line number', async () => {
+    const { wrapper } = await openEditor()
+    // The leading BOM and blank lines are the built form's leading
+    // edge: the marker lands on line 1 — the same number the real
+    // envelope carries.
+    await wrapper.get('textarea').setValue('\u{FEFF}\n\n<!-- EUNOMIASYNC:BEGIN -->')
+    expect(textAreaInvalid(wrapper)).toBe(true)
+    expect(textFieldError(wrapper)).toContain('reserved marker line (1)')
+  })
+
+  it('the entity own names never collide with themselves — the exclusions hold at rest', async () => {
+    // The uniqueness clauses exclude the edited entity (the backend's
+    // exceptId shape): retyping the row's own title, or leaving the
+    // selected variant's own name alone, must not mark the field.
+    const { wrapper, row } = await openEditor()
+    expect(fieldErrorAt(wrapper, 'Instruction name')).toBeUndefined()
+    expect(instructionNameInvalid(wrapper)).toBe(false)
+    expect(fieldErrorAt(wrapper, 'Variant name')).toBeUndefined()
+    expect(variantNameInvalid(wrapper)).toBe(false)
+
+    // Retyping the OWN names verbatim stays legal (the sibling
+    // filters, not the names, do the work).
+    await instructionNameInput(wrapper).setValue(row.title)
+    expect(instructionNameInvalid(wrapper)).toBe(false)
+    await variantNameInput(wrapper).setValue(row.variants[0]!.name)
+    await flushPromises()
+    expect(variantNameInvalid(wrapper)).toBe(false)
+  })
+})
+
+describe('InstructionEditorDialog — closing with unsaved changes confirms (UI-003)', () => {
+  it('a clean Cancel closes right away — no guard dialog', async () => {
+    const { wrapper, dialog } = await openEditor()
+    await buttonByValue(wrapper, 'cancel')!.trigger('click')
+    await flushPromises()
+    expect(dialog.result).toBe('cancel')
+    expect(guardDialog(wrapper)).toBeUndefined()
+  })
+
+  it('a dirty Cancel opens the guard; Keep editing stays with the draft intact', async () => {
+    const { wrapper, dialog } = await openEditor()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    await buttonByValue(wrapper, 'cancel')!.trigger('click')
+    await flushPromises()
+    const guard = guardDialog(wrapper)
+    expect(guard).toBeDefined()
+    expect(guard?.open).toBe(true)
+    // Nothing resolved yet.
+    expect(dialog.result).toBeNull()
+
+    await guardButton(wrapper, 'keep')!.trigger('click')
+    await flushPromises()
+    // The editor stays open, the guard gone, the draft intact.
+    expect(dialog.result).toBeNull()
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      'Typed but unsaved.',
+    )
+  })
+
+  it('Discard closes the editor with the CANCEL result and saves nothing', async () => {
+    const { wrapper, row, dialog } = await openEditor()
+    const main = row.variants[0]!
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    await buttonByValue(wrapper, 'cancel')!.trigger('click')
+    await flushPromises()
+    await guardButton(wrapper, 'discard')!.trigger('click')
+    await flushPromises()
+
+    // The origin's result — the user asked to cancel, not to close-by-Esc.
+    expect(dialog.result).toBe('cancel')
+    const after = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === main.id,
+    )?.content
+    expect(after).not.toBe('Typed but unsaved.')
+  })
+
+  it('Esc with a dirty draft opens the guard; the guard own Esc keeps the editor; Discard closes with "close"', async () => {
+    const { wrapper, dialog } = await openEditor()
+    await variantNameInput(wrapper).setValue('Typed name')
+
+    // The editor's owned Esc flow (BaseModal's document-level
+    // capture listener; real keydown events).
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    const guard = guardDialog(wrapper)
+    expect(guard).toBeDefined()
+    expect(guard?.open).toBe(true)
+
+    // The guard's own Esc: BaseModal's topmost-dialog rule — the guard
+    // closes itself, the editor stays.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(dialog.result).toBeNull()
+    expect(dialog.open).toBe(true)
+
+    // One more Esc re-opens the guard; Discard now closes the editor
+    // with the ESC origin's result.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    await guardButton(wrapper, 'discard')!.trigger('click')
+    await flushPromises()
+    expect(dialog.result).toBe('close')
+  })
+
+  it('a successful save never asks — the drafts re-keyed, the window closes clean', async () => {
+    const { wrapper, row, dialog } = await openEditor()
+    await wrapper.get('textarea').setValue('Saved, not unsaved.')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => dialog.result !== null)
+    const stored = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === row.variants[0]!.id,
+    )
+    expect(stored?.content).toBe('Saved, not unsaved.')
+    expect(dialog.result).toBe('save')
+    expect(guardDialog(wrapper)).toBeUndefined()
+  })
+})
+
+describe('InstructionEditorDialog — the save region in flight (rule 7)', () => {
+  it('a save in flight rests the editable surface and holds Esc — then completes', async () => {
+    const { wrapper, store, row, dialog } = await openEditor()
+    // The gate: the variant command parks until the test releases it —
+    // the store seam CAN hold the window open honestly (the record's
+    // earlier excuse was wrong; round-1 review P3-2).
+    let release!: (outcome: { ok: true }) => void
+    const gate = new Promise<{ ok: true }>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(store, 'updateVariant').mockImplementationOnce(() => gate)
+
+    await wrapper.get('textarea').setValue('In-flight body.')
+
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    // The region rests: both action buttons and the editable surface.
+    expect((buttonByValue(wrapper, 'save')!.element as HTMLButtonElement).disabled).toBe(true)
+    expect((buttonByValue(wrapper, 'cancel')!.element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.get('textarea').attributes('disabled')).toBeDefined()
+    expect(rowButtons(wrapper)[1]!.attributes('disabled')).toBeDefined()
+
+    // Esc during the flight: held — the window neither closes nor
+    // opens the guard.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(dialog.result).toBeNull()
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(dialog.open).toBe(true)
+
+    // The release completes the flow: the window closes with 'save'.
+    release({ ok: true })
+    await settleUntil(() => dialog.result !== null)
+    expect(dialog.result).toBe('save')
+    void row
+  })
+})
+
+describe('InstructionEditorDialog — the close paths around the guard (round-1 P3-3)', () => {
+  it('a CLEAN Esc closes right away with "close" — no guard dialog', async () => {
+    const { wrapper, dialog } = await openEditor()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settleUntil(() => dialog.result !== null)
+    expect(dialog.result).toBe('close')
+    expect(guardDialog(wrapper)).toBeUndefined()
+  })
+
+  it('an unfielded refusal takes the error region — a soft-deleted variant saves nothing', async () => {
+    // The stale-id drift: the selected alternative soft-deleted behind
+    // the window (through the raw command — the tree still serves it).
+    // variant_update refuses naming `id` — no editor field — so the
+    // envelope surfaces in BaseModal's region (UI-011), not at a field.
+    const { wrapper, row, dialog } = await openEditor()
+    const alternative = row.variants[1]!
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await ipc.commands.variantDelete(alternative.id, null)
+    await flushPromises()
+
+    await wrapper.get('textarea').setValue('A body for a deleted variant.')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => wrapper.find('.modal-error').exists())
+
+    expect(wrapper.get('.modal-error').text()).toContain('E_VALIDATION')
+    expect(dialog.result).toBeNull()
+    // No field carries the refusal — it names no editor field.
+    expect(fieldErrorAt(wrapper, 'Variant name')).toBeUndefined()
+    expect(textFieldError(wrapper)).toBeUndefined()
+  })
+})
+
+describe('InstructionEditorDialog — the live NUL message carries the measured index (round-1 P2-3)', () => {
+  it('a pasted NUL marks the field with its code-point position', async () => {
+    const { wrapper } = await openEditor()
+    // 'a\0b': the NUL sits at code-point index 1 — the same unit the
+    // backend's chars().position() measures.
+    await wrapper.get('textarea').setValue('a\0b')
+    expect(textAreaInvalid(wrapper)).toBe(true)
+    expect(textFieldError(wrapper)).toContain('position 1')
+    // A varied index — the position is measured, not a constant.
+    await wrapper.get('textarea').setValue('ab\0cd')
+    await flushPromises()
+    expect(textFieldError(wrapper)).toContain('position 2')
+  })
+})
+
+describe('InstructionEditorDialog — the lifted mirrors stay the mock twins (source pins)', () => {
+  // The lift (D-296 reading 6) copied the mock layer's validator
+  // primitives byte for byte; nothing at runtime ties the two — the
+  // source scans do (the OUTPUTS_NO_TEXT pin's pattern, D-290 P3-3).
+  // The extracted blocks strip comment lines (the comments are each
+  // file's own prose) and the `export ` prefix (the lift's one
+  // deliberate difference) before comparing.
+  const readSource = (relative: string): string =>
+    readFileSync(new URL(relative, import.meta.url), 'utf8')
+  const codeOf = (source: string, pattern: RegExp): string => {
+    const match = source.match(pattern)?.[0]
+    if (match === undefined) throw new Error(`source pin: the block was not found`)
+    return match
+      .split('\n')
+      .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
+      .join('\n')
+      .replace(/export /g, '')
+  }
+
+  it('the trim, the fold, and the name scan equal the mock twins byte for byte', () => {
+    const shared = readSource('./variant-text.ts')
+    const mock = readSource('../../ipc/mock/commands.ts')
+
+    const trimBlock =
+      /const RUST_TRIM =[\s\S]*?function rustTrim\(value: string\): string \{\n {2}return value\.replace\(RUST_TRIM_RE, ''\)\n\}/
+    expect(codeOf(shared, trimBlock)).toBe(codeOf(mock, trimBlock))
+
+    const foldBlock =
+      /const asciiFold = \(value: string\): string => value\.replace\(\/\[A-Z\]\/g, \(c\) => c\.toLowerCase\(\)\)/
+    expect(codeOf(shared, foldBlock)).toBe(codeOf(mock, foldBlock))
+
+    const scanBlock = /function firstNameOffense\(trimmed: string\): \{[\s\S]*?\n\}/
+    expect(codeOf(shared, scanBlock)).toBe(codeOf(mock, scanBlock))
+  })
+
+  it('the reserved-line walk equals the mock twin byte for byte — markers, split, scan', () => {
+    const shared = readSource('./variant-text.ts')
+    const mock = readSource('../../ipc/mock/commands.ts')
+
+    const markersBlock = /const BEGIN_MARKER = [^\n]*\nconst END_MARKER = [^\n]*/
+    expect(codeOf(shared, markersBlock)).toBe(codeOf(mock, markersBlock))
+
+    const splitBlock = /function splitBuiltForm\(text: string\): string\[\] \{[\s\S]*?\n\}/
+    expect(codeOf(shared, splitBlock)).toBe(codeOf(mock, splitBlock))
+
+    const reservedBlock =
+      /function findReservedLine\(text: string\): \{ line: number; marker: string \} \| null \{[\s\S]*?\n\}/
+    expect(codeOf(shared, reservedBlock)).toBe(codeOf(mock, reservedBlock))
   })
 })

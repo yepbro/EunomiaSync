@@ -42,7 +42,19 @@
       "warningsCount": "1 Markdown warning | {count} Markdown warnings",
       "history": "History",
       "cancel": "Cancel",
-      "save": "Save"
+      "save": "Save",
+      "errInstructionName": "The instruction name needs 1–200 characters, one line, and must be unique among the visible instructions (case-insensitive).",
+      "errInstructionNameLine": "The instruction name must be one line.",
+      "errInstructionNameNul": "The instruction name must not contain the NUL character.",
+      "errInstructionNameDuplicate": "A visible instruction already carries this name (case-insensitive).",
+      "errVariantName": "The variant name needs 1–100 characters and must be unique within the instruction (case-insensitive).",
+      "errVariantNameLine": "The variant name must be one line.",
+      "errVariantNameNul": "The variant name must not contain the NUL character.",
+      "errVariantNameDuplicate": "This instruction already has a variant with this name (case-insensitive).",
+      "errVariantText": "The variant text is at most 262,144 characters and must not contain the NUL character.",
+      "errTextLength": "The variant text is {length} characters — the limit is 262,144.",
+      "errTextNul": "The variant text must not contain the NUL character (position {index}).",
+      "errTextReserved": "The text contains a reserved marker line ({line}) — remove it to save."
     },
     "history": {
       "title": "History — {name}",
