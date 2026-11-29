@@ -90,11 +90,14 @@ import AppErrorAlert from './components/AppErrorAlert.vue'
 import ConfirmDialog from './components/ui/ConfirmDialog.vue'
 import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue'
 import ScanDialog from './components/projects/ScanDialog.vue'
+import ActivityDialog from './components/activity/ActivityDialog.vue'
+import type { ActivityDialogResult } from './components/activity/ActivityDialog.vue'
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
+import { useDialog } from './components/ui/useDialog'
 import { useShortcuts } from './components/shell/useShortcuts'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
 import { matrixUiKey, useMatrixUi } from './stores/matrix/ui'
@@ -169,6 +172,14 @@ const startScanEntry = (): void => {
   addError.value = null
   startScan()
 }
+
+// The Activity window (T-213, §7.7 UI row): the shell-local owner
+// per the T-149 owner rule (not a registry kind — the ScanDialog
+// posture, D-302 reading 1). The toolbar's Activity button is the
+// spec's UI-001 entry; the window fetches its own page, options and
+// limits, and its filter model survives reopening on its own.
+const activityDialog = useDialog<void, ActivityDialogResult>()
+const openActivity = (): void => activityDialog.show(undefined)
 
 // The §11.3 dispatch (T-151): the layer owns the gate; this component
 // passes only the seams. The toolbar's template ref serves the search
@@ -250,6 +261,7 @@ const SELECTED_ROWS = 0
       :hidden-count="hiddenCount"
       :selected-count="SELECTED_ROWS"
       @add-project="startAddEntry"
+      @open-activity="openActivity"
     />
 
     <!-- The flows' region (T-157/T-158, UI-011): the ONE
@@ -316,6 +328,13 @@ const SELECTED_ROWS = 0
       @again="rescanScan()"
       @commit="commitScan()"
     />
+
+    <!-- The Activity window (T-213, §7.7 UI row): the shell-local
+         owner per the T-149 owner rule (not a registry kind — the
+         ScanDialog posture above). BaseModal's stacked registry owns
+         the Esc semantics; while it is open the §11.3 gate
+         suppresses the shortcuts. -->
+    <ActivityDialog v-if="activityDialog.open" :dialog="activityDialog" />
 
     <!-- The manual-add flow's own windows (T-157): the flow owner's
          locals per the T-149 owner rule (none is a registry kind).

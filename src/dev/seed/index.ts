@@ -31,8 +31,8 @@ export * from './exclusions'
 export * from './backups'
 export * from './file-preview'
 /* The service screens' additions (T-367): the sync summary and pending
-   rows, the activity log, the help articles and the About facts. */
+   rows, the help articles and the About facts. (The activity log's
+   seed left with T-213: the live window serves the mock fixtures.) */
 export * from './sync'
-export * from './activity'
 export * from './help'
 export * from './about'

@@ -1,0 +1,884 @@
+// The Activity window's behavior pins (T-213, LOG-001…006, §7.7 UI
+// row, D-302): the acceptance's facts — each filter dimension
+// actually filters (the mock's own arms are the oracle), the date
+// presets bound the query, the result chips render, the filters
+// survive reopening, the limits hint names LOG-006's numbers — plus
+// the window's other readings: newest-first over scrambled input
+// (the wire's own ordering), user-only rows, the path under the
+// project (and its absence on mapper-labeled exclusion rows), the
+// failure-code chip, the LOG-001 bulk count, the honest truncation
+// notice, the loading claim, the §7.10 envelope in the error region,
+// and the generation gate (a superseded answer installs nothing).
+//
+// The world is the REAL mock backend: `resetMockState` in
+// beforeEach, then the journal rows are REPLACED with hand-built
+// wire rows whose timestamps sit at exact offsets from the pinned
+// clock (fake `Date` only — the settle-drain's real `setTimeout`
+// stays real). The zone is pinned to America/Los_Angeles for the
+// file (round-2 P3-F2: `process.env.TZ` at runtime — verified —
+// so the local-day boundaries and the DST transition-day pin are
+// deterministic on every host, not just DST-observing ones). The
+// boundary instants are computed by the test with an independent
+// spelling of the reading (the local-date constructor — the same
+// calendar-exact spelling the window uses since round-1 P3-6, so
+// the two agree to the millisecond on every host). The queries the
+// window sends are recorded on a spy that keeps the original
+// implementation (the D-272 discipline: the original is captured
+// BEFORE the spy; one-shot replacements fall back to it).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { nextTick } from 'vue'
+import ActivityDialog from './ActivityDialog.vue'
+import type { ActivityDialogResult } from './ActivityDialog.vue'
+import AppToolbar from '../shell/AppToolbar.vue'
+import { useDialog, type Dialog } from '../ui/useDialog'
+import { i18n } from '../../i18n'
+import { ipc } from '../../ipc'
+import type { ActivityEntryWire, ActivityPageWire } from '../../ipc/contract'
+import { mockAppError } from '../../ipc/mock/errors'
+import { mockState, resetMockState } from '../../ipc/mock/state'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
+import { BASE_TS_MS } from '../../ipc/fixtures/generator'
+import { useActivityFilters } from './useActivityWindow'
+
+/** A small pinned world: 4 active projects and 1 archived (the
+ * name-table arm needs an archived row; the filter options must not
+ * offer it). */
+const PROFILE: FixtureProfile = {
+  seed: 7,
+  projects: 4,
+  instructions: 1,
+  headings: 0,
+  assignments: 0,
+  archivedProjects: 1,
+  variantsPerInstruction: 1,
+  exclusions: 0,
+}
+
+/** The pinned query moment: 2026-11-20 12:00 UTC — inside the
+ * fixture era, so the world's dates and the clock agree. */
+const NOW_MS = Date.UTC(2026, 10, 20, 12, 0, 0)
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** An ISO DB-002 stamp `ms` after the epoch instant. */
+const at = (ms: number): string => new Date(ms).toISOString()
+
+/** The pinned now, as a Date the test's own boundary math reads.
+ * Reads the PINNED clock (the fake Date): beforeEach sets it to
+ * NOW_MS, and the DST pin below moves it to the transition day. */
+const now = (): Date => new Date()
+
+/** The local calendar day's start, spelled independently of the
+ * window's internals (the local-date constructor — the calendar-
+ * exact spelling, agreeing with the window to the millisecond on
+ * DST-transition days too). */
+const localMidnight = (): Date => {
+  const current = now()
+  return new Date(current.getFullYear(), current.getMonth(), current.getDate())
+}
+
+/** A hand-built wire row; the defaults name a user-visibility ok row
+ * one minute before the pinned now. */
+function row(
+  id: number,
+  ts: string,
+  overrides: Partial<ActivityEntryWire> = {},
+): ActivityEntryWire {
+  return {
+    id,
+    ts,
+    level: 'info',
+    visibility: 'user',
+    action: 'sync.project_result',
+    entity_type: null,
+    entity_id: null,
+    project_id: null,
+    sync_run_id: null,
+    result: 'ok',
+    details: null,
+    ...overrides,
+  }
+}
+
+/** Builds the deterministic journal: scrambled insert order (the
+ * rendered order is the wire's sort, not the array's), boundary
+ * instants around the pinned clock, and one row per display arm. */
+function seedJournal(firstActive: string[], archived: string): ActivityEntryWire[] {
+  const midnight = localMidnight().getTime()
+  const midnightIso = at(midnight)
+  const week = NOW_MS - 7 * DAY_MS
+  // firstActive[0..2] are distinct active project ids; archived the
+  // archived row's id (read by the caller from the fresh world).
+  return [
+    // Newest first by ts, but INSERTED scrambled (the sort is the
+    // mock's documented contract, not this array's order).
+    row(20, at(NOW_MS - 30 * DAY_MS), {
+      action: 'exclusion.removed',
+      entity_type: 'exclusion',
+      entity_id: 'row-1',
+      details: JSON.stringify({ path: '/old-prototype' }),
+    }),
+    row(10, at(NOW_MS - 60 * 1000), {
+      project_id: firstActive[0]!,
+      details: JSON.stringify({ path: '/repos/alpha/AGENTS.md' }),
+    }),
+    row(19, at(week - 60 * 60 * 1000), { action: 'variant.created' }),
+    row(24, at(NOW_MS - 4 * 60 * 1000), {
+      action: 'sync.run_started',
+      visibility: 'diagnostic',
+    }),
+    row(22, at(NOW_MS - 150 * 1000), { action: 'heading.created' }),
+    row(12, at(NOW_MS - 3 * 60 * 1000), {
+      action: 'assignment.changed',
+      entity_type: 'assignment',
+      entity_id: 'a-1',
+      details: JSON.stringify({ changed: 12 }),
+    }),
+    row(16, midnightIso, { action: 'project.added', project_id: firstActive[1]! }),
+    row(25, at(NOW_MS - 5 * 60 * 1000), {
+      project_id: archived,
+      details: JSON.stringify({ path: '/archived/target.md' }),
+    }),
+    row(13, at(NOW_MS - 4 * 60 * 1000), {
+      action: 'settings.changed',
+      entity_type: 'setting',
+      entity_id: 'sync.skip_identical',
+    }),
+    row(18, at(week + 1000), { action: 'instruction.created' }),
+    row(11, at(NOW_MS - 2 * 60 * 1000), {
+      action: 'backup.created',
+      project_id: firstActive[0]!,
+      details: JSON.stringify({ path: '/repos/alpha/backups/x.bak' }),
+    }),
+    row(17, at(midnight - 1), { action: 'project.archived', project_id: firstActive[2]! }),
+    row(23, at(NOW_MS - 150 * 1000), { action: 'heading.deleted' }),
+    row(14, at(NOW_MS - 5 * 60 * 1000), {
+      project_id: firstActive[1]!,
+      result: 'error',
+      level: 'error',
+      details: JSON.stringify({
+        code: 'E_FILE_LOCKED',
+        path: '/repos/beta/AGENTS.md',
+        os_code: 11,
+      }),
+    }),
+    row(15, at(NOW_MS - 6 * 60 * 1000), { action: 'sync.run_cancelled', result: 'skipped' }),
+  ]
+}
+
+const mounted: VueWrapper[] = []
+
+let pinia: ReturnType<typeof createPinia>
+
+/** The dialog state object type the window's prop carries. */
+type WindowDialog = Dialog<void, ActivityDialogResult>
+
+/** Mounts the window attached (the native-dialog rule) with the
+ * same Pinia instance the test reads through. */
+function mountWindow(): { wrapper: VueWrapper; dialog: WindowDialog } {
+  const dialog = useDialog<void, ActivityDialogResult>()
+  dialog.show(undefined)
+  const wrapper = mount(ActivityDialog, {
+    props: { dialog },
+    global: { plugins: [i18n, pinia] },
+    attachTo: document.body,
+  })
+  mounted.push(wrapper)
+  return { wrapper, dialog }
+}
+
+/** Drains the macrotask queue until the predicate holds (the house
+ * settle idiom): a settled answer IS the fetch's install. */
+async function settleUntil(predicate: () => boolean): Promise<void> {
+  for (let round = 0; round < 100; round += 1) {
+    await flushPromises()
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  throw new Error('the window did not settle within the drain bound')
+}
+
+/** The window's four filter selects, in template order: date,
+ * project, type, result. */
+function filterSelects(wrapper: VueWrapper): ReturnType<VueWrapper['findAll']> {
+  return wrapper.findAll('.act-filters select')
+}
+
+/** Sets the project filter to the named project's option (the
+ * option value is the wire id — the test resolves it through the
+ * rendered option text, never through the fixture ids directly). */
+async function selectProject(wrapper: VueWrapper, name: string): Promise<void> {
+  const select = filterSelects(wrapper)[1]!
+  const option = select.findAll('option').find((candidate) => candidate.text() === name)
+  if (option === undefined) throw new Error(`fixture drift: no rendered option for ${name}`)
+  await select.setValue(option.element.value)
+}
+
+const rowsRendered = (wrapper: VueWrapper): number => wrapper.findAll('tbody tr').length
+
+// The host's zone, captured before the file's pin overwrites it
+// (round-2 P3-F2: the restore must give back what the host had).
+// The app's tsconfig carries no Node types, so the runtime object
+// is reached the way the test honestly means it: through
+// globalThis (Vitest runs on Node; the object is there).
+const runtimeEnv: Record<string, string | undefined> | undefined = (
+  globalThis as { process?: { env: Record<string, string | undefined> } }
+).process?.env
+let hostTz: string | undefined
+
+beforeEach(() => {
+  // The zone pin (round-2 P3-F2): the local-day boundaries and the
+  // DST transition-day pin must be deterministic on every host.
+  // Node re-reads process.env.TZ per Date operation on POSIX, so a
+  // runtime set is honored; afterEach restores the host's own
+  // value (a vitest worker runs the next file in the same process
+  // — no leak).
+  hostTz = runtimeEnv?.TZ
+  if (runtimeEnv !== undefined) runtimeEnv.TZ = 'America/Los_Angeles'
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW_MS)
+  resetMockState(PROFILE)
+  pinia = createPinia()
+  setActivePinia(pinia)
+  // The filter model is a module singleton: reset it to the at-rest
+  // reading before every test (the tests write the same refs).
+  const filters = useActivityFilters()
+  filters.datePreset.value = 'all'
+  filters.projectId.value = 'all'
+  filters.group.value = 'all'
+  filters.result.value = 'all'
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+  if (runtimeEnv !== undefined) {
+    if (hostTz === undefined) delete runtimeEnv.TZ
+    else runtimeEnv.TZ = hostTz
+  }
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+})
+
+describe('ActivityDialog — the mount fetch and the wire facts (T-213)', () => {
+  it('renders the seeded journal newest-first over scrambled insert order', async () => {
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+
+    // The two same-ts rows render id-desc (the wire's tie rule):
+    // heading.deleted (23) before heading.created (22).
+    const actions = wrapper.findAll('tbody tr .act-action').map((cell) => cell.text())
+    expect(actions.findIndex((text) => text.includes('Heading deleted'))).toBeLessThan(
+      actions.findIndex((text) => text.includes('Heading created')),
+    )
+    // The newest row (one minute before now) is first; the oldest
+    // (30 days) is last.
+    expect(actions[0]?.includes('Project sync')).toBe(true)
+    expect(actions[actions.length - 1]?.includes('Exclusion removed')).toBe(true)
+  })
+
+  it('sends the at-rest query: user-only, one page of 500, no bounds', async () => {
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+
+    const query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query).toBeDefined()
+    // LOG-005, spelled explicitly; the wire's page maximum (the
+    // request DTO's 1..=500) as the honest one-page posture.
+    expect(query?.include_diagnostic).toBe(false)
+    expect(query?.limit).toBe(500)
+    expect(query?.offset).toBe(0)
+    expect(query?.from_ts).toBeNull()
+    expect(query?.to_ts).toBeNull()
+    expect(query?.project_id).toBeNull()
+    expect(query?.actions).toBeNull()
+    expect(query?.result).toBeNull()
+  })
+
+  it('never renders a diagnostic row, whatever the journal holds', async () => {
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+    // The diagnostic sync.run_started row (id 24) is absent.
+    const texts = wrapper.findAll('tbody tr').map((tr) => tr.text())
+    expect(texts.some((text) => text.includes('Sync run started'))).toBe(false)
+    expect(rowsRendered(wrapper)).toBe(14)
+  })
+
+  it('shows the loading claim first and the empty claim only once settled', async () => {
+    mockState().activity = []
+    const { wrapper } = mountWindow()
+    // The mount's first render: the fetch has not settled, the
+    // window claims nothing yet — the loading hint shows, the
+    // "nothing matches" sentence is hidden.
+    expect(wrapper.find('.act-state').isVisible()).toBe(true)
+    expect(wrapper.find('.hist-empty').isVisible()).toBe(false)
+    await settleUntil(() => wrapper.find('.act-state').isVisible() === false)
+    expect(wrapper.find('.hist-empty').isVisible()).toBe(true)
+  })
+
+  it('interpolates the LOG-006 hint from the settings store once loaded', async () => {
+    const { wrapper } = mountWindow()
+    // The mock's DEFAULT_SETTINGS carry 10000/180 (LOG-006's own
+    // defaults); the hint renders only after the store settles.
+    await settleUntil(() => wrapper.find('.act-limits').exists())
+    expect(wrapper.find('.act-limits').text()).toContain('10,000')
+    expect(wrapper.find('.act-limits').text()).toContain('180')
+  })
+})
+
+describe('ActivityDialog — each filter actually filters (the mock arms as oracles)', () => {
+  /** Fresh world + mount, returning the query spy. */
+  async function mountOverSeeds(): Promise<{
+    wrapper: VueWrapper
+    listSpy: ReturnType<typeof vi.spyOn>
+  }> {
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+    return { wrapper, listSpy }
+  }
+
+  it('the project filter narrows to the chosen project and sends its id', async () => {
+    const { wrapper, listSpy } = await mountOverSeeds()
+    const state = mockState()
+    const firstName = state.projects.find(
+      (candidate) =>
+        candidate.state === 'active' &&
+        candidate.sortOrder ===
+          Math.min(
+            ...state.projects
+              .filter((row0) => row0.state === 'active')
+              .map((row0) => row0.sortOrder),
+          ),
+    )!.name
+    const alphaRows = mockState()
+      .activity.filter((entry) => entry.visibility === 'user')
+      .filter((entry) => entry.project_id === mockState().projects[0]!.id).length
+
+    await selectProject(wrapper, firstName)
+    await settleUntil(() => rowsRendered(wrapper) === alphaRows)
+
+    const query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query?.project_id).toBe(mockState().projects[0]!.id)
+    // Every rendered object cell names the chosen project.
+    for (const object of wrapper.findAll('tbody .act-object')) {
+      expect(object.text().includes(firstName)).toBe(true)
+    }
+  })
+
+  it('the type filter narrows to the group and sends exactly its members', async () => {
+    const { wrapper, listSpy } = await mountOverSeeds()
+    const syncSelect = filterSelects(wrapper)[2]!
+    await syncSelect.setValue('sync')
+    // The seeded user rows whose action is sync.*: five rows (two
+    // project results, one cancelled, one erroring project result…
+    // counted from the world, not from the component).
+    const expected = mockState()
+      .activity.filter((entry) => entry.visibility === 'user')
+      .filter((entry) => entry.action.startsWith('sync.')).length
+    await settleUntil(() => rowsRendered(wrapper) === expected)
+
+    const query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query?.actions).toEqual([
+      'sync.run_started',
+      'sync.run_finished',
+      'sync.run_aborted',
+      'sync.run_cancelled',
+      'sync.run_interrupted',
+      'sync.project_result',
+      'error.reported',
+    ])
+    for (const cell of wrapper.findAll('tbody .act-action')) {
+      expect(cell.text()).not.toContain('Instruction created')
+      expect(cell.text()).not.toContain('Backup created')
+    }
+  })
+
+  it('the result filter narrows and the chips render with their tints', async () => {
+    const { wrapper, listSpy } = await mountOverSeeds()
+    const resultSelect = filterSelects(wrapper)[3]!
+    await resultSelect.setValue('error')
+    const expected = mockState()
+      .activity.filter((entry) => entry.visibility === 'user')
+      .filter((entry) => entry.result === 'error').length
+    await settleUntil(() => rowsRendered(wrapper) === expected)
+
+    const query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query?.result).toBe('error')
+    const chips = wrapper.findAll('tbody .act-res')
+    expect(chips.length).toBe(expected)
+    for (const chip of chips) {
+      expect(chip.classes()).toContain('act-res--error')
+      expect(chip.text()).toBe('error')
+    }
+  })
+
+  it('the date presets bound the query at the local-day and rolling-week edges', async () => {
+    const { wrapper, listSpy } = await mountOverSeeds()
+    const dateSelect = filterSelects(wrapper)[0]!
+
+    // "Today": inclusive from the local midnight through one
+    // millisecond before the next — the reading's own edges, spelled
+    // independently by the test.
+    const midnight = localMidnight().getTime()
+    const seededToday = mockState()
+      .activity.filter((entry) => entry.visibility === 'user')
+      .filter((entry) => entry.ts >= at(midnight) && entry.ts <= at(midnight + DAY_MS - 1)).length
+    await dateSelect.setValue('today')
+    await settleUntil(() => rowsRendered(wrapper) === seededToday)
+    let query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query?.from_ts).toBe(at(midnight))
+    expect(query?.to_ts).toBe(at(midnight + DAY_MS - 1))
+    // The boundary rows: the midnight row renders, the −1ms row
+    // (yesterday) does not.
+    const texts = wrapper.findAll('tbody tr').map((tr) => tr.text())
+    expect(texts.some((text) => text.includes('Project added'))).toBe(true)
+    expect(texts.some((text) => text.includes('Project archived'))).toBe(false)
+
+    // "Last 7 days": the rolling window from now − 7×24h, open above.
+    const week = NOW_MS - 7 * DAY_MS
+    const seededWeek = mockState()
+      .activity.filter((entry) => entry.visibility === 'user')
+      .filter((entry) => entry.ts >= at(week)).length
+    await dateSelect.setValue('7d')
+    await settleUntil(() => rowsRendered(wrapper) === seededWeek)
+    query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query?.from_ts).toBe(at(week))
+    expect(query?.to_ts).toBeNull()
+    const weekTexts = wrapper.findAll('tbody tr').map((tr) => tr.text())
+    expect(weekTexts.some((text) => text.includes('Variant created'))).toBe(false)
+    expect(weekTexts.some((text) => text.includes('Exclusion removed'))).toBe(false)
+    expect(weekTexts.some((text) => text.includes('Instruction created'))).toBe(true)
+
+    // "All time": both bounds open, everything user-visible back.
+    await dateSelect.setValue('all')
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+    query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query?.from_ts).toBeNull()
+    expect(query?.to_ts).toBeNull()
+
+    // "Today" on a DST-TRANSITION day (America/Los_Angeles springs
+    // forward on 2026-03-08; the day is 23 hours): the bound is that
+    // calendar day, not a 24-hour span from its midnight (round-1
+    // P3-6). The test spells the day's edges independently (the
+    // local-date constructor) and the window must agree to the
+    // millisecond — a +24h mutant drifts on exactly this day.
+    vi.setSystemTime(Date.UTC(2026, 2, 8, 20, 0, 0)) // 13:00 PDT, Mar 8
+    const day = now()
+    const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate())
+    const dayAfter = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
+    await dateSelect.setValue('today')
+    await settleUntil(
+      () =>
+        (listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]?.from_ts ?? '') ===
+        at(dayStart.getTime()),
+    )
+    query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query?.from_ts).toBe(at(dayStart.getTime()))
+    expect(query?.to_ts).toBe(at(dayAfter.getTime() - 1))
+  })
+
+  it('filters combine with AND', async () => {
+    const { wrapper } = await mountOverSeeds()
+    await selectProject(
+      wrapper,
+      mockState().projects.find(
+        (candidate) => candidate.state === 'active' && candidate.sortOrder === 2,
+      )!.name,
+    )
+    const resultSelect = filterSelects(wrapper)[3]!
+    await resultSelect.setValue('error')
+    // The world's error rows for that project: exactly one (the
+    // E_FILE_LOCKED project result).
+    await settleUntil(() => rowsRendered(wrapper) === 1)
+    expect(wrapper.find('tbody .act-code').text()).toBe('E_FILE_LOCKED')
+  })
+
+  it('an archived project still names itself, but joins no filter options', async () => {
+    const { wrapper } = await mountOverSeeds()
+    const archivedName = mockState().projects.find(
+      (candidate) => candidate.state === 'archived',
+    )!.name
+    // The name table serves all states: row 25 names the archived row.
+    const objects = wrapper.findAll('tbody .act-object').map((cell) => cell.text())
+    expect(objects.some((text) => text.includes(archivedName))).toBe(true)
+    // The options offer only the active projects.
+    const options = filterSelects(wrapper)[1]!
+      .findAll('option')
+      .map((option) => option.text())
+    expect(options).not.toContain(archivedName)
+    expect(options).toContain('All projects')
+  })
+})
+
+describe('ActivityDialog — the display arms (D-302 reading 4/5)', () => {
+  async function mountOverSeeds(): Promise<VueWrapper> {
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+    return wrapper
+  }
+
+  it('a file write shows the path under the project (LOG-004)', async () => {
+    const wrapper = await mountOverSeeds()
+    const objects = wrapper.findAll('tbody .act-object')
+    const withPath = objects.find((cell) => cell.find('.act-path').exists())
+    expect(withPath).toBeDefined()
+    expect(withPath!.find('.act-path').text()).toBe('/repos/alpha/AGENTS.md')
+    expect(withPath!.text()).not.toContain('/repos/alpha/backups')
+  })
+
+  it('an exclusion-removed row renders the T-249 label and NO second path line', async () => {
+    const wrapper = await mountOverSeeds()
+    const rows = wrapper.findAll('tbody tr')
+    const exclusion = rows.find((tr) => tr.text().includes('Exclusion removed'))
+    expect(exclusion).toBeDefined()
+    expect(exclusion!.text()).toContain('/old-prototype')
+    expect(exclusion!.find('.act-path').exists()).toBe(false)
+  })
+
+  it('a failure renders the code chip; clean rows render none', async () => {
+    const wrapper = await mountOverSeeds()
+    const codes = wrapper.findAll('tbody .act-code').map((chip) => chip.text())
+    expect(codes).toEqual(['E_FILE_LOCKED'])
+  })
+
+  it('a bulk assignment renders the LOG-001 count in its label', async () => {
+    const wrapper = await mountOverSeeds()
+    const actions = wrapper.findAll('tbody .act-action').map((cell) => cell.text())
+    expect(actions.some((text) => text.includes('Assignments changed: 12'))).toBe(true)
+  })
+
+  it("a settings row renders the entity's dotted key", async () => {
+    const wrapper = await mountOverSeeds()
+    const actions = wrapper.findAll('tbody .act-action').map((cell) => cell.text())
+    expect(actions.some((text) => text.includes('Setting changed: sync.skip_identical'))).toBe(true)
+  })
+
+  it('row times render through Intl with the zone (UI-020)', async () => {
+    const wrapper = await mountOverSeeds()
+    const firstWhen = wrapper.find('tbody .hist-when').text()
+    // The medium date-time form carries a zone marker whatever the
+    // locale spells; the seed's raw stamp shape does not.
+    expect(firstWhen).not.toBe(at(NOW_MS - 60 * 1000))
+    expect(firstWhen.length).toBeGreaterThan(10)
+    expect(/GMT|UTC|[+-]\d{2}:?\d{2}/.test(firstWhen)).toBe(true)
+  })
+
+  it('an outcome outside the closed vocabulary renders the row without a chip', async () => {
+    // resultOf's degradation arm (round-1 P3-10): a row whose result
+    // is not ok/skipped/error (no current producer) renders — the
+    // label, the object cell — but no result chip.
+    const state = mockState()
+    state.activity = [
+      row(1, at(NOW_MS - 60 * 1000), { result: 'future' as ActivityEntryWire['result'] }),
+    ]
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 1)
+    expect(wrapper.findAll('tbody .act-res').length).toBe(0)
+    expect(wrapper.find('tbody .act-action').text()).toContain('Project sync')
+    expect(wrapper.find('tbody .act-object').text()).toContain('—')
+  })
+})
+
+describe('ActivityDialog — the honest body states', () => {
+  it('a matching-nothing world shows the empty claim, not the loading hint', async () => {
+    mockState().activity = []
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 0)
+    expect(wrapper.find('.hist-empty').isVisible()).toBe(true)
+    expect(wrapper.find('.act-state').isVisible()).toBe(false)
+  })
+
+  it('a non-empty filtered result keeps the table and hides the empty claim', async () => {
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+    const resultSelect = filterSelects(wrapper)[3]!
+    await resultSelect.setValue('skipped')
+    await settleUntil(() => rowsRendered(wrapper) === 1)
+    expect(wrapper.find('.hist-empty').isVisible()).toBe(false)
+    await resultSelect.setValue('all')
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+  })
+
+  it('a filtered result matching ZERO rows shows the empty claim (UI-012)', async () => {
+    // The world's one skipped row is a sync action; no row is both
+    // backup.created AND error — the combination matches nothing.
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+    const typeSelect = filterSelects(wrapper)[2]!
+    const resultSelect = filterSelects(wrapper)[3]!
+    await typeSelect.setValue('backups')
+    await settleUntil(() => rowsRendered(wrapper) === 1)
+    await resultSelect.setValue('error')
+    await settleUntil(() => rowsRendered(wrapper) === 0)
+    expect(wrapper.find('.hist-empty').isVisible()).toBe(true)
+    expect(wrapper.find('.act-state').isVisible()).toBe(false)
+    expect(wrapper.find('.modal-error').exists()).toBe(false)
+  })
+
+  it('a journal larger than the page serves names the truncation (linear over 501 rows)', async () => {
+    // 501 user rows, oldest first, each distinguishable by its path
+    // line — the served page must be the NEWEST 500 (the request
+    // DTO's maximum), and the window must say so.
+    const big: ActivityEntryWire[] = Array.from({ length: 501 }, (_, index) =>
+      row(index + 1, at(BASE_TS_MS + index * 1000), {
+        action: 'backup.created',
+        details: JSON.stringify({ path: `/r/${index + 1}` }),
+      }),
+    )
+    mockState().activity = big
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    const notice = wrapper.find('.act-truncated')
+    expect(notice.exists()).toBe(true)
+    expect(notice.text()).toContain('500')
+    expect(notice.text()).toContain('501')
+    // The served page is the NEWEST 500: the newest marker
+    // (/r/501) renders, the oldest (/r/1) does not.
+    const paths = wrapper.findAll('tbody .act-path').map((cell) => cell.text())
+    expect(paths.length).toBe(500)
+    expect(paths[0]).toBe('/r/501')
+    expect(paths).not.toContain('/r/1')
+  })
+})
+
+describe('ActivityDialog — the failure posture (D-302 reading 10)', () => {
+  it('a refused read renders the §7.10 envelope in the error region', async () => {
+    const originalList = ipc.commands.activityList
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    listSpy.mockImplementationOnce(() =>
+      Promise.reject(
+        mockAppError('E_VALIDATION', 'errors.validation', {
+          field: 'limit',
+          value: '0',
+          reason: 'must be between 1 and 500',
+        }),
+      ),
+    )
+    const { wrapper } = mountWindow()
+    await settleUntil(() => wrapper.find('.modal-error').exists())
+    expect(wrapper.find('.modal-error').text()).toContain('E_VALIDATION')
+    expect(wrapper.find('.modal-error').text()).toContain('limit')
+    // The window still stands: the filters render for a retry. The
+    // body makes no claim — "nothing matches" would lie over a
+    // FAILED read (round-1 P2-1).
+    expect(filterSelects(wrapper).length).toBe(4)
+    expect(wrapper.find('.hist-empty').isVisible()).toBe(false)
+    void originalList
+  })
+
+  it('a rejection that is not the envelope marks nothing presentable, but the body still claims nothing', async () => {
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    listSpy.mockImplementationOnce(() => Promise.reject(new Error('wiring bug')))
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('.modal-error').exists()).toBe(false)
+    // The loading claim cleared (the read settled), and the empty
+    // claim stays hidden — the FACT of the failure gates the body's
+    // claims even when the rejection carries nothing presentable
+    // (round-1 P2-1, the settings store's loadFailed split).
+    await settleUntil(() => wrapper.find('.act-state').isVisible() === false)
+    expect(wrapper.find('.hist-empty').isVisible()).toBe(false)
+  })
+
+  it('a superseded answer installs nothing (the generation gate)', async () => {
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    let releaseStale!: (page: ActivityPageWire) => void
+    const stale = new Promise<ActivityPageWire>((resolve) => {
+      releaseStale = resolve
+    })
+    // The FIRST call (the mount fetch) stalls; the second (the
+    // filter change) falls through to the real mock.
+    listSpy.mockImplementationOnce(() => stale)
+
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    expect(rowsRendered(wrapper)).toBe(0)
+
+    const resultSelect = filterSelects(wrapper)[3]!
+    await resultSelect.setValue('error')
+    const expected = mockState()
+      .activity.filter((entry) => entry.visibility === 'user')
+      .filter((entry) => entry.result === 'error').length
+    await settleUntil(() => rowsRendered(wrapper) === expected)
+
+    // The stale full-world answer arrives LAST — the gate discards it.
+    releaseStale({ entries: mockState().activity, total: mockState().activity.length })
+    await flushPromises()
+    await flushPromises()
+    expect(rowsRendered(wrapper)).toBe(expected)
+  })
+})
+
+describe('ActivityDialog — the filters survive reopening (the acceptance)', () => {
+  it('a fresh mount reads the persisted model and fetches through it', async () => {
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+
+    const first = mountWindow()
+    await settleUntil(() => rowsRendered(first.wrapper) === 14)
+    const dateSelect = filterSelects(first.wrapper)[0]!
+    const typeSelect = filterSelects(first.wrapper)[2]!
+    await dateSelect.setValue('7d')
+    await typeSelect.setValue('sync')
+    // The world's user sync rows inside the rolling week: the two
+    // project results, the cancelled run, and the archived project's
+    // own result row (the diagnostic run_started stays out).
+    await settleUntil(() => rowsRendered(first.wrapper) === 4)
+    first.wrapper.unmount()
+
+    // The reopen: a NEW dialog object, a FRESH component instance —
+    // the selects read the persisted model, and the FIRST query of
+    // the new mount already carries it.
+    const listSpyOffset = listSpy.mock.calls.length
+    const second = mountWindow()
+    const [reopenedDate, , reopenedType] = filterSelects(second.wrapper).map(
+      (select) => (select.element as HTMLSelectElement).value,
+    )
+    expect(reopenedDate).toBe('7d')
+    expect(reopenedType).toBe('sync')
+    await settleUntil(() => rowsRendered(second.wrapper) === 4)
+    const reopenQuery = listSpy.mock.calls[listSpyOffset]?.[0]
+    expect(reopenQuery?.from_ts).toBe(at(NOW_MS - 7 * DAY_MS))
+    expect(reopenQuery?.actions).not.toBeNull()
+    second.wrapper.unmount()
+  })
+
+  it('the at-rest model resets only through the reset (not by reopening)', async () => {
+    const { wrapper } = mountWindow()
+    await settleUntil(() => wrapper.find('.act-state').isVisible() === false)
+    const dateSelect = filterSelects(wrapper)[0]!
+    await dateSelect.setValue('today')
+    await settleUntil(
+      () => (filterSelects(wrapper)[0]!.element as HTMLSelectElement).value === 'today',
+    )
+    wrapper.unmount()
+    const reopened = mountWindow()
+    expect((filterSelects(reopened.wrapper)[0]!.element as HTMLSelectElement).value).toBe('today')
+    reopened.wrapper.unmount()
+  })
+
+  it('a persisted project filter keeps its option when the project archives between mounts', async () => {
+    // Round-1 P3-11: the options are the active set, but a filter the
+    // user set before the project was archived must survive with its
+    // option AND its name — the select and the query never disagree.
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+    const first = mountWindow()
+    await settleUntil(() => rowsRendered(first.wrapper) === 14)
+    const firstName = mockState().projects.find((candidate) => candidate.id === active[0])!.name
+    await selectProject(first.wrapper, firstName)
+    await settleUntil(() => rowsRendered(first.wrapper) === 2)
+    first.wrapper.unmount()
+
+    // The world moves underneath: the filtered project archives.
+    const archivedRow = mockState().projects.find((candidate) => candidate.id === active[0])!
+    archivedRow.state = 'archived'
+
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    const second = mountWindow()
+    const projectSelect = filterSelects(second.wrapper)[1]!
+    await settleUntil(() => rowsRendered(second.wrapper) === 2)
+    // The select still holds the filter, backed by a real option.
+    expect((projectSelect.element as HTMLSelectElement).value).toBe(active[0])
+    const optionTexts = projectSelect.findAll('option').map((option) => option.text())
+    expect(optionTexts).toContain(firstName)
+    // The query still filters by the held id.
+    const query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query?.project_id).toBe(active[0])
+    second.wrapper.unmount()
+  })
+})
+
+describe('AppToolbar — the Activity entry (UI-001, the D-302 reading 1 wiring)', () => {
+  it('the Activity button emits open-activity', async () => {
+    const wrapper = mount(AppToolbar, {
+      props: { projects: [], hiddenCount: 0, selectedCount: 0 },
+      global: { plugins: [i18n] },
+    })
+    mounted.push(wrapper)
+    const button = wrapper
+      .findAll('button')
+      .find((candidate) => candidate.attributes('aria-label') === 'Activity')
+    expect(button).toBeDefined()
+    await button!.trigger('click')
+    expect(wrapper.emitted('open-activity')).toHaveLength(1)
+    // The other icon button (Settings) emits nothing of ours.
+    await nextTick()
+    expect(wrapper.emitted('add-project')).toBeUndefined()
+  })
+})

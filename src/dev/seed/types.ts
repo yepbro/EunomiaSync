@@ -184,33 +184,11 @@ export type BackupRow = {
  * types arrive through src/bindings.ts; the About facts are plain seed
  * strings in ./about.ts and carry no shape here). The sync summary and
  * pending ROW shapes left with T-155 (src/stores/sync/types.ts — the
- * wire → view-model boundary); the demo DATA stays in ./sync.ts.
+ * wire → view-model boundary); the demo DATA stays in ./sync.ts. The
+ * activity display types left with T-213: the live window serves the
+ * wire rows (src/bindings.ts) and the component's own vocabulary
+ * (src/components/activity/activity-catalog.ts).
  */
-
-/** The §7.7 entry type groups (the Type filter's values). */
-export type ActivityType = 'projects' | 'library' | 'assignments' | 'sync' | 'backups'
-
-/** The §7.7 result enum (the ok / skipped / error chips). */
-export type ActivityResult = 'ok' | 'skipped' | 'error'
-
-/**
- * One activity entry (LOG-001…005): time, type, action, object and
- * result. `when` is the entry's rendered display stamp (the demo
- * histStamp's output on the fixed UTC+3 clock, like syncedAt); `path`
- * is the file-write target shown under the project (LOG-004, null on
- * entries that write no file); `code` is the `E_*` chip (null on
- * entries without one). Nulls instead of optional fields: every demo
- * row states all five facts.
- */
-export type ActivityEntry = {
-  readonly type: ActivityType
-  readonly action: string
-  readonly project: string | null
-  readonly path: string | null
-  readonly result: ActivityResult
-  readonly code: string | null
-  readonly when: string
-}
 
 /**
  * One typed block of a help article's body (the FAQ is Markdown in the

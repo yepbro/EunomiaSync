@@ -10,8 +10,9 @@
 // One behavior since T-157: "+ Add project" emits `add-project` (the
 // shell owns the flow), and since T-151 the search input exposes its
 // focus (`focusSearch`, the §11.3 Ctrl/Cmd+F seam — the shell's
-// shortcut layer focuses this real input). Every other control renders
-// inert — the wiring belongs to its own card.
+// shortcut layer focuses this real input); since T-213 the Activity
+// button emits `open-activity` (the shell owns the window). Every
+// other control renders inert — the wiring belongs to its own card.
 import { useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Project } from '../../stores/projects/types'
@@ -25,15 +26,16 @@ defineProps<{
   readonly selectedCount: number
 }>()
 
-// The one wired control (T-157, PRJ-001): "+ Add project" emits; the
-// shell (App.vue) owns the manual-add flow (the pick, the command, the
-// offers) — the toolbar is an entry, not the owner. The search input
-// exposes its focus for the shell's shortcut layer (T-151): the
-// filtering behavior stays the search card's (T-180). The other
-// controls stay stubs: the filter/toggle wiring is the search card's,
-// New instruction the library card's, Activity/Settings/Help their
-// windows' cards.
-const emit = defineEmits<{ 'add-project': [] }>()
+// The wired controls (T-157, T-213): "+ Add project" emits (the
+// shell owns the manual-add flow — the pick, the command, the
+// offers), and the Activity button emits `open-activity` (the shell
+// owns the window's dialog state — the T-149 owner rule, D-302
+// reading 1). The search input exposes its focus for the shell's
+// shortcut layer (T-151): the filtering behavior stays the search
+// card's (T-180). The other controls stay stubs: the filter/toggle
+// wiring is the search card's, New instruction the library card's,
+// Settings/Help their windows' cards.
+const emit = defineEmits<{ 'add-project': []; 'open-activity': [] }>()
 
 /** The search input (the `id="search"` markup fact, by template ref). */
 const searchInput = useTemplateRef<HTMLInputElement>('search-input')
@@ -109,6 +111,7 @@ const { t, n } = useI18n()
       class="btn btn-ghost btn-icon"
       :title="t('shell.toolbar.activityTitle')"
       :aria-label="t('shell.toolbar.activityLabel')"
+      @click="emit('open-activity')"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path

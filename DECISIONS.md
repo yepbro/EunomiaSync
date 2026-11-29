@@ -43704,3 +43704,346 @@ projects.json hint in the final forms above, this entry's renumber
 and sweep-map corrections; the Rust/bindings bytes are unchanged from
 the green runs (fmt/clippy/workspace-tests/doc-tests verified over a
 superset). The commit stays ONE (the fixes amend it).
+
+### D-302 — T-213: the Activity window goes live — the four filters filter through `activity_list`, the five type groups cover all 26 actions in a typed catalog table, the T-249 mapper is consumed at render, and the filters survive reopening — 2026-11-29
+
+Problem: the T-367 skeleton renders the seed's demo log with inert
+filters (the payload the owner carried was the seed's display
+shape); the card makes the window query the real `activity_list`
+wire with its filters, pins the five-group type filter over the
+grown 26-member vocabulary, consumes the T-249 display mapper, and
+keeps the filters across reopenings.
+
+Readings (rule 1; each open to more than one reading on the card
+or its gap list):
+
+1. **The window's owner is App.vue, not the app-dialogs registry.**
+   The registry (app-dialogs.ts) is an enumerated contract whose
+   five kinds are other families' surfaces; the file is not this
+   task's zone, and four parallel tasks make a shared-file edit a
+   merge hazard. The ScanDialog precedent (App.vue's own comment:
+   "the flow owner's local per the T-149 owner rule (not a registry
+   kind)") and D-296's internal-chain reading (the window's owner is
+   the component that opens it) put the Activity window on the local
+   `useDialog` owner pattern: App.vue creates the dialog state, the
+   toolbar's Activity button (the spec's UI-001 entry) emits
+   `open-activity`, and App.vue binds it. The typed emits make the
+   binding compile-checked (vue-tsc); the toolbar's click emit is
+   runtime-pinned in this task's spec.
+
+2. **The window is self-contained; the seed payload retires.** The
+   skeleton's `ActivityPayload` carried seed-shaped display rows
+   (dev/seed activity), the project names and the hint's limits —
+   display strings, not wire facts. The live window fetches its own
+   facts through the facade: the page from `activityList`, the
+   project options and the name table from `projectsList(true)`, the
+   hint's numbers from the settings store (`useSettingsStore().load()`
+   — the wire→view-model boundary owner; a component reading raw
+   `settingsGet` would duplicate the boundary). The payload becomes
+   void. The seed's activity module and its three display types lose
+   their last consumers and are deleted (the dev-tree cleanup is a
+   forced zone seam, listed below); the DEV showcase renders the REAL
+   window over the mock fixtures (the D-297 posture: the showcase
+   renders the real dialog).
+
+3. **The five groups cover all 26; the two homeless members get
+   recorded placements.** The spec's UI row names exactly five type
+   groups (Projects, Library, Assignments, Sync, Backups) — a sixth
+   "Other" option would deviate from the spec's own list. The 26
+   members of `Action::ALL` (verified against
+   `crates/eunomia-store/src/action_log.rs` `as_str`, the fixtures'
+   `ACTION_MEMBERS` mirroring it) map in `ACTION_GROUPS`, typed
+   `satisfies Record<ActivityAction, ActivityGroup>` (the L2 ruling:
+   typed catalog key tables). The two real drift gates, stated
+   precisely (round-1 P2-4): a member added to the module's
+   `ACTIVITY_ACTIONS` tuple fails `vue-tsc` in every table until it
+   lands; wire drift — a member the backend adds without the tuple
+   knowing — is caught by the catalog spec's two-direction set
+   equality against `ACTION_MEMBERS` (a hand-maintained mirror a
+   Rust-side vocabulary change must update; the wire's `action`
+   column is a plain string, so the TS types alone gate nothing).
+   The named groups take their obvious
+   domains: projects → the four `project.*`; library → the four
+   `instruction.*`, four `variant.*`, three `heading.*`;
+   assignments → `assignment.changed`; sync → the six `sync.*`;
+   backups → `backup.created`; the late members the card names land
+   in their groups (`sync.run_started/aborted/cancelled/interrupted`
+   → sync; `exclusion.removed` → projects — the D-106 lineage frames
+   exclusions as the project-paths domain). The two members no group
+   names get these placements, flagged for owner review:
+   `settings.changed` → **projects** (LOG-001's own sentence lists
+   settings changing in the projects half — "adding, changing,
+   archiving, and restoring projects; changing settings" — and the
+   §6.5 set's majority members configure project creation/sync
+   defaults); `error.reported` → **sync** (the producer is the
+   db_verify fault sweep, app-wide — but the troubleshoot-here
+   surface for failures is the Sync type beside the sync failures;
+   a deliberate least-wrong placement, the follow-up named).
+
+4. **The display vocabulary is the window's own typed table,
+   consuming the T-249 mapper.** `activityRowLabel(entry)` (in the
+   new activity-catalog.ts) calls `activityEntryLabel` (the mapper's
+   contract untouched): the exclusion-removed descriptor renders as
+   T-249 built it; the raw-action descriptor looks up the plain
+   label in `ACTION_LABELS`, `satisfies Record<ActivityAction,
+CatalogKey>`. Four actions carry a parametrized second form read
+   from the row's `details` (the display half of LOG-001's "one
+   entry with the number of changes"): `project.changed` +
+   `Details::Bulk` → "Projects reordered: {count}"
+   (`projectsReordered`), `instruction.changed` + Bulk → "Instructions
+   moved: {count}", `heading.changed` + Bulk → "Heading moved:
+   {count}", `assignment.changed` + Bulk → "Assignments changed:
+   {count}". The plain forms' producer split, stated precisely
+   (round-1 P2-3; producers verified in src-tauri):
+   `assignment.changed` ALWAYS carries Bulk (assignments.rs:298-310
+   writes it for single sets too), so its plain form is the
+   degraded no-details arm only; the other three actions' plain
+   forms are REAL displays of their own producers — `project.changed`
+   without details is the update/relink row
+   (`project_update`/`project_relink`), `instruction.changed` and
+   `heading.changed` without details are the rename/re-level rows
+   (`journal_instruction`, headings.rs:606-661).
+   `settings.changed` renders
+   the entity's dotted key ("Setting changed: {key}") — the key is
+   the D-051-designated carrier and a closed §6.5 vocabulary.
+   `exclusion.removed` gets a plain degradation label
+   (`exclusionRemovedPlain`) for the no-path-form arm the mapper
+   degrades honestly. The wire row carries no titles: uuid entity
+   ids are NOT rendered (a uuid is no display fact; name resolution
+   is the recorded follow-up), and `Details::Failure`'s `os_code`
+   stays off the window (a diagnostic fact, LOG-005's file-log
+   half).
+
+5. **Details parse at display time; the path line skips
+   mapper-labeled rows.** The wire's `details` is SEC-008 JSON text;
+   parsing it here is the documented frontend choice (the
+   `modified_utc` precedent of `DbBackupInfo`, the D-292 boundary
+   note). The window's parser accepts the three canonical shapes
+   (`{"changed":N}`, `{"path":"…"}`, `{"code":"E_…","path":…?,
+"os_code":…?}`), each field only in its exact form. The object
+   cell renders the project name (looked up in the ALL-states name
+   table) and, under it, the parsed path — EXCEPT on rows the mapper
+   labeled exclusion-removed, whose label already carries the path
+   (a second render would duplicate it). The failure code renders
+   as the code chip on any row whose details carry one.
+
+6. **The name table spans all states; the filter options, active
+   only.** `projectsList(true)` feeds the name table (an archived
+   project's journal rows must still name it); the filter's options
+   are the active subset (the toolbar filter's tracked-set reading).
+
+7. **One page of 500 plus an honest truncation notice; no client
+   re-sort.** The window sends `limit: 500` (the wire's
+   `MAX_PAGE_LIMIT`, documented on the request DTO and mirrored by
+   the mock's validation; the constant is declared in the window's
+   catalog module with the wire citation) and `offset: 0`. When
+   `total` exceeds the served rows, a notice names the fact
+   ("Showing the newest {shown} of {total} …") — the window never
+   pretends to show all; a "Load more" pager is the recorded
+   follow-up (the card names none). The rows render in answer order:
+   the wire guarantees newest-first (`ts` desc, `id` desc — the
+   response DTO's own sentence), and a client re-sort would mask a
+   wire lie instead of surfacing it; the ordering test's oracle is
+   the mock's documented sort, not the component's code.
+
+8. **Date presets compute at query time, in the system zone.** The
+   persisted fact is the preset CHOICE; the bounds recompute on every
+   fetch from the current clock. "Today" = the local calendar day —
+   both edges built through the local-date constructor
+   (`new Date(y, m, d)` and `new Date(y, m, d+1) − 1ms`, the
+   calendar-exact spelling since round-1 P3-6: a DST-transition day
+   is a 23- or 25-hour day and the bound is that day, not a 24-hour
+   span from its midnight); "Last 7
+   days" = the rolling `now − 7×24h` (the demo's `minutesBack`
+   rule), `to` open; "All time" = both bounds null. The strings are
+   DB-002 via `Date.prototype.toISOString` (millisecond UTC — the
+   wire's named shape). The clock is pinned in tests (fake
+   `Date` only — the settle-drain's real `setTimeout` stays real)
+   and, since round-2 P3-F2, so is the zone (the spec file sets
+   `process.env.TZ = 'America/Los_Angeles'` and restores the
+   host's own value — the local-day boundaries and the DST pin are
+   deterministic on every host, not only DST-observing ones).
+
+9. **Filters persist across reopen in a module-singleton
+   composable.** The dialog unmounts on close (T-149 point 4), so
+   component state cannot survive; `useActivityFilters()` holds its
+   refs at module scope, so every mount reads the same model (the
+   BaseModal stacked-registry singleton posture). No reset path: the
+   card says the filters survive; the app restart is the reset.
+
+10. **Fetch orchestration is generation-gated; failures follow the
+    house posture.** Every fetch carries a generation; a superseded
+    answer installs nothing (the settings store's T-154 rule, local
+    to the window). The journal read's §7.10 envelope renders in
+    BaseModal's error region (UI-011); a rejection that is not an
+    envelope marks nothing (the wiring-bug posture). A failed
+    projects read empties the options and shows the same region; a
+    failed settings load leaves the hint out (the store fabricates
+    no defaults — the hint renders only from settled values; the
+    store's own envelope stays the settings family's surface). While
+    a fetch is in flight the table renders a loading hint, never the
+    "nothing matches" claim.
+
+Forced zone seams (rule 10; flagged for the merge): the toolbar's
+two-line extension (AppToolbar.vue: the typed `open-activity` emit
+plus the button's `@click` — the extension the file's own header
+planned: "Activity/Settings/Help their windows' cards"); the shell's
+binding in App.vue (this task's granted wiring seam); the dev-tree
+cleanup (seed/activity.ts deleted, seed/index.ts loses the activity
+re-export, seed/types.ts loses the three orphaned display types).
+No frozen file touched: bindings, the mock layer, mode.spec,
+projects/library/matrix families, Rust — all read-only here.
+
+Tests: +54 over the touched suites — `activity-catalog.spec.ts`
+(24: the group table's two-direction set equality against the
+fixtures' `ACTION_MEMBERS` mirror of `Action::ALL`; the five-group
+coverage; the late members' and the two homeless members'
+placements; `actionsOfGroup` against the hardcoded ruling; the
+label tables' catalog presence through the REAL vue-i18n; the
+mapper-consumption arms — native and legacy exclusion rows, the
+degraded plain label, the bulk count, the reorder form, the
+entity-attributed plain form, the move forms, the settings key,
+the empty-key degradation, the out-of-vocabulary fallback; the
+extractor's three shapes and its no-throw field-by-field
+rejections), `ActivityDialog.spec.ts` (29 — see below) and one
+shell-seam pin in `App.spec.ts` (round-1 P2-5: the mounted shell
+clicks the toolbar's Activity button, the window mounts and its
+at-rest fetch lands over the mock fixtures — the only road to the
+user, pinned at the house shell level; the file edit is the
+recorded forced seam's own spec). The window suite: newest-first
+over scrambled insert order with the id-desc tie, the at-rest
+query's shape (user-only, page 500, offset 0, open bounds), the
+diagnostic row never rendering, the loading-vs-empty claims'
+exclusivity, the LOG-006 hint from the settled store, each filter
+narrowing with its query field (project id, the group's seven sync
+members, the result), the date presets' local-day and rolling-week
+edges (query strings plus boundary-row behavior) plus the DST
+transition-day pin (round-1 P3-6: the clock moves to 2026-03-08's
+afternoon; the window's bounds must equal the test's own
+local-constructor spelling to the millisecond — a +24h mutant
+drifts on exactly this day), the AND combination, the archived
+project naming itself but joining no options, the persisted
+project filter keeping its option when the project archives
+between mounts (round-1 P3-11), the path under the project, the
+exclusion label with no second path line, the code chip, the bulk
+count, the settings key in the label, the out-of-vocabulary
+outcome rendering chipless (round-1 P3-10), the Intl zone form,
+the filtered result matching ZERO rows showing the empty claim
+(round-1 P2-2) beside a non-empty arm keeping the table, the
+truncation notice over 501 distinguishable rows with the served
+page pinned to the NEWEST 500 (round-1 P3-8: the newest path
+marker renders, the oldest does not), the envelope and
+non-envelope failure arms each asserting the body makes no claim
+over a failed read (round-1 P2-1), the generation gate with a
+released stale answer, the reopen survival (fresh mount,
+persisted selects, the first query already carrying them), and
+the toolbar's `open-activity` emit.
+
+Mutations each red at its named oracle, reverted byte-identical
+(sha256, cp-restored; snapshots sha-guarded). The first battery
+(M1–M21, pre-review): M1/M2 the two homeless placements swapped
+(2 red each), M3 the exclusion group (2), M16 the bulk key
+swapped (exactly the bulk-count test), M19 the settings key param
+blanked (exactly the dotted-key test), M21 the mapper bypassed
+(the two exclusion-label tests), M4/M5/M6 each filter's query
+field nulled (1/2/4 — the AND, empty-swap and race tests ride the
+result filter), M7 the today upper bound unclamped (exactly the
+date-presets test), M8 the week from −6d (2), M9 the filter
+singleton per-call (9 — every filter test plus the reopen
+survival), M10 diagnostics included (17 — the whole
+journal-driven suite plus the query-shape and diagnostic pins),
+M11 the page limit 50 (2 — the shape pin and the truncation
+notice), M12 the install generation check dropped (exactly the
+race test; re-verified after the round-1 amendments), M13 the
+envelope guard bypassed (exactly the wiring-bug test; re-verified
+likewise), M14 the exclusion path-line guard dropped (exactly the
+no-second-path test), M15 the code chip removed (2), M17 the hint
+unconditioned false (exactly the LOG-006 test), M18 the filter
+watcher dead (8 — every filter-driven test), M20 the loading/empty
+exclusivity broken (exactly the claims test). The second battery
+(M22–M25, the round-1 fixes' own oracles): M22 the failed-read
+claim gate dropped (exactly the two failure arms), M23 the DST
+mutant (+24h from midnight — exactly the date-presets test, its
+transition-day arm), M24 the option union dropped (exactly the
+archived-filter survival test), M25 the outcome guard cast away
+(exactly the chipless-outcome test).
+
+Checks all exit 0 (gated on the real status): lint (0 errors; the
+11 warnings are other files' pre-existing baseline), format:check,
+typecheck, test (1320 passed, 52 files). No cargo — the card
+touches no Rust file (frontend-only; the Rust vocabulary and the
+details shapes were read for the record, never changed).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0/P1, 5×P2, 6×P3; report /tmp/opencode/t-213/
+review-r1.md; the reviewer verified the vocabulary against the
+Rust source and the fixtures, re-ran lint/format/typecheck and the
+activity suites read-only, and read every named oracle): all five
+P2 and all six P3 taken by this amend —
+
+- P2-1 (the "nothing matches" claim rendered over a FAILED read):
+  taken — the fact-of-failure ref (`journalFailed`, the settings
+  store's loadFailed split) gates the body's claim whatever the
+  rejection carried; both failure arms assert the claim hidden.
+  Mutation M22.
+- P2-2 (the filtered-empty state never filtered to zero): taken —
+  a zero-match arm (type backups + result error) asserting the
+  empty claim over an empty tbody; the old test renamed to what it
+  pins.
+- P2-3 (the record misstated the plain forms' producers): taken —
+  the module comment and this reading state the split precisely
+  (only `assignment.changed`'s plain form is degraded-only; the
+  other three plain forms are the update/relink/rename/re-level
+  rows' real displays).
+- P2-4 ("a member added on the wire fails vue-tsc" overstated):
+  taken — the module header and this reading name both real gates
+  (the tuple's satisfies gate; the fixtures set-equality pin for
+  wire drift).
+- P2-5 (the shell seam untested at the mounted-shell level): taken
+  — the App.spec.ts pin described above.
+- P3-6 (the "Today" bound drifted on DST days): taken — the
+  bounds built through the local-date constructor (calendar-exact)
+  and the transition-day pin added (mutation M23).
+- P3-7 (an untyped preset value silently meant "Today"): taken —
+  the preset values typed `ActivityDatePreset`; `presetBounds` an
+  exhaustive switch with a never-default throw.
+- P3-8 (the truncation test's newest-page assertion vacuous):
+  taken — distinguishable rows; the newest marker renders, the
+  oldest does not.
+- P3-9 ("Project synced" beside an error chip): taken — the
+  state-neutral "Project sync".
+- P3-10 (the out-of-vocabulary outcome arm untested): taken — the
+  chipless-row pin (mutation M25).
+- P3-11 (a persisted project filter pointing at an archived
+  project): taken — the selected id unions into the options with
+  its ALL-states name (the survival promise beats a silent reset);
+  the between-mounts pin (mutation M24).
+
+Review round 2 (opencode-go/hy4-flash-free, **ACCEPT** — 0×P0/P1/
+P2, 2×P3 non-blocking; report /tmp/opencode/t-213/review-r2.md;
+the reviewer re-ran lint/format/typecheck read-only, the full
+suite 1320/52 matching D-302's counts, verified all eleven
+round-1 fixes landed AND correct with the Rust producer
+citations re-checked, the mapper byte-identical to its pre-commit
+state, and the zone discipline): both P3 notes taken by this
+amend —
+
+- P3-F1 (stale mechanism descriptions after the P3-6 amend: this
+  reading 8 and the spec's header comments still named the
+  superseded setHours spelling): taken — reading 8 and the two
+  comments name the constructor form the code actually uses.
+- P3-F2 (the DST oracle was host-TZ-dependent — under TZ=UTC the
+  +24h mutant was indistinguishable): taken without touching the
+  shared vite.config — the spec file pins
+  `process.env.TZ = 'America/Los_Angeles'` for itself and restores
+  the host's own value in afterEach (the runtime switch verified
+  on Node/POSIX before use). Proof: the M23 DST mutant re-run
+  under an explicit `TZ=UTC` environment now REDDENS at the
+  date-presets test (pre-amend it passed there), restored
+  byte-identical (sha256).
+
+Final state after the round-2 amend: test 1320 passed / 52 files;
+lint 0 errors (the 11 warnings are other files' pre-existing
+baseline); format:check and typecheck clean. Both rounds' reports:
+/tmp/opencode/t-213/review-r1.md and /tmp/opencode/t-213/
+review-r2.md.

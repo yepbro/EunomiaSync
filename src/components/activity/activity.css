@@ -34,8 +34,17 @@
 /* Everything but the scrolling body stays fixed in the modal-lg form */
 .modal-lg .act-subtitle,
 .modal-lg .act-filters,
-.modal-lg .act-limits {
+.modal-lg .act-limits,
+.modal-lg .act-state,
+.modal-lg .act-truncated {
   flex: none;
+}
+
+/* The loading and truncation state lines (T-213): the same muted
+   hint idiom as the limits hint, inside the scrolling body */
+.modal-lg .act-state,
+.modal-lg .act-truncated {
+  margin: 6px 0 0;
 }
 
 .modal-lg .act-body {

@@ -63,7 +63,7 @@
       "settings": "Settings (DEF-001…005)",
       "settingsHint": "The §6.5 seed values; the Backups field shows the demo's range-error state. Nothing applies — the settings card's.",
       "activity": "Activity (LOG-001…006)",
-      "activityHint": "The seed's demo entries, newest first; the filters are inert — the combining query is the activity card's.",
+      "activityHint": "The live window over the mock fixtures (T-213): the four filters re-run the activity_list query; the filter model survives reopenings.",
       "help": "Help (HLP-001…005)",
       "helpHint": "Two full articles seeded, the rest two paragraphs; the article selection is local state, the search input is inert.",
       "helpQuery": "Help — search query (HLP-001…004)",

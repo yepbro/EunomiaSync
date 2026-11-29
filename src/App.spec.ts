@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'vitest'
+import { describe, expect, it, afterEach, vi } from 'vitest'
 import { mountApp } from './mount-app'
 import { ipc } from './ipc'
 
@@ -272,5 +272,46 @@ describe("App — the flows' region precedence (one region, both facts cleared p
       ipc.commands.projectAddManual = realAdd
       ipc.commands.scanStart = realStart
     }
+  })
+})
+
+// The Activity window's shell seam (T-213, round-1 review P2-5): the
+// toolbar's `open-activity` emit and the owner binding are compile-
+// checked (the typed emits), but the mounted-shell path — click the
+// entry, the window mounts, its fetch runs — is the feature's only
+// road to the user, so it gets the house shell-level pin (the
+// region-precedence pattern above).
+describe('App — the Activity window opens from the toolbar (T-213)', () => {
+  const attached: VueWrapper[] = []
+
+  afterEach(() => {
+    for (const shell of attached.splice(0)) shell.unmount()
+  })
+
+  it('the Activity button opens the live window and its fetch lands', async () => {
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    const shell = await mountApp({ attach: true })
+    attached.push(shell)
+    expect(
+      shell.find('.act-filters').exists(),
+      'the window must not be open before the click',
+    ).toBe(false)
+    const activity = shell
+      .findAll('header.toolbar button')
+      .find((b) => b.attributes('aria-label') === 'Activity')
+    expect(activity, 'the toolbar Activity button must exist').toBeDefined()
+    await activity!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    // The window mounted and served its page over the mock fixtures.
+    expect(shell.get('h2').text()).toBe('Activity')
+    expect(shell.findAll('.act-filters select').length).toBe(4)
+    expect(shell.findAll('.act-body tbody tr').length).toBeGreaterThan(0)
+    // The at-rest query the window sent (the D-302 reading 7 shape).
+    const query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(query).toBeDefined()
+    expect(query?.include_diagnostic).toBe(false)
+    expect(query?.limit).toBe(500)
+    expect(query?.offset).toBe(0)
   })
 })

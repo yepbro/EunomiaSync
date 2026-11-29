@@ -1,41 +1,53 @@
 <script lang="ts">
-// The dialog's contract types (T-149): the payload the owner's
-// show() carries and the form's submit value + the canonical 'close'.
-import type { ActivityEntry, ActivityResult, ActivityType } from '../../dev/seed'
-
-export type ActivityPayload = {
-  /** The entries, newest first (the seed's demo list). */
-  readonly entries: readonly ActivityEntry[]
-  /** The project filter's options (the seed's demo projects). */
-  readonly projects: readonly string[]
-  /** The log limits the hint names (LOG-006; the seed settings' values). */
-  readonly logLimits: { readonly entries: number; readonly days: number }
-}
+// The dialog's contract types (T-149): the window is self-contained
+// (the void payload — it fetches its own page, options and limits,
+// D-302 reading 2) and closes with the canonical 'close'.
 export type ActivityDialogResult = 'close'
 </script>
 
 <script setup lang="ts">
-// The Activity window (T-367, LOG-001…006, §7.7 UI row): the mock-up's
-// #activity-dialog (docs/prototype/index.html 3716–3791) on the T-149
-// dialog contract — BaseModal (size lg) driven by the owner's Dialog
-// object. The four filters (date presets, project, the five type
-// groups, the result) render with their options and the demo's
-// at-rest selections ("All …"); the entries render newest-first in
-// payload order (the seed's order) with their type chip, the E_* code
-// chip, the ok/skipped/error result chip and the file-write path under
-// the project (LOG-004). The limits hint interpolates the settings'
-// log limits (LOG-006). No behavior: nothing filters — the combining
-// query is the activity card's; the selects and the Close button are
-// the mock-up's inert controls.
-import { computed, useId } from 'vue'
+// The Activity window (T-213, LOG-001…006, §7.7 UI row): the
+// mock-up's #activity-dialog (docs/prototype/index.html 3716–3791)
+// on the T-149 dialog contract — BaseModal (size lg) driven by the
+// owner's Dialog object. The four filters are LIVE: the date presets
+// (All time / Last 7 days / Today), the project, the type group and
+// the result each re-run the `activity_list` query through
+// useActivityWindow's generation gate; the model lives at module
+// scope, so the filters survive reopening (D-302 reading 9).
+//
+// Rows render in the wire's answer order (newest first — the
+// response DTO's own guarantee; no client re-sort, reading 7) with
+// their type-group chip, the display label (the T-249 mapper's
+// descriptor through activityRowLabel — the bulk entries render
+// their LOG-001 change count), the failure-code chip and the
+// ok/skipped/error result chip. A file-operation path renders under
+// the project name (LOG-004) — except on exclusion-removed rows,
+// whose label already carries the path. The limits hint interpolates
+// the settings store's settled log limits (LOG-006); the store
+// fabricates no defaults, so a failed load leaves the hint out.
+// When the filters match more than the one page serves, the window
+// says so instead of pretending (reading 7).
+import { computed, onMounted, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
+import { formatDateTime } from '../../date'
+import { useSettingsStore } from '../../stores/settings/store'
 import type { CatalogKey } from '../../i18n'
+import type { ActivityEntry } from '../../bindings'
+import {
+  ACTION_GROUPS,
+  activityRowLabel,
+  parseDetails,
+  type ActivityGroup,
+  type ActivityResult,
+} from './activity-catalog'
+import { useActivityFilters, useActivityWindow, type ActivityDatePreset } from './useActivityWindow'
+import { EXCLUSION_REMOVED_KEY } from './entry-label'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
-  readonly dialog: Dialog<ActivityPayload, ActivityDialogResult>
+  readonly dialog: Dialog<void, ActivityDialogResult>
 }>()
 
 const { t, n } = useI18n()
@@ -46,25 +58,38 @@ const projectFilterId = useId()
 const typeFilterId = useId()
 const resultFilterId = useId()
 
-/** The window's payload (the dialog is mounted only while open). */
-const payload = computed((): ActivityPayload => {
-  const value = props.dialog.payload
-  if (value === null) throw new Error('ActivityDialog mounted while not open')
-  return value
-})
+// The shared filter model (module scope — the reopen survival) and
+// this mount's fetch state. The destructured refs are the template's
+// v-model targets (top-level refs unwrap in the template).
+const { datePreset, projectId, group, result } = useActivityFilters()
+const {
+  rows,
+  total,
+  loading,
+  journalError,
+  journalFailed,
+  projectsError,
+  projects,
+  refresh,
+  loadProjects,
+} = useActivityWindow()
+const settings = useSettingsStore()
 
-/** The closed type vocabulary, in the filter's option order (the
- * demo's ACT_TYPES keys). */
-const actTypes: readonly ActivityType[] = ['projects', 'library', 'assignments', 'sync', 'backups']
+/** The date presets, in the filter's option order (the §7.7 UI row).
+ * The value is the typed union, not a string — a typo'd preset value
+ * cannot compile (round-1 P3-7). */
+const datePresets: readonly {
+  readonly value: ActivityDatePreset
+  readonly key: CatalogKey
+}[] = [
+  { value: 'all', key: 'activity.dateAll' },
+  { value: '7d', key: 'activity.date7d' },
+  { value: 'today', key: 'activity.dateToday' },
+]
 
-/** The type chip's and filter option's wording key. */
-const typeKey = {
-  projects: 'activity.type.projects',
-  library: 'activity.type.library',
-  assignments: 'activity.type.assignments',
-  sync: 'activity.type.sync',
-  backups: 'activity.type.backups',
-} satisfies Record<ActivityType, CatalogKey>
+/** The type groups, in the filter's option order (the demo's
+ * ACT_TYPES keys; the §7.7 UI row's five). */
+const groups: readonly ActivityGroup[] = ['projects', 'library', 'assignments', 'sync', 'backups']
 
 /** The closed result vocabulary (the chips and the filter options). */
 const results: readonly ActivityResult[] = ['ok', 'skipped', 'error']
@@ -75,8 +100,45 @@ const resultKey = {
   error: 'activity.result.error',
 } satisfies Record<ActivityResult, CatalogKey>
 
-/** The close event's raw result mapped onto the typed union. */
-const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialogResult>(raw))
+/** The row's result mapped onto the closed vocabulary; an outcome
+ * outside it (no current producer) renders no chip — the display
+ * degrades instead of guessing. */
+const resultOf = (outcome: string): ActivityResult | null =>
+  (results as readonly string[]).includes(outcome) ? (outcome as ActivityResult) : null
+
+/** The filter's project options: the ACTIVE tracked projects (the
+ * toolbar filter's tracked-set reading), PLUS the currently selected
+ * id when it is no longer active (a filter set before the project
+ * was archived keeps its option and its name from the ALL-states
+ * table — the select and the query never disagree, round-1 P3-11). */
+const projectOptions = computed(() => {
+  const active = projects.value.filter((project) => project.state === 'active')
+  const selected = projectId.value
+  if (selected !== 'all' && !active.some((project) => project.id === selected)) {
+    const named = projects.value.find((project) => project.id === selected)
+    if (named !== undefined) return [...active, named]
+  }
+  return active
+})
+
+/** The name table spans ALL states: an archived project's journal
+ * rows still name it (D-302 reading 6). */
+const projectNameOf = (id: string): string | null =>
+  projects.value.find((project) => project.id === id)?.name ?? null
+
+/** The row's group chip; an action outside the vocabulary renders
+ * no chip (the label degrades separately). */
+const groupOf = (action: string): ActivityGroup | null =>
+  (ACTION_GROUPS as Record<string, ActivityGroup | undefined>)[action] ?? null
+
+/** The type-group chip's and filter option's wording key. */
+const groupKey = {
+  projects: 'activity.type.projects',
+  library: 'activity.type.library',
+  assignments: 'activity.type.assignments',
+  sync: 'activity.type.sync',
+  backups: 'activity.type.backups',
+} satisfies Record<ActivityGroup, CatalogKey>
 
 /** The result chip's tint class per result. */
 const resultClass: Record<ActivityResult, string> = {
@@ -85,19 +147,59 @@ const resultClass: Record<ActivityResult, string> = {
   error: 'act-res--error',
 }
 
-/** The date presets, in the filter's option order (the §7.7 UI row). */
-const datePresets: readonly {
-  readonly value: string
-  readonly key: CatalogKey
-}[] = [
-  { value: 'all', key: 'activity.dateAll' },
-  { value: '7d', key: 'activity.date7d' },
-  { value: 'today', key: 'activity.dateToday' },
-]
+/** One row's display facts, derived once per page (not per
+ * re-render): the label (the mapper's descriptor through
+ * activityRowLabel), the code chip, the path line (skipped on
+ * exclusion rows — their label already carries the path), the group
+ * chip, the localized time and the project name. */
+const rowViews = computed(() =>
+  rows.value.map((entry: ActivityEntry) => {
+    const label = activityRowLabel(entry)
+    const details = parseDetails(entry.details)
+    return {
+      entry,
+      when: formatDateTime(entry.ts),
+      label,
+      code: details.code,
+      path: label.key === EXCLUSION_REMOVED_KEY ? null : details.path,
+      group: groupOf(entry.action),
+      result: resultOf(entry.result),
+      project: entry.project_id != null ? projectNameOf(entry.project_id) : null,
+    }
+  }),
+)
+
+/** The filters match more than the page serves — the window says so
+ * instead of pretending (D-302 reading 7). */
+const truncated = computed(() => !loading.value && total.value > rows.value.length)
+
+/** Any failed read's envelope — the journal read wins (the core). */
+const regionError = computed(() => journalError.value ?? projectsError.value)
+
+// Every filter change re-runs the query (the generation gate makes
+// the in-flight answer install nothing); the mount fetch runs once.
+watch([datePreset, projectId, group, result], () => {
+  void refresh()
+})
+
+onMounted(() => {
+  void refresh()
+  void loadProjects()
+  void settings.load()
+})
+
+/** The close event's raw result mapped onto the typed union. */
+const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialogResult>(raw))
 </script>
 
 <template>
-  <BaseModal :open="props.dialog.open" size="lg" :labelled-by="titleId" @close="onClose">
+  <BaseModal
+    :open="props.dialog.open"
+    size="lg"
+    :labelled-by="titleId"
+    :error="regionError"
+    @close="onClose"
+  >
     <form method="dialog">
       <h2 :id="titleId">{{ t('activity.title') }}</h2>
       <p class="modal-text act-subtitle">{{ t('activity.subtitle') }}</p>
@@ -106,13 +208,8 @@ const datePresets: readonly {
         <label class="visually-hidden" :for="dateFilterId">
           {{ t('activity.filterDateLabel') }}
         </label>
-        <select :id="dateFilterId">
-          <option
-            v-for="preset in datePresets"
-            :key="preset.value"
-            :value="preset.value"
-            :selected="preset.value === 'all'"
-          >
+        <select :id="dateFilterId" v-model="datePreset">
+          <option v-for="preset in datePresets" :key="preset.value" :value="preset.value">
             {{ t(preset.key) }}
           </option>
         </select>
@@ -120,37 +217,42 @@ const datePresets: readonly {
         <label class="visually-hidden" :for="projectFilterId">
           {{ t('activity.filterProjectLabel') }}
         </label>
-        <select :id="projectFilterId">
-          <option value="all" selected>{{ t('activity.projectAll') }}</option>
-          <option v-for="name in payload.projects" :key="name" :value="name">{{ name }}</option>
+        <select :id="projectFilterId" v-model="projectId">
+          <option value="all">{{ t('activity.projectAll') }}</option>
+          <option v-for="project in projectOptions" :key="project.id" :value="project.id">
+            {{ project.name }}
+          </option>
         </select>
 
         <label class="visually-hidden" :for="typeFilterId">
           {{ t('activity.filterTypeLabel') }}
         </label>
-        <select :id="typeFilterId">
-          <option value="all" selected>{{ t('activity.typeAll') }}</option>
-          <option v-for="type in actTypes" :key="type" :value="type">
-            {{ t(typeKey[type]) }}
+        <select :id="typeFilterId" v-model="group">
+          <option value="all">{{ t('activity.typeAll') }}</option>
+          <option v-for="candidate in groups" :key="candidate" :value="candidate">
+            {{ t(groupKey[candidate]) }}
           </option>
         </select>
 
         <label class="visually-hidden" :for="resultFilterId">
           {{ t('activity.filterResultLabel') }}
         </label>
-        <select :id="resultFilterId">
-          <option value="all" selected>{{ t('activity.resultAll') }}</option>
-          <option v-for="result in results" :key="result" :value="result">
-            {{ t(resultKey[result]) }}
+        <select :id="resultFilterId" v-model="result">
+          <option value="all">{{ t('activity.resultAll') }}</option>
+          <option v-for="candidate in results" :key="candidate" :value="candidate">
+            {{ t(resultKey[candidate]) }}
           </option>
         </select>
       </div>
 
-      <p class="ps-hint act-limits">
+      <!-- LOG-006's limits hint, from the settings store's settled
+           values (no fabricated defaults: a failed load leaves the
+           hint out and the error region carries the envelope). -->
+      <p v-if="settings.values !== null" class="ps-hint act-limits">
         {{
           t('activity.limits', {
-            entries: n(payload.logLimits.entries),
-            days: n(payload.logLimits.days),
+            entries: n(settings.values.log.maxEntries),
+            days: n(settings.values.log.maxDays),
           })
         }}
       </p>
@@ -171,26 +273,43 @@ const datePresets: readonly {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="entry in payload.entries" :key="entry.when">
-              <td class="hist-when">{{ entry.when }}</td>
+            <tr v-for="row in rowViews" :key="row.entry.id">
+              <td class="hist-when">{{ row.when }}</td>
               <td class="act-action">
-                <span class="chip act-type">{{ t(typeKey[entry.type]) }}</span>{{ entry.action }}
-                <span v-if="entry.code !== null" class="chip act-code">{{ entry.code }}</span>
+                <span v-if="row.group !== null" class="chip act-type">
+                  {{ t(groupKey[row.group]) }} </span>{{ t(row.label.key, row.label.params) }}
+                <span v-if="row.code !== null" class="chip act-code">{{ row.code }}</span>
               </td>
               <td class="act-object">
-                {{ entry.project ?? '—' }}
-                <code v-if="entry.path !== null" class="act-path">{{ entry.path }}</code>
+                {{ row.project ?? '—' }}
+                <code v-if="row.path !== null" class="act-path">{{ row.path }}</code>
               </td>
               <td class="hist-op-cell">
-                <span class="chip hist-op act-res" :class="resultClass[entry.result]">
-                  {{ t(resultKey[entry.result]) }}
+                <span
+                  v-if="row.result !== null"
+                  class="chip hist-op act-res"
+                  :class="resultClass[row.result]"
+                >
+                  {{ t(resultKey[row.result]) }}
                 </span>
               </td>
             </tr>
           </tbody>
         </table>
-        <p class="hist-empty" :hidden="payload.entries.length > 0">
+        <!-- The body's three states never overlap: while loading the
+             window claims nothing; over a FAILED read (whatever the
+             rejection was — the fact, not its presentability,
+             round-1 P2-1) the "nothing matches" sentence stays
+             hidden too; a truncation notice names the served page
+             when the filters match more (D-302 reading 7). -->
+        <p class="hist-empty" :hidden="loading || journalFailed || rowViews.length > 0">
           {{ t('activity.empty') }}
+        </p>
+        <p class="ps-hint act-state" aria-live="polite" :hidden="!loading">
+          {{ t('activity.loading') }}
+        </p>
+        <p v-if="truncated" class="ps-hint act-truncated" aria-live="polite">
+          {{ t('activity.truncated', { shown: n(rowViews.length), total: n(total) }) }}
         </p>
       </div>
 

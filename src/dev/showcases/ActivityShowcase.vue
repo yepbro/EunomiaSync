@@ -1,23 +1,20 @@
 <script setup lang="ts">
-// DEV showcase (T-367): the Activity window (LOG-001…006, §7.7) — the
-// seed's demo entries newest first, the four filters rendered inert
-// (the combining query is the activity card's), the limits hint from
-// the seed settings.
+// DEV showcase (T-213): the REAL Activity window over the mock
+// backend's fixtures — the window fetches its own page, project
+// options and limits (the seed payload retired, D-302 reading 2),
+// so the showcase drives the same component the shell mounts, with
+// the dialog's void payload.
 import { useI18n } from 'vue-i18n'
 import ActivityDialog from '../../components/activity/ActivityDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
-import type {
-  ActivityPayload,
-  ActivityDialogResult,
-} from '../../components/activity/ActivityDialog.vue'
-import { activityEntries, activityLogLimits, activityProjects } from '../seed'
+import type { ActivityDialogResult } from '../../components/activity/ActivityDialog.vue'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const dialog = useDialog<ActivityPayload, ActivityDialogResult>()
-dialog.show({ entries: activityEntries, projects: activityProjects, logLimits: activityLogLimits })
+const dialog = useDialog<void, ActivityDialogResult>()
+dialog.show(undefined)
 </script>
 
 <template>
