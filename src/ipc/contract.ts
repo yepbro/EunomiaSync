@@ -68,6 +68,8 @@ export type {
   ProjectAvailabilityEvent_Serialize as ProjectAvailabilityEventWire,
   ProjectColumnEntry_Serialize as ProjectColumnEntryWire,
   ProjectDirtyChange as ProjectDirtyChangeWire,
+  ProjectExtraFile as ProjectExtraFileWire,
+  ProjectGetResult_Serialize as ProjectGetResultWire,
   ProjectLabelEntry_Serialize as ProjectLabelEntry,
   RevisionRecord_Serialize as RevisionRecordWire,
   RevisionSummaryRecord_Serialize as RevisionSummaryRecordWire,

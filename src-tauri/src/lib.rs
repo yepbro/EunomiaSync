@@ -377,6 +377,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // module's `project_relink` (T-110, D-208), the Projects
         // module's `project_restore` (T-109, D-205), the Projects
         // module's `project_update` (T-106, D-201), the Projects
+        // module's `project_get` (T-382, D-293 — the PRJ-008 modal's
+        // per-entity prefill read, the `variant_get` house pattern,
+        // the archived row answered as stored), the Projects
         // module's `exclusions_list`/`exclusion_remove` (T-078), the
         // Projects module's `projects_reorder` (T-080), the
         // Projects module's `scan_start`/`scan_cancel`/`scan_commit`
@@ -421,6 +424,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::project_add_manual::<tauri::Wry>,
             project_archive::project_archive::<tauri::Wry>,
             project_build_preview::project_build_preview::<tauri::Wry>,
+            commands::project_get::<tauri::Wry>,
             project_relink::project_relink::<tauri::Wry>,
             project_restore::project_restore::<tauri::Wry>,
             project_update::project_update::<tauri::Wry>,

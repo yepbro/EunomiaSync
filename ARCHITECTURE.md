@@ -336,7 +336,17 @@ Rust commands are registered through `tauri-specta`:
    project dirty by DB-023's row-decidable rule (no hash or flag is
    written) and, once committed, awaits one full watch pass through
    the bounded mutation seam (SYS-007, never-fatal) — the Projects
-   module's `exclusions_list`/`exclusion_remove` (T-078): the §6.4
+   module's
+   `project_get` (T-382, `src-tauri/src/commands.rs`, DECISIONS.md
+   D-293): the PRJ-008 modal's per-entity prefill read, the
+   `variant_get` house pattern — the stored row's settings field set
+   in the write side's own member shapes (prefill feeds a
+   `project_update` patch without a conversion), the archived row
+   answered AS STORED with `state` saying which (DB-014 lists both
+   states), an unknown id the typed `E_VALIDATION` refusal naming
+   `project_id`, and a pure read (no SYS-005 gate, no journal) — the
+   Projects module's `exclusions_list`/`exclusion_remove` (T-078):
+   the §6.4
    path-exclusion read in the repository's stable oldest-first order
    and the by-id removal journaled in its own transaction — the
    Projects module's `projects_reorder` (T-080): the drag reorder

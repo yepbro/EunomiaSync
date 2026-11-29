@@ -3540,6 +3540,446 @@ fn the_projects_list_command_is_registered_with_the_specta_builder() {
     );
 }
 
+#[test]
+fn the_project_get_command_is_registered_with_the_specta_builder() {
+    // The §7.10 Projects-module name, registered exactly once — the
+    // D-034 wiring-pin rationale (the `projects_list` pin's twin for
+    // the per-entity read, T-382/D-293): without this pin, dropping
+    // the registration would leave `export_bindings_are_up_to_date`
+    // green while it silently rewrote the committed bindings without
+    // the command.
+    let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
+    assert_eq!(
+        lib.matches("commands::project_get").count(),
+        1,
+        "lib.rs must register the `project_get` command exactly once (§7.10, D-009)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// `project_get` (T-382, §7.10 Projects module, §7.1 PRJ-008/PRJ-012,
+// §6.9; the write twin `project_update`/D-204; the readings D-293)
+// ---------------------------------------------------------------------------
+
+/// A mock app with `project_get` (and its write twin, for the
+/// prefill→patch symmetry pin) registered over a fresh database in a
+/// temp root — the healthy-app state (the `projects_list_app` shape).
+fn project_get_app() -> (
+    tempfile::TempDir,
+    tauri::App<tauri::test::MockRuntime>,
+    crate::db::Db,
+) {
+    let temp = tempfile::tempdir().expect("temp directory creates");
+    crate::data_dirs::ensure_data_layout(temp.path()).expect("data layout creates");
+    let database = crate::db::Db::open(temp.path()).expect("database opens");
+    let app = tauri::test::mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            crate::commands::project_get,
+            crate::project_update::project_update,
+        ])
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("mock app builds");
+    // The write twin's gate reads a MANAGED flag state (a missing one
+    // is the uninitialized-app bug `SyncRunningMissing`): the healthy
+    // app manages it at startup, the test does the same. The flag is
+    // down — no sync is live.
+    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(database.clone());
+    (temp, app, database)
+}
+
+/// A mock app with `project_get` registered but **no** `Db` managed —
+/// the recovery-mode state the honest fallback answers (the
+/// `activity_app_without_db` shape).
+fn project_get_app_without_db() -> tauri::App<tauri::test::MockRuntime> {
+    tauri::test::mock_builder()
+        .invoke_handler(tauri::generate_handler![crate::commands::project_get])
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("mock app builds")
+}
+
+/// Runs one raw IPC request for `project_get` and splits the answer:
+/// the typed DTO on success, the raw envelope JSON on failure (the
+/// `invoke_app_info` shape).
+fn invoke_project_get(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    project_id: &str,
+) -> Result<crate::commands::ProjectGetResult, serde_json::Value> {
+    let response = tauri::test::get_ipc_response(
+        webview,
+        invoke_request(
+            "project_get",
+            serde_json::json!({ "projectId": project_id }),
+        ),
+    );
+    match response {
+        Ok(payload) => Ok(payload
+            .deserialize::<crate::commands::ProjectGetResult>()
+            .expect("the success payload must deserialize into the `project_get` DTO")),
+        Err(error) => Err(error),
+    }
+}
+
+/// Runs one raw IPC request for `cmd` with a JSON body, typed (the
+/// symmetry pin's `project_update` leg — the unit answer the T-379
+/// helpers deserialize).
+fn invoke_raw<T: serde::de::DeserializeOwned>(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    cmd: &str,
+    body: serde_json::Value,
+) -> Result<T, serde_json::Value> {
+    match tauri::test::get_ipc_response(webview, invoke_request(cmd, body)) {
+        Ok(payload) => Ok(payload
+            .deserialize::<T>()
+            .expect("the success payload must deserialize")),
+        Err(error) => Err(error),
+    }
+}
+
+/// One `NewProject` whose write configuration is deliberately
+/// NON-default in every PRJ-012 cell (scheme B, the other file name,
+/// both extras enabled AND both positions off their §6.5 defaults —
+/// a defaulted answer cannot pass any member) and whose description
+/// is distinctive — the prefill set the default-seeded rows cannot
+/// distinguish from a wiped row (the card's own wipe motivation: a
+/// modal that renders defaults would save exactly the
+/// `column_project` seed).
+fn prefilled_project<'a>(
+    path: &'a str,
+    path_key: &'a str,
+) -> eunomia_store::projects::NewProject<'a> {
+    use eunomia_store::projects::AddedVia;
+    use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
+    eunomia_store::projects::NewProject {
+        path,
+        path_key,
+        name: "Prefill Demo",
+        label: "PREF",
+        color: "teal",
+        description: "stored prose the modal must prefill",
+        added_via: AddedVia::Scan,
+        scheme: Scheme::B,
+        base_name: BaseName::ClaudeMd,
+        extra_local: ExtraFile {
+            enabled: true,
+            position: Position::Start,
+        },
+        extra_project: ExtraFile {
+            enabled: true,
+            position: Position::Start,
+        },
+    }
+}
+
+/// Seeds one project through the store and stamps its sync time (the
+/// sync tasks own that column, so the seed writes it the way phase 4
+/// does — direct SQL over the executor's transaction), returning the
+/// row id.
+fn seed_prefilled_project(database: &crate::db::Db, n: usize) -> String {
+    let path = Box::leak(format!("/repos/prefill-{n}").into_boxed_str());
+    let id = tauri::async_runtime::block_on(database.run(|tx| {
+        eunomia_store::projects::create(tx, &prefilled_project(path, path))
+            .map(|project| project.id)
+            .map_err(crate::commands::projects_store_to_app_error)
+    }))
+    .expect("the seed project creates");
+    let stamp = format!("2026-11-2{n}T04:05:06.000Z");
+    let stamped_id = id.clone();
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        tx.execute(
+            "UPDATE projects SET last_synced_at = ?1 WHERE id = ?2",
+            rusqlite::params![stamp, stamped_id],
+        )
+        .map_err(crate::db::sqlite_error_to_app_error)?;
+        Ok(())
+    }))
+    .expect("the sync stamp writes");
+    id
+}
+
+/// The store's own by-id read — the seed's independent oracle (the
+/// `stored_variant` shape): what the database really holds.
+fn stored_project(database: &crate::db::Db, id: &str) -> Option<eunomia_store::projects::Project> {
+    let owned = id.to_owned();
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        eunomia_store::projects::get(tx, &owned)
+            .map_err(crate::commands::projects_store_to_app_error)
+    }))
+    .expect("the by-id store read works")
+}
+
+#[test]
+fn project_get_answers_the_stored_row_field_by_field() {
+    // The card's Rust oracle: the fields come from the DATABASE. The
+    // seed is deliberately non-default in every PRJ-012 cell (the
+    // `prefilled_project` shape) so a defaulted or wiped answer
+    // cannot pass; the assertions pin the seed literals — never the
+    // command's own mapping — and the store's own row rides along as
+    // the byte-identity oracle. The read is pure: the journal census
+    // stays empty (D-051), the row is untouched.
+    let (_temp, app, database) = project_get_app();
+    let id = seed_prefilled_project(&database, 1);
+    let webview = main_webview(&app);
+
+    let answer =
+        invoke_project_get(&webview, &id).expect("the by-id read of a stored row must succeed");
+    // The seed's own literals — the independent oracle.
+    assert_eq!(answer.id, id);
+    assert_eq!(answer.name, "Prefill Demo");
+    assert_eq!(answer.label, "PREF");
+    assert_eq!(answer.color, "teal");
+    assert_eq!(answer.description, "stored prose the modal must prefill");
+    assert_eq!(answer.path, "/repos/prefill-1");
+    assert_eq!(answer.added_via, "scan");
+    assert_eq!(answer.scheme, "B");
+    assert_eq!(answer.base_name, "CLAUDE.md");
+    assert_eq!(
+        answer.extra_local,
+        crate::commands::ProjectExtraFile {
+            enabled: true,
+            position: "start".to_owned(),
+        },
+        "the extra-local option rides the write side's object shape"
+    );
+    assert_eq!(
+        answer.extra_project,
+        crate::commands::ProjectExtraFile {
+            enabled: true,
+            position: "start".to_owned(),
+        },
+        "the extra-project option rides the write side's object shape"
+    );
+    assert_eq!(answer.state, "active");
+    assert_eq!(
+        answer.last_synced_at.as_deref(),
+        Some("2026-11-21T04:05:06.000Z"),
+        "the stamp is the `ProjectColumnEntry` form, as the sync wrote it"
+    );
+
+    // The store's own row: every served field equals what the
+    // database holds (the D-198 "as stored" oracle, field by field).
+    let stored = stored_project(&database, &id).expect("the seeded row exists");
+    assert_eq!(answer.name, stored.name);
+    assert_eq!(answer.label, stored.label);
+    assert_eq!(answer.color, stored.color);
+    assert_eq!(answer.description, stored.description);
+    assert_eq!(answer.path, stored.path);
+    assert_eq!(answer.added_via, stored.added_via.as_str());
+    assert_eq!(answer.scheme, stored.scheme.as_str());
+    assert_eq!(answer.base_name, stored.base_name.as_str());
+    assert_eq!(answer.extra_local.enabled, stored.extra_local.enabled);
+    assert_eq!(
+        answer.extra_local.position,
+        stored.extra_local.position.as_str()
+    );
+    assert_eq!(answer.extra_project.enabled, stored.extra_project.enabled);
+    assert_eq!(
+        answer.extra_project.position,
+        stored.extra_project.position.as_str()
+    );
+    assert_eq!(answer.last_synced_at, stored.last_synced_at);
+
+    // The wire shape: the answer carries exactly the prefill field
+    // set (D-293 reading 2), no extras.
+    let raw: serde_json::Value = invoke_raw(
+        &webview,
+        "project_get",
+        serde_json::json!({ "projectId": id }),
+    )
+    .expect("the raw read succeeds");
+    let mut keys = raw
+        .as_object()
+        .expect("the wire answer is an object")
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec![
+            "added_via",
+            "base_name",
+            "color",
+            "description",
+            "extra_local",
+            "extra_project",
+            "id",
+            "label",
+            "last_synced_at",
+            "name",
+            "path",
+            "scheme",
+            "state",
+        ],
+        "the answer carries exactly the PRJ-008 prefill field set"
+    );
+
+    // The read is pure: nothing journaled (D-051), the row
+    // byte-identical to the seed's own read.
+    assert!(
+        journal_entries(&database).is_empty(),
+        "a read journals nothing (D-051)"
+    );
+    let after = stored_project(&database, &id).expect("the row still exists");
+    assert_eq!(
+        after.updated_at, stored.updated_at,
+        "the read wrote nothing"
+    );
+}
+
+#[test]
+fn project_get_answers_an_archived_project_as_stored() {
+    // D-293 reading 1 (the D-198 analogy): an archived row is READ,
+    // not refused — `projects_list` lists both states (DB-014), so
+    // the id is a first-class identity, and `state` says which. The
+    // archive runs through the REAL store transition (the world a
+    // second window leaves behind); the stored fields — the write
+    // configuration included — ride the answer exactly as the
+    // archive kept them.
+    let (_temp, app, database) = project_get_app();
+    let id = seed_prefilled_project(&database, 2);
+    let archived_id = id.clone();
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        eunomia_store::projects::archive(tx, &archived_id)
+            .map_err(crate::commands::projects_store_to_app_error)
+    }))
+    .expect("the archive transition commits");
+    let webview = main_webview(&app);
+
+    let answer = invoke_project_get(&webview, &id)
+        .expect("an archived project is READ, not refused (D-293 reading 1)");
+    assert_eq!(answer.state, "archived", "`state` says which");
+    assert_eq!(answer.name, "Prefill Demo", "the fields are as stored");
+    assert_eq!(answer.scheme, "B");
+    assert_eq!(answer.base_name, "CLAUDE.md");
+    assert_eq!(answer.added_via, "scan");
+    assert!(
+        answer.last_synced_at.is_some(),
+        "the stamp survived the archive"
+    );
+    let stored = stored_project(&database, &id).expect("the archived row exists");
+    assert_eq!(answer.description, stored.description);
+    assert_eq!(answer.extra_local.enabled, stored.extra_local.enabled);
+}
+
+#[test]
+fn project_get_refuses_an_unknown_id_with_the_typed_envelope() {
+    // The id-addressed project family's refusal shape (D-293 reading
+    // 4): typed `E_VALIDATION` naming `project_id`, the caller's id
+    // echoed BOUNDED (D-115's cap — the family rule since T-108),
+    // nothing written. Both arms: a short unknown id, and a >64-code-
+    // point id whose echo must carry the cap's suffix, not the whole
+    // string.
+    let (_temp, app, database) = project_get_app();
+    let _seeded = seed_prefilled_project(&database, 3);
+    let webview = main_webview(&app);
+
+    let error = invoke_project_get(&webview, "no-such-project")
+        .expect_err("an unknown project id must be refused");
+    assert_eq!(error["code"], serde_json::json!("E_VALIDATION"));
+    assert_eq!(error["params"]["field"], serde_json::json!("project_id"));
+    // The message key the mock test pins too (UI-011 localizes by it).
+    assert_eq!(error["message_key"], serde_json::json!("errors.validation"));
+    assert_eq!(
+        error["params"]["value"],
+        serde_json::json!("no-such-project")
+    );
+    assert_eq!(
+        error["params"]["reason"],
+        serde_json::json!("no project has this id")
+    );
+
+    let long_id = "a".repeat(80);
+    let long_error = invoke_project_get(&webview, &long_id)
+        .expect_err("the long unknown id is refused the same way");
+    assert_eq!(
+        long_error["params"]["value"],
+        serde_json::json!(format!(
+            "{} (+{} more code points)",
+            "a".repeat(64),
+            80 - 64
+        )),
+        "the echo rides D-115's cap, never the whole caller string"
+    );
+}
+
+#[test]
+fn project_get_answers_the_honest_no_database_fallback() {
+    // Recovery mode (no database managed): the honest fallback, the
+    // `variant_get` shape — `E_DB_LOCKED` naming `NoDatabase`.
+    let app = project_get_app_without_db();
+    let webview = main_webview(&app);
+    let error =
+        invoke_project_get(&webview, "any-id").expect_err("without a database the read refuses");
+    assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(error["details"]["os_kind"], serde_json::json!("NoDatabase"));
+}
+
+#[test]
+fn project_get_keeps_working_during_a_sync() {
+    // SYS-005's read half (the `projects_list` pin's twin): the
+    // modal's prefill read stays answerable while the flag is up —
+    // the settings window may open during a sync, and no future gate
+    // may appear on this read path without this test going red.
+    let (_temp, app, database) = project_get_app();
+    let id = seed_prefilled_project(&database, 5);
+    let webview = main_webview(&app);
+
+    let _guard = held_sync_flag(&app);
+    let answer = invoke_project_get(&webview, &id)
+        .expect("the read must keep working during a sync (no SYS-005 gate on reads)");
+    assert_eq!(answer.id, id, "the row answers normally under the flag");
+}
+
+#[test]
+fn the_project_get_prefill_feeds_project_update_as_a_no_op_patch() {
+    // The card's own symmetry claim, pinned behaviorally (D-293
+    // reading 3): the answer's fields, sent back VERBATIM as a
+    // `project_update` patch, converge on the verified no-op — the
+    // prefill→patch seam needs no conversion, and a drifted or
+    // defaulted answer would write (and journal) the difference.
+    // The journal census and the store row are the oracles.
+    let (_temp, app, database) = project_get_app();
+    let id = seed_prefilled_project(&database, 4);
+    let webview = main_webview(&app);
+    let before = stored_project(&database, &id).expect("the seeded row exists");
+
+    let answer = invoke_project_get(&webview, &id).expect("the prefill read succeeds");
+    invoke_raw::<()>(
+        &webview,
+        "project_update",
+        serde_json::json!({
+            "projectId": id,
+            "name": answer.name,
+            "label": answer.label,
+            "color": answer.color,
+            "description": answer.description,
+            "scheme": answer.scheme,
+            "baseName": answer.base_name,
+            "extraLocal": {
+                "enabled": answer.extra_local.enabled,
+                "position": answer.extra_local.position,
+            },
+            "extraProject": {
+                "enabled": answer.extra_project.enabled,
+                "position": answer.extra_project.position,
+            },
+        }),
+    )
+    .expect("the verbatim prefill patch must save");
+
+    assert!(
+        journal_entries(&database).is_empty(),
+        "the verbatim prefill converges on the verified no-op: nothing journaled"
+    );
+    let after = stored_project(&database, &id).expect("the row still exists");
+    assert_eq!(
+        after.updated_at, before.updated_at,
+        "the no-op restamps nothing (D-201 point 5's store rule)"
+    );
+    assert_eq!(after, before, "the row is byte-identical after the patch");
+}
+
 // ---------------------------------------------------------------------------
 // `app_info` (T-031, §7.10 System module, §7.9 UPD-005/REL-004, §5.5)
 // ---------------------------------------------------------------------------

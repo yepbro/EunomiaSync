@@ -3,7 +3,8 @@
 //! (T-027), the Settings module's `settings_get`/`settings_set`
 //! (T-030), the System module's `app_info` (T-031), the Library
 //! module's `markdown_preview` (T-056), the Projects module's
-//! `projects_list` (T-072), the System module's
+//! `projects_list` (T-072) and its per-entity prefill read
+//! `project_get` (T-382, D-293), the System module's
 //! `dialog_pick_folder` (T-073), the Projects module's
 //! `project_add_manual` (T-074), the Projects module's
 //! `exclusions_list`/`exclusion_remove` (T-078), the Projects
@@ -14,7 +15,7 @@
 //! `instruction_hide`/`instruction_restore` (T-328, D-188):
 //! `app_open_data_folder`, `db_backups_list`, `db_restore_backup`,
 //! `db_recreate`, `activity_list`, `settings_get`, `settings_set`,
-//! `app_info`, `markdown_preview`, `projects_list`,
+//! `app_info`, `markdown_preview`, `projects_list`, `project_get`,
 //! `dialog_pick_folder`, `project_add_manual`, `exclusions_list`,
 //! `exclusion_remove`, `projects_reorder`, `sync_run`,
 //! `library_get`, `instruction_create`, `instruction_update`,
@@ -3337,6 +3338,201 @@ pub(crate) fn projects_store_to_app_error(error: ProjectsError) -> AppError {
             },
         ),
     }
+}
+
+// ---------------------------------------------------------------------------
+// `project_get` (T-382, §7.10 Projects module, §7.1 PRJ-008/PRJ-012,
+// §6.9; the write twin `project_update`/D-204; the per-entity-read
+// pattern `variant_get`/D-198; the readings D-293)
+// ---------------------------------------------------------------------------
+
+/// One extra-file option on the `project_get` wire (§7.5 scheme A,
+/// §6.5): the include flag and where the "read this file" line goes —
+/// the WRITE side's [`crate::project_update::ExtraFilePatch`] shape
+/// mirrored serializable, so the modal's prefill feeds its patch
+/// member-for-member without a conversion (D-293 reading 3). The
+/// `position` travels in its stored spelling (`"start"`/`"end"`), the
+/// way every closed vocabulary crosses this boundary
+/// ([`ProjectColumnEntry`] rule).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProjectExtraFile {
+    /// Whether the line is added at all.
+    pub(crate) enabled: bool,
+    /// Where the line is added — the stored `"start"` or `"end"`.
+    pub(crate) position: String,
+}
+
+/// The `project_get` answer (§7.10, the readings D-293): the stored
+/// row's PRJ-008 prefill set — the §6.9 editable fields, the
+/// read-only `path`/`added_via` facts, the PRJ-012 write
+/// configuration in the [`crate::project_update::ExtraFilePatch`]
+/// member shape, and the PRJ-008 stamp — plus `state`, the stored
+/// row's own teller (the D-198 answer shape, not a rendered
+/// control). Exactly the fields the settings modal shows and nothing
+/// else: no `sort_order` (the matrix's fact, `projects_list` serves
+/// it), no `last_synced_hash` (the sync's internal state), no
+/// timestamps the modal does not render. The write twin's field set
+/// and the answer's are one vocabulary: prefill → patch without a
+/// conversion.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub(crate) struct ProjectGetResult {
+    /// The row id (UUIDv7 TEXT, DB-002) — the id the caller sent and
+    /// the identity [`crate::project_update`] patches through.
+    pub(crate) id: String,
+    /// The display name (§6.9, 1–100 after trimming).
+    pub(crate) name: String,
+    /// The color-badge label, 1–6 visible characters (DB-042).
+    pub(crate) label: String,
+    /// The palette color (DB-040) as its stored member string.
+    pub(crate) color: String,
+    /// The free-text description (§6.9, ≤1000 characters) — the one
+    /// §6.9 field no other project read serves (`projects_list`'s
+    /// column entry carries none; the modal's textarea prefills from
+    /// this).
+    pub(crate) description: String,
+    /// The canonical repository root (DB-030) — PRJ-008's read-only
+    /// fact ("the path cannot be changed": the write side has no
+    /// surface for it, the read serves it for display).
+    pub(crate) path: String,
+    /// How the project was registered (§6.2): `"manual"` or `"scan"`
+    /// — PRJ-008's other read-only fact, in its stored spelling.
+    pub(crate) added_via: String,
+    /// The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`.
+    pub(crate) scheme: String,
+    /// The project's own target file (PRJ-012) — `"AGENTS.md"` or
+    /// `"CLAUDE.md"`.
+    pub(crate) base_name: String,
+    /// The `AGENTS.local.md` hint option (PRJ-012), the write side's
+    /// object shape.
+    pub(crate) extra_local: ProjectExtraFile,
+    /// The `AGENTS.project.md` hint option (PRJ-012), the write
+    /// side's object shape.
+    pub(crate) extra_project: ProjectExtraFile,
+    /// `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
+    /// STORED (D-293 reading 1, the D-198 analogy): an archived row
+    /// is served with its stored fields and this flag telling which,
+    /// so a stale modal re-reading a held id sees the truth instead
+    /// of a refusal.
+    pub(crate) state: String,
+    /// The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
+    /// shape; `None` until the first sync writes it — the
+    /// [`ProjectColumnEntry::last_synced_at`] form (the card's "take
+    /// the same": one stamp shape on both project reads).
+    pub(crate) last_synced_at: Option<String>,
+}
+
+impl ProjectGetResult {
+    /// Shapes a stored row into its by-id answer: every field read
+    /// straight off the store's own row (the DB types never cross the
+    /// boundary — the [`ProjectColumnEntry`] rule — but nothing is
+    /// derived or defaulted either: the answer IS the row).
+    fn from_store(project: eunomia_store::projects::Project) -> Self {
+        ProjectGetResult {
+            id: project.id,
+            name: project.name,
+            label: project.label,
+            color: project.color,
+            description: project.description,
+            path: project.path,
+            added_via: project.added_via.as_str().to_owned(),
+            scheme: project.scheme.as_str().to_owned(),
+            base_name: project.base_name.as_str().to_owned(),
+            extra_local: ProjectExtraFile {
+                enabled: project.extra_local.enabled,
+                position: project.extra_local.position.as_str().to_owned(),
+            },
+            extra_project: ProjectExtraFile {
+                enabled: project.extra_project.enabled,
+                position: project.extra_project.position.as_str().to_owned(),
+            },
+            state: project.state.as_str().to_owned(),
+            last_synced_at: project.last_synced_at,
+        }
+    }
+}
+
+/// Reads the project with this id for the settings modal's prefill
+/// (§7.10 Projects module `project_get`; PRJ-008/PRJ-012; the
+/// readings D-293): the per-entity read of the `variant_get` house
+/// pattern (D-198) — the caller names one id, the answer is exactly
+/// that row's modal-relevant truth, and the matrix's list read
+/// (`projects_list`) stays lean.
+///
+/// The answer mirrors the write side's field set
+/// (`project_update`'s §6.9 + PRJ-012 patch arguments) member for
+/// member, plus the read-only facts the modal shows (`path`,
+/// `added_via`) and the stamp — prefill feeds patch without a
+/// conversion, and a modal that renders this answer cannot wipe the
+/// stored scheme/extra configuration by saving defaults (the card's
+/// own motivation: the write side landed, the read side is what
+/// keeps a naive save honest).
+///
+/// An archived project is answered AS STORED (D-293 reading 1, the
+/// D-198 analogy): `projects_list` serves both states (behind its
+/// `include_archived` flag; DB-014), so the id is a first-class
+/// identity, `state` tells the caller which arm it read, and a stale
+/// modal sees the truth instead of a refusal. An id no row matches is
+/// the typed `E_VALIDATION` refusal naming `project_id`, the id
+/// echoed bounded (the id-addressed project family's shape since
+/// T-108/D-115).
+///
+/// A pure read (the `variant_get`/`sync_status` shape): one
+/// [`Db::run`] transaction over the store's by-id reader, no SYS-005
+/// gate (§5.4 scopes it to the project-*changing* commands — a read
+/// during a sync is safe, the `projects_list` posture), no journal
+/// (D-051: reads journal nothing). Recovery mode answers the honest
+/// [`managed_db`] fallback.
+///
+/// Deliberately NO §10 failure-log edge yet: `logging.rs` is a
+/// frozen zone (T-383) and the SEC-008 macros pin keeps the event
+/// macros out of every other source file, so the edge cannot land in
+/// this change — the recorded forced deviation (D-293 reading 6)
+/// with the follow-up to add `logging::project_get_failed` once the
+/// zone frees. Failures still answer the typed envelope; only the
+/// file-log line is missing.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn project_get<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+) -> Result<ProjectGetResult, AppError> {
+    project_get_impl(app, project_id).await
+}
+
+/// The body of [`project_get`] (the family's split shape): the
+/// missing database and the by-id read are the only failure paths —
+/// the unknown-id refusal is decided INSIDE the transaction, where
+/// the read runs (the `variant_get` shape, D-198).
+///
+/// Complexity over untrusted input: the id is one indexed lookup;
+/// the answer copies the row the store read (linear in the row's own
+/// text, §6.9's bounds).
+async fn project_get_impl<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+) -> Result<ProjectGetResult, AppError> {
+    let database = managed_db(&app)?;
+    database
+        .run(move |transaction| {
+            // The store's by-id reader serves active and archived rows
+            // alike (D-293 reading 1): the answer carries the state,
+            // the caller reads it.
+            let project = eunomia_store::projects::get(transaction, &project_id)
+                .map_err(projects_store_to_app_error)?
+                // The typed refusal of the id-addressed project family's
+                // shape (D-115's bounded echo): caller input that names
+                // no row — nothing was written, nothing was read.
+                .ok_or_else(|| {
+                    rejected_field(
+                        "project_id",
+                        &bounded_echo(&project_id),
+                        "no project has this id",
+                    )
+                })?;
+            Ok(ProjectGetResult::from_store(project))
+        })
+        .await
 }
 
 // ---------------------------------------------------------------------------

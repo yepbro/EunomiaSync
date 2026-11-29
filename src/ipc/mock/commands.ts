@@ -68,6 +68,7 @@ import type {
   MarkdownPreview,
   MoveTarget,
   ProjectAddResultWire,
+  ProjectGetResultWire,
   ProjectLabelEntry,
   RevisionRecordWire,
   ScanCommitEntryWire,
@@ -1566,6 +1567,55 @@ export const mockCommands: IpcCommands = {
     const rows = [...mockState().projects].sort((a, b) => a.sortOrder - b.sortOrder)
     const visible = includeArchived === true ? rows : rows.filter((p) => p.state === 'active')
     return visible.map(toColumnEntry)
+  },
+
+  /**
+   * `project_get` (§7.10, T-382/D-293): the per-entity read for the
+   * settings modal's prefill — the stored row's PRJ-008 field set in
+   * the write side's own member shapes (the extra files as
+   * enabled-plus-position objects, `projectUpdate`'s patch members —
+   * prefill feeds patch without a conversion), plus the PRJ-008
+   * stamp in the `projectsList` column form. Answered AS STORED for
+   * either row state (`state` says which — the `variantGet`
+   * analogy, D-198: `projectsList` serves both states behind the
+   * include flag, so an archived id is a first-class identity and a
+   * stale modal re-reading a held id sees the truth, not a
+   * refusal). An unknown id is the typed `E_VALIDATION` refusal
+   * naming `project_id`, the id echoed bounded (D-115's cap — the
+   * id-addressed project family's shape, the `projectArchive`
+   * twin). Read-only: no journal entry, no row change.
+   */
+  async projectGet(projectId) {
+    const row = mockState().projects.find((candidate) => candidate.id === projectId)
+    if (!row) {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
+        field: 'project_id',
+        value: boundedEcho(projectId),
+        reason: 'no project has this id',
+      })
+    }
+    const answer: ProjectGetResultWire = {
+      id: row.id,
+      name: row.name,
+      label: row.label,
+      color: row.color,
+      description: row.description,
+      path: row.path,
+      added_via: row.addedVia,
+      scheme: row.scheme,
+      base_name: row.baseName,
+      extra_local: {
+        enabled: row.extraLocalEnabled,
+        position: row.extraLocalPosition,
+      },
+      extra_project: {
+        enabled: row.extraProjectEnabled,
+        position: row.extraProjectPosition,
+      },
+      state: row.state,
+      last_synced_at: row.lastSyncedAt,
+    }
+    return answer
   },
 
   /**

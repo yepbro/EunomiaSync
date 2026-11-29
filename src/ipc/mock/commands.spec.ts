@@ -515,6 +515,121 @@ describe('libraryGet (the §7.3 tree, T-083/D-187)', () => {
   })
 })
 
+describe('projectGet (T-382)', () => {
+  /** Stamps one row with the distinctive non-default write
+   * configuration the prefill must serve (the §5.7-marking posture:
+   * tests edit the rows directly) — a defaulted or wiped answer
+   * cannot pass, the card's own wipe motivation. */
+  function prefillRow(row: MockProjectRow): void {
+    row.description = 'stored prose the modal must prefill'
+    row.scheme = 'B'
+    row.baseName = 'CLAUDE.md'
+    row.extraLocalEnabled = true
+    row.extraLocalPosition = 'start'
+    row.extraProjectEnabled = true
+    row.extraProjectPosition = 'end'
+    row.addedVia = 'scan'
+    row.lastSyncedAt = isoUtc(BASE_TS_MS - 2 * 60 * 1000)
+  }
+
+  it("serves the stored row's prefill field by field — active or archived, nothing journaled", async () => {
+    const state = mockState()
+    const row = state.projects[0]!
+    prefillRow(row)
+    const journalBefore = state.activity.length
+
+    const answer = await commands.projectGet(row.id)
+    // The seed's own literals — the independent oracle, field by
+    // field (the write side's own member shapes: the extras as
+    // enabled-plus-position objects, prefill feeds patch without a
+    // conversion — D-293 reading 3).
+    expect(answer).toEqual({
+      id: row.id,
+      name: row.name,
+      label: row.label,
+      color: row.color,
+      description: 'stored prose the modal must prefill',
+      path: row.path,
+      added_via: 'scan',
+      scheme: 'B',
+      base_name: 'CLAUDE.md',
+      extra_local: { enabled: true, position: 'start' },
+      extra_project: { enabled: true, position: 'end' },
+      state: 'active',
+      last_synced_at: isoUtc(BASE_TS_MS - 2 * 60 * 1000),
+    })
+
+    // The archived arm answers AS STORED (D-293 reading 1, the
+    // variantGet analogy): the row read, `state` telling which —
+    // never a refusal.
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')
+    if (!archived) throw new Error('the fixture world must hold an archived project')
+    prefillRow(archived)
+    const archivedAnswer = await commands.projectGet(archived.id)
+    expect(archivedAnswer.state).toBe('archived')
+    expect(archivedAnswer.scheme).toBe('B')
+    expect(archivedAnswer.description).toBe('stored prose the modal must prefill')
+    expect(archivedAnswer.last_synced_at).toBe(isoUtc(BASE_TS_MS - 2 * 60 * 1000))
+
+    // Read-only: no journal entry, the rows untouched.
+    expect(state.activity).toHaveLength(journalBefore)
+    expect(state.projects[0]!.description).toBe('stored prose the modal must prefill')
+  })
+
+  it('refuses an unknown id with the typed envelope, the echo bounded', async () => {
+    await expect(commands.projectGet('no-such-project')).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: {
+        field: 'project_id',
+        value: 'no-such-project',
+        reason: 'no project has this id',
+      },
+    })
+    // D-115's cap, the mock twin of the Rust bounded_echo: a long id
+    // must not ride the envelope whole.
+    const longId = 'a'.repeat(80)
+    await expect(commands.projectGet(longId)).rejects.toMatchObject({
+      params: {
+        field: 'project_id',
+        value: `${'a'.repeat(64)} (+16 more code points)`,
+      },
+    })
+  })
+
+  it('feeds the answer verbatim into projectUpdate as a no-op patch (the prefill→patch seam)', async () => {
+    // The card's symmetry claim through the mock: the answer's
+    // fields, sent back as the patch, converge on the verified
+    // no-op — nothing written, nothing journaled. A member-shape
+    // drift between the read and the write would either fail to
+    // validate or write the difference.
+    const state = mockState()
+    const row = state.projects[0]!
+    prefillRow(row)
+    const answer = await commands.projectGet(row.id)
+    const journalBefore = state.activity.length
+
+    const result = await commands.projectUpdate(
+      answer.id,
+      answer.name,
+      answer.label,
+      answer.color,
+      answer.description,
+      answer.scheme,
+      answer.base_name,
+      { enabled: answer.extra_local.enabled, position: answer.extra_local.position },
+      { enabled: answer.extra_project.enabled, position: answer.extra_project.position },
+    )
+    expect(result).toBeNull()
+    // The no-op's oracles: nothing journaled (the mock journals every
+    // real write — the census IS the discriminator), and the row's
+    // stored truth re-reads identical (no wipe).
+    expect(state.activity).toHaveLength(journalBefore)
+    const reread = await commands.projectGet(row.id)
+    expect(reread).toEqual(answer)
+  })
+})
+
 describe('projectsReorder', () => {
   it('splices the new active order around the archived row and journals the moved count', async () => {
     // D-093/D-115's composition: the archived row keeps its own SLOT,

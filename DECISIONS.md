@@ -41981,3 +41981,130 @@ against the prettier-canonical bytes — the sha of record predates the
 reformat). Checks all exit 0: format:check, lint, typecheck, test
 (1161 passed, 46 files — +2: the flow's two round-2 pins). No cargo —
 the diff touches no Rust file (stated, not run).
+
+### D-293 — T-382: `project_get` — the Projects module's per-entity read for the PRJ-008 modal's prefill, the `variant_get` house pattern over the write side's own field set, the archived arm answering as stored — 2026-11-28
+
+The card (§7.10 Projects module; PRJ-008/PRJ-012, §6.9; the write twin
+T-107/D-204; the per-entity-read analogy `variant_get`/D-198) lands the
+read command the settings modal's prefill needs: without it the modal
+renders defaults and a naive save would wipe the stored scheme/extra
+configuration. The card leaves three points open to more than one
+reading; the chosen readings were written here BEFORE the
+implementation (the rule-1 discipline).
+
+1. **The archived arm answers AS STORED** (the card's own analogy,
+   D-198's reasoning at the project surface): `projects_list` serves
+   both states (behind its `include_archived` flag; DB-014), so an
+   archived id is a first-class identity the UI already holds; a
+   stale modal re-reading an id whose row was archived since it
+   opened sees the truth — `state: "archived"` on the stored
+   fields — instead of a refusal that pretends the row is gone. The
+   write side refuses archived ids (`project_update`: "no active
+   project has this id") because WRITING to an archived row is the
+   stale-screen bug; READING is not — `variant_get` serves
+   soft-deleted rows for exactly this reason, and the same sentence
+   decides the project arm. No `ProjectState::Active` filter,
+   `state` rides the answer.
+
+2. **The answer carries exactly the modal's prefill set plus
+   `state`** — nothing the modal does not show: `id` (the patch
+   address), `name`, `label`, `color`, `description` (§6.9), `path`
+   and `added_via` (PRJ-008's read-only facts), `scheme`,
+   `base_name`, `extra_local`, `extra_project` (PRJ-012), and
+   `last_synced_at` (the PRJ-008 stamp, the
+   [`ProjectColumnEntry::last_synced_at`] form — Option<String>,
+   DB-002 UTC — the card's own "take the same" instruction). No
+   `sort_order` (the matrix's fact), no `last_synced_hash` (the
+   sync's internal state), no `created_at`/`updated_at`/`archived_at`
+   (the modal shows none of them; §6.9's table and PRJ-008's
+   sentence name the whole visible set).
+
+3. **The extra-file fields are NESTED objects** (`extra_local:
+{enabled, position}`, `extra_project` alike) — the WRITE side's
+   `ExtraFilePatch` shape mirrored serializable
+   ([`ProjectExtraFile`], `deny_unknown_fields`, the position a raw
+   string in the stored spelling): prefill→patch member-compatible,
+   no conversion at the seam (the card's own symmetry sentence).
+   `AddedProject`'s flat `extra_local_enabled`/`extra_local_position`
+   spelling is NOT the model here — the card names the write side,
+   not the add receipt.
+
+4. **The unknown-id refusal is the id-addressed project family's
+   shape**: typed `E_VALIDATION` naming `project_id`, the caller's
+   id echoed through `bounded_echo` (D-115's cap — the family rule
+   since T-108), the reason "no project has this id" — unqualified,
+   because reading is state-agnostic: there is no "active" clause
+   to name (reading 1).
+
+5. **Pure read, the `variant_get`/`sync_status` posture**: one
+   `Db::run` transaction over the store's by-id reader
+   (`projects::get` — already state-agnostic, no store change), no
+   SYS-005 gate (a read during a sync is safe; `projects_list`'s own
+   documented posture), no journal (D-051: reads journal nothing),
+   and the honest `NoDatabase` fallback in recovery mode
+   ([`managed_db`]).
+
+6. **Forced zone deviation, recorded per rule 10 and flagged to the
+   orchestrator for the merge**: `logging.rs` is T-383's frozen
+   zone, and the SEC-008 macros pin keeps `tracing!` out of every
+   other source file — so the command lands WITHOUT its §10
+   failure-log edge (`logging::project_get_failed`), the only house
+   member missing. The gap is command-local and honest: failures
+   still answer the typed envelope; only the file-log line is
+   missing until a service commit adds the edge once the zone frees.
+   The follow-up is recorded in the command docs and here. (The
+   alternative — editing the frozen file — was refused: rule 10
+   exists for exactly this window.)
+
+7. **Test and mock placement**: the command lives in `commands.rs`
+   beside `projects_list` (the projects read area — the zone brief's
+   own pointer), so its behavior tests live in `ipc_tests.rs` (the
+   `projects_list`/`activity_list` test home) and the mock mirror in
+   `src/ipc/mock/commands.ts` beside `projectsList`. The store needs
+   no change (`get` already answers either state). `contract.ts`
+   gains the two additive type-only re-exports
+   (`ProjectGetResultWire`, `ProjectExtraFileWire` — the D-003
+   access point the mock's typed answer requires, the T-380
+   precedent, also recorded as a forced deviation per rule 10).
+
+Review round 1 (the session rule; opencode-go/deepseek-v4.1-flash,
+ACCEPT WITH FIXES — 0×P0, 0×P1, 2×P2, 4×P3; report
+/tmp/opencode/t-382/review-r1.md; all six findings dispositioned by
+this amend):
+
+- P2-1 (the frozen frontend files' stale "no read surface yet"
+  comments — `settings-facts.ts:14-19`, `ProjectSettingsDialog.vue`
+  65-69, `stores/projects/types.ts`, `mappers.ts` still say the wire
+  has no read for an arbitrary project's settings): NOT edited — the
+  files are outside this task's zone (all frontend components/stores
+  frozen for the parallel window, rule 10). RECORDED HERE instead,
+  the forced-deviation class: this command IS the "read-surface card"
+  those comments wait for, D-201's recorded read-surface follow-up is
+  now CLOSED by it, and the consumer tasks (T-160's modal prefill,
+  T-161's settings read) own the re-truthing of those comment blocks
+  when they wire the consumer side. Until then those comments lie by
+  one task-window, knowingly.
+- P2-2 (the mock's `MockProjectRow.description` doc claimed the read
+  surface was a future task's): TAKEN — the one `state.ts` touch (the
+  brief allows state.ts "only if the mirror truly needs it"; a
+  doc-comment truthing is the mirror's own record), re-worded to name
+  `projectGet` as the server.
+- P3-1 (the Rust seed's `extra_project.position` sat at the §6.5
+  default `end`, so a defaulted answer could pass that member):
+  TAKEN — the seed's both extras now carry `start` (off the default),
+  the field-by-field pin updated with it.
+- P3-2 (the "no SYS-005 gate" posture unpinned — adding the gate
+  would have left every test green): TAKEN —
+  `project_get_keeps_working_during_a_sync` added, the
+  `projects_list` pin's twin over the house `held_sync_flag` seam.
+- P3-3 (the Rust refusal oracle skipped `message_key`): TAKEN — the
+  `errors.validation` assert added beside the mock test's.
+- P3-4 (the wording: "projects_list lists both states" hid the
+  `include_archived` flag; the "nothing the modal does not show"
+  sentence served `state`): TAKEN — commands.rs's command docs, the
+  spec §7.10 sentence, and this entry's reading 1 carry the flag and
+  name `state` the answer's own teller, not a rendered control.
+
+Battery after the fixes: fmt, clippy --workspace --all-targets
+-D warnings, the workspace suite, doc tests (D-195), typecheck, lint,
+format:check, vitest — all exit 0 (CARGO_BUILD_JOBS=2).

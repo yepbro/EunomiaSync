@@ -54,10 +54,10 @@ export type MockProjectRow = {
   /**
    * §6.2's `description` column (PRJ-008's editable field, T-106):
    * fixture rows seed the column default `''`; `projectUpdate` writes
-   * it. Deliberately NOT served by `projectsList` — production's
-   * column entry carries no description either (the modal's read
-   * surface is a future task's), so tests read the row directly, the
-   * §5.7-marking posture.
+   * it and `projectGet` serves it (T-382 — the modal's per-entity
+   * prefill read). `projectsList`'s column entry carries no
+   * description either (the matrix's fact set), so column tests read
+   * the row directly, the §5.7-marking posture.
    */
   description: string
   state: MockProjectState
