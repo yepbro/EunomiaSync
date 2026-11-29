@@ -12,9 +12,9 @@
  * summary rows, archived projects, exclusions) — leave room, do not
  * reshape what is here without checking their cards.
  *
- * Production-owned shapes re-export (T-153, T-154, T-155): the projects,
- * library/assignments and sync families' types live in
- * src/stores/{projects,library,sync}/types.ts since the wire →
+ * Production-owned shapes re-export (T-153, T-154, T-155, T-156): the
+ * projects, library/assignments, sync and settings families' types live
+ * in src/stores/{projects,library,sync,settings}/types.ts since the wire →
  * view-model boundary landed — components import them from there, and
  * THIS module re-exports so the seed's own data modules and demo
  * re-exports keep resolving. The dependency points one way: dev seed →
@@ -43,10 +43,17 @@ export type {
    and the four-status row enum the summary dialog badges with. */
 export type { SyncPendingRow, SyncStatus, SyncSummaryRow } from '../../stores/sync/types'
 
+/* The settings family's addition (T-156): the §6.5 typed settings
+   object, the Settings window's number-field identity and its §6.5
+   ranges — moved to src/stores/settings/types.ts (the wire →
+   view-model boundary). The `settingNumberRanges` const moved with
+   them (./settings re-exports it). */
+export type { SettingNumberField, SettingNumberRange, Settings } from '../../stores/settings/types'
+
 /* The seed's own shapes below still build on the moved families'
-   vocabularies (ArchivedProject's origin, Settings' scheme defaults) —
-   the names come from the store modules now. */
-import type { ExtraFilePosition, ProjectOrigin, ProjectScheme } from '../../stores/projects/types'
+   vocabularies (ArchivedProject's origin) — the names come from the
+   store modules now. */
+import type { ProjectOrigin } from '../../stores/projects/types'
 /* ArchivedProject's `color` is the DB-040 member vocabulary (T-146). */
 import type { ProjectColor } from '../../lib/project-colors'
 
@@ -249,27 +256,4 @@ export type HelpBlock =
 export type HelpArticle = {
   readonly title: string
   readonly body: readonly HelpBlock[]
-}
-
-/** The §6.5 settings defaults (demo SETTINGS; the real app keeps them
- * in the settings table as JSON — D-18). Key names mirror the table. */
-export type Settings = {
-  readonly default: {
-    readonly scheme: ProjectScheme
-    readonly baseName: string
-    readonly extraLocal: boolean
-    readonly extraLocalPos: ExtraFilePosition
-    readonly extraProject: boolean
-    readonly extraProjectPos: ExtraFilePosition
-  }
-  readonly backup: { readonly retention: number }
-  readonly sync: { readonly skipIdentical: boolean }
-  readonly scan: {
-    readonly maxDepth: number
-    readonly excludeNames: readonly string[]
-  }
-  readonly history: { readonly maxRevisions: number }
-  readonly log: { readonly maxEntries: number; readonly maxDays: number }
-  readonly ui: { readonly language: string }
-  readonly update: { readonly checkOnStart: boolean }
 }

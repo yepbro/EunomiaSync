@@ -39392,3 +39392,244 @@ reworded to the backend's closed-vocabulary contract with the guards
 kept because the types stay legal. No code behavior changed in this
 amend; the full battery re-run green post-amend (lint 0 errors,
 format:check, typecheck, test 869/869).
+
+### D-284 — T-156: the settings Pinia store behind the wire → view-model boundary — the settings family types leave the seed, the flat `SettingItem` list parsed and range-checked in the mapping, and the empty-diff write pre-empted at the store seam — 2026-11-28
+
+Problem: the 2026-11-26 architecture review (R3) charged this card
+with the settings half of the boundary: production code read the
+settings types from the DEV seed (the components' `Settings`/
+`SettingNumberField`/`SettingNumberRange` imports), and the §7.10
+Settings module had no frontend owner — `settings_get`/`settings_set`
+(T-030, §6.5, §7.10) landed on the wire (the T-394 mock models the
+refusal arms: the empty changes list, the duplicate keys, the typed
+per-key `E_VALIDATION`s) with nothing consuming them. Unit tests on
+the mock IPC are the done-when.
+
+Solution: `src/stores/settings/` (types.ts, mappers.ts, store.ts, two
+specs), the seed's re-export of the moved family, and seven import
+flips (lines only): the five settings-window components
+(AppSettingsDialog, SettingsDefaultsSection, SettingsBackupsSection,
+SettingsScanningSection, SettingsLogsSection) and the two seed modules
+(types.ts re-exports the family; settings.ts imports the types and
+re-exports the range table). No Rust, no bindings, no mock-layer
+changes, no components beyond the flips — the parallel windows' frozen
+zones (T-157's manual-add flow, T-379's mock/bindings/Rust, T-392's
+watcher) untouched.
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- _Extraction scope._ The card's family — the §6.5 settings — moves:
+  `Settings` (the typed §6.5 object the window's sections read), the
+  window's number-field identity (`SettingNumberField`,
+  `SettingNumberRange`) and the §6.5 range table
+  (`settingNumberRanges`). The range table moves with the family on
+  purpose: it is production schema (the mapper's validators build on
+  it; a future converting card serves the window's `ranges:` payload
+  from it), not demo data — leaving it seed-side would force the
+  boundary's banned dependency direction. The seed keeps its own DATA:
+  the demo values (`settings`) and the demo's one range-error state
+  (`settingsRangeError`), re-exporting the moved table so the DEV
+  bundle's chain keeps resolving (the T-153 posture: the showcases
+  keep reading the seed). One deliberate reshape against the verbatim
+  rule, recorded here: `baseName` narrows from `string` to the §6.5
+  closed list (`'AGENTS.md' | 'CLAUDE.md'`, the new `BaseFileName`) —
+  read-compatible at every consuming site (`.replace` and string
+  selects accept the narrower union; all seven flips stayed
+  line-only), and the type now agrees with the §6.5 table the mapper
+  validates against. Verified live: `pnpm typecheck` passed unchanged
+  after the narrowing.
+- _The view-model IS the seed family type — no second shape._ Unlike
+  the projects store (D-272: the seed's `Project` carried demo-only
+  fields the wire does not serve, so the store grew a second
+  `ProjectColumn`), every fact the seed's `Settings` carries is a wire
+  fact: thirteen §6.5 keys, the wire's FLAT
+  `SettingItem { key, value }` list mapped into the nested typed
+  object by the pure mapper. The wire shapes
+  (`SettingItem`/`SettingChange`) arrive through `src/ipc/contract`
+  (the D-003 access point; the contract's additive re-exports already
+  carried both names — no contract change this time).
+- _The flat-list parse owns the validation (the R3 rule)._ The wire
+  serves values as canonical JSON TEXT (the D-052 rule); the mapper
+  parses and checks every key against §6.5 before anything reaches the
+  components: an unknown key, a duplicate key, a value of the wrong
+  kind, a number outside its closed range, an extra-file pair that is
+  not exactly `{enabled, position}`, or non-JSON text is a contract
+  bug and THROWS (`setting <key>: <fact>` — the §6.5 dotted key is
+  the diagnostic's "where"). Honest reading of "the defaults for
+  missing": `settings_get` serves EVERY §6.5 key with its default
+  applied (the wire docs), so the mapper substitutes no defaults — a
+  missing key is a contract bug and throws. Diagnostics are
+  class-only where the content is user-shaped: `ui.language` and
+  `scan.exclude_names` elements are named by kind and index, never
+  interpolated (SEC-008); closed-vocabulary members (scheme, base
+  name, position) are nameable. The §6.5 table order is the module's
+  canonical order (the validator table's order IS `WIRE_KEYS` — one
+  order source, pinned against the hand-transcribed §6.5 list in the
+  mapper spec).
+- _One §6.5 range source._ The read-side validator table ranges the
+  integer keys from `settingNumberRanges` (types.ts); the write path
+  does NOT duplicate the range checks — the wire owns write-path
+  validation (`SettingValue::from_json`; the mock's
+  `SETTING_VALUE_VALIDATORS` is its consistent twin), and the store's
+  response parse re-validates whatever the wire stored anyway. A save
+  whose value is out of range is the wire's typed refusal with the
+  store state untouched — the §7.2 window's "the previous value stays
+  until it is fixed" (DEF-001) is exactly this arm.
+- _Write posture: the empty-diff pre-empt._ The backend REFUSES an
+  empty changes list (`E_VALIDATION`, commands.rs
+  `validated_settings_changes`: "an empty save that 'succeeds' would
+  hide a frontend bug … the screen must call only when something
+  changed"). The store owns the diff (`toChanges`), so it knows a
+  no-op before dialing: it refuses the empty diff at the seam with the
+  wire's OWN envelope triple — `rejected_setting("changes", "",
+"at least one change is required")`, verbatim, `message_key`
+  `errors.validation` (the real `ErrorCode::message_key` default,
+  errors.rs — no mock-local approximation) — no round trip spent on a
+  call the contract names as a caller bug, one refusal shape for the
+  screen either way. The consistency pin: the store spec drives the
+  mock's empty-list arm DIRECTLY through the seam and asserts its
+  triple deep-equals the store's pre-empt envelope — both layers state
+  the same contract literal. The wire's duplicate-key arm is NOT
+  mirrored client-side: the typed diff cannot produce duplicates (one
+  check per unique wire key), so the arm stays contract-covered
+  through the seam test alone (the defensive surface behind an
+  unreachable state, the LIB-024/025 pattern — no dead defense in the
+  store).
+- _Write posture: the gate and the arms._ The write bumps the read
+  generation before dialing (the T-154 rule: a committed write is
+  newer than any snapshot an in-flight read can carry) and installs
+  the response's FRESH full map under that generation — no second
+  read (the wire docs: the response is the post-commit map read inside
+  the same transaction). A superseded save (a newer save or load
+  started after it) returns `{ ok: true }` — the wire committed — and
+  installs nothing; a successful save under the NEWEST generation
+  clears the load failure flags (this answer is the store's most
+  recent wire interaction; the sync refresh posture — a stale
+  envelope would otherwise outlive the recovery). A refusal returns
+  `{ ok, error }` and touches NOTHING (the library store's write
+  posture); a non-envelope rejection returns `{ ok: false, error:
+null }` without pretending. `save()` before the first successful load
+  (a settled-but-FAILED first load leaves the same null guard — the
+  round-1 rewording) is a
+  wiring bug and THROWS (the diff has no honest baseline; the
+  MatrixActions loud-stub idiom). The mapper throw discipline of
+  D-281's round 2 holds on both paths: the narrowing try spans the
+  await alone, so a wire lie in the answer — or in the fresh map —
+  propagates loudly instead of disguising itself as a read/write
+  failure. The save-response window is the recorded honest limit:
+  unreachable through the command family (the wire refuses invalid
+  writes; single-user app — the UI is the only writer), and the last
+  good values stay until the next settled read either way.
+- _No events._ The §7.10 event list names no settings event, and the
+  single-user app has the UI as the only writer (the D-277 posture):
+  no seam, no buffer, no watch pair — the load machinery is the
+  generation gate alone.
+- _Identity._ N/A in the row-id sense: the §6.5 dotted KEY is the
+  identity (keys are identifiers, not content — SEC-008; the wire docs
+  name the key the journal entry's designated carrier).
+- _Known limits (the honest boundary record)._ The mock layer models
+  the `RECOVERY_OPERATION`/NoDatabase arms NOT (T-394's record: the
+  mock is always "with a database"), so `settings_get`'s recovery-mode
+  refusal is store-tested through spies only — the mock itself never
+  refuses the read. The response-map wire lie (a fresh map that omits
+  a key) is likewise spy-driven; the real backend cannot produce it
+  without a contract break, and the loud throw is the designed
+  posture if it ever does.
+
+Falsification (each mutation red, then the restore byte-identical and
+green — sha256-verified): (M1) `intInRange` skipping its bounds → the
+boundary tables redden (10 rows); (M2) unknown keys skipped instead of
+thrown → the unknown-key pin; (M3) the missing-key check disabled →
+both missing-key pins plus the store's loud-load-throw pin; (M4) the
+empty-diff pre-empt removed (pass-through) → the no-wire-call pin
+(`toHaveLength(0)`); (M5) the diff reversed → the §6.5-order pins
+(canonical full diff, the table-order pin, the store's changed-keys
+pin); (M6) both extra-file arms serialized position-first → the
+canonical pin AND the whole-pair/struct-order pin (a single-arm
+mutation redden only the canonical pin — recorded: each arm is
+individually pinned); (M7) the save's generation bump removed → both
+gate pins (the write-supersedes-read pin and the superseded-save pin);
+(M8) the failed read wiping the values → the keeps-last-good pin (and
+the mirror test's save, whose baseline it wipes); (M9) the flag-clear
+moved outside the gate → the "only under the newest generation" pin;
+(M10) the response parse moved inside the rejection catch → the
+loud-propagation pin; the round-1 additions: (M11) the catch's
+generation check removed → the older-fails/newer-succeeds pin, (M12)
+the success path's flag-clear removed → the failed-load-recovery pin,
+(M13) the non-string value check dropped → the JSON-TEXT wire-lie pin;
+(M14, round 2) an `includes` inside the list walk → the rule-6 pin
+reddens by timeout (the scale raised so the claim is true).
+67 tests after round 1's fixes (44 mapper + 23
+store — the mapper tables counted by their it()/it.each rows: the two
+full-map pins, the 15 boundary rows (five keys × three arms), the 15
+kind pins (five float rows + ten single arms, the non-string wire-lie
+row added in round 1), the five key-set pins (four vocabulary arms +
+the rule-6 large-input pin added in round 1, its scale raised to
+50,000 names in round 2 so the pin's timeout claim is true — see the
+addendum), the six diff pins; the
+store battery: load and its gate mirrors, the round trip, the refusal
+arms, the save guards).
+
+Checks at commit: lint (exit 0; the 9 `vue/one-component-per-file`
+warnings are pre-existing, untouched files), format:check, typecheck,
+test (979 passed, +62) — all exit 0, gated on the real exit codes.
+No cargo anywhere (the card touches no Rust; the backend files were
+read read-only for the contract: commands.rs's
+`validated_settings_changes`/`rejected_setting`, errors.rs's
+message_key table).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 5×P3, all seven taken by amend; the reviewer
+independently re-ran all four checks (979/62 green), verified the §6.5
+table line by line against the spec AND the backend's get_all default
+serving, the envelope triple against commands.rs, the loud-throw
+shape, the spy discipline and the frozen zones, and caught the
+scope trap itself: `main..HEAD` shows T-379's reverse diff — it
+reviewed `HEAD` against `HEAD^`): P2-1 the load gate's superseded-
+FAILURE arm and its success flag-clear were unpinned (the whole suite
+survived removing the catch's generation check or the flag-clear) —
+taken, two pins added (the older-fails/newer-succeeds mirror; the
+failed load recovering, its flags clearing) each mutation-verified
+(M11/M12); P2-2 `JSON.parse` silently coerced a non-string
+`SettingItem.value` (a raw `10` or `true` rode the coercion into the
+integer/boolean parsers, off-contract for the "value as canonical
+JSON TEXT" wire shape) — taken, `parseSettingJson` rejects non-strings
+class-only first, pinned by the numeric/boolean wire-lie rows
+(mutation M13), the parameter widened to `unknown` so the type no
+longer asserts away the lie; P3-1 the falsification paragraph's test
+breakdown did not add up (15 kind pins and six diff pins, not 13 and 5) — taken, recounted post-fix; P3-2 the missing-key diagnostic named
+`settings_get` even when thrown from a `settings_set` response parse
+(the store spec itself drives that path) — taken, neutral wording
+("settings answer is missing"), all four assertion sites updated; P3-3
+the store spec's spy-discipline header claimed every spy captures the
+original, false for the rejection/resolution spies — taken, reworded
+to the call-through rule; P3-4 no rule-6 large-input test for the
+unbounded stored text — taken, a 10,000-name list and a 100,000-char
+language pinned through the mapper; P3-5 "before the first settled
+load" was inaccurate after a settled-but-FAILED load (loaded ===
+true, values still null, the same guard fires) — taken, reworded to
+"before the first successful load" everywhere (the throw, the doc
+comment, the test names, this entry) and the settled-failed arm
+pinned by its own test. Post-amend checks re-run: all four exit 0,
+984 tests (+67).
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT — 0×P0, 0×P1,
+0×P2, 1×P3; the reviewer re-ran all four checks (984/67 green),
+audited every round-1 fix against the code (both gate pins' mutations
+plausible, the non-string check sitting before the coercion, the
+neutral wording at all sites, the save-guard wording truthful), and
+re-verified the §6.5 table, the envelope triple and the frozen
+zones): the single P3 — the round-1 rule-6 pin's comment claimed an
+accidental quadratic "would redden it by timeout", unverified: the
+reviewer measured the quadratic shape at ~431 ms for 10,000 names,
+far under the 5 s default — the pin exercised the walk but could not
+falsify the complexity regression it named (rule 4/11). Taken with a
+measurement of my own (rule 2): this machine's quadratic runs ~0.25 s
+at 10,000 names (the first draft's scale could not redden it) and
+~6.4 s at 50,000, while the linear walk at 50,000 runs ~30 ms — the
+pin's scale raised to 50,000 names so the claim is true, the comment
+states the measured numbers, and the falsification is mutation-verified:
+(M14) an `includes`-inside-the-loop injection reddens exactly this
+test by timeout (5614 ms > 5000 ms, 1 failed / 66 passed), restored
+byte-identical. Post-amend checks re-run: all four exit 0, 984 tests
+(+67).

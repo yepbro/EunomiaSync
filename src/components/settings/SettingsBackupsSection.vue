@@ -10,7 +10,7 @@
 // is a static control.
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { SettingNumberRange } from '../../dev/seed'
+import type { SettingNumberRange } from '../../stores/settings/types'
 
 const props = defineProps<{
   /** The stored retention value (the seed's backup.retention). */

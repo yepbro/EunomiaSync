@@ -9,7 +9,7 @@
 // No behavior: nothing filters, adds or removes.
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { SettingNumberRange } from '../../dev/seed'
+import type { SettingNumberRange } from '../../stores/settings/types'
 
 const props = defineProps<{
   /** The stored depth value (the seed's scan.maxDepth). */

@@ -2,7 +2,7 @@
 // The dialog's contract types (T-149): the payload the owner's
 // show() carries and the form's submit value + the canonical 'close'
 // (the window has no Save — DEF-001's immediate application).
-import type { Settings, SettingNumberField, SettingNumberRange } from '../../dev/seed'
+import type { Settings, SettingNumberField, SettingNumberRange } from '../../stores/settings/types'
 
 export type AppSettingsPayload = {
   /** The stored settings the controls carry (the seed's §6.5 values). */

@@ -9,7 +9,7 @@
 // field, so all three render clean here. No behavior: no application.
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { SettingNumberRange } from '../../dev/seed'
+import type { SettingNumberRange } from '../../stores/settings/types'
 
 const props = defineProps<{
   /** The stored versions-per-entity value (history.maxRevisions). */

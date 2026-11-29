@@ -15,7 +15,7 @@
 // inert.
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Settings } from '../../dev/seed'
+import type { Settings } from '../../stores/settings/types'
 import type { ProjectScheme } from '../../stores/projects/types'
 import type { CatalogKey } from '../../i18n'
 
