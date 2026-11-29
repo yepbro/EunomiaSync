@@ -48886,4 +48886,160 @@ commit (the round-1 fixes and this record folded in by amend), checks
 all exit 0 — lint (0 errors; the 14 tolerated warnings, the harness
 class), format:check, typecheck, vitest 1665 passed / 66 files. No
 cargo — the diff touches no Rust file. (T-174, D-318 — the record is
+
+### D-323 — T-216: the content cards' first two help articles go full — quick start and projects and scanning replace the T-214 stub drafts, the macOS scan-permission material (§16 Risks) rides inside the scanning article, the card's «три статьи» reads as TWO registry files — 2026-11-29
+
+Problem: `01-quick-start.md` and `02-projects-and-scanning.md` stand as
+the T-214 seed-reduction stubs (5–7 lines); the card asks for the full
+English articles («быстрый старт, проекты и сканирование … включая права
+macOS при сканировании (раздел Risks)»), spec anchors HLP-001…004,
+HLP-005, §16 (Risks). Done, when: the articles lie in the app resources
+and open in the Help window (the T-214/D-306 landing — true already).
+
+The reading (rule 1, recorded BEFORE the writing):
+
+1. **The card's «три статьи» maps to TWO registry files:
+   `01-quick-start.md` and `02-projects-and-scanning.md`; no third file
+   is this card's.** The card title names exactly two topics; HLP-001's
+   minimum set enumerates the eight article titles and names these two
+   first, in this order — the order the numbered slugs carry (D-306
+   reading 2). The remaining six files (03–08) belong to the sibling
+   content cards by the orchestrator's zone split — the brief's topic
+   labels (schemes/sync for T-217, backups/history/limits for T-218)
+   do not name `03-instructions-and-variants.md` explicitly, but the
+   brief assigns "the other files", all six, to those two cards — and
+   the card's own text puts the extra
+   material INSIDE the scanning topic («включая права macOS при
+   сканировании (раздел Risks)») — §16's macOS row is a risk-table
+   entry, not an article, and the registry has no risks file. The count
+   "three" most plausibly predates the registry's eight-file split or
+   counts the Risks section as a third piece of content; the operative
+   reading — two files — is the only one the frozen zones allow. (The
+   round-1 review's P3-3 re-trued this parenthetical; the reviewer
+   independently checked the alternative third-article reading against
+   the zone split and recorded the two-file reading confirmed — its
+   "observation, not a finding".)
+
+2. **The spec is the content oracle.** Every factual claim traces to a
+   spec section named in the outlines below; the frozen prototype is
+   visual reference only. The macOS material is written from exactly
+   three spec sentences — §15.3's platform-matrix row ("permission
+   prompts for Desktop, Documents, and external volumes during a
+   scan"), PRJ-002/PRJ-007's skipped-row mechanics (the "no access"
+   reason, the OS code, the per-row hint, the scan continues), and
+   §16's risk row ("macOS permissions during a scan" → impact "Skipped
+   folders", mitigation "Clear messages in 'Skipped', help"). The spec
+   names no TCC pane, no System Settings path, and no grant/revoke
+   flow beyond the prompt itself — none is invented.
+
+3. **The registry contract is preserved untouched.** The files' first
+   lines stay `# Quick start` / `# Projects and scanning` (the parse's
+   title line — HelpDialog.spec's pins ride them); the bodies' own
+   headings start at `####` (the D-306 convention). The .md files are
+   CONTENT: the md-only privilege applies (owner ruling 2026-11-22) —
+   test suites NOT run, `pnpm format:check` required, lint and
+   typecheck run as the pre-commit hook demands (they read no prose),
+   ONE review round. If any non-md file ends up in the diff, the full
+   discipline returns and this entry records why.
+
+Outlines (each claim's spec anchor):
+
+- `01-quick-start.md`: the one-sentence what-it-does (§1); the first
+  run's empty state with "Add project" and "Scan folder" (UI-012);
+  adding a project — the toolbar button and folder picker, the
+  Git-root rule, the subfolder→root offer, the duplicate and archived
+  arms, `E_NOT_A_REPO`, defaults copied to the new project
+  (PRJ-001…004, D-06, D-08, PRJ-012, DEF-005, S1, UI-001, §11.3);
+  scanning — progress and the result groups, "Add selected", no
+  duplicates, cancel adds nothing (PRJ-002, NFR-015, S2); writing an
+  instruction — the toolbar button/shortcut, name + `Main` variant,
+  Preview tab, warnings never block (LIB-002, D-15, UI-001, §11.3);
+  assigning — click/Space toggles the main variant, the inline select
+  picks a variant, "Assign to projects…" bulk, saved right away, files
+  untouched (MAIN-001…005, the bulk-operations row, MAIN-011,
+  OUT-010); the first sync — the pinned panel's "Run sync", all active
+  projects, the "k of N" progress, the summary's Written/Unchanged/
+  Skipped/Failed chips, backups created and checked before writing,
+  atomic write, nothing on disk until the run (MAIN-024…027, OUT-011,
+  G5, OUT-006, OUT-007, UI-011, §11.3); the closing facts — the
+  creation marker and the identical-content skip (D-23, D-24).
+
+- `02-projects-and-scanning.md`: what a project is — a folder that is
+  the root of a Git repository; `.git` as a directory vs the
+  submodule/worktree file case, nested repositories as separate
+  projects, non-Git folders unsupported with `E_NOT_A_REPO` (D-06,
+  D-08, PRJ-001…004); adding — the picker, the root offer, the
+  canonical path, symlinks not followed (PRJ-001/003, D-07, D-08); one
+  sentence that each project carries its own scheme and target file
+  from the defaults (PRJ-012, DEF-005 — schemes are 04's); scanning —
+  what it walks (depth 6 by default, 1–20; the skipped folder names,
+  editable in Settings), the settings apply immediately, progress and
+  Cancel, closing the window is cancel, the result groups and "Add
+  selected", rescanning creates no duplicates (PRJ-002, PRJ-007,
+  NFR-015, D-04, D-05, D-06, D-07, DEF-001…004); the skipped reasons
+  and the per-row hints (PRJ-002); a `#### Folder access on macOS`
+  section — §15.3's prompts (Desktop, Documents, external volumes),
+  what the prompt grants and why (the scan needs read access to
+  enumerate those folders), the denied path (the scan continues;
+  "Skipped" with the "no access" reason, the OS error code, and the
+  "fix the rights and rescan" hint; grant and rescan), §16's risk row
+  recorded as the why this help exists (PRJ-002, PRJ-007, §15.3, §16).
+
+The cycle: md-only path — checks are `pnpm format:check` plus the
+hook's lint and typecheck; `pnpm test` is NOT run (the explicit
+statement stands in the commit body and the final report); ONE commit
+created before the review; ONE review round on
+`opencode-go/deepseek-v4.1-flash` (fallbacks per AGENTS.local.md)
+auditing claim-tracing (§16 first), the title-line contract, the ####
+convention, the English register, and the T-217/T-218 non-overlap.
+The round's findings and dispositions append here by amend.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, synchronous,
+report /tmp/opencode/t-216/review-r1.md): ACCEPT WITH FIXES — 0×P0,
+1×P1, 3×P2, 3×P3. The reviewer verified the whole corpus against the
+spec: the registry contract holds (both first lines remain the only
+`# ` lines, `####` bodies, zero fences, the creation-marker literal),
+every number, UI label, quoted hint and shortcut traced byte for byte
+(D-04/D-05's seven names, PRJ-002's groups and hint literal,
+MAIN-024's summary groups, §11.3's shortcuts), the scan/sync
+mechanics traced (PRJ-002/007, NFR-015, OUT-006…012, MAIN-024), the
+macOS material contains no TCC pane, no Settings path, no Full Disk
+Access, no overlap into 03–08's topics, and the register matches the
+spec's English. The two-file reading of «три статьи» was independently
+checked against the zone split and recorded as confirmed
+("observation, not a finding"). ALL SEVEN FINDINGS TAKEN by this
+amend, none declined:
+
+- P1-1 (02:9) — the symlink clause rode the hand-add sentence;
+  D-07 scopes "not followed" to the scan (and the landed
+  canonicalization resolves a link, paths.rs:423/443): the clause
+  dropped; the scan rule stays in the scanning paragraph.
+- P2-1 (02:25) — the prompt-content clause ("asks you to let
+  EunomiaSync read…") went beyond the three spec sentences reading 2
+  restricts itself to: replaced by the traceable rationale alone
+  ("The scan needs read access to look for repositories in those
+  folders.").
+- P2-2 (02:27) — "or dismiss it" was an unsourced prompt behavior:
+  now "If you deny the prompt, …".
+- P2-3 (01:35) — "every file written … ends with" was false for
+  scheme B (OUT-016…018: in B the marker ends the managed block,
+  before the closing marker) and D-24 compares "ignoring the marker
+  line": now "The content EunomiaSync writes ends with …" and "If a
+  new build matches the file on disk apart from the marker line, …"
+  — no scheme mechanics taught.
+- P3-1 (02:3) — "must contain a `.git` directory" was stricter than
+  D-06 (the `.git`-file case is a repository) and contradicted by the
+  next sentence: now "normally a folder with a `.git` directory".
+- P3-2 (01:25) — MAIN-001's rows are library items, headings have no
+  cells: the sentence now says instructions and section headings with
+  heading rows carrying no cells.
+- P3-3 (the record itself) — the parenthetical above re-trued (the
+  six files' assignment to T-217/T-218 stated per the brief's own
+  wording, 03 named explicitly).
+
+Checks re-run after the fixes, exit 0: format:check, lint (0 errors;
+the same 13 baseline warnings), typecheck. Test suites remain NOT run
+(the diff is still md-only: the two articles + this record). The cycle
+is complete on the md-only path: ONE commit (amended), ONE review
+round, every finding dispositioned. (T-216, D-323 — the record is
 closed.)
