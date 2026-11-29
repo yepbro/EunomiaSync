@@ -28,6 +28,10 @@ describe('splitMark (the list titles and the body twins share it)', () => {
   it('returns one plain segment for an empty or whitespace query', () => {
     expect(splitMark('Any text', '')).toEqual([{ text: 'Any text', mark: false }])
     expect(splitMark('Any text', '   ')).toEqual([{ text: 'Any text', mark: false }])
+    // The falsifiable shape (T-215 M3): a single space over text that
+    // CONTAINS a space — with the trim dropped this would split at the
+    // word gap and mark it. A wide-only query cannot match either way.
+    expect(splitMark('Any text', ' ')).toEqual([{ text: 'Any text', mark: false }])
   })
 
   it('splits nothing when the text does not contain the query', () => {
@@ -74,6 +78,11 @@ describe('markHtml (the body highlight — the demo TreeWalker twin)', () => {
   it('returns the input unchanged for an empty or whitespace query', () => {
     expect(markHtml('<p>Anything</p>', '')).toBe('<p>Anything</p>')
     expect(markHtml('<p>Anything</p>', '  ')).toBe('<p>Anything</p>')
+    // T-215 round-1 P2-1 (the M3 class on the body twin): text that
+    // CONTAINS spaces — with the trim dropped this would mark every
+    // gap; a space-free fixture stays green either way and pins
+    // nothing.
+    expect(markHtml('<p>Run sync now</p>', ' ')).toBe('<p>Run sync now</p>')
   })
 
   it('wraps every occurrence in every text run', () => {

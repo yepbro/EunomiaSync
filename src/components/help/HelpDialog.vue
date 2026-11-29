@@ -21,8 +21,9 @@ export type HelpResult = 'close'
 // resets when the window opens" falls out of the mount (reading 6) —
 // and every keystroke re-filters: articles matching on the title or
 // the rendered body text (the demo's HLP-001 corpus rule, reading 3)
-// stay listed with the title matches <mark>-wrapped, the "N of M
-// articles match" counter updates under the persistent
+// stay listed with the title matches mark-wrapped through
+// HighlightText (the L1 ruling's ONE view — D-320 reading 1), the
+// "N of M articles match" counter updates under the persistent
 // aria-live="polite" region (HLP-003), and at zero matches the list
 // shows the empty state while the open article stays (HLP-001,
 // UI-012). The selected article is the composable's module-scope
@@ -36,7 +37,8 @@ import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
 import MarkdownPreview from '../ui/MarkdownPreview.vue'
 import { useHelpWindow } from './useHelpWindow'
-import { containsQuery, markHtml, splitMark } from './highlight'
+import { containsQuery, markHtml } from './highlight'
+import HighlightText from './HighlightText.vue'
 import type { HelpArticleSource } from './articles'
 
 const props = defineProps<{
@@ -163,12 +165,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<HelpResult>(ra
               :aria-pressed="index === shownIndex"
               @click="selected = index"
             >
-              <span class="help-item-label">
-                <template v-for="(segment, i) in splitMark(article.title, query)" :key="i">
-                  <mark v-if="segment.mark">{{ segment.text }}</mark>
-                  <template v-else>{{ segment.text }}</template>
-                </template>
-              </span>
+              <HighlightText class="help-item-label" :text="article.title" :query="query" />
             </button>
           </div>
           <p class="hist-empty" :hidden="matches.length !== 0">{{ t('help.empty') }}</p>

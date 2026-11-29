@@ -48368,3 +48368,187 @@ The final battery ledger: M1–M19, each red at its named pins,
 restored byte-identical. Checks re-run all exit 0: lint (0 errors,
 the 11 pre-existing warnings), format:check, typecheck, vitest 1657
 passed / 67 files.
+
+### D-320 — T-215: the help search's highlight collapses into ONE HighlightText.vue — the 2026-11-26 architecture review's L1/R6 ruling landed; the body's markup-safe composition recorded; the component test of the highlighting — 2026-11-29
+
+Problem: the review's confirmed L1 ("Шесть копий разметки `<mark>`-сегментов в
+справке", `vue-architecture-review-2026-11-26.md`) ruled `help/HighlightText.vue`
+(пропсы `text`, `query`) — одно место, and named T-215 the card; its R6 (risk)
+assigned the help search's query-state shape to the same card ("либо локальный
+`query`, либо `v-model:query`"). T-214's landing (D-306) already retired five of
+the six copies (the seed-block renderer HelpArticleBody.vue died; the body's
+highlight became the string-level `markHtml` feeding MarkdownPreview), so ONE
+inline copy survives today: HelpDialog.vue's list-title loop. The card's
+behavioral surface (HLP-001's client search, the highlights in the list and the
+text, the UI-012 empty state with the open article staying, the reopen survival,
+the reset on open) is T-214's landed, review-green work — this card's delta is
+the ruling's conformance plus the component test of the highlighting.
+
+Readings (rule 1; recorded before the code):
+
+1. **HighlightText.vue is the ONE VIEW over the mark segments; the matching
+   stays in highlight.ts.** The component (props `text`, `query` — the L1
+   literal) renders `splitMark`'s segments — mark elements and plain text —
+   and owns nothing: no state, no matching logic (splitMark/containsQuery are
+   highlight.ts's tested surface). Single-root `<span>`: the caller's class
+   lands on it through standard attribute inheritance, so HelpDialog's rendered
+   DOM stays byte-identical to today's (`span.help-item-label` with text and
+   `<mark>` children). The list title is the only consumer today — the body's
+   highlight is NOT a component (reading 2). If a future surface needs the
+   view, adopting it is that card's call (the L1 count predates T-214; this
+   card lands the "one place" literally).
+2. **The body's safe composition: the highlight rides `markHtml`'s string seam
+   into MarkdownPreview's existing `html` prop — recorded before the code.**
+   The two alternatives declined: (i) highlighting at the rendered text-node
+   level (a TreeWalker over MarkdownPreview's mounted DOM) would mutate the
+   very subtree MarkdownPreview's contract renders VERBATIM ("adds no class and
+   no wrapper inside it" — D-265), re-port the demo's JS DOM walking that
+   D-206 declined (the string twins ARE the ported behavior), and fight Vue's
+   v-html patching (an out-of-band DOM mutation is clobbered by the next
+   re-render — the highlight would silently vanish on query changes);
+   (ii) a query-aware seam INSIDE MarkdownPreview (a `query` prop) would spread
+   the help family's search concern into the shared ui/ renderer for one
+   consumer and break its "rendered verbatim" claim shape. Markup-safe by
+   construction (each property pinned by highlight.spec's arms): the input is
+   `markdown_preview`'s sanitized product — the same trust level MarkdownPreview
+   renders verbatim (SEC-005); the tokenizer passes tags and their attributes
+   through byte-identical (a query can never match inside a tag); entity
+   spellings are atomic tokens (a touching match wraps the whole spelling — a
+   mark can never split `&amp;`); the match view is the DECODED text (what the
+   reader sees); the only tags markHtml ever adds are its own `<mark>` pairs.
+   The v-html confinement pin stays untouched: exactly one v-html in src/,
+   MarkdownPreview.vue's (D-265 reading 2) — this card adds none.
+3. **The query's state shape (R6): stays the mount-local `ref('')` — the
+   ruling's "локальное состояние окна" arm.** `v-model:query` declined: no
+   second consumer needs the query outside the window, so an owned external
+   seam nobody binds would be surface without a reader. The reset on open
+   falls out of the mount (the reopen test's pin).
+4. **The match semantics are inherited, not re-opened** (D-306 readings 5–6):
+   case-insensitive substring over the title and the decoded rendered body
+   text (the demo's corpus rule), the query trimmed, an empty/whitespace query
+   marks nothing (everything listed), matches never highlight across element
+   boundaries (they still match the filter — the filter and the highlight are
+   deliberately different surfaces, the demo's own recorded rule).
+5. **The selection stays the module-scope index ref** (D-306 reading 6 — the
+   reopen survival). R6's index remark points at R5's editor finding; this
+   card's named scope is the query shape and the one HighlightText. The corpus
+   identity is session-stable (the module registry; a test's fixture array
+   keys its own render cache), so index selection has no instability to fix
+   here.
+
+(Battery, checks, and review rounds appended below as they land.)
+
+Mutation battery (rule 4; each red at its named oracle on the final
+tree unless noted, each restored byte-identical — cmp + sha256,
+cp-from-pristine, the pristine snapshot re-taken after every accepted
+edit):
+
+- M1 the view's mark branch dropped (the mark element's `v-if` a
+  constant false — the segments render plain) → HighlightText.spec's
+  six mark-asserting pins + HelpDialog.spec's title-mark pin red
+  (7); the plain arms and the class-inheritance pin stay green.
+- M2 the view snapshots the query (the computed becomes a setup-time
+  const — the prop reactivity dies) → the prop-driven pin red plus
+  the dialog's title-mark pin red (the dialog types its query in
+  after mount, so a dead view cannot mark — the live-wiring catch).
+- M3 the helper's trim dropped (splitMark only) first run STAYED
+  GREEN — a real finding, not a masked oracle: the whitespace arms
+  queried `'   '` (three spaces), which cannot match any text either
+  way, so the trim's absence is invisible to them — the same hole
+  sits in the T-214 helper pin. The oracles re-shaped to the
+  falsifiable form (a single space over text containing a space, in
+  HighlightText.spec AND highlight.spec — the shared helper's suite
+  gains one row, task-tied to this finding); the re-aimed M3 reddens
+  exactly those two arms.
+- M4 the dialog wires a dead query (`:query="'nonce'"` constant) →
+  exactly HelpDialog.spec's title-highlight pin red (the AC's
+  list-highlight oracle; the body's markHtml seam is a different
+  surface and stays green).
+
+Checks on the final tree, all exit 0 (gated on the real status):
+lint (0 errors; the 13 tolerated warnings are other files' baseline,
+none in this card's files), format:check (one prettier pass over the
+new spec after the first check flagged it — the battery's pins
+unchanged, the snapshot re-taken), typecheck, test 1661 passed /
+67 files. The first full run carried 7 load-timeout failures in
+OTHER surfaces (App/theme/MatrixGrid/AddProjectFlow/useShortcuts —
+5–40 s tests under the four parallel executors' load; the recorded
+T-380/T-214 flake class, none in the help family): all five files
+151/151 green in isolated reruns, and the consecutive full run
+passed 1661/1661. No cargo — the diff touches no Rust file (stated,
+not run).
+
+Tests: +10 (HighlightText.spec NEW — the component test of the
+highlighting: the plain arms (empty query, whitespace query, no
+match, markup-looking text never born as elements), the marked arms
+(case-insensitive with original casing, every occurrence, whole-text
+wrap, the non-overlapping leftmost split), the composition contract
+(prop-driven re-render on a query change, the caller's class on the
+single root)) + the strengthened whitespace row in highlight.spec
+(the M3 finding). HelpDialog.spec's 15 pins stay byte-identical and
+green — they are the refactor's safety net, not this card's delta.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, synchronous, report
+/tmp/opencode/t-215/review-r1.md): ACCEPT WITH FIXES — 0×P0, 0×P1,
+1×P2, 3×P3. Dispositions (the fixes amend the one commit; the checks
+re-run all exit 0 — lint/format/typecheck/test 1661/1661):
+
+- **P2-1 TAKEN** — the M3 class on the BODY twin: markHtml's
+  whitespace pin kept the blind shape (a space-free fixture is green
+  with or without the trim; the reviewer verified the trim-drop
+  mutant leaves all 17 highlight tests green and that a single-space
+  query would mark every word gap in the body). Fixed with the same
+  falsifiable row the card used for splitMark
+  (`markHtml('<p>Run sync now</p>', ' ')` stays byte-identical);
+  re-verified here: the re-aimed mutant (markHtml's trim dropped)
+  reddens exactly that test, restored byte-identical.
+- **P3-1 TAKEN** — the "byte-identical" no-match arm asserted only
+  the text content (a wrapper element would pass); now asserts the
+  rendered markup itself (`wrapper.element.innerHTML === 'Backups'`).
+- **P3-2 TAKEN** — the prop-driven pin varied only `query`; now
+  varies `text` too (a view that snapshots `text` at setup reddens
+  exactly it — verified by that mutant's run, restored
+  byte-identical).
+- **P3-3 DECLINED with cause (recorded)** — the explicit
+  `inheritAttrs: false` + `v-bind="$attrs"` contract idea. The
+  reviewer's own note: "current state is adequately guarded;
+  recorded as an idea, not a required fix." The decline is
+  substantive, not lazy: the class pin EXISTS to test Vue's
+  inheritance — under the explicit binding it would pass for the
+  wrong reason (the class would land regardless of the root shape,
+  so the composition contract the DOM identity rides would go
+  untested), while the actual failure mode (a future root-level
+  comment) stays guarded by the pin, which proved itself by catching
+  the real fragment case during development (red first mount,
+  recorded in the component's script comment and this entry).
+
+Round-1 fix mutations (fresh pristine-round1 snapshots, red at
+exactly the named oracles, restored cmp + sha256): R1-M1 markHtml's
+trim dropped → exactly the strengthened body-twin whitespace test;
+R1-M2 the view's `text` snapshot → exactly the widened prop-driven
+pin.
+
+Checks after the round-1 fixes, all exit 0: lint (0 errors, the same
+13 tolerated warnings), format:check, typecheck, test 1661 passed /
+67 files.
+
+Review round 2 appends below by amend.
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash-free,
+synchronous, report /tmp/opencode/t-215/review-r2.md): ACCEPT —
+0×P0, 0×P1, 0×P2, 0×P3, ZERO findings; nothing to disposition. The
+reviewer verified the scope (exactly the five expected files; no
+frozen zone, no Rust), every round-1 fix landed AND is falsifiable
+(P2-1's row read against highlight.ts's trim line; the innerHTML
+assertion; the text-varying prop pin), respected the P3-3 decline
+(no new evidence), confirmed the L1/R6 conformance in the committed
+tree (the component owns no state; the dialog passes the mount-local
+query; no second mark-view or second splitMark consumer in src/),
+COMPILED both template shapes with @vue/compiler-dom and rendered
+them to confirm the DOM-identity claim (identical apart from the
+inherited class), re-greped the v-html confinement (exactly one,
+MarkdownPreview.vue:57, the source-scan pin intact), traced every
+mutation in the battery (M1–M4, R1-M1/M2) as consistent with the
+code paths, and ran its own read-only checks (51/51 focused,
+vue-tsc/eslint/prettier exit 0). No third round per the house rule;
+no open findings. (T-215, D-320 — the record is closed.)
