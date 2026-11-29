@@ -41250,6 +41250,7 @@ all four taken by this amend):
 The battery re-verified after the fixture changes: M3 → exactly
 the Failure-form test red; M4 → the six action-half/entity-half
 cases red; M8 and M9 unchanged. Spec now 22 tests; full suite 1137.
+
 ### D-294 — T-368: the matrix's floating layers get ONE owner — the useFloatingLayer composable, the MatrixFloatingLayer host, cells and headers state-free — 2026-11-28
 
 (Round-1 review amendments are folded into the numbered readings and
