@@ -3,6 +3,7 @@ import {
   DateFormatError,
   formatDate,
   formatDateTime,
+  formatDayMonth,
   offsetTimeZoneIdentifier,
   systemTimeZone,
 } from './index'
@@ -162,6 +163,38 @@ describe('formatDate', () => {
   it('defaults to the system zone when no zone is given', () => {
     // Same runner-independent equivalence as the date-time default.
     expect(formatDate(T)).toBe(formatDate(T, { timeZone: systemTimeZone() }))
+  })
+})
+
+describe('formatDayMonth', () => {
+  it('renders the day and month only — the compact row-facts form (T-171)', () => {
+    expect(formatDayMonth(T, { locale: 'en', timeZone: 'Europe/Prague' })).toBe('Nov 17')
+  })
+
+  it('rolls the calendar day to the zone, exactly like formatDate', () => {
+    // 23:30Z is still Nov 17 in New York but already Nov 18 in Tokyo —
+    // no year is rendered, but WHICH day is still the zone's decision.
+    expect(
+      formatDayMonth('2026-11-17T23:30:00Z', { locale: 'en', timeZone: 'America/New_York' }),
+    ).toBe('Nov 17')
+    expect(formatDayMonth('2026-11-17T23:30:00Z', { locale: 'en', timeZone: 'Asia/Tokyo' })).toBe(
+      'Nov 18',
+    )
+  })
+
+  it('formats per the explicit locale', () => {
+    // All-numeric and therefore stable across ICU versions (the
+    // formatDate locale test's rationale).
+    expect(formatDayMonth(T, { locale: 'cs-CZ', timeZone: 'Europe/Prague' })).toBe('17. 11.')
+  })
+
+  it('defaults to the system zone when no zone is given', () => {
+    // Same runner-independent equivalence as the other defaults.
+    expect(formatDayMonth(T)).toBe(formatDayMonth(T, { timeZone: systemTimeZone() }))
+  })
+
+  it('rejects an unusable zone with the typed error (the shared validation path)', () => {
+    expect(() => formatDayMonth(T, { timeZone: 'Not/AZone' })).toThrowError(DateFormatError)
   })
 })
 

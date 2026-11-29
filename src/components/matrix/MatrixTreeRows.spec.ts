@@ -2,7 +2,7 @@
 // MAIN-015…023, LIB-032, ALG-021): the row fragments' own battery —
 // the card's AC (a component test of the indentation and the icon).
 //
-// Three behaviors, each pinned against its spec literal through the
+// Four behaviors, each pinned against its spec literal through the
 // real DOM (happy-dom, no layout — the assertions read attributes and
 // inline styles, never geometry):
 //   1. THE TREE INDENT (MAIN-015…023 "the tree shows nesting with
@@ -29,6 +29,17 @@
 //      P2-1's information parity), the glyph aria-hidden (D-305
 //      reading 5), the color the theme's contrast-pinned --warning
 //      token (pinned by source).
+//   4. THE INSTRUCTION ROW'S OWN FACTS (T-171, LIB-001/008, D-307):
+//      the card's AC — the project chips match the assignments (the
+//      expected set derived from the rowAssignments fixture, the
+//      projects whose cell is not `none` — never echoed from the
+//      labels the row carries), each chip with its palette color, the
+//      dates rendering through the `<time datetime>` attribute (the
+//      exact served ISO — the deterministic oracle; the full
+//      UI-020 string rides the tooltip and the sr label alike, the
+//      parity pattern), the served count fact winning over the seed's
+//      variants.length, and the whole facts group absent on the seed
+//      rows (byte-compatible demo — D-307 reading 1).
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -41,9 +52,10 @@ import MatrixInstructionRow from './MatrixInstructionRow.vue'
 import MatrixGrid from './MatrixGrid.vue'
 import MatrixCell from './MatrixCell.vue'
 import { i18n } from '../../i18n'
+import { formatDateTime } from '../../date'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
-import type { MatrixHeadingTree, MatrixInstructionTree } from './tree'
+import type { MatrixHeadingTree, MatrixInstructionTree, MatrixProjectChip } from './tree'
 
 // ---------------------------------------------------------------------------
 // Fixtures. The tree facts come straight from tree.ts's structural
@@ -125,7 +137,11 @@ const mountHeading = (heading: MatrixHeadingTree, columnCount = 3): VueWrapper =
   return wrapper
 }
 
-const mountInstruction = (row: MatrixInstructionTree, columns: 0 | 1 | 2 | 3 = 3): VueWrapper => {
+const mountInstruction = (
+  row: MatrixInstructionTree,
+  columns: 0 | 1 | 2 | 3 | 4 = 3,
+  rowAssignments?: Readonly<Record<string, Assignment>>,
+): VueWrapper => {
   const projects = Array.from({ length: columns }, (_, i) => project(`p${i}`))
   const wrapper = mount(MatrixInstructionRow, {
     global: { plugins: [i18n] },
@@ -136,7 +152,8 @@ const mountInstruction = (row: MatrixInstructionTree, columns: 0 | 1 | 2 | 3 = 3
         index,
         x: 340 + index * 150,
       })),
-      rowAssignments: assignmentsFor([row as unknown as LibraryRow], projects)[row.name] ?? {},
+      rowAssignments:
+        rowAssignments ?? assignmentsFor([row as unknown as LibraryRow], projects)[row.name] ?? {},
     },
   })
   mounted.push(wrapper)
@@ -339,5 +356,312 @@ describe('MatrixTreeRows: the level-skip warning icon (LIB-032)', () => {
   it('the marking color is the theme token, pinned by source (contrast-pinned in theme.css)', () => {
     const css = readSource('./matrix-rows.css')
     expect(css).toMatch(/\.skip-warn \{[^}]*color: var\(--warning\);/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 4. The instruction row's own facts (T-171, LIB-001/008, D-307).
+// ---------------------------------------------------------------------------
+
+/** A project chip fact (the structural MatrixProjectChip). */
+const chip = (
+  projectId: string,
+  name: string,
+  label: string,
+  color: string,
+): MatrixProjectChip => ({
+  projectId,
+  name,
+  label,
+  color,
+})
+
+/** The AC fixture (D-307 reading 2): ONE consistent read — the row's
+ *  labels and the assignment matrix agree, the way one `library_get`
+ *  answer and its matrix do. Four projects: a main assignment, a
+ *  variant one, a replace-mode custom one and a row with no
+ *  assignment; the labels carry exactly the assigned three, in the
+ *  projects' own order. The projectId is deliberately DISTINCT from
+ *  the display name (the round-1 P2-2: the wire's id is the R3 key,
+ *  `name` the display fact — an aliased fixture could not see a
+ *  regression that renders the id where the name belongs). */
+const AC_LABELS: readonly MatrixProjectChip[] = [
+  chip('proj-0', 'p0', 'EUNO', 'red'),
+  chip('proj-1', 'p1', 'YPS', 'blue'),
+  chip('proj-2', 'p2', 'QTM', 'amber'),
+]
+
+/** The same read's assignment cells, keyed by project name — the
+ *  oracle side the expected chip set derives from. */
+const AC_ASSIGNMENTS: Readonly<Record<string, Assignment>> = {
+  p0: { state: 'main', dirty: false },
+  p1: { state: 'variant', variant: 'Spanish', dirty: false },
+  p2: { state: 'custom', mode: 'replace', dirty: false },
+  p3: { state: 'none', dirty: false },
+}
+
+/** An instruction row with the LIB-001 facts (served-shaped). */
+const instructionWithFacts = (): MatrixInstructionTree => ({
+  ...instructionAt(2),
+  variantCount: 3,
+  createdAt: '2026-11-12T14:03:22.123Z',
+  updatedAt: '2026-11-14T09:30:00.000Z',
+  labels: AC_LABELS,
+})
+
+describe('MatrixTreeRows: the project chips match the assignments (LIB-001 AC, T-171)', () => {
+  it('the chips are exactly the assigned projects — no more, no fewer, served order, full names', () => {
+    const wrapper = mountInstruction(instructionWithFacts(), 4, AC_ASSIGNMENTS)
+    const chips = wrapper.findAll('.proj-chip')
+    // THE ORACLE derives from the ASSIGNMENTS (the projects whose cell
+    // is not `none`) — never from the labels the row carries (the
+    // rule-4 independence: echo the labels and the assertion proves
+    // nothing). The fixture documents one consistent read, so the two
+    // agree; the rendering must too.
+    const assigned = Object.entries(AC_ASSIGNMENTS)
+      .filter(([, cell]) => cell.state !== 'none')
+      .map(([name]) => name)
+    const rendered = chips.map((c) => c.get('.visually-hidden').text())
+    expect(rendered).toEqual(assigned)
+    // And each rendered chip resolves its own palette member through
+    // the D-258 tokens (the round-1 P3-5: the AC comment claims the
+    // colors — the mount asserts them; written out, not the fixture
+    // echoed).
+    const dots = wrapper.findAll('.proj-chip-dot')
+    expect(dots).toHaveLength(3)
+    expect(dots[0].attributes('style')).toMatch(/--c:\s*var\(--proj-red\)/)
+    expect(dots[1].attributes('style')).toMatch(/--c:\s*var\(--proj-blue\)/)
+    expect(dots[2].attributes('style')).toMatch(/--c:\s*var\(--proj-amber\)/)
+  })
+
+  it('each chip shows the short label, the full name in the tooltip and the sr text alike (the parity pattern)', () => {
+    const wrapper = mountInstruction(instructionWithFacts(), 4, AC_ASSIGNMENTS)
+    const chips = wrapper.findAll('.proj-chip')
+    expect(chips).toHaveLength(3)
+    // The visible short labels (DB-042) and the full names behind them,
+    // paired by position — written out, not the fixture echoed (the
+    // round-1 P2-2 oracle-table discipline).
+    expect(chips[0].get('.proj-chip-label').text()).toBe('EUNO')
+    expect(chips[1].get('.proj-chip-label').text()).toBe('YPS')
+    expect(chips[2].get('.proj-chip-label').text()).toBe('QTM')
+    expect(chips[0].get('.visually-hidden').text()).toBe('p0')
+    expect(chips[1].get('.visually-hidden').text()).toBe('p1')
+    expect(chips[2].get('.visually-hidden').text()).toBe('p2')
+    // The tooltip carries the SAME string the sr text does (a title
+    // alone is mouse-only — the D-305 round-1 P2-1 pattern).
+    expect(chips[0].attributes('title')).toBe('p0')
+    expect(chips[1].attributes('title')).toBe('p1')
+    expect(chips[2].attributes('title')).toBe('p2')
+  })
+
+  it('the dot resolves the palette member through the guarded --proj token; an unknown member falls back silently', () => {
+    const wrapper = mountInstruction(
+      {
+        ...instructionWithFacts(),
+        labels: [chip('p0', 'p0', 'EUNO', 'red'), chip('pX', 'pX', 'STR', 'chartreuse')],
+      },
+      2,
+      { p0: { state: 'main', dirty: false }, p1: { state: 'none', dirty: false } },
+    )
+    const dots = wrapper.findAll('.proj-chip-dot')
+    expect(dots).toHaveLength(2)
+    // A DB-040 member → the token reference (the css resolves it
+    // theme-adaptively; the inline style carries the var, not a hex).
+    expect(dots[0].attributes('style')).toMatch(/--c:\s*var\(--proj-red\)/)
+    // A miss → NO --c at all: the css rule's own fallback
+    // (var(--c, var(--ink-muted))) renders the muted gray.
+    expect(dots[1].attributes('style') ?? '').not.toMatch(/--c/)
+  })
+
+  it('a row with no labels fact renders no chips (the seed posture)', () => {
+    const wrapper = mountInstruction({ ...instructionWithFacts(), labels: undefined })
+    expect(wrapper.find('.row-labels').exists()).toBe(false)
+    expect(wrapper.findAll('.proj-chip')).toHaveLength(0)
+  })
+
+  it('a dense served row renders EVERY served chip — no silent client-side cap (the rule-6 volume arm)', () => {
+    // The rule-6 large-input arm (the round-1 P2-3): the wire serves
+    // one label per assignment with no cap, and the rendering is
+    // fact-faithful — a chip dropped client-side would break the AC's
+    // exact match on a densely assigned row. 100 labels render 100
+    // chips, first and last included; the volume POLICY (what happens
+    // when the served labels exceed the pinned strip) is the adoption
+    // card's recorded seam (D-307 reading 7) — when an owner rules a
+    // cap with the honest "+N" indicator (the D-302 truncation-notice
+    // precedent), this pin changes with it, knowingly.
+    const labels = Array.from({ length: 100 }, (_, i) =>
+      chip(`proj-${i}`, `project ${i}`, String(i).padStart(2, '0'), 'red'),
+    )
+    const dense = mountInstruction({ ...instructionAt(2), labels }, 0)
+    const chips = dense.findAll('.proj-chip')
+    expect(chips).toHaveLength(100)
+    expect(chips[0].get('.visually-hidden').text()).toBe('project 0')
+    expect(chips[99].get('.visually-hidden').text()).toBe('project 99')
+    expect(chips[99].get('.proj-chip-label').text()).toBe('99')
+  })
+})
+
+describe('MatrixTreeRows: the creation and change dates (LIB-001, T-171)', () => {
+  it('renders two <time> facts whose datetime attributes carry the exact served stamps', () => {
+    const wrapper = mountInstruction(instructionWithFacts())
+    const times = wrapper.findAll('.fact-date')
+    expect(times).toHaveLength(2)
+    // The deterministic oracle: the attribute IS the served DB-002
+    // string (the component-level date assertions read the attribute,
+    // never a locale-default string — the HistoryDialog precedent).
+    expect(times[0].attributes('datetime')).toBe('2026-11-12T14:03:22.123Z')
+    expect(times[1].attributes('datetime')).toBe('2026-11-14T09:30:00.000Z')
+  })
+
+  it('creation comes before change; each fact carries the full UI-020 string in the tooltip AND the sr label', () => {
+    const wrapper = mountInstruction(instructionWithFacts())
+    const times = wrapper.findAll('.fact-date')
+    // The order is the LIB-001 sentence's (creation, then change) — a
+    // swapped rendering reddens here.
+    expect(times[0].attributes('datetime')).toBe('2026-11-12T14:03:22.123Z')
+    expect(times[1].attributes('datetime')).toBe('2026-11-14T09:30:00.000Z')
+    // The full strings are pinned per fact: WHICH i18n key belongs to
+    // WHICH stamp, and that the FULL formatter (formatDateTime, with
+    // the year, time and zone) feeds it — the round-1 P2-1: a
+    // parity-only check could not see a compact-form or key-swap
+    // regression. Both sides of each equality read the same system
+    // locale/zone, so the pin holds on any runner by construction
+    // (the date suite's default-equivalence discipline); the
+    // formatter's exact output is src/date's own battery's subject.
+    expect(times[0].attributes('title')).toBe(
+      i18n.global.t('matrix.row.createdFull', {
+        date: formatDateTime('2026-11-12T14:03:22.123Z'),
+      }),
+    )
+    expect(times[1].attributes('title')).toBe(
+      i18n.global.t('matrix.row.changedFull', {
+        date: formatDateTime('2026-11-14T09:30:00.000Z'),
+      }),
+    )
+    for (const time of times) {
+      const title = time.attributes('title')
+      expect(title).toBeTruthy()
+      // The parity pattern: the sr text is the SAME computed string
+      // the tooltip carries (the D-305 round-1 P2-1 lesson).
+      expect(time.get('.visually-hidden').text()).toBe(title)
+    }
+  })
+
+  it('the visible compact form is a day-month shorthand: no year, no zone, never the raw stamp', () => {
+    const wrapper = mountInstruction(instructionWithFacts())
+    const times = wrapper.findAll('.fact-date')
+    for (const time of times) {
+      const visible = time.get('[aria-hidden="true"]').text()
+      expect(visible).toBeTruthy()
+      expect(visible).not.toMatch(/\d{4}/) // no year — the tooltip carries it
+      expect(visible).not.toContain('GMT') // no zone — the tooltip carries it
+      expect(visible).not.toBe(time.attributes('datetime')) // never the raw ISO
+    }
+  })
+
+  it('absent stamps render no date facts; dates and chips render independently', () => {
+    const datesOnly = mountInstruction({ ...instructionWithFacts(), labels: undefined })
+    expect(datesOnly.findAll('.fact-date')).toHaveLength(2)
+    expect(datesOnly.find('.row-labels').exists()).toBe(false)
+    const none = mountInstruction({
+      ...instructionWithFacts(),
+      createdAt: undefined,
+      updatedAt: undefined,
+      labels: undefined,
+    })
+    expect(none.find('.row-facts').exists()).toBe(false)
+  })
+})
+
+describe('MatrixTreeRows: the variant count (LIB-001, T-171)', () => {
+  it('the served count fact wins over variants.length', () => {
+    // variants: [] with variantCount: 3 — the served arm; a chip
+    // reading the list length reddens here (the seed fallback).
+    const wrapper = mountInstruction({
+      ...instructionAt(2),
+      text: 'Some text',
+      variants: [],
+      variantCount: 3,
+    })
+    const chipEl = wrapper.get('.chip')
+    expect(chipEl.text()).toBe('3')
+    expect(chipEl.attributes('title')).toBe('3 variants')
+  })
+
+  it('the seed rows fall back to variants.length; zero renders no chip', () => {
+    const seeded = mountInstruction({
+      ...instructionAt(2),
+      text: 'Some text',
+      variants: [
+        { name: 'Spanish', text: '…' },
+        { name: 'Mandarin', text: '…' },
+      ],
+    })
+    expect(seeded.get('.chip').text()).toBe('2')
+    const zero = mountInstruction({ ...instructionAt(2), text: 'Some text', variants: [] })
+    expect(zero.find('.chip').exists()).toBe(false)
+  })
+
+  it('the count renders on the empty-instruction arm too (D-307 reading 4)', () => {
+    const wrapper = mountInstruction({
+      ...instructionAt(2),
+      text: null,
+      variants: [],
+      variantCount: 1,
+    })
+    // The empty arm's own pieces stay: the mark, the dimmed name, the
+    // sr empty text — and the count chip joins them (LIB-001 covers
+    // every row; the seed's empty rows carry no count fact and still
+    // render no chip).
+    expect(wrapper.get('.chip').text()).toBe('1')
+    expect(wrapper.find('.empty-mark').exists()).toBe(true)
+    expect(wrapper.get('.name').classes()).toContain('name-empty')
+    expect(wrapper.get('.name-wrap .visually-hidden').text()).toBe('(empty instruction)')
+    const seededEmpty = mountInstruction({ ...instructionAt(2), text: null })
+    expect(seededEmpty.find('.chip').exists()).toBe(false)
+  })
+})
+
+describe('MatrixTreeRows: the facts layout and the grid flow (T-171)', () => {
+  it('the facts line clips inside the pinned strip: shrinkable group, muted fallback dot — pinned by source', () => {
+    // happy-dom has no layout — the containment claim is a css fact,
+    // pinned by source like every css fact (the D-300 precedent; the
+    // D-305 P3-3 lesson: never claim containment without the rule).
+    const css = readSource('./matrix-rows.css')
+    expect(css).toMatch(
+      /\.row-facts \{[^}]*flex: 0 1 auto;[^}]*min-inline-size: 0;[^}]*overflow: hidden;[^}]*white-space: nowrap;/,
+    )
+    expect(css).toMatch(/\.proj-chip-dot \{[^}]*background: var\(--c, var\(--ink-muted\)\);/)
+  })
+
+  it('a served-shaped row flows through the frozen grid with its facts intact', async () => {
+    // The grid passes the row through unmodified — the optional facts
+    // ride the same pipeline (the adoption mapping will feed these).
+    const served = instructionWithFacts()
+    const rows = [served] as unknown as readonly LibraryRow[]
+    const projects = [project('p0'), project('p1'), project('p2'), project('p3')]
+    const assignments: AssignmentMatrix = {
+      [served.name]: {
+        p0: { state: 'main', dirty: false },
+        p1: { state: 'variant', variant: 'Spanish', dirty: false },
+        p2: { state: 'custom', mode: 'replace', dirty: false },
+        p3: { state: 'none', dirty: false },
+      },
+    }
+    const wrapper = mount(MatrixGrid, {
+      global: { plugins: [i18n] },
+      props: { projects, rows, assignments },
+    })
+    mounted.push(wrapper)
+    await wrapper.vm.$nextTick()
+    const gridRow = wrapper.get('.grid-body .row-instruction')
+    const chips = gridRow.findAll('.proj-chip')
+    expect(chips).toHaveLength(3)
+    expect(chips.map((c) => c.get('.visually-hidden').text())).toEqual(['p0', 'p1', 'p2'])
+    const times = gridRow.findAll('.fact-date')
+    expect(times.map((t) => t.attributes('datetime'))).toEqual([
+      '2026-11-12T14:03:22.123Z',
+      '2026-11-14T09:30:00.000Z',
+    ])
   })
 })

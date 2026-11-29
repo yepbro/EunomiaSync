@@ -63,7 +63,7 @@ export type DateInput = Date | string | number
 /** Locale selection passed straight to `Intl` (`undefined` = system locale). */
 export type LocaleInput = Intl.LocalesArgument
 
-/** Options shared by both formatters. */
+/** Options shared by the formatters. */
 export interface FormatDateOptions {
   /**
    * Locale(s) for `Intl.DateTimeFormat`. `undefined` — the default — is
@@ -130,6 +130,22 @@ export function formatDate(date: DateInput, options: FormatDateOptions = {}): st
   if (timeZone !== undefined) assertUsableTimeZone(timeZone)
   // `timeZone` is not a date-time component, so it composes with dateStyle.
   return formatterFor('date', locale, timeZone).format(instant)
+}
+
+/**
+ * Formats the day and month only — the compact row-facts form (T-171,
+ * LIB-001: the instruction list shows the creation and change dates in
+ * a 28-px row) — "Nov 12" in `en`, "12. 11." in `cs`. No year, no time:
+ * the consumer renders the full form (year, time, zone — UI-020) in the
+ * tooltip and the visually-hidden label while this is the visible
+ * shorthand. The optional `timeZone` still decides WHICH day is shown,
+ * exactly like `formatDate`.
+ */
+export function formatDayMonth(date: DateInput, options: FormatDateOptions = {}): string {
+  const instant = toDate(date)
+  const { locale, timeZone } = options
+  if (timeZone !== undefined) assertUsableTimeZone(timeZone)
+  return formatterFor('day-month', locale, timeZone).format(instant)
 }
 
 /**
@@ -215,7 +231,7 @@ const FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>()
 const FORMATTER_CACHE_CAP = 64
 
 function formatterFor(
-  shape: 'date' | 'date-time',
+  shape: 'date' | 'date-time' | 'day-month',
   locale: LocaleInput | undefined,
   timeZone: string | undefined,
 ): Intl.DateTimeFormat {
@@ -227,7 +243,12 @@ function formatterFor(
         ? // `timeZone` is not a component option, so it composes with
           // `dateStyle` (unlike with the date-time component set).
           new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone })
-        : new Intl.DateTimeFormat(locale, { ...DATE_TIME_COMPONENTS, timeZone })
+        : shape === 'day-month'
+          ? // The compact row-facts shape (T-171): explicit components —
+            // `dateStyle` has no day-month-only style that stays
+            // locale-consistent.
+            new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone })
+          : new Intl.DateTimeFormat(locale, { ...DATE_TIME_COMPONENTS, timeZone })
     if (FORMATTER_CACHE.size >= FORMATTER_CACHE_CAP) FORMATTER_CACHE.clear()
     FORMATTER_CACHE.set(key, formatter)
   }

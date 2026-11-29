@@ -30,6 +30,8 @@
       "emptyMark": "(empty instruction)",
       "hiddenChip": "hidden",
       "variantChipTitle": "no variants | 1 variant | {count} variants",
+      "createdFull": "Created {date}",
+      "changedFull": "Changed {date}",
       "levelSkipped": "Section skips a level",
       "levelSkippedFrom": "Section skips a level — arrives from level {from}"
     },

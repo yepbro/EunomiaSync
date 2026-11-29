@@ -45540,3 +45540,331 @@ its own throwaway-copy probes — report
   Final state: ONE commit, checks all exit 0 (lint, format:check,
   typecheck, vitest 1465 passed / 58 files), no cargo — the diff
   touches no Rust.
+
+### D-307 — T-171: the instruction row's own facts render — the LIB-001 variant count, the creation/change dates and the colored project chips land over the structural row type, the compact day-month form joins src/date — 2026-11-29
+
+(Readings recorded before implementation, rule 1; the mutation
+battery and the two review rounds' dispositions close the entry.)
+
+Problem: the instruction row renders the name, the empty/hidden
+marks and the variant chip only — LIB-001/008's own row facts (the
+creation and change dates, the colored project labels where an
+assignment stands) render nowhere, and none of the three facts was
+pinned by a test. The card's AC is the component test "labels match
+the assignments".
+
+Sources: card T-171; spec LIB-001/008 ("The list shows the name,
+number of variants, creation and change dates, and colored labels of
+the projects where at least one variant is assigned"; AC "Labels
+match the assignments"); the wire contract (bindings.ts
+`LibraryInstructionEntry_Serialize`: `variant_count`, `created_at`/
+`updated_at` DB-002 UTC, `project_labels` — "exactly the ACTIVE
+projects with an assignment, in the projects' own sort_order"); the
+store view-model (src/stores/library/types.ts — read-only for this
+card); D-305 (the structural-facts posture, the tree.ts scope note);
+D-258 (the palette: the stored `color` is the member string, the
+`--proj-<member>` tokens, the isProjectColor guard); the a11y skill
+(color never the only signal).
+
+Verified reconciliation (rule 2): the SERVED row
+(`LibraryInstructionRow`) carries `variantCount`, `variants` and
+`labels` (ProjectLabel: projectId/name/label/color/variantId/mode)
+but NO dates — the wire serves `created_at`/`updated_at`, the store
+type deliberately unmodels them ("a card that renders them widens
+this type and the mapper together"), and src/stores/library/ is a
+frozen zone for this card. The SEED row (`LibraryInstruction`)
+carries none of the facts. The frozen grid passes the row through
+unmodified and hands the row only the visible column WINDOW
+(colWindow) plus the name-keyed seed matrix row.
+
+1. **Reading: the D-305 posture again — the rendering lands over the
+   structural type; the facts light up when the served tree carries
+   them.** `MatrixInstructionTree` gains OPTIONAL facts:
+   `variantCount?: number` (the LIB-001 chip's served fact — the
+   store type's own comment names it "the card's LIB-001 chip";
+   equals `variants.length` on the wire's read, so the seed's
+   `variants.length` is the exact fallback), `createdAt?: string` /
+   `updatedAt?: string` (the DB-002 stamps, verbatim) and
+   `labels?: readonly MatrixProjectChip[]` — a structural chip twin
+   of the served `ProjectLabel` carrying only what the chip renders
+   (projectId — the R3 key; name — tooltip and sr text; label — the
+   1–6 char visible text, DB-042; color — the DB-040 member). The
+   label's `variantId`/`mode` stay OFF the chip type: naming the
+   assigned variant is the cell's job (MatrixCell's aria does it);
+   the structural subtyping keeps the served labels assignable
+   verbatim. Consequence stated honestly: the seed demo shows NO
+   dates and NO chips until the adoption mapping serves the facts —
+   the T-170 icon precedent; the component tests exercise the facts
+   directly (the card's AC).
+2. **Reading: the chips render the row's own labels fact — never
+   derived from the column window.** The brief's plan hint ("the
+   chip set's derivation from the assignment matrix") is honored on
+   the ORACLE side: the AC test derives the expected chip set from
+   the rowAssignments fixture (the projects whose cell is not
+   `none`) and asserts the rendered chips equal it exactly — no
+   more, no fewer, in the served order, each with its color. The
+   RENDERING source cannot be the assignments: the frozen grid
+   hands the row only the visible window's project facts
+   (label/color for off-window projects are unavailable at the
+   fragment), while the chips live in the pinned strip that stays
+   visible through every horizontal scroll — a window-derived chip
+   set would flicker as columns scroll. The served labels are
+   row-level, id-keyed and backend-derived (the wire's own
+   sentence: exactly the active projects with an assignment, in
+   sort_order) — rendering them verbatim is the same
+   never-recompute posture as the LIB-032 icon (D-305 reading 2).
+3. **Reading: the dates — compact visible form, full form in the
+   tooltip AND the visually-hidden label (the D-305 round-1 P2-1
+   parity pattern).** The visible fact is the compact day-month
+   ("Nov 12", Intl `day: 'numeric', month: 'short'` — output
+   verified against the installed ICU before pinning); the year and
+   the time live in the tooltip/sr string, which renders
+   `formatDateTime`'s full UI-020 form (local time, zone always) —
+   the ProjectColumnHeader sub-line precedent (short visible, full
+   tooltip). The `<time datetime>` element carries the exact served
+   ISO string: the semantic markup fact AND the deterministic test
+   oracle (the component-level date assertions read the attribute,
+   never a locale-default string — the HistoryDialog precedent: the
+   formatter is pinned by src/date's own battery with explicit
+   locale/zone, never mirrored in a component test).
+   FORCED DEVIATION (rule 10): the compact form is a NEW src/date
+   export (`formatDayMonth`) — src/date is outside this brief's
+   file zone, but the house boundary rule ("only src/date formats")
+   leaves no alternative: hand-rolled Intl in the component or a
+   duplicate formatter would break the one-formatter boundary the
+   date module owns. Recorded; the addition is additive (a cached
+   shape in the existing cache, the same option/validation path).
+4. **Reading: the count chip renders on BOTH arms — the empty
+   instruction included.** LIB-001's sentence covers every row of
+   the list; MAIN-009's empty means the main TEXT is not written,
+   not that the instruction has no variants (the wire's count is
+   DB-010's ACTIVE-variant count, ≥ 1 for every active row). The
+   two name-wrap arms merge into one (the conditional pieces keep
+   their classes — `.name-empty`, the sr empty mark, the empty
+   title) so the chip and the facts render identically on both.
+   The merge has ONE more demo-invisible consequence (the round-1
+   P3-6): the hidden chip now renders on the empty arm too whenever
+   `row.hidden` — correct per MAIN-013 (a hidden instruction is
+   hidden whatever its main text), invisible in the demo because
+   both seed empty rows are `hidden: false`.
+   Demo-visible change: none — the seed's empty rows carry
+   `variants: []`, so the > 0 guard still renders no chip there;
+   the mock-up's static rows show no facts and stay untouched (the
+   spec wins where they disagree, the D-125/D-203 posture; the
+   mock-up simply never rendered these facts).
+5. **Reading: the chip semantics (NFR-020, the a11y skill — color
+   never the only signal).** The dot is `aria-hidden` (decorative),
+   the visible short label is `aria-hidden` (decorative
+   duplication), and the visually-hidden span carries the project
+   NAME — the same string the chip's `title` tooltip carries (the
+   parity pattern). The dot's color resolves the DB-040 member
+   through the `--proj-<member>` tokens via the isProjectColor
+   guard; a miss sets no `--c` and the css fallback
+   (`var(--c, var(--ink-muted))` — the `.proj-color` idiom) renders
+   the muted gray. Keyed by `projectId` (R3).
+6. **Reading: layout — one line, the facts after the chips, the row
+   stays 28 px.** MAIN-010's floor is rendered exactly by the
+   frozen grid's uniform-height arithmetic; the facts must fit the
+   strip. The facts group is a shrinkable flex line
+   (`flex: 0 1 auto; min-inline-size: 0; overflow: hidden;
+white-space: nowrap`) after the ellipsizing name — the
+   strip-containment claim true by construction and pinned by
+   source (the D-305 round-1 P3-3 lesson: never claim containment
+   without the css that guarantees it). The inner facts do not
+   shrink individually (`flex: none`); under width pressure the
+   group clips at its right edge before anything bleeds past the
+   300 px strip.
+7. **Reading: the chip volume is fact-faithful — no silent
+   client-side cap; the scale policy is the adoption card's seam
+   (the round-1 P2-3).** The wire serves one label per assignment
+   with no cap, and the AC ("labels match the assignments") is an
+   exact match — a chip dropped client-side would break it, so the
+   rendering serves every label (the rule-6 dense test pins 100
+   labels → 100 chips, first and last). The volume question is
+   real at the spec's scale (the L set's 500 projects at the grid
+   spec's own assignment density ≈ 100 labels ≈ 400 extra nodes
+   per visible row — several times the §12.2 "no more than 3000
+   matrix DOM nodes" ceiling), and its DISPOSITION is an owner
+   decision this card does not make: when the adoption mapping
+   starts serving labels, the volume policy lands with it — a
+   rendered cap with the honest "+N" indicator (the D-302
+   truncation-notice precedent: never a silent truncation), chosen
+   so the visible information still matches the assignments. Until
+   that ruling the rendering stays fact-faithful and the css
+   clipping (reading 6) is the only containment. Recorded by
+   description; the card id is the board's to assign.
+
+Tests: +19 (MatrixTreeRows.spec.ts +14 — the facts battery; the
+card's AC first: the chips are exactly the assignments' non-`none`
+projects with the expected set DERIVED from the rowAssignments
+fixture, never echoed from the labels, each with its own dot token
+asserted in the same mount; the chip parity and short-label pins
+over a fixture whose projectId is deliberately DISTINCT from the
+display name; the palette dot's guarded token and its
+unknown-member fallback; the rule-6 dense arm — 100 labels render
+100 chips, no silent client-side cap (reading 7); the two `<time>`
+facts' exact `datetime` attributes, the creation-before-change
+order, the tooltip/sr parity with the full UI-020 strings pinned
+per fact (which key belongs to which stamp, the FULL formatter —
+the round-1 P2-1's fix), the compact visible form's
+no-year/no-zone shape; the served count fact winning over
+`variants.length`, the seed fallback, the zero arm, the empty-arm
+chip with the empty pieces intact; the css source pins — the
+shrinkable clipping group and the dot's muted fallback; the
+grid-level flow of a served-shaped row through the frozen
+MatrixGrid. src/date/index.spec.ts +5 — formatDayMonth's compact
+form, the zone day-roll, the explicit locale, the system-zone
+default equivalence, the typed error on an unusable zone; every
+expectation verified against the installed ICU before pinning). The
+suite was 1446 before, 1465 after (56 files).
+
+**Mutation battery** (each red at its target, then restored
+byte-identical — cmp against the sha256-guarded pristine snapshot,
+the cp-from-pristine path, never `git checkout --`; the whole
+battery re-run on the FINAL post-format tree after fresh snapshots,
+the D-304 stale-snapshot rule):
+
+- M1 the chips' `v-if` falsified (the labels fact ignored): the AC
+  test.
+- M2 one chip silently lost (`row.labels.slice(1)`): the AC test's
+  exact-set arm.
+- M3 the served order reversed: the AC test's order arm.
+- M4 the palette guard dropped (every member sets `--c`): the
+  unknown-member fallback arm.
+- M5 the token composition broken (`--proj-<member>-missing`): the
+  valid-member arm.
+- M6 the chip's sr text degraded to the short label: the parity and
+  full-names test.
+- M7 the creation fact rendering the change stamp: the exact
+  `datetime` attributes test.
+- M8 the date parity broken (the sr label degraded to the compact
+  form): the tooltip/sr parity test.
+- M9 the served count fact ignored (always `variants.length`): the
+  served-fact-wins test.
+- M10 the empty arm losing the count chip again
+  (`row.text !== null` added to the chip's guard): the empty-arm
+  test.
+- M11 the facts group stopped shrinking (`flex: none`): the
+  shrink-clip css source pin.
+- M12 the dot losing its muted fallback: the fallback css source
+  pin.
+- M13 the compact form grown a year: the formatDayMonth describe —
+  three of its five tests red (the shape-bearing arms: the form,
+  the zone day-roll, the explicit locale; the system-zone
+  default-equivalence and typed-error arms cannot see the shape —
+  both sides of the first read the same mutated formatter, the
+  second exercises only the validation path; corrected per the
+  round-1 P3-1).
+
+All 13 red at their targets; every restore cmp-verified against the
+sha256-recorded pristine bytes.
+
+**Checks** (all exit 0, gated on `$?`): lint (0 errors; the 11
+pre-existing warnings, none in this task's files), format:check,
+typecheck, test — 1465 passed (56 files; 1446 before): the
+PRE-REVIEW tree green twice consecutively at 1464, the amended
+(final) tree green after the round-1 fixes (the stale 1464 left in
+this block by the first amend was the round-2 P3, corrected). No
+cargo — the card touches no Rust (frontend-only diff: two matrix
+family files, tree.ts, the rows css, the matrix locale, src/date,
+two spec files, DECISIONS.md; stated per the brief).
+
+Review round 1 (the next different model, on the ONE commit):
+appended below by amend.
+
+**Round-1 review** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 3×P2, 6×P3; the reviewer re-ran the whole
+read-only battery green, verified the 1446 baseline by actually
+running the PARENT tree in a scratch checkout, and independently
+replayed three mutations including two of its own; report
+/tmp/opencode/t-171/review-r1.md). Dispositions — all nine TAKEN by
+this amend:
+
+- P2-1 (the full UI-020 strings were never asserted — only
+  tooltip/sr parity; the reviewer's own mutant, formatDateTime →
+  formatDayMonth in both `full` values, stayed green, and a
+  createdFull↔changedFull key swap too): TAKEN. The parity test now
+  pins each fact's full string exactly — WHICH i18n key belongs to
+  WHICH stamp and that the FULL formatter feeds it — via
+  `i18n.global.t(key, { date: formatDateTime(served ISO) })`, both
+  sides of each equality reading the same system locale/zone (the
+  date suite's default-equivalence discipline); the parity check
+  stays. The reviewer's mutants re-run on the fixed tree: M15 (the
+  full→compact degradation, P2-1's own mutant) and M14 (the
+  id-vs-name arm, P2-2's) both red at their tests now — and P2-1's
+  second mutant (the createdFull↔changedFull key swap) reddens the
+  same pin; the round-2 reviewer replayed all four with
+  byte-identical restores (A full→compact, B the key swap,
+  C id-rendering, D a silent cap — each red at exactly its intended
+  oracle).
+- P2-2 (the AC fixture aliased name and projectId, so the
+  full-names arm could not see a regression rendering the id where
+  the name belongs — the reviewer's own mutant stayed green): TAKEN.
+  AC_LABELS' projectIds are now distinct from the display names
+  ('proj-N' vs 'pN', the wire's own shape); the oracle still derives
+  from the assignment keys; the id-rendering mutant (M14) reddens.
+- P2-3 (the chip list is unbounded — at the spec's L set ~100
+  labels ≈ 400 extra nodes per visible row, several times the
+  §12.2 DOM budget; latent today, certain at adoption): TAKEN as
+  reading 7: the rendering stays FACT-FAITHFUL (a silent
+  client-side cap would break the AC's exact match), the new rule-6
+  dense test pins 100 labels → 100 chips with no cap, and the
+  volume POLICY (a rendered cap with the honest "+N" indicator —
+  the D-302 truncation-notice precedent) is recorded as the
+  adoption card's owner decision, never invented here.
+- P3-1 (M13 recorded "all five tests red"; only 3 of 5 can red —
+  the default-equivalence and typed-error arms cannot see the
+  shape): TAKEN — the record corrected.
+- P3-2 (the spec file's header said "Three behaviors" while four
+  are listed): TAKEN — "Four behaviors".
+- P3-3 (FormatDateOptions' doc said "shared by both formatters";
+  there are now three): TAKEN — "shared by the formatters".
+- P3-4 (tree.ts's `variants` doc described only the seed fallback
+  and could mislead a mapping author into undercounting): TAKEN —
+  the doc now names the seed-alternatives fallback and the served
+  ACTIVE list with `variantCount`.
+- P3-5 (the AC describe claimed "each chip with its palette color"
+  but the AC mount asserted no color): TAKEN by strengthening the
+  mount — the AC test now asserts each chip's dot token
+  (--proj-red/--proj-blue/--proj-amber) written out.
+- P3-6 (the merged arm also lets the hidden chip render on the
+  empty arm — unrecorded): TAKEN as a note in reading 4 (correct
+  per MAIN-013; demo-invisible — both seed empty rows are
+  hidden: false).
+
+Post-fix state: +1 test (the rule-6 dense arm; MatrixTreeRows 27,
+the suite 1465), the touched-oracle mutations M1–M13 RE-RUN on the
+fixed tree after fresh pristine snapshots (all red at their
+targets, all restores cmp+sha256-verified) plus M14/M15 over the
+fixes' own oracles, checks re-run exit 0 (lint 0 errors/the 11
+pre-existing warnings, format:check, typecheck, vitest 1465 passed
+56 files).
+
+Review round 2 (the next different model, on the amended tree):
+appended below by amend.
+
+**Round-2 review** (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0/P1/P2, 1×P3; the reviewer verified all nine round-1 fixes
+landed AND correct (sha-checked against the pristine snapshots —
+no stale-restore wipe), UPHELD the reading-7 disposition as "a
+seam, not a dodge" after replaying a silent `slice(0, 3)` cap
+against the dense arm, re-ran the whole read-only battery green
+(1465 passed, 56 files), and replayed four mutants (full→compact,
+the key swap, id-rendering, the cap) — each red at exactly its
+intended oracle, restores byte-identical; report
+/tmp/opencode/t-171/review-r2.md). Dispositions:
+
+- P3-1 (D-307's Checks block still recorded the PRE-review 1464 as
+  "the final tree" after the amend made it 1465 — the same
+  stale-count class the T-170 round-2 caught in a commit message,
+  here in the record): TAKEN by this amend — the block now states
+  1465 with 1464 explicitly labeled the pre-review count.
+- Non-blocking note (the round-1 paragraph's M14/M15 labels muddled
+  P2-1's two mutants; the key swap was never numbered): TAKEN — the
+  paragraph now names all four mutants explicitly. No repository
+  code changed for either (documentation accuracy only).
+
+Final state: ONE commit; checks all exit 0 (lint 0 errors/the 11
+pre-existing warnings, format:check, typecheck, vitest 1465 passed,
+56 files — re-run by both reviewers independently); no cargo — the
+diff touches no Rust.

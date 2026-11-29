@@ -6,7 +6,10 @@
  * theme token swap applied (`--text-faint`/`--text-muted` →
  * `--ink-muted`). T-170 adds the LIB-032 level-skip warning icon to
  * the heading name line (the spec's own marking — the mock-up shows
- * no skip case). Rendered by MatrixHeadingRow.vue /
+ * no skip case). T-171 adds the instruction row's own LIB-001 facts
+ * (the creation/change dates, the project chips — the mock-up shows
+ * neither; the spec wins) as the shrinkable .row-facts line that
+ * clips inside the pinned strip. Rendered by MatrixHeadingRow.vue /
  * MatrixInstructionRow.vue.
  */
 
@@ -101,6 +104,74 @@
   border-radius: 999px;
   padding: 2px 6px;
   flex: none;
+}
+
+/* ----- The instruction row's own facts (T-171, LIB-001/008,
+   D-307 readings 3/5/6): the two dates and the project chips after
+   the name and the chips, one shrinkable line that clips inside the
+   pinned strip (the containment claim true by construction — the
+   D-305 P3-3 lesson) before anything bleeds past the 300 px cell.
+   The row height stays MAIN-010's 28 px floor; the facts never stack. */
+
+.row-facts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* The compact visible form (day-month): aria-hidden shorthand — the
+   full "Created/Changed <date-time>" string lives in the title and
+   the visually-hidden label alike (the parity pattern). */
+.fact-date {
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--ink-muted);
+  flex: none;
+  cursor: help;
+}
+
+.row-labels {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* One project chip: the colored dot (the DB-040 member through
+   --proj-<member>, set inline by the guarded dotStyle; a miss leaves
+   --c unset and this fallback renders the muted gray — the
+   .proj-color idiom), the 1–6 char short label (DB-042) and the
+   visually-hidden project name. */
+.proj-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 6px 2px 4px;
+  flex: none;
+  cursor: help;
+}
+
+.proj-chip-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--c, var(--ink-muted));
+  flex: none;
+}
+
+.proj-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .edit-btn {

@@ -35,7 +35,17 @@
  * depth = level − 2), no main text (`text` is the seed's empty-main
  * fact; the wire answers it per variant through `variant_get`, D-187)
  * and no variant texts. The mapping must supply all three plus the
- * ALG-021 walk, not the depth alone.
+ * ALG-021 walk, not the depth alone. SINCE T-171 the instruction row
+ * renders three more LIB-001 facts the row may carry — the count, the
+ * two DB-002 stamps and the project chips — as optional fields
+ * (`variantCount`/`createdAt`/`updatedAt`/`labels`): the served rows
+ * carry the count and the labels TODAY (the chips light up when the
+ * mapping passes them through), while the DATES are wire-served but
+ * store-unmodeled (`LibraryInstructionRow` deliberately carries no
+ * `created_at`/`updated_at`; widening the store type and its mapper is
+ * the adoption card's move — this card's brief keeps
+ * src/stores/library/ frozen), so the dates show nowhere until that
+ * widening lands.
  */
 
 /**
@@ -70,6 +80,33 @@ export type MatrixHeadingTree = {
 }
 
 /**
+ * One project chip of an instruction row's facts (T-171, LIB-001):
+ * the project's own display facts the chip renders — a structural
+ * twin of the served `ProjectLabel` (stores/library/types.ts) sliced
+ * to what a CHIP shows. The label's `variantId`/`mode` stay off this
+ * shape on purpose: naming the assigned variant is the cell's job
+ * (MatrixCell's aria labels do it), the chip names the project. The
+ * structural subtyping keeps the served labels verbatim-assignable
+ * (extra fields allowed); the seed rows omit the fact entirely.
+ */
+export type MatrixProjectChip = {
+  /** The project's id — the identity the chip list keys by (R3:
+   *  everything keys by id, never by a display name). */
+  readonly projectId: string
+  /** The project's display name — the chip's tooltip AND its
+   *  visually-hidden text (the same string in both, the D-305
+   *  round-1 P2-1 parity pattern). */
+  readonly name: string
+  /** The color-badge label, 1–6 visible characters (DB-042) — the
+   *  chip's visible text. */
+  readonly label: string
+  /** The palette member (DB-040) — the dot resolves it through the
+   *  `--proj-<member>` tokens (isProjectColor guards the wire's
+   *  plain string; a miss renders the muted fallback). */
+  readonly color: string
+}
+
+/**
  * The tree facts an instruction row's first column renders (the
  * seed's `LibraryInstruction` with the depth ceiling lifted — the
  * indent is the owning heading's depth + 1, ALG-021's attribution,
@@ -90,7 +127,37 @@ export type MatrixInstructionTree = {
   /** LIB-005…007's hidden flag (the grid puts the row-hidden class
    *  on the row element; the fragment renders nothing from it). */
   readonly hidden: boolean
-  /** The alternative variants (the chip's count; the main variant is
-   *  implicit). */
+  /** The seed's ALTERNATIVE variants — the count chip's seed-world
+   *  fallback (`variants.length`; the main variant is implicit in the
+   *  seed). Served rows carry `variantCount` and the ACTIVE list (the
+   *  main identified by its flag, not by its place) — a mapping that
+   *  serves only the alternatives here would undercount if
+   *  `variantCount` were forgotten (the round-1 P3-4's wording). */
   readonly variants: readonly { readonly name: string; readonly text: string }[]
+  /** LIB-001's count fact (T-171): the ACTIVE variants (DB-010's own
+   *  scope) — the chip's source when served (the store type's own
+   *  comment names `variantCount` "the card's LIB-001 chip").
+   *  Optional: the seed rows omit it and the chip falls back to
+   *  `variants.length` — equal on the wire's read by the store
+   *  types' own contract ("equals `variants.length` on the wire's
+   *  read"). */
+  readonly variantCount?: number
+  /** DB-002 UTC — the row's creation stamp (LIB-001, T-171). The
+   *  compact visible fact renders through src/date's `formatDayMonth`,
+   *  the full UI-020 form rides the tooltip and the sr label;
+   *  absent (the seed rows, and the served view-model until the
+   *  adoption card widens it — the scope note above) renders
+   *  nothing. */
+  readonly createdAt?: string
+  /** DB-002 UTC — the row's last snapshot-visible write (the wire's
+   *  `updated_at` verbatim; the same rendering contract as
+   *  `createdAt`). */
+  readonly updatedAt?: string
+  /** LIB-001's colored chips (T-171): the projects with an assignment
+   *  on this instruction — the served labels verbatim (backend-derived,
+   *  in the projects' own sort_order; never recomputed here, the
+   *  D-305 reading-2 posture). Absent on the seed rows: no chips.
+   *  The AC ("labels match the assignments") pins the rendered set
+   *  against the assignment matrix — see MatrixTreeRows.spec.ts. */
+  readonly labels?: readonly MatrixProjectChip[]
 }
