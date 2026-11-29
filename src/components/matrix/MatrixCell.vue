@@ -30,14 +30,22 @@
 // call snapshots the entries. BARE-MOUNT FALLBACK (D-294 reading 3):
 // without a provider this cell falls back to the same module singleton
 // and renders its own MatrixFloatingLayer instance (the DEV showcases
-// and the component specs mount cells bare); under the frame's
-// provider the fallback stays dormant and the frame's single host
+// and the component specs mount cells bare); under the grid's
+// provider the fallback stays dormant and the grid's single host
 // renders the layer. CONTAINER-AGNOSTIC: props in, one cell's content
 // out; the popover positioning computes from anchor data (floating.ts).
-import { computed, inject, useTemplateRef } from 'vue'
+// SINCE T-169 (the virtualized grid) the cell renders the grid's cell
+// element — a `div[role="gridcell"]`, the ARIA-grid twin of the old
+// `<td>` (MAIN-010/NFR-022: the virtualized grid speaks
+// aria-rowindex/aria-colindex, and a real `<table>` cannot carry the
+// absolutely-positioned virtual window) — and takes the OPTIONAL
+// `gridColumn` fact from the grid; without it (the bare-mounted
+// showcases and specs) the cell renders the pre-T-169 static markup.
+import { computed, inject, useTemplateRef, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
 import { FloatingLayerKey, useFloatingLayer, type VariantEntry } from './floating'
+import { PROJ_W, ROW_H } from './grid-metrics'
 import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
@@ -49,6 +57,14 @@ const props = defineProps<{
   readonly project: Project
   /** This cell's assignment (the seed matrix's cell). */
   readonly assignment: Assignment
+  /**
+   * The column's grid fact (T-169): the ABSOLUTE column index (for
+   * aria-colindex; 0-based, the grid adds the two pinned columns) and
+   * the content x of the column's left edge. Present for every
+   * grid-rendered cell; absent on bare mounts — the cell then renders
+   * unpositioned, exactly the pre-T-169 markup.
+   */
+  readonly gridColumn?: { readonly index: number; readonly x: number }
 }>()
 
 const { t } = useI18n()
@@ -184,12 +200,37 @@ const togglePopover = (): void => {
   if (eye.value === null) return
   layer.open({ kind: 'popover', entries: popoverEntries.value }, eye.value)
 }
+
+/**
+ * The grid cell's positioning (T-169): absolutely placed at the
+ * column's content x, the column width and the row height inlined —
+ * the virtualized row's window cannot express column offsets in flow.
+ * Undefined on bare mounts (no grid fact): the cell keeps the
+ * pre-T-169 static flow.
+ */
+const gridStyle = computed<CSSProperties | undefined>(() => {
+  const col = props.gridColumn
+  if (col === undefined) return undefined
+  return {
+    position: 'absolute',
+    insetBlockStart: '0',
+    insetInlineStart: `${col.x}px`,
+    inlineSize: `${PROJ_W}px`,
+    blockSize: `${ROW_H}px`,
+  }
+})
 </script>
 
 <template>
-  <td
+  <!-- The grid's cell element (T-169): the ARIA-grid twin of the old
+       <td> — role=gridcell, aria-colindex only under the grid (the
+       grid fact), absolutely positioned by the inline style there. -->
+  <div
+    role="gridcell"
     class="c-cell"
     :class="{ 'cell-changed': assignment.dirty }"
+    :aria-colindex="gridColumn === undefined ? undefined : gridColumn.index + 3"
+    :style="gridStyle"
     :title="assignment.dirty ? t('matrix.cell.changedTitle') : undefined"
   >
     <span class="cell-assign">
@@ -315,7 +356,7 @@ const togglePopover = (): void => {
       {{ t('matrix.cell.changedSuffix') }}
     </span>
     <!-- Bare-mount fallback (D-294 reading 3, the script comment): a
-         provided cell renders nothing here — the frame's host does. -->
+         provided cell renders nothing here — the grid's host does. -->
     <MatrixFloatingLayer v-if="bareHost && popoverOpen" />
-  </td>
+  </div>
 </template>

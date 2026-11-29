@@ -33,24 +33,25 @@
 }
 
 /* Row selected via the leading checkbox (solid bg — sticky cells)
-   (--row-selected lives in base.css with the other decorative tints) */
-.matrix tbody tr.row-selected .c-check,
-.matrix tbody tr.row-selected .c-name,
-.matrix tbody tr.row-selected .c-cell,
-.matrix tbody tr.row-selected .c-fill {
+   (--row-selected lives in base.css with the other decorative tints).
+   Selector paths re-based onto T-169's grid row element. */
+.grid-body .matrix-row.row-selected .c-check,
+.grid-body .matrix-row.row-selected .c-name,
+.grid-body .matrix-row.row-selected .c-cell,
+.grid-body .matrix-row.row-selected .c-fill {
   background-color: var(--row-selected);
 }
 
 /* Assignment differs from the last synced state: the whole cell gets a
    gray shade darker than the base cell background; survives hover and
    selection (--cell-changed lives in base.css) */
-.matrix tbody td.c-cell.cell-changed {
+.grid-body .matrix-row .c-cell.cell-changed {
   background-color: var(--cell-changed);
 }
 
 /* Unassigned cell: everything but the checkbox is hidden */
-.matrix tbody td.c-cell.cell-unchecked .variant-select,
-.matrix tbody td.c-cell.cell-unchecked .cell-icons {
+.grid-body .matrix-row .c-cell.cell-unchecked .variant-select,
+.grid-body .matrix-row .c-cell.cell-unchecked .cell-icons {
   display: none;
 }
 

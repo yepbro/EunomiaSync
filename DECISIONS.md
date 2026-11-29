@@ -43201,3 +43201,358 @@ verified: P2-1/P2-2/P3-2/P3-3 fix-verified, P3-1 declared incomplete
 Checks at the final amend: lint, format:check, typecheck, test — all
 exit 0, suite 1271 passed (+2 the round-2 regression tests). The
 record is closed.
+
+### D-300 — T-169: the matrix grid virtualizes — the container moves to matrix/MatrixGrid.vue, rows AND columns render as windows, the first column and the header row pin, the grid speaks role=grid with explicit indices — 2026-11-28
+
+(Review amendments are folded into the numbered readings; the two
+review rounds' dispositions close the entry.)
+
+Problem: the T-363 container (then shell/MatrixFrame.vue) rendered
+every library row and every project cell of a real `<table>` — the
+§12.2 data set L (500 projects × 1000 instructions + 100 headings ≈
+552,000 cells) would mount the whole matrix, against MAIN-010's
+virtualization requirement (rows and columns, `@tanstack/vue-virtual`;
+the pinned first column and header row; the 28 px row floor) and
+§12.2's "no more than 3000 matrix DOM nodes". The 2026-11-26
+architecture review (L3, H2) ruled the container moves into the
+matrix family; D-294 readings 6–7 assigned the container-side layer
+heal and the free-virtualization contract to this card.
+
+Sources: card T-169; review L3/H2
+(.opencode/audits/vue-architecture-review-2026-11-26.md); D-294
+readings 2, 6, 7; spec MAIN-010/NFR-017/NFR-022 (the P0 row), NFR-019,
+§12.2 (the L set, the node budget, the 50 fps target); the frozen
+prototype's pinned-cell css facts (styles.css 282–381 via matrix-frame
+.css); tauri.conf.json's window (1280×800 default, 960×600 min).
+
+**Dependency ruling (rule 9):** the card names
+`@tanstack/vue-virtual` — the owner's card text IS the ruling (the
+triage accepted the library). Installed 3.13.54 (virtual-core
+3.19.13) with pnpm; package.json/pnpm-lock.yaml are this window's
+zone. The API was verified against the INSTALLED sources before use
+(rule 2): `useVirtualizer` wraps a `Virtualizer` in a shallowRef and
+re-runs `setOptions` on its options-computed (vue-virtual
+dist/esm/index.js), so reactive options need a `computed` wrapper;
+`observeElementRect` reads `clientWidth/clientHeight` synchronously at
+bind and skips ResizeObserver when absent; `calculateRange` returns
+no items for a zero-size viewport (virtual-core 3.19.13
+dist/esm/index.js:942); `scrollMargin` shifts the measurement starts
+(index.js:839/902); the scroll path reads `scrollTop`/`scrollLeft`
+directly (index.js:122).
+
+1. **Reading: the container's new home and the split.** The whole
+   container moved to `src/components/matrix/MatrixGrid.vue` — the
+   grid (role=grid scroller), the floating-layer owner + host, the
+   UI-012 empty states, the D-14 search slice, the persistent live
+   region. shell/MatrixFrame.vue is the region only: the `<main>`
+   landmark with the region label, hosting MatrixGrid and re-emitting
+   `add-project` (the shell's manual-add flow binding, T-157 —
+   App.vue's frozen contract untouched; the DEV gallery's
+   MatrixEmptyStates mounts it unchanged). MatrixFrame.spec.ts slims
+   to the region pins (the landmark, the non-scrolling region, the
+   passthrough, the re-emit); the empty-state/search/live tests moved
+   with the owner into MatrixGrid.spec.ts, selectors re-based
+   (`tbody tr` → `.grid-body .matrix-row`), oracles unchanged.
+   App.spec.ts's seed-row count test carried the same forced selector
+   re-base (rule 10: two lines, no intent change — the 33-row seed
+   fits the fallback window). The DEV gallery's MatrixEmptyStates
+   needed nothing (its frames are the region); the CELL/HEADER
+   showcases (MatrixCellStates, ColumnHeaderStates) render their
+   bare cells inside `<table class="matrix matrix-showcase">` —
+   CORRECTED per the round-1 review's P3-8: with the div gridcells
+   the markup renders but lost the reference's padding, row borders
+   and fixed table layout (their files are parallel cards'; the
+   degradation is theirs to re-style — recorded, not edited).
+2. **Reading: the layout — one scroll element, sticky pins, constant
+   margins.** The role=grid element IS the scroll container
+   (overflow:auto, tabindex=0 — the WAI-ARIA grid pattern's focusable
+   grid; native arrows scroll it; the roving-focus cell navigation is
+   the interaction card's, recorded as a follow-up). The header
+   rowgroup sits IN FLOW above the body spacer with `position: sticky;
+top: 0` — sticky on the ROWGROUP, not the row (a sticky element is
+   constrained by its containing block; the head rowgroup's block is
+   the tall scroll content, the row's would be the head rowgroup
+   itself). The body rows are absolutely placed at the row
+   virtualizer's offsets; each row keeps the pinned check+name pair
+   in flow with `position: sticky; left` (the row spans the full
+   content width, so the sticky cells can slide across the whole
+   horizontal range — the reference's own sticky-cell facts,
+   border-collapse era, re-based onto divs) and the body's project
+   cells absolutely placed at `PINNED_W + column·150`. The HEADER's
+   project cells are FLOW items with flex margins instead (the
+   round-1 review's P2-3 fix): absolute cells contribute no height,
+   and the reference's two-line `th` is what sized the header row —
+   the window's first header carries
+   `margin-inline-start: colX(first) − PINNED_W`, the rest sit
+   adjacent at one column width, and the row's height comes from its
+   content again. Both virtualizer
+   margins are therefore CONSTANTS (no measurement machinery):
+   rows `scrollMargin: 0` — the in-flow header is a constant skew of
+   exactly the header height, which lands the first rendered row
+   precisely below the sticky header and renders the same height past
+   the bottom edge as free overscan; columns
+   `scrollMargin: PINNED_W` — column 0 lives at content x 340 because
+   the pinned pair occupies that strip of every row. The straddling
+   column under the pinned pair is pinned by a test (the column-window
+   coverage assertion), mutation M9 reds it.
+3. **Reading: the node-budget oracle (the AC).** "No more than 3000
+   matrix DOM nodes" (§12.2) is measured as the real element subtree
+   of the role=grid element on the L mocks at the app's REFERENCE
+   window — 1280×800, tauri.conf.json's default (the min 960×600 is
+   strictly smaller). The L fixture is generated to the spec's shape
+   (500 projects, 1000 instructions, 100 headings, 3 variants per
+   instruction, ~20% assignments via a deterministic pattern); the
+   assignment matrix materializes cells through a Proxy because the
+   grid reads only the window's cells (point lookups — a 500,000-entry
+   literal would be dead fixture weight). The measured budget at
+   1280×800: 2382 nodes; the levers are the overscan constants in
+   grid-metrics.ts (rows 3, columns 1 — the file comment marks them
+   budget decisions). STATED LIMIT: a maximized 1080p window shows
+   more rows/columns and would exceed the literal 3000 — the budget
+   is stated against the reference window the spec's benchmark names;
+   if the release benchmark maximizes, the levers are the overscan
+   values and the per-cell markup (the interaction/benchmark cards'
+   call). Recorded here because the review must see the reading, not
+   a silently passing number.
+4. **Reading: the unmeasured fallback.** Until the scroll element
+   reports a non-zero viewport, virtual-core returns NO items (its
+   `calculateRange` bails on `outerSize === 0` — the installed
+   sources, index.js:942). A grid with no layout facts (component
+   tests run without real layout; detached or hidden frames) renders
+   the bounded conservative top window instead — FALLBACK_ROWS=50 /
+   FALLBACK_COLS=20 from grid-metrics.ts. Nothing (the bare frames'
+   rows would vanish — the frozen T-368 specs mount MatrixFrame
+   without stubs and query rendered rows) and not everything (a
+   detached container must not mount the whole matrix). Production
+   measures synchronously on mount, so the window shows at most one
+   frame. The fallback is itself pinned (exactly 50 rows, exactly
+   FALLBACK_COLS + 2 headers), mutation M3 reds it.
+5. **Reading: the ARIA mapping.** The old table semantics map 1:1
+   onto the grid roles: `<th scope="col">` → `role="columnheader"`,
+   `<th scope="row">` → `role="rowheader"`, `<td>` →
+   `role="gridcell"`; the heading row's fill cell spans all project
+   columns with `aria-colspan` (the virtual window renders no
+   per-column cells there). `aria-rowcount`/`aria-colcount` state the
+   FULL logical table (the searched slice + the header row; the
+   projects + the pinned pair); every rendered row carries
+   `aria-rowindex` and every cell `aria-colindex` — the explicit
+   indices replace the DOM rows/columns the windows do not render
+   (NFR-022's clause for dynamically changing grids). The visually
+   hidden `<caption>` became the grid's aria-label (the same
+   shell.matrix.catalog string — no locale churn, D-207's temporary
+   split untouched). The region <main> lost its tabindex: one
+   focusable box (the grid), not two. Arrow-key CELL navigation
+   (roving focus, MAIN-010's sentence) is NOT in this card's
+   acceptance and is a behavior-sized sub-project — recorded as a
+   follow-up for the matrix interaction card; the focusable scroller
+   gives keyboard users native arrow scrolling meanwhile.
+6. **Reading: the container-side heal (D-294 reading 6's "T-169's
+   container owns the real fix").** The owner (createFloatingLayer)
+   and the ONE host live in MatrixGrid's setup/root — OUTSIDE the
+   scroller and the virtual windows, so virtualization cannot unmount
+   an open layer (the T-368 contract; the frozen
+   floating-owner(.fallback).specs stay byte-identical green —
+   verified after every mutation round). The heal: a `watch` on
+   [rowsWindow, colWindow] with `flush: 'post'` closes the layer when
+   a re-render that fired no scroll event (a search shrink is the
+   reachable case) unmounted its trigger — post-render, because a
+   pre-flush check would still see the trigger connected. Scroll-driven
+   unmounts need no help: the owner's followTrigger runs the same
+   isConnected check on every scroll.
+7. **Forced consequences (rule 10).** The row/cell/header components
+   are matrix-family consumers of the container move: their roots
+   changed from `tr/td/th` to the ARIA-grid divs (MatrixInstructionRow/
+   MatrixHeadingRow render CELL fragments — the row element belongs to
+   the grid now; MatrixCell/ProjectColumnHeader render their cell
+   element with the OPTIONAL gridColumn fact — bare mounts render the
+   pre-T-169 static markup, so MatrixCellStates/ColumnHeaderStates and
+   every bare-mount spec stand untouched). The `tbody tr/td` selector
+   paths of matrix-rows/cells/states.css re-based onto the grid
+   classes (declarations unchanged; the inert reference selectors —
+   row-selected, dragging, drop-target, cell-unchecked — stay pinned
+   on the new classes). The grid scaffolding rules live in
+   shell/matrix-frame.css (the file is the matrix region's ported
+   section; a css-reorg card may consolidate — main.css's import line
+   is deliberately untouched).
+
+**Tests.** New MatrixGrid.spec.ts, 27 tests: the DOM budget on the L
+set at 1280×800 (the AC oracle — real `querySelectorAll('*')` count,
+plus the far-end scroll proving the window claim: the 1100th row's
+content in a window-sized DOM); the row/column windows under real
+scroll events (window moves, logical size stays, header follows, the
+straddling column renders); the pinned first column in every row and
+the pinned header row after both scrolls; the ARIA facts (role=grid,
+aria-rowcount 1101, aria-colcount 502, tabindex, the caption label,
+per-row/cell indices, the fill cell's aria-colspan 500); the 28 px
+floor on every rendered row; the unmeasured fallback (exactly the
+bounded window); the layer contract (a scroll that keeps the trigger
+leaves the layer open through the grid; the search-shrink heal); the
+metrics pin (grid-metrics.ts's constants equal base.css's
+--w-check/--w-name/--w-proj; the scaffolding css carries the floor and
+the two sticky blocks — readFileSync source pins, the
+project-palette.spec pattern, through a VARIABLE argument because
+vite statically rewrites `new URL('<literal>', import.meta.url)` into
+an asset reference). The moved T-152/D-14/D-259 battery (13 tests)
+kept its oracles byte-for-byte (the spec literals, the precedence
+readings, the live-region pattern), selectors re-based. MatrixFrame
+.spec.ts: 3 region pins. The frozen T-368 family
+(floating-owner, floating-owner-fallback, floating-layers — 19 tests)
+runs green byte-identical through every change and every mutation
+round.
+
+**Mutation battery** (each red at the named target, then restored
+byte-identical — cmp + sha256 -c against the pre-battery hashes):
+
+- M1 the row window bypassed (the virtualizer's items replaced by the
+  full fabricated row list): the budget file OOMs and FAILS — the L
+  set cannot hold its DOM unvirtualized (the oracle bites in the
+  strongest sense; two runs confirmed).
+- M2 OVERSCAN_ROWS 3 → 30: exactly the budget test (4243 > 3000).
+- M3 FALLBACK_ROWS 50 → Infinity: exactly the fallback pin (1100 vs
+  50).
+- M4 `aria-rowindex` dropped from the row element: 5 red — both
+  budget tests, the row-window test, the aria-indexes pin, the
+  fallback pin (all read the index attribute).
+- M5 the pinned check cell removed from MatrixInstructionRow: exactly
+  the pinned-column pin + the aria-cell pin.
+- M6 ROW_H 28 → 27: the floor pin AND the row-window test (whose
+  logical-size assertion reads `block-size: 30800px` = 1100 × 28 →
+  29700 reds it) — two reds, corrected per the round-1 review's P3-5
+  (the pre-review record claimed one).
+- M7 the heal watcher deleted: exactly the search-shrink heal test.
+- M8 the header rowgroup's `position: sticky` → static: exactly the
+  css source pin (the DOM assertions cannot see stickiness without
+  layout).
+- M9 the column virtualizer's `scrollMargin: PINNED_W` → 0: exactly
+  the column-window coverage pin (first rendered column 102 > 101 —
+  the straddling column would never render, a blank sliver under the
+  pinned pair).
+- M10 the body pinned cells' `position: sticky` → static: exactly the
+  css source pin.
+
+**Checks** (pre-review, all exit 0): lint (0 errors; 11 warnings —
+the pre-existing set, none in this task's files), format:check,
+typecheck, test — 1169 passed; the suite was 1152 before the change
+(MatrixFrame.spec.ts's 13 moved into MatrixGrid.spec.ts and re-based,
+leaving 3 region pins there: 1152 − 13 + 3 + 27 = 1169; App.spec.ts's
+count unchanged, two selectors re-based). No cargo — the card touches
+no Rust (frontend-only diff; stated per the brief).
+
+**Round-1 review** (deepseek-v4.1-flash, ACCEPT WITH FIXES — 0×P0,
+1×P1, 3×P2, 4×P3; the report was written twice: the first run's
+report was lost untitled to the host's nightly /tmp clean before
+triage, the round was re-executed verbatim on the same model and the
+second report is the one dispositioned here). PROCESS INCIDENT,
+recorded per the D-294 precedent: while mutation-verifying the e2e
+pin on the final tree, the css restore reached for `git checkout --`
+— the exact command D-294's incident forbids — and wiped the
+UNCOMMITTED round-1 css fixes from matrix-frame.css (the file's only
+uncommitted delta was the mutation, so nothing else was lost; the
+e2e suite's next run reddened on the missing `position: relative`,
+which is how the loss surfaced). The fixes were re-applied by hand
+and verified in the browser; every other file restores through the
+cp-from-pristine path. The rule stands for a reason — the cp pattern
+is mandatory again.
+
+All eight findings ACCEPTED and fixed by this amend (none declined):
+
+- P1-1 (high): `.grid-body` had no `position`, so the absolute rows
+  resolved their offsets against the INITIAL containing block —
+  measured in the running app: rows at page origin over the toolbar,
+  offsetParent BODY, scrolling moved nothing. The DOM-attribute suite
+  (no layout) could not see it; the reviewer's Chromium run could.
+  FIX: `.grid-body { position: relative }` — the spacer is the rows'
+  containing block (the `scrollMargin: 0` reading is unaffected: the
+  spacer is still in flow after the sticky header). Pinned by the
+  css source pin + the new e2e geometry test (mutations M11: both
+  redden).
+- P2-2 (high): the only header background rode `.grid-head` — a
+  sticky block one VIEWPORT wide — while the header row spans the
+  full content width: past ~one viewport of horizontal travel the
+  header lost its background entirely and the sliding project
+  headers overprinted the pinned "Instruction" corner (the
+  reference's per-`th` background died with the table). FIX: the
+  background and the bottom border moved onto `.grid-headrow` (the
+  full-width row) and the pinned corner cells carry their own opaque
+  `--surface-2` (z 31/32 above the sliders). Pinned by the css
+  source pin (mutation M12) and the e2e's computed-background
+  assertion.
+- P2-3 (high): the absolutely positioned project headers contribute
+  no height, so the header row collapsed to the corner pair's height
+  (31px) while the two-line headers need 43px — the status sub-line
+  painted ~12px into the first body row (the reference's `th` sized
+  the row). FIX: the project headers left absolute positioning for
+  FLOW placement in the header row's flex line — the window's first
+  header carries a flex `margin-inline-start` of
+  `colX(first) − PINNED_W` (the corner pair consumes the strip), the
+  rest sit adjacent at one column width — so the row's height comes
+  from its content again, with no magic HEAD_H constant to drift
+  (the reviewer's suggested constant was declined in favor of the
+  flow fix that removes the defect class; recorded here). Pinned by
+  the margin pin (mutation M13 reds it) and the e2e's
+  head-bottom ≤ last-row-top assertion.
+- P2-4 (high): no test could see layout — the css facts were pinned
+  by string match and the DOM battery asserts attributes/counts.
+  FIX: e2e/matrix-grid.spec.ts (Chromium, the mock Vite server):
+  the rows' offsetParent is the body spacer, a one-row scroll moves a
+  still-rendered row's viewport top by the delta, the header's bottom
+  sits above the last rendered row, the sticky corner stays at the
+  scroller's left edge under a horizontal scroll with an opaque
+  background. The e2e gate waits for the STYLED state (the Vite css
+  injection is asynchronous — the unstyled first paint is the P1-1
+  symptom). Run: `pnpm exec playwright test` exit 0 (5/5: the four
+  smoke tests + this one; twice consecutively). Mutation-verified
+  (M11's revert reddens it). The e2e suite is not part of the
+  standard battery (browser-backed; the brief's battery stays
+  lint/format/typecheck/vitest — all re-run green below).
+- P3-5 (high): the battery's M6 claim was inaccurate — ROW_H 28→27
+  reddens TWO tests (the floor pin AND the row-window test's
+  `block-size: 30800px` logical-size assertion), not one. The
+  battery was re-run in full on the FINAL tree and the record
+  corrected below.
+- P3-6 (high): the column-coverage test's rationale misdescribed the
+  straddling column (at scrollLeft 15000 with the 340px strip,
+  column 97 is entirely hidden, not "a visible sliver"). The
+  assertion stands; the comment now says the window deliberately
+  starts a few columns behind the strip (over-render), which is what
+  `scrollMargin: PINNED_W` does.
+- P3-7 (high): the pinned-pair test asserted EXISTENCE (independent
+  of scroll and stickiness) under a title claiming pinning. FIX: the
+  test retitled honestly ("carried by every rendered row, not
+  virtualized away" — same for the header-row test); the real
+  stickiness assertions live in the css source pins (M8/M10) and the
+  e2e geometry (the corner's left edge under scroll).
+- P3-8 (medium-high): D-300 reading 1's "src/dev/showcases needed
+  nothing" is not true — MatrixCellStates/ColumnHeaderStates render
+  `<table class="matrix">` with the now-div gridcells inside `tr`:
+  the markup renders (Vue inserts the divs without the parser
+  reparenting) but lost the reference's padding/row-borders and the
+  fixed table layout. The showcases are parallel cards' files
+  (D-294's zone note) — the degradation is RECORDED here instead of
+  an edit; their owner cards re-style when they touch those files
+  next. Reading 1 corrected below.
+
+**Post-review battery** (re-run in full on the FINAL tree — the
+review fixes changed the css and the header placement — each red at
+its target, then restored byte-identical, cmp + sha256 against the
+post-fix hashes): M1 the row window bypassed (the budget file OOMs
+and fails — as before), M2 OVERSCAN_ROWS 30 (budget 4243 > 3000),
+M3 FALLBACK_ROWS ∞ (1100 vs 50), M4 aria-rowindex dropped (5 red),
+M5 the pinned check cell removed (the pinned-pair + aria-cell pins),
+M6 ROW_H 27 (TWO reds — the floor pin and the row-window test's
+logical-size assertion; the P3-5 correction), M7 the heal deleted
+(the heal test), M8 header sticky → static (the css pin), M9 column
+scrollMargin → 0 (the arithmetic pin, 102 > 101 — the window's
+alignment with the strip, not a coverage guarantee: with
+OVERSCAN_COLS 1 even the misaligned window renders the straddling
+column, the round-2 review's F4), M10 body sticky →
+static (the css pin), M11 grid-body relative → static (the css pin
+AND the e2e geometry test — the P1-1 pin), M12 the headrow
+background → transparent (the css pin), M13 the first header's flex
+margin dropped (the flow-placement pin), M14 the header cells
+re-absolute (exactly the round-2's new e2e height assertion).
+
+**Round-1 checks** (on the fixed tree, all exit 0): lint,
+format:check, typecheck, vitest 1170 passed (1152 − 13 + 3 + 28: the
+new flow-placement pin), e2e `pnpm exec playwright test` 5/5 twice
+consecutively. No cargo — the card touches no Rust.

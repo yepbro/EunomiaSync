@@ -1,0 +1,884 @@
+// The virtualized matrix grid (T-169, MAIN-010, NFR-017/NFR-019/
+// NFR-022, §12.2): the UI-012 empty states, the D-14 search slice and
+// the persistent live region moved here from MatrixFrame.spec.ts (the
+// container moved — the tests follow the owner), plus the
+// virtualization battery: the §12.2 DOM budget on the L data set as a
+// REAL DOM oracle, the row/column windows under scroll, the pinned
+// first column and header row, the ARIA grid facts, the row-height
+// floor, the unmeasured fallback and the D-294 layer-heal contract.
+//
+// The oracles are the spec literals and the real DOM, never the
+// library's claims: the budget test mounts the L set (500 projects ×
+// 1000 instructions + 100 headings, the §12.2 data set L) at the app's
+// reference window (1280×800 — tauri.conf.json's default) and counts
+// the grid's actual element subtree against the spec's 3000-node
+// target. Virtualization is driven through real scroll events; sizes
+// are stubbed on the scroll element because happy-dom has no layout
+// (the floating-owner.spec.ts viewport-shadowing pattern).
+import { afterEach, describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
+// @ts-expect-error node builtins are not part of the src tsconfig
+// project (it declares no node types; the project-palette.spec
+// pattern). At runtime vitest runs in Node, so the import resolves.
+import { readFileSync } from 'node:fs'
+import MatrixGrid from './MatrixGrid.vue'
+import { CHECK_W, NAME_W, PROJ_W } from './grid-metrics'
+import { i18n } from '../../i18n'
+import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
+import type { Project } from '../../stores/projects/types'
+
+const project = (name: string, label = 'EUNOMI'): Project => ({
+  name,
+  label,
+  color: '#2563eb',
+  description: '',
+  path: `/srv/${name}`,
+  origin: 'manual',
+  scheme: 'A',
+  baseFile: 'AGENTS.md',
+  extraLocal: false,
+  extraLocalPos: 'end',
+  extraProject: false,
+  extraProjectPos: 'end',
+  syncedAt: '19 Nov 2026, 09:14 (UTC+3)',
+  runs: 3,
+  status: 'ok',
+})
+
+/** A minimal controlled library: two top-level sections, one nested. */
+const library: readonly LibraryRow[] = [
+  { kind: 'heading', name: 'General', depth: 0 },
+  { kind: 'heading', name: 'Communication', depth: 1 },
+  {
+    kind: 'instruction',
+    name: 'Language of responses',
+    depth: 2,
+    text: 'English.',
+    hidden: false,
+    variants: [],
+  },
+  {
+    kind: 'instruction',
+    name: 'Response tone',
+    depth: 2,
+    text: 'Neutral.',
+    hidden: false,
+    variants: [],
+  },
+  {
+    kind: 'instruction',
+    name: 'Naming',
+    depth: 2,
+    text: 'camelCase.',
+    hidden: false,
+    variants: [],
+  },
+  { kind: 'heading', name: 'Git Workflow', depth: 0 },
+  {
+    kind: 'instruction',
+    name: 'Commit messages',
+    depth: 1,
+    text: 'Imperative.',
+    hidden: false,
+    variants: [],
+  },
+]
+
+/**
+ * A "not assigned" cell for every instruction × project pair: the row
+ * components read `assignments[row.name][project.name]` directly, so
+ * a missing cell is a crash, not a rendered empty cell.
+ */
+const assignmentsFor = (
+  rows: readonly LibraryRow[],
+  projects: readonly Project[],
+): AssignmentMatrix => {
+  const matrix: Record<string, Record<string, Assignment>> = {}
+  for (const row of rows) {
+    if (row.kind !== 'instruction') continue
+    matrix[row.name] = {}
+    for (const project of projects) {
+      matrix[row.name][project.name] = { state: 'none', dirty: false }
+    }
+  }
+  return matrix
+}
+
+const solo = project('EunomiaSync')
+
+// ---------------------------------------------------------------------------
+// The L data set (§12.2): 500 projects, 1000 instructions, 100 headings,
+// 100,000 assignments (20% of the 500×1000 cells), 3 variants per
+// instruction. Rows are plain data; the assignment matrix materializes
+// cells on demand through a Proxy — the grid reads only the window's
+// cells (point lookups), so a 500,000-entry literal would be dead weight
+// in the fixture while testing nothing extra.
+// ---------------------------------------------------------------------------
+
+const L_PROJECTS: readonly Project[] = Array.from({ length: 500 }, (_, c) => project(`p${c}`))
+
+const L_ROWS: readonly LibraryRow[] = (() => {
+  const rows: LibraryRow[] = []
+  let i = 0
+  for (let h = 0; h < 100; h++) {
+    const headingDepth = (h % 2) as 0 | 1
+    rows.push({ kind: 'heading', name: `h${h}`, depth: headingDepth })
+    for (let k = 0; k < 10; k++, i++) {
+      rows.push({
+        kind: 'instruction',
+        name: `i${i}`,
+        depth: (headingDepth === 0 ? 1 : 2) as 1 | 2,
+        text: `Instruction ${i}.`,
+        hidden: false,
+        variants: [
+          { name: `v${i}-1`, text: `First variant of instruction ${i}.` },
+          { name: `v${i}-2`, text: `Second variant of instruction ${i}.` },
+          { name: `v${i}-3`, text: `Third variant of instruction ${i}.` },
+        ],
+      })
+    }
+  }
+  return rows
+})()
+
+/** Deterministic ~20% assignment pattern (100,000 of the 500,000 cells). */
+const lCellAssigned = (row: number, col: number): boolean => (row * 31 + col * 17) % 5 === 0
+
+const L_ASSIGNMENTS = new Proxy(
+  {},
+  {
+    get: (_target, rowKey: unknown) => {
+      if (typeof rowKey !== 'string' || !rowKey.startsWith('i')) return undefined
+      const row = Number(rowKey.slice(1))
+      return new Proxy(
+        {},
+        {
+          get: (_target2, colKey: unknown) => {
+            if (typeof colKey !== 'string' || !colKey.startsWith('p')) return undefined
+            const col = Number(colKey.slice(1))
+            return lCellAssigned(row, Number.isNaN(col) ? 0 : col)
+              ? { state: 'variant', variant: `v${row}-1`, dirty: false }
+              : { state: 'none', dirty: false }
+          },
+        },
+      )
+    },
+  },
+) as unknown as AssignmentMatrix
+
+// ---------------------------------------------------------------------------
+// Mounting helpers (the floating-owner.spec.ts discipline: every wrapper
+// unmounted in afterEach — a failed assertion must not leak mounted
+// components into the next test).
+// ---------------------------------------------------------------------------
+
+const mounted: VueWrapper[] = []
+const mountGrid = (props: {
+  projects: readonly Project[]
+  rows: readonly LibraryRow[]
+  assignments: AssignmentMatrix
+  searchQuery?: string
+}): VueWrapper => {
+  // Attached to the document: the heal watcher (and the owner's own
+  // visibility rule) key on the trigger's isConnected — a detached
+  // tree would close every layer at once (the floating-owner.spec.ts
+  // frame-mount pattern).
+  const wrapper = mount(MatrixGrid, {
+    global: { plugins: [i18n] },
+    props,
+    attachTo: document.body,
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+/**
+ * Stubs the grid scroller's client sizes (happy-dom has no layout: the
+ * instance properties shadow the accessors — the frozen spec's
+ * viewport pattern) and lets the virtualizers measure. Must be called
+ * between mount() and the first nextTick: the template refs bind
+ * synchronously during the mount patch, the virtualizer's watchers
+ * flush after — the sizes are read exactly once in between.
+ */
+const measureGrid = async (wrapper: VueWrapper, width: number, height: number): Promise<void> => {
+  const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+  Object.defineProperty(scroller, 'clientWidth', { value: width, configurable: true })
+  Object.defineProperty(scroller, 'clientHeight', { value: height, configurable: true })
+  await nextTick()
+  await nextTick()
+}
+
+/** Scrolls the grid for real (set offset, dispatch scroll, settle). */
+const scrollGrid = async (wrapper: VueWrapper, top: number, left = 0): Promise<void> => {
+  const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+  scroller.scrollTop = top
+  scroller.scrollLeft = left
+  scroller.dispatchEvent(new Event('scroll'))
+  await nextTick()
+  await nextTick()
+}
+
+/** The body rows' aria-rowindex values, in DOM order. */
+const renderedRowIndexes = (wrapper: VueWrapper): number[] =>
+  wrapper.findAll('.grid-body [role="row"]').map((row) => Number(row.attributes('aria-rowindex')))
+
+/**
+ * The eye button of the grid's first variant-assigned cell, with a
+ * stable visible rect (happy-dom rects are all zero, and the owner's
+ * visibility rule would close a layer anchored to a zero rect — the
+ * frozen spec's stubTriggerRect pattern).
+ */
+const stubTriggerRect = (element: Element, top: number): void => {
+  Object.defineProperty(element, 'getBoundingClientRect', {
+    value: () => ({
+      left: 300,
+      right: 320,
+      top,
+      bottom: top + 20,
+      x: 300,
+      y: top,
+      width: 20,
+      height: 20,
+    }),
+    configurable: true,
+  })
+}
+
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+})
+
+const visibleRowNames = (wrapper: VueWrapper): string[] =>
+  wrapper.findAll('.grid-body [role="row"]').map((row) => row.text())
+
+describe('MatrixGrid: the DOM budget on the L set (§12.2, the card’s AC)', () => {
+  it(
+    'holds ≤ 3000 matrix DOM nodes on the L mocks at the reference window',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      const grid = wrapper.get('[role="grid"]').element
+      // The oracle: the REAL element subtree of the grid (the spec's
+      // "no more than 3000 matrix DOM nodes", §12.2), counted, not
+      // derived from the library's claims.
+      const nodes = grid.querySelectorAll('*').length
+      expect(nodes).toBeLessThanOrEqual(3000)
+      // And the small DOM is the VIRTUAL WINDOW, not an empty grid:
+      // the body renders a bounded slice of the 1100 rows, starting
+      // at the first one (aria-rowindex 2 = the first data row; the
+      // header row is aria-rowindex 1).
+      const bodyRows = wrapper.findAll('.grid-body [role="row"]')
+      expect(bodyRows.length).toBeGreaterThan(10)
+      expect(bodyRows.length).toBeLessThan(200)
+      expect(renderedRowIndexes(wrapper)[0]).toBe(2)
+      // The columns are a window too: fewer project header cells than
+      // the 500 projects, starting at the first column.
+      const headers = wrapper.findAll('.grid-head [role="columnheader"][aria-colindex]')
+      expect(headers.length).toBeGreaterThan(2)
+      expect(headers.length).toBeLessThan(100)
+    },
+  )
+
+  it(
+    'renders the far end of the L set virtually — the window claim needs the far rows',
+    { timeout: 30_000 },
+    async () => {
+      // The budget is meaningless if the grid quietly renders
+      // everything: the window's existence is pinned by scrolling to
+      // the FAR end — the last row's content must appear while the DOM
+      // stays window-sized.
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await scrollGrid(wrapper, 1099 * 28)
+      const rows = wrapper.findAll('.grid-body [role="row"]')
+      expect(rows.length).toBeLessThan(200)
+      const indexes = renderedRowIndexes(wrapper)
+      expect(indexes[0]).toBeGreaterThan(1000)
+      expect(indexes[indexes.length - 1]).toBe(1101) // aria-rowindex = row + 2
+      // The 1100th row (aria-rowindex 1101) is the set's last
+      // instruction, i999 — the far row's CONTENT is in the DOM.
+      expect(rows[rows.length - 1]!.text()).toContain('i999')
+    },
+  )
+})
+
+describe('MatrixGrid: virtual windows under scroll (MAIN-010)', () => {
+  it(
+    'the row window follows a vertical scroll; the body size stays put',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await scrollGrid(wrapper, 14_000) // 500 rows down
+      const indexes = renderedRowIndexes(wrapper)
+      // The window's start sits a few rows above the exact offset — the
+      // straddling row plus the overscan rows rendered beyond the edges.
+      expect(indexes[0]).toBeGreaterThan(450)
+      expect(indexes[0]).toBeLessThan(505)
+      expect(indexes[indexes.length - 1]).toBeLessThan(1101)
+      // The logical size did not change with the window (uniform rows).
+      const body = wrapper.get('[role="rowgroup"].grid-body')
+      expect(body.attributes('style')).toContain('block-size: 30800px')
+    },
+  )
+
+  it(
+    'the column window follows a horizontal scroll; the header follows it',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await scrollGrid(wrapper, 0, 15_000) // 100 columns right
+      // Body cells now carry the far columns' aria-colindex (column c is
+      // aria-colindex c + 3): the first virtualized cell of the first
+      // row sits past column 100.
+      const windowIndexes = wrapper
+        .findAll('.grid-body .matrix-row.row-instruction .c-cell')
+        .map((cell) => Number(cell.attributes('aria-colindex')))
+      // The window's start sits a few rows above the exact offset — the
+      // straddling column plus the overscan column rendered beyond the
+      // edges; the near columns are gone either way.
+      expect(windowIndexes.length).toBeGreaterThan(0)
+      expect(Math.min(...windowIndexes)).toBeGreaterThan(90)
+      // The header shows the same window: a far project header exists.
+      const headerIndexes = wrapper
+        .findAll('.grid-head .c-proj')
+        .map((header) => Number(header.attributes('aria-colindex')))
+      expect(headerIndexes.length).toBeGreaterThan(0)
+      expect(Math.min(...headerIndexes)).toBeGreaterThan(90)
+      // The assertion pins the column virtualizer's margin ARITHMETIC
+      // against the pinned strip: a correct `scrollMargin: PINNED_W`
+      // starts the window at/before the strip's right edge (col 99
+      // aria 100..101 here), a misaligned margin shifts the window
+      // past it (col 102 with margin 0 — verified against the
+      // installed virtual-core's binary search). With OVERSCAN_COLS 1
+      // even the misaligned window still renders the straddling
+      // column, so this pins the arithmetic, not a visible-coverage
+      // guarantee.
+      expect(Math.min(...windowIndexes)).toBeLessThanOrEqual(101)
+    },
+  )
+
+  it(
+    'the pinned pair is carried by every rendered row, not virtualized away',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await scrollGrid(wrapper, 14_000, 15_000)
+      for (const row of wrapper.findAll('.grid-body [role="row"]')) {
+        // Every row — heading and instruction alike — keeps its pinned
+        // pair; the instruction rows' pair carries the grid roles.
+        expect(row.find('.c-check').exists()).toBe(true)
+        expect(row.find('.c-name').exists()).toBe(true)
+        if (row.classes().includes('row-instruction')) {
+          expect(row.find('[role="gridcell"][aria-colindex="1"]').exists()).toBe(true)
+          expect(row.find('[role="rowheader"][aria-colindex="2"]').exists()).toBe(true)
+        }
+      }
+      // The corner headers are pinned in the header row too.
+      expect(wrapper.find('.grid-head [role="columnheader"][aria-colindex="1"]').exists()).toBe(
+        true,
+      )
+      expect(wrapper.find('.grid-head [role="columnheader"][aria-colindex="2"]').exists()).toBe(
+        true,
+      )
+    },
+  )
+
+  it('the header row is flow-placed: the window’s first column carries the strip offset as its flex margin', async () => {
+    const wrapper = mountGrid({
+      projects: L_PROJECTS,
+      rows: L_ROWS,
+      assignments: L_ASSIGNMENTS,
+    })
+    await measureGrid(wrapper, 1280, 800)
+    await scrollGrid(wrapper, 0, 15_000) // 100 columns right
+    const margins = wrapper.findAll('.grid-head .c-proj').map((header) => {
+      const match = /margin-inline-start: (\d+(?:\.\d+)?)px/.exec(header.attributes('style') ?? '')
+      return match === null ? null : Number(match[1])
+    })
+    expect(margins.length).toBeGreaterThan(0)
+    // The first rendered header carries the pinned-strip offset (the
+    // corner pair consumed 340px of the flex line); the rest sit
+    // adjacent at one column width apart, margin 0.
+    expect(margins[0]).not.toBeNull()
+    expect(margins[0]!).toBeGreaterThan(14_000)
+    expect(margins[0]! % 150).toBe(0)
+    for (const margin of margins.slice(1)) {
+      expect(margin).toBe(0)
+    }
+  })
+
+  it(
+    'the header row is still rendered after a vertical scroll (the stickiness rides the css pin and the e2e geometry)',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await scrollGrid(wrapper, 14_000)
+      const headerRow = wrapper.get('.grid-head [role="row"]')
+      expect(headerRow.attributes('aria-rowindex')).toBe('1')
+      expect(headerRow.find('#instruction-header').exists()).toBe(true)
+      expect(headerRow.find('input[type="checkbox"]').exists()).toBe(true)
+    },
+  )
+})
+
+describe('MatrixGrid: the ARIA grid facts (NFR-022)', () => {
+  it(
+    'declares role=grid with the full logical row/column counts',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      const grid = wrapper.get('[role="grid"]')
+      expect(grid.attributes('role')).toBe('grid')
+      expect(grid.attributes('aria-rowcount')).toBe('1101') // 1100 rows + the header
+      expect(grid.attributes('aria-colcount')).toBe('502') // 500 columns + the pinned pair
+      expect(grid.attributes('tabindex')).toBe('0')
+      // The named grid: the old table's visually-hidden caption.
+      expect(grid.attributes('aria-label')).toBe('Assignment matrix: instructions by project')
+    },
+  )
+
+  it(
+    'every rendered row carries aria-rowindex and every cell aria-colindex',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      const indexes = renderedRowIndexes(wrapper)
+      expect(indexes.length).toBeGreaterThan(10)
+      for (const index of indexes) {
+        expect(index).toBeGreaterThanOrEqual(2)
+        expect(index).toBeLessThanOrEqual(1101)
+      }
+      const row = wrapper.get('.grid-body .matrix-row.row-instruction')
+      expect(row.find('[role="gridcell"][aria-colindex="1"]').exists()).toBe(true)
+      expect(row.find('[role="rowheader"][aria-colindex="2"]').exists()).toBe(true)
+      expect(row.find('[role="gridcell"][aria-colindex="3"]').exists()).toBe(true)
+    },
+  )
+
+  it(
+    'a heading row announces its fill cell as spanning all project columns',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      const fill = wrapper.get('.grid-body .row-heading .c-fill')
+      expect(fill.attributes('role')).toBe('gridcell')
+      expect(fill.attributes('aria-colindex')).toBe('3')
+      expect(fill.attributes('aria-colspan')).toBe('500')
+    },
+  )
+
+  it('renders every row at exactly the 28 px floor (MAIN-010)', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    const rows = wrapper.findAll('.grid-body [role="row"]')
+    expect(rows.length).toBe(library.length)
+    for (const row of rows) {
+      expect(row.attributes('style')).toContain('block-size: 28px')
+    }
+  })
+})
+
+describe('MatrixGrid: the unmeasured fallback (no layout facts)', () => {
+  it(
+    'renders the bounded conservative window, not nothing and not everything',
+    { timeout: 30_000 },
+    async () => {
+      // No viewport stub: the virtualizers cannot know what is visible
+      // (virtual-core returns no items for a zero-size viewport). The
+      // grid must still show its top rows — the bare-mounted frames of
+      // the component specs and the DEV gallery depend on it — bounded,
+      // so a detached container cannot mount the whole matrix.
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await nextTick()
+      await nextTick()
+      const indexes = renderedRowIndexes(wrapper)
+      expect(indexes.length).toBe(50) // FALLBACK_ROWS, from the 1100-row set
+      expect(indexes[0]).toBe(2)
+      expect(indexes[49]).toBe(51)
+      // The columns fall back bounded too.
+      const headerCount = wrapper.findAll('.grid-head [role="columnheader"][aria-colindex]').length
+      expect(headerCount).toBe(22) // FALLBACK_COLS + the pinned pair
+    },
+  )
+})
+
+describe('MatrixGrid: the floating-layer contract (T-368/D-294 in the virtualized container)', () => {
+  const withEye = (wrapper: VueWrapper, top = 200): Element => {
+    const eye = wrapper.get('.cell-icon--eye').element
+    stubTriggerRect(eye, top)
+    return eye
+  }
+
+  it('a scroll that keeps the trigger leaves the layer open — the host is not virtualized away', async () => {
+    const rowsPlus: readonly LibraryRow[] = [
+      { kind: 'heading', name: 'General', depth: 0 },
+      {
+        kind: 'instruction',
+        name: 'Filler one',
+        depth: 1,
+        text: 'F.',
+        hidden: false,
+        variants: [],
+      },
+      {
+        kind: 'instruction',
+        name: 'Language of responses',
+        depth: 1,
+        text: 'English.',
+        hidden: false,
+        variants: [{ name: 'Strict', text: 'Run the strict formatter.' }],
+      },
+      {
+        kind: 'instruction',
+        name: 'Filler two',
+        depth: 1,
+        text: 'F.',
+        hidden: false,
+        variants: [],
+      },
+    ]
+    const assignments: AssignmentMatrix = {
+      'Language of responses': {
+        [solo.name]: { state: 'variant', variant: 'Strict', dirty: false },
+      },
+      'Filler one': { [solo.name]: { state: 'none', dirty: false } },
+      'Filler two': { [solo.name]: { state: 'none', dirty: false } },
+    }
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: rowsPlus,
+      assignments,
+    })
+    await measureGrid(wrapper, 1280, 800)
+    withEye(wrapper, 200)
+    await wrapper.get('.cell-icon--eye').trigger('click')
+    expect(wrapper.find('.variants-popover').exists()).toBe(true)
+    // The grid scrolls by one row: the trigger's row stays in the
+    // window (the eye element persists), the owner follows — the
+    // layer is NOT unmounted by the container (the T-368 contract).
+    await scrollGrid(wrapper, 28)
+    expect(wrapper.find('.variants-popover').exists()).toBe(true)
+    expect(wrapper.get('.cell-icon--eye').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('a re-render that unmounts the trigger heals the open layer closed (D-294 reading 6)', async () => {
+    // The eye needs an assigned variant cell: rebuild the fixture's
+    // first instruction with a variant and assign it.
+    const withVariants: readonly LibraryRow[] = library.map((row) =>
+      row.kind === 'instruction' && row.name === 'Language of responses'
+        ? { ...row, variants: [{ name: 'Strict', text: 'Run the strict formatter.' }] }
+        : row,
+    )
+    const assigned: Record<string, Record<string, Assignment>> = {
+      ...assignmentsFor(withVariants, [solo]),
+    }
+    assigned['Language of responses'] = {
+      [solo.name]: { state: 'variant', variant: 'Strict', dirty: false },
+    }
+    const grid = mountGrid({
+      projects: [solo],
+      rows: withVariants,
+      assignments: assigned,
+    })
+    await measureGrid(grid, 1280, 800)
+    withEye(grid, 200)
+    await grid.get('.cell-icon--eye').trigger('click')
+    expect(grid.find('.variants-popover').exists()).toBe(true)
+    // The search shrink unmounts the trigger's row WITHOUT a scroll
+    // event: the container-side heal closes the layer immediately
+    // instead of stranding it until the next scroll.
+    await grid.setProps({ searchQuery: 'zzz nothing matches' })
+    await nextTick()
+    await nextTick()
+    expect(grid.find('.variants-popover').exists()).toBe(false)
+  })
+})
+
+describe('MatrixGrid: the grid is measured from base.css (the metric pin)', () => {
+  // The readSource indirection is load-bearing: vite statically
+  // rewrites `new URL('<literal>', import.meta.url)` into an asset
+  // reference (the floating-owner.spec.ts pattern passes a variable
+  // for the same reason).
+  const readSource = (relative: string): string =>
+    readFileSync(new URL(relative, import.meta.url), 'utf8')
+
+  it('the grid-metrics constants equal the theme tokens they position against', () => {
+    const baseCss = readSource('../../styles/base.css')
+    const token = (name: string): string => {
+      const match = new RegExp(`--${name}:\\s*(\\d+)px`).exec(baseCss)
+      if (match === null) throw new Error(`fixture drift: --${name} not found in base.css`)
+      return match[1]!
+    }
+    expect(token('w-check')).toBe(String(CHECK_W))
+    expect(token('w-name')).toBe(String(NAME_W))
+    expect(token('w-proj')).toBe(String(PROJ_W))
+    // The row-height floor lives in the grid scaffolding css, and the
+    // pinning with it: the sticky header rowgroup, the sticky pinned
+    // body cells, the body spacer's containing block (without it the
+    // absolute rows resolve against the page — the round-1 review's
+    // P1-1) and the header's own opaque background on the full-width
+    // row plus its pinned corners (P2-2) are css facts the DOM
+    // assertions cannot see (happy-dom has no layout) — pinned at the
+    // source. The real geometry is the e2e suite's (matrix-grid.spec).
+    const frameCss = readSource('../shell/matrix-frame.css')
+    expect(frameCss).toContain('min-block-size: 28px')
+    expect(/\.grid-head \{[^}]*position: sticky/.test(frameCss)).toBe(true)
+    expect(/\.grid-body \.c-check,[^}]*position: sticky/.test(frameCss)).toBe(true)
+    expect(/\.grid-body \{[^}]*position: relative/.test(frameCss)).toBe(true)
+    expect(/\.grid-headrow \{[^}]*background: var\(--surface-2\)/.test(frameCss)).toBe(true)
+    expect(/\.grid-head \.c-check \{[^}]*background: var\(--surface-2\)/.test(frameCss)).toBe(true)
+  })
+})
+
+describe('MatrixGrid: the UI-012 empty states (T-152, MAIN-010)', () => {
+  it('shows the no-projects state with the "Add project" and "Scan folder" buttons', () => {
+    const wrapper = mountGrid({ projects: [], rows: [], assignments: {} })
+    const state = wrapper.find('.empty-state')
+    expect(state.exists()).toBe(true)
+    expect(state.text()).toContain('No projects yet.')
+    // UI-012's literal pair, in the spec's order.
+    expect(state.findAll('button').map((button) => button.text())).toEqual([
+      'Add project',
+      'Scan folder',
+    ])
+    expect(state.text()).not.toContain('New instruction')
+  })
+
+  it('emits add-project and scan-folder from the empty-state pair (T-157, T-158)', async () => {
+    // The shell owns both flows (T-157's manual add, T-158's scan):
+    // the emit contract is what the shell binds to (MatrixFrame
+    // re-emits both). The pin tells the buttons APART: each emits
+    // exactly its own event.
+    const wrapper = mountGrid({ projects: [], rows: [], assignments: {} })
+    const buttons = wrapper.findAll('.empty-actions button')
+    await buttons[0]!.trigger('click')
+    expect(wrapper.emitted('add-project')).toHaveLength(1)
+    expect(wrapper.emitted('scan-folder')).toBeUndefined()
+    await buttons[1]!.trigger('click')
+    expect(wrapper.emitted('scan-folder')).toHaveLength(1)
+    expect(wrapper.emitted('add-project')).toHaveLength(1)
+  })
+
+  it('keeps the no-projects state over a non-empty library — no rows without columns', () => {
+    // D-259's precedence reading: a matrix without project columns
+    // cannot render, whatever the library holds; the onboarding pair
+    // is the only way out.
+    const wrapper = mountGrid({ projects: [], rows: library, assignments: {} })
+    expect(wrapper.find('.empty-state').text()).toContain('No projects yet.')
+    expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(0)
+  })
+
+  it('shows the no-instructions state with the "New instruction" button', () => {
+    const wrapper = mountGrid({ projects: [solo], rows: [], assignments: {} })
+    const state = wrapper.find('.empty-state')
+    expect(state.exists()).toBe(true)
+    expect(state.text()).toContain('No instructions yet.')
+    expect(state.findAll('button').map((button) => button.text())).toEqual(['New instruction'])
+    expect(state.text()).not.toContain('Add project')
+  })
+
+  it('keeps the no-instructions state over an active search — nothing to search yet', () => {
+    // D-259's precedence reading: an empty library is the
+    // no-instructions state even mid-search; "no match" would lie
+    // about a library that cannot match anything.
+    const wrapper = mountGrid({ projects: [solo], rows: [], assignments: {}, searchQuery: 'x' })
+    expect(wrapper.find('.empty-state').text()).toContain('No instructions yet.')
+    expect(wrapper.find('.empty-state').text()).not.toContain('match the current search')
+  })
+
+  it('keys "no instructions" on instruction rows — a headings-only library shows it', () => {
+    // UI-012's literal ("no instructions"), D-259's reading taken on
+    // review: a library of bare sections has no instructions to offer
+    // and the state owns the region.
+    const headingsOnly: readonly LibraryRow[] = [
+      { kind: 'heading', name: 'General', depth: 0 },
+      { kind: 'heading', name: 'Git Workflow', depth: 0 },
+    ]
+    const wrapper = mountGrid({ projects: [solo], rows: headingsOnly, assignments: {} })
+    expect(wrapper.find('.empty-state').text()).toContain('No instructions yet.')
+    expect(wrapper.findAll('.empty-state button').map((button) => button.text())).toEqual([
+      'New instruction',
+    ])
+    expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(0)
+  })
+
+  it('shows the empty-search state — message only, no rows, no action buttons', () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+      searchQuery: 'zzz nothing matches this',
+    })
+    const state = wrapper.find('.empty-state')
+    expect(state.exists()).toBe(true)
+    // The reference's literal (docs/prototype/index.html #empty-state).
+    expect(state.text()).toContain('No instructions match the current search.')
+    expect(state.findAll('button')).toHaveLength(0)
+    expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(0)
+  })
+
+  it('the search keeps a heading only while a descendant instruction matches (D-14)', () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+      searchQuery: 'response tone',
+    })
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Communication', 'Response tone'])
+  })
+
+  it('matches instruction names partially and case-insensitively', () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+      searchQuery: 'COMMIT',
+    })
+    expect(visibleRowNames(wrapper)).toEqual(['Git Workflow', 'Commit messages'])
+  })
+
+  it('assigns an instruction to its nearest preceding shallower heading (D-14)', () => {
+    // The row list violates the depth grammar the seed follows (the
+    // "Naming" instruction sits at depth 1 after a depth-1 heading):
+    // the walk must still keep the D-14 iff — "Communication" has no
+    // matching descendant and hides, "Naming" belongs to "General".
+    const depthViolating: readonly LibraryRow[] = [
+      { kind: 'heading', name: 'General', depth: 0 },
+      { kind: 'heading', name: 'Communication', depth: 1 },
+      {
+        kind: 'instruction',
+        name: 'Response tone',
+        depth: 2,
+        text: 'Neutral.',
+        hidden: false,
+        variants: [],
+      },
+      {
+        kind: 'instruction',
+        name: 'Naming',
+        depth: 1,
+        text: 'camelCase.',
+        hidden: false,
+        variants: [],
+      },
+    ]
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: depthViolating,
+      assignments: assignmentsFor(depthViolating, [solo]),
+      searchQuery: 'naming',
+    })
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Naming'])
+  })
+
+  it('treats a blank query as no search — every row renders, no state', () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+      searchQuery: '   ',
+    })
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(library.length)
+  })
+
+  it('renders no state while the library and the projects are present', () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(library.length)
+  })
+
+  it('keeps one persistent live region — empty at rest, the state message while a state shows', () => {
+    // The house pattern (SyncPanel's progress hint): the region mounts
+    // for the grid's whole life — a region inserted together with its
+    // message is not a reliable announcement (D-259). At rest it is
+    // empty; each state fills it with that state's message — all four
+    // fillings pinned (the T-152 review round 2, P3-2).
+    const steady = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    const region = steady.find('p[aria-live="polite"]')
+    expect(region.exists()).toBe(true)
+    expect(region.text()).toBe('')
+
+    const noProjects = mountGrid({ projects: [], rows: [], assignments: {} })
+    expect(noProjects.find('p[aria-live="polite"]').text()).toBe('No projects yet.')
+
+    const noInstructions = mountGrid({ projects: [solo], rows: [], assignments: {} })
+    expect(noInstructions.find('p[aria-live="polite"]').text()).toBe('No instructions yet.')
+
+    const searching = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+      searchQuery: 'zzz nothing matches this',
+    })
+    expect(searching.find('p[aria-live="polite"]').text()).toBe(
+      'No instructions match the current search.',
+    )
+    // The visible copy carries no live role of its own — the region
+    // is the announcement, the box is the sighted text.
+    expect(searching.find('.empty-state p').attributes('aria-live')).toBeUndefined()
+  })
+})

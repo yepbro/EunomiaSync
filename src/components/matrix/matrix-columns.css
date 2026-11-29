@@ -11,8 +11,11 @@
 /* ----- Project column headers (MAIN-028: state as icon + text; DB-041/042:
       a 1–6 character label next to the color, the full name only in the
       tooltip — kept also as a visually-hidden span for screen readers) ----
-      NB: `th` must keep its table-cell display (flex on the cell itself
-      breaks the table layout); the inner spans provide the two lines. --- */
+      NB: the header cell itself stays a block (since T-169 it is the
+      grid's FLOW-placed div[role="columnheader"] — a flex margin on
+      the window's first column sets it to its column's content x, and
+      flex on the cell would put the two lines side by side); the
+      inner spans provide the two lines. --- */
 
 .proj-line {
   display: flex;

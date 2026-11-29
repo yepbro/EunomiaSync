@@ -1,12 +1,23 @@
 /*
- * Matrix region (T-363): the mock-up's matrix-frame section
- * (docs/prototype/styles.css 282–381) ported verbatim with the
- * theme-token swap applied — the frame only: the scroll region, the
- * fixed table layout, the pinned header row (MAIN-010) and the pinned
- * first columns. The row/cell/column-header internals (styles.css
- * 382–898) belong to the cards T-364…T-367; the row-hover rule keeps
- * its .c-cell/.c-fill selectors from the reference (inert until those
- * cards render the classes — check (f) pins the section verbatim).
+ * Matrix region and grid scaffolding (T-363 region; T-169 grid): the
+ * mock-up's matrix-frame section (docs/prototype/styles.css 282–381)
+ * ported with the theme-token swap applied, REWRITTEN in T-169 for the
+ * virtualized grid — the reference styles a real <table> with sticky
+ * th/td cells; the virtualized grid renders a role=grid scroller with
+ * absolutely-placed row windows and sticky pinned cells, so the
+ * section's rules were re-based onto the grid's classes/roles (the
+ * declarations stay the reference's where a rule survives). The same
+ * file keeps the region box: .matrix-wrap is the shell's <main> slot
+ * (flex item between toolbar and sync panel, MAIN-025) that hosts the
+ * grid and the UI-012 empty states; the scroll region moved INTO the
+ * grid (the role=grid element itself).
+ *
+ * The row/cell/column-header internals (styles.css 382–898) belong to
+ * the cards T-364…T-367 (matrix-rows/cells/columns/states.css — their
+ * `tbody tr/td` selector paths were re-based onto the grid classes in
+ * the same change). The row-hover rule keeps its .c-cell/.c-fill
+ * selectors from the reference (inert until those cards render the
+ * classes — check (f) pins the section verbatim).
  *
  * One addition outside the section's range: the UI-012 empty states
  * (T-152). `.empty-state` is the reference's own box (styles.css
@@ -19,104 +30,168 @@
  * themes and the motion gate need no state-specific rules.
  */
 
-/* ----- Matrix region (MAIN-010: pinned header row and first columns) ---- */
+/* ----- Matrix region (the shell's <main> slot; MAIN-025) -------------- */
 
 .matrix-wrap {
   flex: 1 1 auto;
-  min-block-size: 0; /* allow the flex item to shrink so the table scrolls */
+  min-block-size: 0; /* allow the flex item to shrink inside the window */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* the grid scrolls; the region does not */
+  background: var(--page);
+}
+
+/* ----- The grid (role=grid scroller; MAIN-010 virtualized) ------------ */
+
+/* The grid element is the scroll region AND the WAI-ARIA focus
+   target (the grid pattern's focusable grid — the region <main> is
+   not focusable anymore; arrows scroll the focused container). It
+   flexes to its content and shrinks into the region: a short grid
+   (the empty states) sits in flow at its natural height, a tall one
+   (the L set) shrinks and scrolls here. */
+.matrix-grid {
+  flex: 0 1 auto;
+  min-block-size: 0;
   overflow: auto;
   background: var(--page);
 }
 
-.matrix-wrap:focus-visible {
+.matrix-grid:focus-visible {
   outline-offset: -2px;
 }
 
-.matrix {
-  table-layout: fixed;
-  inline-size: max-content;
-  min-inline-size: 100%;
-  border-collapse: separate; /* required for position:sticky cells */
-  border-spacing: 0;
-}
-
-.matrix .col-check {
-  width: var(--w-check);
-}
-.matrix .col-name {
-  width: var(--w-name);
-}
-.matrix .col-proj {
-  width: var(--w-proj);
-}
-
-.matrix th,
-.matrix td {
+/* Cells: the reference's th/td padding, and the flex centering the
+   old table-cell vertical-align provided. The project header cell
+   opts out — its two lines (label + status sub-line) stack. */
+.matrix-grid [role='row'] > * {
   padding: 3px 10px;
   font-weight: inherit;
   text-align: start;
+  display: flex;
+  align-items: center;
 }
 
-/* Header row: pinned to the top */
-.matrix thead th {
+.grid-head .c-proj {
+  display: block;
+}
+
+/* Header rowgroup: pinned to the top (MAIN-010) — one sticky box
+   instead of the reference's per-th stickiness. POSITIONING WRAPPER
+   ONLY: as a plain block it is one VIEWPORT wide, while the header
+   row inside spans the full content width — the row's own background
+   and border below are what the scrolled-under body cells actually
+   see past the first viewport (the reference carried both on every
+   thead th; that rule died with the table). */
+.grid-head {
   position: sticky;
   inset-block-start: 0;
   z-index: 20;
+}
+
+.grid-headrow {
   background: var(--surface-2);
   border-block-end: 1px solid var(--line);
 }
 
-/* Body cells */
-.matrix tbody th,
-.matrix tbody td {
-  border-block-end: 1px solid var(--border);
+/* Rows: the body windows are absolutely placed at their offsets (the
+   inline styles carry top/height/width from the virtualizer's items);
+   the header row is in flow inside the sticky head. Both are flex
+   rows: the pinned pair in flow, the project cells absolute in the
+   body and margin-placed in the header (their flow position sizes
+   the header row — absolute cells contribute no height, the
+   reference's two-line th did). */
+.matrix-row {
+  position: absolute;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: stretch;
 }
 
-/* First columns: pinned to the left (checkbox + instruction name) */
-.matrix .c-check {
+/* The body spacer is the absolute rows' containing block — without
+   it the rows resolve their offsets against the initial containing
+   block (the page), paint over the toolbar and never scroll. */
+.grid-body {
+  position: relative;
+}
+
+.grid-body .matrix-row {
+  border-block-end: 1px solid var(--border);
+  min-block-size: 28px; /* the row-height floor (MAIN-010; the inline
+                           height is exactly this value) */
+}
+
+/* Column widths: the reference's fixed colgroup widths became the
+   cells' own widths (the colgroup has no virtualized counterpart). */
+.c-check {
+  inline-size: var(--w-check);
+  flex: none;
+}
+
+.c-name {
+  inline-size: var(--w-name);
+  flex: none;
+}
+
+.c-proj {
+  inline-size: var(--w-proj);
+  flex: none;
+}
+
+/* First columns: pinned to the left (checkbox + instruction name) —
+   sticky within the scroller; every row renders them, so they stay
+   put whatever the column window shows. */
+.c-check {
   inset-inline-start: 0;
 }
 
-.matrix .c-name {
+.c-name {
   inset-inline-start: var(--w-check);
 }
 
-.matrix tbody .c-check,
-.matrix tbody .c-name {
+.grid-body .c-check,
+.grid-body .c-name {
   position: sticky;
   z-index: 10;
   background: var(--surface);
   border-inline-end: 1px solid var(--border);
 }
 
-.matrix thead .c-check {
+/* The header's pinned corners sit above the body's pinned cells
+   (the reference's z-order: thead 20/31/32 over tbody 10) and carry
+   the header's own opaque background — the sliding project headers
+   must disappear under them, and the sticky cells must cover the
+   body cells scrolling beneath (the reference's `thead th`
+   background fact). */
+.grid-head .c-check {
+  position: sticky;
   z-index: 32;
+  background: var(--surface-2);
   border-inline-end: 1px solid var(--border);
 }
 
-.matrix thead .c-name {
+.grid-head .c-name {
+  position: sticky;
   z-index: 31;
+  background: var(--surface-2);
   border-inline-end: 1px solid var(--border);
 }
 
 /* Visible divider between adjacent project column headers: the header
-   clusters (color + label + edit/menu icons) otherwise blend together */
-.matrix thead .c-proj + .c-proj {
+   clusters (color + label + edit/menu icons) otherwise blend together
+   (the DOM-adjacent cells are the column-adjacent ones — the window
+   renders them in column order). */
+.grid-head .c-proj + .c-proj {
   border-inline-start: 1px solid var(--line);
 }
 
-/* Row hover (sticky cells need a solid background to cover scrolled text) */
-.matrix tbody tr:hover .c-check,
-.matrix tbody tr:hover .c-name,
-.matrix tbody tr:hover .c-cell,
-.matrix tbody tr:hover .c-fill {
+/* Row hover (sticky cells need a solid background to cover scrolled
+   text) — the reference rule's selector path re-based onto the row
+   element. */
+.grid-body .matrix-row:hover .c-check,
+.grid-body .matrix-row:hover .c-name,
+.grid-body .matrix-row:hover .c-cell,
+.grid-body .matrix-row:hover .c-fill {
   background-color: var(--row-hover);
-}
-
-/* Row height: at least 28 px (MAIN-010) */
-.matrix tbody th,
-.matrix tbody td {
-  block-size: 28px;
 }
 
 /* Empty state (UI-012; styles.css 1093–1097, ported early — see the

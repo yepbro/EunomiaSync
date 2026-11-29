@@ -172,19 +172,20 @@ input[type='checkbox']:disabled {
 }
 
 /* Row drag-and-drop between sections
-   (--row-drop lives in base.css with the other decorative tints). */
-.matrix tbody tr:not(.row-heading) {
+   (--row-drop lives in base.css with the other decorative tints).
+   Selector path re-based onto T-169's grid row element. */
+.grid-body .matrix-row:not(.row-heading) {
   cursor: grab;
 }
 
-.matrix tbody tr.dragging {
+.grid-body .matrix-row.dragging {
   opacity: 0.5;
 }
 
-.matrix tbody tr.drop-target > .c-check,
-.matrix tbody tr.drop-target > .c-name,
-.matrix tbody tr.drop-target > .c-cell,
-.matrix tbody tr.drop-target > .c-fill {
+.grid-body .matrix-row.drop-target > .c-check,
+.grid-body .matrix-row.drop-target > .c-name,
+.grid-body .matrix-row.drop-target > .c-cell,
+.grid-body .matrix-row.drop-target > .c-fill {
   background-color: var(--row-drop);
 }
 

@@ -73,12 +73,13 @@ describe('App (the main-window shell, T-363)', () => {
 
   it('renders the seed library rows — no empty state once rows exist', async () => {
     const wrapper = await mountApp()
-    // T-364 renders the seed's library in the frame's tbody (9 headings
-    // + 24 instructions); the UI-012 empty state shows only when the
-    // row list is empty.
+    // T-364 renders the seed's library in the grid's body (9 headings
+    // + 24 instructions; the T-169 virtualized grid renders them as
+    // row windows — the 33-row seed fits the unmeasured top window);
+    // the UI-012 empty state shows only when the row list is empty.
     expect(wrapper.find('.empty-state').exists()).toBe(false)
-    expect(wrapper.findAll('.matrix tbody tr')).toHaveLength(33)
-    expect(wrapper.find('.matrix tbody .row-heading').text()).toContain('General')
+    expect(wrapper.findAll('.grid-body .matrix-row')).toHaveLength(33)
+    expect(wrapper.find('.grid-body .matrix-row.row-heading').text()).toContain('General')
   })
 
   it('imports no bindings module', () => {

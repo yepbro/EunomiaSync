@@ -4,22 +4,39 @@
 // (docs/prototype/index.html, e.g. 401–488 for a plain row, 1101–1121
 // for a hidden one, 1375–1391 for an empty instruction) as a component
 // — the row-selection checkbox, the name cell (edit pencil, empty
-// mark, variant chip, hidden chip) and one MatrixCell per project.
-// The hide/restore eye button is MAIN-012's behavior card's — the
-// demo injects it with JS; the skeleton renders the static markup.
-// CONTAINER-AGNOSTIC: props in (the row, the projects, the row's
-// assignments), one row's content out — the script never touches the
-// DOM order, so T-169 can re-host the row in a virtualized container.
+// mark, variant chip, hidden chip) and one MatrixCell per project
+// column. The hide/restore eye button is MAIN-012's behavior card's —
+// the demo injects it with JS; the skeleton renders the static markup.
+// SINCE T-169 (the virtualized grid) the row renders its CELLS — a
+// fragment of `div` ARIA-grid twins of the old `td`/`th`; the grid's
+// row element owns the positioned row box, the row-level classes
+// (row-hidden) and the aria-rowindex, so this component receives the
+// project COLUMN WINDOW (only the visible columns, each with its
+// absolute index and content x) instead of the whole project list.
+// The `row-hidden` styling keys on the row's own flag the grid puts
+// on the row element. CONTAINER-AGNOSTIC: props in, one row's cells
+// out — the script never touches the DOM order.
 import { useI18n } from 'vue-i18n'
 import MatrixCell from './MatrixCell.vue'
 import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
+/** One visible project column as the grid hands it to the row. */
+export type GridColumn = {
+  /** The column's project. */
+  readonly project: Project
+  /** The column's ABSOLUTE index (0-based, after the pinned pair). */
+  readonly index: number
+  /** The column's content x (the absolute-positioned cell's left). */
+  readonly x: number
+}
+
 defineProps<{
   /** The instruction row (name, text, variants, hidden flag). */
   readonly row: LibraryInstruction
-  /** The tracked projects: one cell each, in column order. */
-  readonly projects: readonly Project[]
+  /** The visible project columns (the grid's window), in column
+   *  order — one MatrixCell each. */
+  readonly columns: readonly GridColumn[]
   /** This row's cells keyed by project name (the seed matrix's row). */
   readonly rowAssignments: Readonly<Record<string, Assignment>>
 }>()
@@ -28,53 +45,54 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <tr :class="{ 'row-hidden': row.hidden }">
-    <td class="c-check">
-      <!-- Row selection (§7.4 bulk operations): renders unchecked — the
-           selection state is the matrix behavior card's; the toolbar
-           chip counts through App.vue. -->
-      <input
-        type="checkbox"
-        class="row-sel"
-        :aria-label="t('matrix.row.selectRow', { name: row.name })"
-      />
-    </td>
-    <th scope="row" class="c-name" :style="{ '--depth': row.depth }">
-      <span v-if="row.text === null" class="name-wrap" :title="t('matrix.row.emptyTitle')">
-        <button
-          type="button"
-          class="edit-btn"
-          :aria-label="t('matrix.row.editInstruction', { name: row.name })"
-        ></button>
-        <span class="empty-mark" aria-hidden="true"></span>
-        <span class="name name-empty">{{ row.name }}</span>
-        <span class="visually-hidden">{{ t('matrix.row.emptyMark') }}</span>
-      </span>
-      <span v-else class="name-wrap">
-        <button
-          type="button"
-          class="edit-btn"
-          :aria-label="t('matrix.row.editInstruction', { name: row.name })"
-        ></button>
-        <span class="name">{{ row.name }}</span>
-        <span
-          v-if="row.variants.length > 0"
-          class="chip"
-          :title="
-            t('matrix.row.variantChipTitle', { count: row.variants.length }, row.variants.length)
-          "
-        >
-          {{ row.variants.length }}
-        </span>
-        <span v-if="row.hidden" class="hidden-chip">{{ t('matrix.row.hiddenChip') }}</span>
-      </span>
-    </th>
-    <MatrixCell
-      v-for="project in projects"
-      :key="project.name"
-      :row="row"
-      :project="project"
-      :assignment="rowAssignments[project.name]"
+  <!-- The pinned check cell: the row-selection checkbox (§7.4 bulk
+       operations) — renders unchecked; the selection state is the
+       matrix behavior card's; the toolbar chip counts through App.vue. -->
+  <div role="gridcell" class="c-check" aria-colindex="1">
+    <input
+      type="checkbox"
+      class="row-sel"
+      :aria-label="t('matrix.row.selectRow', { name: row.name })"
     />
-  </tr>
+  </div>
+  <div role="rowheader" class="c-name" aria-colindex="2" :style="{ '--depth': row.depth }">
+    <span v-if="row.text === null" class="name-wrap" :title="t('matrix.row.emptyTitle')">
+      <button
+        type="button"
+        class="edit-btn"
+        :aria-label="t('matrix.row.editInstruction', { name: row.name })"
+      ></button>
+      <span class="empty-mark" aria-hidden="true"></span>
+      <span class="name name-empty">{{ row.name }}</span>
+      <span class="visually-hidden">{{ t('matrix.row.emptyMark') }}</span>
+    </span>
+    <span v-else class="name-wrap">
+      <button
+        type="button"
+        class="edit-btn"
+        :aria-label="t('matrix.row.editInstruction', { name: row.name })"
+      ></button>
+      <span class="name">{{ row.name }}</span>
+      <span
+        v-if="row.variants.length > 0"
+        class="chip"
+        :title="
+          t('matrix.row.variantChipTitle', { count: row.variants.length }, row.variants.length)
+        "
+      >
+        {{ row.variants.length }}
+      </span>
+      <span v-if="row.hidden" class="hidden-chip">{{ t('matrix.row.hiddenChip') }}</span>
+    </span>
+  </div>
+  <!-- One cell per VISIBLE column (the grid's window); each MatrixCell
+       carries its own absolute aria-colindex and content x. -->
+  <MatrixCell
+    v-for="column in columns"
+    :key="column.project.name"
+    :row="row"
+    :project="column.project"
+    :assignment="rowAssignments[column.project.name]"
+    :grid-column="{ index: column.index, x: column.x }"
+  />
 </template>

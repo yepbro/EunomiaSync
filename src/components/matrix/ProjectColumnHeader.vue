@@ -18,8 +18,13 @@
 // menu's select actions are the bulk-operations card's (§7.4, T-184 —
 // through the payload's onSelect seam); the skeleton writes nothing.
 // CONTAINER-AGNOSTIC: props in, one header cell out — no DOM-order
-// traversal.
-import { computed, inject, useTemplateRef } from 'vue'
+// traversal. SINCE T-169 the header renders the grid's header cell —
+// a `div[role="columnheader"]`, the ARIA-grid twin of the old `<th>`
+// (MAIN-010/NFR-022) — and takes the OPTIONAL `gridColumn` fact from
+// the grid (the column index for aria-colindex, the flex margin for
+// the row's flow placement); without it (the bare-mounted showcases
+// and specs) it renders the pre-T-169 static markup.
+import { computed, inject, useTemplateRef, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
 import { FloatingLayerKey, useFloatingLayer } from './floating'
@@ -28,6 +33,20 @@ import type { Project, ProjectStatus } from '../../stores/projects/types'
 const props = defineProps<{
   /** The column's project (the header shows its label, color, status). */
   readonly project: Project
+  /**
+   * The column's grid fact (T-169): the ABSOLUTE column index (for
+   * aria-colindex; 0-based, the grid adds the two pinned columns) and
+   * `inset` — the cell's flex margin-inline-start, non-zero for the
+   * window's first column only (the corner pair consumes the pinned
+   * strip, so the first header pushes itself to its column's content
+   * x; the following headers sit adjacent in flow). The headers are
+   * FLOW items, not absolute cells: the row's height must come from
+   * their two-line content (the reference's `th` sized the row;
+   * absolute cells contribute no height — the round-1 review's P2-3).
+   * Absent on bare mounts — the header then renders unpositioned,
+   * exactly the pre-T-169 markup.
+   */
+  readonly gridColumn?: { readonly index: number; readonly inset: number }
 }>()
 
 const { t } = useI18n()
@@ -127,10 +146,35 @@ const toggleMenu = (): void => {
 // narrow, since only two statuses draw an icon).
 const hasWarningIcon = (status: ProjectStatus): boolean =>
   status === 'external' || status === 'deleted'
+
+/**
+ * The header cell's grid placement (T-169): a flow item in the header
+ * row's flex line, pushed to its column's content x by the flex
+ * margin (the window's first column carries the whole pinned-strip
+ * offset; the rest sit adjacent at one column width apart). Flow, not
+ * absolute — the row's height must come from this cell's two-line
+ * content. Undefined on bare mounts (no grid fact): the header keeps
+ * the pre-T-169 static flow.
+ */
+const gridStyle = computed<CSSProperties | undefined>(() => {
+  const col = props.gridColumn
+  if (col === undefined) return undefined
+  return { marginInlineStart: `${col.inset}px` }
+})
 </script>
 
 <template>
-  <th scope="col" class="c-proj" :title="headerTitle">
+  <!-- The grid's header cell (T-169): the ARIA-grid twin of the old
+       <th> — role=columnheader, aria-colindex only under the grid,
+       margin-placed in the header row's flex line by the inline
+       style there. -->
+  <div
+    role="columnheader"
+    class="c-proj"
+    :aria-colindex="gridColumn === undefined ? undefined : gridColumn.index + 3"
+    :style="gridStyle"
+    :title="headerTitle"
+  >
     <span class="proj-line">
       <span class="proj-color" :style="{ '--c': project.color }" aria-hidden="true"></span>
       <span class="proj-label">{{ project.label }}</span>
@@ -215,7 +259,7 @@ const hasWarningIcon = (status: ProjectStatus): boolean =>
       {{ statusText }}
     </span>
     <!-- Bare-mount fallback (D-294 reading 3, the script comment): a
-         provided header renders nothing here — the frame's host does. -->
+         provided header renders nothing here — the grid's host does. -->
     <MatrixFloatingLayer v-if="bareHost && menuOpen" />
-  </th>
+  </div>
 </template>
