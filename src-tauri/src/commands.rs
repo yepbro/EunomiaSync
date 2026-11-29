@@ -2038,8 +2038,8 @@ enum UserStop {
 /// cancel point's stop also journals the run's `sync.run_cancelled`
 /// entry — info/user/skipped, the `sync_run` entity, `sync_run_id`
 /// set, no details — INSIDE this same transaction through
-/// `run_with_mirror` + `mirror.record` (D-228's buffer, flushed with
-/// the stop's own commit). The unmirrored shape is deliberate
+/// `run_with_mirror` + `journal_and_record` (D-228's buffer, flushed
+/// with the stop's own commit). The unmirrored shape is deliberate
 /// (D-051's policy table): the file log already carries this stop's
 /// own facade line (`logging::sync_run_aborted`'s info line with the
 /// class-only reason — a decision, not a failure), and a mirrored
@@ -2083,8 +2083,7 @@ async fn stop_run<R: Runtime>(
                     id: run_id.as_str(),
                 });
                 entry.sync_run_id = Some(run_id.as_str());
-                insert(tx, &entry).map_err(activity_log_to_app_error)?;
-                mirror.record(&entry);
+                journal_and_record(tx, &entry, mirror).map_err(activity_log_to_app_error)?;
             }
             Ok(())
         })
@@ -2159,8 +2158,7 @@ async fn stop_run_if_running<R: Runtime>(
                     path: None,
                     os_code,
                 });
-            eunomia_store::action_log::insert(tx, &entry).map_err(activity_log_to_app_error)?;
-            mirror.record(&entry);
+            journal_and_record(tx, &entry, mirror).map_err(activity_log_to_app_error)?;
             Ok(true)
         })
         .await
@@ -2390,6 +2388,54 @@ pub(crate) fn rejected_field(field: &str, value: &str, reason: &str) -> AppError
     error.params.insert("value".to_owned(), value.to_owned());
     error.params.insert("reason".to_owned(), reason.to_owned());
     error
+}
+
+/// The one journaling entry point (T-391, the T-324 round-1 review's
+/// P2-1 follow-up, D-228's recorded pairing hole): a journaled
+/// operation inserts its row through [`insert`](eunomia_store::action_log::insert)
+/// AND records the entry into the transaction's
+/// [`MirrorBuffer`](crate::logging::MirrorBuffer) as ONE pair — the
+/// manual two-line shape it replaced let a site do half a pair (a row
+/// without its mirror, or a mirror without its row); a site routing
+/// through here physically cannot. The guarantee is scoped honestly:
+/// the raw [`insert`] stays reachable by design (the deliberate
+/// non-sites below), so an insert-WITHOUT-record site remains
+/// writable — the structural pins hold the record half (the unity
+/// pin's spelling) and the order (the failure-arm pin), not the row
+/// half; that residual gap is recorded in D-291's blind-spot list,
+/// and a new app-layer site reaching for the raw [`insert`] for a
+/// PAIR is the review-visible drift the pins deliberately do not
+/// cover. The order is the sites' existing one — insert, THEN
+/// record: a failed insert surfaces through `?` before the record
+/// runs, so the buffer never holds an entry for a row that does not
+/// exist (the executor's flush would emit a mirror line naming a
+/// non-row — D-051's lie, one layer earlier). The record itself only
+/// buffers: the flush still happens exclusively after the commit,
+/// executor-owned (D-228's boundary, unchanged). Returns
+/// [`insert`]'s own `Result` — the rowid and the store error
+/// verbatim — so every caller keeps its existing error mapping
+/// (`activity_log_to_app_error` at the app-layer sites, the
+/// `journal.failures` swallow in `sync_phase4`) and every diagnostic
+/// text stays byte-identical. Not every journal insert pairs (the
+/// recovery sweep's deliberately unmirrored `sync.run_interrupted`,
+/// D-244 — store-side, below the buffer's app-layer home; the tests'
+/// fixture seeds): those stay on the raw [`insert`], and this
+/// helper's doc is the record of why. `pub(crate)`: the pairing
+/// contract spans the app layer — every PAIRING site routes through
+/// here, several indirectly through the in-transaction helpers that
+/// are themselves callers (`register_project`, `journal_instruction`,
+/// `headings::journal`, `assignments::journal`,
+/// `variants::journal_variant`; the structural unity pin in
+/// `ipc_tests.rs` holds the one-record-spelling claim, and a closure
+/// that journals nothing correctly reaches neither).
+pub(crate) fn journal_and_record(
+    transaction: &rusqlite::Transaction<'_>,
+    entry: &LogEntry<'_>,
+    mirror: &mut logging::MirrorBuffer,
+) -> Result<i64, StorageError> {
+    let id = insert(transaction, entry)?;
+    mirror.record(entry);
+    Ok(id)
 }
 
 /// Maps a store failure of the `activity_list` read onto the §7.10
@@ -2641,7 +2687,8 @@ async fn settings_set_impl<R: Runtime>(
                     kind: EntityType::Setting,
                     id: key.as_str(),
                 });
-                insert(transaction, &entry).map_err(activity_log_to_app_error)?;
+                journal_and_record(transaction, &entry, mirror)
+                    .map_err(activity_log_to_app_error)?;
                 // The journal call maps through the action-log
                 // mapper, not the settings one: the two error
                 // families are not interchangeable, and the
@@ -2649,13 +2696,6 @@ async fn settings_set_impl<R: Runtime>(
                 // failure out of the settings fallback's
                 // `other.to_string()` (whose `Display` can embed
                 // stored text — SEC-008's os_message surface).
-                // The T-324/D-228 mirror contract: record inside the
-                // transaction, flush only after the commit — a no-op
-                // for this info+user+ok shape (the journal already
-                // holds it; `mirror_level` decides at flush), and the
-                // single place a future level/visibility change
-                // would pick up its mirroring.
-                mirror.record(&entry);
             }
             // The applied state, read in the same transaction: the
             // answer describes exactly what committed.
@@ -4115,11 +4155,7 @@ pub(crate) fn register_project(
         id: created.id.as_str(),
     });
     entry.project_id = Some(created.id.as_str());
-    insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-    // The T-324/D-228 mirror contract: record inside the transaction,
-    // flush only after the commit (info+user+ok is the unmirrored
-    // shape today).
-    mirror.record(&entry);
+    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
     // The row and its entry both exist (uncommitted): its color is
     // occupied from here on — recorded only now, so every recorded
     // color belongs to a fully written row whatever failed earlier.
@@ -4500,11 +4536,7 @@ async fn exclusion_remove_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Res
             entry.details = Some(Details::File {
                 path: PathBuf::from(&exclusion.path),
             });
-            insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-            // The T-324/D-228 mirror contract: record inside the
-            // transaction, flush only after the commit (info+user+ok
-            // is the unmirrored shape today).
-            mirror.record(&entry);
+            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
             Ok(())
         })
         .await
@@ -4807,11 +4839,7 @@ async fn projects_reorder_impl<R: Runtime>(
             entry.details = Some(Details::Bulk {
                 changed: u64::try_from(changed).expect("a table wider than u64 rows is impossible"),
             });
-            insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-            // The T-324/D-228 mirror contract: record inside the
-            // transaction, flush only after the commit (info+user+ok
-            // is the unmirrored shape today).
-            mirror.record(&entry);
+            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
             Ok(())
         })
         .await
@@ -6419,13 +6447,7 @@ fn journal_instruction(
         kind: EntityType::Instruction,
         id: instruction_id,
     });
-    insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-    // The T-324/D-228 mirror contract: record inside the transaction,
-    // flush only after the commit — a no-op for this info+user+ok
-    // shape (the journal already holds it; `mirror_level` decides at
-    // flush), and the single place a future level/visibility change
-    // would pick up its mirroring.
-    mirror.record(&entry);
+    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
     Ok(())
 }
 

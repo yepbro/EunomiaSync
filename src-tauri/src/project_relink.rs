@@ -47,15 +47,14 @@
 //! while a sync holds the global `sync_running` flag, the command
 //! answers the typed `E_SYNC_RUNNING` refusal and writes nothing.
 
-use eunomia_store::action_log::{
-    Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert,
-};
+use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
 use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
 use crate::commands::{
-    activity_log_to_app_error, bounded_echo, managed_db, projects_store_to_app_error,
-    reject_during_sync, rejected_field, rejected_non_utf8_path, repo_lookup_failed,
+    activity_log_to_app_error, bounded_echo, journal_and_record, managed_db,
+    projects_store_to_app_error, reject_during_sync, rejected_field, rejected_non_utf8_path,
+    repo_lookup_failed,
 };
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
@@ -279,11 +278,7 @@ async fn project_relink_impl<R: Runtime>(
                 id: relinked.id.as_str(),
             });
             entry.project_id = Some(relinked.id.as_str());
-            insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-            // The T-324/D-228 mirror contract: record inside the
-            // transaction, flush only after the commit (info+user+ok
-            // is the unmirrored shape today).
-            mirror.record(&entry);
+            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
             Ok(true)
         })
         .await?;

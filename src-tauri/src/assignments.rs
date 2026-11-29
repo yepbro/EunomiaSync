@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 
 use eunomia_core::library_validators::{LibraryFieldError, validate_variant_text};
 use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert,
+    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 use eunomia_store::library::{
     Assignment, AssignmentTarget, ItemKind, LibraryError, NewAssignment, VariantState, assign,
@@ -33,7 +33,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{activity_log_to_app_error, managed_db, projects_store_to_app_error};
+use crate::commands::{
+    activity_log_to_app_error, journal_and_record, managed_db, projects_store_to_app_error,
+};
 use crate::db;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
@@ -304,8 +306,7 @@ fn journal(
     });
     entry.project_id = project_id;
     entry.details = Some(Details::Bulk { changed });
-    insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-    mirror.record(&entry);
+    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
     Ok(())
 }
 

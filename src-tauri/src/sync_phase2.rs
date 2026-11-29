@@ -164,7 +164,6 @@ use eunomia_core::project::{BaseName, ProjectId, Scheme};
 use eunomia_fs::backup::{BackupCopy, BackupError, BackupOutcome, BackupTarget};
 use eunomia_store::action_log::{
     Action, Details, Entity, EntityType, FailureCode, Level, LogEntry, Outcome, Visibility,
-    insert as insert_journal_entry,
 };
 use eunomia_store::backup_records::{
     BackupRecordStatus, CheckedCopy, NewBackupRecord, insert as insert_record, last_checked,
@@ -463,9 +462,8 @@ where
                         entry.details = record.copy_path.as_deref().map(|copy| Details::File {
                             path: copy.to_path_buf(),
                         });
-                        insert_journal_entry(transaction, &entry)
+                        crate::commands::journal_and_record(transaction, &entry, mirror)
                             .map_err(activity_log_to_app_error)?;
-                        mirror.record(&entry);
                     }
                     Ok(())
                 })
@@ -627,8 +625,8 @@ where
                                 path: Some(failed_source.clone()),
                                 os_code: failed_os_code,
                             });
-                    insert_journal_entry(transaction, &entry).map_err(activity_log_to_app_error)?;
-                    mirror.record(&entry);
+                    crate::commands::journal_and_record(transaction, &entry, mirror)
+                        .map_err(activity_log_to_app_error)?;
                     Ok(())
                 })
                 .await;

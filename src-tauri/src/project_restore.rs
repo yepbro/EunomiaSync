@@ -37,15 +37,13 @@
 //!
 //! [`path_key`]: eunomia_store::projects::Project::path_key
 
-use eunomia_store::action_log::{
-    Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert,
-};
+use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
 use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
 use crate::commands::{
-    activity_log_to_app_error, managed_db, projects_store_to_app_error, reject_during_sync,
-    rejected_field,
+    activity_log_to_app_error, journal_and_record, managed_db, projects_store_to_app_error,
+    reject_during_sync, rejected_field,
 };
 use crate::errors::AppError;
 use crate::file_watch;
@@ -195,11 +193,7 @@ async fn project_restore_impl<R: Runtime>(
                 id: restored.id.as_str(),
             });
             entry.project_id = Some(restored.id.as_str());
-            insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-            // The T-324/D-228 mirror contract: record inside the
-            // transaction, flush only after the commit (info+user+ok
-            // is the unmirrored shape today).
-            mirror.record(&entry);
+            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
             Ok(true)
         })
         .await?;

@@ -40552,3 +40552,196 @@ vitest "+2" — one test was added, corrected to "+1". Declined: none.
 The re-run after the fixes: fmt, clippy -D warnings, the lib test
 target, the store's backup_records target, doc tests, typecheck, lint,
 format:check, vitest — all exit 0.
+
+### D-291 — T-391: the journal↔mirror pairing becomes structural — one `journal_and_record` entry point, all 22 sites migrated — 2026-11-28
+
+Source: T-324's round-1 review P2-1 (deepseek, the pairing hole D-228
+recorded as the follow-up: "a `journal_and_record` pairing helper is
+the recorded follow-up if the insert↔record pairing ever needs to
+become structural") — the owner took the full migration
+(2026-11-28). The gap: every journaling site spelled the pair by hand
+(`insert(tx, &entry).map_err(...)?;` + `mirror.record(&entry);`),
+adjacent lines with nothing structural tying them — a site could
+write the row and forget the mirror, or record a mirror for an insert
+that failed, and nothing but review would see it. New journaling
+sites keep arriving (D-244's sweep landed after the card was filed),
+so each future site was a fresh chance at the half-pair.
+
+Readings (all verified before coding, rule 1):
+
+- _The signature._ `pub(crate) fn journal_and_record(transaction:
+&rusqlite::Transaction<'_>, entry: &eunomia_store::action_log::LogEntry<'_>,
+mirror: &mut logging::MirrorBuffer) -> Result<i64, StorageError>` —
+  the review's designed three-parameter shape with the return type
+  the sites' own mechanics dictate: the helper forwards
+  [`insert`]'s own `Result` (rowid, store error) VERBATIM and does
+  NOT fold the error into `AppError`. Two facts forced this. First,
+  every existing site maps through `activity_log_to_app_error` AT the
+  call site — keeping the mapping there means every diagnostic stays
+  byte-identical with zero mapper churn (the mapper imports remain
+  used at the 20 app-layer sites; the two `sync_phase4` sites never
+  mapped — they keep their own `StorageError` swallow). Second, `AppError` has no `Display`
+  (errors.rs:293 — a localization contract, not a Rust error type),
+  so an `AppError`-returning helper would have forced a rewrite of
+  `sync_phase4`'s two `journal.failures` texts
+  (`format!("...: {error}")` formats the `StorageError`'s Display
+  today; those strings are unpinned but byte-identity beats an
+  unpinned rewrite). The i64 rowid flows through for the same
+  honesty — it is `insert`'s own contract, and the ipc tests'
+  fixture seeds (which restamp `ts` by rowid) keep using the raw
+  insert anyway.
+- _The order._ insert, THEN record, with the `?` between — the order
+  every one of the sites already had; the helper adds nothing new,
+  it freezes what exists. The refused arm is the observable half:
+  a failed insert surfaces before the record runs, so the buffer
+  never holds an entry for a row that does not exist (a commit after
+  a swallowed refusal would otherwise emit a mirror line naming a
+  non-row — D-051's lie, one layer earlier than the rollback case
+  T-324 pinned).
+- _The home._ commands.rs, immediately before
+  `activity_log_to_app_error` — the app layer's journaling house: the
+  in-transaction journal helpers (`journal_instruction`,
+  `register_project`) live there, and every journaling call site
+  already imports from `crate::commands` (`sync_phase0`/`sync_phase1`,
+  `db_verify`, `scan`, the ipc tests' seeding closures; the
+  T-378/T-386 home precedent). `logging.rs` was declined on
+  layering: it is the buffer's home and the LOWER layer — hosting the
+  pairing entry point there would not add a commands import (the
+  shipped helper calls no mapper), but it would put the app layer's
+  journaling seam below the command layer that owns its error
+  currency, and it would split the journaling family's house for no
+  gain. The store crate was never a candidate (D-228's freeze
+  posture: the buffer, the avatar and the flush live in the app
+  layer).
+
+The inventory (grep-verified, the card's 22 confirmed exactly): the
+22 production pairs are `commands` ×7 (the sync_cancel wrapper, the
+`stop_run_if_running` abort wrapper, `settings_set`'s per-key loop,
+`register_project`, the exclusion removal, the reorder Bulk entry,
+`journal_instruction`), `scan`'s duplicate-lift, the three
+in-transaction journal helpers' bodies (`headings::journal`,
+`assignments::journal`, `variants::journal_variant`),
+`project_update`/`restore`/`archive`/`relink`, `db_verify`'s
+violation entry, `sync_phase0`'s run opener, `sync_phase1`'s
+DiskFull abort, `sync_phase2`'s copy-pass entry and BackupFailed
+abort, `sync_phase4`'s per-project result and run summary. The two
+`sync_phase4` sites keep their match shape — the helper call IS the
+scrutinee now, `written` still counts only the Ok arm, the
+`journal.failures` swallow and the liveness probe are untouched, and
+the failure texts stay byte-identical (the helper forwards the
+`StorageError` whose Display those formats print). The three
+executor-acceptance pairs in `db_tests.rs` (the T-324 trio) migrated
+too — the full-migration reading; their oracles (recorder counts,
+journal rows) are untouched and now exercise the helper + executor
+composition. The comments stating the T-324/D-228 mirror contract at
+each site left with the mechanism (rule 11): the contract now lives
+in the helper's doc; site-specific notes stayed (the round-1 review
+caught one straggler — `stop_run`'s mechanism note still named
+`mirror.record`; rewired onto `journal_and_record`).
+
+The deliberate non-sites (recorded so the unity pin's zero elsewhere
+is honest): the recovery sweep's `sync.run_interrupted` entry
+(`sync_runs.rs`, the store) is UNMIRRORED BY OWNER RULING (D-244 —
+the file log carries the death through its own count line) and lives
+below the buffer's app-layer home besides — it stays on the raw
+insert; the tests' insert-only fixture seeds (`ipc_tests`' four raw
+insert statements — a recovery-test seed loop, the shared seeding
+helper, an inline test seed, the corpse seed at the sweep test —
+plus `startup_tests`, `project_restore_tests`,
+`project_relink_tests`) are insert-only
+with no mirror half — not pairs; `logging.rs`'s cfg(test)
+`buffer.record` ×3 drive the buffer in isolation with no insert —
+not pairs.
+
+Tests: the structural unity pin in `ipc_tests.rs` (the T-386/D-274
+shape: `workspace_rust_sources()` + `strip_comments`, the
+`*_tests.rs` FILE-NAME exemption, `PathBuf` comparison): the needle
+is the record half of the pair, `mirror.record(` — the manual
+pairing's invariable spelling across the migrated sites (the closure
+parameter is named `mirror` at every one) — exactly one, in
+commands.rs, the helper's body. Comments are stripped, so the doc
+mentions of the contract never match. Recorded blind spots (the
+D-286 discipline): a site naming its buffer binding something else
+(`buf.record(`) or a fully-qualified `MirrorBuffer::record` slips
+the needle — widening needs a recorded ruling, not a silent edit.
+The structural coverage is the RECORD half and the ORDER, not the
+row half: an insert-without-record site stays writable (the raw
+`insert` is deliberately reachable for the non-sites above), and the
+round-1 review's offered twin pin on the insert spelling was
+DECLINED — `insert(` is ubiquitous in Rust (`error.params.insert`,
+the collections' `insert`), so a text needle false-positives exactly
+as D-286's declined `try_into` needle did; the residual gap is
+review-visible and recorded here rather than pinned noisily.
+The behavioral failure-arm pin in `db_tests.rs`
+(`an_insert_failure_records_no_mirror_entry`): a BEFORE INSERT
+trigger refuses the insert (the project_restore_tests shape), the
+operation swallows the helper's error and commits — the journal
+holds no row AND the recorder holds no line, because the helper's
+`?` kept the buffer empty. The T-324 trio plus `logging`'s and
+`sync_phase4`'s existing mirror/journal pins stayed green untouched
+(behavior identical — the pins themselves are the proof).
+
+Mutations, each reverted sha-verified byte-identical: M1 — a site
+re-inlined (`project_update`'s pair spelled by hand again) → the
+unity pin red naming the second home (the ТЗ's own drift scenario);
+M2 — the helper's record line dropped → BOTH the unity pin (the
+count 1 → 0) and the commit acceptance test (no emission) red; M3 —
+the pairing order swapped (record before insert) → EXACTLY the new
+failure-arm pin red, with the ghost line visible in the assert
+message (an emission for `t391-refused-insert-project`, a row the
+trigger refused), while the rollback, commit and busy tests stay
+green — the entry is identical either way, only the refused arm
+observes the order, which is why the pin's doc says it is the order's
+mutation target. Procedural note for the record: the M2 hash was
+captured in the same parallel tool batch as the mutation edit and
+raced it (the snapshot caught the mutated bytes — diagnosing cost a
+false "restore residue" alarm); hashes and mutations are sequenced
+from here on (M1 and M3 ran sequentially and verified clean).
+
+Checks (exit-code gated, CARGO_BUILD_JOBS=2): fmt --check, clippy
+--workspace --all-targets -D warnings, the workspace test battery
+(`--test-threads=4`), doc tests (D-195). No wire shape, binding, or
+mock change (the store's `insert` signature is untouched; the
+frontend untouched; no pnpm checks — stated, not run).
+
+Round-1 review addendum (deepseek-v4.1-flash, ONE round per the
+session rule — ACCEPT WITH FIXES, no P0/P1, 2×P2 + 5×P3, report
+/tmp/opencode/t-391/review-r1.md; the reviewer re-verified the
+battery on the app crate — fmt, clippy, 1086 lib tests, 100 doc
+tests — and reasoned the mutations against the code, read-only). All
+seven findings taken by amend, none behavioral:
+
+- F1 (P2): `stop_run`'s mechanism doc still named
+  `run_with_mirror` + `mirror.record` — the one per-site comment the
+  migration missed, contradicting this entry's own "the comments
+  left with the mechanism" claim; rewired onto `journal_and_record`
+  and the claim qualified above.
+- F2 (P2): the helper doc's "every future journaling site now
+  physically cannot" and "every `run_with_mirror` site routes
+  through here" overstated what the code and pins enforce (the raw
+  insert stays reachable by design; the pins hold the record half
+  and the order, not the row half; several sites route indirectly
+  through the in-transaction helpers) — both sentences scoped to the
+  truth, and the residual insert-only gap recorded in the blind-spot
+  list with the declined twin-needle reason (above).
+- F3 (P3): "mapper imports remain used at all 22 sites" was off by
+  two — the `sync_phase4` sites never mapped; corrected.
+- F4 (P3): the recorded home rationale named a dependency that does
+  not exist (the helper calls no mapper); replaced with the real one
+  (the journaling family's house and the caller-import precedent).
+- F5 (P3): the non-site enumeration missed `startup_tests`' seed and
+  under-counted `ipc_tests`' raw inserts (four, not three);
+  corrected.
+- F6 (P3): the failure-arm pin's premise was inferred (the empty
+  journal proves the refusal only indirectly); the helper's `Err` is
+  now asserted literally, and the pin's doc states its two
+  dependencies (the literal refusal assert; the warn-shape mirror
+  policy the no-line oracle relies on, cross-pinned by the logging
+  suite). M3's proof stands unchanged — under the order swap the
+  refusal still happens (the new assert passes) and the ghost line
+  still reddens the emptiness assert.
+- F7 (P3): ARCHITECTURE.md still named `settings_set`'s journal
+  mechanism as `insert`; rewired onto the shared pair.
+
+Declined: none. Battery re-run green after the fixes (below), and
+the amended commit message carries this round.

@@ -196,14 +196,14 @@ use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
 use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert,
+    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 
 use crate::commands::{
     AddedProject, ColorOccupancy, ExistingProject, ProjectFields, Registered, WriteDefaults,
-    activity_log_to_app_error, managed_db, probe_target_name, projects_store_to_app_error,
-    register_project, reject_during_sync, rejected_field, repo_lookup_failed,
-    settings_cell_to_app_error, sync_running_refusal, write_access_warning,
+    activity_log_to_app_error, journal_and_record, managed_db, probe_target_name,
+    projects_store_to_app_error, register_project, reject_during_sync, rejected_field,
+    repo_lookup_failed, settings_cell_to_app_error, sync_running_refusal, write_access_warning,
 };
 use crate::db;
 use crate::errors::{AppError, ErrorCode, ErrorDetails};
@@ -1216,11 +1216,8 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                     // transaction; the unreachable duplicate arm has no
                     // row to name.
                     lifted.project_id = created_id.as_deref();
-                    insert(transaction, &lifted).map_err(activity_log_to_app_error)?;
-                    // The T-324/D-228 mirror contract: record inside
-                    // the transaction, flush only after the commit
-                    // (info+user+ok is the unmirrored shape).
-                    mirror.record(&lifted);
+                    journal_and_record(transaction, &lifted, mirror)
+                        .map_err(activity_log_to_app_error)?;
                     slots.push(slot);
                     continue;
                 }

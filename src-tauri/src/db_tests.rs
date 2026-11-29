@@ -3329,10 +3329,10 @@ fn a_rolled_back_operation_leaves_no_mirror_line_and_no_journal_row() {
             path: None,
             os_code: None,
         });
-        eunomia_store::action_log::insert(tx, &entry).map_err(activity_log_to_app_error)?;
+        crate::commands::journal_and_record(tx, &entry, mirror)
+            .map_err(activity_log_to_app_error)?;
         // The entry is buffered, NOT mirrored: a direct mirror call
         // here is the bug the buffer exists for.
-        mirror.record(&entry);
         // A non-busy failure: the first attempt is the verdict.
         Err::<(), _>(AppError::new(crate::errors::ErrorCode::Validation))
     }))
@@ -3392,8 +3392,8 @@ fn a_committed_operation_mirrors_exactly_one_line_per_journal_entry() {
         });
         entry.project_id = Some(PROJECT_ID);
         entry.sync_run_id = Some(RUN_ID);
-        eunomia_store::action_log::insert(tx, &entry).map_err(activity_log_to_app_error)?;
-        mirror.record(&entry);
+        crate::commands::journal_and_record(tx, &entry, mirror)
+            .map_err(activity_log_to_app_error)?;
         Ok(())
     }))
     .expect("the journaling operation must commit");
@@ -3467,10 +3467,10 @@ fn a_busy_retry_flushes_only_the_successful_attempt() {
         });
         entry.project_id = Some(PROJECT_ID);
         entry.sync_run_id = Some(RUN_ID);
-        eunomia_store::action_log::insert(tx, &entry).map_err(activity_log_to_app_error)?;
         // BOTH attempts record: the first attempt's buffer must die
         // with its rollback for the count below to stay one.
-        mirror.record(&entry);
+        crate::commands::journal_and_record(tx, &entry, mirror)
+            .map_err(activity_log_to_app_error)?;
         if attempt == 0 {
             // A busy failure the way a failed statement would report
             // it: the real SQLite code through the shared classifier.
@@ -3504,6 +3504,90 @@ fn a_busy_retry_flushes_only_the_successful_attempt() {
         1,
         "exactly one mirror line despite two recording attempts — the failed attempt's \
          buffer died with its rollback (T-324/D-228), got: {lines:?}"
+    );
+    drop(db);
+}
+
+/// The pairing helper's failure arm (T-391): a REFUSED journal insert
+/// must leave the transaction's mirror buffer empty — the helper's
+/// `?` between insert and record is the whole guarantee. A buffer
+/// entry for a row that never existed would surface as a mirror line
+/// naming a non-row once the transaction commits (D-051's lie, one
+/// layer earlier than the rollback half above), so the staged refusal
+/// here is the mutation target: the record-before-insert pairing
+/// order reddens exactly this test, while the commit half above stays
+/// green (the entry is identical either way — only the refused arm
+/// observes the order). The refusal is a BEFORE INSERT trigger on the
+/// journal table (the project_restore_tests shape); the operation
+/// swallows the helper's error and commits, and an empty buffer
+/// flushes nothing. Two stated dependencies: the refusal itself is
+/// asserted literally (the helper's `Err` — without that assert the
+/// empty journal would prove too much, passing also if the insert
+/// never ran), and the no-mirror-line oracle relies on the entry's
+/// warn shape being one the mirror policy echoes (`mirror_level`'s
+/// (Warn, ·, ·) → WARN, cross-pinned by the logging suite) — an
+/// unmirrored shape would make the ghost record invisible and this
+/// pin vacuous.
+#[test]
+fn an_insert_failure_records_no_mirror_entry() {
+    use eunomia_store::action_log::{
+        Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
+    };
+    const RUN_ID: &str = "t391-refused-insert-run";
+    const PROJECT_ID: &str = "t391-refused-insert-project";
+
+    let (_db_temp, db) = mirror_probe_db();
+    let trigger_db = db.clone();
+    async_runtime::block_on(trigger_db.run(|tx| {
+        tx.execute_batch(
+            "CREATE TRIGGER reject_journal_insert_t391 BEFORE INSERT ON action_log
+             BEGIN SELECT RAISE(ABORT, 'test: reject'); END;",
+        )
+        .map_err(sqlite_error_to_app_error)
+    }))
+    .expect("staging the trigger must work");
+
+    let run_db = db.clone();
+    async_runtime::block_on(run_db.run_with_mirror(move |tx, mirror| {
+        let mut entry = LogEntry::new(
+            Action::SyncProjectResult,
+            Level::Warn,
+            Visibility::User,
+            Outcome::Skipped,
+        );
+        entry.entity = Some(Entity {
+            kind: EntityType::Project,
+            id: PROJECT_ID,
+        });
+        entry.project_id = Some(PROJECT_ID);
+        entry.sync_run_id = Some(RUN_ID);
+        // The refused insert surfaces — asserted, so the empty-journal
+        // asserts below stand on the pinned premise, not on an
+        // assumed one; the closure swallows it and commits whatever
+        // else it wrote (here: nothing) — the commit must not emit a
+        // mirror line for the non-row.
+        let outcome = crate::commands::journal_and_record(tx, &entry, mirror);
+        assert!(
+            outcome.is_err(),
+            "the trigger must refuse the insert: {outcome:?}"
+        );
+        Ok(())
+    }))
+    .expect("the swallowing operation must commit");
+
+    // The journal half: the row the trigger refused does not exist.
+    let journal = journal_recent(&db);
+    assert!(
+        journal.is_empty(),
+        "the refused insert leaves no journal row, got: {journal:?}"
+    );
+    // The mirror half: no line names the non-row — the buffer stayed
+    // empty because the helper records only after insert's Ok.
+    let lines = mirror_lines_for(RUN_ID);
+    assert!(
+        lines.is_empty(),
+        "a refused insert must record no mirror entry (the pairing \
+         order: insert, then record), got: {lines:?}"
     );
     drop(db);
 }

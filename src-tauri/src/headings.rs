@@ -28,7 +28,7 @@ use eunomia_core::library::{HeadingLevel, InstructionState, LibraryItem as CoreL
 use eunomia_core::library_validators::{LibraryFieldError, validate_heading_title};
 use eunomia_core::reorder::{ReorderError, move_branch, move_range};
 use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert,
+    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 use eunomia_store::library::{
     ItemKind, ItemScope, ItemState, ItemUpdate, LibraryError, LibraryItem, NewLibraryItem,
@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{activity_log_to_app_error, managed_db, wire_i32};
+use crate::commands::{activity_log_to_app_error, journal_and_record, managed_db, wire_i32};
 use crate::db;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
@@ -457,8 +457,7 @@ fn journal(
         id: entity_id,
     });
     entry.details = details;
-    insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-    mirror.record(&entry);
+    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
     Ok(())
 }
 

@@ -523,9 +523,8 @@ where
                             path: None,
                             os_code: None,
                         });
-                eunomia_store::action_log::insert(transaction, &entry)
+                crate::commands::journal_and_record(transaction, &entry, mirror)
                     .map_err(crate::commands::activity_log_to_app_error)?;
-                mirror.record(&entry);
                 Ok(())
             })
             .await?;

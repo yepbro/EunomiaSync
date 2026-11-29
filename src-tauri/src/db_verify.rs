@@ -121,9 +121,7 @@ use tauri::{AppHandle, Runtime};
 use crate::commands::managed_db;
 use crate::db::sqlite_error_to_app_error;
 use crate::errors::AppError;
-use eunomia_store::action_log::{
-    self, Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
-};
+use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
 
 // ---------------------------------------------------------------------------
 // The wire answer (§7.10)
@@ -678,8 +676,8 @@ fn journal_violation(
         id: entity_id.as_str(),
     });
     entry.project_id = violation.project_id.as_deref();
-    action_log::insert(transaction, &entry).map_err(crate::commands::activity_log_to_app_error)?;
-    mirror.record(&entry);
+    crate::commands::journal_and_record(transaction, &entry, mirror)
+        .map_err(crate::commands::activity_log_to_app_error)?;
     Ok(())
 }
 

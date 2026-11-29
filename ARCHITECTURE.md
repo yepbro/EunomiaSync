@@ -1174,8 +1174,9 @@ lives in the same module since T-029: `cleanup(conn, limits, now)`
 enforces the §6.4 "Log and runs" row over the caller's transaction
 (see the Database section above for the full semantics and the
 startup wiring). The first producer is wired (T-030): `settings_set`
-writes its `settings.changed` entries through `insert` inside the
-operation's transaction and records them into its mirror buffer (a
+writes its `settings.changed` entries through the shared
+`journal_and_record` pair inside the operation's transaction (T-391)
+and records them into its mirror buffer (a
 no-op flush for the info+user+ok shape, per
 the policy above); the fail-then-log half stays with the first
 operation that fails after writing — its error entry rides the next

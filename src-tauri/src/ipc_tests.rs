@@ -1160,6 +1160,76 @@ fn the_wire_count_labels_survive_verbatim_at_their_call_sites() {
 }
 
 #[test]
+fn the_journal_and_record_pair_has_one_spelling_in_the_workspace() {
+    // The structural unity pin (T-391, the T-386 one-spelling law
+    // applied to the journal↔mirror pairing, D-228's recorded
+    // follow-up): a journaled operation inserts its row AND records
+    // the entry into the transaction's mirror buffer as ONE pair
+    // through `commands::journal_and_record` — the manual two-line
+    // shape it replaced let a site do half a pair, and a re-inlined
+    // pair is the drift class this pin exists to catch (a future
+    // site writing the row and the mirror by hand). Arrange & Act:
+    // every workspace `.rs` source (comments stripped — the shared
+    // reader, D-263's CRLF-safe fold). The `*_tests.rs` exemption is
+    // the house's FILE-NAME rule, and this pin's needle text lives
+    // in none of the scanned production files' comments that matter
+    // — comments are stripped, so a doc mention of the contract
+    // never matches. The needle is the record half of the pair,
+    // `mirror.record(` — the manual pairing's invariable spelling
+    // across the 22 migrated sites (the closure parameter is named
+    // `mirror` at every one; the helper's own body is the one
+    // remaining spelling). Recorded blind spots (the T-386/D-286
+    // discipline): a site naming its buffer binding something else
+    // (`buf.record(`) or calling `MirrorBuffer::record`
+    // fully-qualified slips this needle — widening it needs a
+    // recorded ruling, not a silent edit. An insert-only site is
+    // NOT the drift class and rightly never matches: the recovery
+    // sweep's deliberately unmirrored `sync.run_interrupted` entry
+    // (D-244, store-side, below the buffer's app-layer home) and
+    // the tests' fixture seeds stay on the raw insert by design.
+    let files = crate::config_tests::workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let needle = "mirror.record(";
+    let mut home = Vec::new();
+    for file in &files {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("a listed source file must be readable");
+        let stripped = crate::config_tests::strip_comments(&text);
+        let hits = stripped.matches(needle).count();
+        if hits > 0 {
+            home.push((file.clone(), hits));
+        }
+    }
+
+    // Assert: exactly one pairing spelling, and it lives in
+    // `commands.rs` — the helper's body (the command layer, the
+    // journaling error-mapper's existing house, the T-386 home
+    // precedent). Compared as `PathBuf`s, never as separator-joined
+    // strings (the D-274 round-1 P1-1 class).
+    let expected = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("commands.rs");
+    assert_eq!(
+        home,
+        vec![(expected, 1)],
+        "the journal↔mirror pairing must have exactly one spelling, \
+         `journal_and_record` in commands.rs — a manual \
+         insert+`mirror.record` pair outside it is the drift class \
+         T-391 closed; route the site through the shared helper \
+         instead"
+    );
+}
+
+#[test]
 fn the_recovery_gate_is_taken_before_the_recovery_mode_guard() {
     // The order pin (the config_tests.rs style) for the window
     // T-322's round-1 review found (P2-1): the recovery-mode guard is

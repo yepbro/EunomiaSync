@@ -71,7 +71,7 @@ use eunomia_core::library_validators::{
 };
 use eunomia_core::version_snapshot::{variant_snapshot, variant_snapshot_hash};
 use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert,
+    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 use eunomia_store::library::{
     ItemKind, LibraryError, NewVariant, Variant, VariantState, VariantUpdate, create_variant,
@@ -84,7 +84,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{activity_log_to_app_error, managed_db, rejected_field};
+use crate::commands::{activity_log_to_app_error, journal_and_record, managed_db, rejected_field};
 use crate::db;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 
@@ -499,8 +499,7 @@ fn journal_variant(
         id: variant.id.as_str(),
     });
     entry.details = details;
-    insert(transaction, &entry).map_err(activity_log_to_app_error)?;
-    mirror.record(&entry);
+    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
     Ok(())
 }
 

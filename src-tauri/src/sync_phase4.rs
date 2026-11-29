@@ -112,7 +112,7 @@
 //! rides between them. The level/result mapping is this module's
 //! ruling over the closed vocabularies: `written`/`unchanged` →
 //! info/ok (a written project carries its target path in
-//! [`Details::File`](action_log::Details::File), LOG-001…004's "for
+//! [`Details::File`](eunomia_store::action_log::Details::File), LOG-001…004's "for
 //! file writes, the project and path"); `skipped` → warn/skipped
 //! with the §10 code in [`Details::Failure`] and — the T-124 reading
 //! — the row's own frozen target path; `failed` → error/error with
@@ -143,7 +143,6 @@ use std::path::Path;
 use jiff::Timestamp;
 use tauri::{AppHandle, Runtime};
 
-use eunomia_store::action_log;
 use eunomia_store::action_log::{
     Action, Details, Entity, EntityType, FailureCode, Level, LogEntry, Outcome, Visibility,
 };
@@ -447,16 +446,15 @@ where
                     row,
                     os_codes.get(row.project_id.as_str()).copied().flatten(),
                 );
-                match action_log::insert(tx, &entry) {
+                match crate::commands::journal_and_record(tx, &entry, mirror) {
                     Ok(_) => {
                         journal.written += 1;
-                        // The T-324/D-228 mirror records inside the
+                        // The pairing helper records inside the
                         // closure; the executor flushes it only after
                         // the verdict transaction commits (the facade
                         // decides whether the line lands — a
                         // rolled-back verdict takes its mirror with
                         // it, D-051's rule on the file-log half).
-                        mirror.record(&entry);
                     }
                     Err(error) => {
                         journal.failures.push(format!(
@@ -478,13 +476,12 @@ where
                 id: run_id.as_str(),
             });
             entry.sync_run_id = Some(run_id.as_str());
-            match action_log::insert(tx, &entry) {
+            match crate::commands::journal_and_record(tx, &entry, mirror) {
                 Ok(_) => {
                     journal.written += 1;
-                    // The T-324/D-228 mirror records inside the
-                    // closure; the flush rides the commit (the
-                    // facade decides whether the line lands).
-                    mirror.record(&entry);
+                    // The pairing helper records inside the closure;
+                    // the flush rides the commit (the facade decides
+                    // whether the line lands).
                 }
                 Err(error) => {
                     journal

@@ -304,9 +304,8 @@ pub(crate) async fn record_run<R: Runtime>(
                 id: run.id.as_str(),
             });
             entry.sync_run_id = Some(run.id.as_str());
-            eunomia_store::action_log::insert(transaction, &entry)
+            crate::commands::journal_and_record(transaction, &entry, mirror)
                 .map_err(crate::commands::activity_log_to_app_error)?;
-            mirror.record(&entry);
             Ok(run)
         })
         .await
