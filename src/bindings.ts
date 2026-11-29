@@ -229,24 +229,35 @@ export const commands = {
 	 *  §6.4, D-11/DB-013): the hide — variants and assignments stay, the
 	 *  instruction leaves the build, the `hide` version and journal entry
 	 *  land in one transaction, and a repeated hide is the verified
-	 *  no-op (D-188).
+	 *  no-op (D-188). The answer is the row in its NEW `hidden` state —
+	 *  the [`library_get`] form, labels kept (DB-013's assignments stay;
+	 *  the widened read serves them) and `updated_at` restamped (the
+	 *  store's own write; T-379).
 	 */
-	instructionHide: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("instruction_hide", { id }, options),
+	instructionHide: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryInstructionEntry_Serialize>("instruction_hide", { id }, options),
 	/**
 	 *  The `instruction_restore` command (§7.10 Library module,
 	 *  LIB-005…007/012): the restore — the instruction returns WITH its
 	 *  assignments and its old position, the `restore` version and
 	 *  journal entry land in one transaction, and a repeated restore is
-	 *  the verified no-op (D-188).
+	 *  the verified no-op (D-188). The answer is the restored row — the
+	 *  [`library_get`] form back in its `active` state, `updated_at`
+	 *  restamped (the store's own write; T-379).
 	 */
-	instructionRestore: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("instruction_restore", { id }, options),
+	instructionRestore: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryInstructionEntry_Serialize>("instruction_restore", { id }, options),
 	/**
 	 *  The `instruction_update` command (§7.10 Library module, §7.3,
 	 *  ALG-070/071): the rename — validated, written with its `update`
 	 *  version and journal entry in one transaction, and the verified
-	 *  no-op when the name did not change (D-188).
+	 *  no-op when the name did not change (D-188). The answer is the
+	 *  UPDATED row — the same [`LibraryInstructionEntry`] form
+	 *  `library_get` serves (T-379's owner ruling: a rename changes the
+	 *  visible tree, so the UI folds the row atomically out of the
+	 *  answer instead of re-reading; the rest of the mutation family
+	 *  stays unit, and `instruction_create` keeps its
+	 *  [`InstructionCreated`] receipt — the payload precedent).
 	 */
-	instructionUpdate: (id: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("instruction_update", { id, name }, options),
+	instructionUpdate: (id: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryInstructionEntry_Serialize>("instruction_update", { id, name }, options),
 	/**
 	 *  Renders the editor's Markdown into sanitized preview HTML with the
 	 *  Markdown warnings alongside (§7.10 Library module `markdown_preview`,

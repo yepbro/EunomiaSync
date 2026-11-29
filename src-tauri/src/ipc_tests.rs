@@ -15580,12 +15580,14 @@ fn invoke_instruction_create(
 }
 
 /// Invokes `instruction_update` (the rename, T-085) over the `main`
-/// webview.
+/// webview. Since T-379 the command answers the updated row (the
+/// `library_get` form) — the payload deserializes into it; the unit
+/// answer this helper pinned before is retired.
 fn invoke_instruction_update(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     id: &str,
     name: &str,
-) -> Result<(), serde_json::Value> {
+) -> Result<crate::commands::LibraryInstructionEntry, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request(
@@ -15594,52 +15596,51 @@ fn invoke_instruction_update(
         ),
     );
     match response {
-        Ok(payload) => {
-            payload
-                .deserialize::<()>()
-                .expect("the success payload is the unit value");
-            Ok(())
-        }
+        Ok(payload) => Ok(payload
+            .deserialize::<crate::commands::LibraryInstructionEntry>()
+            .expect(
+                "the success payload must deserialize into the updated row (T-379's contract)",
+            )),
         Err(error) => Err(error),
     }
 }
 
-/// Invokes `instruction_hide` (T-086) over the `main` webview.
+/// Invokes `instruction_hide` (T-086) over the `main` webview. Since
+/// T-379 the command answers the hidden row (see
+/// [`invoke_instruction_update`]).
 fn invoke_instruction_hide(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     id: &str,
-) -> Result<(), serde_json::Value> {
+) -> Result<crate::commands::LibraryInstructionEntry, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request("instruction_hide", serde_json::json!({ "id": id })),
     );
     match response {
-        Ok(payload) => {
-            payload
-                .deserialize::<()>()
-                .expect("the success payload is the unit value");
-            Ok(())
-        }
+        Ok(payload) => Ok(payload
+            .deserialize::<crate::commands::LibraryInstructionEntry>()
+            .expect("the success payload must deserialize into the hidden row (T-379's contract)")),
         Err(error) => Err(error),
     }
 }
 
 /// Invokes `instruction_restore` (T-086) over the `main` webview.
+/// Since T-379 the command answers the restored row (see
+/// [`invoke_instruction_update`]).
 fn invoke_instruction_restore(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     id: &str,
-) -> Result<(), serde_json::Value> {
+) -> Result<crate::commands::LibraryInstructionEntry, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request("instruction_restore", serde_json::json!({ "id": id })),
     );
     match response {
-        Ok(payload) => {
-            payload
-                .deserialize::<()>()
-                .expect("the success payload is the unit value");
-            Ok(())
-        }
+        Ok(payload) => Ok(payload
+            .deserialize::<crate::commands::LibraryInstructionEntry>()
+            .expect(
+                "the success payload must deserialize into the restored row (T-379's contract)",
+            )),
         Err(error) => Err(error),
     }
 }

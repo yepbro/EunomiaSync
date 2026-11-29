@@ -62,6 +62,8 @@ import type {
   HeadingRecordWire,
   HeadingUpdate,
   IpcCommands,
+  LibraryGetResultWire,
+  LibraryTreeItemWire,
   MarkdownPreview,
   MoveTarget,
   ProjectAddResultWire,
@@ -1411,6 +1413,152 @@ function abortedSummaryOf(
   }
 }
 
+/**
+ * The one served-tree mapping (T-083/D-187; extracted in T-379): the
+ * body `libraryGet` answers through, so the mutation answers that need
+ * the updated row (T-379) derive it from the SAME mapping instead of a
+ * fork — the backend's own shape (`assemble_library_tree` is
+ * `library_get`'s only mapping and the row answers' source too).
+ */
+function servedLibraryTree(state: MockState, includeHidden: boolean): LibraryGetResultWire {
+  // Sorted by the row's `position` — the wire contract's order —
+  // not the array order the fixture builder happens to leave: a
+  // test that reorders `mockState().library` (as the LIB-032 spec
+  // below does) keeps the answer in position order.
+  const rows = [...state.library]
+    .sort((a, b) => a.position - b.position)
+    .filter((row) => includeHidden || row.state === 'active')
+  // LIB-032 over the SERVED rows: the heading that arrives more than
+  // one level deeper than the heading before it is flagged — one
+  // skip per offending edge, instructions of either state
+  // transparent (the gaps module's own rule).
+  const skipped = new Set<number>()
+  // D-199: the second fact of the same pair — the skipped-from
+  // level rides exactly the rows the flag marks; one walk builds
+  // both, mirroring the backend's one-report rule.
+  const fromLevels = new Map<number, number>()
+  let previous: { level: number } | null = null
+  rows.forEach((row, index) => {
+    if (row.kind !== 'heading') return
+    if (previous !== null && row.headingLevel > previous.level + 1) {
+      skipped.add(index)
+      fromLevels.set(index, previous.level)
+    }
+    previous = { level: row.headingLevel }
+  })
+  // The label join (D-187): the active projects in `sort_order` are
+  // walked in that order, so every instruction's labels come out in
+  // column order; an assignment whose project is not in the active
+  // set labels nothing (DB-014: archived rows are kept, never
+  // shown).
+  const activeProjects = [...state.projects]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .filter((row) => row.state === 'active')
+  const assignmentsByProject = new Map<string, typeof state.assignments>()
+  for (const assignment of state.assignments) {
+    const list = assignmentsByProject.get(assignment.projectId) ?? []
+    list.push(assignment)
+    assignmentsByProject.set(assignment.projectId, list)
+  }
+  const labelsByInstruction = new Map<string, ProjectLabelEntry[]>()
+  for (const project of activeProjects) {
+    for (const assignment of assignmentsByProject.get(project.id) ?? []) {
+      const labels = labelsByInstruction.get(assignment.instructionId) ?? []
+      // MAIN-034: an extend cell's assignment names its base variant,
+      // so the label carries it; a replace cell names none. D-268: ONE
+      // discrimination produces both facts — mirroring the real read's
+      // single target match, the pair cannot disagree.
+      const target = assignment.target
+      const { variant_id, mode } =
+        target.kind === 'variant'
+          ? { variant_id: target.value, mode: 'variant' as const }
+          : target.kind === 'extend'
+            ? { variant_id: target.value.base, mode: 'extend' as const }
+            : { variant_id: null, mode: 'replace' as const }
+      labels.push({
+        project_id: project.id,
+        name: project.name,
+        label: project.label,
+        color: project.color,
+        variant_id,
+        mode,
+      })
+      labelsByInstruction.set(assignment.instructionId, labels)
+    }
+  }
+  const tree = rows.map((row, index) => {
+    if (row.kind === 'heading') {
+      return {
+        kind: 'heading' as const,
+        id: row.id,
+        title: row.title,
+        level: row.headingLevel,
+        level_skipped: skipped.has(index),
+        from_level: fromLevels.get(index) ?? null,
+      }
+    }
+    return {
+      kind: 'instruction' as const,
+      id: row.id,
+      title: row.title,
+      state: row.state,
+      // DB-012's read side: only the ACTIVE variants count and serve —
+      // the variant commands (T-329) put soft-deleted rows into the
+      // same list, and the real `library_get` never shows one (the
+      // landing's one mechanical touch to this twin).
+      variant_count: row.variants.filter((variant) => variant.state === 'active').length,
+      created_at: row.createdAt,
+      updated_at: row.updatedAt,
+      variants: row.variants
+        .filter((variant) => variant.state === 'active')
+        .map((variant) => ({
+          id: variant.id,
+          name: variant.name,
+          is_main: variant.isMain,
+          is_empty: outputsNoText(variant.content),
+        })),
+      project_labels: labelsByInstruction.get(row.id) ?? [],
+    }
+  })
+  // D-200: the D-14 number rides the default answer — the count of
+  // hidden instructions, scope-independent, from this mock's own
+  // rows (no core here; the count is a filter, not a second read).
+  const hiddenCount = state.library.filter(
+    (row) => row.kind === 'instruction' && row.state === 'hidden',
+  ).length
+  return { tree, hidden_count: hiddenCount }
+}
+
+/** The served tree's instruction row, narrowed (the `HeadingRow` pattern). */
+type InstructionRowWire = Extract<LibraryTreeItemWire, { kind: 'instruction' }>
+
+/** The instruction tree row without its `kind` tag — the untagged form
+ * the T-379 row answers carry (the real wire type is
+ * `LibraryInstructionEntry`, no `kind`): the strip is what keeps the
+ * mock's answer honest against the generated shape. */
+type UntaggedInstructionRow = Omit<InstructionRowWire, 'kind'>
+
+/**
+ * The updated row through the SERVED mapping (T-379): the tree comes
+ * from the one `servedLibraryTree` mapping widened to every state (a
+ * hide's own answer must be served even though the row just left the
+ * visible scope), and the row with this id is the answer, stripped of
+ * the tree's `kind` tag (the command answers the bare
+ * `LibraryInstructionEntry`). A miss throws loudly: the row was just
+ * written into the state, so a missing row is a contract bug, never a
+ * data shape.
+ */
+function updatedInstructionRow(state: MockState, id: string): UntaggedInstructionRow {
+  const tree = servedLibraryTree(state, true).tree
+  const row = tree.find((item) => item.kind === 'instruction' && item.id === id)
+  if (row?.kind !== 'instruction') {
+    throw new Error('the served tree must carry the instruction row the command just wrote')
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the tag is the one field the untagged answer drops
+  const { kind: _tag, ...entry } = row
+  return entry
+}
+
 export const mockCommands: IpcCommands = {
   /** `projects_list` (§7.10): column order is `sort_order` (ALG-001). */
   async projectsList(includeArchived) {
@@ -1431,116 +1579,13 @@ export const mockCommands: IpcCommands = {
    * adjacent-heading rule, instructions transparent); the variant
    * half's known limit — the fixture set carries no soft-deleted
    * variants, so the count is always the whole list — lives in
-   * `state.ts`'s `MockLibraryRow` note.
+   * `state.ts`'s `MockLibraryRow` note. The body is the one
+   * [`servedLibraryTree`] mapping — the same mapping the T-379 row
+   * answers (`instruction_update`/`instruction_hide`/
+   * `instruction_restore`) derive their rows through.
    */
   async libraryGet(includeHidden) {
-    const state = mockState()
-    // Sorted by the row's `position` — the wire contract's order —
-    // not the array order the fixture builder happens to leave: a
-    // test that reorders `mockState().library` (as the LIB-032 spec
-    // below does) keeps the answer in position order.
-    const rows = [...state.library]
-      .sort((a, b) => a.position - b.position)
-      .filter((row) => includeHidden === true || row.state === 'active')
-    // LIB-032 over the SERVED rows: the heading that arrives more than
-    // one level deeper than the heading before it is flagged — one
-    // skip per offending edge, instructions of either state
-    // transparent (the gaps module's own rule).
-    const skipped = new Set<number>()
-    // D-199: the second fact of the same pair — the skipped-from
-    // level rides exactly the rows the flag marks; one walk builds
-    // both, mirroring the backend's one-report rule.
-    const fromLevels = new Map<number, number>()
-    let previous: { level: number } | null = null
-    rows.forEach((row, index) => {
-      if (row.kind !== 'heading') return
-      if (previous !== null && row.headingLevel > previous.level + 1) {
-        skipped.add(index)
-        fromLevels.set(index, previous.level)
-      }
-      previous = { level: row.headingLevel }
-    })
-    // The label join (D-187): the active projects in `sort_order` are
-    // walked in that order, so every instruction's labels come out in
-    // column order; an assignment whose project is not in the active
-    // set labels nothing (DB-014: archived rows are kept, never
-    // shown).
-    const activeProjects = [...state.projects]
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .filter((row) => row.state === 'active')
-    const assignmentsByProject = new Map<string, typeof state.assignments>()
-    for (const assignment of state.assignments) {
-      const list = assignmentsByProject.get(assignment.projectId) ?? []
-      list.push(assignment)
-      assignmentsByProject.set(assignment.projectId, list)
-    }
-    const labelsByInstruction = new Map<string, ProjectLabelEntry[]>()
-    for (const project of activeProjects) {
-      for (const assignment of assignmentsByProject.get(project.id) ?? []) {
-        const labels = labelsByInstruction.get(assignment.instructionId) ?? []
-        // MAIN-034: an extend cell's assignment names its base variant,
-        // so the label carries it; a replace cell names none. D-268: ONE
-        // discrimination produces both facts — mirroring the real read's
-        // single target match, the pair cannot disagree.
-        const target = assignment.target
-        const { variant_id, mode } =
-          target.kind === 'variant'
-            ? { variant_id: target.value, mode: 'variant' as const }
-            : target.kind === 'extend'
-              ? { variant_id: target.value.base, mode: 'extend' as const }
-              : { variant_id: null, mode: 'replace' as const }
-        labels.push({
-          project_id: project.id,
-          name: project.name,
-          label: project.label,
-          color: project.color,
-          variant_id,
-          mode,
-        })
-        labelsByInstruction.set(assignment.instructionId, labels)
-      }
-    }
-    const tree = rows.map((row, index) => {
-      if (row.kind === 'heading') {
-        return {
-          kind: 'heading' as const,
-          id: row.id,
-          title: row.title,
-          level: row.headingLevel,
-          level_skipped: skipped.has(index),
-          from_level: fromLevels.get(index) ?? null,
-        }
-      }
-      return {
-        kind: 'instruction' as const,
-        id: row.id,
-        title: row.title,
-        state: row.state,
-        // DB-012's read side: only the ACTIVE variants count and serve —
-        // the variant commands (T-329) put soft-deleted rows into the
-        // same list, and the real `library_get` never shows one (the
-        // landing's one mechanical touch to this twin).
-        variant_count: row.variants.filter((variant) => variant.state === 'active').length,
-        created_at: row.createdAt,
-        updated_at: row.updatedAt,
-        variants: row.variants
-          .filter((variant) => variant.state === 'active')
-          .map((variant) => ({
-            id: variant.id,
-            name: variant.name,
-            is_main: variant.isMain,
-            is_empty: outputsNoText(variant.content),
-          })),
-        project_labels: labelsByInstruction.get(row.id) ?? [],
-      }
-    })
-    // D-200: the D-14 number rides the default answer — the count of
-    // hidden instructions, scope-independent, from this mock's own
-    // rows (no core here; the count is a filter, not a second read).
-    const hiddenCount = state.library.filter(
-      (row) => row.kind === 'instruction' && row.state === 'hidden',
-    ).length
-    return { tree, hidden_count: hiddenCount }
+    return servedLibraryTree(mockState(), includeHidden === true)
   },
   /** `heading_create` (§7.10, T-092): validated name/level, semantic placement, one journal row. */
   async headingCreate(name, level, parent) {
@@ -2744,11 +2789,16 @@ export const mockCommands: IpcCommands = {
   },
 
   /**
-   * `instruction_update` (§7.10 Library module, T-328/D-188): the
-   * rename — the same-name save is the verified no-op (nothing
-   * written, nothing journaled), a NOCASE twin among visible
-   * instructions and a heading or stale id are the typed refusals, and
-   * a real rename journals `instruction.changed`.
+   * `instruction_update` (§7.10 Library module, T-328/D-188; the row
+   * answer T-379): the rename — the same-name save is the verified
+   * no-op (nothing written, nothing journaled), a NOCASE twin among
+   * visible instructions and a heading or stale id are the typed
+   * refusals, and a real rename journals `instruction.changed` and
+   * restamps the row's `updatedAt` (the store restamps `updated_at`).
+   * The answer is the updated row — the `library_get` form, derived
+   * through the one served-tree mapping (`servedLibraryTree`, the
+   * backend's own no-fork shape); the verified no-op answers the
+   * unchanged current row.
    */
   async instructionUpdate(id, name) {
     const state = mockState()
@@ -2763,8 +2813,8 @@ export const mockCommands: IpcCommands = {
     const row = instructionRowOf(state, id)
     if (row instanceof Promise) return row
     // D-188's verified no-op: the same name writes and journals
-    // nothing (the D-115 precedent).
-    if (row.title === validated.trimmed) return null
+    // nothing (the D-115 precedent); the answer is the unchanged row.
+    if (row.title === validated.trimmed) return updatedInstructionRow(state, id)
     if (visibleNameTaken(state.library, validated.trimmed, row)) {
       return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'name',
@@ -2773,6 +2823,7 @@ export const mockCommands: IpcCommands = {
       })
     }
     row.title = validated.trimmed
+    row.updatedAt = new Date().toISOString()
     journal('instruction.changed', { entityType: 'instruction', entityId: row.id })
     await recordMockRevision(
       'instruction',
@@ -2780,23 +2831,28 @@ export const mockCommands: IpcCommands = {
       'update',
       JSON.stringify({ name: row.title, state: row.state }),
     )
-    return null
+    return updatedInstructionRow(state, id)
   },
 
   /**
    * `instruction_hide` (§7.10 Library module, LIB-005, D-11/DB-013,
-   * T-328/D-188): the hide — the row flips to `hidden` keeping its
-   * variants (and whatever assignment state a future task wires in;
-   * the real command touches none, DB-013), a repeated hide is the
-   * verified no-op, and the one real transition journals
-   * `instruction.hidden`.
+   * T-328/D-188; the row answer T-379): the hide — the row flips to
+   * `hidden` keeping its variants (and whatever assignment state a
+   * future task wires in; the real command touches none, DB-013), a
+   * repeated hide is the verified no-op, and the one real transition
+   * journals `instruction.hidden` and restamps the row's `updatedAt`
+   * (the store restamps `updated_at`). The answer is the row in its
+   * NEW `hidden` state — derived through the one served-tree mapping,
+   * labels kept, which is why the widened tree is what serves it; the
+   * verified no-op answers the unchanged current row.
    */
   async instructionHide(id) {
     const state = mockState()
     const row = instructionRowOf(state, id)
     if (row instanceof Promise) return row
-    if (row.state === 'hidden') return null
+    if (row.state === 'hidden') return updatedInstructionRow(state, id)
     row.state = 'hidden'
+    row.updatedAt = new Date().toISOString()
     journal('instruction.hidden', { entityType: 'instruction', entityId: row.id })
     await recordMockRevision(
       'instruction',
@@ -2804,23 +2860,26 @@ export const mockCommands: IpcCommands = {
       'hide',
       JSON.stringify({ name: row.title, state: row.state }),
     )
-    return null
+    return updatedInstructionRow(state, id)
   },
 
   /**
    * `instruction_restore` (§7.10 Library module, LIB-005…007/012,
-   * T-328/D-188): the restore — the row returns to `active`, a
-   * repeated restore is the verified no-op, and a visible NOCASE twin
-   * that took the name while the row was hidden refuses the restore
-   * with the class-only envelope (the stored title never travels,
-   * SEC-008). The one real transition journals
-   * `instruction.restored`.
+   * T-328/D-188; the row answer T-379): the restore — the row returns
+   * to `active`, a repeated restore is the verified no-op, and a
+   * visible NOCASE twin that took the name while the row was hidden
+   * refuses the restore with the class-only envelope (the stored
+   * title never travels, SEC-008). The one real transition journals
+   * `instruction.restored` and restamps the row's `updatedAt` (the
+   * store restamps `updated_at`). The answer is the restored row —
+   * derived through the one served-tree mapping; the verified no-op
+   * answers the unchanged current row.
    */
   async instructionRestore(id) {
     const state = mockState()
     const row = instructionRowOf(state, id)
     if (row instanceof Promise) return row
-    if (row.state === 'active') return null
+    if (row.state === 'active') return updatedInstructionRow(state, id)
     if (visibleNameTaken(state.library, row.title)) {
       return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'name',
@@ -2828,6 +2887,7 @@ export const mockCommands: IpcCommands = {
       })
     }
     row.state = 'active'
+    row.updatedAt = new Date().toISOString()
     journal('instruction.restored', { entityType: 'instruction', entityId: row.id })
     await recordMockRevision(
       'instruction',
@@ -2835,7 +2895,7 @@ export const mockCommands: IpcCommands = {
       'restore',
       JSON.stringify({ name: row.title, state: row.state }),
     )
-    return null
+    return updatedInstructionRow(state, id)
   },
 
   /** `markdown_preview` (§7.10, SEC-005/D-15): sanitized HTML + warnings. */

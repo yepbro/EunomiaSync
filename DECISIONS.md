@@ -22243,7 +22243,9 @@ section)` takes `section: Option<String>` — a heading row id.
   acceptance) covers the journal and the row too, not only the
   `revisions` table. The comparison is on the validated (trimmed)
   form against the stored form — the D-075 contract makes those the
-  same shape.
+  same shape. _(Superseded in part by D-283, T-379, 2026-11-28: the
+  ANSWER is no longer `Ok(())` — the command answers the updated
+  row; the no-op floor stands, so the answer is the unchanged row.)_
 - **(3) Hide/restore converge on re-runs.** A hide of an
   already-hidden instruction and a restore of an active one are
   verified no-ops in the same D-115 shape: the row read first, the
@@ -22251,7 +22253,10 @@ section)` takes `section: Option<String>` — a heading row id.
   requested state is already current. The store's own idempotence
   stays the floor; the command does not re-journal a transition
   that did not happen (a double-clicked eye button converges to one
-  journal entry and one `hide` version).
+  journal entry and one `hide` version). _(Superseded in part by
+  D-283, T-379, 2026-11-28: the answer is the row in both arms —
+  the no-op answers the unchanged current row; the
+  write-and-journal floor stands.)_
 - **(4) No SYS-005 gate.** §5.4 SYS-005's own sentence: "Library
   edits during a sync are allowed; they do not go into the current
   run and stay 'dirty'." The gate is for commands that change
@@ -39012,3 +39017,143 @@ covered by R1/R3/R5/R6), plus the 7 round-2 mutations R1–R7, plus the
 6 round-1 mutations run against the round-1 tree, plus the original 13
 run against the original tree — every pin red at every stage it
 claims. All four checks exit 0.
+
+### D-283 — T-379: the three id commands answer the updated row — `instruction_update` / `instruction_hide` / `instruction_restore` return the `library_get` row form derived through the same mapping, D-188's unit answer retired for exactly these three, the tree row is their answer alone in the mutation family — 2026-11-28
+
+Problem: T-328 landed the instruction lifecycle commands with unit
+answers (D-188's readings (2)/(3) pinned "answers `Ok(())`" for the
+rename/hide/restore no-ops and their real paths alike). The owner's
+triage of 2026-11-28 accepted the T-328 follow-up as T-379 with a
+consistency ruling: these three mutations CHANGE THE VISIBLE TREE — a
+rename, a hide and a restore each alter what `library_get` serves — so
+the UI must be able to fold the updated row atomically out of the
+command's answer instead of mutating and then re-reading (the
+T-154 store's tree update becomes one step; the "mutation → reread"
+race disappears). `instruction_create` keeps its
+[`InstructionCreated`] receipt — the owner's own precedent for the
+family ("already answers payload"), not a fifth member of this
+ruling. By Rule 11 this entry UPDATES D-188 (date-marked pointers now
+stand in its (2)/(3) bullets): its unit-answer spellings describe the
+T-328 landing and stand as history; since T-379 the three commands
+answer the row. The card's shorthand "the rest of the mutation family
+stays unit" is a ruling about THESE three being the only tree-row
+answers, not a claim about the others' wire shapes — the code check
+(round 1, P2-1/P2-2) showed the family already answers its own
+receipts and records (`variant_*` the variant record,
+`heading_create`/`heading_update` the heading record,
+`assignment_set`/`assignment_set_custom` the assignment record,
+`assignments_bulk` the bulk result; only `heading_delete`,
+`items_move`, `exclusion_remove` are unit) — none of them a tree row.
+The substantive ruling stands unchanged: no other mutation answers
+the tree row, and nothing else about the family moves.
+
+Readings chosen (Rule 1, recorded before implementation):
+
+- **(1) The row derives through `library_get`'s OWN mapping — no
+  fork.** The card's acceptance sentence: the UI must not receive a
+  second row type. The implementation feeds [`assemble_library_tree`]
+  — the one mapping `library_get` answers through — a NARROWED
+  [`LibraryRead`]: `items` is the single post-state item, the
+  variants/assignments lists are filtered to the instruction's own
+  rows, the projects list is the same active-scope read the label
+  join needs. The three list reads are `library_get`'s own store
+  calls (`list_active_variants`, `projects::list(Active)`,
+  `list_assignments_for_active_projects`); the per-instruction
+  narrowing is a linear filter over rows already in memory (rule 6) —
+  a point mutation's answer does not need the other instructions'
+  rows, and a per-instruction store query was declined: it would add
+  a store seam (the store crate is outside this task's zone) for a
+  filter the command layer performs over data the same reads already
+  return. The head/tail read is [`single_instruction_row`]: with
+  exactly one instruction served, the tree is exactly that row; the
+  unreachable arms are reasoned panics with constant, class-only
+  messages (the `assemble_library_tree` precedent; rule 8 — a served
+  title is user text, never a diagnostic).
+- **(2) The post-state item is the store mutator's own return; the
+  no-ops answer the current row.** `update_item`/`hide_item`/
+  `restore_item` each return the updated [`LibraryItem`], so the
+  answer's item needs no re-read. The verified no-op arms (D-188's
+  floor kept: nothing written, recorded, journaled) pass
+  `instruction_of`'s current row — there the current state IS the
+  post-state — so the command answers the row in both arms of every
+  transition. "Nothing changes but the write posture" is the point:
+  the honest answer to a no-op is the unchanged row, not a vacuous
+  unit.
+- **(3) Atomicity = one transaction; the equivalence pinned
+  behaviorally.** The gather (`instruction_row_read`) runs inside
+  the command's own `run_with_mirror` closure: the row's facts and
+  the write are one snapshot unit, no second transaction between the
+  write and the answer's read. The equality oracle — the answer must
+  EQUAL a widened `library_get` read taken after the command (the
+  served twin) — pins the CONTENT equivalence behaviorally; the
+  one-transaction PLACEMENT is verified by inspection (a
+  later-transaction re-read would produce the same content here, so
+  the oracle alone cannot discriminate the two). A structural source
+  pin on the gather's placement was declined: placement pins bind
+  code shape, not
+  behavior (T-378's structural pins bind string needles), and any
+  fork that answered stale data would redden the equality oracle
+  anyway.
+- **(4) The forced zone deviation (Rule 10's carve-out), recorded.**
+  The three T-328 invoke helpers in `ipc_tests.rs` — T-388's file
+  since the parallel-window split — pin the OLD contract by
+  construction: `deserialize::<()>("the success payload is the unit
+value")` reddens on any row answer. The change is mechanical, the
+  harness call sites all ignore the Ok value, so the edit is the
+  three helpers' success branches only (return type, deserialize
+  target, message — zero test bodies touched; each message now names
+  T-379's contract). Recorded here and flagged to the orchestrator
+  for the T-388 merge; the alternative — leaving the suite red — was
+  refused (rule 5).
+- **(5) The mock arms restamp `updatedAt` on the real transitions.**
+  The store restamps `updated_at` on every real rename/hide/restore,
+  and the mock's own convention restamps at the heading/variant/
+  assignment arms — but the T-328 instruction arms skipped it, a
+  fidelity gap the row answer would expose as a dishonest shape (the
+  real answer's `updated_at` moves; a stale row would disagree with
+  the served row the same answer must equal). Nothing pinned the
+  staleness; the three arms now restamp, and the mock answers derive
+  through the one extracted mapping (see (6)).
+- **(6) The mock's one mapping, extracted.** `libraryGet`'s body
+  moved into `servedLibraryTree(state, includeHidden)` — the module
+  level — and the three arms answer
+  `updatedInstructionRow(state, id)`: the widened tree (a hide's own
+  answer must be served even though the row just left the default
+  scope) with the row found by id, STRIPPED of the tree's `kind` tag
+  (the command answers the bare `LibraryInstructionEntry` — round 1
+  P2-4: the tagged member compiled structurally and would have made
+  the mock serve a field production never sends; the tests pin
+  `'kind' in answer === false` and compare through the same strip);
+  a miss throws loudly (the row was just written into the state — a
+  missing row is a contract bug, the mock's honest-drift posture,
+  D-154). This is the mock twin of reading (1): one mapping, no
+  fork. The spec's §7.10 Command notes gained the three commands'
+  contract sentence (they had none — only the module-table name list
+  and §7.3's behavior rows).
+
+Verification. The three Rust oracles live in `library_tests.rs` (the
+instruction commands' test home per the zone split; T-377's
+precedent): each asserts the row's facts against the store's own
+by-id read (`stored_item` — the shipped independent oracle) for
+title/state/`created_at`/restamped `updated_at`, checks the inline
+shape (variant count and list, the assignment's label with its
+project facts), and asserts EQUALITY with the post-command widened
+`library_get` read (the one-row-type contract); the D-188 no-op pins
+ride the same tests (`updated_at` unchanged, answer equal to the
+previous answer). The mock battery gained the two row-answer tests
+(the answers equal the served tree's rows, the restamps, the no-op
+convergence). Mutations, each red at exactly its own oracle, each
+reverted byte-identical: M1 the update answered the PRE-state row →
+the update oracle reddened (the title mismatch against the store);
+M2 the hide gathered the pre-state item → the hide oracle reddened
+(the state mismatch); M3 the mock's hide returned the old `null` →
+the mock test reddened. Battery: `cargo fmt --check`,
+`cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo test --workspace -- --test-threads=4` (run 1 exit 101 — the
+export pin's documented regenerate-on-first-run red, the run
+regenerated `src/bindings.ts`; run 2 green with the pin ok — both
+recorded), `cargo test --doc --workspace` (D-195), `pnpm typecheck`,
+`pnpm lint`, `pnpm format:check`, `pnpm test` (818 green, +2). One
+load-flake fired in a workspace leg: the D-256 watcher re-arm race
+(`a_recreated_directory_is_re_armed_by_the_next_set`, eunomia-fs),
+solo green in 0.04 s, file untouched; the final leg ran clean.

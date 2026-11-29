@@ -5773,7 +5773,11 @@ fn picked_folder_vanished(picked: &Path, source: &std::io::Error) -> AppError {
 // LIB-005…007/012, MAIN-012…014, §6.4, §6.9, DB-005/DB-010/DB-013/
 // DB-016, §8 S3, §9.8 ALG-070…072, spec decision D-11; the five
 // readings and the composition rules are recorded in DECISIONS.md
-// D-188)
+// D-188). Since T-379 the three id commands answer the UPDATED
+// instruction row — the `library_get` form, derived through the same
+// assembly inside the command's own transaction (the owner
+// consistency ruling: these three change the visible tree; the rest
+// of the mutation family stays unit).
 // ---------------------------------------------------------------------------
 
 /// The `instruction_create` answer: the identities the created pair
@@ -5892,14 +5896,20 @@ async fn instruction_create_impl<R: Runtime>(
 /// The `instruction_update` command (§7.10 Library module, §7.3,
 /// ALG-070/071): the rename — validated, written with its `update`
 /// version and journal entry in one transaction, and the verified
-/// no-op when the name did not change (D-188).
+/// no-op when the name did not change (D-188). The answer is the
+/// UPDATED row — the same [`LibraryInstructionEntry`] form
+/// `library_get` serves (T-379's owner ruling: a rename changes the
+/// visible tree, so the UI folds the row atomically out of the
+/// answer instead of re-reading; the rest of the mutation family
+/// stays unit, and `instruction_create` keeps its
+/// [`InstructionCreated`] receipt — the payload precedent).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn instruction_update<R: Runtime>(
     app: AppHandle<R>,
     id: String,
     name: String,
-) -> Result<(), AppError> {
+) -> Result<LibraryInstructionEntry, AppError> {
     instruction_update_impl(app, id, name)
         .await
         .inspect_err(logging::instruction_update_failed)
@@ -5911,13 +5921,13 @@ async fn instruction_update_impl<R: Runtime>(
     app: AppHandle<R>,
     id: String,
     name: String,
-) -> Result<(), AppError> {
+) -> Result<LibraryInstructionEntry, AppError> {
     // §6.9 first (D-076), the same envelope shape as the create's.
     let sent_name = name;
     let name = validate_instruction_title(&sent_name)
         .map_err(|error| rejected_title_field(&sent_name, &error))?;
     let database = managed_db(&app)?;
-    database
+    let read = database
         .run_with_mirror(move |transaction, mirror| {
             // The rename's own by-id read: MAIN-015's identity split
             // (a heading's rename is `heading_update`, §7.10) and the
@@ -5928,8 +5938,11 @@ async fn instruction_update_impl<R: Runtime>(
             // recorded or journaled (the D-115 precedent; the store
             // would restamp `updated_at` for a present field, and the
             // ALG-070 hash gate would only suppress the version row).
+            // The ANSWER is still the row: the current state equals
+            // the post-state here, so the served row is the honest
+            // answer (T-379).
             if item.title == name {
-                return Ok(());
+                return instruction_row_read(transaction, item);
             }
             let updated = eunomia_store::library::update_item(
                 transaction,
@@ -5951,22 +5964,29 @@ async fn instruction_update_impl<R: Runtime>(
                 max_revisions,
             )?;
             journal_instruction(transaction, mirror, Action::InstructionChanged, &updated.id)?;
-            Ok(())
+            // The answer's row, gathered in THIS transaction — the row
+            // and the write are one snapshot unit (T-379's atomicity
+            // reading; [`instruction_row_read`] names the mechanics).
+            instruction_row_read(transaction, updated)
         })
-        .await
+        .await?;
+    Ok(single_instruction_row(read))
 }
 
 /// The `instruction_hide` command (§7.10 Library module, LIB-005,
 /// §6.4, D-11/DB-013): the hide — variants and assignments stay, the
 /// instruction leaves the build, the `hide` version and journal entry
 /// land in one transaction, and a repeated hide is the verified
-/// no-op (D-188).
+/// no-op (D-188). The answer is the row in its NEW `hidden` state —
+/// the [`library_get`] form, labels kept (DB-013's assignments stay;
+/// the widened read serves them) and `updated_at` restamped (the
+/// store's own write; T-379).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn instruction_hide<R: Runtime>(
     app: AppHandle<R>,
     id: String,
-) -> Result<(), AppError> {
+) -> Result<LibraryInstructionEntry, AppError> {
     instruction_hide_impl(app, id)
         .await
         .inspect_err(logging::instruction_hide_failed)
@@ -5974,40 +5994,50 @@ pub(crate) async fn instruction_hide<R: Runtime>(
 
 /// The body of [`instruction_hide`], split so the one logging edge
 /// covers every failure path (the `activity_list` shape).
-async fn instruction_hide_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), AppError> {
+async fn instruction_hide_impl<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<LibraryInstructionEntry, AppError> {
     let database = managed_db(&app)?;
-    database
+    let read = database
         .run_with_mirror(move |transaction, mirror| {
             let item = instruction_of(transaction, &id)?;
             // D-188's verified no-op: an already-hidden instruction
             // hides nothing. The store's own idempotence would write
             // nothing anyway; the version and the journal skip the
             // re-run of a transition that did not happen (a
-            // double-clicked eye button converges to one entry).
+            // double-clicked eye button converges to one entry). The
+            // ANSWER is still the row — the current (hidden) state
+            // equals the post-state (T-379).
             if item.state == ItemState::Hidden {
-                return Ok(());
+                return instruction_row_read(transaction, item);
             }
             let hidden = eunomia_store::library::hide_item(transaction, &id)
                 .map_err(library_store_to_app_error)?;
             let max_revisions = history_max_revisions(transaction)?;
             record_instruction_version(transaction, &hidden, InstructionOp::Hide, max_revisions)?;
             journal_instruction(transaction, mirror, Action::InstructionHidden, &hidden.id)?;
-            Ok(())
+            // The answer's row in the post-hide state, gathered in
+            // this same transaction (T-379).
+            instruction_row_read(transaction, hidden)
         })
-        .await
+        .await?;
+    Ok(single_instruction_row(read))
 }
 
 /// The `instruction_restore` command (§7.10 Library module,
 /// LIB-005…007/012): the restore — the instruction returns WITH its
 /// assignments and its old position, the `restore` version and
 /// journal entry land in one transaction, and a repeated restore is
-/// the verified no-op (D-188).
+/// the verified no-op (D-188). The answer is the restored row — the
+/// [`library_get`] form back in its `active` state, `updated_at`
+/// restamped (the store's own write; T-379).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn instruction_restore<R: Runtime>(
     app: AppHandle<R>,
     id: String,
-) -> Result<(), AppError> {
+) -> Result<LibraryInstructionEntry, AppError> {
     instruction_restore_impl(app, id)
         .await
         .inspect_err(logging::instruction_restore_failed)
@@ -6018,16 +6048,17 @@ pub(crate) async fn instruction_restore<R: Runtime>(
 async fn instruction_restore_impl<R: Runtime>(
     app: AppHandle<R>,
     id: String,
-) -> Result<(), AppError> {
+) -> Result<LibraryInstructionEntry, AppError> {
     let database = managed_db(&app)?;
-    database
+    let read = database
         .run_with_mirror(move |transaction, mirror| {
             let item = instruction_of(transaction, &id)?;
             // The verified no-op twin: an active instruction restores
             // nothing (a heading is already refused above — it can
-            // never be hidden).
+            // never be hidden). The ANSWER is still the row — the
+            // current (active) state equals the post-state (T-379).
             if item.state == ItemState::Active {
-                return Ok(());
+                return instruction_row_read(transaction, item);
             }
             // §6.9's clause surfaces here (D-076): a visible NOCASE
             // twin may have taken the name while the row was hidden —
@@ -6049,12 +6080,71 @@ async fn instruction_restore_impl<R: Runtime>(
                 Action::InstructionRestored,
                 &restored.id,
             )?;
-            Ok(())
+            // The answer's row in the post-restore state, gathered in
+            // this same transaction (T-379).
+            instruction_row_read(transaction, restored)
         })
-        .await
+        .await?;
+    Ok(single_instruction_row(read))
 }
 
 // ---- The shared helpers of the four instruction commands (T-328) ----
+
+/// Gathers the four facts the ONE row's assembly needs — inside the
+/// command's own transaction, so the row and the write are one
+/// snapshot unit (T-379's atomicity reading: no second transaction
+/// between the write and the answer's read). The item is already in
+/// hand — the store's own mutators return the updated row and the
+/// no-op arms hold the current one — so this carries it, not a
+/// re-read. The three list reads are [`library_get`]'s own store
+/// calls; the per-instruction narrowing is a linear filter over the
+/// rows already in memory (rule 6) — a point mutation's answer does
+/// not need the other instructions' rows.
+fn instruction_row_read(
+    transaction: &rusqlite::Transaction<'_>,
+    item: eunomia_store::library::LibraryItem,
+) -> Result<LibraryRead, AppError> {
+    let variants: Vec<eunomia_store::library::Variant> =
+        eunomia_store::library::list_active_variants(transaction)
+            .map_err(library_store_to_app_error)?
+            .into_iter()
+            .filter(|variant| variant.instruction_id == item.id)
+            .collect();
+    let projects =
+        eunomia_store::projects::list(transaction, eunomia_store::projects::ListScope::Active)
+            .map_err(projects_store_to_app_error)?;
+    let assignments: Vec<eunomia_store::library::Assignment> =
+        eunomia_store::library::list_assignments_for_active_projects(transaction)
+            .map_err(library_store_to_app_error)?
+            .into_iter()
+            .filter(|assignment| assignment.instruction_id == item.id)
+            .collect();
+    Ok(LibraryRead {
+        items: vec![item],
+        variants,
+        projects,
+        assignments,
+    })
+}
+
+/// Extracts the single row from the assembly of a one-instruction
+/// read: [`assemble_library_tree`] — `library_get`'s OWN mapping, not
+/// a fork — builds the tree, and with exactly one instruction served
+/// the tree is exactly that row. The arms below are unreachable by
+/// construction (the read carries exactly the one instruction item,
+/// and instructions are transparent to the skip walk); a reasoned
+/// panic names the broken invariant instead of serving a lie (the
+/// `assemble_library_tree` precedent). The messages carry no row
+/// content — a served title is user text, never a diagnostic (rule 8).
+fn single_instruction_row(read: LibraryRead) -> LibraryInstructionEntry {
+    match assemble_library_tree(read).into_iter().next() {
+        Some(LibraryTreeItem::Instruction(entry)) => entry,
+        Some(LibraryTreeItem::Heading(_)) => {
+            panic!("the one-instruction read assembled to a heading row")
+        }
+        None => panic!("the one-instruction read assembled to an empty tree"),
+    }
+}
 
 /// The D-115 bounded echo: caller input echoed into an error envelope
 /// is capped at 64 code points, with the truncation named — a §6.9

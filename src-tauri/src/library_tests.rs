@@ -3,7 +3,12 @@
 //! D-187) — the mock-runtime harness the projects commands use
 //! (`tauri::test::get_ipc_response`, no windowing system), with the
 //! world seeded through the T-081 repository over the `Db::run`
-//! executor a producing command takes.
+//! executor a producing command takes. Since T-379 this suite also
+//! owns the three id commands' row-answer oracles
+//! (`instruction_update`/`instruction_hide`/`instruction_restore`
+//! answer the updated `library_get`-form row, D-283) — the
+//! instruction commands' test home per the zone split (T-377's
+//! precedent; the T-328 behavior battery stays in `ipc_tests.rs`).
 //!
 //! The battery pins the card's contract:
 //!
@@ -1159,6 +1164,353 @@ fn library_get_counts_the_hidden_instructions_in_the_default_answer() {
         .expect("the widened read must succeed");
     assert_eq!(widened.hidden_count, 2, "the count is scope-independent");
     assert_eq!(widened.tree.len(), 5, "the widened scope serves them");
+
+    drop(app);
+    drop(temp);
+}
+
+// ---- the three id commands answer the updated row (T-379) ---------
+
+/// The T-379 harness: `library_get` beside the three id commands —
+/// the widened read is the equality oracle's twin (the command's row
+/// answer must EQUAL the tree's row for the same id: one row type,
+/// one mapping). A real `Db` over a fresh temp root, the mock-runtime
+/// shape of both `library_app`s.
+fn row_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let database = crate::db::Db::open(temp.path())
+        .expect("opening a fresh database in a temp directory must work");
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            crate::commands::library_get,
+            crate::commands::instruction_hide,
+            crate::commands::instruction_restore,
+            crate::commands::instruction_update,
+        ])
+        .build(mock_context(noop_assets()))
+        .expect("failed to build mock app");
+    app.manage(database);
+    (temp, app)
+}
+
+/// Invokes `instruction_update`, deserializing the answer into the
+/// updated row (the T-379 contract).
+fn invoke_instruction_update_row(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    id: &str,
+    name: &str,
+) -> Result<LibraryInstructionEntry, serde_json::Value> {
+    let response = tauri::test::get_ipc_response(
+        webview,
+        invoke_request(
+            "instruction_update",
+            serde_json::json!({ "id": id, "name": name }),
+        ),
+    );
+    match response {
+        Ok(payload) => Ok(payload
+            .deserialize::<LibraryInstructionEntry>()
+            .expect("the success payload must deserialize into the updated row")),
+        Err(error) => Err(error),
+    }
+}
+
+/// Invokes `instruction_hide`, deserializing the answer into the row.
+fn invoke_instruction_hide_row(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    id: &str,
+) -> Result<LibraryInstructionEntry, serde_json::Value> {
+    let response = tauri::test::get_ipc_response(
+        webview,
+        invoke_request("instruction_hide", serde_json::json!({ "id": id })),
+    );
+    match response {
+        Ok(payload) => Ok(payload
+            .deserialize::<LibraryInstructionEntry>()
+            .expect("the success payload must deserialize into the hidden row")),
+        Err(error) => Err(error),
+    }
+}
+
+/// Invokes `instruction_restore`, deserializing the answer into the
+/// row.
+fn invoke_instruction_restore_row(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    id: &str,
+) -> Result<LibraryInstructionEntry, serde_json::Value> {
+    let response = tauri::test::get_ipc_response(
+        webview,
+        invoke_request("instruction_restore", serde_json::json!({ "id": id })),
+    );
+    match response {
+        Ok(payload) => Ok(payload
+            .deserialize::<LibraryInstructionEntry>()
+            .expect("the success payload must deserialize into the restored row")),
+        Err(error) => Err(error),
+    }
+}
+
+/// The widened read's row for `id` — the equality oracle's served
+/// twin (the same mapping the answer must come from).
+fn served_row(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    id: &str,
+) -> LibraryInstructionEntry {
+    let tree = invoke_library_get(webview, serde_json::json!(true))
+        .expect("the widened read must succeed")
+        .tree;
+    for entry in &tree {
+        if let LibraryTreeItem::Instruction(instruction) = entry
+            && instruction.id == id
+        {
+            return instruction.clone();
+        }
+    }
+    panic!("the widened read must serve the row {id}")
+}
+
+#[test]
+fn instruction_update_answers_the_updated_row_matching_the_stored_post_state() {
+    // T-379's contract, the rename: the answer is the row — the same
+    // `library_get` form — with the POST-state facts: the stored
+    // (trimmed) title, the restamped `updated_at`, the untouched
+    // `created_at`, the variants and labels inline. The store's own
+    // by-id read is the independent oracle; the widened `library_get`
+    // read is the one-row-type equality twin. The verified no-op
+    // answers the UNCHANGED row: same `updated_at` (the store's
+    // no-churn pin), same facts, still the served row.
+    let (temp, app) = row_app();
+    let database = app.state::<crate::db::Db>().inner().clone();
+    seed_heading(&database, "Style", 2);
+    let alpha = seed_instruction(&database, "Alpha");
+    seed_variant(&database, alpha.clone(), "Second", "More text.");
+    let project = seed_project(
+        &database,
+        "/tmp/labelled".into(),
+        "labelled-key",
+        "Labelled",
+        "LB",
+        "blue",
+    );
+    let second = seed_instruction(&database, "Beta");
+    assert_ne!(second, alpha, "the neighbour row is a distinct instruction");
+    let variant = {
+        let database = database.clone();
+        let alpha_for_read = alpha.clone();
+        tauri::async_runtime::block_on(database.run(move |tx| {
+            eunomia_store::library::list_variants(tx, &alpha_for_read)
+                .map(|variants| variants[0].id.clone())
+                .map_err(crate::commands::library_store_to_app_error)
+        }))
+        .expect("reading the main variant's id must work")
+    };
+    seed_assignment(&database, project.clone(), alpha.clone(), variant.clone());
+    // `Beta` keeps a second row in the world: the answer must carry
+    // ONLY this instruction's facts, not the neighbours'.
+
+    let webview = main_webview(&app);
+    let before = served_row(&webview, &alpha);
+
+    let row = invoke_instruction_update_row(&webview, &alpha, "  Renamed  ")
+        .expect("the rename must succeed");
+
+    // The post-state facts against the STORE's own read (the
+    // independent oracle), not against the command's internals.
+    let stored = stored_item(&database, &alpha);
+    assert_eq!(row.id, alpha);
+    assert_eq!(row.title, "Renamed");
+    assert_eq!(
+        row.title, stored.title,
+        "the stored form is the trimmed one"
+    );
+    assert_eq!(row.state, "active");
+    assert_eq!(
+        row.created_at, stored.created_at,
+        "the creation stamp never moves"
+    );
+    assert_eq!(
+        row.updated_at, stored.updated_at,
+        "the answer carries the DB's own restamp"
+    );
+    assert_ne!(
+        row.updated_at, before.updated_at,
+        "a real rename restamps `updated_at` (the store's write)"
+    );
+    assert!(eunomia_store::values::is_db002_shape(&row.updated_at));
+    // The row's own shape: two active variants (the count and the
+    // list), the main first, and the assignment's label — the SAME
+    // label facts the tree row carries (one mapping).
+    assert_eq!(row.variant_count, 2);
+    assert_eq!(row.variants.len(), 2);
+    assert_eq!(row.variants[0].name, "Main");
+    assert!(row.variants[0].is_main);
+    assert_eq!(
+        row.project_labels.len(),
+        1,
+        "the seeded assignment labels the row"
+    );
+    assert_eq!(row.project_labels[0].project_id, project);
+    assert_eq!(row.project_labels[0].name, "Labelled");
+    assert_eq!(row.project_labels[0].variant_id, Some(variant));
+    // The one row type: the answer EQUALS the widened read's row for
+    // the same id — the command's mapping IS `library_get`'s.
+    assert_eq!(row, served_row(&webview, &alpha));
+
+    // The verified no-op (D-188): the same name writes nothing — the
+    // answer is the unchanged current row, `updated_at` included.
+    let noop = invoke_instruction_update_row(&webview, &alpha, "Renamed")
+        .expect("the no-op rename must succeed");
+    assert_eq!(noop.updated_at, row.updated_at, "a no-op churns no stamp");
+    assert_eq!(noop, row);
+    assert_eq!(noop, served_row(&webview, &alpha));
+
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn instruction_hide_answers_the_hidden_row_with_labels_kept() {
+    // T-379's contract, the hide: the answer is the row in its NEW
+    // `hidden` state — labels kept (DB-013's assignments stay; the
+    // widened read serves them, the D-14 precedent), `updated_at`
+    // restamped, `created_at` untouched — and the store's own read
+    // confirms the row is hidden. The verified no-op answers the
+    // unchanged row (no restamp churn).
+    let (temp, app) = row_app();
+    let database = app.state::<crate::db::Db>().inner().clone();
+    let alpha = seed_instruction(&database, "Alpha");
+    let project = seed_project(
+        &database,
+        "/tmp/hider".into(),
+        "hider-key",
+        "Hider",
+        "HD",
+        "red",
+    );
+    let variant = {
+        let database = database.clone();
+        let alpha_for_read = alpha.clone();
+        tauri::async_runtime::block_on(database.run(move |tx| {
+            eunomia_store::library::list_variants(tx, &alpha_for_read)
+                .map(|variants| variants[0].id.clone())
+                .map_err(crate::commands::library_store_to_app_error)
+        }))
+        .expect("reading the main variant's id must work")
+    };
+    seed_assignment(&database, project.clone(), alpha.clone(), variant.clone());
+
+    let webview = main_webview(&app);
+    let before = served_row(&webview, &alpha);
+    assert_eq!(before.state, "active");
+
+    let row = invoke_instruction_hide_row(&webview, &alpha).expect("the hide must succeed");
+
+    // The post-state facts against the STORE's own read.
+    let stored = stored_item(&database, &alpha);
+    assert_eq!(row.state, "hidden");
+    assert_eq!(stored.state, eunomia_store::library::ItemState::Hidden);
+    assert_eq!(row.title, "Alpha", "the hide writes nothing but the state");
+    assert_eq!(row.created_at, stored.created_at);
+    assert_eq!(
+        row.updated_at, stored.updated_at,
+        "the answer carries the DB's own restamp"
+    );
+    assert_ne!(
+        row.updated_at, before.updated_at,
+        "a real hide restamps `updated_at`"
+    );
+    // DB-013 + the widened read: the assignments stay, the labels
+    // keep flowing — the hidden row's answer carries them.
+    assert_eq!(row.project_labels.len(), 1);
+    assert_eq!(row.project_labels[0].project_id, project);
+    assert_eq!(row.project_labels[0].variant_id, Some(variant));
+    assert_eq!(row.variant_count, 1, "the variants stay (DB-013)");
+    // The one row type, hidden form: equality with the widened read.
+    assert_eq!(row, served_row(&webview, &alpha));
+
+    // The verified no-op (D-188): a repeated hide converges — the
+    // answer is the unchanged row, no stamp churn.
+    let noop =
+        invoke_instruction_hide_row(&webview, &alpha).expect("the repeated hide must succeed");
+    assert_eq!(
+        noop.updated_at, row.updated_at,
+        "a repeated hide churns no stamp"
+    );
+    assert_eq!(noop, row);
+
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn instruction_restore_answers_the_restored_row() {
+    // T-379's contract, the restore: the answer is the row back in
+    // its `active` state — the assignments and position it was hidden
+    // with, `updated_at` restamped, `created_at` untouched — against
+    // the store's own read, and equal to the widened read's row. The
+    // verified no-op twin answers the unchanged row.
+    let (temp, app) = row_app();
+    let database = app.state::<crate::db::Db>().inner().clone();
+    let alpha = seed_instruction(&database, "Alpha");
+    let project = seed_project(
+        &database,
+        "/tmp/restorer".into(),
+        "restorer-key",
+        "Restorer",
+        "RS",
+        "green",
+    );
+    let variant = {
+        let database = database.clone();
+        let alpha_for_read = alpha.clone();
+        tauri::async_runtime::block_on(database.run(move |tx| {
+            eunomia_store::library::list_variants(tx, &alpha_for_read)
+                .map(|variants| variants[0].id.clone())
+                .map_err(crate::commands::library_store_to_app_error)
+        }))
+        .expect("reading the main variant's id must work")
+    };
+    seed_assignment(&database, project.clone(), alpha.clone(), variant);
+
+    let webview = main_webview(&app);
+    invoke_instruction_hide_row(&webview, &alpha).expect("the hide must succeed");
+    let hidden = served_row(&webview, &alpha);
+
+    let row = invoke_instruction_restore_row(&webview, &alpha).expect("the restore must succeed");
+
+    // The post-state facts against the STORE's own read.
+    let stored = stored_item(&database, &alpha);
+    assert_eq!(row.state, "active");
+    assert_eq!(stored.state, eunomia_store::library::ItemState::Active);
+    assert_eq!(
+        row.created_at, stored.created_at,
+        "the restore keeps the creation stamp"
+    );
+    assert_eq!(
+        row.updated_at, stored.updated_at,
+        "the answer carries the DB's own restamp"
+    );
+    assert_ne!(
+        row.updated_at, hidden.updated_at,
+        "a real restore restamps `updated_at`"
+    );
+    // The row returns with its assignment (LIB-007): the label is
+    // back on the served row.
+    assert_eq!(row.project_labels.len(), 1);
+    assert_eq!(row.project_labels[0].project_id, project);
+    // The one row type, restored form.
+    assert_eq!(row, served_row(&webview, &alpha));
+
+    // The verified no-op twin (D-188): a repeated restore converges.
+    let noop = invoke_instruction_restore_row(&webview, &alpha)
+        .expect("the repeated restore must succeed");
+    assert_eq!(
+        noop.updated_at, row.updated_at,
+        "a repeated restore churns no stamp"
+    );
+    assert_eq!(noop, row);
 
     drop(app);
     drop(temp);

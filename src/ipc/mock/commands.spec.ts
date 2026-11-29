@@ -3949,6 +3949,136 @@ describe('instructionCreate / instructionUpdate / instructionHide / instructionR
     expect(journalSize()).toBe(before + 2)
   })
 
+  /**
+   * The instruction tree row without its `kind` tag — the untagged
+   * form the T-379 row answers carry (the real wire type is
+   * `LibraryInstructionEntry`, no `kind`): the strip the equality
+   * comparisons need (the round-1 review's P2-4).
+   */
+  function withoutKind(
+    row: Extract<LibraryTreeItemWire, { kind: 'instruction' }>,
+  ): Omit<Extract<LibraryTreeItemWire, { kind: 'instruction' }>, 'kind'> {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the tag is the one field the untagged answer drops
+    const { kind: _tag, ...entry } = row
+    return entry
+  }
+
+  it('answers the updated row on a real rename and the unchanged row on the no-op (T-379)', async () => {
+    // T-379's contract: the rename ANSWERS the row — the same
+    // `libraryGet` form, derived through the one served-tree mapping
+    // — with the post-state facts (the stored trimmed name, the
+    // untouched creation stamp, the restamped change stamp); the
+    // verified no-op answers the unchanged current row and writes
+    // nothing.
+    seedTwoLevelLibrary()
+    const stampAt = (position: number): string =>
+      new Date(Date.UTC(2026, 10, 24, 12, 0, 0) + position * 1000).toISOString()
+    const before = journalSize()
+
+    const renamed = await commands.instructionUpdate(I_X, 'Renamed rule')
+
+    expect(renamed).toMatchObject({
+      id: I_X,
+      title: 'Renamed rule',
+      state: 'active',
+      variant_count: 1,
+      created_at: stampAt(4),
+    })
+    expect(renamed.updated_at).not.toBe(stampAt(4))
+    // The untagged form: the tree's `kind` tag must not ride the
+    // answer — the real wire never carries it.
+    expect('kind' in renamed).toBe(false)
+    // One row type, one mapping: the answer EQUALS the row the served
+    // tree carries for the same id, minus the tree's own tag (the
+    // widened read).
+    const served = await commands.libraryGet(true)
+    const servedRow = served.tree.find((row) => row.kind === 'instruction' && row.id === I_X)
+    if (servedRow?.kind !== 'instruction') {
+      throw new Error('the widened read must serve the renamed row')
+    }
+    expect(renamed).toEqual(withoutKind(servedRow))
+    expect(journalSize()).toBe(before + 1)
+
+    // The verified no-op (D-188): nothing written, nothing journaled,
+    // the answer is the unchanged row — the same change stamp and the
+    // same facts.
+    const noOp = await commands.instructionUpdate(I_X, 'Renamed rule')
+    expect(noOp).toEqual(renamed)
+    expect(mockState().library.find((row) => row.id === I_X)?.updatedAt).toBe(renamed.updated_at)
+    expect(journalSize()).toBe(before + 1)
+  })
+
+  it('answers the hidden row and the restored row (T-379)', async () => {
+    // T-379's contract: the hide ANSWERS the row in its NEW `hidden`
+    // state (which is why the widened tree is what serves it — the
+    // row just left the default scope), the restore ANSWERS the row
+    // back in `active`; both answers equal the served tree's row for
+    // the id, and a repeated transition answers the unchanged row.
+    // The world carries one assignment, so the answers also prove the
+    // labels ride the hidden row (DB-013) and return with the
+    // restored one.
+    seedTwoLevelLibrary()
+    const state = mockState()
+    const stampAt = (position: number): string =>
+      new Date(Date.UTC(2026, 10, 24, 12, 0, 0) + position * 1000).toISOString()
+    const project = state.projects.filter((row) => row.state === 'active')[0]
+    if (project == null) throw new Error('the fixture world must hold an active project')
+    state.assignments.push({
+      projectId: project.id,
+      instructionId: I_X,
+      target: { kind: 'variant', value: 'v-x' },
+      createdAt: '2026-11-24T12:00:00.000Z',
+      updatedAt: '2026-11-24T12:00:00.000Z',
+    })
+
+    const hidden = await commands.instructionHide(I_X)
+
+    expect(hidden).toMatchObject({
+      id: I_X,
+      title: 'X rule',
+      state: 'hidden',
+      variant_count: 1,
+      created_at: stampAt(4),
+      variants: [{ id: 'v-x', name: 'Main', is_main: true }],
+      project_labels: [{ project_id: project.id, variant_id: 'v-x', mode: 'variant' }],
+    })
+    expect(hidden.updated_at).not.toBe(stampAt(4))
+    expect('kind' in hidden).toBe(false)
+    const widened = await commands.libraryGet(true)
+    const widenedRow = widened.tree.find((row) => row.kind === 'instruction' && row.id === I_X)
+    if (widenedRow?.kind !== 'instruction') {
+      throw new Error('the widened read must serve the hidden row')
+    }
+    expect(hidden).toEqual(withoutKind(widenedRow))
+    // The answer mirrors the state row's own stamp (deterministic —
+    // the wall-clock pair comparison is not, the round-1 review's
+    // P3-3).
+    expect(state.library.find((row) => row.id === I_X)?.updatedAt).toBe(hidden.updated_at)
+    // The repeated hide: the verified no-op answer, no stamp churn.
+    expect(await commands.instructionHide(I_X)).toEqual(hidden)
+
+    const restored = await commands.instructionRestore(I_X)
+
+    expect(restored).toMatchObject({
+      id: I_X,
+      title: 'X rule',
+      state: 'active',
+      project_labels: [{ project_id: project.id, variant_id: 'v-x', mode: 'variant' }],
+    })
+    expect(restored.created_at).toBe(stampAt(4))
+    expect(restored.updated_at).not.toBe(stampAt(4))
+    expect('kind' in restored).toBe(false)
+    const defaultRead = await commands.libraryGet(null)
+    const defaultRow = defaultRead.tree.find((row) => row.kind === 'instruction' && row.id === I_X)
+    if (defaultRow?.kind !== 'instruction') {
+      throw new Error('the default read must serve the restored row')
+    }
+    expect(restored).toEqual(withoutKind(defaultRow))
+    expect(state.library.find((row) => row.id === I_X)?.updatedAt).toBe(restored.updated_at)
+    // The verified no-op twin.
+    expect(await commands.instructionRestore(I_X)).toEqual(restored)
+  })
+
   it('refuses a restore into a visible NOCASE twin, class-only', async () => {
     // §6.9's clause surfacing at the restore (D-076): the envelope
     // carries the field and the reason, never the stored title
