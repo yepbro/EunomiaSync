@@ -19,9 +19,10 @@
 //
 // The runtime imports are the five components themselves; the seed
 // types are TYPE-ONLY (they vanish from the production bundle — the
-// components' payload shapes describe real IPC data once T-150 and
-// the other consumers wire it, and today's seed types are the
-// skeleton's stand-ins).
+// payload shapes describe real IPC data as their cards wire them:
+// the settings kind carries the T-160 settings view-model, the
+// archived/excluded kinds still carry the skeleton's seed stand-ins
+// until their read-surface cards).
 import { inject, type Component, type InjectionKey } from 'vue'
 import AboutDialog from '../about/AboutDialog.vue'
 import InstructionEditorDialog from '../library/InstructionEditorDialog.vue'
@@ -32,7 +33,7 @@ import type { Dialog } from './useDialog'
 import type { Dialogs } from './useDialogs'
 import type { ArchivedProject, BackupRow, ExcludedPath } from '../../dev/seed'
 import type { LibraryInstruction } from '../../stores/library/types'
-import type { Project } from '../../stores/projects/types'
+import type { ProjectSettingsFacts } from '../projects/settings-facts'
 
 /** The five windows' payload→result contracts, keyed by kind. */
 export interface AppDialogs {
@@ -72,12 +73,17 @@ export interface AppDialogs {
     }
     result: 'save' | 'cancel' | 'close'
   }
-  /** "Project settings" — the column header pencil (PRJ-008…012). */
+  /** "Project settings" — the column header pencil (PRJ-008…012).
+   * The project facts are the settings view-model
+   * (./projects/settings-facts — T-160's real-IPC payload: the stored
+   * DB-040 member as the color, the id-addressed save's address). The
+   * palette and the base-file list are deliberately absent: both are
+   * FIXED vocabularies (project-colors' members, settings-facts'
+   * PROJECT_BASE_FILES), not per-opening data — a caller list the
+   * window silently ignored would be a lie in the payload. */
   'projects.settings': {
     payload: {
-      readonly project: Project
-      readonly palette: readonly (readonly [hex: string, name: string])[]
-      readonly baseFiles: readonly string[]
+      readonly project: ProjectSettingsFacts
       readonly backups: readonly BackupRow[]
     }
     result: 'save' | 'cancel' | 'close'

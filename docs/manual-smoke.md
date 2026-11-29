@@ -577,18 +577,23 @@ Per OS — the release condition is per OS:
 Source: spec §8 S1; §7.1 PRJ-001…004, PRJ-010 (D-29), PRJ-012; §6.8
 DB-040…042.
 
-Pending: the "Project settings" open tail (the flow records the added
-row's wire facts; the settings card, T-160, lands the opener) and the
-matrix-column half (the flow refreshes the projects store, but the
-shell still renders the DEV seed until the matrix conversion, T-212) —
-spec §16 M1. Live since T-157: the "+ Add project" entries (the
-toolbar button, the empty state, Ctrl/Cmd+Shift+N) and the whole
-pick → add → offer flow — steps 1–5 below run end to end against the
-real backend, and the pass bullets are reachable except the two
-flagged pending. (The backend `project_add_manual`,
-`dialog_pick_folder` and the modal's save arm `project_update` are
-registered — the §6.9 fields and the PRJ-012 scheme/file-name/extra-
-file half both.)
+Pending: the matrix-column half (the flow refreshes the projects
+store, but the shell still renders the DEV seed until the matrix
+conversion, T-212) and the settings READ surface for an ARBITRARY
+project — the column-header pencil's payload cannot be built from the
+wire yet (no registered command serves an existing project's
+description/path/origin/scheme; D-201's recorded follow-up), so the
+pencil stays inert until the read-surface card lands. Live since
+T-160: the settings-OPEN tail — each completed add opens "Project
+settings" on the new entry (step 3's pass bullet below runs; the
+window's Save arm drives the real `project_update`). Live since
+T-157: the "+ Add project" entries (the toolbar button, the empty
+state, Ctrl/Cmd+Shift+N) and the whole pick → add → offer flow —
+steps 1–5 below run end to end against the real backend, and the
+pass bullets are reachable except the one flagged pending. (The
+backend `project_add_manual`, `dialog_pick_folder` and the modal's
+save arm `project_update` are registered — the §6.9 fields and the
+PRJ-012 scheme/file-name/extra-file half both.)
 
 **Prepare.** Four throwaway repos (`r1`–`r4`), one plain non-Git
 folder, one Git folder with read access denied (Windows: `icacls
@@ -619,9 +624,11 @@ archived branch of step 5, archive one added project first
   pick offers to restore the project (DB-015).
 - Each completed add opens "Project settings" on the new entry; the
   settings show the defaults copied at creation — scheme A,
-  `AGENTS.md` (PRJ-012). (Pending — T-160: the flow records the added
-  row's wire facts; the settings-open tail is the seam the settings
-  card completes.)
+  `AGENTS.md` (PRJ-012) — and the Save arm drives the real
+  `project_update` (renaming here updates the entry once the matrix
+  consumes the store). (Landed — T-160: the opener maps the added
+  row's wire facts onto the settings payload; the PENCIL entry on an
+  existing column waits for the read-surface card.)
 - The color rule: from a clean project list, `r1`–`r4` get
   pairwise-different palette colors (D-29 assigns the least-used
   color; PRJ-010's full criterion is 12 projects in a row — the

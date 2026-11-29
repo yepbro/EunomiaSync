@@ -43,13 +43,12 @@
 // (the shared ConfirmDialog renderer twice, the landed
 // RestoreProjectDialog) and region facts (the error alert above, the
 // write-access warning) render here. The S1 tail — "Project settings
-// opens" — is the composable's optional `openSettings` seam, passed
-// by NO ONE yet: the settings payload cannot be filled faithfully
-// from the wire answer today (the view-model's hex color vs the
-// wire's stored palette member; the palette/base-file constants are
-// the DEV seed's) — T-160, the settings window card, lands the
-// opener; until then the flow completes without it (recorded in
-// DECISIONS.md).
+// opens" — is the composable's `openSettings` seam, landed by T-160:
+// the added row's wire facts map onto the settings payload through
+// ./projects/settings-facts (the stored DB-040 member as the color;
+// the empty description and the never-synced stamp are the wire's own
+// facts — D-285's payload honesty), and the app-registry window opens
+// over the flow's offer windows (the §11.3 gate covers the stack).
 //
 // The shortcuts (§11.3): the systematic layer (useShortcuts, T-151)
 // owns the window-level dispatch — the combo table, the strict
@@ -77,6 +76,7 @@ import AppErrorAlert from './components/AppErrorAlert.vue'
 import ConfirmDialog from './components/ui/ConfirmDialog.vue'
 import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue'
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
+import { settingsFactsFromAdded } from './components/projects/settings-facts'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
 import { useShortcuts } from './components/shell/useShortcuts'
@@ -104,8 +104,8 @@ provide(appDialogsKey, dialogs)
 const { current: openDialogs } = dialogs
 
 // The manual-add flow (T-157): the one composable behind all three
-// entries; the dialog states and region facts render below. No
-// `openSettings` seam yet — T-160 lands it (the header's record).
+// entries; the dialog states and region facts render below. The S1
+// settings tail rides the seam (T-160's opener, the comment above).
 const {
   start: startAddProject,
   error: addError,
@@ -113,7 +113,14 @@ const {
   rootOffer: addRootOffer,
   duplicateNotice: addDuplicateNotice,
   restoreOffer: addRestoreOffer,
-} = useAddProjectFlow()
+} = useAddProjectFlow({
+  openSettings: (added) => {
+    void dialogs.open('projects.settings', {
+      project: settingsFactsFromAdded(added),
+      backups: [],
+    })
+  },
+})
 
 // The §11.3 dispatch (T-151): the layer owns the gate; this component
 // passes only the seams. The toolbar's template ref serves the search

@@ -1,0 +1,194 @@
+// The settings model's pins (T-160): the added-project mapper (the
+// App.vue opener's payload source, D-285's seam) maps the wire answer's
+// stored facts onto the view-model and THROWS on any vocabulary drift
+// (a wire lie never renders as garbage — the sync mappers' rule); the
+// §6.9 validators table-test the backend's own arms (the oracle is the
+// spec table, §6.9, not the implementation); the draft seeds from the
+// facts; the marker block and the base-file list are the spec's own
+// literals (D-19, D-03).
+import { describe, expect, it } from 'vitest'
+import type { AddedProjectWire } from '../../ipc/contract'
+import {
+  PROJECT_BASE_FILES,
+  PROJECT_MARKERS,
+  descriptionLength,
+  draftOf,
+  markerBlock,
+  sameProjectName,
+  settingsFactsFromAdded,
+  validateSettingsDescription,
+  validateSettingsLabel,
+  validateSettingsName,
+} from './settings-facts'
+
+/** A wire answer in the mock's own fixture shape, overridden per test. */
+function addedWire(overrides: Partial<AddedProjectWire> = {}): AddedProjectWire {
+  return {
+    id: '0195ae7e-8a10-7cc1-bc21-3f6d5a9e4ff0',
+    path: '/home/dev/repos/fresh',
+    name: 'fresh',
+    label: 'FRESH',
+    color: 'teal',
+    added_via: 'manual',
+    sort_order: 5,
+    scheme: 'A',
+    base_name: 'AGENTS.md',
+    extra_local_enabled: true,
+    extra_local_position: 'end',
+    extra_project_enabled: false,
+    extra_project_position: 'end',
+    write_access_warning: null,
+    ...overrides,
+  }
+}
+
+describe('settingsFactsFromAdded (the opener payload, D-285)', () => {
+  it('maps the created row wire facts onto the settings view-model', () => {
+    const facts = settingsFactsFromAdded(addedWire())
+    expect(facts.id).toBe('0195ae7e-8a10-7cc1-bc21-3f6d5a9e4ff0')
+    expect(facts.name).toBe('fresh')
+    expect(facts.label).toBe('FRESH')
+    expect(facts.color).toBe('teal') // the stored DB-040 member, verbatim
+    expect(facts.path).toBe('/home/dev/repos/fresh')
+    expect(facts.origin).toBe('manual')
+    expect(facts.scheme).toBe('A')
+    expect(facts.baseFile).toBe('AGENTS.md')
+    expect(facts.extraLocal).toBe(true)
+    expect(facts.extraLocalPos).toBe('end')
+    expect(facts.extraProject).toBe(false)
+    expect(facts.extraProjectPos).toBe('end')
+  })
+
+  it('the add flow carries no description and has never synced (the wire facts)', () => {
+    const facts = settingsFactsFromAdded(addedWire())
+    expect(facts.description).toBe('')
+    expect(facts.syncedAt).toBeNull()
+  })
+
+  it('a scan-born row reads "scan"', () => {
+    expect(settingsFactsFromAdded(addedWire({ added_via: 'scan' })).origin).toBe('scan')
+  })
+
+  it('throws on a color outside the palette members (a wire lie)', () => {
+    expect(() => settingsFactsFromAdded(addedWire({ color: '#10b981' }))).toThrow(
+      /unknown palette color/,
+    )
+  })
+
+  it('throws on a scheme, base_name, added_via or position outside the closed vocabularies', () => {
+    expect(() => settingsFactsFromAdded(addedWire({ scheme: 'X' }))).toThrow(/unknown scheme/)
+    expect(() => settingsFactsFromAdded(addedWire({ base_name: 'README.md' }))).toThrow(
+      /unknown base_name/,
+    )
+    expect(() => settingsFactsFromAdded(addedWire({ added_via: 'magic' }))).toThrow(
+      /unknown added_via/,
+    )
+    expect(() => settingsFactsFromAdded(addedWire({ extra_project_position: 'middle' }))).toThrow(
+      /unknown extra_project_position/,
+    )
+  })
+})
+
+describe('the §6.9 name validator (1–100 after trimming, no NUL)', () => {
+  it('accepts a name at both bounds, trimming the Rust whitespace class', () => {
+    expect(validateSettingsName('fresh')).toBeNull()
+    expect(validateSettingsName('  padded  ')).toBeNull()
+    expect(validateSettingsName('x'.repeat(100))).toBeNull()
+  })
+
+  it('rejects the empty-after-trimming form (whitespace included)', () => {
+    expect(validateSettingsName('')).toBe('projects.settings.errName')
+    expect(validateSettingsName('   ')).toBe('projects.settings.errName')
+    // The BOM is NOT Rust whitespace — a BOM-only name is a stored
+    // name for the backend, and the client gate must not be stricter.
+    expect(validateSettingsName('\uFEFF')).toBeNull()
+  })
+
+  it('rejects past 100 code points (astral characters count one)', () => {
+    expect(validateSettingsName('x'.repeat(101))).toBe('projects.settings.errName')
+    // 51 emoji are 51 code points but 102 UTF-16 units: legal. The
+    // crossing is 101 code points — 101 emoji, not 101 UTF-16 units.
+    expect(validateSettingsName('🌵'.repeat(51))).toBeNull()
+    expect(validateSettingsName('🌵'.repeat(100))).toBeNull()
+    expect(validateSettingsName('🌵'.repeat(101))).toBe('projects.settings.errName')
+  })
+
+  it("rejects a NUL anywhere (the name row's extension)", () => {
+    expect(validateSettingsName('fra\u0000sh')).toBe('projects.settings.errNameNul')
+  })
+})
+
+describe('the §6.9 label validator (1–6 visible characters, case kept)', () => {
+  it('accepts up to six visible characters as-is', () => {
+    expect(validateSettingsLabel('EUNOMI')).toBeNull()
+    expect(validateSettingsLabel('eunomi')).toBeNull() // case kept, not folded
+    expect(validateSettingsLabel('ab cd')).toBeNull()
+  })
+
+  it('rejects past six characters and the no-visible form', () => {
+    expect(validateSettingsLabel('EUNOMIS')).toBe('projects.settings.errLabel')
+    expect(validateSettingsLabel('')).toBe('projects.settings.errLabel')
+    expect(validateSettingsLabel('   ')).toBe('projects.settings.errLabel')
+  })
+
+  it('rejects a control character (a paste can carry one)', () => {
+    expect(validateSettingsLabel('a\u0007b')).toBe('projects.settings.errLabelBadChar')
+  })
+})
+
+describe('the §6.9 description validator (up to 1000, NUL stripped silently)', () => {
+  it('accepts up to 1000 code points and rejects past them', () => {
+    expect(validateSettingsDescription('x'.repeat(1000))).toBeNull()
+    expect(validateSettingsDescription('x'.repeat(1001))).toBe('projects.settings.errDescription')
+  })
+
+  it('measures the STRIPPED text — a NUL never counts and never blocks by itself', () => {
+    expect(validateSettingsDescription(`${'x'.repeat(1000)}\u0000`)).toBeNull()
+    expect(validateSettingsDescription(`${'x'.repeat(1001)}\u0000`)).toBe(
+      'projects.settings.errDescription',
+    )
+    expect(descriptionLength('a\u0000b\u0000c')).toBe(3)
+  })
+
+  it('counts code points, not UTF-16 units', () => {
+    expect(descriptionLength('🌵'.repeat(1000))).toBe(1000)
+    expect(validateSettingsDescription('🌵'.repeat(1000))).toBeNull()
+    expect(validateSettingsDescription('🌵'.repeat(1001))).toBe('projects.settings.errDescription')
+  })
+})
+
+describe('the duplicate-name comparison (the warning, never a refusal)', () => {
+  it('matches case-insensitively over the trimmed forms', () => {
+    expect(sameProjectName('MyProject', 'myproject')).toBe(true)
+    expect(sameProjectName('  spaced  ', 'spaced')).toBe(true)
+    expect(sameProjectName('alpha', 'beta')).toBe(false)
+  })
+})
+
+describe('the draft and the constants', () => {
+  it('the draft seeds every editable field from the facts', () => {
+    const draft = draftOf(settingsFactsFromAdded(addedWire()))
+    expect(draft).toEqual({
+      name: 'fresh',
+      label: 'FRESH',
+      color: 'teal',
+      description: '',
+      scheme: 'A',
+      baseFile: 'AGENTS.md',
+      extraLocal: true,
+      extraLocalPos: 'end',
+      extraProject: false,
+      extraProjectPos: 'end',
+    })
+  })
+
+  it('the base-file list is the D-03 closed pair', () => {
+    expect(PROJECT_BASE_FILES).toEqual(['AGENTS.md', 'CLAUDE.md'])
+  })
+
+  it('the marker block is the D-19 pair, each marker on its own line', () => {
+    expect(PROJECT_MARKERS.begin).toBe('<!-- EUNOMIASYNC:BEGIN -->')
+    expect(PROJECT_MARKERS.end).toBe('<!-- EUNOMIASYNC:END -->')
+    expect(markerBlock()).toBe('<!-- EUNOMIASYNC:BEGIN -->\n<!-- EUNOMIASYNC:END -->')
+  })
+})

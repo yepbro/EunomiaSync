@@ -14,12 +14,11 @@
 //   write-access verdict shows as the region warning (D-094 class;
 //   `null` — writable OR unprovable, D-090 — shows nothing), and the
 //   S1 tail calls the `openSettings` seam with the wire facts. The
-//   seam is OPTIONAL and App.vue passes none today: the settings
-//   payload cannot be filled faithfully from the wire answer yet (the
-//   view-model wants a hex color where the wire carries the stored
-//   palette member; the palette/base-file constants live only in the
-//   DEV seed, which production must not import) — T-160, the settings
-//   window card, lands the opener.
+//   seam is OPTIONAL by type and LANDED since T-160: App.vue passes
+//   the opener, which maps the wire answer onto the settings payload
+//   (./settings-facts — the D-285 readings) and opens the
+//   app-registry window. Without a passed opener the flow still
+//   completes without it (the tests drive both halves).
 // - `"repo_root_offered"` — PRJ-003/D-08's offer dialog (the shared
 //   ConfirmDialog renderer). Confirming re-sends the SAME picked path
 //   with `accept_repo_root: true` (never the app-derived root — the
@@ -65,7 +64,7 @@ import type { ConfirmPayload, ConfirmResult } from '../ui/ConfirmDialog.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
 import type { RestoreProjectPayload, RestoreProjectResult } from './RestoreProjectDialog.vue'
 
-/** The S1 tail's seam (see the module header): T-160 lands the opener. */
+/** The S1 tail's seam (see the module header): the opener landed with T-160. */
 export type AddProjectFlowOptions = {
   /** Called once after a successful add, with the created row's wire facts. */
   readonly openSettings?: (added: AddedProjectWire) => void

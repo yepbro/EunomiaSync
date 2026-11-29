@@ -26,7 +26,7 @@
 // the §7.10 envelope shape the AppErrorAlert renders by message_key.
 import { beforeEach, afterEach, describe, expect, it } from 'vitest'
 import { defineComponent } from 'vue'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { mountApp } from '../../mount-app'
 import { ipc } from '../../ipc'
@@ -91,6 +91,26 @@ const pressShortcut = (modifiers: { ctrl?: boolean; meta?: boolean } = {}): void
   )
 }
 
+/** The settings window in the shell's dialog stack (the S1 tail's
+ * window, opened by the T-160 opener) — found by its title, not by
+ * stack position (other windows may sit above it). */
+const settingsDialogOf = (shell: VueWrapper): DOMWrapper<Element> => {
+  const found = shell
+    .findAll('dialog.modal')
+    .find((node) => node.find('h2').text() === 'Project settings')
+  if (found === undefined) throw new Error('the settings window is not open')
+  return found
+}
+
+/** Closes the settings window through its Cancel (the user's way back
+ * after inspecting the added entry). */
+const closeSettings = async (shell: VueWrapper): Promise<void> => {
+  ;(
+    settingsDialogOf(shell).find('.modal-actions button.btn-ghost').element as HTMLButtonElement
+  ).click()
+  await flushPromises()
+}
+
 describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
   it('AC repository root: the toolbar entry adds the picked folder, refreshes the columns, shows no error', async () => {
     const shell = await mountShell()
@@ -107,10 +127,17 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
     expect(added.path).toBe(`/home/dev/repos/picked-project-${before}`)
     // The store re-read (the T-153 seam): the new row is a column.
     expect(store.columns.some((column) => column.name === added.name)).toBe(true)
-    // No refusal, no warning, no window left open.
+    // No refusal, no warning; the S1 tail's window is the one window
+    // open — the T-160 opener, carrying the added row's facts.
     expect(shell.find('.app-error').exists()).toBe(false)
     expect(shell.find('.add-warning').exists()).toBe(false)
-    expect(shell.findAll('dialog.modal').length).toBe(0)
+    expect(shell.findAll('dialog.modal')).toHaveLength(1)
+    const settings = settingsDialogOf(shell)
+    expect(settings.find('input.ps-input').element as HTMLInputElement).toHaveProperty(
+      'value',
+      added.name,
+    )
+    expect(settings.find('.ps-path').text()).toBe(added.path)
   })
 
   it('AC subfolder: the repo-root offer names the root; confirming re-sends the SAME picked path with the flag (PRJ-003, D-08, D-100)', async () => {
@@ -149,11 +176,13 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
 
       // The retry: the SAME picked path, now with the flag; the mock's
       // delegated answer adds the row. The pick answered
-      // picked-project-4 (the pinned world's size at pick time).
+      // picked-project-4 (the pinned world's size at pick time). The
+      // successful add opens the settings window (the T-160 tail).
       expect(calls).toHaveLength(2)
       expect(calls[1]).toEqual(['/home/dev/repos/picked-project-4', true])
       expect(mockState().projects).toHaveLength(5)
-      expect(shell.findAll('dialog.modal').length).toBe(0)
+      expect(shell.findAll('dialog.modal')).toHaveLength(1)
+      expect(settingsDialogOf(shell).find('h2').text()).toBe('Project settings')
     } finally {
       ipc.commands.projectAddManual = real
     }
@@ -200,6 +229,9 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
       await (await addButton(shell)).trigger('click')
       await flushPromises()
       expect(mockState().projects).toHaveLength(5)
+      // The first add opened the settings window (the T-160 tail); the
+      // user closes it before adding again.
+      await closeSettings(shell)
 
       await (await addButton(shell)).trigger('click')
       await flushPromises()
@@ -531,6 +563,14 @@ describe('the §11.3 Add-project shortcut (T-157)', () => {
     pressShortcut({ ctrl: true })
     await flushPromises()
     expect(mockState().projects).toHaveLength(5)
+    // The successful add opened the settings window; the user closes
+    // it so the next shortcut can fire (the §11.3 gate would suppress
+    // it while the window is open — the gate test pins that shape).
+    await closeSettings(shell)
+
+    pressShortcut({ meta: true })
+    await flushPromises()
+    expect(mockState().projects).toHaveLength(6)
     expect(shell.find('.app-error').exists()).toBe(false)
   })
 

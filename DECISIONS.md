@@ -40065,3 +40065,353 @@ inversion survived it); P3-2 the Tests paragraph's "11 pins" was
 stale against the 13-pin file (the count now lives in the body, not
 only the addendum). Post-amend checks re-run: all four exit 0,
 1022 tests.
+
+### D-289 — T-160: the project settings window goes live — the fields editable over the real `project_update` patch, the §6.9 live validation gate, the duplicate-name warning from the store's columns, the M5 `useCopy` extraction, Enter-to-save, and the post-save columns re-read — 2026-11-28
+
+Problem: PRJ-008/009/011/021's modal was the T-366 skeleton — inert
+fields over the demo seed (a hex `Project` view-model, a
+`[hex, name][]` palette prop, no row id, no editing, no validation, no
+save, no copy, no Enter). The dependencies had all landed: BaseModal's
+dialog contract (T-149, D-260), the palette member vocabulary and its
+theme tokens (T-146, D-258), the date module (T-144), the projects
+store (T-153), the `project_update` command (T-106, D-201 — the
+id-addressed patch, the saved-not-refused duplicate, point 7's "the
+header updates right away" = the UI re-reading `projects_list`), the
+mock's §6.9 validator twins, and T-157's optional `openSettings` seam
+(D-285) awaiting its opener. The M5 extraction of the 2026-11-26
+architecture review (the copy logic out of AppErrorAlert into a shared
+`ui/useCopy`) rides this card, whose ТЗ names it.
+
+Solution: `src/components/projects/settings-facts.ts` (NEW, pure — no
+Vue imports) carries the window's model: the `ProjectSettingsFacts`
+view-model (the REAL wire facts — the color is the stored DB-040
+MEMBER typed through project-colors, the row id the save addresses,
+the display stamp formatted at the mapping through src/date, null
+before the first sync per OUT-020), `settingsFactsFromAdded` (the
+opener's mapper over `AddedProjectWire`, narrowing every closed
+vocabulary and THROWING on drift — the sync mappers' wire-lie rule),
+the `SettingsDraft` + `draftOf`, the §6.9 client validators (the
+backend's own arms: the Rust-class trim — U+FEFF is NOT whitespace,
+mirroring the mock's documented divergence — 1–100 code points after
+trimming, the NUL refusal; 1–6 visible characters with the Cc refusal;
+the description's silent NUL strip before the ≤1000 measure), the
+duplicate comparison (trimmed + case-folded), the D-03 base-file pair
+and the D-19 marker block. The payload contract in app-dialogs.ts
+swaps to these facts (the palette prop AND the base-file list prop
+DELETED — both are fixed vocabularies, imported where needed, not
+per-opening data; a caller list the window silently ignored would be
+a lie in the payload).
+The dialog owns a `reactive` draft seeded per opening (every opening
+is a fresh mount — the T-149 mount-on-demand), the live §6.9 verdicts
+(rendered at the fields with aria-invalid/aria-describedby; an invalid
+field BLOCKS the save), the duplicate warning (a live computed against
+the OTHER projects store columns — D-201 point 2: saved, never
+refused, never aria-invalid), and the save: `project_update` as ONE
+patch — the whole modal, all nine fields present, the extra-file
+options as their §6.5 enabled+position pairs — then the columns
+re-read through the store's own `load()` (D-201 point 7) and the
+window closes with 'save'; a wire refusal renders the §7.10 envelope
+in BaseModal's error region (T-149 point 3) and keeps the window open;
+a non-envelope rejection marks nothing (the store's quiet posture).
+The tabs bind the draft through `defineModel`s (the dialog owns the
+draft; the panels render): the General panel carries the live label
+chip, the description counter (the STRIPPED code-point count, the
+§6.9 stored truth), the twelve radio swatches (the fill resolves
+`var(--proj-<member>)` — the Archived window's dot pattern, no forked
+hex list; the localized member names ride a typed CatalogKey table),
+and the read-only path/origin/sync rows; the Scheme tab carries the
+scheme radios, the base-file select, the Include flags with their
+disabled-while-off position selects, the derived `<STEM>.local.md` /
+`<STEM>.project.md` names and the D-21 snippet FOLLOWING the drafted
+base file, and the two copy buttons over the M5 extraction.
+`src/components/ui/useCopy.ts` (NEW): `copyText` (the async clipboard
+with the execCommand fallback, moved verbatim from AppErrorAlert) and
+`useCopyFeedback(revertAfterMs)` (the state ref + the resetting revert
+timer, cleared on unmount) — AppErrorAlert is the first consumer at
+its unchanged 2.5 s (UI-011), the settings buttons the second at
+PRJ-008's 1.5 s; the extraction's fidelity is proven by
+AppErrorAlert.spec passing UNCHANGED.
+
+Readings recorded (rule 1):
+
+- **The payload becomes the settings view-model; the seed `Project`
+  stays the demo's.** The T-149 note said the payload shapes "describe
+  real IPC data once their cards wire it" — this card wires it. The
+  hex color is gone from the contract: the wire's stored member is the
+  truth (D-285's payload honesty realized), the theme-aware swatch
+  resolves the token, and the DEV showcase maps the seed's demo hexes
+  onto members by INDEX (projectPalette's order IS PROJECT_COLORS'
+  order, D-258), throwing on seed drift.
+- **The column-header pencil stays unwired — a recorded follow-up, not
+  an omission.** No registered command serves an arbitrary project's
+  description/path/origin/scheme (D-201's round-1 P2-1 follow-up:
+  `projects_list` carries none of them), and the matrix shell still
+  renders the id-less DEV seed (T-212's adoption). A faithful pencil
+  payload cannot be built yet; the entry stays inert until the
+  read-surface card lands. The ADD tail (whose wire answer carries
+  every fact) is landed in App.vue: one surgical pass-in mapping
+  `settingsFactsFromAdded` into `dialogs.open('projects.settings',
+…)` — D-285's seam, both of whose pins still pass.
+- **The duplicate warning is case-insensitive over the trimmed
+  forms.** §6.9 fixes "duplicates are allowed with a warning" but no
+  case rule; the library's visible-duplicate convention is the house
+  reading and a warning may over-report — it must never under-report.
+  The comparison reads the store's columns (T-153's cross-store read);
+  production loads them where the app does — an empty store warns
+  nothing (the gallery included).
+- **Enter saves from a one-line TEXT field only.** PRJ-008's "Enter
+  saves" reads through LIB-002's wording ("Enter in a text field
+  saves"): one form-level keydown filters the target — the
+  description's textarea keeps its newlines; radios/selects/checkboxes
+  keep theirs.
+- **Save/Cancel leave the native form-submit path.** The save is async
+  and the window must stay open until the command settles — and stay
+  open on a validation block — while a `method="dialog"` submit closes
+  the dialog natively before the answer (BaseModal's documented
+  limit). Both buttons are `type="button"`; Cancel hides with
+  'cancel', Esc remains BaseModal's canonical 'close'; the result
+  union is unchanged.
+- **No `maxlength` on the §6.9 text fields.** The HTML attribute
+  counts UTF-16 units while §6.9 governs code points — a cap of 1000
+  units would silently block legal astral text near ~500 emoji; the
+  live error plus the save gate are the bounds (the T-146-era demo
+  maxlengths die with the inert skeleton).
+- **The description counter and the description error are separate
+  lines.** The counter always shows the stored truth (the NUL-stripped
+  count, the composer's `n()`); the over-limit error renders below it
+  in the `.ps-error` shape — the §6.9 note lives on, the failure is
+  never color-only.
+- **The archive button stays inert.** T-165 landed the archive DIALOG
+  (D-280: "the matrix/consumer card owns the call site"); the settings
+  window's Archive entry is such a call site but is not this card's
+  acceptance — the consumer card that wires it will call the store on
+  the 'archive' result. Same posture for the Backups tab: the rows
+  render (BKP-004, the seed display rows still), the per-row save flow
+  is its own card.
+- **vue-i18n's HTML warning is silenced at the instance
+  (`warnHtmlInMessage: 'off'`)** — the catalog legitimately carries
+  HTML-shaped spec literals (the D-19 markers, the `<STEM>.project.md`
+  token) and the settings window renders them in every shell test now
+  that it mounts in specs. The XSS surface the warning guards does not
+  exist: the catalog is shipped/reviewed, everything renders through
+  text interpolation or i18n-t slots, and the repo's single `v-html`
+  is MarkdownPreview's sanitized backend HTML. Audited, not casual.
+- **Forced deviations, recorded per rule 10:** AddProjectFlow.spec's
+  four shell tests updated to the post-opener world (a successful add
+  now opens the settings window: the repository-root AC asserts it
+  carries the added row's name and path; the subfolder AC expects it
+  after the confirm; the duplicate AC closes it before re-picking;
+  the shortcut test closes it between presses — the §11.3 gate would
+  otherwise suppress the second press, which is the designed shape and
+  now demonstrated); useAddProjectFlow's module comment re-truthed
+  (the seam is landed, rule 11); project-settings.css gains the one
+  `.ps-warning` rule (the family file; the form.css partition keeps
+  the shared `.ps-error`).
+
+Tests: `settings-facts.spec.ts` (19 pins — the mapper's full-facts
+table, the scan arm, the four drift throws, the §6.9 validator tables
+at both bounds with the BOM and astral-character cases, the stripped
+description measure, the duplicate comparison, the draft seed, the
+D-03/D-19 literals), `ProjectSettingsDialog.spec.ts` (31 pins through
+the real mock backend — the acceptance's four facts: no control
+carries the path, the invalid-field gate, the 1.5 s Copy window at the
+1499/1500 boundary, Enter saves end to end; plus the live chip, the
+live counter, the twelve-swatch radio with the draft move on save, the
+derived names and snippet following the base file, the disabled
+position selects, the scheme-conditional blocks, the never-synced
+wording, the duplicate warning warning-but-saving (exact and case
+variants, the self-row never warning), the wire refusal in the error
+region with the window kept open and the next attempt replacing it,
+the non-envelope rejection marking nothing, the whole-modal patch
+shape, the post-save columns fold, the Cancel/cancel contract, the
+Esc→'close' mapping (the only native close path the buttons left), the
+in-flight-Esc hold, the label-field Enter, the tablist roving
+(ArrowRight with activation following focus, Home/End), and scheme C's
+copied content), `useCopy.spec.ts` (7 pins — the clipboard path, both
+fallback arms, the total-failure false, the 1.5 s revert at its
+boundary, the failure revert, the repeated copy resetting the timer).
+The suite: 999 passed (+57 over main). Mutation battery, each red at
+exactly its own pin then restored byte-identical (cmp-verified): M1
+the path rendered into an input → the no-control-carries-path pin red;
+M2 the validation gate skipped → the two invalid-field pins AND the
+invalid-Enter pin red; M3 the revert timer dropped → the three useCopy
+timer pins and the dialog's 1.5 s pin red; M4 the Enter handler
+unwired → the Enter-saves pin red (the textarea and invalid-Enter pins
+stay green — the mutation does not change what they observe); M5 the
+post-save `load()` dropped → the columns-fold pin red; M6 the
+duplicate warning nulled → the warning pin red; M7 the beforeClose
+guard removed → the in-flight-Esc pin red; M8 the tablist roving
+dropped → both tablist pins red; M9 scheme C's copy argument dropped →
+the copied-content pin red; M10 the label field's Enter swallowed
+(`@keydown.enter.stop` — the handler effectively narrowed to the name
+field) → the label-Enter pin red while the name-Enter pin stays green;
+M11 Cancel's disabled removed → the Cancel-rests pin red; M12 the
+stale-tail check removed → the foreign-close pin red; M13 the flag
+released before the read (the round-1 P2-1 shape restored) → the
+no-second-send pin red (an earlier compile-broken M13 attempt produced
+no run and was discarded — the red below is the valid behavioral
+mutation); M14 the chip's em-dash fallback removed → the chip pin red.
+Checks all exit 0: lint (0 errors; the 11 standing one-component-per-
+file spec warnings), format:check, typecheck, test (1002/1002). No Rust
+touched (the card has no Rust surface; cargo never ran).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0 0×P1 6×P2 9×P3, report /tmp/opencode/t-160/review-r1.md) — all
+six P2s and all nine P3s taken by this amend, each behavioral fix
+mutation-verified where a new pin came with it:
+
+- **P2-1** the `saving` guard covered only the command, not the whole
+  region (the flag dropped before `store.load()` — a live-I/O read of
+  seconds — so Save was clickable mid-read and a second save could
+  land after `hide('save')`, its envelope rendering nowhere) → the
+  flag now spans command + re-read + hide, dropping in the outer
+  `finally` (rule 7's whole-region point, conceded; the doc comment
+  states it).
+- **P2-2** Cancel/Esc during an in-flight save resolved the window
+  'cancel' while the write was live, and the late `hide('save')`
+  re-wrote the recorded result → three layers: Cancel is disabled
+  while `saving`, BaseModal takes `:before-close="() => !saving"` (Esc
+  is held through the cancelable flow), and the stale tail checks
+  `props.dialog.open` before hiding (the write is committed and the
+  columns re-read either way; the result stays whatever a foreign
+  closer recorded). Pinned: the in-flight-Esc hold (M7 reds it).
+- **P2-3** the payload's `baseFiles` was dead data — the window passed
+  the imported constant down while ignoring the payload field (a
+  caller list it silently ignored would be a lie in the payload; the
+  same reasoning that deleted `palette`) → dropped from the contract
+  and both call sites; SettingsSchemeTab keeps its prop fed by the
+  imported PROJECT_BASE_FILES.
+- **P2-4** the entry's review-round paragraphs dangled ("the amend's
+  record below" with nothing below; the reports live in /tmp) → this
+  addendum IS the record, both rounds appended inline; the reports
+  stay cited at their /tmp paths (the D-157 precedent) — a durable
+  in-repo copy declined: `.opencode/` is owner-local and gitignored on
+  this tree, and inventing a new tracked reviews directory is an owner
+  decision, not a subagent's.
+- **P2-5** the branch is based on 44a886d and main has moved (T-151's
+  shortcuts, T-156's settings store, T-386); `git merge-tree` shows
+  conflicts in AddProjectFlow.spec.ts and DECISIONS.md, and App.vue's
+  shortcut comment needs a semantic pass post-merge → **declined to
+  act, per the brief**: this session must not rebase or merge (the
+  orchestrator resolves the branch union at merge). The merge map for
+  the orchestrator: (a) App.vue — T-151 removed the direct
+  onWindowKeydown handler this branch's comment describes; keep the
+  T-160 opener pass-in on the flow's options object and re-truth the
+  shortcut comment from T-151's shape; (b) AddProjectFlow.spec.ts —
+  main rewrote the two-press shortcut test into a single-press form;
+  this branch's `closeSettings` between presses dissolves there, but
+  the OTHER three re-pins (the root AC's settings-window assertions,
+  the subfolder AC's tail, the duplicate AC's close-before-re-pick)
+  must survive the merge, and `settingsDialogOf`/`closeSettings` are
+  this branch's helpers to keep; (c) DECISIONS.md — the tail union
+  (D-284/D-286/D-288 on main vs D-289 here); (d) the "999 passed"
+  count is true of THIS branch's base only. The P2-6-influenced note:
+  none of the four re-pins depended on the two-press shape except the
+  shortcut test itself.
+- **P2-6** the roving-tabindex skeleton left the Backups tab
+  keyboard-dead (tabindex="-1" with no arrow handler — WCAG 2.1.1 on a
+  control this card made user-facing; the "a later card's" note
+  understated it) → the ARIA tabs pattern implemented now (Left/Right
+  toggle, Home/End jump, activation follows focus — automatic
+  activation, two tabs), the skeleton note replaced, two pins added
+  (M8 reds them).
+- **P3-1** the name validator checked NUL before the length bound; the
+  mock twin and the Rust validator check length first (a 101+-char
+  name with a NUL would show errNameNul where the backend says
+  too-long — message fidelity only) → reordered to the reference's
+  arm order.
+- **P3-2** the spec's closeSettings clicked "the first ghost button",
+  which on scheme B/C is a copy button (the panel precedes
+  .modal-actions in DOM order; it only ever worked because a fresh add
+  is scheme A) → targeted at `.modal-actions button.btn-ghost`.
+- **P3-3** a test's name claimed "marks the mock row dirty (DB-023)"
+  while asserting only the saved base_name (the mock models no dirty
+  flag) → renamed to what it proves.
+- **P3-4** pin gaps: the Esc→'close' mapping (the only native close
+  path left) pinned; Enter pinned from the LABEL field too (the filter
+  is the input kind, not one field — M10's shape reddens a
+  field-narrowed handler); scheme C's copied CONTENT pinned (the
+  derived file name inside the D-21 wording — M9's shape reds it).
+- **P3-5** the seed's projectPalette comment still claimed to be "the
+  palette the settings dialog offers" → re-truthed (it is the demo's
+  decorative fills and the DEV showcase's index source now).
+- **P3-6** the label chip lost the reference's empty fallback (the
+  demo trims and shows `—`, app.js `p.label || '—'`) → restored
+  through the catalog (`labelPreviewEmpty`), with a pin riding the
+  chip test's shape (the trimmed comparison).
+- **P3-7** the counter formatted the count but not the limit, and
+  `count` is vue-i18n's plural-selector name (a later plural form
+  would silently always pick the singular) → the message is
+  `{length} / {limit}`, both numbers through `n()` (consistent
+  grouping), neither parameter named `count`.
+- **P3-8** the description counter was outside the field's
+  aria-describedby chain → the counter's id joins the description
+  (always described), the error id appended when one shows.
+- **P3-9** PROJECT_BASE_FILES was `readonly string[]` — the closed
+  list untyped unlike the other vocabularies → a const tuple
+  (`as const`), so the added-mapper's narrowing infers the literal
+  pair; the facts' `baseFile` stays `string` (the seed mapping feeds a
+  plain string; narrowing the view-model type too would push the seed
+  into a cast).
+
+Verified without findings (the reviewer's own list, kept for the
+record): the §6.9 arms equal the Rust/mock twins in acceptance (the
+gate cannot over-refuse a legal value); no frozen zone touched
+(no src/stores/settings/**, no Rust/bindings/mock, no
+commands.rs/sync_reads); the M5 extraction byte-equivalent with the
+AppErrorAlert spec green untouched; no forked hex list in the
+production path; the D-201 patch shape, the path's absent control, the
+saved-not-refused duplicate, and load-before-hide all pinned; the
+D-285 opener one pass-in with the drift throws; the close contract's
+double-emit suppressed by BaseModal's closingFromModel; no prop
+mutation anywhere.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0 0×P1 2×P2 6×P3, report /tmp/opencode/t-160/review-r2.md; the
+round verified every round-1 fix present file-by-file against the
+pre-amend diff, ran the focused specs (94/94) and typecheck itself,
+and confirmed the async region has no path where the window resolves
+'cancel' under a live write) — both P2s and all six P3s taken by this
+amend:
+
+- **P2-1** round-1's P3-2 had landed in the WRONG SPEC: this amend
+  retargeted the Cancel TEST in ProjectSettingsDialog.spec.ts (which
+  was not what P3-2 asked) while AddProjectFlow.spec's `closeSettings`
+  helper still clicked the first ghost button — on scheme B/C that is
+  a copy button (the panel precedes .modal-actions in DOM order), and
+  D-289 claimed the helper was fixed → the helper now targets
+  `.modal-actions button.btn-ghost`, and this record states the miss
+  honestly. (The dialog-spec Cancel test keeps the same targeting —
+  consistent, not a substitute.)
+- **P2-2** the template's header note still said "the roving arrows
+  are a later card's" while the roving was implemented 120 lines
+  below and the record claimed the note replaced — only a NEW note had
+  been added → the header re-truthed (roving focus, activation follows
+  focus, the skeleton's keyboard-stranding stated), the record
+  corrected.
+- **P3-1** the Home/End pin could not fail on the End arm (it pressed
+  End while Backups was already selected) → restructured: End from
+  General, Home from Backups, each arm falsifiable.
+- **P3-2** the panel-visibility assertion used `.ps-backups` exists(),
+  which holds for a `hidden`-attribute panel in the DOM → asserts the
+  panels' hidden attributes instead.
+- **P3-3** the three-part async guard had one pin (Esc) → three more:
+  the Cancel click resting under the flag, the Save button resting
+  through a stuck columns re-read (no second send), the foreign
+  `hide('cancel')` during flight keeping its result against the stale
+  tail (M11–M13 reds them; M13's earlier compile-broken run discarded
+  for the valid behavioral mutation).
+- **P3-4** D-289 claimed an em-dash pin that did not exist → the pin
+  added (a whitespace label reads `—`, M14 reds it) and the claim now
+  true.
+- **P3-5** a validation-blocked retry left the previous wire envelope
+  visible although the comment said "cleared by the next attempt" →
+  the region clears on EVERY attempt (a blocked click IS an ask), the
+  code comment stating it.
+- **P3-6** this round-2 header was itself a forward reference → this
+  record is it (the third amend landed as planned; no dangling tail).
+
+Round-2 tally: 2×P2 + 6×P3, all taken; the reviewer's verified-without-
+findings list (the async region's exhaustiveness, the M5 fidelity, the
+§6.9 arm equality, the palette mapping, the pin counts, the zone
+discipline) kept in the report at the cited path.

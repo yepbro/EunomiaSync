@@ -1,29 +1,90 @@
 <script setup lang="ts">
-// The project settings window (T-366, PRJ-008…012, 021, BKP-004/012):
-// the mock-up's #project-settings-dialog (docs/prototype/index.html
-// 2874–3126) on the T-149 dialog contract — BaseModal (size lg)
-// driven by the owner's Dialog object (the app-level registry's
-// 'projects.settings' kind: the column header pencil opens it). The
-// reference's two tabs (General / Backups) are ARIA tabs; the active
-// tab is the skeleton's ONLY local UI state (click switching; the
-// arrow-key roving focus is a feature card's). The panels compose the
-// three tab components: the General panel carries the fields
-// (SettingsGeneralTab) and the sync-settings section
-// (SettingsSchemeTab) — the mock-up renders both inside the General
-// panel; the Backups panel the copies table (SettingsBackupsTab).
-// Every field carries the payload project's value; nothing here
-// edits, validates, saves, copies or archives — the save/validation
-// flow is T-158's family, the copy feedback T-160's, the archive flow
-// T-165's. Cancel/Save are the form's method="dialog" return values,
-// re-emitted as the typed result.
-import { computed, ref, useId } from 'vue'
+// The project settings window (T-160, PRJ-008/009/011/021, §6.9,
+// UI-002): the mock-up's #project-settings-dialog (docs/prototype/
+// index.html 2874–3126) on the T-149 dialog contract — BaseModal
+// (size lg) driven by the owner's Dialog object ('projects.settings').
+// The two tabs are ARIA tabs with roving focus and activation
+// following focus (Left/Right toggle, Home/End jump — the skeleton
+// shipped click-switching only, stranding the keyboard); the panels
+// compose the General fields
+// (SettingsGeneralTab) + the sync-settings section (SettingsSchemeTab)
+// and the Backups copies table (SettingsBackupsTab).
+//
+// This card's behavior (the skeleton was inert):
+//
+// - The DRAFT: one `reactive` SettingsDraft seeded from the opening
+//   payload's facts (./settings-facts draftOf) — every opening is a
+//   fresh mount (the T-149 mount-on-demand), so the draft never
+//   outlives the window. The tabs bind it through defineModels; the
+//   window owns it and nothing else mutates it.
+//
+// - VALIDATION (§6.9): the live verdicts are computeds over the
+//   ./settings-facts validators — the backend's own arms as client
+//   gates (name 1–100 after the Rust-class trim, no NUL; label 1–6
+//   visible characters; description ≤ 1000 after the silent NUL
+//   strip). An invalid field shows its message at the field
+//   (aria-invalid + aria-describedby) and BLOCKS the save; the backend
+//   remains the authority — its `E_VALIDATION` envelope renders in
+//   BaseModal's error region (T-149 point 3, UI-011).
+//
+// - THE DUPLICATE-NAME WARNING (§6.9 "duplicates are allowed with a
+//   warning"; D-201 point 2: saved, never refused): a live computed
+//   against the OTHER projects store columns' names, case-folded over
+//   the trimmed forms (./settings-facts sameProjectName). It warns and
+//   never blocks. The columns are the store's view-models (T-153's
+//   cross-store read; production loads them where the app does — an
+//   empty store warns nothing).
+//
+// - THE SAVE: `project_update` as ONE patch — the whole modal,
+//   id-addressed (D-201: flat optional args, all fields present; the
+//   extra-file options as their §6.5 enabled+position pairs). The
+//   buttons are type="button" DELIBERATELY: the save is async and the
+//   window must stay open until the command settles (and stay open on
+//   a validation block) — a method="dialog" submit would close it
+//   natively before the answer. Cancel hides with 'cancel'; Esc
+//   remains BaseModal's canonical 'close'. The result union is
+//   unchanged.
+//
+// - ENTER SAVES (PRJ-008; LIB-002's "Enter in a text field saves"
+//   wording): one form-level keydown filters the target — a one-line
+//   text input. The description's textarea keeps its newlines; the
+//   radios/selects/checkboxes keep theirs.
+//
+// - AFTER A SUCCESSFUL SAVE: the columns re-read through the projects
+//   store's own load() — D-201 point 7: PRJ-008's "saving updates the
+//   column header right away" is the UI re-reading `projects_list`,
+//   not a watch fact — and the window closes with 'save'. A failed
+//   read keeps the store's last-good posture (never this window's
+//   error). The save's `saving` flag rests the button (rule 7's cheap
+//   guard against a double send).
+//
+// - OUT OF THIS CARD'S SCOPE, deliberately: the Backups tab renders
+//   rows (BKP-004) — its save flow is a later card's; the Archive
+//   button stays inert — T-165 landed the archive DIALOG, the consumer
+//   card that opens it owns the call site and the store call; the
+//   read surface for an ARBITRARY project's settings does not exist on
+//   the wire yet (D-201's recorded follow-up), so the column-header
+//   pencil's payload construction waits for the read-surface card —
+//   the added-flow opener (App.vue, ./settings-facts) and the DEV
+//   showcase build today's payloads.
+import { computed, reactive, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
 import { toResult } from '../ui/useDialog'
 import type { AppDialogOf, AppDialogs } from '../ui/app-dialogs'
+import { asAppErrorWire, ipc, type AppErrorWire } from '../../ipc'
+import { useProjectsStore } from '../../stores/projects/store'
 import SettingsGeneralTab from './SettingsGeneralTab.vue'
 import SettingsSchemeTab from './SettingsSchemeTab.vue'
 import SettingsBackupsTab from './SettingsBackupsTab.vue'
+import {
+  PROJECT_BASE_FILES,
+  draftOf,
+  sameProjectName,
+  validateSettingsDescription,
+  validateSettingsLabel,
+  validateSettingsName,
+} from './settings-facts'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -31,6 +92,8 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+
+const store = useProjectsStore()
 
 const titleId = useId()
 const generalTabId = useId()
@@ -45,21 +108,183 @@ const payload = computed((): AppDialogs['projects.settings']['payload'] => {
   return value
 })
 
+/** The facts the fields show and the read-only rows render. */
+const facts = computed(() => payload.value.project)
+
+/**
+ * The form's draft — seeded once per opening from the payload's facts;
+ * the tabs bind their models into it, the save reads it. (The guarded
+ * read is the setup-time one: the dialog mounted while closed is the
+ * same loud wiring-bug posture the payload computed names.)
+ */
+const openingPayload = props.dialog.payload
+if (openingPayload === null) {
+  throw new Error('ProjectSettingsDialog mounted while not open')
+}
+const draft = reactive(draftOf(openingPayload.project))
+
 /** Which panel is open; General is the mock-up's initial tab. */
 const activeTab = ref<'general' | 'backups'>('general')
 
-/** The close event's raw result mapped onto the typed union. */
+/**
+ * The ARIA tabs pattern's roving focus (the tablist's keyboard
+ * contract): Left/Right move between the two tabs, Home/End jump to
+ * the ends, activation follows focus (the automatic-activation form —
+ * two tabs, one panel pair). The inactive tab stays `tabindex="-1"`
+ * per the pattern; WITHOUT this handler that would strand keyboard
+ * users on the first tab, which is why the roving is part of this
+ * card (the skeleton called it a later card's — the consequence is
+ * WCAG 2.1.1 on the Backups tab, not a nicety).
+ */
+function onTablistKeydown(event: KeyboardEvent): void {
+  const target = event.target
+  if (!(target instanceof HTMLElement)) return
+  const current =
+    target.id === generalTabId ? 'general' : target.id === backupsTabId ? 'backups' : null
+  if (current === null) return
+  let next: ('general' | 'backups') | null = null
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    next = current === 'general' ? 'backups' : 'general'
+  } else if (event.key === 'Home') {
+    next = 'general'
+  } else if (event.key === 'End') {
+    next = 'backups'
+  }
+  if (next === null) return
+  event.preventDefault()
+  activeTab.value = next
+  // Activation follows focus; the ids are the tabs' own (useId), and
+  // the dialog is open and mounted when its tablist can receive keys.
+  document.getElementById(next === 'general' ? generalTabId : backupsTabId)?.focus()
+}
+
+// --- The live §6.9 verdicts (the errors render at the fields) ---------------
+
+const nameError = computed(() => validateSettingsName(draft.name))
+const labelError = computed(() => validateSettingsLabel(draft.label))
+const descriptionError = computed(() => validateSettingsDescription(draft.description))
+
+/** Any invalid field blocks the save (the §6.9 gate; the acceptance's
+ * "an invalid field is not saved"). */
+const hasErrors = computed(
+  () => nameError.value !== null || labelError.value !== null || descriptionError.value !== null,
+)
+
+/**
+ * The duplicate-name warning (§6.9; D-201 point 2 — saved, not
+ * refused): the drafted name against the OTHER store columns, live,
+ * case-folded over the trimmed forms. Never blocks, never sets
+ * aria-invalid; null renders nothing.
+ */
+const nameWarning = computed(() => {
+  const other = store.columns.find(
+    (column) => column.id !== facts.value.id && sameProjectName(column.name, draft.name),
+  )
+  return other === undefined ? null : t('projects.settings.nameDuplicate', { name: other.name })
+})
+
+// --- The save flow ----------------------------------------------------------
+
+/** The last refused save's §7.10 envelope; null renders nothing.
+ * Cleared by the next save attempt (the Archived window's posture). */
+const saveError = ref<AppErrorWire | null>(null)
+
+/** A save is in flight — the Save button rests (no double send). */
+const saving = ref(false)
+
+/**
+ * Saves the whole modal as one `project_update` patch. An invalid
+ * draft refuses before anything leaves (the §6.9 gate); a wire
+ * refusal renders its envelope in the error region and keeps the
+ * window open (the user edits and retries); a rejection that is not
+ * the envelope marks nothing (the store's quiet posture — a wiring
+ * bug, not a presentable error). A successful save re-reads the
+ * columns (the header refresh, D-201 point 7) and closes with 'save'.
+ *
+ * The `saving` guard protects the WHOLE region (rule 7): it rests the
+ * Save button AND blocks Esc (the beforeClose prop) and Cancel across
+ * the command AND the post-save columns re-read — `projects_list`
+ * probes every folder over live I/O, so the read is seconds, not
+ * microseconds, and a second save landing after `hide('save')` would
+ * render nowhere. The flag drops only after the window is closed (or
+ * the save refused); a window closed under the flag is left closed
+ * (the stale-tail check below) with the write already committed.
+ */
+async function save(): Promise<void> {
+  // An attempt — any attempt, a validation-blocked one included —
+  // replaces the previous refusal (the region leads until the next
+  // ask; a blocked click IS an ask).
+  saveError.value = null
+  if (saving.value || hasErrors.value) return
+  saving.value = true
+  try {
+    try {
+      await ipc.commands.projectUpdate(
+        facts.value.id,
+        draft.name,
+        draft.label,
+        draft.color,
+        draft.description,
+        draft.scheme,
+        draft.baseFile,
+        { enabled: draft.extraLocal, position: draft.extraLocalPos },
+        { enabled: draft.extraProject, position: draft.extraProjectPos },
+      )
+    } catch (caught: unknown) {
+      saveError.value = asAppErrorWire(caught)
+      return
+    }
+    await store.load()
+    // A close path outside this window's controls (an owner racing a
+    // hide() in) would already have resolved the dialog — the write is
+    // committed and the columns re-read either way; the result stays
+    // whatever the closer recorded, and this stale tail just stops.
+    if (!props.dialog.open) return
+    props.dialog.hide('save')
+  } finally {
+    saving.value = false
+  }
+}
+
+/**
+ * Enter in a one-line TEXT field saves (PRJ-008; the LIB-002 wording).
+ * The form-level keydown sees bubbled events and filters the target:
+ * the description's textarea keeps its newlines, and the radios,
+ * selects and checkboxes keep Enter to themselves.
+ */
+function onFormKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter') return
+  const target = event.target
+  if (!(target instanceof HTMLInputElement) || target.type !== 'text') return
+  event.preventDefault()
+  void save()
+}
+
+/** The close event's raw result mapped onto the typed union (Esc →
+ * 'close'; Save/Cancel close through hide() with their own results). */
 const onClose = (raw: string): void => {
   props.dialog.hide(toResult<'save' | 'cancel' | 'close'>(raw))
 }
 </script>
 
 <template>
-  <BaseModal :open="props.dialog.open" size="lg" :labelled-by="titleId" @close="onClose">
-    <form method="dialog" novalidate>
+  <BaseModal
+    :open="props.dialog.open"
+    size="lg"
+    :labelled-by="titleId"
+    :error="saveError"
+    :before-close="() => !saving"
+    @close="onClose"
+  >
+    <form method="dialog" novalidate @keydown="onFormKeydown">
       <h2 :id="titleId">{{ t('projects.settings.title') }}</h2>
 
-      <div class="ps-tabs" role="tablist" :aria-label="t('projects.settings.tabsLabel')">
+      <div
+        class="ps-tabs"
+        role="tablist"
+        :aria-label="t('projects.settings.tabsLabel')"
+        @keydown="onTablistKeydown"
+      >
         <button
           :id="generalTabId"
           type="button"
@@ -94,8 +319,26 @@ const onClose = (raw: string): void => {
           :aria-labelledby="generalTabId"
           :hidden="activeTab !== 'general'"
         >
-          <SettingsGeneralTab :project="payload.project" :palette="payload.palette" />
-          <SettingsSchemeTab :project="payload.project" :base-files="payload.baseFiles" />
+          <SettingsGeneralTab
+            v-model:name="draft.name"
+            v-model:label="draft.label"
+            v-model:color="draft.color"
+            v-model:description="draft.description"
+            :facts="facts"
+            :name-error="nameError"
+            :label-error="labelError"
+            :description-error="descriptionError"
+            :name-warning="nameWarning"
+          />
+          <SettingsSchemeTab
+            v-model:scheme="draft.scheme"
+            v-model:base-file="draft.baseFile"
+            v-model:extra-local="draft.extraLocal"
+            v-model:extra-local-pos="draft.extraLocalPos"
+            v-model:extra-project="draft.extraProject"
+            v-model:extra-project-pos="draft.extraProjectPos"
+            :base-files="PROJECT_BASE_FILES"
+          />
         </div>
         <div
           :id="backupsPanelId"
@@ -116,8 +359,24 @@ const onClose = (raw: string): void => {
       </div>
 
       <div class="modal-actions">
-        <button value="cancel" class="btn btn-ghost">{{ t('projects.settings.cancel') }}</button>
-        <button value="save" class="btn btn-primary">{{ t('projects.settings.save') }}</button>
+        <!-- Both buttons leave the native submit path: the save is
+             async and must keep the window open until the command
+             settles (and on a validation block) — see the script's
+             save-flow note. Cancel also rests while a save is in
+             flight (the whole save region is one guarded region, rule
+             7; Esc is held by the beforeClose prop), so the window
+             cannot resolve 'cancel' under a write. -->
+        <button
+          type="button"
+          class="btn btn-ghost"
+          :disabled="saving"
+          @click="props.dialog.hide('cancel')"
+        >
+          {{ t('projects.settings.cancel') }}
+        </button>
+        <button type="button" class="btn btn-primary" :disabled="saving" @click="save">
+          {{ t('projects.settings.save') }}
+        </button>
       </div>
     </form>
   </BaseModal>

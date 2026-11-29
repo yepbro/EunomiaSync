@@ -12,7 +12,15 @@
 
 import type { Project } from './types'
 
-/** The project color palette the settings dialog offers (demo PS_PALETTE). */
+/**
+ * The seed's project color palette (demo PS_PALETTE): the demo's
+ * 500-level hex fills, kept as the frozen mock-up's DECORATIVE demo
+ * data (D-258/D-209). It no longer feeds the settings dialog — the
+ * window renders the fixed DB-040 members (project-colors) — and
+ * survives as the DEV showcase's index source: its tuple order IS
+ * PROJECT_COLORS' order, which is how the seed's demo hexes map onto
+ * members.
+ */
 export const projectPalette: readonly (readonly [hex: string, name: string])[] = [
   ['#ef4444', 'Red'],
   ['#f97316', 'Orange'],

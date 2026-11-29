@@ -98,10 +98,22 @@ export type AppLocale = 'en'
 /**
  * The one vue-i18n instance. Composition API mode only (`legacy: false`):
  * components use `useI18n()`; the global `$t` injection is not relied on.
+ *
+ * `warnHtmlInMessage: 'off'` is an audited choice, not an oversight: the
+ * catalog legitimately carries HTML-SHAPED literals that are spec data —
+ * the D-19 sync-area markers (`<!-- EUNOMIASYNC:BEGIN -->`) and the
+ * `<STEM>.project.md` token — and vue-i18n's dev warning would fire on
+ * every render of the settings window's scheme texts. The XSS surface
+ * the warning guards (translating into `v-html`) does not exist: the
+ * catalog is shipped and reviewed, every message renders through text
+ * interpolation or i18n-t slots, and the repo's single `v-html` is
+ * MarkdownPreview's sanitized backend HTML (no catalog string reaches
+ * it).
  */
 export const i18n = createI18n<[MessageSchema], AppLocale>({
   legacy: false,
   locale: 'en',
   fallbackLocale: 'en',
+  warnHtmlInMessage: 'off',
   messages: { en: catalog },
 })

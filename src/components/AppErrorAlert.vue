@@ -33,9 +33,12 @@
 // Technical details: the full §7.10 envelope (code, message_key,
 // params, details) sits in a native `<details>` disclosure — collapsed
 // by default, keyboard-operable for free — with a Copy button that
-// puts the envelope JSON on the clipboard (`navigator.clipboard`, with
-// the `execCommand` textarea fallback for webviews/contexts without the
-// async clipboard API; no clipboard plugin dependency).
+// puts the envelope JSON on the clipboard. The copy machinery (the
+// clipboard-API-plus-fallback `copyText`, the feedback state and its
+// revert timer) is the shared ./ui/useCopy extraction (T-160, M5);
+// this component is its first consumer and reverts after 2.5 s — its
+// own UI-011 number, passed explicitly (the settings window's copy
+// buttons run PRJ-008's 1.5 s over the same helper).
 //
 // Accessibility: the message cluster (context, title, where/why/action
 // rows) sits in a `role="alert"` assertive live region — mounting the
@@ -51,10 +54,11 @@
 // and pass the wire payload; wiring it into screens is the screens'
 // tasks (the same tested-today/consumed-later shape as the T-013
 // registry itself).
-import { computed, onUnmounted, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AppErrorWire } from '../ipc'
 import { errorActionKey } from './app-error-actions'
+import { useCopyFeedback } from './ui/useCopy'
 
 /**
  * The operation the caller was performing, as a catalog key (e.g.
@@ -128,62 +132,10 @@ const envelope = computed(() =>
 
 // --- Copy -----------------------------------------------------------------
 
-/** The copy button's feedback state; reverts to 'idle' after a delay. */
-type CopyState = 'idle' | 'copied' | 'failed'
-const copyState = ref<CopyState>('idle')
-let copyRevertTimer: ReturnType<typeof setTimeout> | undefined
-
-/** The pre-smartphone copy path: a hidden selected textarea + execCommand. */
-function legacyCopy(text: string): boolean {
-  if (typeof document.execCommand !== 'function') return false
-  const focusedBefore = document.activeElement
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.select()
-  try {
-    return document.execCommand('copy')
-  } finally {
-    // Never leak the textarea (execCommand may throw), and put focus
-    // back where the user came from (select() moved it).
-    area.remove()
-    if (focusedBefore instanceof HTMLElement) focusedBefore.focus()
-  }
-}
-
-/** Puts `text` on the clipboard; false when every path failed. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator?.clipboard?.writeText !== undefined) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    // A webview may expose the API and still reject (permissions,
-    // insecure context): fall through to the legacy path.
-  }
-  try {
-    return legacyCopy(text)
-  } catch {
-    // execCommand may throw (a SecurityError in some webviews): a
-    // failed copy must land in the 'failed' feedback state, not
-    // escape the click handler as an unhandled rejection.
-    return false
-  }
-}
-
-async function copyEnvelope(): Promise<void> {
-  copyState.value = (await copyText(envelope.value)) ? 'copied' : 'failed'
-  clearTimeout(copyRevertTimer)
-  copyRevertTimer = setTimeout(() => {
-    copyState.value = 'idle'
-  }, 2500)
-}
-
-onUnmounted(() => clearTimeout(copyRevertTimer))
+// The shared extraction (./ui/useCopy, the M5 review's landing): this
+// component is its first consumer — the 2.5 s revert is UI-011's own
+// number, kept exactly as the pre-extraction behavior.
+const { state: copyState, copy: copyEnvelope } = useCopyFeedback(2500)
 </script>
 
 <template>
@@ -214,7 +166,7 @@ onUnmounted(() => clearTimeout(copyRevertTimer))
     <details class="envelope-details">
       <summary>{{ t('errors.details.summary') }}</summary>
       <pre class="envelope">{{ envelope }}</pre>
-      <button type="button" class="copy" @click="copyEnvelope">
+      <button type="button" class="copy" @click="copyEnvelope(envelope)">
         {{
           copyState === 'copied'
             ? t('errors.details.copied')

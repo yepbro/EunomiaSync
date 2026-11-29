@@ -151,6 +151,15 @@
   padding: 10px 12px;
 }
 
+/* The duplicate-name warning (§6.9: duplicates are allowed WITH a
+   warning; D-201 point 2 — saved, not refused): the .ps-error shape
+   in the cautionary accent, never aria-invalid — it does not block. */
+.ps-warning {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--warning);
+}
+
 .ps-readonly-row {
   display: flex;
   align-items: baseline;
