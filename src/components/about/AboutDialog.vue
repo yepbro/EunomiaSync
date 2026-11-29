@@ -8,17 +8,18 @@
 // line with the version chip, the identifier, the author, the dual
 // license with its two links, the repository, the stable-channel line
 // — D-27); the dependency licenses are the collapsible <details>
-// (REL-004); the update block renders its at-rest state — the "Check
-// for updates" button and the initial "Last check: never" hint in the
-// aria-live area (the check itself, its result states and the install
-// flow are the update card's, UPD-001…003). No behavior: the links are
-// real anchors (the mock-up's hrefs), the button is inert; Close is
-// the form's method="dialog" return value, re-emitted as the typed
-// result.
-import { computed, useId } from 'vue'
+// (REL-004); the update block is the update card's (T-211,
+// AboutUpdateCard — UPD-001…003's check, result states and install
+// flow), its §7.10 envelopes lifted here into BaseModal's error region
+// (UI-011/D-260 — the one region the window's flows share). The links
+// are real anchors (the mock-up's hrefs); Close is the form's
+// method="dialog" return value, re-emitted as the typed result.
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { AppErrorWire } from '../../ipc'
 import BaseModal from '../ui/BaseModal.vue'
 import { toResult } from '../ui/useDialog'
+import AboutUpdateCard from './AboutUpdateCard.vue'
 import type { AppDialogOf, AppDialogs } from '../ui/app-dialogs'
 
 const props = defineProps<{
@@ -29,6 +30,14 @@ const props = defineProps<{
 const { t } = useI18n()
 
 const titleId = useId()
+
+/**
+ * The update card's flow envelopes (UI-011): the card lifts them here
+ * so they render in BaseModal's error region — the window's one error
+ * position, announced first (D-260's recorded reading). The card
+ * clears the fact on every new attempt.
+ */
+const updateError = ref<AppErrorWire | null>(null)
 
 /** The window's payload (the dialog is mounted only while open). */
 const payload = computed((): AppDialogs['help.about']['payload'] => {
@@ -42,7 +51,13 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
 </script>
 
 <template>
-  <BaseModal :open="props.dialog.open" size="md" :labelled-by="titleId" @close="onClose">
+  <BaseModal
+    :open="props.dialog.open"
+    size="md"
+    :labelled-by="titleId"
+    :error="updateError"
+    @close="onClose"
+  >
     <form method="dialog">
       <h2 :id="titleId">{{ t('about.title') }}</h2>
 
@@ -121,14 +136,11 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
         <p class="ps-hint">{{ t('about.licensesHint') }}</p>
       </details>
 
-      <div class="about-update">
-        <button type="button" class="btn btn-primary">{{ t('about.checkUpdates') }}</button>
-        <!-- The update check's aria-live area at rest (UPD-001…003's
-             other states are the update card's). -->
-        <div class="about-check-result" aria-live="polite">
-          <p class="ps-hint">{{ t('about.checkNever') }}</p>
-        </div>
-      </div>
+      <!-- The update card (T-211, UPD-001…003): the check button, the
+           startup-verdict at-rest state, the result card and the
+           confirm-gated install; its flow envelopes lift into this
+           window's BaseModal error region. -->
+      <AboutUpdateCard @error="updateError = $event" />
 
       <div class="modal-actions">
         <button value="close" class="btn btn-ghost">{{ t('about.close') }}</button>

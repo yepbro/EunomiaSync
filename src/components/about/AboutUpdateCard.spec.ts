@@ -1,0 +1,667 @@
+// The About window's update-card pins (T-211, UPD-001…003, UPD-006,
+// REL-002, §10's E_UPDATE_FAILED row) mounted through the WINDOW (the
+// card's owner, D-319 reading 1) over the REAL mock IPC backend —
+// Vitest runs against the mocks (vite.config.ts's env), so
+// `ipc.commands` IS the mock here and the card's flows drive the real
+// protocol arms: the `needsConfirmation` confirmation (nothing starts
+// without it), the cancel latch's `cancelled` outcome, the driven
+// available verdict (`setMockUpdateCheckVerdict`), the staged §10
+// failure latches and the sync store's `is_running` read (the AC's
+// oracle). The oracles are the spec's literals (UPD-002's version
+// chip, change list and install name; UPD-001's "Installed — restart
+// to apply"; §10's non-blocking posture), the wire values themselves
+// (rendered verbatim) and the mock store's facts — not the card's
+// internals. The close-calls-cancel pins spy the facade seam (a spy
+// records the call; the mock latch corroborates the in-flight arm).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import AboutDialog from './AboutDialog.vue'
+import { resetSessionInstallFact } from './AboutUpdateCard.vue'
+import type { AppDialogs } from '../ui/app-dialogs'
+import { useDialog } from '../ui/useDialog'
+import { i18n } from '../../i18n'
+import { ipc } from '../../ipc'
+import type { UpdateCheckOutcomeWire, UpdateInstallOutcomeWire } from '../../ipc/contract'
+import {
+  mockState,
+  resetMockState,
+  setMockStartupUpdateStatus,
+  setMockUpdateCheckVerdict,
+} from '../../ipc/mock/state'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
+
+/** A small pinned world (the card's flows read no fixture data, but
+ * the sync store's load-on-open reads the projects list). */
+const PROFILE: FixtureProfile = {
+  seed: 29,
+  projects: 2,
+  instructions: 1,
+  headings: 0,
+  assignments: 0,
+  archivedProjects: 0,
+  variantsPerInstruction: 1,
+  exclusions: 0,
+}
+
+/** The window's payload (display facts; the card reads none of them). */
+const PAYLOAD: AppDialogs['help.about']['payload'] = {
+  productName: 'EunomiaSync',
+  version: '0.1.0',
+  identifier: 'pro.yepbro.eunomiasync',
+  author: 'Den Brooks — denis@yepbro.pro',
+  repositoryUrl: 'https://github.com/yepbro/EunomiaSync',
+  repositoryLabel: 'github.com/yepbro/EunomiaSync',
+  licenses: ['rusqlite 0.32 — MIT/Apache-2.0'],
+}
+
+const mounted: VueWrapper[] = []
+
+/** Mounts the About window open over a FRESH Pinia (the card reads the
+ * sync store; a test may pass its own warmed store). */
+const mountWindow = (pinia: ReturnType<typeof createPinia> = createPinia()): VueWrapper => {
+  const dialog = useDialog<
+    AppDialogs['help.about']['payload'],
+    AppDialogs['help.about']['result']
+  >()
+  dialog.show(PAYLOAD)
+  const wrapper = mount(AboutDialog, {
+    props: { dialog },
+    global: { plugins: [i18n, pinia] },
+    attachTo: document.body,
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+/** Drains the macrotask queue until the predicate holds (the house
+ * settle idiom): a settled answer IS the flow's state. */
+async function settleUntil(predicate: () => boolean): Promise<void> {
+  for (let round = 0; round < 100; round += 1) {
+    await flushPromises()
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  throw new Error('the window did not settle within the drain bound')
+}
+
+beforeEach(() => {
+  // The session install fact is module state (the card's registry
+  // idiom): a fresh test is a fresh session.
+  resetSessionInstallFact()
+  resetMockState(PROFILE)
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+})
+
+/** A real click (the native form-dialog submission needs one). */
+const click = (wrapper: VueWrapper, selector: string): void => {
+  const el = wrapper.find(selector).element
+  if (!(el instanceof HTMLButtonElement)) throw new Error(`no button at ${selector}`)
+  el.click()
+}
+
+const checkButtonOf = (wrapper: VueWrapper): HTMLButtonElement =>
+  wrapper.find('.about-update > button').element as HTMLButtonElement
+
+const installButtonOf = (wrapper: VueWrapper): HTMLButtonElement =>
+  wrapper.find('.about-install button').element as HTMLButtonElement
+
+const liveAreaOf = (wrapper: VueWrapper): string => wrapper.find('.about-check-result').text()
+
+const errorRegionOf = (wrapper: VueWrapper): DOMWrapper<Element> => wrapper.find('.modal-error')
+
+/** The card's confirmation is open (found among the stacked dialogs by
+ * its title; About's own dialog carries a different h2). */
+const confirmOpen = (wrapper: VueWrapper): boolean =>
+  wrapper.findAll('dialog').some((node) => node.find('h2').text() === 'Install update')
+
+/** The open install confirmation (the card's own ConfirmDialog; the
+ * About window's h2 reads "About", the confirm's "Install update"). */
+const confirmOf = (wrapper: VueWrapper): DOMWrapper<HTMLDialogElement> => {
+  const confirm = wrapper
+    .findAll('dialog')
+    .find((node) => node.find('h2').text() === 'Install update')
+  if (confirm === undefined) throw new Error('the install confirmation is not open')
+  return confirm
+}
+
+/** The staged available verdict (UPD-002's render source). */
+const AVAILABLE = {
+  available: true,
+  current_version: '0.1.0',
+  version: '0.2.0',
+  notes:
+    'Scheme B keeps BOM and line breaks\n  the padded second line keeps its indent\nBackup retention editing in Settings',
+} as const
+
+/** Sets the startup verdict so the card mounts straight into its
+ * at-rest rendering (UPD-001's no-second-request read). */
+const stageStartup = (
+  status: 'notStarted' | 'checking' | 'disabled' | 'cancelled' | 'completed' | 'failed',
+): void => {
+  setMockStartupUpdateStatus(
+    status === 'completed'
+      ? { status: 'completed', result: AVAILABLE }
+      : status === 'failed'
+        ? {
+            status: 'failed',
+            error: {
+              code: 'E_UPDATE_FAILED',
+              message_key: 'errors.update_failed',
+              params: {},
+              details: null,
+            },
+          }
+        : { status },
+  )
+}
+
+describe('AboutUpdateCard at-rest states (UPD-001: the startup verdict renders without another request)', () => {
+  it('notStarted renders the never-checked line', async () => {
+    stageStartup('notStarted')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Last check: never'))
+    expect(liveAreaOf(wrapper)).toContain('Last check: never')
+  })
+
+  it('disabled renders the settings-off line', async () => {
+    stageStartup('disabled')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('turned off in Settings'))
+    expect(liveAreaOf(wrapper)).toContain('Update checks at startup are turned off in Settings.')
+  })
+
+  it('cancelled renders the cancelled line', async () => {
+    stageStartup('cancelled')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('was cancelled'))
+    expect(liveAreaOf(wrapper)).toContain('The last check was cancelled — no result.')
+  })
+
+  it('checking renders the checking line', async () => {
+    stageStartup('checking')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Checking for updates'))
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+  })
+
+  it('a failed startup verdict renders the §10 envelope in the region and keeps the card usable', async () => {
+    stageStartup('failed')
+    const wrapper = mountWindow()
+    await settleUntil(() => errorRegionOf(wrapper).exists())
+    // The §10 envelope: the catalog title and the retry action line.
+    expect(errorRegionOf(wrapper).text()).toContain('The update check or installation failed')
+    expect(errorRegionOf(wrapper).text()).toContain('Try again in a moment')
+    // The card keeps working (§10: update not installed; work continues).
+    expect(checkButtonOf(wrapper).disabled).toBe(false)
+    expect(liveAreaOf(wrapper)).toContain('Last check: never')
+  })
+
+  it('the completed up-to-date verdict renders the current version verbatim', async () => {
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    expect(liveAreaOf(wrapper)).toContain('You are on the latest version (0.1.0).')
+  })
+
+  it('the completed available verdict renders the chip, the verbatim change list and the install button', async () => {
+    stageStartup('completed')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    // UPD-002's card, rendered from the wire verbatim (REL-002) — each
+    // bullet BYTE-identical to its wire line, padding included (the
+    // round-1 P3-5: the trim serves the emptiness test only; VTU's
+    // text() trims, so the bytes come from raw textContent).
+    expect(liveAreaOf(wrapper)).toContain('Update available: 0.2.0')
+    const bullets = wrapper.findAll('.about-changes li')
+    expect(bullets.map((li) => li.element.textContent ?? '')).toEqual([
+      'Scheme B keeps BOM and line breaks',
+      '  the padded second line keeps its indent',
+      'Backup retention editing in Settings',
+    ])
+    expect(installButtonOf(wrapper).textContent?.trim()).toBe('Download and install')
+  })
+})
+
+describe('AboutUpdateCard check flow (UPD-001: the button re-asks the feed)', () => {
+  it('a completed check installs the verdict verbatim', async () => {
+    setMockUpdateCheckVerdict(AVAILABLE)
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    click(wrapper, '.about-update > button')
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    expect(liveAreaOf(wrapper)).toContain('Update available: 0.2.0')
+    expect(wrapper.emitted('error')).toBeUndefined()
+  })
+
+  it('the check flight disables the button and flips its label', async () => {
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    click(wrapper, '.about-update > button')
+    // One microtask tick renders the flight while the check's
+    // one-yield window keeps the promise pending (the demo's own flip,
+    // app.js ~4959–4962).
+    await nextTick()
+    expect(checkButtonOf(wrapper).disabled).toBe(true)
+    expect(checkButtonOf(wrapper).textContent?.trim()).toBe('Checking…')
+    await settleUntil(() => !checkButtonOf(wrapper).disabled)
+    expect(checkButtonOf(wrapper).textContent?.trim()).toBe('Check for updates')
+  })
+
+  it('a cancelled check returns to the at-rest state with no error', async () => {
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    click(wrapper, '.about-update > button')
+    // The cancel lands inside the mock's one-yield window (D-254: the
+    // protocol state — never an error, never a false verdict).
+    await ipc.commands.updateCancel()
+    await settleUntil(() => !checkButtonOf(wrapper).disabled)
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+    expect(wrapper.emitted('error')).toBeUndefined()
+    // The at-rest state stands: the startup verdict, not a fake result.
+    expect(liveAreaOf(wrapper)).toContain('You are on the latest version (0.1.0).')
+  })
+
+  it('a failed check renders the envelope in the region and the card keeps working', async () => {
+    mockState().updateCheckFails = true
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    click(wrapper, '.about-update > button')
+    await settleUntil(() => errorRegionOf(wrapper).exists())
+    expect(errorRegionOf(wrapper).text()).toContain('The update check or installation failed')
+    // Non-blocking: the button is live again, the at-rest line stands.
+    expect(checkButtonOf(wrapper).disabled).toBe(false)
+    expect(liveAreaOf(wrapper)).toContain('You are on the latest version (0.1.0).')
+    // A fresh attempt clears the region and succeeds (work continues).
+    mockState().updateCheckFails = false
+    click(wrapper, '.about-update > button')
+    await settleUntil(() => !errorRegionOf(wrapper).exists())
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+  })
+})
+
+describe('AboutUpdateCard install flow (UPD-003: confirmation before anything starts)', () => {
+  beforeEach(() => {
+    stageStartup('completed')
+  })
+
+  it('the handshake pins the D-245 order: updateInstall(null) first, then true on confirm', async () => {
+    mockState().installFindsUpdate = true
+    const installSpy = vi.spyOn(ipc.commands, 'updateInstall')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    // The FIRST call is the unconfirmed one (D-245: the wire answers
+    // needsConfirmation and the UI shows its confirmation ON THAT
+    // ANSWER — the round-1 P2-1: the order and the arguments are the
+    // contract, not a local two-step).
+    await settleUntil(() => confirmOpen(wrapper))
+    expect(installSpy).toHaveBeenCalledTimes(1)
+    expect(installSpy).toHaveBeenNthCalledWith(1, null)
+    const confirm = confirmOf(wrapper).find('button[value="confirm"]').element
+    if (!(confirm instanceof HTMLButtonElement)) throw new Error('no confirm button')
+    confirm.click()
+    await settleUntil(() => liveAreaOf(wrapper).includes('restart to apply'))
+    expect(installSpy).toHaveBeenCalledTimes(2)
+    expect(installSpy).toHaveBeenNthCalledWith(2, true)
+  })
+
+  it('the install intent opens the shared confirmation and starts nothing', async () => {
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    await settleUntil(() => confirmOpen(wrapper))
+    // The confirmation names the offered version (UPD-002's card).
+    expect(confirmOf(wrapper).text()).toContain('Version 0.2.0 will be downloaded')
+    // Nothing started: the mock's protocol answered needsConfirmation,
+    // the feed fact is untouched, the card still shows the offer.
+    expect(mockState().installFindsUpdate).toBe(false)
+    expect(liveAreaOf(wrapper)).toContain('Update available: 0.2.0')
+  })
+
+  it('declining the confirmation installs nothing and keeps the offer', async () => {
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    await settleUntil(() => confirmOpen(wrapper))
+    const cancel = confirmOf(wrapper).find('button[value="cancel"]').element
+    if (!(cancel instanceof HTMLButtonElement)) throw new Error('no cancel button')
+    cancel.click()
+    await settleUntil(() => wrapper.findAll('dialog').length === 1)
+    // The offer stays, no installed line, no error.
+    expect(liveAreaOf(wrapper)).toContain('Update available: 0.2.0')
+    expect(liveAreaOf(wrapper)).not.toContain('restart to apply')
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+  })
+
+  it('a confirmed install on a finding feed shows the installed line (UPD-001)', async () => {
+    mockState().installFindsUpdate = true
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    await settleUntil(() => confirmOpen(wrapper))
+    const confirm = confirmOf(wrapper).find('button[value="confirm"]').element
+    if (!(confirm instanceof HTMLButtonElement)) throw new Error('no confirm button')
+    confirm.click()
+    await settleUntil(() => liveAreaOf(wrapper).includes('restart to apply'))
+    expect(liveAreaOf(wrapper)).toContain('Installed')
+    expect(liveAreaOf(wrapper)).toContain('restart to apply')
+    expect(wrapper.find('.about-install').exists()).toBe(false)
+    expect(wrapper.emitted('error')).toBeUndefined()
+  })
+
+  it('a confirmed install on a settled feed folds to the up-to-date state keeping the current version', async () => {
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    await settleUntil(() => confirmOpen(wrapper))
+    const confirm = confirmOf(wrapper).find('button[value="confirm"]').element
+    if (!(confirm instanceof HTMLButtonElement)) throw new Error('no confirm button')
+    confirm.click()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    // The stale card's honest fold: no success claimed, the running
+    // version kept (the wire's one-source field, re-composed — D-319
+    // reading 7).
+    expect(liveAreaOf(wrapper)).toContain('You are on the latest version (0.1.0).')
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+  })
+
+  it('a failed confirmed install renders the envelope and keeps the offer for a retry', async () => {
+    mockState().updateInstallFails = true
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    await settleUntil(() => confirmOpen(wrapper))
+    const confirm = confirmOf(wrapper).find('button[value="confirm"]').element
+    if (!(confirm instanceof HTMLButtonElement)) throw new Error('no confirm button')
+    confirm.click()
+    await settleUntil(() => errorRegionOf(wrapper).exists())
+    expect(errorRegionOf(wrapper).text()).toContain('The update check or installation failed')
+    // §10's posture: the offer survives, the button is live again.
+    expect(liveAreaOf(wrapper)).toContain('Update available: 0.2.0')
+    expect(installButtonOf(wrapper).disabled).toBe(false)
+  })
+
+  it('a declined offer can be re-opened in the same window session (the result reset)', async () => {
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    await settleUntil(() => confirmOpen(wrapper))
+    const cancel = confirmOf(wrapper).find('button[value="cancel"]').element
+    if (!(cancel instanceof HTMLButtonElement)) throw new Error('no cancel button')
+    cancel.click()
+    await settleUntil(() => wrapper.findAll('dialog').length === 1)
+    // The D-299 lesson: the second intent re-opens the confirmation
+    // (a show() resets the dialog result; the verdict watch never sees
+    // the reset null as a verdict).
+    click(wrapper, '.about-install button')
+    await settleUntil(() => confirmOpen(wrapper))
+    expect(confirmOf(wrapper).text()).toContain('Version 0.2.0 will be downloaded')
+  })
+
+  it('a double-click sends ONE unconfirmed call (the intent latch)', async () => {
+    // The round-1 P3-3: the intent latch holds across the round trip —
+    // a second click while the first call runs sends nothing.
+    const installSpy = vi
+      .spyOn(ipc.commands, 'updateInstall')
+      .mockImplementation((confirmed: boolean | null) => {
+        if (confirmed !== true) {
+          return new Promise<UpdateInstallOutcomeWire>(() => {}) // held in flight
+        }
+        return Promise.resolve({ outcome: 'installed' })
+      })
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    click(wrapper, '.about-install button')
+    click(wrapper, '.about-install button')
+    await flushPromises()
+    expect(installSpy).toHaveBeenCalledTimes(1)
+    expect(installSpy).toHaveBeenCalledWith(null)
+    wrapper.unmount()
+  })
+
+  it('an expired intent bails quietly: the answer lands after a check flight took the offer away', async () => {
+    // The round-1 P3-3's throw arm: the unconfirmed call resolves
+    // needsConfirmation while the card is in the CHECKING phase (the
+    // user pressed Check meanwhile) — the intent is expired: no
+    // confirmation opens, nothing throws, the check's verdict stands.
+    // BOTH flights are held by spies so the overlap is deterministic.
+    let releaseNull: ((answer: UpdateInstallOutcomeWire) => void) | undefined
+    let releaseCheck: ((answer: UpdateCheckOutcomeWire) => void) | undefined
+    const installSpy = vi
+      .spyOn(ipc.commands, 'updateInstall')
+      .mockImplementation((confirmed: boolean | null) => {
+        if (confirmed !== true) {
+          return new Promise<UpdateInstallOutcomeWire>((resolve) => {
+            releaseNull = resolve
+          })
+        }
+        return Promise.resolve({ outcome: 'installed' })
+      })
+    vi.spyOn(ipc.commands, 'updateCheck').mockImplementation(
+      () =>
+        new Promise<UpdateCheckOutcomeWire>((resolve) => {
+          releaseCheck = resolve
+        }),
+    )
+    // The check's own answer carries the release, so the post-check
+    // card is the offer again (the intent already expired by then).
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    await flushPromises()
+    // The check flight starts and HOLDS while the unconfirmed call is
+    // still held too.
+    click(wrapper, '.about-update > button')
+    await nextTick()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates')
+    // The install answer lands while the card shows the checking
+    // flight: the intent is expired — nobody is asked.
+    if (releaseNull === undefined) throw new Error('the unconfirmed call never started')
+    releaseNull({ outcome: 'needsConfirmation' })
+    await flushPromises()
+    expect(confirmOpen(wrapper)).toBe(false)
+    expect(installSpy).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('error')).toBeUndefined()
+    // The check completes normally; its verdict is the offer again.
+    if (releaseCheck === undefined) throw new Error('the check call never started')
+    releaseCheck({ outcome: 'completed', result: AVAILABLE })
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    expect(confirmOpen(wrapper)).toBe(false)
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('the installed line survives closing and reopening About (the session fact)', async () => {
+    // UPD-001's "After an install, About shows 'Installed — restart to
+    // apply'": the fact is the card MODULE's (round-1 P2-3) — the
+    // reopened window renders it, not the stale offer.
+    mockState().installFindsUpdate = true
+    const first = mountWindow()
+    await settleUntil(() => liveAreaOf(first).includes('Update available'))
+    click(first, '.about-install button')
+    await settleUntil(() => confirmOpen(first))
+    const confirm = confirmOf(first).find('button[value="confirm"]').element
+    if (!(confirm instanceof HTMLButtonElement)) throw new Error('no confirm button')
+    confirm.click()
+    await settleUntil(() => liveAreaOf(first).includes('restart to apply'))
+    first.unmount()
+    // The reopen: a fresh window, the same session.
+    const second = mountWindow()
+    await settleUntil(() => liveAreaOf(second).includes('restart to apply'))
+    expect(liveAreaOf(second)).toContain('Installed')
+    expect(second.find('.about-install').exists()).toBe(false)
+    second.unmount()
+  })
+})
+
+describe('AboutUpdateCard sync gate (UPD-003/UPD-006 — the AC)', () => {
+  it('the install button is INACTIVE while a sync is running', async () => {
+    stageStartup('completed')
+    mockState().syncing = true
+    const wrapper = mountWindow()
+    // The store's read-on-open folds is_running: the button rests.
+    await settleUntil(() => installButtonOf(wrapper).disabled)
+    expect(installButtonOf(wrapper).disabled).toBe(true)
+    expect(liveAreaOf(wrapper)).toContain('Not available during a sync')
+    // The CHECK is not gated (UPD-003 gates installing only).
+    expect(checkButtonOf(wrapper).disabled).toBe(false)
+  })
+
+  it('the install button is active on a settled idle read', async () => {
+    stageStartup('completed')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    expect(installButtonOf(wrapper).disabled).toBe(false)
+  })
+})
+
+describe('AboutUpdateCard close-calls-cancel (UPD-001, D-254)', () => {
+  it('closing while the check flow is in flight calls update_cancel once', async () => {
+    const cancelSpy = vi.spyOn(ipc.commands, 'updateCancel')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    click(wrapper, '.about-update > button')
+    wrapper.unmount()
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+    // The mock's latch corroborates the in-flight arm: the cancel
+    // landed inside the live window (the finally resets it once the
+    // check settles; the spy call is the contract oracle).
+    await flushPromises()
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('closing while a startup check was live at mount calls update_cancel', async () => {
+    stageStartup('checking')
+    const cancelSpy = vi.spyOn(ipc.commands, 'updateCancel')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Checking for updates'))
+    wrapper.unmount()
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('closing an idle window does not call update_cancel', async () => {
+    const cancelSpy = vi.spyOn(ipc.commands, 'updateCancel')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    wrapper.unmount()
+    expect(cancelSpy).not.toHaveBeenCalled()
+  })
+
+  it('closing while the mount read has NOT settled calls update_cancel (the unknown arm)', async () => {
+    // The round-1 P3-6: the read is in flight (startup still null) — a
+    // startup check may be live behind it; the idempotent no-op is the
+    // honest cost of the unknown.
+    const cancelSpy = vi.spyOn(ipc.commands, 'updateCancel')
+    const wrapper = mountWindow()
+    wrapper.unmount()
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('closing while the confirmed install is in flight does NOT call update_cancel', async () => {
+    stageStartup('completed')
+    mockState().installFindsUpdate = true
+    const cancelSpy = vi.spyOn(ipc.commands, 'updateCancel')
+    // The confirmed call is HELD in flight (the round-1 P2-2 fix: the
+    // previous shape unmounted before the pre-flush watcher fired, so
+    // no install was ever running): the spy answers the unconfirmed
+    // handshake normally and holds the confirmed call.
+    vi.spyOn(ipc.commands, 'updateInstall').mockImplementation((confirmed: boolean | null) =>
+      confirmed === true
+        ? new Promise<UpdateInstallOutcomeWire>(() => {}) // held in flight
+        : Promise.resolve({ outcome: 'needsConfirmation' }),
+    )
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    click(wrapper, '.about-install button')
+    await settleUntil(() => confirmOpen(wrapper))
+    const confirm = confirmOf(wrapper).find('button[value="confirm"]').element
+    if (!(confirm instanceof HTMLButtonElement)) throw new Error('no confirm button')
+    confirm.click()
+    // The flush lets the verdict watcher start the confirmed call; the
+    // installing state is the flight's observable (the held promise
+    // keeps it there).
+    await flushPromises()
+    await settleUntil(() => (installButtonOf(wrapper).textContent ?? '').includes('Installing'))
+    wrapper.unmount()
+    await flushPromises()
+    expect(cancelSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('AboutUpdateCard edges (the review round 1 audit)', () => {
+  it('a lying available verdict (no version) throws loudly instead of rendering an empty chip', async () => {
+    // The wire guarantees version-when-available (bindings.ts:5250–5252);
+    // a verdict that lies is a mapper-grade contract bug. The lying
+    // verdict arrives through the mount read, so the throw happens in
+    // the re-render job — the app-level errorHandler records it (Vue
+    // reports effect errors there, not through mount's return).
+    setMockStartupUpdateStatus({
+      status: 'completed',
+      result: { available: true, current_version: '0.1.0', version: null, notes: null },
+    })
+    const errors: unknown[] = []
+    const dialog = useDialog<
+      AppDialogs['help.about']['payload'],
+      AppDialogs['help.about']['result']
+    >()
+    dialog.show(PAYLOAD)
+    const wrapper = mount(AboutDialog, {
+      props: { dialog },
+      global: {
+        plugins: [i18n, createPinia()],
+        config: { errorHandler: (err: unknown) => errors.push(err) },
+      },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+    expect(
+      errors.some(
+        (err) =>
+          err instanceof Error && /available update verdict without a version/.test(err.message),
+      ),
+    ).toBe(true)
+    // The empty chip never rendered.
+    expect(wrapper.text()).not.toContain('Update available:')
+  })
+
+  it('a non-envelope rejection marks nothing (the quiet wiring-bug posture)', async () => {
+    // The facade guard's recorded rule: a rejection that is not the
+    // §7.10 envelope is a wiring bug, not a presentable error — the
+    // card keeps the at-rest line, the region stays empty.
+    vi.spyOn(ipc.commands, 'updateStartupStatus').mockRejectedValueOnce(
+      new Error('a wiring bug, not an envelope'),
+    )
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+    expect(wrapper.emitted('error')).toBeUndefined()
+    expect(liveAreaOf(wrapper)).toContain('Last check: never')
+  })
+
+  it('the sync gate refreshes a STALE warm store: a run that started after the last load still rests the button', async () => {
+    // The round-1 audit's gap: the AC pin mounts a fresh Pinia, so it
+    // cannot prove the read-on-open refresh. Here the store is warm
+    // from an idle world, a run starts afterwards, and the mount's own
+    // sync.load() folds the new fact in.
+    stageStartup('completed')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mountWindow(pinia)
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    expect(installButtonOf(wrapper).disabled).toBe(false)
+    wrapper.unmount()
+    // The run starts while no window is open (a stale warm store).
+    mockState().syncing = true
+    const reopened = mountWindow(pinia)
+    await settleUntil(() => installButtonOf(reopened).disabled)
+    expect(installButtonOf(reopened).disabled).toBe(true)
+    reopened.unmount()
+  })
+})

@@ -237,6 +237,29 @@ export type MockState = {
    */
   installFindsUpdate: boolean
   /**
+   * The update card's staged check verdict (T-211): the answer
+   * `updateCheck` serves when set — the About card's available arm needs
+   * a release the feed announced (UPD-002/REL-002), which the settled
+   * default below cannot describe. `null` is the settled verdict
+   * (`settledUpToDateUpdate`), so an undriven world keeps every
+   * pre-existing pin's answer byte-for-byte.
+   */
+  updateCheckVerdict: UpdateCheckResultWire | null
+  /**
+   * The update card's staged §10 arms (T-211): the mock has no network
+   * to fail against, so the transport failure is a driven world fact —
+   * `updateCheckFails` makes `updateCheck` reject with the exact
+   * `E_UPDATE_FAILED` envelope, `updateInstallFails` makes the
+   * CONFIRMED `updateInstall` call reject the same way (the download /
+   * install half's failure arm; "update not installed; work
+   * continues"). The unconfirmed call's `needsConfirmation` protocol
+   * arm is NOT gated by the latches: the protocol answers before any
+   * wire work, exactly the real command's order (D-245's
+   * confirmation-before-plugin-construction arm).
+   */
+  updateCheckFails: boolean
+  updateInstallFails: boolean
+  /**
    * The §10 Backups export's dialog stand-in (T-394, BKP-012): the
    * OS save dialog is not model-able in a browser mock, so the cancel
    * arm (`null` — "the user cancelled the dialog") is drivable through
@@ -970,6 +993,18 @@ export function setMockStartupUpdateStatus(status: UpdateStartupStatusWire): voi
 }
 
 /**
+ * Drives the update card's staged check verdict (T-211): the mock twin
+ * of the stable feed announcing a release — `updateCheck` serves the
+ * value VERBATIM, so the About card's available arm renders exactly the
+ * version/notes the test stages (UPD-002/REL-002's render-from-the-wire
+ * rule). `null` restores the settled up-to-date verdict (the default
+ * the undriven world answers).
+ */
+export function setMockUpdateCheckVerdict(result: UpdateCheckResultWire | null): void {
+  mockState().updateCheckVerdict = result
+}
+
+/**
  * Replaces the store with fresh data for a profile. Tests call this in
  * `beforeEach` to pin their own small worlds.
  */
@@ -1057,6 +1092,12 @@ export function resetMockState(profile: FixtureProfile): MockState {
     // The feed has announced nothing (the settled verdict above), so
     // the confirmed install's honest re-check answer is up-to-date.
     installFindsUpdate: false,
+    // The update card's staged world (T-211): no verdict is driven (the
+    // settled up-to-date fact answers) and no failure is staged — the
+    // undriven world is the world every pre-existing pin was written in.
+    updateCheckVerdict: null,
+    updateCheckFails: false,
+    updateInstallFails: false,
     // The export dialog's cancel stand-in starts unconsumed.
     backupExportCancelled: false,
     // No close was confirmed in a fresh world (the latch's per-process

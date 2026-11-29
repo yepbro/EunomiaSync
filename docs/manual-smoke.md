@@ -443,9 +443,11 @@ installer-error mapping. Its T-372 battery also proves that cancellation
 aborts a stalled manifest request and that the startup verdict is readable
 without another GET. It deliberately does not launch an OS installer or
 replace the running executable; this is the release-smoke half for the
-real About flow and platform installer. Pending surface: the About update
-card (the backend commands, including `update_cancel` and
-`update_startup_status`, are registered).
+real About flow and platform installer. The About update card is live
+since T-211 (D-319): the check button, the startup-verdict at-rest state,
+the confirm-gated install button (resting while a sync holds the flag)
+and the §10 error region render in About — the smoke below drives the
+real plugin through them.
 
 **Prepare.** A throwaway data directory and a test-only release build
 on each claimed desktop OS. Its configured updater endpoint points to
@@ -460,13 +462,18 @@ previous installed build available for the restore step.
 
 1. Check for updates in About. Choose "Download and install", then
    decline the confirmation. Re-open About and check again.
-2. Start a sync that remains active. Attempt the same install action;
-   record the answer and the fixture server's request log.
-3. After the sync finishes, request the install and confirm it. On
-   Linux/macOS, let the installer finish and read About's state. On
-   Windows, observe the plugin's process handoff: it launches the
-   installer and exits, so no post-install About state exists in the old
-   process.
+2. Start a sync that remains active. The About card's install button
+   rests (disabled — UPD-003's UI half) with the hint naming the sync;
+   no manifest or artifact GET may fire. The gate's own
+   `E_SYNC_RUNNING` refusal stays the backend IPC tests' arm — the
+   resting button cannot send past it.
+3. After the sync finishes, request the install and confirm it — the
+   confirmation renders stacked over About (the shared dialog in the
+   top layer; the real-WebView half of the nested-form posture, review
+   round 1 P3-4). On Linux/macOS, let the installer finish and read
+   About's state. On Windows, observe the plugin's process handoff: it
+   launches the installer and exits, so no post-install About state
+   exists in the old process.
 4. Linux/macOS: quit without applying the pending restart, relaunch, and
    repeat the check against the valid fixture. Windows: after the
    installer relaunches the app, repeat that check in the new process.
@@ -479,13 +486,15 @@ previous installed build available for the restore step.
    `cancelled`, and no retry leaves the app. Reopen About and start a fresh
    check to prove the canceled operation re-arms.
 7. With startup checks enabled, launch against each fixture verdict
-   (available, up to date, and transport failure). Read About's startup
-   indicator through `update_startup_status` and compare the fixture's GET
-   count before and after the read. Repeat with the setting disabled.
+   (available, up to date, and transport failure). About's at-rest state
+   shows the verdict on open (the never-check line, the checking line,
+   the settings-off line, the result card or the §10 error region)
+   without a new GET — compare the fixture's GET count before and after
+   opening About. Repeat with the setting disabled.
 
 **Pass when.** Declining starts no artifact GET and reports no install.
-During the sync the command answers `E_SYNC_RUNNING` before any manifest
-or artifact GET. A confirmed valid install reaches the artifact exactly
+During the sync the install button stays disabled and no manifest or
+artifact GET fires. A confirmed valid install reaches the artifact exactly
 once and the installer accepts it. On Linux/macOS, About shows
 "Installed — restart to apply" until the process is restarted; on
 Windows, the old process exits to the installer and the installer

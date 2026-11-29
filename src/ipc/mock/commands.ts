@@ -3487,12 +3487,17 @@ export const mockCommands: IpcCommands = {
    * overlapping-checks race a cancel latched against one check can
    * be erased by the next (the real slot keeps per-token latches) —
    * a contrived composition the documented stand-in does not model.
-   * A future update card test that needs
-   * `available` changes the shared settled-verdict helper in
-   * `state.ts`.
+   * The card's staged arms (T-211): `updateCheckVerdict` serves the
+   * driven release verbatim (`setMockUpdateCheckVerdict` — the
+   * available arm's render source), and `updateCheckFails` rejects
+   * with the exact §10 envelope before any window opens (the transport
+   * fact the mock has no network to produce honestly).
    */
   async updateCheck(): Promise<UpdateCheckOutcomeWire> {
     const state = mockState()
+    if (state.updateCheckFails) {
+      return rejectWith('E_UPDATE_FAILED', 'errors.update_failed')
+    }
     state.updateChecking = true
     state.updateCheckCancelled = false
     try {
@@ -3501,7 +3506,10 @@ export const mockCommands: IpcCommands = {
       if (state.updateCheckCancelled) {
         return { outcome: 'cancelled' }
       }
-      return { outcome: 'completed', result: settledUpToDateUpdate() }
+      return {
+        outcome: 'completed',
+        result: state.updateCheckVerdict ?? settledUpToDateUpdate(),
+      }
     } finally {
       state.updateChecking = false
       state.updateCheckCancelled = false
@@ -3534,8 +3542,13 @@ export const mockCommands: IpcCommands = {
    * feed the sim describes — deterministically up-to-date, so the
    * honest default answer is `upToDate` (the stale-check arm: nothing
    * downloaded, no success claimed), and `installed` needs the driven
-   * update fact (`installFindsUpdate`). The real `E_SYNC_RUNNING`
-   * gate is deliberately NOT modelled (T-394's recorded decision, the
+   * update fact (`installFindsUpdate`). The card's staged failure arm
+   * (T-211): `updateInstallFails` rejects the CONFIRMED call with the
+   * exact §10 envelope — after the protocol arm, the way the real
+   * command's download/verify failure arrives; the unconfirmed
+   * protocol answer is never gated by it (D-245's order: the
+   * confirmation arm runs before any wire work). The real
+   * `E_SYNC_RUNNING` gate is deliberately NOT modelled (T-394's recorded decision, the
    * header): the mock run's window exists for the run's own gate, and
    * no other command reads it. The real signed-artifact and failure
    * arms live in the Rust loopback battery.
@@ -3543,6 +3556,9 @@ export const mockCommands: IpcCommands = {
   async updateInstall(confirmed: boolean | null): Promise<UpdateInstallOutcomeWire> {
     if (confirmed !== true) {
       return { outcome: 'needsConfirmation' }
+    }
+    if (mockState().updateInstallFails) {
+      return rejectWith('E_UPDATE_FAILED', 'errors.update_failed')
     }
     return { outcome: mockState().installFindsUpdate ? 'installed' : 'upToDate' }
   },

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // DEV showcase (T-367): the About window (UPD-005, REL-004) — the
 // product rows, the stable-channel line and the collapsible
-// dependency licenses; the check button is inert (the update card's).
+// dependency licenses; the update block is live since T-211 (the
+// check button, the startup-verdict states and the confirm-gated
+// install render over the mock commands).
 import { useI18n } from 'vue-i18n'
 import AboutDialog from '../../components/about/AboutDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'

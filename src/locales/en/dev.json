@@ -69,7 +69,7 @@
       "helpQuery": "Help — search query (HLP-001…004)",
       "helpQueryHint": "The wrapper types \"sync\" into the window's real search input once the render batch lands: matching titles and body text highlight, the counter updates; a no-match query shows the empty state with the open article staying.",
       "about": "About (UPD-005, REL-004)",
-      "aboutHint": "The product rows, the channel line and the collapsible licenses; the check button is inert — the update card's.",
+      "aboutHint": "The product rows, the channel line and the collapsible licenses; the update block is live (T-211) — the check runs over the mock commands (the settled up-to-date verdict), the sync-disabled install gate and the confirmation render in About.",
       "confirm": "Confirm dialog — plain mode (UI-010, NFR-021)",
       "confirmHint": "The shared renderer's plain arm (T-150): title, explanation line, Cancel/Continue in the primary tone. Esc resolves 'close'.",
       "confirmDemoTitle": "Continue with the bulk assign?",

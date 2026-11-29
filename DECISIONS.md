@@ -49043,3 +49043,346 @@ the same 13 baseline warnings), typecheck. Test suites remain NOT run
 is complete on the md-only path: ONE commit (amended), ONE review
 round, every finding dispositioned. (T-216, D-323 — the record is
 closed.)
+
+### D-319 — T-211: the About window's update card — the wire-verdict states, the needsConfirmation confirmation through the shared renderer, the sync store's read-on-open gate, the non-blocking E_UPDATE_FAILED region, and the close-calls-update_cancel seam — 2026-11-29
+
+Problem: the About window's update block renders only its at-rest state
+(the T-367 skeleton's inert button and "Last check: never" hint); the
+card's behaviors — UPD-002's version/change-list card, UPD-003's
+confirm-gated sync-gated install, §10's E_UPDATE_FAILED non-blocking
+posture, and UPD-001's close-calls-`update_cancel` contract (as amended
+by T-372/D-254's `{ completed | cancelled }` outcome, where cancellation
+is not an update error) — are this card's work. Every backend dependency
+is landed: `update_install` (T-135/D-245), the outcome/status contract
+(T-372/D-254), BaseModal (T-149/D-260), the shared ConfirmDialog
+(T-150/D-276).
+
+Contract facts (rule 2, the installed bindings): `updateCheck():
+Promise<UpdateCheckOutcomeWire>` (src/bindings.ts:1454) answers
+`{ outcome: 'completed'; result } | { outcome: 'cancelled' }`
+(bindings.ts:5212–5222); `updateInstall(confirmed: boolean | null)`
+(bindings.ts:1478) answers `needsConfirmation | installed | upToDate`
+(bindings.ts:5371–5387) and its own wire doc says the UI shows its
+confirmation on `needsConfirmation` and re-calls with `true`
+(bindings.ts:5366–5369); `updateCancel()` (bindings.ts:1430);
+`updateStartupStatus()` (bindings.ts:1485) with the six closed literals
+(bindings.ts:5403–5445); `UpdateCheckResultWire` carries
+`available/current_version/version?/notes?` with `version` Some exactly
+when `available` (bindings.ts:5250–5252) and a null `notes` the honest
+"no change list" (bindings.ts:5303–5309); `SyncStatusWire.is_running`
+(bindings.ts:5163–5170) is the fact the sync store folds (the store
+landed — T-155, src/stores/sync/store.ts:168–170 — the task brief's "no
+frontend sync store yet" is stale; the shell does not consume it yet,
+which is this card's read-on-open posture below).
+
+Readings chosen before implementation (rule 1):
+
+1. **The "update dialog" is the About window's update card, not a
+   window of its own.** UPD-001/002 (docs/spec.md:570) is the behavioral
+   truth: the result (version chip, change list, "Download and install"),
+   the install confirmation and "Installed — restart to apply" are shown
+   IN About. Home: `src/components/about/AboutUpdateCard.vue`, rendered by
+   AboutDialog inside its `.about-update` block (the mock-up region,
+   docs/prototype/index.html ~3923–3931), replacing the at-rest
+   placeholder; AboutDialog keeps the BaseModal and the registry seat.
+   The brief's "your dialog is a sibling window" reading is declined on
+   the spec's own sentence — the card is a region component locally
+   owned by AboutDialog (the T-149 owner rule), the About family stays
+   one registry window.
+2. **The install confirmation is the shared ConfirmDialog (T-150/D-276),
+   opened ON the backend's `needsConfirmation` answer, not a card-local
+   two-step ahead of the first call.** D-245's recorded reading ("The
+   About window shows its confirmation on that answer and re-calls with
+   true", the sync_run(confirm_empty) precedent) and the wire doc's own
+   sentence (bindings.ts:5366–5369) fix the shape: the install button
+   sends `updateInstall(null)` — the backend's sync gate (D-245's first
+   act) refuses BEFORE any confirmation UI when a sync runs, so the
+   honest UI order is ask-the-wire-then-ask-the-user; on
+   `needsConfirmation` the card opens ConfirmDialog (locally owned via
+   `useDialog<ConfirmPayload, ConfirmResult>()`, the D-276 local-owner
+   posture) and on 'confirm' re-calls with `true`. Nothing downloads
+   before the verdict (the mock and the real backend both guarantee it).
+3. **The sync gate's reactive source is the sync store's `isRunning`
+   (T-155) with a fresh read-on-open** (`void sync.load()` on mount —
+   always, not only when cold: the store may be stale from a session
+   before a run started and finished). The backend's E_SYNC_RUNNING gate
+   remains the authority; the disabled button (the AC's oracle) and the
+   demo's hint line under it ("Not available during a sync (UPD-003)",
+   app.js ~4990) are the honest UI surface over that authority. A failed
+   load keeps the store's last fact (its own flags); a UI-state race that
+   still reaches the command surfaces the gate's envelope in the error
+   region — the disabled state is best-effort UI, the refusal is real.
+   No new run can START while About is open (every entry is gated under
+   a modal, D-288), so the read-on-open fact stays live for the card's
+   session.
+4. **E_UPDATE_FAILED is non-blocking and renders in BaseModal's error
+   region** (UI-011/D-260): the card lifts its flow envelopes to
+   AboutDialog via a typed `error` emit, AboutDialog holds the ref and
+   passes BaseModal's `error` prop (the region leads the dialog's
+   content flow, D-260's recorded position). The dialog stays open and
+   usable after a failure — the check button stays live for a retry,
+   Close keeps working ("update not installed; work continues",
+   spec.md:765). A rejection that is not a §7.10 envelope marks nothing
+   (the facade guard's quiet posture — a wiring bug, not a presentable
+   error).
+5. **The release metadata renders verbatim.** The available state is the
+   demo's markup (app.js ~4978–4993): `.about-result-line` with the
+   accent chip "Update available: {version}", the notes as
+   `.about-changes` bullets — the wire's single `notes` string split per
+   non-empty line, each line escaped text (Vue interpolation), no
+   markdown pipeline (SEC-005's markdown_preview serves the Help
+   articles, not updater notes; the release-notes convention is prose).
+   A null `notes` renders no list (the wire's honest "no change list").
+   An available verdict whose `version` is null throws (a wire lie — the
+   mapper-style loud posture; the wire guarantees version-when-available,
+   bindings.ts:5250–5252). `current_version` renders the up-to-date
+   line's version verbatim.
+6. **Close-calls-cancel.** The card's `onBeforeUnmount` (BaseModal's
+   mount-on-demand tears the card down on every About close) calls
+   `updateCancel()` when a check may be live: the card's own check flow
+   in flight, or the mount read answered `checking` (a live startup
+   check the card has positive knowledge of). The confirmed install is
+   deliberately NOT cancellable (D-254: `update_install` is outside the
+   cancel slot). Cancellation folds the check back to the at-rest state
+   — never an error, never a false verdict (D-254; the mock's latch arm
+   commands.ts:3469–3475). A stale-backend `needsConfirmation` for an
+   unconfirmed call is contract-impossible (D-245) and throws loudly; a
+   `needsConfirmation` answer to the confirmed re-call throws the same
+   way.
+7. **The at-rest state is the startup verdict, not a static "never".**
+   The mount read `updateStartupStatus()` renders the six closed
+   literals honestly: `notStarted`/`failed` → the "Last check: never"
+   line (no verdict exists; the failure renders in the error region),
+   `checking` → the checking line (and arms the close-cancel seam),
+   `disabled` → the settings-off line, `cancelled` → the cancelled line,
+   `completed` → the verdict's own rendering (up-to-date line or the
+   available card). A `upToDate` answer to the CONFIRMED install folds
+   the card to the honest no-update state, re-composing the result with
+   the stale card's `current_version` — both halves are real wire facts
+   (the re-check's no-newer-release answer and the running app's version,
+   the one-source rule bindings.ts:5257–5261), and the fold is pinned by
+   a test.
+8. **The ConfirmDialog mounts as the card's template sibling** (the
+   editor's chain posture, InstructionEditorDialog.vue:858–860): the card
+   is a multi-root fragment (the `.about-update` region + the confirm
+   dialog), so the confirm's own `<form method="dialog">` and BaseModal's
+   topmost-Esc registry stay behaviorally isolated inside the About
+   form's DOM; every action button in the card is `type="button"` (the
+   demo's own note, app.js ~4971 — a bare submit would close About).
+
+Mock arms added for this card's tests (the mock's own invitation,
+commands.ts:3490–3492): `updateCheckVerdict` (a driven `UpdateCheckResultWire`,
+null = the settled default — the existing pins keep their answers) with the
+`setMockUpdateCheckVerdict` driver, and the `updateCheckFails` /
+`updateInstallFails` latches rejecting with the exact §10 envelope
+(`E_UPDATE_FAILED`, `errors.update_failed`). The install protocol, the
+cancel latch and the startup sim are untouched; no command name changes, so
+mode.spec's surface stays truthful.
+
+Planned falsifiable battery (over the REAL mock IPC, AboutDialog mounted
+with the real payload, Pinia active for the sync store): the AC's sync-gate
+oracle (`syncing = true` → the install button disabled), the available
+render (chip version + notes bullets verbatim), the up-to-date line, the
+startup-arms table, the check flow (completed/cancelled/failed arms, the
+in-flight disabled button), the confirmation flow (needsConfirmation opens
+the confirm; Cancel installs nothing; confirm + `installFindsUpdate` →
+"Installed — restart to apply"; confirm + settled feed → the up-to-date
+fold with the kept current_version), the install refusal arm
+(non-blocking), the close-calls-cancel pins (spy: check in flight → called
+once + the mock latch flips; startup `checking` at mount → called; idle →
+not called; installing → not called), and the two-cycle pin (install →
+cancel → install re-opens the confirm, the D-299 result-reset lesson).
+Mutations land in this record with their reddened oracles.
+
+Landed battery and checks (the committed tree; every mutation below was
+planted on the pristine snapshots, run, and restored byte-for-byte —
+`sha256sum -c` verified the pre-battery hashes afterward, cp-from-pristine
+restores):
+
+- Base measured by a stash-run on the branch point `b464601`: 1651 tests /
+  66 files; the commit tree: +31 tests, +1 file (AboutUpdateCard.spec.ts,
+  mounted through the WINDOW over the REAL mock IPC with Pinia active).
+  The pre-review battery was 23 pins; review round 1 grew it to 31 (below).
+- The AC's falsifiable oracle: `mockState().syncing = true` → the install
+  button disabled (with the demo's hint line) while the CHECK button stays
+  ungated (UPD-003 gates installing only) — plus the stale-warm-store
+  variant (a run that starts after the store's last load still rests the
+  button on the reopened window; the round-1 audit's gap).
+- The at-rest table: the six startup literals each render their honest
+  line/card; the failed literal lifts the embedded §10 envelope into the
+  region and keeps the card usable.
+- The check flow: the completed verdict installs verbatim (the chip, the
+  byte-identical bullets — a padded line proves the trim-blind render);
+  the flight disables the button and flips the label; the cancelled arm
+  returns to the at-rest state with the explicit no-error pin; the failure
+  arm renders the envelope and the retry clears it.
+- The install flow: the D-245 handshake pinned at the facade seam
+  (`updateInstall` nth-called with `null`, then `true` — the round-1 P2-1);
+  needsConfirmation opens the shared confirm; declining installs nothing;
+  confirm + `installFindsUpdate` → the installed line; confirm + settled
+  feed → the current_version-keeping fold; the install refusal keeps the
+  offer for a retry; the two-cycle re-open pin (the D-299 lesson); the
+  double-click sends ONE unconfirmed call (the intent latch); the expired
+  intent (the answer lands mid-check-flight) bails quietly with no confirm
+  and no error; the installed line survives closing and reopening About
+  (the session fact).
+- The close-cancel seams: a check in flight → `updateCancel` called once;
+  a startup check live at mount → called; an idle window → not called; a
+  confirmed install in flight → NOT called (the held-promise spy shape —
+  the round-1 P2-2 fix; the first shape unmounted before the pre-flush
+  watcher fired and never started an install); the mount read unsettled →
+  called (the unknown arm, the round-1 P3-6 fix).
+- The edge pins: a lying available verdict (no version) throws in the
+  re-render (recorded by the app-level errorHandler, never rendering an
+  empty chip); a non-envelope rejection marks nothing (the quiet
+  wiring-bug posture).
+
+Mutation battery (each red at exactly its named oracle; the first battery
+ran on the pre-review tree, the full re-run below on the post-fix tree;
+M5's first plant broke the SFC parse with a raw newline and was replanted
+validly — the red suite before replanting was a parse failure, not an
+oracle, and is not counted): M1 the sync-gate binding dropped → the AC pin
+
+- the stale-warm-store pin; M2 the handshake order broken
+  (`updateInstall(true)` first) → the handshake pin + the install-flow pins;
+  M2c the unconfirmed call SKIPPED (a fabricated needsConfirmation opened
+  the confirm locally — the round-1 P2-1's natural mutant) → the handshake
+  spy pin, the double-click pin and the expired-intent pin (the planted
+  script also dropped the latch release, so its run reddened the two-cycle
+  pin as a fourth, over-broad oracle — the recorded shape is the faithful
+  three; round 2 P3-2 corrected the naming); M3 `updateCancel`
+  dropped from unmount → the three positive close-cancel pins (the
+  install-in-flight pin correctly stayed green); M4 the cancelled check
+  folded as an error → the cancelled-arm pin; M5 the notes fabricated → the
+  verbatim pin; M6 the fold loses current_version → the fold pin; M7 the
+  error lift dropped → the three envelope pins; M8 the check flight not
+  disabled → the flight pin; M9 the mock verdict driver ignored → the
+  available-via-button pin; M10 the session fact dropped → the reopen pin;
+  M11 the intent latch dropped → the double-call pin; M12 the expired-intent
+  bail dropped → the expired-intent pin; M13 the unknown arm dropped → the
+  unsettled-read close pin; M14 `updateCancel` allowed during an install →
+  the install-in-flight pin.
+
+Checks (all exit 0, the real exit codes, logs in /tmp/opencode/t-211/):
+`pnpm lint` (0 errors, the 13 pre-existing warnings of the harness class);
+`pnpm format:check`; `pnpm typecheck`; `pnpm test` (1682 passed / 67
+files). The full-suite runs twice caught load-induced timeouts in heavy
+FOREIGN suites while the parallel-executor wave ran (App.spec,
+MatrixGrid.spec, useShortcuts.spec, AddProjectFlow.spec — every one green
+in isolation, the full battery green on the settled re-runs; recorded so
+the flake source is known and is not this card's surface). No cargo — the
+diff touches no Rust file.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 4×P2, 6×P3; report /tmp/opencode/t-211/review-r1-clean.md;
+the reviewer reproduced its claims on scratch copies outside the repo,
+spot-checked M1/M3, re-ran the check chain). Dispositions:
+
+- **P2-1 (the needsConfirmation handshake's first call unpinned — the
+  skip-call mutant stayed green) TAKEN.** The handshake is now pinned at
+  the facade seam: `toHaveBeenNthCalledWith(1, null)` before the confirm,
+  `(2, true)` after; the skip-call mutant (M2c) reddens three pins. The
+  original M2's wording overreached — what the pre-review pins caught was
+  the null→true swap, not the skip; both mutants are now covered and the
+  record says so.
+- **P2-2 (the install-in-flight close pin never started an install — the
+  pre-flush watcher died with the sync unmount) TAKEN.** The pin now
+  holds the confirmed call on a deferred spy, settles until the
+  installing state is observable, then unmounts; M14 (cancel allowed
+  during an install) reddens exactly it.
+- **P2-3 ("Installed — restart to apply" died with the card instance;
+  reopening About re-offered the update) TAKEN with the module-fact
+  reading.** The card module carries `installedThisSession` (the
+  BaseModal open-registry idiom): set on the `installed` outcome,
+  consulted by every settled render, lifetime = the session (a restart
+  reloads the module). Rejected alternative: a new app-level store for
+  one UI fact (a store boundary is an owner decision; the module idiom
+  already exists in this file family). M10 reddens the reopen pin. The
+  deeper asymmetry (the feed still announcing the same release until the
+  restart) is exactly why the fact wins over a re-check render.
+- **P2-4 (the entry lacked the battery/checks the commit message cited)
+  TAKEN** — this record now carries the battery, the restores, the M5
+  replant note, the timeout note and the checks chain, and the amended
+  commit message matches it.
+- **P3-1 (ARCHITECTURE's component count drifted: 47 was already stale —
+  55 at the branch point) TAKEN** — set to the verified 56
+  (`git ls-tree` counted both ends).
+- **P3-2 (the at-rest `checking` literal never resolves while About
+  stays open) DECLINED with cause + follow-up.** A poll has no house
+  idiom and the completion has no wire event (no updater event exists;
+  adding one is a backend contract change — an owner decision); the
+  startup check is a short-lived tail and the card's own Check button is
+  the user's recovery (the card keeps working). Recorded as a follow-up
+  card for the orchestrator.
+- **P3-3 (no latch on the unconfirmed call; an overlapping Check click
+  could hit the intent throw) TAKEN.** The offered version snapshots at
+  intent time, an intent latch holds across the round trip (M11 reddens
+  the double-call pin), and the answer finding an expired intent (the
+  card mid-check-flight) bails quietly (M12 reddens the expired-intent
+  pin).
+- **P3-4 (the confirm's form is DOM-nested inside About's form;
+  non-conforming at the parser level) DECLINED as a structural change,
+  TAKEN as a record/smoke correction.** The nesting is built by Vue's
+  createElement path — the HTML parser's nested-form flattening never
+  applies to render-function DOM; the confirm's buttons' form owner is
+  the confirm's own form by the nearest-ancestor walk; the confirm has no
+  text input, so the implicit-submission hazard cannot arise. Teleport
+  would introduce the project's first Teleport for a validation-level
+  concern with no demonstrated behavioral defect. D-319 reading 8's
+  citation is corrected here (the editor's dialogs are siblings of
+  BaseModal; the card's confirm is a sibling of the CARD, one nesting
+  level deeper), and manual-smoke §8 step 3 now names the real-WebView
+  stacked-confirm check.
+- **P3-5 (the notes trimmed and keyed by line text) TAKEN** — the trim
+  serves only the emptiness test, the rendered bullets are byte-verbatim
+  (a padded line pin, read through raw textContent because VTU's text()
+  trims), and the list keys by index.
+- **P3-6 (the conditional close-cancel is weaker than UPD-001's literal)
+  TAKEN narrowly.** The unsettled mount read (startup null) is the
+  unknown arm — a startup check may be live behind the in-flight read,
+  and the idempotent no-op is the honest cost; M13 reddens the
+  unsettled-read pin. The unconditional call stays declined: the recorded
+  reading (positive-or-unknown knowledge, D-319 reading 6) keeps every
+  About close from paying an IPC the spec's no-op exists to avoid.
+- The round-1 audit's three unpinned edges (the stale-warm store, the
+  version-null wire lie, the non-envelope rejection) — all three pinned
+  (see the edge pins above).
+
+The reviewer's out-of-scope note (UPD-001's Settings entry point — the
+same-named button in Settings that opens About and starts the check — is
+still inert in the frozen settings family) rides the executor report as a
+follow-up card for the orchestrator.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0,
+0×P1, 0×P2, 2×P3, both record/message accuracy defects with no behavioral
+defect; report /tmp/opencode/t-211/review-r2-clean.md; the reviewer
+re-executed the whole mutation battery M1–M14 + M2c from a pristine
+`git archive` scratch copy — every red set matched the record except the
+M2c naming below — and re-ran the check chain: lint 0 errors / the 13
+pre-existing warnings, format:check, typecheck, 1682 passed / 67 files;
+the round-1 declines were explicitly NOT re-raised, no new behavioral
+evidence found against their recorded reasoning):
+
+- **P3-1 (the amended commit message's preamble still said the component
+  count went 47→48, contradicting the same message's round-1 paragraph
+  and the diff's 47→56) TAKEN** — the preamble phrase corrected by this
+  amend.
+- **P3-2 (D-319's M2c line named the two-cycle pin as its third oracle;
+  the reviewer's faithful reconstruction reddens handshake +
+  double-click + expired-intent — the two-cycle stays green because the
+  confirm still opens and the show() reset still works) TAKEN** — the
+  M2c line now names the faithful three and records that the planted
+  script was over-broad (it also dropped the latch release, reddening
+  the two-cycle as a fourth oracle); the round-1 disposition's count of
+  three remains true for the recorded shape.
+
+The test audit re-verified all four checks (real coverage incl. the
+boundary/error arms; every test tied to the task; no useless tests; no
+check evasion — one new spec file, no pre-existing test touched).
+
+Final state: ONE commit (the round-1 and round-2 fixes and both records
+folded in by amend), checks all exit 0 — `pnpm lint` (0 errors, the 13
+pre-existing warnings), `pnpm format:check`, `pnpm typecheck`, `pnpm test`
+(1682 passed / 67 files; the base at the branch point measured 1651/66 by
+a stash run). No cargo — the diff touches no Rust file. No third round
+per the house rule. (T-211, D-319 — the record is closed.)

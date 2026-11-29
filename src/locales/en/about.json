@@ -17,7 +17,22 @@
     "licensesSummary": "Dependency licenses",
     "licensesHint": "Demo data — the full list is generated at build time (REL-004).",
     "checkUpdates": "Check for updates",
+    "checkingLabel": "Checking…",
+    "checkChecking": "Checking for updates…",
     "checkNever": "Last check: never — checks run at startup if enabled in Settings (UPD-002).",
+    "checkDisabled": "Update checks at startup are turned off in Settings.",
+    "checkCancelled": "The last check was cancelled — no result.",
+    "upToDate": "You are on the latest version ({version}).",
+    "chipUpdate": "Update available: {version}",
+    "chipInstalled": "Installed",
+    "installedLine": "{chip} — restart to apply",
+    "installingNote": "Downloading and installing the update…",
+    "installingButton": "Installing…",
+    "installSyncHint": "Not available during a sync (UPD-003).",
+    "installTitle": "Install update",
+    "installMessage": "Version {version} will be downloaded and its signature verified. The update applies after the app restarts.",
+    "installConfirm": "Download and install",
+    "installCancel": "Cancel",
     "close": "Close"
   }
 }
