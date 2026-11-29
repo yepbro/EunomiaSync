@@ -41657,6 +41657,30 @@ Post-round-2 checks, all exit 0: lint, format:check, typecheck, test
 — 1130 passed (1115 pre-existing + 15 new: 14 in floating-owner
 .spec.ts and 1 in floating-owner-fallback.spec.ts).
 
+**Owner ruling (T-395, 2026-11-29).** The owner vetted reading 2 and
+APPROVED the follow behavior: the popover and the column menu follow
+their trigger while it stays visible (the position is recomputed on
+scroll) and close when the trigger leaves the viewport or when another
+layer opens. The "owner may veto" caveat in reading 2 is resolved — no
+policy flip is pending; the RESULTING implementation in floating.ts's
+CLOSE_POLICIES is the truth, not a deviation. Rule 11 (docs must not
+lie): spec MAIN-032 (§7 row, line 500) now states this behavior instead
+of the literal "closed on outside click, Escape and scroll"; the sweep
+over §11–12 found no duplicate popover close-policy sentence (MAIN-006's
+tooltip still closes on scroll — its own CLOSE_POLICIES `tooltip` entry,
+unchanged). This addendum rides the existing D-294 entry; no new
+D-number. Md-only change (T-395): no test suites were run,
+`pnpm format:check` gates the diff.
+
+Round-1 review (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0/P1/P2, 1×P3; report /tmp/opencode/t-395/review-r1.md): the single
+P3 — docs/manual-smoke.md:509 still quotes the old literal as MAIN-032's
+source — DECLINED with cause: that file is outside this card's declared
+zone (docs/spec.md + DECISIONS.md only); the orchestrator owns the
+follow-up card. The sentence was re-verified clause-by-clause against
+CLOSE_POLICIES and the spec sweep is complete; no fix landed and the
+commit count stays ONE.
+
 ### D-295 — T-158: the scan window goes live — the picked root starts a real `scan_start`, the progress stream folds into ONE window state object, closing the window cancels, and `v-model:selection` carries the checked New rows out — 2026-11-28
 
 Problem: the scan window (PRJ-002/005, NFR-015, SYS-003, §8 S2) was the
