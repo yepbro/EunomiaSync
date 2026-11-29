@@ -137,7 +137,6 @@ const { t } = useI18n()
 const library = useLibraryStore()
 
 const titleId = useId()
-const sectionLabelId = useId()
 const modeLabelId = useId()
 
 /** The window's payload (the dialog is mounted only while open). */
@@ -759,16 +758,6 @@ const onClose = (raw: string): void => {
         />
 
         <div class="ie-main">
-          <!-- Create mode only (S3 "pick a section", T-185): ported as
-               inert markup — the same form carries it in the reference;
-               .ie-section-field is display:none outside .ie-create. -->
-          <div class="ie-section-field">
-            <label class="field-label" :for="sectionLabelId">
-              {{ t('library.editor.sectionLabel') }}
-            </label>
-            <select :id="sectionLabelId" class="ps-select"></select>
-          </div>
-
           <EditorFields
             ref="fields"
             v-model:instruction-name="nameDraft"

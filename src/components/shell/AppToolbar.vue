@@ -9,9 +9,12 @@
 // in the demo (app.js ~2590), inlined here as plain template SVG.
 // Wired controls: "+ Add project" emits `add-project` (T-157, the
 // shell owns the flow), the Activity button emits `open-activity`
-// (T-213), and since T-214 the "?" button emits `open-help` (the
-// shell owns the window — the UI-001 entry; F1 is the §11.3 second
-// entry, the same shell binding). Since T-151 the search input
+// (T-213), since T-214 the "?" button emits `open-help` (the shell
+// owns the window — the UI-001 entry; F1 is the §11.3 second
+// entry, the same shell binding), and since T-185 the "+ New
+// instruction" button emits `new-instruction` (the shell owns the
+// create window — the UI-012/§11.3 entry; Ctrl/Cmd+N is the §11.3
+// second entry, the same shell binding). Since T-151 the search input
 // exposes its focus (`focusSearch`, the §11.3 Ctrl/Cmd+F seam — the
 // shell's shortcut layer focuses this real input). Every other
 // control renders inert — the wiring belongs to its own card.
@@ -28,17 +31,23 @@ defineProps<{
   readonly selectedCount: number
 }>()
 
-// The wired controls (T-157, T-213, T-214): "+ Add project" emits (the
-// shell owns the manual-add flow — the pick, the command, the
-// offers), the Activity button emits `open-activity` and the "?" Help
-// button emits `open-help` (the shell owns those windows' dialog
-// state — the T-149 owner rule, D-302 reading 1 / D-306 reading 1).
-// The search input exposes its focus for the shell's shortcut layer
-// (T-151): the filtering behavior stays the search card's (T-180).
+// The wired controls (T-157, T-213, T-214, T-185): "+ Add project"
+// emits (the shell owns the manual-add flow — the pick, the command,
+// the offers), the Activity button emits `open-activity` and the "?"
+// Help button emits `open-help` (the shell owns those windows' dialog
+// state — the T-149 owner rule, D-302 reading 1 / D-306 reading 1),
+// and "+ New instruction" emits `new-instruction` (the shell owns the
+// create window the same way — T-185, D-309 reading 10). The search
+// input exposes its focus for the shell's shortcut layer (T-151):
+// the filtering behavior stays the search card's (T-180).
 // The other controls stay stubs: the filter/toggle wiring is the
-// search card's, New instruction the library card's, Settings its
-// window's card.
-const emit = defineEmits<{ 'add-project': []; 'open-activity': []; 'open-help': [] }>()
+// search card's, Settings its window's card.
+const emit = defineEmits<{
+  'add-project': []
+  'open-activity': []
+  'open-help': []
+  'new-instruction': []
+}>()
 
 /** The search input (the `id="search"` markup fact, by template ref). */
 const searchInput = useTemplateRef<HTMLInputElement>('search-input')
@@ -147,7 +156,15 @@ const { t, n } = useI18n()
     >
       {{ t('shell.toolbar.addProject') }}
     </button>
-    <button type="button" class="btn btn-ghost" :title="t('shell.toolbar.newInstructionTitle')">
+    <!-- "+ New instruction" (LIB-002's create dialog, T-185): the
+         shell owns the window — the §11.3 Ctrl/Cmd+N row is the
+         second entry, the same shell binding (the title names it). -->
+    <button
+      type="button"
+      class="btn btn-ghost"
+      :title="t('shell.toolbar.newInstructionTitle')"
+      @click="emit('new-instruction')"
+    >
       {{ t('shell.toolbar.newInstruction') }}
     </button>
 

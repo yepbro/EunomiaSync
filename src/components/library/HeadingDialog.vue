@@ -18,9 +18,10 @@ export type HeadingResult = 'cancel' | 'save' | 'close'
 // the way the demo's openHeadingDialog sets it (app.js ~840–845): add
 // → "Add section", rename → "Rename section" with the field prefilled
 // through `initialName` (the demo's headingNameInput.value fact; the
-// parent-context "Add sub-section under …" title is the create flow's
-// data, T-185's). No behavior: no validation, no create/rename
-// (T-185's family); Cancel/Save are the form's method="dialog" return
+// parent-context "Add sub-section under …" title is the heading
+// create flow's data — that flow's own card, pending). No behavior:
+// no validation, no create/rename (the heading flow card's);
+// Cancel/Save are the form's method="dialog" return
 // values, re-emitted as the typed result. The .ps-field/.ps-input/
 // .ps-error/.ps-hint styles live in src/styles/form.css (the shared
 // form primitives).

@@ -16,6 +16,11 @@
 // primitives the verdicts read live in ./variant-text.ts (the mock
 // twins, byte-identical, source-pinned).
 //
+// The verdict ARMS are shared beyond this composable: the exported
+// `instructionNameVerdict`/`variantNameVerdict`/`variantTextVerdict`
+// are the create-instruction dialog's live marking too (T-185/D-309
+// reading 3) — one fact (the validator's own order) one place.
+//
 // The baselines re-key with the stored truth: the dialog re-keys the
 // name drafts from the store row on every fold, and the text baseline
 // rides the selection fetch (and the post-save re-fetch) — so isDirty
@@ -77,6 +82,67 @@ const message = (key: CatalogKey, params: Record<string, string> = {}): FieldMes
 })
 
 /**
+ * The SHARED §6.9 verdict arms (D-309 reading 3): the backend
+ * validator's own order — the field rules before the uniqueness
+ * clause — lives in the private `nameVerdict`/`variantTextVerdict`
+ * below, and the editor's `validate` is not its only consumer: the
+ * create-instruction dialog (T-185) marks its name and text drafts
+ * with the SAME arms through the exported wrappers. The wrappers
+ * carry the message keys INSIDE (the create dialog passes no keys —
+ * the same rules render the same words); the uniqueness contexts are
+ * the CALLER's: the editor excludes the edited row from its lists
+ * (§6.9 "unique among visible instructions" reads the OTHER rows),
+ * the create dialog passes every visible title (a create collides
+ * with all of them — the demo's `editedRow = null` twin).
+ */
+
+/**
+ * The §6.9 instruction-name verdict over one draft against the other
+ * visible instructions' titles (the create dialog's context is every
+ * visible title — no self-exclusion to make).
+ */
+export function instructionNameVerdict(
+  draft: string,
+  otherVisibleNames: readonly string[],
+): DraftFieldVerdict {
+  // The wanted form computed once (the mock's visibleNameTaken shape)
+  // — not re-trimmed and re-folded per visible name on every keystroke.
+  const wanted = asciiFold(rustTrim(draft))
+  const duplicate = otherVisibleNames.some((name) => asciiFold(name) === wanted)
+  return nameVerdict(
+    draft,
+    INSTRUCTION_NAME_LIMIT,
+    'library.editor.errInstructionName',
+    'library.editor.errInstructionNameLine',
+    'library.editor.errInstructionNameNul',
+    duplicate,
+    'library.editor.errInstructionNameDuplicate',
+  )
+}
+
+/**
+ * The §6.9 variant-name verdict over one draft against the
+ * instruction's other active variants' names (the editor's context
+ * excludes the selected variant's own).
+ */
+export function variantNameVerdict(
+  draft: string,
+  siblingNames: readonly string[],
+): DraftFieldVerdict {
+  const wanted = asciiFold(rustTrim(draft))
+  const duplicate = siblingNames.some((name) => asciiFold(name) === wanted)
+  return nameVerdict(
+    draft,
+    VARIANT_NAME_LIMIT,
+    'library.editor.errVariantName',
+    'library.editor.errVariantNameLine',
+    'library.editor.errVariantNameNul',
+    duplicate,
+    'library.editor.errVariantNameDuplicate',
+  )
+}
+
+/**
  * The shared name-field verdict, in the backend validator's OWN order
  * (the field rules before the store query): the trimmed form's length
  * bounds first, then the first offending character (a line break or a
@@ -119,7 +185,7 @@ function nameVerdict(
  * substring cannot classify, and the copy-split walk is skipped
  * instead of paid per keystroke.
  */
-function textVerdict(text: string): DraftFieldVerdict {
+export function variantTextVerdict(text: string): DraftFieldVerdict {
   const nulAt = text.indexOf('\0')
   if (nulAt >= 0) {
     return message('library.editor.errTextNul', {
@@ -219,32 +285,10 @@ export function useInstructionDraft() {
    * wire.
    */
   function validate(context: DraftRuleContext): DraftVerdicts {
-    const instructionDuplicate = context.instructionNames.some(
-      (name) => asciiFold(name) === asciiFold(rustTrim(instructionName.value)),
-    )
-    const variantDuplicate = context.variantNames.some(
-      (name) => asciiFold(name) === asciiFold(rustTrim(variantName.value)),
-    )
     return {
-      instructionName: nameVerdict(
-        instructionName.value,
-        INSTRUCTION_NAME_LIMIT,
-        'library.editor.errInstructionName',
-        'library.editor.errInstructionNameLine',
-        'library.editor.errInstructionNameNul',
-        instructionDuplicate,
-        'library.editor.errInstructionNameDuplicate',
-      ),
-      variantName: nameVerdict(
-        variantName.value,
-        VARIANT_NAME_LIMIT,
-        'library.editor.errVariantName',
-        'library.editor.errVariantNameLine',
-        'library.editor.errVariantNameNul',
-        variantDuplicate,
-        'library.editor.errVariantNameDuplicate',
-      ),
-      text: textVerdict(text.value),
+      instructionName: instructionNameVerdict(instructionName.value, context.instructionNames),
+      variantName: variantNameVerdict(variantName.value, context.variantNames),
+      text: variantTextVerdict(text.value),
     }
   }
 

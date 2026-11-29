@@ -35,7 +35,7 @@
       "matrixBulkConfirmHint": "The count comes from the seed matrix through the payload — the mock-up's \"Placeholder.\" fallback is gone.",
       "matrixBulkConfirmLine": "Apply the same variant to {count} changed assignments?",
       "heading": "Add/rename section dialog (LIB-030, 031)",
-      "headingHint": "Open prefilled with a seed heading's name; validation is T-185's.",
+      "headingHint": "Open prefilled with a seed heading's name; validation is the heading create/rename flow card's (pending).",
       "projectsScan": "Scan window (PRJ-002…007, NFR-015)",
       "projectsScanHint": "The real flow over the mock backend: the click plays the empty state's \"Scan folder\" — the pick opens the window, the mock walk streams its progress ticks, Cancel or closing the window cancels, and the result view offers Scan again.",
       "projectsScanRun": "Run the scan flow",

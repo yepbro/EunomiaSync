@@ -18,7 +18,6 @@
       "addEmpty": "Empty",
       "addEmptyTitle": "Add an empty variant — outputs no text, can be assigned (D-13, LIB-015)",
       "variantNameTemplate": "Variant {n}",
-      "sectionLabel": "Section",
       "nameLabel": "Instruction name",
       "variantNameLabel": "Variant name",
       "modeLabel": "Custom instruction",
@@ -55,6 +54,13 @@
       "errTextLength": "The variant text is {length} characters — the limit is 262,144.",
       "errTextNul": "The variant text must not contain the NUL character (position {index}).",
       "errTextReserved": "The text contains a reserved marker line ({line}) — remove it to save."
+    },
+    "create": {
+      "title": "New instruction",
+      "sectionLabel": "Section",
+      "noSections": "(no sections)",
+      "cancel": "Cancel",
+      "save": "Save"
     },
     "history": {
       "title": "History — {name}",

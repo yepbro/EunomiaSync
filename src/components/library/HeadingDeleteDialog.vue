@@ -13,7 +13,7 @@ export type HeadingDeleteResult = 'cancel' | 'delete' | 'close'
 // the section's instructions stay in place and become part of the
 // previous section. No behavior: Cancel/Delete are the form's
 // method="dialog" return values, re-emitted as the typed result; the
-// deletion is a behavior card's (T-185's family).
+// deletion is the heading flow's own behavior card's (pending).
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'

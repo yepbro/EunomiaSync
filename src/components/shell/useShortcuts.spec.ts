@@ -14,10 +14,11 @@
 // §11.3 shell row's invocation pinned, both platform branches, the
 // layout fallback, the gate through a REAL open BaseModal (the D-260
 // registry semantics) — and the SHELL specs mount the real App
-// (mountApp attached) over the real mock backend: the two landed rows
-// (search focus, add project), the gate through the flow's own window,
-// and the pending rows staying inert (no seam yet — the boundary
-// record in DECISIONS.md).
+// (mountApp attached) over the real mock backend: the landed rows
+// (search focus, add project, F1's Help window, Ctrl+N's create
+// window), the gate through the flow's own window, and the pending
+// rows staying inert (no seam yet — the boundary record in
+// DECISIONS.md).
 //
 // Cleanup contract: mountLayer registers every harness and the
 // afterEach unmounts them — no test tears its own wrapper down (the
@@ -408,21 +409,30 @@ describe('the shell’s §11.3 rows through the real App (T-151)', () => {
   })
 
   it('the pending rows stay inert at the shell: no window, no stolen key', async () => {
-    // The pending set shrank with T-214: F1 is the Help window's row
-    // now (it opens the window and the app claims the key) — its
-    // landed side is the shell test below. The remaining pendings:
-    // New instruction, Run sync, Settings.
+    // The pending set shrank twice: F1 with T-214 (the Help window's
+    // row) and Ctrl/Cmd+N with T-185 (the create-instruction
+    // window's row) — both landed sides have their shell tests below.
+    // The remaining pendings: Run sync, Settings.
     const shell = await mountShell()
-    const events = [
-      press('n', { ctrl: true }),
-      press('Enter', { ctrl: true, shift: true }),
-      press(',', { ctrl: true }),
-    ]
+    const events = [press('Enter', { ctrl: true, shift: true }), press(',', { ctrl: true })]
     await flushPromises()
     expect(shell.findAll('dialog.modal')).toHaveLength(0)
     for (const event of events) {
       expect(event.defaultPrevented).toBe(false)
     }
+  })
+
+  it('the Ctrl+N row opens the create-instruction window at the shell (T-185 lands the row)', async () => {
+    const shell = await mountShell()
+    const event = press('n', { ctrl: true })
+    await flushPromises()
+    await flushPromises()
+    // The window opened (its own store read landed over the mock
+    // fixtures) — and the app acted, so the keydown is the app's
+    // (preventDefault).
+    expect(shell.findAll('dialog.modal')).toHaveLength(1)
+    expect(shell.get('h2').text()).toBe('New instruction')
+    expect(event.defaultPrevented).toBe(true)
   })
 
   it('the F1 row opens the Help window at the shell (T-214 lands the row)', async () => {

@@ -757,15 +757,21 @@ Unix: `chmod 000 "<folder>"`); one repo already added by hand (S1).
 Source: spec §8 S3; §7.3 LIB-002…016; §6.9 validation; DB-016
 (`E_CONTENT_RESERVED`); OUT-010/011; DB-021/022.
 
-Pending: "+ New instruction", the instruction editor (UI-003) and the
-matrix cells — spec §16 M2/M3. The create/rename/lifecycle backend is
-in place — the registered
+Landed since this note was written: the create dialog (T-185) — the
+"+ New instruction" entry (the toolbar button and Ctrl/Cmd+N) opens
+it, and its rejections below (the case duplicate, the marker line,
+the §6.9 field rules) answer inline from the commands' own typed
+envelopes; the created instruction lands at the picked section's end
+in the stored tree. Still pending: the instruction editor as a
+production surface (UI-003 — the window is built; no shell entry
+opens `'library.editor'` yet) and the matrix cells (spec §16 M2/M3 —
+the grid renders the DEV seed until the store-adoption card, so a
+created row is not visible in the grid yet). The create/rename/
+lifecycle backend is registered —
 `instruction_create`/`instruction_update`/`instruction_hide`/
-`instruction_restore` (T-328) — so the dialog's rejections below
-(the case duplicate, the marker line, the §6.9 field rules) answer
-with the commands' own typed envelopes once the editor lands;
-`assignment_set` (T-331) is registered, so the assignment step and its
-DB-022 dirty flip have their backend in place.
+`instruction_restore` (T-328), `assignment_set` (T-331) — so the
+assignment step and its DB-022 dirty flip have their backend in
+place.
 
 **Prepare.** One project added, never synced. A project with no
 assignments that has never been synced is not dirty (DB-021) — note

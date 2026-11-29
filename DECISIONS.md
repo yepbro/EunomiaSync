@@ -45868,3 +45868,394 @@ Final state: ONE commit; checks all exit 0 (lint 0 errors/the 11
 pre-existing warnings, format:check, typecheck, vitest 1465 passed,
 56 files — re-run by both reviewers independently); no cargo — the
 diff touches no Rust.
+
+### D-309 — T-185: the create-instruction dialog goes live — the §11.3 Ctrl/Cmd+N row and the toolbar button open the shell-owned window, the served-tree section select with the D-188 placement, the §6.9 live verdicts over the editor family's shared arms, and the create command's own field mapping — 2026-11-29
+
+The requirement (LIB-002's create mode, S3, §6.9, §11.3, D-188):
+Ctrl/Cmd+N (and the toolbar's "+ New instruction") opens the create
+dialog: the instruction name, the main variant's text (the variant is
+`Main`), the section select; validation errors at the fields. The
+select offers the library's headings indented by level, the first
+top-level section preselected; with no headings it is disabled
+("(no sections)") and the new instruction lands at the table end.
+The picked heading id rides `instruction_create`'s `section`
+parameter — the row lands at that section's end (D-188).
+
+Readings (rule 1, taken before the code):
+
+- **(1) A NEW shell-local window, not a create mode of the editor.**
+  The mock-up draws create as the same `#edit-dialog` form
+  (`.ie-create` toggles the section field), but the landed editor is
+  the app-registry `'library.editor'` kind whose payload is
+  id-addressed and throws on a row the store does not hold; a create
+  arm would thread conditionals through the editor family's whole
+  file (the row computed, the initial selection, the verdict
+  contexts, the guarded close) for a window whose behavioral surface
+  the spec states as its own sentence: "Create dialog: main name and
+  text of the main variant (named `Main`) … The create mode carries a
+  Section select". The dialog is therefore `CreateInstructionDialog`
+  (a new component in the library family), owned by App.vue through
+  the local `useDialog` primitive — the T-214 Activity/Help owner
+  posture (the shell's toolbar button and the §11.3 row are its only
+  entries). The mock-up's one-form convenience is a recorded
+  deviation (the D-125/D-203 posture): the window renders the
+  create-mode facts — section select, name field, the Edit/Preview
+  text surface (EditorTextTabs reused: the same monospace field, the
+  code-point counter, the non-blocking warnings), Save/Cancel — and
+  NOT the variant list, the variant-name field or the History row,
+  which have no create behavior on this card (the variant flows are
+  the editor's; inert controls would be the UI-011 spirit's
+  violation). Size md (the content is the three fields; the xl width
+  is the editor's two-pane grid's).
+- **(2) The section select serves the STORE's tree (the served
+  facts).** The options are every heading row of `library.rows` in
+  wire order — headings have no hidden state, so no filter; the
+  indent is NBSP × (level−2)×2 (the demo's `fillSectionPicker`
+  oracle: `'\u00A0'.repeat(depth * 2)` with depth = level−2, the
+  T-170 headingLevel mapping's inverse); the preselected option is
+  the FIRST level-2 heading, falling to the first option when no
+  top-level heading exists (the demo's `!picked → options[0]` arm —
+  a level-skip tree's honest default) and to the disabled
+  "(no sections)" arm when the tree holds no headings at all — the
+  demo's `new Option('(no sections)', '')` twin, the empty-string
+  sentinel meaning `section: null` on the send. The select never
+  offers "no section" while headings exist: the spec's sentence names
+  no such option, and D-188's `None` arm is reached only through the
+  disabled arm (with no headings the whole table is root, so the
+  instruction lands at the table end — the card's own sentence).
+  The preselection re-derives on every headings change through one
+  watch (the dialog remounts per opening — the mount-on-demand
+  posture — so no stale pick survives a reopen), and a late read
+  cannot overwrite a live pick: the watch re-derives only when the
+  served options cannot hold the current pick (the guard in
+  CreateInstructionDialog.vue's watch) — the dialog's OWN read runs
+  behind the open window, so that guard, not the modal, is what
+  protects the pick (round-2 review P3-1's truthing; the earlier
+  "the modal blocks the shell, no write runs behind it" wording was
+  the false cause).
+- **(3) The §6.9 live verdicts reuse the editor family's arms —
+  exported, not forked.** The backend validator's own order (the
+  field rules before the uniqueness clause) lives in
+  `useInstructionDraft.ts`'s private `nameVerdict`/`textVerdict`;
+  the create dialog needs the same arms over its own two drafts (no
+  variant-name field, no stored baselines — a create has no stored
+  truth to diff against and no guarded close). The two functions
+  lift into exported wrappers (`instructionNameVerdict`,
+  `variantTextVerdict`) in the same file with the i18n keys INSIDE
+  (one fact one place — the create dialog passes no keys), the
+  editor's `validate` refactored to call them (behavior-identical;
+  its 20-test spec guards the refactor). The create dialog's
+  uniqueness context is ALL visible instructions' titles — no
+  self-exclusion: a create collides with every visible row (the
+  demo's `editedRow = null` twin; the editor's context excludes the
+  edited id, D-296). The verdicts mark as the user types and never
+  gate the send (D-296 reading 3): the backend remains the §6.9 save
+  authority, and a refusal maps back to its field.
+- **(4) The refusal mapping is the CREATE command's own vocabulary,
+  verified against the installed sources (rule 2; commands.rs
+  `rejected_title_field`/`rejected_text_field` + the mock twin):**
+  `E_VALIDATION` naming field `name` → the name field; naming field
+  `text` → the text field; `E_CONTENT_RESERVED` (field `text`, with
+  the D-19 literal and the built form's 1-based `line`) → the text
+  field with its line. The editor's `refusalToFieldError` maps the
+  variant commands' vocabulary (`variant_name`/`variant_text`) and
+  is deliberately NOT forked to absorb these — the create dialog
+  carries its own small mapper (the dialog file, no shared module:
+  one window's vocabulary). Every other literal — the section
+  refusal (`field: 'section'`) and unknowns — surfaces in BaseModal's
+  error region unchanged (UI-011; the D-299 reading 5 posture). The
+  stale-heading arm is unreachable through the modal-blocked shell
+  (no write can run behind the open window), so the region is the
+  defensive surface, the LIB-025 posture — not a mapped field with
+  invented copy.
+- **(5) The store gains `createInstruction(name, text, section)` with
+  the GATED RELOAD outright — no fold.** The command answers the
+  minimal `InstructionCreated` receipt (`instruction_id`,
+  `variant_id`, `position` — the payload precedent, D-283's triage
+  note): it names no title, no variant facts, no labels, so a fold
+  would have to fabricate the stored title's trim and the text's
+  CRLF fold client-side — the exact derivation the D-303 reading 6
+  refused for `variant_restore`. The read is the truth: the reload
+  (`load()`, its own generation bump superseding any in-flight read
+  — the `assignmentsBulk` precedent) re-trues the tree, and the
+  created row stands at its section's end in the served order the
+  next read serves. Refusals return `{ ok, error }` touching nothing.
+  The receipt's ids have no consumer on this card (the window closes
+  on success; the tree refresh is the reload's), so the outcome is
+  the plain `WriteOutcome` — a consumer card widens it with its own
+  seam (the type-widening-with-consumer rule).
+- **(6) The dialog ensures the read on open — the Activity-window
+  posture (T-213).** The production shell loads no library store
+  today (verified: no `useLibraryStore` consumer in the shell
+  wiring; the store-adoption card owns the matrix's line), so an
+  opened dialog would face an empty tree: the window calls
+  `library.load()` at mount (idempotent, generation-gated), the
+  select fills when the read lands, and a failed read surfaces the
+  store's envelope in the error region while the select rests in its
+  disabled arm — the honest empty, never a fabricated option list.
+  _(The send-vs-unknown-tree hazard was round 1's P2-1: the send is
+  gated on the read's SUCCESS — before it, the disabled arm means
+  "never read", and the null send would be D-188's root arm, the
+  table top. Landed with the round-1 fixes; see the round-1
+  paragraph.)_
+- **(7) Rule 7 without the unsaved-changes guard.** While the create
+  is in flight the whole region is one guarded region (the editor's
+  shape): Save and Cancel rest, the name input, the select and the
+  text field rest, Esc is held (`beforeClose` returns false while
+  saving). The close confirmation (UI-003) is NOT landed here: the
+  card names none, the AC pins none, and UI-003's sentence is the
+  editor's row (D-296's mandate) — closing the create window
+  discards a never-saved draft, the demo asks (it shares the editor
+  form), the spec's confirmation row does not name the create
+  dialog. Recorded as a scope line; a follow-up card can add the
+  guard if the owner ruling wants it (the UnsavedChangesDialog is
+  the editor's own internal chain, reusable).
+- **(8) Enter in the name input saves.** LIB-002's "Enter in a text
+  field saves" is the editor row's landed reading (D-296 reading 8);
+  the create dialog takes the same form-level keydown (filtered to
+  `input[type="text"]` — the textarea keeps its newlines, the select
+  keeps Enter). The save button is `type="button"` (the async save
+  must survive the window — the editor's M15 lesson), Cancel too
+  (the demo's implicit-submitter hazard: with a native Cancel,
+  Enter's implicit submission would close the window instead of
+  saving — the demo's own comment), so the close paths are explicit
+  hides: Save → 'save' on success, Cancel → 'cancel', Esc → 'close'
+  (the canonical member; no guard, so `beforeClose` only holds the
+  in-flight window).
+- **(9) The editor's parked markup retires (rule 11).**
+  `InstructionEditorDialog.vue` carried the section field as inert
+  markup "Create mode only (S3, T-185)" — parked for this card. This
+  card lands the create surface as its own window, so the parked
+  markup's reason is gone: dead markup whose comment names a mode the
+  editor never enters is the rule-11 violation, and it is REMOVED
+  together with its two css rules (`.ie-section-field`, `.ie-create`)
+  and the now-orphaned `library.editor.sectionLabel` key (its last
+  consumer was that markup; the create block takes its own
+  `library.create.sectionLabel`). The shared §6.9 rule texts and the
+  field labels stay single-sourced under `library.editor.*` (the
+  create dialog reuses the keys — the same rules, the same words);
+  the create block carries only the window's own copy (title, the
+  "(no sections)" literal, the buttons) — the house per-dialog
+  copy blocks (heading/unsaved/hide precedents).
+- **(10) Wiring and truthing.** App.vue binds both entries — the
+  toolbar button via the new `new-instruction` emit (AppToolbar's
+  inert button lands; the emit joins the typed set) and the §11.3
+  row through `useShortcuts`' `newInstruction` seam (gated, so it
+  never fires under an open window). useShortcuts.ts takes the
+  comment-only truthing edit (the T-214 forced rule-11 idiom — the
+  `newInstruction` bullet leaves the pending list), and
+  docs/manual-smoke.md's S3 Pending note re-trues: the create
+  dialog's rejections answer inline (the manual S3 steps 1–2 are
+  smokeable), the editor and the matrix cells stay pending (the
+  editor is unreachable in production until a card opens
+  `'library.editor'`, the matrix cells wait for the store adoption).
+- **(11) Zone compliance.** No Rust, no bindings, no mock layer, no
+  `ipc/mode.spec.ts` edits (the mock's `instructionCreate` arm
+  exists and serves as-is); the frozen families (projects, matrix,
+  help, activity) untouched. Cargo is not run — the diff touches no
+  Rust file (stated, not run).
+
+Implementation map: `src/components/library/CreateInstructionDialog.vue`
+(new, the window: the section select, the name field, the
+EditorTextTabs pane, the create vocabulary's mapper, the guarded
+region), `src/components/library/useInstructionDraft.ts` (the two
+verdict functions lifted into the exported
+`instructionNameVerdict`/`variantNameVerdict`/`variantTextVerdict`
+wrappers — behavior-identical, the editor's `validate` calls them),
+`src/stores/library/store.ts` (the `createInstruction` action with
+the gated reload), `src/App.vue` + `src/components/shell/
+AppToolbar.vue` (the two entries), `src/components/shell/useShortcuts
+.ts` (the comment-only truthing), `src/components/library/
+InstructionEditorDialog.vue` + `instruction-editor.css` (the parked
+inert section markup and its two rules removed, reading 9),
+`src/locales/en/library.json` (the `create` block; the orphaned
+`library.editor.sectionLabel` removed), `docs/manual-smoke.md` (the
+S3 Pending note re-trued, reading 10), and the four specs.
+
+Tests: +22 over the base (1491 passed / 59 files, measured by a
+stash-verified run of this branch's base — the committed counts of
+the neighboring tasks' messages are their pre-amend states, the
+D-306 lesson; +20 at the first commit, +2 joining with the round-1
+fixes) — the dialog's 17 (the section
+battery: the wire-order options with the NBSP indent and the first
+top-level preselection, the level-skip fallback to the first option,
+the disabled "(no sections)" arm with the create landing at the
+table end; the send battery: the drafts as typed with the picked id
+in `section` over a captured-original passthrough, the placement at
+the section's END with the re-trued tree and the `Main` pair; the
+field battery: the live duplicate among visible instructions with
+the hidden twin not colliding, the real duplicate refusal at the
+field through the drifted-world arm, the marker line live with the
+built form's number and the real refusal keeping it there, the
+E_CONTENT_RESERVED envelope's own line mapped to the field, the
+section refusal in the region and no field marked; the window
+battery: the own read on open, the failed read leaving the disabled
+arm with the envelope in the region, the Cancel/Esc results with
+nothing sent, Enter in the name input saving, the in-flight guarded
+region with Esc held), the store's 3 (the send + the section's END
+through the reload with the mapped pair, the null root arm at the
+table end, the duplicate refusal touching nothing), the shell's +1
+(Ctrl+N opens the window at the shell and claims the key; the
+pending-rows pin re-trued), App.spec's +1 (the toolbar button opens
+the settled window over a pinned world). The refactored suites re-run
+green over the refactor unchanged (the draft's 20, the editor
+dialog's battery). Oracles independent:
+the catalog copy literals, the D-188 placement (the served order),
+the demo's fillSectionPicker indent and preselection rules, the
+envelope shapes the installed sources compose.
+
+Mutation battery (rule 4; each applied, run red at the named tests,
+restored byte-identical — cmp plus sha256 against the pristine
+snapshot taken AFTER the last accepted edit, the D-304 lesson):
+
+- M1 the preselection broken (the LAST heading picked) → exactly the
+  wire-order test. (The load-on-open test survived: its world holds
+  one heading, so last = first — the mutation's one-test catch is
+  honest, recorded.)
+- M2 the indent factor halved (NBSP × depth×1) → exactly the
+  wire-order test.
+- M3 the no-headings disabled arm removed → exactly the two disabled
+  tests (the no-headings arm, the failed read).
+- M4 the send's section dropped (always null) → exactly the two
+  send/placement tests (the send-shape oracle, the section's END).
+- M5 the E_VALIDATION field arms unmapped (name/text to the region)
+  → exactly the drift-duplicate test. M5b the E_CONTENT_RESERVED arm
+  unmapped → exactly the two marker tests (the live+real refusal
+  keeps-it-there test reds on its no-region half; the envelope-line
+  test reds on the missing (7)). Together the whole mapper is
+  guarded.
+- M6 the store action's reload dropped → 5 red (the store's section-END
+  test, the store's null-root test, the dialog's no-headings end, the
+  placement, the Enter test — every assertion that reads the tree
+  AFTER a create; the duplicate-refusal test stays green — it never
+  reloads).
+- M7 the window's own read dropped → 3 red (the two dialog
+  data-lifecycle tests AND App.spec's toolbar test, which waits on
+  the select's filled value over an unloaded store).
+- M8 the Esc hold removed (beforeClose always true) → exactly the
+  in-flight test.
+- M9 the Enter-save handler disabled → exactly the Enter test.
+- M10 the read-failure region surface dropped → exactly the
+  failed-read test.
+- M11 the toolbar's emit dropped → exactly the App.spec toolbar test.
+- M12 the App.vue shortcut seam dropped → exactly the useShortcuts
+  Ctrl+N shell test.
+- M13 the shared duplicate arm broken in useInstructionDraft →
+  exactly the shared module's own Unicode-twin test AND the dialog's
+  live-duplicate test — the dialog demonstrably consumes the SHARED
+  arms (a fork would have survived).
+- M14 the Cancel result swapped to 'save' → exactly the close
+  contract test.
+
+Round-1 additions (the reviewer's findings each landed with its own
+falsification; snapshots re-taken on the post-fix tree, the D-304
+rule):
+
+- M15 the preselection rule degraded to "first option" → exactly the
+  discriminating-world test (the new one — see round 1 P1-1; the
+  original wire-order test cannot distinguish the two rules, its
+  world opening with a top-level heading where they coincide).
+- M16 the read gate dropped (the send ungated, Save re-enabled) →
+  exactly the failed-read test's gate assertions.
+- M17 the name draft hoisted to MODULE scope (stale across
+  remounts) → exactly the two-cycle pin. HONESTY NOTE: the first
+  M17 attempt moved the `ref` declaration above `defineProps` WITHIN
+  the same `<script setup>` block and STAYED GREEN — a no-op, as a
+  scratch probe proved: Vue compiles every `script setup` statement
+  into the per-instance `setup()` body regardless of its position,
+  so the ref was still per-mount. Re-applied into the separate
+  `<script lang="ts">` block (a genuine module binding), verified
+  red at exactly the pin; the failed attempt is recorded so the
+  mutation trail stays honest (the D-288 M5 precedent).
+
+Checks all exit 0: lint (0 errors; the 11 pre-existing one-component-
+per-file warnings in files this card never touched), format:check
+(four of this card's files prettier-formatted once, whitespace-only,
+after the battery completed), typecheck, test — the full suite twice
+consecutively on the final tree (the counts below, re-measured after
+the round-1 fixes). No cargo —
+the diff touches no Rust file (verified: no src-tauri/, no crates/,
+no bindings.ts, no mock-layer edits; the mock's instructionCreate arm
+serves as-is). One commit before review; both rounds append here.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, REJECT — 0×P0,
+1×P1, 1×P2, 4×P3, report /tmp/opencode/t-185/review-r1.md; the
+reviewer re-ran the whole read-only battery green (1511/60), re-measured
+the base from `git archive` (1491/59 — the +20 claim exact), and
+re-executed mutation claims M1/M6/M7/M13 plus a new
+"first option" mutation in a disposable copy, never in the worktree).
+All six findings dispositioned, none declined:
+
+- P1-1 TAKEN (test-only): the preselection pin could not distinguish
+  "first top-level" from "first option" — its world opens with a
+  top-level heading where the two rules coincide (the reviewer
+  demonstrated the wrong rule passing all 15 tests). The new
+  discriminating-world test (the first OPTION is a level-3 heading,
+  a level-2 one stands later) pins the AC arm; M15 guards it.
+- P2-1 TAKEN (a real behavior bug, demonstrated end to end over the
+  mock: a failed/in-flight read left the disabled arm standing while
+  Save still sent — `section: null` in that state is D-188's ROOT
+  arm, the end of the prefix BEFORE the first heading, i.e. the
+  table TOP, contradicting both the disabled arm's promise and
+  LIB-002's sentence): the send is now gated on a successful read —
+  `onSave` returns unless `loaded && !loadFailed`, and Save's
+  disabled binding joins the gate (Enter rides the same guard); the
+  component comment and the header note the reason. The failed-read
+  test pins the gate (Save rests, a click sends nothing — the
+  captured-original passthrough proves the send never runs); M16
+  guards it. The non-envelope failure case renders nothing in the
+  region (nothing presentable — the store's recorded posture), and
+  the resting Save is the honest surface.
+- P3-1 TAKEN: the two-cycle reopen pin landed (one Dialog state, two
+  show/hide cycles, a fresh component per cycle — the first cycle's
+  draft gone, the second save storing; the select served). M17
+  guards it (the honesty note above).
+- P3-2 TAKEN: the D-309 record corrected — M7 is 3 red (App.spec's
+  toolbar test joins; it waits on the filled select), M6's second
+  store red is the null-root arm and the refusal test stays green
+  (the wording above is the corrected one); the commit message
+  carries the same corrections by this amend.
+- P3-3 TAKEN: dev.json's headingHint ("validation is T-185's") and
+  the same false pointer in HeadingDialog.vue's and
+  HeadingDeleteDialog.vue's comments re-trued to the heading
+  create/rename flow's own card (pending) by description — no id
+  invented (the D-305 P3-5 rule). The pointer predates this card
+  (introduced by 23b8097 believing T-185 was the heading family's);
+  this card took the T-185 id for the create-INSTRUCTION dialog, so
+  the one-line retruing belongs here (rule 11).
+- P3-4 TAKEN: the exported wrappers hoist the wanted form
+  (`asciiFold(rustTrim(draft))`) out of the duplicate predicate —
+  computed once per keystroke, the mock's visibleNameTaken shape —
+  in the new single home of the rule.
+
+New tests for the fixes (+2: the discriminating preselection world,
+the two-cycle pin; the failed-read test extended in place with the
+gate assertions), and the round-1 battery M15–M17 above. The
+reviewer's independently-executed M1/M6/M7/M13 re-runs matched this
+record's claims (after the P3-2 wording corrections).
+
+Checks on the final (round-1-fixed) tree, all exit 0: lint (0 errors;
+the same 11 pre-existing warnings), format:check, typecheck, test
+twice consecutively — 1513 passed / 60 files (the +22 over the
+1491/59 base).
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0/
+P1/P2, 1×P3, report /tmp/opencode/t-185/review-r2.md; the reviewer
+verified all six round-1 fixes landed AND correct — re-executing
+M15/M16/M17 in a disposable copy, each red at exactly its named
+oracle, and probing the read gate's blast radius with a preloaded
+store plus a never-settling dialog read: Save stays enabled, the
+create runs — and re-ran the battery green, 1513/60 over the
+1491/59 base measured from the commit's parent): the one P3 TAKEN by
+this amend — D-309 reading 2's safety sentence carried the false
+cause ("the modal blocks the shell, no write runs behind it": the
+dialog's own read does run behind the open window) and is re-trued
+to the real protection, the watch's re-derive-only-when-unserved
+guard; documentation truthing only, no repository file beyond this
+record changed. The reviewer's residual observation (the disabled
+arm's at-rest copy still reads "(no sections)" during an unknown
+tree) was round 1's explicitly optional arm, deliberately not taken —
+the send gate removed the harmful consequence and the arm is pinned
+as-is. Final state: ONE commit, the checks all exit 0 (lint,
+format:check, typecheck, test — 1513 passed / 60 files), no cargo —
+the diff touches no Rust. The record is closed.

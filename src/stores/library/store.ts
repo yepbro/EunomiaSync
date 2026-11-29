@@ -1,11 +1,12 @@
 // The library and assignments store (T-154; the variant commands
 // joined in T-193, the editor's save commands in T-192, the delete in
-// T-194, the History panel's reads and the restore in T-195): the
-// library tree, its inline variants and labels, and the command calls
-// — `library_get`, `assignment_set`, `assignment_set_custom`,
-// `assignments_bulk`, `variant_create`, `variant_set_main`,
-// `variant_delete`, `instruction_update`, `variant_update`,
-// `revisions_list`, `revision_get`, `variant_restore` (§7.10).
+// T-194, the History panel's reads and the restore in T-195, the
+// create command in T-185): the library tree, its inline variants and
+// labels, and the command calls — `library_get`, `assignment_set`,
+// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
+// `variant_set_main`, `variant_delete`, `instruction_update`,
+// `variant_update`, `instruction_create`, `revisions_list`,
+// `revision_get`, `variant_restore` (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -705,6 +706,45 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
+   * `instruction_create` (§7.10, LIB-002/S3; the create dialog's save,
+   * T-185/D-309 reading 5): creates the instruction with its `Main`
+   * variant (LIB-002's pair — the dialog always produces it) and
+   * places it at the section `section` names — a heading row id; the
+   * row lands at that section's END (D-188: the same target an
+   * instruction dropped on a heading gets, LIB-032). `null` is the
+   * root arm: the dialog sends it only through its disabled select
+   * (no headings — the whole table is root, so the instruction lands
+   * at the table end; D-188's reading). The command answers the
+   * MINIMAL receipt (the created pair's ids and the position — the
+   * payload precedent), so the state update is the GATED RELOAD
+   * outright, no fold: the receipt names no title, no variant facts
+   * and no labels, and a fold would have to fabricate the stored
+   * title's trim and the text's CRLF fold client-side — the D-303
+   * reading 6 posture, the read is the truth (the reload's own
+   * generation bump supersedes any in-flight read, the
+   * `assignmentsBulk` precedent). The receipt's ids have no consumer
+   * here (the window closes on success; the tree refresh is the
+   * reload's), so the outcome is the plain `WriteOutcome`. A refusal
+   * — the §6.9 name/text rules, the DB-016 marker line, a section
+   * that names no row or an instruction — returns the envelope to the
+   * caller (the field mapping is the calling card's, D-309 reading 4)
+   * and touches nothing.
+   */
+  async function createInstruction(
+    name: string,
+    text: string,
+    section: string | null,
+  ): Promise<WriteOutcome> {
+    try {
+      await ipc.commands.instructionCreate(name, text, section)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
    * `revisions_list` (§7.10, the History panel's list, T-195/D-303
    * reading 2): the instruction's versions plus every variant's —
    * including soft-deleted variants — newest first, mapped to the
@@ -792,6 +832,7 @@ export const useLibraryStore = defineStore('library', () => {
     deleteVariant,
     updateInstruction,
     updateVariant,
+    createInstruction,
     loadRevisions,
     loadRevision,
     restoreVariant,

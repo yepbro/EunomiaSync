@@ -61,9 +61,11 @@
 // - `search` → AppToolbar's `focusSearch()` — the real input focused;
 //   the filtering behavior is the search card's (T-180).
 // - `addProject` → useAddProjectFlow().start (T-157, landed).
-// - `newInstruction` → pending the library card: the editor's
-//   production call site (a new-instruction flow needs the created row
-//   the editor's payload wants).
+// - `newInstruction` → LANDED (T-185): App.vue binds the
+//   create-instruction window's owner (useDialog) — the row
+//   dispatches its show(). The window is the library family's
+//   CreateInstructionDialog; the row is gated like every library row
+//   (it never fires under an open window).
 // - `runSync` → pending the sync panel's behavior card: the sync
 //   store's run() exists (T-155), but the store's production
 //   instantiation (the load + the two event seams) rides the ipc.events
@@ -91,7 +93,8 @@ export type ShortcutAction = () => void
 export type ShortcutActions = {
   /** Search — Ctrl/Cmd+F. Today: the toolbar's search input focus. */
   readonly search?: ShortcutAction
-  /** New instruction — Ctrl/Cmd+N. Pending the library card. */
+  /** New instruction — Ctrl/Cmd+N. Landed: the create-instruction
+   * window's show() (T-185). */
   readonly newInstruction?: ShortcutAction
   /** Add project — Ctrl/Cmd+Shift+N. Landed: the manual-add flow. */
   readonly addProject?: ShortcutAction

@@ -23,7 +23,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ipc } from '../../ipc'
 import type { LibraryGetResultWire, ProjectLabelEntry } from '../../ipc/contract'
 import { mockAppError } from '../../ipc/mock/errors'
-import { mockState, resetMockState } from '../../ipc/mock/state'
+import { mockState, resetMockState, type MockLibraryRow } from '../../ipc/mock/state'
 import { FIXTURE_PROFILE_M, type FixtureProfile } from '../../ipc/fixtures/generator'
 import { useProjectsStore } from '../projects/store'
 import { useLibraryStore } from './store'
@@ -1545,6 +1545,128 @@ describe('useLibraryStore.restoreVariant (T-195)', () => {
     const outcome = await store.restoreVariant(main.id)
 
     expect(outcome).toEqual({ ok: true })
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// createInstruction — the create dialog's save (T-185/D-309)
+// ---------------------------------------------------------------------------
+
+describe('useLibraryStore.createInstruction (T-185)', () => {
+  const TS = '2026-11-20T09:00:00.000Z'
+
+  /** One hand-built heading row (the mock layer's own builder twin —
+   * ids, positions and levels chosen by the test). */
+  function headingRow(
+    id: string,
+    position: number,
+    level: 2 | 3 | 4 | 5 | 6,
+    title: string,
+  ): MockLibraryRow {
+    return {
+      kind: 'heading',
+      id,
+      position,
+      headingLevel: level,
+      title,
+      state: 'active',
+      createdAt: TS,
+      updatedAt: TS,
+    }
+  }
+
+  /** One hand-built instruction row with its active `Main` variant. */
+  function instructionRow(id: string, position: number, title: string): MockLibraryRow {
+    return {
+      kind: 'instruction',
+      id,
+      position,
+      title,
+      state: 'active',
+      variants: [
+        {
+          id: `${id}-main`,
+          name: 'Main',
+          content: `${title} body.`,
+          isMain: true,
+          state: 'active',
+          createdAt: TS,
+          updatedAt: TS,
+          deletedAt: null,
+        },
+      ],
+      createdAt: TS,
+      updatedAt: TS,
+    }
+  }
+
+  it("sends (name, text, section) through the real mock; the reload lands the row at the section's END", async () => {
+    const h2 = 'h-2'
+    mockState().library = [
+      headingRow('h-1', 1, 2, 'General'),
+      instructionRow('a-1', 2, 'Alpha'),
+      headingRow(h2, 3, 3, 'Nested'),
+      instructionRow('a-2', 4, 'Beta'),
+      headingRow('h-3', 5, 2, 'Ops'),
+      instructionRow('a-3', 6, 'Gamma'),
+    ]
+    const store = useLibraryStore()
+    await store.load()
+
+    const outcome = await store.createInstruction('New kid', 'Body text.', h2)
+
+    expect(outcome).toEqual({ ok: true })
+    // The picked section's END (D-188's ALG-060 rule): after the last
+    // item of the heading's range (Beta), before the next heading of
+    // level ≤ its own (Ops) — the served order the reload re-trues
+    // (the receipt names no row facts; there is no fold to place it).
+    expect(store.rows.map((row) => `${row.kind}:${row.title}`)).toEqual([
+      'heading:General',
+      'instruction:Alpha',
+      'heading:Nested',
+      'instruction:Beta',
+      'instruction:New kid',
+      'heading:Ops',
+      'instruction:Gamma',
+    ])
+    // The created pair, mapped (LIB-002: the instruction WITH its
+    // `Main` variant).
+    const created = store.rows.find(
+      (row): row is LibraryInstructionRow => row.kind === 'instruction' && row.title === 'New kid',
+    )
+    expect(created?.state).toBe('active')
+    expect(created?.variantCount).toBe(1)
+    expect(created?.variants[0]).toMatchObject({ name: 'Main', isMain: true, isEmpty: false })
+  })
+
+  it('the null section with no headings lands the row at the table end (the root arm)', async () => {
+    mockState().library = [instructionRow('a-1', 1, 'Alpha')]
+    const store = useLibraryStore()
+    await store.load()
+
+    const outcome = await store.createInstruction('Solo', '', null)
+
+    expect(outcome).toEqual({ ok: true })
+    // With no headings the whole table is root (D-188): the LAST row.
+    expect(store.rows.map((row) => row.title)).toEqual(['Alpha', 'Solo'])
+  })
+
+  it('a refusal returns the envelope and touches nothing (the duplicate name)', async () => {
+    mockState().library = [instructionRow('a-1', 1, 'Alpha')]
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.createInstruction('alpha', '', null)
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'name' }),
+    })
+    // The tree untouched — the refusal is the caller's surface.
     expect(JSON.stringify(store.rows)).toBe(before)
   })
 })

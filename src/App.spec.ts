@@ -1,6 +1,7 @@
 import { describe, expect, it, afterEach, vi } from 'vitest'
 import { mountApp } from './mount-app'
 import { ipc } from './ipc'
+import { mockState, resetMockState } from './ipc/mock/state'
 
 // The shell contract (T-363): the main window renders the root warning
 // banner (T-168), the toolbar, the matrix frame and the sync panel.
@@ -364,5 +365,91 @@ describe('App — the Help window opens from F1 and the toolbar (T-214)', () => 
     await openAndSettled(shell)
     expect(shell.get('h2').text()).toBe('Help')
     expect(shell.get('.help-article-pane h3').text()).toBe('Quick start')
+  })
+})
+
+// The create-instruction window's shell seam (T-185): the toolbar's
+// "+ New instruction" emit and the owner binding are compile-checked
+// (the typed emits), but the mounted-shell path — click the entry,
+// the window mounts, its own store read lands — is the feature's only
+// road to the user (the T-213 shell-pin idiom). The §11.3 Ctrl+N row
+// has its shell pin in useShortcuts.spec.ts (the row's home).
+describe('App — the create-instruction window opens from the toolbar (T-185)', () => {
+  const attached: VueWrapper[] = []
+
+  afterEach(() => {
+    for (const shell of attached.splice(0)) shell.unmount()
+  })
+
+  it('the New instruction button opens the live window and its read lands', async () => {
+    // A pinned world (mountApp resets no mock state — the file's
+    // tests own their facts): one heading + one instruction, so the
+    // select serves exactly the heading.
+    resetMockState({
+      seed: 5,
+      projects: 1,
+      instructions: 0,
+      headings: 0,
+      assignments: 0,
+      archivedProjects: 0,
+      variantsPerInstruction: 1,
+      exclusions: 0,
+    })
+    const ts = '2026-11-20T09:00:00.000Z'
+    mockState().library = [
+      {
+        kind: 'heading',
+        id: 'h-1',
+        position: 1,
+        headingLevel: 2,
+        title: 'General',
+        state: 'active',
+        createdAt: ts,
+        updatedAt: ts,
+      },
+      {
+        kind: 'instruction',
+        id: 'a-1',
+        position: 2,
+        title: 'Alpha',
+        state: 'active',
+        variants: [
+          {
+            id: 'a-1-main',
+            name: 'Main',
+            content: 'Alpha body.',
+            isMain: true,
+            state: 'active',
+            createdAt: ts,
+            updatedAt: ts,
+            deletedAt: null,
+          },
+        ],
+        createdAt: ts,
+        updatedAt: ts,
+      },
+    ]
+    const shell = await mountApp({ attach: true })
+    attached.push(shell)
+    expect(
+      shell.find('dialog.modal').exists(),
+      'the window must not be open before the click',
+    ).toBe(false)
+    const button = shell
+      .findAll('header.toolbar button')
+      .find((b) => b.text() === '+ New instruction')
+    expect(button, 'the toolbar New-instruction button must exist').toBeDefined()
+    await button!.trigger('click')
+    // The window's own store read (the D-309 reading 6 posture) rides
+    // the flushes; the settled window is the pin — the heading is the
+    // preselected option.
+    await vi.waitFor(() => {
+      const select = shell.get('dialog.modal select').element as HTMLSelectElement
+      if (select.value !== 'h-1') throw new Error('the read is still in flight')
+    })
+    expect(shell.get('dialog.modal h2').text()).toBe('New instruction')
+    const options = shell.findAll('dialog.modal select option')
+    expect(options).toHaveLength(1)
+    expect(options[0]!.text()).toBe('General')
   })
 })

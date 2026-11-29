@@ -58,14 +58,15 @@
 // Add project (Ctrl/Cmd+Shift+N — T-157's flow; T-157's own direct
 // keydown handler was absorbed into the layer per D-285's boundary
 // record), Search (Ctrl/Cmd+F — the toolbar's real input focused;
-// the filtering behavior is T-180's) and Help (F1 — T-214, the
-// window below; the row is ungated: it opens on top of an open
-// dialog, the spec's own sentence). The pending rows' windows are
-// their own cards' (the boundary record: DECISIONS.md, D-288 and
-// useShortcuts.ts's header): New instruction the library card's,
-// Run sync the sync panel card's, Settings the settings window's
-// card. Esc is no row of the table: BaseModal's owned Esc flow
-// (D-260) is the "Close window" row's implementation.
+// the filtering behavior is T-180's), Help (F1 — T-214, the window
+// below; the row is ungated: it opens on top of an open dialog, the
+// spec's own sentence) and New instruction (Ctrl/Cmd+N — T-185, the
+// create window below; the row is gated like every library row).
+// The pending rows' windows are their own cards' (the boundary
+// record: DECISIONS.md, D-288 and useShortcuts.ts's header): Run
+// sync the sync panel card's, Settings the settings window's card.
+// Esc is no row of the table: BaseModal's owned Esc flow (D-260) is
+// the "Close window" row's implementation.
 //
 // The scan flow (T-158, PRJ-002/005, NFR-015, S2): this component is
 // the flow OWNER — the UI-012 empty state's "Scan folder" button (the
@@ -96,6 +97,8 @@ import ActivityDialog from './components/activity/ActivityDialog.vue'
 import type { ActivityDialogResult } from './components/activity/ActivityDialog.vue'
 import HelpDialog from './components/help/HelpDialog.vue'
 import type { HelpResult } from './components/help/HelpDialog.vue'
+import CreateInstructionDialog from './components/library/CreateInstructionDialog.vue'
+import type { CreateInstructionResult } from './components/library/CreateInstructionDialog.vue'
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
@@ -192,6 +195,16 @@ const openActivity = (): void => activityDialog.show(undefined)
 const helpDialog = useDialog<void, HelpResult>()
 const openHelp = (): void => helpDialog.show(undefined)
 
+// The create-instruction window (T-185, LIB-002's create mode, S3):
+// the same shell-local owner posture (D-309 reading 1 — the
+// T-149/T-214 owner rule). The toolbar's "+ New instruction" button
+// (the UI-012 entry) and the gated §11.3 Ctrl/Cmd+N row — both land
+// here; the window derives its section select from the library
+// store (its own read on open), creates through the store action,
+// and closes the tree refreshed.
+const createDialog = useDialog<void, CreateInstructionResult>()
+const openCreateInstruction = (): void => createDialog.show(undefined)
+
 // The §11.3 dispatch (T-151): the layer owns the gate; this component
 // passes only the seams. The toolbar's template ref serves the search
 // seam (the input's focus is the toolbar's own expose).
@@ -201,6 +214,7 @@ useShortcuts({
     search: () => toolbar.value?.focusSearch(),
     addProject: startAddEntry,
     openHelp,
+    newInstruction: openCreateInstruction,
   },
 })
 
@@ -275,6 +289,7 @@ const SELECTED_ROWS = 0
       @add-project="startAddEntry"
       @open-activity="openActivity"
       @open-help="openHelp"
+      @new-instruction="openCreateInstruction"
     />
 
     <!-- The flows' region (T-157/T-158, UI-011): the ONE
@@ -355,6 +370,15 @@ const SELECTED_ROWS = 0
          the spec's own sentence; BaseModal's stacked registry owns
          the Esc semantics. -->
     <HelpDialog v-if="helpDialog.open" :dialog="helpDialog" />
+
+    <!-- The create-instruction window (T-185, LIB-002's create
+         mode): the shell-local owner (D-309 reading 1). Opened by the
+         toolbar's "+ New instruction" (UI-012) and the gated §11.3
+         Ctrl/Cmd+N row — it never fires under an open window (the
+         gate the shortcut layer reads from BaseModal). BaseModal's
+         stacked registry owns the Esc semantics; the section select
+         derives from the library store's own read (D-309 reading 6). -->
+    <CreateInstructionDialog v-if="createDialog.open" :dialog="createDialog" />
 
     <!-- The manual-add flow's own windows (T-157): the flow owner's
          locals per the T-149 owner rule (none is a registry kind).
