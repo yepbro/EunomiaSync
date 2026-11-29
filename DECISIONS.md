@@ -49738,3 +49738,166 @@ D-317's). The single finding:
 The cycle is complete: ONE commit, two review rounds on two
 different models, every finding dispositioned (7 TAKEN, 2 taken as
 recorded readings, 1 message-only amend), no open findings.
+
+### D-325 — T-217: the schemes and sync help articles go full — the two content-card drafts become the finished English articles, the Copy-marker-block button and the scheme-C ready snippet spelled out, the dirty flag and its independent externally-modified twin at the user level — 2026-11-29
+
+Problem: `04-schemes-a-b-c.md` and `05-sync-and-unsynced-changes.md`
+stand as the T-214 seed-reduction drafts (17 and 5 lines); the card
+asks for two full articles («схемы записи (включая Copy marker block и
+строку для схемы C) и синхронизация с признаком dirty»), spec anchors
+HLP-001…005, §7.5, §9.4. Done, when: the articles lie in the app
+resources and open in the Help window (the T-214/D-306 landing — true
+already).
+
+The reading (rule 1, recorded BEFORE the writing):
+
+1. **The card's «две статьи» maps to TWO registry files:**
+   `04-schemes-a-b-c.md` and `05-sync-and-unsynced-changes.md` — the
+   direct mapping. HLP-001's minimum set names "schemes A/B/C" and
+   "sync and dirty" as the fourth and fifth articles in its own order,
+   exactly these numbered slugs (the order D-306 reading 2 records).
+   T-216 landed 01–02 (D-323); T-218 owns 06–08; `03` is neither
+   card's file — this card touches only 04 and 05.
+
+2. **The spec is the content oracle, the register follows D-323's
+   landed articles.** Every factual claim traces to a spec section
+   named in the outlines below; no inline spec IDs in the prose (the
+   anchors live in this outline), no invented behavior, no fences
+   (fence parity 0 is pinned by articles.spec.ts, as is the
+   `<!-- EUNOMIASYNC:BEGIN -->` literal in 04's body and the two title
+   lines — both stay byte-identical). The bodies' own headings start
+   at `####` (the D-306 convention).
+
+3. **The md-only privilege applies** (owner ruling 2026-11-22): the
+   planned diff is the two articles + this record — test suites NOT
+   run (stated in the commit body and the final report),
+   `pnpm format:check` required, lint and typecheck run (the
+   pre-commit hook demands them; they read no prose), ONE review
+   round. Any non-md file in the diff returns the full discipline,
+   recorded here.
+
+Outlines (each claim's spec anchor):
+
+- `04-schemes-a-b-c.md`: the intro — scheme and base name are
+  per-project settings, a new project copies the defaults, defaults'
+  changes do not touch existing projects (PRJ-008, PRJ-012, DEF-005).
+  Scheme A — the whole file replaced, hand-added content disappears
+  with a backup copy left, a missing file created (OUT-005 + its AC);
+  the extra-file reading lines — Include flag, Start/End position, the
+  D-21 wording, `.project.md` first and `.local.md` last at the same
+  position (local rules read last, priority), the app never creates/
+  reads/changes the extra files, the `.gitignore` hint (§7.5 Scheme A
+  bullets 1–4). Scheme B — exactly one marker pair, each on its own
+  line, end spaces allowed (D-19, §7.5 B b.1); the file must exist,
+  the app never inserts the markers itself, "Copy marker block" in the
+  project settings copies the ready block to paste by hand (§7.5 B b.2,
+  PRJ-008, G5's posture); outside content kept byte for byte incl. BOM
+  and line breaks (§7.5 B b.4, D-22), the block's line breaks follow
+  the file's dominant ones (ALG-031), the creation marker ends the
+  block (OUT-016…018); marker problems give `skipped` +
+  `E_MARKERS_INVALID`, nothing written, the run continues (§7.5 B b.3,
+  §9.4 Phase 1.4). Scheme C — the build goes to `<STEM>.project.md`,
+  fully overwritten, a missing file created (§7.5 C b.1, OUT-005); the
+  main file never opened (§7.5 C b.3, D-20); the ready snippet with a
+  Copy button, the example string, the name follows the settings
+  (§7.5 C b.2, D-20, PRJ-008) — pasted by the user, by hand (the only
+  reading of "the app does not open the main file" + D-20's
+  show-and-copy posture). Common — the creation marker with local time
+  and zone (D-23), the identical-content skip that counts as synced
+  (D-24, OUT-020), the old file survives a scheme or name switch
+  (DB-023's first half; the dirty half is 05's).
+
+- `05-sync-and-unsynced-changes.md`: the intro — files change only on
+  the explicit "Run sync" over all active projects (OUT-011, G5), edits
+  saved to the DB at once (MAIN-011/029, OUT-010), mid-run edits land
+  in the next run (SYS-005). What a run does — the build from what is
+  saved at the start (§9.4 Phase 0, ALG-001's snapshot posture); the
+  preflight changes nothing, skipped projects carry a reason and the
+  run continues (§9.4 Phase 1); the empty-build confirmation, nothing
+  written until answered, declining cancels the whole run (D-25, Phase
+  1.6, UI-010); backups created and verified before any write, a backup
+  error aborts untouched with this run's copies discarded (OUT-006,
+  BKP-005/010, Phase 2, S10); one-by-one atomic writes, a killed
+  process never leaves a partly written file, one failure does not
+  stop the others (OUT-007, §9.5, Phase 3); the unchanged rule (D-24,
+  Phase 1.5); the summary — the outcome badge "success"/"partial"
+  (every written-or-unchanged vs some skipped-or-failed; MAIN-024's
+  badge wording kept, §9.4 Phase 4.3), the four counter chips with
+  path and reason, `E_*` codes and hints (MAIN-024, OUT-009, UI-011);
+  per-project times only for written/unchanged, skipped/failed keep
+  their state, "Last attempt: partial" with the overall time naming
+  the last full success (OUT-020, DB-024, MAIN-027, Phase 4.4); no
+  second start (SYS-004, MAIN-030, MAIN-024's AC); the close-window
+  confirmation and the crash-recovery posture (§9.4). Unsynced changes
+  — dirty = the current build differs from what was last written
+  (DB-021, OUT-013 at the user level); the trigger list with the
+  hidden-instruction exclusion (OUT-013's AC) and the scheme/name
+  switch (DB-023); never-synced unassigned projects not counted
+  (DB-021); ~150 ms detection, at startup, after a sync (DB-022, S9);
+  the counter pill, the "Unsynced changes" dialog's rows/empty state/
+  button, the clean header's last-sync time (MAIN-024/026, MAIN-028);
+  clearing it — written/unchanged clear, skipped/failed stay dirty
+  (OUT-020, MAIN-024's tail). External changes — a different,
+  independent state, both can hold (SYS-008, MAIN-028, OUT-014);
+  watching is display-only, no merges, no conflict dialog, no writes
+  from watch events, the next sync overwrites as usual with a backup
+  (§5.7, OUT-014); target deleted — the hint, A and C recreate, B
+  skips with `E_MARKERS_INVALID` (SYS-009).
+
+The cycle: md-only path — checks are `pnpm format:check` plus the
+hook's lint and typecheck (all exit 0 before the commit); `pnpm test`
+is NOT run (the explicit statement stands in the commit body and the
+final report); ONE commit created before the review; ONE review round
+on `opencode-go/deepseek-v4.1-flash` (fallbacks per AGENTS.local.md)
+auditing claim-tracing (§7.5's scheme mechanics, §9.4's pipeline and
+the dirty semantics first), the title-line contract, the ####
+convention, the register matching D-323's landed articles, and the
+T-218 non-overlap (files 06–08 untouched). The round's findings and
+dispositions append here by amend.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, synchronous, report
+/tmp/opencode/t-217/review-r1.md): ACCEPT WITH FIXES — 0×P0, 0×P1,
+1×P2, 3×P3. The reviewer verified the one-commit md-only diff shape,
+re-traced every factual sentence of both articles against docs/spec.md
+(the batched traced-and-holds list covers 04:1–27 and 05:1–31 with
+spec line cites), statically checked the registry contract (the two
+title lines byte-identical, `####` bodies, zero fences, even backtick
+parity, the `<!-- EUNOMIASYNC:BEGIN -->` literal inline-coded), the
+register against the landed 01/02 (no inline IDs — grep-verified, no
+first person, no marketing), the D-325 record's append-only hunk with
+D-323 intact, and re-ran format:check read-only (exit 0). ALL FOUR
+FINDINGS TAKEN by this amend, none declined:
+
+- P2-1 (05:23, high) — "A project without unsynced changes shows the
+  time of its last sync" was over-broad: MAIN-028 gives the last-sync
+  time to a CLEAN column only (unavailable, externally modified,
+  target deleted show their states), and SYS-008 makes external
+  modification independent of dirty — the article's own next section
+  says so. Fixed to the reviewer's wording: "A clean project —
+  nothing unsynced and no external change — shows the time of its
+  last sync in its column header instead." The outline above said
+  "the clean header's last-sync time" already; the article now
+  matches it.
+- P3-1 (04:27, high register/medium ambiguity) — "Every written
+  content" was ungrammatical and re-opened the scheme-B marker
+  ambiguity T-216's P2-3 fixed in 01; fixed to "The content the app
+  writes ends with …" — the reviewer's alternative closest to the
+  landed 01 wording ("The content EunomiaSync writes ends with …").
+- P3-2 (04:23, medium) — "once, by hand" added unstated advice: a
+  base-name change yields a new snippet and a second paste is exactly
+  what the user must do; "once" dropped ("You paste that line into
+  the main file yourself — by hand.").
+- P3-3 (the D-325 record itself, cosmetic) — the `pnpm format:check`
+  code span sat split across a line break with an unindented
+  continuation; the span is now on one indented line (prettier had
+  accepted the split form; the fix removes the visible slip).
+
+The reviewer also recorded a spec-side gap, not this diff's and not a
+finding: MAIN-024's summary badge names only "success"/"partial"
+while §9.4 Phase 4.3 defines a third `failed` run status — the
+article correctly follows MAIN-024's UI row. Checks re-run after the
+fixes, exit 0: format:check (plus the hook's lint/typecheck on the
+amend). The diff remains md-only; test suites remain NOT run. The
+cycle is complete on the md-only path: ONE commit (amended), ONE
+review round, every finding dispositioned. (T-217, D-325 — the record
+is closed.)
