@@ -46543,3 +46543,321 @@ file. No third round per the house rule; no open findings.
 Checks gate on real exit codes (PIPESTATUS/$?, never a piped tail);
 cargo is not run — the diff touches no Rust file. Review rounds append
 to this entry and the commit message by amend.
+
+### D-311 — T-172: the matrix cell's state derivation formalizes — the R4 pure module `cell-state.ts` gives every §11.2 state ONE discriminated `CellState`, MatrixCell becomes the view over it, Enter opens the inline select's picker — 2026-11-29
+
+(Readings recorded before implementation, rule 1; the mutation
+battery and the two review rounds' dispositions close the entry.)
+
+Problem: MatrixCell derives all eight §11.2 states inline — eight
+computed members re-deriving the same facts the accessible name, the
+template switches and the future keyboard/bulk rules each need — and
+none of the eight states was pinned by a dedicated test (the cell
+appears in the floating-layer and grid/tree specs only as a
+popover/flow fixture). The 2026-11-26 architecture review's R4 ruling
+names the fix: a pure `deriveCellState(assignment, instruction,
+project) → CellState` module, one discriminated value for the
+template, the accessible name and the future keyboard/bulk rules,
+with a table test over §11.2's eight rows; MatrixCell is the view
+over CellState.
+
+Sources: card T-172; spec §11.2 (the eight-row table — the table
+test's literal oracle), MAIN-001…005 ("Enter opens the select's
+variant picker"; AC "All cell states can be told apart without
+relying on color"), MAIN-007 ("Every cell carries the '+'
+affordance"; "bulk operations do not touch cells with custom text"),
+§11.3 (the keyboard table; "Escape from an open variant select
+returns focus to the cell's checkbox"), NFR-019/020 (the text label
+per cell; color never the only sign), the R4 ruling; DECISIONS.md
+D-294 (the floating-owner contract), D-300/D-305/D-307 (the grid/
+row/tree architecture the cell renders inside); the frozen demo
+(app.js 1429–1456 — the matrix keydown handler; 218 — the
+cell-unchecked toggle the spec deliberately does not port).
+
+1. **The CellState shape: six `kind` arms, the §11.2 rows 7–8 ride
+   flags.** §11.2's rows 1–6 (not assigned, main variant, alternative
+   variant, custom text, extend custom, empty variant) are the union's
+   arms — each with the payload the template needs (`variant` on the
+   alternative/empty arms, `base` on extend, `null` meaning "the main"
+   where no name exists). Rows 7–8 are MODIFIERS, not base states:
+   row 7's own sentence says "dimmed cell of ANY state above" (a
+   changed cell still IS one of rows 1–6 — a `changed` arm would force
+   an inner-state wrapper and duplicate every switch), and row 8 is a
+   column-level condition (the project's status), not a cell fact.
+   `changed` and `unavailable` therefore ride every arm as booleans.
+   One value still discriminates all three consumer families: `kind`
+   (the template's shape switch, the keyboard rule — Enter needs an
+   active select — and the bulk rule — MAIN-007's custom cells are
+   the ones bulk must not touch), `changed` (the marker), `unavailable`
+   (the disable).
+
+2. **Structural inputs (the R4 consumers' contract).** The derivation
+   takes the seed `Assignment`, a STRUCTURAL instruction slice
+   `{ text, variants }` (`CellStateInstruction`) and
+   `Pick<Project, 'status'>`: both the seed `LibraryInstruction`/`Project`
+   and the served `MatrixInstructionTree`/`ProjectColumn` satisfy the
+   shapes (the tree.ts posture — the cell-state contract must not
+   couple to the demo data model). The future consumers (T-173
+   keyboard, T-183 bulk) call it with whatever row/project shape they
+   hold.
+
+3. **THE PICKER READING (the brief's "through the owner seam" vs the
+   spec + demo): Enter opens the INLINE SELECT's own picker, not the
+   floating popover.** MAIN-001's possessive is literal — "the
+   SELECT's variant picker"; §11.3's "Escape from an open variant
+   select returns focus to the cell's checkbox" presumes the native
+   select; MAIN-032's popover is the READ-ONLY texts view whose own
+   acceptance keeps "keyboard grid … untouched" — it cannot pick and
+   is not the picker; and the frozen demo implements exactly the
+   native-select reading (focus + `showPicker()`, a `click()` fallback,
+   app.js 1443–1456). The brief's owner-seam phrasing is resolved as
+   the D-294 substance it protects: no per-cell layer state — Enter
+   introduces NONE (the existing eye popover keeps riding the owner
+   untouched). Mechanics, demo-verbatim with two state-derived
+   refinements: the handler lives on the cell's root gridcell element
+   (the roving tabindex is the keyboard card's — when it lands, the
+   cell-level handler already serves it; the demo's wrap-level handler
+   guarded on the roving checkbox, the same Enter path once focus
+   exists); the demo's target guard (only the cell root itself or the
+   assign checkbox claim Enter — a button's Enter keeps its native
+   activation) is kept, and the has-a-select check is sharpened to the
+   state-derived guard (only the arms with an ACTIVE select —
+   main/variant/empty — and an available column respond): the demo's
+   check would focus a custom cell's disabled "Custom" select and trip
+   `showPicker`'s InvalidStateError into its own catch — the state
+   knows the honest answer without the exception churn.
+
+4. **The label injection (runtime purity).** `cellStateLabel(state, t)`
+   takes the translate function as an argument; the module imports
+   `CatalogKey` TYPE-only (the entry-label.ts precedent — the runtime
+   graph stays vue-free) and pins every key with `satisfies CatalogKey`
+   (the compile-time half of the i18n typo gate — a table-passed key
+   is invisible to the .vue literal scan). The §11.2 column-3 label is
+   the pure module's third consumer surface: the unavailable arm's
+   label REPLACES the state label (row 8's column-level claim names
+   the cell — pinned even over a changed cell), and the changed suffix
+   appends ("the state's label, then changed" — row 7's own wording).
+
+5. **Inherited readings, restated for the new module's reader:** the
+   empty variant is not a state of its own — `Variant.text === ''` and
+   the instruction's `text === null` (the empty main) are the two empty
+   shapes (LIB-014/D-13; the T-364 comment's reading, now the `empty`
+   arm's derivation); a variant assignment naming an unknown variant
+   degrades to the plain alternative arm (the seed cannot produce it —
+   the defensive arm, characterized in the spec); an extend cell whose
+   `base` is absent derives `base: null` = the main variant (the view
+   resolves null to the localized "Main" in the chip tooltip — the
+   settled T-364 fallback); the unavailable arm derives from
+   `project.status === 'unavailable'` (D-211 ruling 7 — derived, never
+   stored) and renders the controls disabled with NO icon cluster —
+   the warning icon itself lives in the column HEADER
+   (ProjectColumnHeader, the frozen neighbor's surface).
+
+6. **The "+"-family reading (MAIN-007's "every cell, assigned or
+   not") — OVERTURNED IN ROUND 1 (the P1-1 disposition below; kept
+   here with its correction so the record tells the whole story).**
+   The reading as recorded before implementation — the affordance on
+   the five non-custom arms, edit/delete replacing it on the custom
+   pair — leaned on rows 4–5's Display column and the settled T-364
+   shape. The round-1 review's counter-reading is the honest one:
+   §11.2 line 812's sentence after the table is explicitly additive
+   ("Every cell, assigned or not, ALSO carries the '+' affordance"),
+   MAIN-001 repeats it, the card AC is the same literal, and D-212's
+   precedent already resolves the demo-vs-spec conflict for the
+   unchecked cells. The affordance therefore renders on ALL SIX
+   arms, the custom pair's edit/delete riding beside it.
+
+7. **Byte-compatible view** (amended by the round-1 fixes — the
+   record states the final truth): the refactor changed no rendered
+   DOM on its own — same elements, classes, attributes and conditions
+   (the select's v-if splits by `kind` into the same true-set the old
+   computed conjunctions covered), plus the new keydown listener that
+   adds no markup. The two DELIBERATE round-1 deviations are the
+   "+"-button appearing on the custom/extend arms and the changed
+   suffix reaching the unavailable arm's aria-label — both pinned in
+   the battery, both measured by the round-2 render probe as the only
+   differences against db17308. The frozen grid/row/tree specs and
+   the DEV showcase mount
+   the cell with unchanged props. The D-305 cast note's widening move
+   is NOT taken: the derivation's structural slice has no depth/
+   hidden/facts, so MatrixInstructionRow's cast binding stays harmless
+   and the frozen file keeps its line.
+
+Tests: cell-state.spec.ts (NEW — the §11.2 table as a literal oracle:
+eight rows, each pinning the full CellState deep-equal AND the label
+through the real catalog against the §11.2 column-3 literal, plus a
+characterization describe for the defensive arms: the absent extend
+base, the unknown variant name, the unavailable-over-changed label
+precedence, the changed not-assigned suffix) and MatrixCell.spec.ts
+(NEW — the component battery: every state distinguishable WITHOUT
+color — shape markers asserted textually per arm —, the accessible
+name's exact "instruction — project: state" strings including the
+"(changed)" suffix, the "+"-family per arm, Enter opening the select's
+picker (focus + preventDefault) with the bail arms (custom, none,
+unavailable, the eye's non-interference)).
+
+Mutations: recorded below after the battery runs; review rounds
+append here by amend.
+
+**The mutation battery** (every mutant red at exactly its named
+oracles, then restored byte-identical — cmp against the pristine
+snapshot + sha256, cp-from-pristine, never git checkout --; the
+whole battery ran on the final post-format tree, the snapshots taken
+before it):
+
+- M1 — the variant arm's empty check dropped (the empty alternative
+  stops deriving): cell-state row 6, the MatrixCell row-6 battery and
+  its "empty variant" accessible-name row reddened.
+- M2 — the main arm's `text === null` check dropped: the empty-main
+  characterization reddened.
+- M3 — the changed suffix dropped from `cellStateLabel`: table row 7,
+  the changed-not-assigned characterization and the component's
+  "changed" accessible-name row reddened.
+- M4 — the unavailable label override dropped: table row 8, the
+  override-precedence characterization and the component's
+  "unavailable project" accessible-name row reddened.
+- M5 — the extend arm collapsed into `custom`: table row 5, the
+  absent-base characterization and the MatrixCell row-5/name rows
+  reddened.
+- M6 — the active select rendered on the custom arms: the MatrixCell
+  rows 4–5 (the disabled "Custom" select arms) reddened.
+- M7 — the "+" restricted to the assigned-with-select arms (the
+  re-run mutant `v-if="activeSelect"`; the pre-fix battery's variant
+  was `assigned && !customText` against the then-five-arm rendering,
+  2 reds): row 1 and the loop's not-assigned row in the pre-fix run;
+  row 1, the rows 4–5 and the loop's none/custom/extend rows in the
+  post-fix re-run.
+- M8 — the visible "(changed)" span dropped: the MatrixCell row-7
+  battery reddened.
+- M9 — the Enter focus line removed: both Enter focus tests reddened
+  (preventDefault still claimed — the focus move is the observable).
+- M10 — the Enter target guard removed: the eye-button guard test
+  reddened.
+- M11 — the unavailable checkbox disable dropped: the row-8 battery
+  reddened.
+- M12 — the dashed-border class dropped: the row-6 battery reddened.
+
+**Round-1 review** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 1×P1, 2×P2, 4×P3; the reviewer re-ran the read-only
+battery green (1570/63 at the pre-fix tree), verified the DOM-parity
+claim independently (15/15 structural outlines identical, the old
+cell vs the new, over the full state × modifier matrix), re-ran six
+of the twelve mutations in a throwaway copy, and checked the §11.2
+table row-by-row against the spec; report
+/tmp/opencode/t-172/review-r1.md). Dispositions:
+
+- **P1-1 TAKEN (reading 6 overturned).** The reviewer's reading is
+  the honest one: §11.2 line 812's sentence after the table is
+  explicitly additive — "Every cell, assigned or not, ALSO carries
+  the '+' affordance" — MAIN-001 repeats it, and the card AC's
+  «+» есть у каждой ячейки is the same literal; rows 4–5's Display
+  column lists the icons without exhaustively re-listing the
+  affordance, and D-212's precedent (the demo's cell-unchecked hiding
+  loses to the spec) already resolved the same demo-vs-spec conflict
+  for unassigned cells. The "+" now renders on ALL SIX arms (the
+  custom arms included — it opens the same per-project editor the
+  edit icon opens; no new behavior, the click stays MAIN-007's
+  editor card's), the template comment now cites line 812's
+  additive sentence, and the battery's rows 4–5, the MAIN-007 loop
+  (all six arms) and the pair test flipped accordingly. M7 re-run on
+  the post-fix tree reddens the none/custom/extend arms plus the
+  loop — the affordance is pinned everywhere now.
+- **P2-1 TAKEN (reading 2 narrowed).** The reviewer compiled the
+  probe: the served `AssignmentCell` is NOT assignable to the
+  derivation's input (no `dirty`, ids not names, served `isEmpty`
+  flags), and the seed's textual emptiness reads would invite a
+  client-side emptiness re-derivation the store's own header forbids
+  for the wire world. Reading 2's "whatever shape they hold" is
+  narrowed in the module header's new SCOPE block: the derivation is
+  the SEED-world derivation; the adoption card maps
+  `AssignmentCell` + the served flags into the input or widens the
+  input then. The row/project structural claim stands (verified by
+  the reviewer).
+- **P2-2 TAKEN.** changed + unavailable was a parity gap: the
+  visible "(changed)" rendered while the sr label dropped it.
+  `cellStateLabel` now appends the suffix AFTER the unavailable
+  replacement — "Project unavailable (changed)" — the T-171 P2-1
+  parity pattern; the precedence characterization pins the new
+  string. (Coverage precision, corrected per the round-2 review's
+  F3: at this amend's tree the component-level combined case was
+  still unpinned — M4's component reds were the un-changed
+  unavailable name row only; the combined row-8-changed parity pin
+  lands in the round-2 fixes.)
+- **P3-1 TAKEN.** popoverEntries' "current" badge now reads the
+  derived state (`selectedName`) instead of the raw assignment — the
+  one leak in the single-value story closed (behavior-identical:
+  the eye only mounts on the active-select arms).
+- **P3-2 TAKEN.** The component battery gains the empty MAIN arm
+  (text: null): the dashed select showing "Main" and the
+  "Assigned, empty variant" aria-label — the view half of the
+  derivation's characterization. M2 and M12 re-runs each redden it.
+- **P3-3 TAKEN.** The characterization list in this entry's Tests
+  paragraph now names the empty-main case too.
+- **P3-4 TAKEN.** The table describe gains the completeness guard
+  (`expect(TABLE).toHaveLength(8)`) — a dropped or duplicated row
+  reddens.
+
+The whole battery M1–M12 re-run on the post-fix tree after FRESH
+pristine snapshots (the D-304 rule): each mutant red at exactly its
+named oracles (M2 now 2 reds, M3 4, M5 4, M6 4, M7 6, M12 2 — the
+new pins included), every restore cmp+sha256-verified. Checks
+re-run all exit 0: lint (0 errors, the 11 pre-existing warnings),
+format:check, typecheck, vitest 1574 passed (63 files; +4 over the
+pre-fix tree: the empty-main component pin, the completeness guard,
+the two ADD_ARMS loop rows for the custom arms).
+
+Round-2 review (the next different model) appends below by amend.
+
+**Round-2 review** (the next different model, opencode-go/hy4-flash-free,
+ACCEPT WITH FIXES — 0×P0, 2×P1, 2×P2, 1×P3; the reviewer verified all
+seven round-1 fixes landed AND behaviorally correct, re-ran all
+twelve mutants on the post-fix tree, ran its own 12-case render probe
+against db17308, probed happy-dom for showPicker, transpile-checked
+the runtime purity, and measured the read-only battery green
+(1574/63 at its tree); report /tmp/opencode/t-172/review-r2.md).
+Dispositions — all five findings TAKEN by this amend, none deferred:
+
+- **F1 (P1) TAKEN.** The stale texts asserting the overturned
+  reading and the absolute DOM-parity claim: the MatrixCell header
+  and the customText comment now state the additive six-arm
+  affordance (§11.2:812) with the round-1 P1-1 marker; the spec
+  header likewise; reading 6 above carries its OVERTURNED marker and
+  reading 7 states the two deliberate deviations explicitly; the
+  commit message's two stale sentences rewritten in the same amend.
+- **F2 (P1) TAKEN.** The reviewer's probe — deleting the whole
+  picker block kept 45/45 green — proved the AC's operative half
+  unpinned. The two Enter tests now spy the fallback `click` (the
+  honest happy-dom observable — the reviewer probed
+  `'showPicker' in select === false`), a third test stubs showPicker
+  onto the select and pins the showPicker-not-click path, and the
+  battery records **M13**: the picker block removed reddens exactly
+  the three Enter pins.
+- **F3 (P2) TAKEN.** The changed+unavailable combination is now
+  pinned at the COMPONENT level too (the aria-label
+  "Project unavailable (changed)" + the visible mark + the class +
+  the tooltip on one wrapper); M4 and M8's re-runs each redden it.
+  The P2-2 disposition's coverage wording corrected (see above).
+- **F4 (P2) TAKEN as the recorded reading (the reviewer's option
+  b).** §11.2 line 812's "every cell" governs the assignment-state
+  arms (rows 1–6 under row 7's modifier); row 8 REPLACES the cell's
+  content by its own display definition — "Column with a warning
+  icon", the column-level display whose sr label names no state —
+  and the settled demo reading removes the whole icon cluster on an
+  unavailable column (app.js ~2610), so the unavailable arm's cells
+  are INERT by the row's own shape: no "+", no cluster, the controls
+  disabled, "Project unavailable" as the label. Rendering a "+"
+  there would offer the custom editor on a cell the spec's own row
+  renders as the warning state. Recorded here as the deliberate
+  reading; an owner veto flips it.
+- **F5 (P3) TAKEN.** M7's battery line now describes the mutant as
+  applied (the active-select restriction; the pre-fix variant and
+  its 2-red run named alongside the 6-red re-run).
+
+Final battery state after the round-2 fixes: M1–M13 re-run on FRESH
+pristine snapshots — each red at exactly its named oracles (M3 5
+reds, M4 4, M8 2, M13 exactly the three Enter pins), every restore
+cmp+sha256-verified. Checks all exit 0: lint (0 errors, the 11
+pre-existing warnings), format:check, typecheck, vitest 1576 passed
+(63 files; the two suites contribute 47: +2 the showPicker pin and
+the changed+unavailable parity pin). No cargo — the diff touches no
+Rust.
