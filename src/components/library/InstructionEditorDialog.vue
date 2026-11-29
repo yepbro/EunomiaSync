@@ -80,6 +80,22 @@
 // deleted row's button unmounted — focus must not drop to body). A
 // refusal surfaces in the error region (the envelope names no editor
 // field, D-299 reading 5) and touches nothing.
+//
+// The History flow (LIB-026/027, UI-002/003, T-195): the History
+// button opens the editor's OWN HistoryDialog (the same internal
+// chain, the registry's recorded exclusion) over the payload's two
+// ids — the instruction the panel reads and the name it titles with,
+// both from the store row. The button rests while a save is in flight
+// (rule 7's one guarded region). The panel is the restore flow's
+// owner: a restored variant returns through the store's gated reload
+// and simply appears in this editor's variant list — the selection is
+// NEVER moved by it (R5: the selection moves only deliberately; a
+// surprise re-key would kill the open draft's truth) and the drafts
+// survive untouched: the editor stays mounted behind the panel, no
+// close path runs while it is open, so the guarded-close flow is not
+// engaged, and the reload re-keys nothing — the title and the
+// selection are unchanged (D-303 reading 9; the live §6.9 verdicts
+// recompute against the widened sibling set).
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
@@ -101,6 +117,7 @@ import VariantDeleteDialog, {
   type VariantDeletePayload,
   type VariantDeleteResult,
 } from './VariantDeleteDialog.vue'
+import HistoryDialog, { type HistoryPayload, type HistoryResult } from './HistoryDialog.vue'
 import {
   refusalToFieldError,
   useInstructionDraft,
@@ -513,6 +530,27 @@ async function runConfirmedDelete(id: string): Promise<void> {
   variantListRef.value?.focusRow(main.id)
 }
 
+// --- The History flow (T-195; LIB-026/027, UI-002/003, D-303 reading 5) ------
+
+/**
+ * The editor's OWN history panel (the app-dialogs registry's recorded
+ * internal chain — the local useDialog primitive): the payload names
+ * the instruction whose versions the panel lists and the name it
+ * titles with, both read from the store row at the opening. The
+ * result is the canonical 'close' only — the restore flow lives
+ * inside the panel; this editor consumes no verdicts from it.
+ */
+const historyPanel = useDialog<HistoryPayload, HistoryResult>()
+
+/** Opens the panel (rests while a save is in flight — rule 7). */
+function onHistory(): void {
+  if (saving.value) return
+  historyPanel.show({
+    instructionId: instructionRow.value.id,
+    instructionName: instructionRow.value.title,
+  })
+}
+
 // --- The save flow (T-192; D-296 readings 1–3) ------------------------------
 
 /** A save is in flight — the whole region is one guarded region
@@ -786,7 +824,13 @@ const onClose = (raw: string): void => {
       </div>
 
       <div class="modal-actions">
-        <button type="button" class="btn btn-ghost">{{ t('library.editor.history') }}</button>
+        <!-- The History flow (UI-003's action row; T-195): opens the
+             editor's OWN HistoryDialog on the internal chain; rests
+             while a save is in flight (rule 7's one guarded region,
+             the Save/Cancel shape). -->
+        <button type="button" class="btn btn-ghost" :disabled="saving" @click="onHistory">
+          {{ t('library.editor.history') }}
+        </button>
         <span class="spacer"></span>
         <!-- Both action buttons leave the native submit path (the
              ProjectSettingsDialog shape): the save is async and must
@@ -820,7 +864,9 @@ const onClose = (raw: string): void => {
   <!-- The editor's internal chain (the registry's recorded exclusion):
        the unsaved-changes guard opens on top of the editor while it
        stays mounted; the deletion confirmation rides the same chain
-       (T-194). -->
+       (T-194); the History panel too (T-195) — its own restore
+       confirmation chains one level deeper inside it. -->
   <UnsavedChangesDialog v-if="unsaved.open" :dialog="unsaved" />
   <VariantDeleteDialog v-if="deleteConfirm.open" :dialog="deleteConfirm" />
+  <HistoryDialog v-if="historyPanel.open" :dialog="historyPanel" />
 </template>

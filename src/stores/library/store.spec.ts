@@ -1338,3 +1338,213 @@ describe('the large fixture world (rule 6: a stated-complexity edge)', () => {
     })
   })
 })
+
+// ---------------------------------------------------------------------------
+// T-195: the History panel's reads and the restore (D-303)
+// ---------------------------------------------------------------------------
+
+describe('useLibraryStore.loadRevisions (T-195)', () => {
+  it('returns the mapped rows over the real mock — newest first, names resolved against the tree', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    // Stage real revisions through the mock's own commands: the
+    // alternative is created (the fixture's rows carry none), renamed
+    // and deleted — three variant rows plus the instruction's rename.
+    const created = await ipc.commands.variantCreate(instruction.id, 'Scratch', 'empty')
+    await ipc.commands.variantUpdate(created.id, 'Scratch renamed', null)
+    await ipc.commands.instructionUpdate(instruction.id, 'Commit messages renamed')
+    await store.load()
+
+    const outcome = await store.loadRevisions(instruction.id)
+
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    const rows = outcome.revisions
+    // The staged facts all landed, each named from the CURRENT tree.
+    const staged = [
+      { op: 'update', entityId: instruction.id, name: 'Commit messages renamed' },
+      { op: 'update', entityId: created.id, name: 'Scratch renamed' },
+      { op: 'create', entityId: created.id, name: 'Scratch renamed' },
+    ]
+    for (const fact of staged) {
+      expect(
+        rows.find((row) => row.op === fact.op && row.entityId === fact.entityId),
+      ).toMatchObject({ entityName: fact.name })
+    }
+    // Newest first (D-192's literal, the independent oracle): the
+    // stamps run non-increasing down the mapped list — same-ms writes
+    // are the command's own tiebreak (rev_no/id), the mapping re-sorts
+    // nothing either way.
+    for (let index = 1; index < rows.length; index += 1) {
+      expect(
+        rows[index - 1]!.createdAt.localeCompare(rows[index]!.createdAt),
+      ).toBeGreaterThanOrEqual(0)
+    }
+    // Nothing landed in state — the panel owns its fetch lifecycle
+    // (the store exposes no revisions container at all).
+    expect(Object.keys(store).includes('revisions')).toBe(false)
+  })
+
+  it('a deleted variant maps entityDeleted — the name the panel fills from the snapshot', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const created = await ipc.commands.variantCreate(instruction.id, 'Doomed', 'empty')
+    await ipc.commands.variantDelete(created.id, null)
+    await store.load()
+
+    const outcome = await store.loadRevisions(instruction.id)
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    const deletedRows = outcome.revisions.filter((row) => row.entityId === created.id)
+    expect(deletedRows.length).toBeGreaterThanOrEqual(2)
+    for (const row of deletedRows) {
+      expect(row.entityName).toBeNull()
+      expect(row.entityDeleted).toBe(true)
+    }
+  })
+
+  it('a heading id is the typed refusal (LIB-026: a heading has no history)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const heading = someHeading()
+
+    const outcome = await store.loadRevisions(heading.id)
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'instruction_id' }),
+    })
+  })
+
+  it('an unknown id is the typed refusal', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const outcome = await store.loadRevisions('no-such-instruction-id')
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'instruction_id' }),
+    })
+  })
+})
+
+describe('useLibraryStore.loadRevision (T-195)', () => {
+  it('the version view reads the parsed §9.8 snapshot through the real mock', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const created = await ipc.commands.variantCreate(instruction.id, 'Versioned', 'empty')
+    await ipc.commands.variantUpdate(created.id, null, 'The versioned body.')
+    const list = await store.loadRevisions(instruction.id)
+    if (!list.ok) throw new Error('the list read refused')
+    const updateRow = list.revisions.find(
+      (row) => row.entityId === created.id && row.op === 'update',
+    )
+    if (updateRow === undefined) throw new Error('the staged update revision is missing')
+
+    const outcome = await store.loadRevision(updateRow.id)
+
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    expect(outcome.snapshot).toEqual({
+      kind: 'variant',
+      name: 'Versioned',
+      text: 'The versioned body.',
+    })
+  })
+
+  it('an unknown revision id is the typed refusal', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const outcome = await store.loadRevision('no-such-revision-id')
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'id' }),
+    })
+  })
+})
+
+describe('useLibraryStore.restoreVariant (T-195)', () => {
+  it('the restore returns through the gated reload — the row at its SERVED position, the count in step', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const main = instruction.variants.find((variant) => variant.isMain)!
+    const middle = instruction.variants.find((variant) => !variant.isMain)!
+    // The order that a real read answers after the restore: the mock
+    // keeps soft-deleted rows in place and filters them at serve time,
+    // so [Main, middle, created] must come back — an append fold would
+    // land [Main, created, middle] and disagree with the next read.
+    const created = await ipc.commands.variantCreate(instruction.id, 'Latecomer', 'empty')
+    await store.load()
+    expect(storeInstruction(store, instruction.id).variants.map((variant) => variant.id)).toEqual([
+      main.id,
+      middle.id,
+      created.id,
+    ])
+    await ipc.commands.variantDelete(middle.id, null)
+    await store.load()
+    expect(storeInstruction(store, instruction.id).variants.map((variant) => variant.id)).toEqual([
+      main.id,
+      created.id,
+    ])
+
+    const outcome = await store.restoreVariant(middle.id)
+
+    expect(outcome).toEqual({ ok: true })
+    const row = storeInstruction(store, instruction.id)
+    // The SERVED order, not the append order — the reload is the truth
+    // (D-303 reading 6).
+    expect(row.variants.map((variant) => variant.id)).toEqual([main.id, middle.id, created.id])
+    expect(row.variantCount).toBe(3)
+  })
+
+  it('a name an active twin took while the variant was deleted is the refusal naming variant_name — nothing changes', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const servedBefore = storeInstruction(store, instruction.id).variants.map(
+      (variant) => variant.id,
+    )
+    // The collision: the variant is deleted, its name is reused.
+    const doomed = await ipc.commands.variantCreate(instruction.id, 'Twin name', 'empty')
+    await ipc.commands.variantDelete(doomed.id, null)
+    const twin = await ipc.commands.variantCreate(instruction.id, 'Twin name', 'empty')
+    await store.load()
+
+    const outcome = await store.restoreVariant(doomed.id)
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'variant_name' }),
+    })
+    // The refusal touches nothing: the tree still serves the pre-restore
+    // active list (the doomed variant stays gone, the twin stays sole).
+    expect(storeInstruction(store, instruction.id).variants.map((variant) => variant.id)).toEqual([
+      ...servedBefore,
+      twin.id,
+    ])
+  })
+
+  it('restoring an already-active variant is the verified no-op — ok, the tree converges', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const main = instruction.variants.find((variant) => variant.isMain)!
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.restoreVariant(main.id)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})

@@ -291,3 +291,47 @@ export type BulkWriteResult = {
   readonly changed: number
   readonly alreadyAssigned: readonly AlreadyAssignedPair[]
 }
+
+/** The §6.2 revision op vocabulary (`revisions_list`'s `op` string,
+ * narrowed by the mapper — an unknown literal is a contract bug and
+ * throws there). `revert` is the P1 revert's reserved member
+ * (LIB-028/029): it renders as a row, nothing more (D-303 reading 11). */
+export type RevisionOp = 'create' | 'update' | 'hide' | 'restore' | 'delete' | 'revert'
+
+/**
+ * One History-list row, as the panel consumes it (T-195, D-303
+ * reading 2): the summary's wire facts plus the entity name resolved
+ * against the tree and the two derived facts the entity cell renders —
+ * `entityDeleted` (a variant the tree does not hold: the name fill and
+ * the Restore button's gate read it) and `restored` (a later `restore`
+ * op row exists for the same entity: the Restored chip reads it).
+ * `entityName` is null exactly when the tree cannot resolve the entity
+ * — a deleted variant (the panel fills it from the snapshot) or, in
+ * the defensive arm, a tree the row's instruction has left.
+ */
+export type LibraryRevisionRow = {
+  readonly id: string
+  readonly entityType: 'instruction' | 'variant'
+  readonly entityId: string
+  /** The per-entity revision number, the wire's lossless decimal
+   * string (tauri-specta's own narrowing guard) — rendered verbatim. */
+  readonly revNo: string
+  readonly op: RevisionOp
+  /** DB-002's UTC ISO-8601 stamp — the When column formats it through
+   * src/date (UI-020), never by hand. */
+  readonly createdAt: string
+  readonly entityName: string | null
+  readonly entityDeleted: boolean
+  readonly restored: boolean
+}
+
+/**
+ * One version view's snapshot (T-195, D-303 reading 4): the §9.8
+ * canonical JSON parsed and discriminated by the row's entity — an
+ * instruction version stores the name and the state, a variant version
+ * the name and the text. The parser throws on any shape drift: the
+ * backend validates the snapshot; the frontend never launders garbage.
+ */
+export type RevisionSnapshot =
+  | { readonly kind: 'instruction'; readonly name: string; readonly state: InstructionState }
+  | { readonly kind: 'variant'; readonly name: string; readonly text: string }

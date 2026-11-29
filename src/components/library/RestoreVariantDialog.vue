@@ -9,13 +9,18 @@ export type RestoreVariantResult = 'cancel' | 'restore' | 'close'
 </script>
 
 <script setup lang="ts">
-// The restore-variant confirmation (T-365, LIB-027): the mock-up's
-// #restore-dialog (docs/prototype/index.html 3200–3220) on the T-149
-// dialog contract. The variant's name arrives through the payload
-// (the demo fills the line from the delete row's snapshot,
-// app.js ~2532). No behavior: Cancel/Restore are the form's
+// The restore-variant confirmation (T-365 skeleton; the behavior is
+// T-195, LIB-027): the mock-up's #restore-dialog
+// (docs/prototype/index.html 3200–3220) on the T-149 dialog contract.
+// The variant's name arrives through the payload (the demo fills the
+// line from the delete row's snapshot, app.js ~2532 — the owner is
+// the History panel, whose name fill serves the same snapshot fact,
+// D-303 reading 5). Presentational: Cancel/Restore are the form's
 // method="dialog" return values, re-emitted as the typed result; the
-// real restore is a behavior card's.
+// restore itself is the owner's flow — on 'restore' the panel runs
+// the store's restoreVariant and refetches its list; a refusal
+// surfaces in the PANEL's error region (this window has none: it is
+// closed by its verdict before the action runs, the T-194 shape).
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'

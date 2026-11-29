@@ -1565,3 +1565,112 @@ describe('InstructionEditorDialog — the Delete flow (T-194, LIB-023/024, UI-01
     expect(pressedIndex(wrapper)).toBe(0)
   })
 })
+
+// ---------------------------------------------------------------------------
+// T-195: the History flow (LIB-026/027, UI-002/003, D-303 readings 5, 9)
+// ---------------------------------------------------------------------------
+
+describe('InstructionEditorDialog — the History flow (T-195, D-303 reading 5)', () => {
+  /** The editor's History button (the action row's first button — the
+   * i18n label's own word). */
+  const historyButton = (wrapper: VueWrapper) =>
+    wrapper.findAll('.modal-actions .btn').find((button) => button.text() === 'History')
+
+  /** The history panel (the editor's internal chain — the dialog
+   * titling itself "History — …"). */
+  const historyDialog = (wrapper: VueWrapper) =>
+    wrapper
+      .findAll('dialog')
+      .find((dialog) =>
+        (dialog.element.querySelector('h2')?.textContent ?? '').startsWith('History'),
+      )?.element as HTMLDialogElement | undefined
+
+  /** The restore confirmation (the panel's own internal chain, one
+   * level deeper). */
+  const restoreConfirmButton = (wrapper: VueWrapper, value: string) =>
+    wrapper
+      .findAll('dialog')
+      .find((dialog) => dialog.element.querySelector('h2')?.textContent === 'Restore variant')
+      ?.findAll('button')
+      .find((button) => button.attributes('value') === value)
+
+  it('the History button opens the panel over the payload ids', async () => {
+    const { wrapper, row } = await openEditor()
+
+    expect(historyDialog(wrapper)).toBeUndefined()
+    await historyButton(wrapper)!.trigger('click')
+    await flushPromises()
+
+    const panel = historyDialog(wrapper)
+    expect(panel).toBeDefined()
+    expect(panel!.querySelector('h2')?.textContent).toContain(row.title)
+    // The panel is the editor's OWN chain — the editor stays mounted
+    // under it.
+    expect(rowButtons(wrapper).length).toBeGreaterThan(0)
+  })
+
+  it('the button rests while a save is in flight (rule 7) — the intent and the affordance both', async () => {
+    const { wrapper, store, dialog } = await openEditor()
+    let release!: (outcome: { ok: true }) => void
+    const gate = new Promise<{ ok: true }>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(store, 'updateVariant').mockImplementationOnce(() => gate)
+
+    await wrapper.get('textarea').setValue('In-flight body.')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    // The affordance rests (the disabled binding)…
+    expect(historyButton(wrapper)!.attributes('disabled')).toBeDefined()
+    // …and the intent holds: even a forced click on the resting button
+    // opens nothing.
+    await historyButton(wrapper)!.trigger('click')
+    await flushPromises()
+    expect(historyDialog(wrapper)).toBeUndefined()
+
+    // The release completes the save: the editor closes with 'save'
+    // (the T-192 flow), the resting state was the pin.
+    release({ ok: true })
+    await settleUntil(() => historyDialog(wrapper) === undefined && dialog.result === 'save')
+  })
+
+  it('restoring from the panel returns the row, keeps the selection and the draft (D-303 reading 9)', async () => {
+    const { wrapper, store, row } = await openEditor()
+    // A deleted variant the panel can bring back (staged through the
+    // mock before the editor opened).
+    const created = await ipc.commands.variantCreate(row.id, 'Phoenix', 'empty')
+    await ipc.commands.variantDelete(created.id, null)
+    await store.load()
+    await settleUntil(() => variantsOf(store, row.id).length === 2)
+
+    // The draft: the selected variant's unsaved text — the fact the
+    // restore flow must never disturb.
+    await wrapper.get('textarea').setValue('The unsaved draft.')
+
+    await historyButton(wrapper)!.trigger('click')
+    await settleUntil(() => historyDialog(wrapper) !== undefined)
+    const restoreButton = historyDialog(wrapper)!.querySelector('.hist-restore-btn') as
+      HTMLButtonElement | undefined
+    expect(restoreButton).toBeDefined()
+    ;(restoreButton as HTMLButtonElement).click()
+    await flushPromises()
+    await restoreConfirmButton(wrapper, 'restore')!.trigger('click')
+    await settleUntil(() => variantsOf(store, row.id).length === 3)
+
+    // The fold landed behind the panel: the editor's list carries the
+    // restored row; the selection NEVER moved (R5 — the pressed row is
+    // still the main).
+    expect(variantsOf(store, row.id).map((variant) => variant.id)).toContain(created.id)
+    expect(pressedIndex(wrapper)).toBe(0)
+    // The draft survived the whole flow (the panel, the restore, the
+    // reload).
+    expect(wrapper.get('textarea').element.value).toBe('The unsaved draft.')
+
+    // The panel's own Esc hands control back to the editor.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(historyDialog(wrapper)).toBeUndefined()
+    expect(wrapper.get('textarea').element.value).toBe('The unsaved draft.')
+  })
+})

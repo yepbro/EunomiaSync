@@ -38,6 +38,8 @@ import type {
   LibraryTreeItemWire,
   LibraryVariantEntry,
   ProjectLabelEntry,
+  RevisionRecordWire,
+  RevisionSummaryRecordWire,
   VariantRecordWire,
 } from '../../ipc/contract'
 import type { ProjectColumn } from '../projects/types'
@@ -47,9 +49,12 @@ import type {
   InstructionState,
   LibraryHeadingRow,
   LibraryInstructionRow,
+  LibraryRevisionRow,
   LibraryTreeRow,
   LibraryVariantRow,
   ProjectLabel,
+  RevisionOp,
+  RevisionSnapshot,
 } from './types'
 
 /**
@@ -263,5 +268,145 @@ export function toBulkWriteResult(result: BulkAssignmentResultWire): BulkWriteRe
       projectId: pair.project_id,
       instructionId: pair.instruction_id,
     })),
+  }
+}
+
+/**
+ * Narrows the wire's `op` string to the §6.2 revision vocabulary (the
+ * `toInstructionState` posture — the wire types it `string`; the
+ * view-model is the closed set; an unexpected literal is a contract
+ * bug and throws).
+ */
+export function toRevisionOp(op: string): RevisionOp {
+  if (
+    op !== 'create' &&
+    op !== 'update' &&
+    op !== 'hide' &&
+    op !== 'restore' &&
+    op !== 'delete' &&
+    op !== 'revert'
+  ) {
+    throw new Error(`unknown revision op literal: ${op}`)
+  }
+  return op
+}
+
+/** Narrows the summary's entity type (the same posture). */
+function toRevisionEntityType(entityType: string): 'instruction' | 'variant' {
+  if (entityType !== 'instruction' && entityType !== 'variant') {
+    throw new Error(`unknown revision entity type literal: ${entityType}`)
+  }
+  return entityType
+}
+
+/**
+ * The History list's mapping (T-195, D-303 reading 2): the summaries
+ * map verbatim (id, entity type/id, the lossless `rev_no` string, the
+ * narrowed op, the DB-002 stamp) and the wire order IS the display
+ * order — the command answers newest first (D-192's ordering), the
+ * mapping never re-sorts. `instruction` supplies the tree the entity
+ * names resolve against: the instruction's own rows take the title,
+ * an ACTIVE variant its name; a variant the tree does not hold (soft
+ * deleted) maps with `entityName: null` and `entityDeleted: true` —
+ * the panel fills the name from the snapshot and gates the Restore
+ * button on the flag (D-303 readings 3 and 8).
+ *
+ * `restored` derives over the LIST itself (reading 7): a `delete` row
+ * whose entity has a `restore` op row EARLIER in the served order (the
+ * order is newest first, so "earlier" is "later in time" — no
+ * timestamp fiddling, the sort the command already ran is the clock).
+ */
+export function toRevisionRows(
+  summaries: readonly RevisionSummaryRecordWire[],
+  instruction: LibraryInstructionRow | undefined,
+): readonly LibraryRevisionRow[] {
+  // The lookups build ONCE (rule 6's linear processing — the list is
+  // DB-sourced and bounded only by the settings' per-entity limit
+  // times the variant count): a variant-id → name map over the served
+  // variants, and the NEWEST restore index per entity (the first in
+  // the served newest-first order — "earlier in the list" is "later in
+  // time").
+  const variantNames = new Map<string, string>()
+  for (const variant of instruction?.variants ?? []) {
+    variantNames.set(variant.id, variant.name)
+  }
+  const newestRestoreIndexByEntity = new Map<string, number>()
+  summaries.forEach((summary, index) => {
+    if (summary.op === 'restore') {
+      const entityId = summary.entity_id
+      if (!newestRestoreIndexByEntity.has(entityId)) {
+        newestRestoreIndexByEntity.set(entityId, index)
+      }
+    }
+  })
+  return summaries.map((summary, index) => {
+    const entityType = toRevisionEntityType(summary.entity_type)
+    const entityName =
+      entityType === 'instruction'
+        ? (instruction?.title ?? null)
+        : (variantNames.get(summary.entity_id) ?? null)
+    const restoredIndex = newestRestoreIndexByEntity.get(summary.entity_id)
+    const restored = summary.op === 'delete' && restoredIndex !== undefined && restoredIndex < index
+    return {
+      id: summary.id,
+      entityType,
+      entityId: summary.entity_id,
+      revNo: summary.rev_no,
+      op: toRevisionOp(summary.op),
+      createdAt: summary.created_at,
+      entityName,
+      entityDeleted: entityType === 'variant' && entityName === null,
+      restored,
+    }
+  })
+}
+
+/**
+ * The version view's mapping (T-195, D-303 reading 4): the wire's full
+ * revision row carries the §9.8 canonical snapshot JSON verbatim; the
+ * parse discriminates on the row's entity type — an instruction
+ * version `{ name, state }`, a variant version `{ name, text }` (the
+ * spec's own sentence). Every field must be a string and present: the
+ * backend builds and validates the snapshot (ALG-070), so any shape
+ * drift here is contract corruption and throws — never a laundered
+ * fallback.
+ */
+export function toRevisionSnapshot(record: RevisionRecordWire): RevisionSnapshot {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(record.snapshot)
+  } catch {
+    // The parse error's own text stays out of the message (rule 8's
+    // posture for stored content); the revision id is the locator.
+    throw new Error(`a revision snapshot is not valid JSON (revision ${record.id})`)
+  }
+  const asRecord = (value: unknown): Record<string, unknown> => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new Error(`a revision snapshot is not a JSON object (revision ${record.id})`)
+    }
+    return value as Record<string, unknown>
+  }
+  const asString = (value: unknown, field: string): string => {
+    if (typeof value !== 'string') {
+      throw new Error(`a revision snapshot's ${field} is not a string (revision ${record.id})`)
+    }
+    return value
+  }
+  const snapshot = asRecord(parsed)
+  const entityType = toRevisionEntityType(record.entity_type)
+  if (entityType === 'instruction') {
+    return {
+      kind: 'instruction',
+      name: asString(snapshot['name'], 'name'),
+      // §6.4's closed vocabulary — the same narrowing the live tree's
+      // state goes through (an unknown literal is contract corruption,
+      // the strict posture; the deleted seed type narrowed it too).
+      state: toInstructionState(asString(snapshot['state'], 'state')),
+    }
+  }
+  return {
+    kind: 'variant',
+    name: asString(snapshot['name'], 'name'),
+    text: asString(snapshot['text'], 'text'),
   }
 }

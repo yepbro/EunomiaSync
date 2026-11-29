@@ -850,28 +850,43 @@ should not exist yet).
 
 Source: spec §7.3 LIB-026/027; §7.10 `revisions_list` / `revision_get`.
 
-Pending: the instruction "History" panel and version view — spec §16 M2.
-The two backend reads are registered (T-331); automated mock-IPC tests pin
-their order and full-row content.
+Landed (T-195): the instruction "History" panel, the version view and the
+Restore variant command are live — the editor's History button opens the
+panel over the real reads, a deleted variant's rows carry the Restore
+variant button with its confirmation, and a confirmed restore returns the
+row to the editor's variant list. Automated component tests pin the list,
+the version view, the restore fold and the refusal posture over the mock
+IPC backend.
 
 **Prepare.** One instruction with Main and a second variant. Rename the
-instruction, edit Main, then soft-delete and restore the second variant so
-its history contains create/delete/restore operations.
+instruction, edit Main, then soft-delete the second variant, and create
+one more variant named exactly like the deleted one — an active twin for
+the refusal step below.
 
 **Do.**
 
 1. Open the instruction's History panel.
 2. Read the version list, then open one instruction version and one
    variant version.
+3. Restore the deleted variant from its delete row and confirm.
+4. Soft-delete it again, then confirm a restore from its older delete
+   row (the restore now collides with the active twin's name).
 
 **Pass when.**
 
 - The list names time, operation and entity for the instruction and every
   variant, including the soft-deleted variant; newest versions come first.
 - Each real change has its own version and a no-change save adds none
-  (LIB-026/D-16).
+  (LIB-026/D-16); step 3's confirm adds its own `restore` version and the
+  undone delete row shows the Restored chip.
 - The version view shows the selected revision's complete snapshot; merely
   listing or opening versions adds no Activity entry and changes no file.
+- The restored variant is back in the editor's variant list (the selection
+  and any unsaved draft untouched); step 4's colliding restore is refused
+  in the panel's error region and changes nothing.
+- Pending (until the real IPC mode ships this surface's run): the same
+  steps against the real backend — the mock-mode run above proves the UI
+  contract, not the Rust commands' live behavior.
 
 ### S4. Choosing a variant
 

@@ -1,10 +1,11 @@
 // The library and assignments store (T-154; the variant commands
 // joined in T-193, the editor's save commands in T-192, the delete in
-// T-194): the library tree, its inline variants and labels, and the
-// command calls — `library_get`, `assignment_set`,
-// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
-// `variant_set_main`, `variant_delete`, `instruction_update`,
-// `variant_update` (§7.10).
+// T-194, the History panel's reads and the restore in T-195): the
+// library tree, its inline variants and labels, and the command calls
+// — `library_get`, `assignment_set`, `assignment_set_custom`,
+// `assignments_bulk`, `variant_create`, `variant_set_main`,
+// `variant_delete`, `instruction_update`, `variant_update`,
+// `revisions_list`, `revision_get`, `variant_restore` (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -76,6 +77,8 @@ import {
   insertLabelIndex,
   labelFromRecord,
   toBulkWriteResult,
+  toRevisionRows,
+  toRevisionSnapshot,
   toTreeRow,
   toTreeRows,
   variantRowFromRecord,
@@ -86,9 +89,11 @@ import type {
   AssignmentCellMatrix,
   BulkWriteResult,
   LibraryInstructionRow,
+  LibraryRevisionRow,
   LibraryTreeRow,
   LibraryVariantRow,
   ProjectLabel,
+  RevisionSnapshot,
 } from './types'
 
 /**
@@ -134,6 +139,27 @@ export type BulkWriteOutcome =
  */
 export type VariantCreateOutcome =
   | { readonly ok: true; readonly variantId: string }
+  | { readonly ok: false; readonly error: AppErrorWire | null }
+
+/**
+ * The History list's read outcome (T-195): the summaries mapped to the
+ * panel's view-model rows (the entity names resolved against the tree
+ * — ./mappers `toRevisionRows`), or the §7.10 envelope. Nothing is
+ * held in state: the list is a per-opening read, the panel owns its
+ * fetch lifecycle.
+ */
+export type RevisionsOutcome =
+  | { readonly ok: true; readonly revisions: readonly LibraryRevisionRow[] }
+  | { readonly ok: false; readonly error: AppErrorWire | null }
+
+/**
+ * The version view's read outcome (T-195): the §9.8 snapshot parsed
+ * into its two shapes, or the §7.10 envelope. Nothing is held in
+ * state — the snapshot cache is the panel's (a revision row is
+ * immutable, so the cache never goes stale).
+ */
+export type RevisionSnapshotOutcome =
+  | { readonly ok: true; readonly snapshot: RevisionSnapshot }
   | { readonly ok: false; readonly error: AppErrorWire | null }
 
 /** The library store: call `useLibraryStore()` inside a Pinia scope. */
@@ -678,6 +704,76 @@ export const useLibraryStore = defineStore('library', () => {
     return { ok: true }
   }
 
+  /**
+   * `revisions_list` (§7.10, the History panel's list, T-195/D-303
+   * reading 2): the instruction's versions plus every variant's —
+   * including soft-deleted variants — newest first, mapped to the
+   * panel's view-model rows (./mappers `toRevisionRows`), the entity
+   * names resolved against the CURRENT tree (an active variant its
+   * name, a deleted one `null` + `entityDeleted` — the panel fills the
+   * name from the snapshot). Nothing is held in state: the panel owns
+   * its fetch lifecycle (the D-187 posture — per-surface content never
+   * enters the store). A heading id is the typed refusal (a heading
+   * has no version history, LIB-026/6.2) and an unknown id the typed
+   * `E_VALIDATION` — both return the envelope, the caller's surface.
+   */
+  async function loadRevisions(instructionId: string): Promise<RevisionsOutcome> {
+    let summaries: Awaited<ReturnType<typeof ipc.commands.revisionsList>>
+    try {
+      summaries = await ipc.commands.revisionsList(instructionId)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    const row = byId.value.get(instructionId)
+    const instruction = row?.kind === 'instruction' ? row : undefined
+    return { ok: true, revisions: toRevisionRows(summaries, instruction) }
+  }
+
+  /**
+   * `revision_get` (§7.10, the version view's read, T-195/D-303
+   * reading 4): the one full revision row, its §9.8 canonical snapshot
+   * JSON parsed and discriminated (./mappers `toRevisionSnapshot` —
+   * instruction `{ name, state }`, variant `{ name, text }`; any shape
+   * drift is contract corruption and throws). The panel caches per
+   * revision id; the store holds nothing.
+   */
+  async function loadRevision(id: string): Promise<RevisionSnapshotOutcome> {
+    let record: Awaited<ReturnType<typeof ipc.commands.revisionGet>>
+    try {
+      record = await ipc.commands.revisionGet(id)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    return { ok: true, snapshot: toRevisionSnapshot(record) }
+  }
+
+  /**
+   * `variant_restore` (§7.10, LIB-026/027; the History panel's Restore
+   * variant, T-195): brings a soft-deleted variant back. The state
+   * update is the GATED RELOAD outright, no client fold (D-303
+   * reading 6): the record serves no position and the served tree
+   * keeps a returning variant at its original position (soft-deleted
+   * rows stay in the served order, filtered at read time), so an
+   * append fold would disagree with the very next read — the read is
+   * the truth (the `assignmentsBulk` precedent), the variant count
+   * follows from the re-read, and the row returns without its old
+   * main flag (the record's own fact; DB-010 keeps exactly one main).
+   * The command's refusals — the name an active twin took while the
+   * variant was deleted (the `E_VALIDATION` naming `variant_name`),
+   * the unknown id — return the envelope to the caller and touch
+   * nothing. Restoring an already-active variant is the verified
+   * no-op: the reload converges on the same tree.
+   */
+  async function restoreVariant(id: string): Promise<WriteOutcome> {
+    try {
+      await ipc.commands.variantRestore(id)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    await load()
+    return { ok: true }
+  }
+
   return {
     rows,
     hiddenCount,
@@ -696,5 +792,8 @@ export const useLibraryStore = defineStore('library', () => {
     deleteVariant,
     updateInstruction,
     updateVariant,
+    loadRevisions,
+    loadRevision,
+    restoreVariant,
   }
 })

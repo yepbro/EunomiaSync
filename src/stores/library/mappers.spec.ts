@@ -19,6 +19,8 @@ import type {
   LibraryTreeItemWire,
   LibraryVariantEntry,
   ProjectLabelEntry,
+  RevisionRecordWire,
+  RevisionSummaryRecordWire,
   VariantRecordWire,
 } from '../../ipc/contract'
 import {
@@ -28,11 +30,13 @@ import {
   toBulkWriteResult,
   toInstructionState,
   toProjectLabel,
+  toRevisionRows,
+  toRevisionSnapshot,
   toTreeRow,
   toTreeRows,
   variantRowFromRecord,
 } from './mappers'
-import type { LibraryVariantRow, ProjectLabel } from './types'
+import type { LibraryInstructionRow, LibraryVariantRow, ProjectLabel } from './types'
 
 /** A wire variant entry with every field stated. */
 function wireVariant(overrides: Partial<LibraryVariantEntry>): LibraryVariantEntry {
@@ -538,5 +542,217 @@ describe("variantRowFromRecord (a variant command's record maps into the tree ro
 
   it("keeps a promoted record's main flag (the set_main fold maps its rows from the record)", () => {
     expect(variantRowFromRecord({ ...record, is_main: true }, false).isMain).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T-195: the History panel's mappings (D-303 readings 2–4, 7)
+// ---------------------------------------------------------------------------
+
+/** A wire summary with every field stated (the `revisions_list` row). */
+function wireSummary(overrides: Partial<RevisionSummaryRecordWire>): RevisionSummaryRecordWire {
+  return {
+    id: '0197c0b4-0000-7000-8000-000000000001',
+    entity_type: 'variant',
+    entity_id: '0197c0b2-0000-7000-8000-000000000001',
+    rev_no: '1',
+    op: 'create',
+    snapshot_hash: 'aa'.repeat(32),
+    reverted_from: null,
+    created_at: '2026-11-28T10:00:00.000Z',
+    ...overrides,
+  }
+}
+
+/** The tree instruction the entity names resolve against. */
+function treeInstruction(overrides: {
+  title?: string
+  variants?: LibraryVariantRow[]
+}): LibraryInstructionRow {
+  return {
+    kind: 'instruction',
+    id: '0197c0b3-0000-7000-8000-000000000001',
+    title: overrides.title ?? 'Commit messages',
+    state: 'active',
+    variantCount: (overrides.variants ?? []).length,
+    variants: overrides.variants ?? [
+      { id: '0197c0b2-0000-7000-8000-000000000001', name: 'Main', isMain: true, isEmpty: false },
+    ],
+    labels: [],
+  }
+}
+
+describe('toRevisionRows (the History list maps, D-303 reading 2)', () => {
+  it('maps the summaries verbatim and keeps the wire order (newest first, never re-sorted)', () => {
+    const summaries = [
+      wireSummary({ id: 'r2', op: 'update', rev_no: '2', created_at: '2026-11-28T11:00:00.000Z' }),
+      wireSummary({ id: 'r1', op: 'create', rev_no: '1', created_at: '2026-11-28T10:00:00.000Z' }),
+    ]
+    const rows = toRevisionRows(summaries, treeInstruction({}))
+    expect(rows.map((row) => row.id)).toEqual(['r2', 'r1'])
+    expect(rows[0]).toMatchObject({
+      id: 'r2',
+      entityType: 'variant',
+      entityId: '0197c0b2-0000-7000-8000-000000000001',
+      revNo: '2',
+      op: 'update',
+      createdAt: '2026-11-28T11:00:00.000Z',
+      entityDeleted: false,
+      restored: false,
+    })
+  })
+
+  it('resolves the entity names from the tree — the title and the active variants', () => {
+    const variantId = '0197c0b2-0000-7000-8000-000000000001'
+    const summaries = [
+      wireSummary({ id: 'r-active', entity_id: variantId }),
+      wireSummary({
+        id: 'r-instruction',
+        entity_type: 'instruction',
+        entity_id: '0197c0b3-0000-7000-8000-000000000001',
+      }),
+    ]
+    const rows = toRevisionRows(
+      summaries,
+      treeInstruction({
+        variants: [{ id: variantId, name: 'Main', isMain: true, isEmpty: false }],
+      }),
+    )
+    expect(rows.find((row) => row.id === 'r-active')).toMatchObject({
+      entityName: 'Main',
+      entityDeleted: false,
+    })
+    expect(rows.find((row) => row.id === 'r-instruction')).toMatchObject({
+      entityName: 'Commit messages',
+      entityDeleted: false,
+    })
+  })
+
+  it('a variant the tree does not hold maps entityDeleted (the name fill and the button gate read it)', () => {
+    const rows = toRevisionRows(
+      [wireSummary({ id: 'r-del', op: 'delete', entity_id: 'gone-variant' })],
+      treeInstruction({}),
+    )
+    expect(rows[0]).toMatchObject({ entityName: null, entityDeleted: true })
+  })
+
+  it('derives the Restored fact — a delete row with a LATER restore row of the same entity', () => {
+    const entityId = '0197c0b2-0000-7000-8000-000000000001'
+    const rows = toRevisionRows(
+      [
+        // Newest first: the restore sits above its delete.
+        wireSummary({ id: 'r-restore', op: 'restore', entity_id: entityId }),
+        wireSummary({ id: 'r-delete', op: 'delete', entity_id: entityId }),
+        // Another entity's delete — untouched by the pair above.
+        wireSummary({ id: 'r-other-delete', op: 'delete', entity_id: 'another-entity' }),
+      ],
+      treeInstruction({}),
+    )
+    expect(rows.find((row) => row.id === 'r-delete')?.restored).toBe(true)
+    expect(rows.find((row) => row.id === 'r-restore')?.restored).toBe(false)
+    expect(rows.find((row) => row.id === 'r-other-delete')?.restored).toBe(false)
+  })
+
+  it('stays correct and linear over a large input (rule 6): 2 000 alternating summaries', () => {
+    // The stated world: 2 000 summaries for one entity, alternating
+    // delete/restore, newest first — the delete/restore thrash the
+    // panel invites at the settings' per-entity cap. The derivation
+    // must stay exact (every delete with a later restore marks true,
+    // the trailing delete false) over the size the panel can serve.
+    const entityId = '0197c0b2-0000-7000-8000-000000000001'
+    const count = 2000
+    const summaries: RevisionSummaryRecordWire[] = []
+    for (let index = 0; index < count; index += 1) {
+      summaries.push(
+        wireSummary({
+          id: `r-${index}`,
+          // Newest first: the current deletion on top, then the
+          // restore/delete pairs of every earlier episode.
+          op: index % 2 === 0 ? 'delete' : 'restore',
+          entity_id: entityId,
+          rev_no: String(count - index),
+          created_at: new Date(Date.UTC(2026, 0, 1) + (count - index) * 1000).toISOString(),
+        }),
+      )
+    }
+    const rows = toRevisionRows(summaries, treeInstruction({}))
+    expect(rows.length).toBe(count)
+    // Exactly ONE delete is live — the newest (the entity is deleted
+    // now); every older deletion was undone by the restore that
+    // followed it.
+    const restoredFlags = rows.filter((row) => row.op === 'delete').map((row) => row.restored)
+    expect(restoredFlags[0]).toBe(false)
+    expect(restoredFlags.filter((flag) => !flag)).toHaveLength(1)
+  })
+
+  it('an op or entity type outside the vocabulary is a contract bug — thrown', () => {
+    expect(() => toRevisionRows([wireSummary({ op: 'fork' })], treeInstruction({}))).toThrowError(
+      /unknown revision op literal/,
+    )
+    expect(() =>
+      toRevisionRows([wireSummary({ entity_type: 'heading' })], treeInstruction({})),
+    ).toThrowError(/unknown revision entity type literal/)
+  })
+})
+
+describe('toRevisionSnapshot (the version view parses the §9.8 snapshot, D-303 reading 4)', () => {
+  const record = (overrides: Partial<RevisionRecordWire>): RevisionRecordWire => ({
+    id: '0197c0b4-0000-7000-8000-000000000001',
+    entity_type: 'variant',
+    entity_id: '0197c0b2-0000-7000-8000-000000000001',
+    rev_no: '1',
+    op: 'create',
+    snapshot: JSON.stringify({ name: 'Main', text: 'Imperative mood.' }),
+    snapshot_hash: 'aa'.repeat(32),
+    reverted_from: null,
+    created_at: '2026-11-28T10:00:00.000Z',
+    ...overrides,
+  })
+
+  it('an instruction version parses to name + state', () => {
+    expect(
+      toRevisionSnapshot(
+        record({
+          entity_type: 'instruction',
+          snapshot: JSON.stringify({ name: 'Commit messages', state: 'hidden' }),
+        }),
+      ),
+    ).toEqual({ kind: 'instruction', name: 'Commit messages', state: 'hidden' })
+  })
+
+  it('a variant version parses to name + text', () => {
+    expect(toRevisionSnapshot(record({}))).toEqual({
+      kind: 'variant',
+      name: 'Main',
+      text: 'Imperative mood.',
+    })
+  })
+
+  it('shape drift is contract corruption — thrown, never laundered', () => {
+    expect(() => toRevisionSnapshot(record({ snapshot: 'not json' }))).toThrowError(
+      /not valid JSON/,
+    )
+    expect(() => toRevisionSnapshot(record({ snapshot: '[]' }))).toThrowError(/not a JSON object/)
+    expect(() =>
+      toRevisionSnapshot(record({ snapshot: JSON.stringify({ name: 'Main' }) })),
+    ).toThrowError(/text is not a string/)
+    expect(() =>
+      toRevisionSnapshot(
+        record({
+          entity_type: 'instruction',
+          snapshot: JSON.stringify({ name: 'X', state: 7 }),
+        }),
+      ),
+    ).toThrowError(/state is not a string/)
+    // The §6.4 vocabulary narrows too (the strict posture): an unknown
+    // state literal is contract corruption.
+    expect(() =>
+      toRevisionSnapshot(
+        record({
+          entity_type: 'instruction',
+          snapshot: JSON.stringify({ name: 'X', state: 'archived' }),
+        }),
+      ),
+    ).toThrowError(/unknown library state literal/)
   })
 })

@@ -44047,3 +44047,326 @@ lint 0 errors (the 11 warnings are other files' pre-existing
 baseline); format:check and typecheck clean. Both rounds' reports:
 /tmp/opencode/t-213/review-r1.md and /tmp/opencode/t-213/
 review-r2.md.
+
+### D-303 — T-195: the History panel goes live — the store's revisions read and `variant_restore` action, the editor's internal-chain History window over the real wire, the deleted-variant restore with the gated reload, and the P1 boundary held — 2026-11-28
+
+The requirement (LIB-026/027, UI-002, UI-003; D-16 for the boundary):
+the instruction "History" panel lists the versions (time, operation,
+entity), the version view shows the snapshot, and a deleted variant
+comes back with the "Restore variant" command. Diff between versions
+and version rollback are P1 (LIB-028/029, S8) — out of scope here.
+
+Readings (rule 1, taken before the code):
+
+1. **The panel is store-driven; the payload narrows to ids.** The
+   skeleton's payload carried the demo seed's rendered rows
+   (`src/dev/seed/history.ts`); the real window takes
+   `{ instructionId, instructionName }` and derives everything from
+   the library store (the D-290 reading 1 posture — the store is the
+   data's single owner; the editor supplies both facts from its own
+   store row). Two new read actions keep raw wire out of the component
+   (the boundary rule): `loadRevisions(instructionId)` returns the
+   summaries MAPPED to view-model rows (`toRevisionRows`,
+   `./mappers` — pure, table-tested), and `loadRevision(id)` returns
+   the version view's parsed snapshot (`toRevisionSnapshot` — the
+   §9.8 canonical JSON: an instruction version stores name + state, a
+   variant version name + text, spec §9.8's own sentence). The seed's
+   history module dies with its last consumer (the dying-plan sentence
+   in src/dev/seed/types.ts executes for this surface).
+2. **The list's columns are the mock-up's five; the wire is
+   `revisions_list`; the order is the wire's.** № = `rev_no` (the
+   lossless decimal string); When = `created_at` through
+   `formatDateTime` (UI-020's zone-bearing Intl form, src/date);
+   Operation = the closed-vocabulary op through i18n labels whose
+   values are the wire's own lowercase words (the demo renders
+   `rev.op` raw — the frozen prototype's approved look; an op outside
+   the vocabulary is a mapper throw, so the template never meets one);
+   Entity = the instruction title / the variant name; Snapshot = the
+   version view's disclosure. The command answers newest first
+   (D-192's ordering) and the mapping preserves it — no client re-sort.
+3. **The entity name for a deleted variant comes from the wire, one
+   `revision_get` per distinct deleted entity.** The summary serves
+   `entity_id` only; a deleted variant is not in the tree. The panel
+   fills the name from the entity's NEWEST delete row's snapshot (the
+   name it died with — what a restore would revive) and shows it on
+   every row of that entity; the pending/failed arm shows the honest
+   fallback label ("Deleted variant"). Per-row historical names stay
+   where they belong — the version view, whose snapshot shows each
+   row's own stored name. The reads are local row fetches
+   (milliseconds-range per the bindings contract, the `variant_get`
+   posture); the fill is token-guarded like the editor's text fetch.
+4. **The version view lazy-fetches and caches per revision id.** The
+   row's `<details>` disclosure fetches `revision_get` on first expand
+   (the summary's click, discriminating expand from collapse by the
+   details' pre-click state), parses the canonical snapshot JSON
+   (§9.8), caches it (a revision row is immutable), and re-renders from
+   the cache on re-expand. A malformed snapshot is contract corruption
+   and throws loudly (the mapper posture — the backend validates; the
+   frontend never launders garbage). A refused read surfaces in the
+   panel's error region (UI-011). The pending window shows the
+   skeleton's disclosure body empty (the no-loading-surface posture,
+   the recorded D-296 cost).
+5. **The restore flow: the panel owns it, on the internal chain.** The
+   editor's History button (resting while a save is in flight — rule
+   7's one guarded region) opens the editor's OWN HistoryDialog (the
+   app-dialogs registry's already-recorded internal chain, the
+   UnsavedChangesDialog shape). A delete row's Restore variant button
+   appears only on VARIANT delete rows whose entity is still deleted
+   (LIB-027's own literal — "a deleted VARIANT"; an instruction row
+   never carries the button), captures the variant's ID at intent time
+   (D-299 reading 8), and opens the panel's OWN RestoreVariantDialog
+   over the snapshot name. On the 'restore' verdict the panel runs the
+   store's `restoreVariant`; the confirm closes on its verdict BEFORE
+   the action runs (the T-194 shape). The verdict watcher treats
+   `null` as the show() reset, never a verdict (D-299's round-2 P1
+   lesson) — the two-cycle regression test (two restores in one panel
+   session) pins it.
+6. **The restore's state update is the gated reload — no client fold.**
+   `variant_restore`'s record carries no position, and the served tree
+   keeps a returning variant at its ORIGINAL position (the mock filters
+   soft-deleted rows at serve time — "the same list"; a real
+   `library_get` after the restore answers that order — the real
+   reader: `crates/eunomia-store/src/library.rs` `list_variants` /
+   `list_active_variants`, `ORDER BY created_at, id`, restore changing
+   no `created_at`, with `src-tauri/src/commands.rs`'s `library_get`
+   serving through it). An append fold
+   would land the row last and disagree with the very next read — the
+   exact drift the fold discipline exists to prevent. So the store
+   action reloads outright (the read is the truth; the
+   `assignmentsBulk` precedent), the variant count follows from the
+   re-read, and the row returns without its old main flag (the
+   record's own fact; DB-010's one main lives with the surviving main).
+   A failed reload keeps the last good tree and records the envelope
+   (the store's failure posture).
+7. **The list refetches after a successful restore — a recorded demo
+   deviation.** The demo flips the delete row in place and adds no
+   revision ("demo feedback only", app.js); the real wire records a
+   `restore` version (LIB-026's criterion: each real change adds one
+   version; the mock's `variantRestore` records it). Spec wins over the
+   demo (AGENTS.md): the panel refetches, the new restore row appears
+   on top, and the undone delete row gains the Restored chip — a
+   DERIVED fact (a `restore` op row for the same entity appears
+   earlier in the served order), computed in the mapper, never stored.
+8. **The chip and the Restore button are independent facts.** The chip
+   marks "this deletion was undone" (the derived `restored`); the
+   button gates on "the entity is still deleted" (the tree misses it —
+   the same resolution the entity column uses). A twice-deleted
+   entity's older delete row legitimately shows both: that deletion
+   WAS undone (chip) and the entity is deleted again (button — the
+   command converges on the same variant id; the wire's
+   already-active no-op answers it harmlessly).
+9. **The restore never moves the editor's selection, and the drafts
+   survive the whole flow.** The id-keyed selection moves only
+   deliberately (R5); a surprise re-key would re-key the drafts and
+   kill the open draft's truth (D-296's discipline). Opening the panel
+   touches no draft: the editor stays mounted behind the modal, no
+   close path runs, so the guarded-close flow is not engaged; the
+   panel's Esc returns to the editor with the draft intact (BaseModal
+   restores focus to the opener). The reload re-keys nothing — the
+   title and the selection are unchanged; the live §6.9 verdicts
+   recompute against the widened sibling set (a restored name now
+   collides honestly).
+10. **Refusals surface in the panel's error region and touch
+    nothing.** The restore's vocabulary (the `variant_name` collision
+    — the name was reused while deleted; the by-id refusal) names no
+    panel field, so the flow owner's one region takes it (UI-011, the
+    D-299 reading 5 shape). The confirm itself stays presentational
+    with no error region — it is closed by its verdict before the
+    action runs. The reads' refusals take the same region.
+11. **The P1 boundary is absence, not stubs.** No diff control, no
+    rollback control, no `revert` handling beyond the mapper's
+    vocabulary (a future `revert` row renders as a row — LIB-028's
+    surfaces are not built). The test battery pins the absence over a
+    rich list: every rendered button's text stays within the
+    panel's own vocabulary (Restore variant / Close).
+12. **The History button keeps its custom-mode visibility.** The
+    skeleton's action row shows it in both modes; the payload names
+    the instruction whose history is well-defined either way, and the
+    spec excludes nothing (the custom text itself is unversioned —
+    D-192 point 5 — but the instruction's own history is not).
+
+Amendments (landed with the implementation — rule 11 keeps the record
+true):
+
+- **Reading 2, the entity cell's instruction fact corrected:** the
+  demo renders the WORD "Instruction" for instruction rows (the seed's
+  own `entityName` doc: "unused for instruction rows; the cell shows
+  the word") — not the title; the title rides the window's title. The
+  mapper still resolves the instruction's title into `entityName` (the
+  honest data), the template renders the i18n word.
+- **Reading 4, the disclosure's expand/collapse discrimination
+  corrected:** the summary's click guards on the CACHE, never on the
+  details' pre-click open state — the native toggle's ordering against
+  the dispatched click differs between engines (happy-dom toggles
+  before the listener runs; real Chromium after), so any open-state
+  read at handler time is environment-dependent. The semantics that
+  hold everywhere: the panel never ships a row open, so any click on
+  an UNCACHED summary is an expand; a collapse click always finds the
+  cache its own expand click filled.
+
+The mutation battery (rule 4; each mutation red at its named oracle,
+then the snapshot restore verified byte-identical by sha256 — the
+cp-restore harness aborts on a stale snapshot):
+
+- M1 the `restored` derivation dropped → the mapper's Restored test;
+- M2 the name resolution collapsed to null → the mapper's
+  resolve-names test;
+- M3 the §9.8 snapshot discrimination swapped → the toRevisionSnapshot
+  suite;
+- M4 the snapshot's `text` validation dropped → the shape-drift test;
+- M5 `loadRevisions` answering an empty list → the store's
+  loadRevisions tests;
+- M6 the list read's refusal swallowed → the typed-refusal tests;
+- M7 `loadRevision`'s refusal swallowed → the loadRevision tests;
+- M8 the restore's gated reload dropped → the SERVED-position test
+  (the append order [Main, Latecomer, middle] would pass it — the
+  exact drift the reload prevents);
+- M9 the restore's refusal swallowed → the variant_name-collision
+  test;
+- M10 the restore intent's captured id nulled → the panel's restore
+  test;
+- M11 the verdict watcher's null guard removed (the D-299 round-2 P1
+  trap, reversed) → exactly the two-cycle test;
+- M12 the post-restore list refetch dropped → the refetch assertions
+  (the restore row on top, the chip);
+- M13 the deleted-entity name fill dropped → the one-fetch-per-entity
+  test;
+- M14 the Restore button's `entityDeleted` clause dropped → the
+  post-restore button-gone assert;
+- M15 the restore refusal's error not set → the panel-region test;
+- M16 the History intent's `saving` guard removed → NOT-RED, recorded:
+  the guard is the belt behind the NATIVELY disabled affordance — a
+  disabled button swallows the click before any handler, so the
+  removal is not DOM-distinguishable (the T-192/T-194 precedent keeps
+  such guards and pins the affordance); the affordance's own mutation
+  M16b (`:disabled="saving"` removed) reddens the resting test;
+- M16b (see M16) → RED;
+- M18 the When column rendered the raw ISO stamp → the zone-form test
+  (UI-020's literal);
+- M19 the template's instruction-entity word swapped for the name →
+  the demo-cell test;
+- M20 the deleted-variant fallback label emptied → the refused-fill
+  test (added with the battery: a refused fill keeps the honest
+  fallback and surfaces the envelope);
+- M21 the editor's payload name dropped → the editor's open-panel
+  test;
+- M22 the empty-state's hidden toggle flipped → the empty-state test.
+
+Checks at the commit: lint (0 errors; the 11 warnings are other files'
+pre-existing baseline), format:check, typecheck, test — all exit 0,
+suite 1338 passed (51 files; +36 over the base tree). No cargo — the
+diff touches no Rust file (the card is frontend-only; the frozen
+`src-tauri/**` untouched). The zone is clean: no frozen file touched
+(no bindings, no mock layer, no mode.spec edit — the mock's arms were
+read-only).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 1×P1, 2×P2, 8×P3; report /tmp/opencode/t-195/review-r1.md; the
+reviewer re-ran all four checks read-only, ran the four spec files ten
+times, probed happy-dom's disabled-button click behavior, and read the
+REAL backend's variant ordering
+(`crates/eunomia-store/src/library.rs` `list_variants` —
+`ORDER BY created_at, id`; `src-tauri/src/commands.rs` `library_get`
+serving through it) confirming the gated-reload reading against the
+real store, not just the mock):
+
+- **P1-1 the two-cycle test drained on the wire spy, not the fold —
+  flaky (reproduced: 2 of 10 runs)**: ACCEPTED. The spy pushes before
+  `recordMockRevision`'s real webcrypto round-trip and before the
+  reload lands, so `settleUntil(calls.length === 2)` returned a
+  macrotask early. Both drains now settle on the FOLD (the tree
+  carrying the restored variant); the confirm-gone assert rides cycle
+  one.
+- **P2-1 the Restored derivation was quadratic (rule 6)**: ACCEPTED —
+  one pass over the summaries records the newest restore index per
+  entity in a Map, a variant-id → name Map builds once (the per-row
+  `variants.find` with it), and a 2 000-summary alternating
+  delete/restore input (the settings-capped thrash the panel invites)
+  pins the derivation exact over the size (rule 6's stated-complexity
+  test).
+- **P2-2 focus dropped to `<body>` after a successful restore**:
+  ACCEPTED — the T-194/D-299 reading 7 discipline. The intent now
+  captures the row's own tr (keyed, so the element survives the
+  refetch), the tr is the `tabindex="-1"` programmatic focus target,
+  and the confirmed restore focuses it after the refetch (the first
+  capture-from-activeElement attempt was wrong: the confirm's focus
+  restoration races the watcher's synchronous prefix — the intent-time
+  capture is deterministic). The restore test pins
+  `document.activeElement` inside the panel's dialog.
+- **P3-1 the refused disclosure retries on every later click**:
+  ACCEPTED as recorded semantics (the retry IS the affordance); the
+  comment now says the cache arms explicitly.
+- **P3-2 the false empty state before the first answer**: ACCEPTED — a
+  `listLoaded` flag gates both the empty paragraph and the table;
+  nothing renders as "empty" before the wire has spoken.
+- **P3-3 the confirm could name a twice-deleted variant by an older
+  name** (the fill-failed arm fetched the CLICKED row's snapshot):
+  ACCEPTED — the intent's third arm now fetches the entity's NEWEST
+  delete row (the fill's own selection rule: the name the variant died
+  with, what a restore revives).
+- **P3-4 the mutation numbering skips M17**: ACCEPTED, cosmetic — the
+  numbering is as labelled (M17 was never assigned; the count is the
+  battery's own).
+- **P3-5 the served-position claim lacked its rule-2 citations**:
+  ACCEPTED — reading 6's sources are the reviewer's own findings:
+  `crates/eunomia-store/src/library.rs` (`list_variants` /
+  `list_active_variants` — `ORDER BY created_at, id`; restore changes
+  no `created_at`, so the row returns at its creation position) and
+  `src-tauri/src/commands.rs` (`library_get` serving through it).
+- **P3-6 the gallery showcase staged on every mount**: ACCEPTED — the
+  staging guards on the mock world already holding the staged variant
+  (the sibling showcase's guard).
+- **P3-7 the boundary test's `vocabulary` array was half-decorative**:
+  ACCEPTED — the concat dropped; the delete-row precondition stands
+  beside the button-vocabulary loop (a whole-sequence pin would be
+  flaky: same-ms writes order by the wire's id tiebreak).
+- **P3-8 a second intent during an in-flight restore converges**:
+  RECORDED (no change) — the wire's already-active no-op, the
+  generation guard and the panel's token keep every arm consistent; a
+  `restoring` flag would only save a round-trip.
+
+The fix-up re-verified the touched mutations red on the final tree
+(M1, M2, M8, M11, M12, M13, M14, M15, M18, M19, M20, M22 — new
+mutators where the code moved; M22 needed the table-visible pin added
+to the list test, its empty-side pair alone could not see the flip),
+restores byte-identical by sha256. Checks re-run on the final tree,
+all exit 0: lint, format:check, typecheck, test (1339 passed, 51
+files — +1 the rule-6 large-input test).
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0,
+0×P1, 2×P2, 4×P3; report /tmp/opencode/t-195/review-r2.md; the reviewer
+verified every round-1 fix landed and correct, found no remaining
+stale-identity path, re-ran all four checks read-only (1339 tests) and
+stress-ran both specs — the panel 10/10, the editor 5/5, all green):
+
+- **P2-1 S3b's Prepare made its own Restore step impossible** (Prepare
+  restored the variant, so Do step 3 had nothing to restore; the
+  refusal bullet lacked its staging): ACCEPTED — Prepare now
+  soft-deletes only and stages the active twin; Do's step 3 is the
+  clean restore, step 4 the colliding one.
+- **P2-2 three version-view drains still settled on wire-spy counts**
+  (the round-1 P1-1's own anti-pattern, stable only because the read
+  is microtask-only): ACCEPTED — all three drain on the RENDERED fact
+  (the snapshot body's text); the cache test captures the spy count
+  after the DOM drain.
+- **P3-1 the amended commit message was stale** (1338 vs 1339; no
+  round section while promising one): ACCEPTED — the message trues up
+  with this amend.
+- **P3-2 the served-position citations lived in the disposition, not
+  reading 6**: ACCEPTED — reading 6 now carries them.
+- **P3-3 M11's re-verification not replayable read-only**: NOTE, no
+  action (the static analysis in the report agrees with the recorded
+  result).
+- **P3-4 the snapshot's `state` took any string**: ACCEPTED — the
+  mapper narrows through `toInstructionState` (the §6.4 closed
+  vocabulary, the strict posture; the view-model type narrows with
+  it), the drift test covers the unknown literal.
+
+No new mutation battery was needed: the touched tests' oracles moved
+UP a level (the spy drains became DOM drains — strictly harder to
+satisfy), and the narrowing added a throw the drift test pins. Checks
+re-run on the final tree, all exit 0: lint, format:check, typecheck,
+test (1339 passed, 51 files).
+
+Checks at the final amend: lint, format:check, typecheck, test — all
+exit 0, suite 1339 passed (51 files). The record is closed.
