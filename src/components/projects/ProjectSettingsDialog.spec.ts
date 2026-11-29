@@ -291,7 +291,11 @@ describe('the save (PRJ-021: one patch, id-addressed)', () => {
       click(wrapper, 'button.btn-primary')
       await flushPromises()
 
-      expect(wrapper.find('.app-error').exists()).toBe(false)
+      // The oracle is the window's error REGION (BaseModal's), not the
+      // shared alert class: the Backups tab renders its OWN panel
+      // alert since T-164 (D-308), and a successful tab fetch renders
+      // nothing — the region is what the save's quiet posture governs.
+      expect(wrapper.find('.modal-error').exists()).toBe(false)
       expect(dialog.open).toBe(true)
     } finally {
       ipc.commands.projectUpdate = real
@@ -848,5 +852,38 @@ describe('the keyboard contract (PRJ-008 / the ARIA tabs pattern)', () => {
     } finally {
       ipc.commands.projectUpdate = real
     }
+  })
+})
+
+describe('the Backups tab seam (T-164, D-308)', () => {
+  /** Drains the macrotask queue until the predicate holds (the house
+   * settle idiom): a settled answer IS the fetch's install. */
+  async function settleUntil(predicate: () => boolean): Promise<void> {
+    for (let round = 0; round < 100; round += 1) {
+      await flushPromises()
+      if (predicate()) return
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    throw new Error('the tab did not settle within the drain bound')
+  }
+
+  it('the window hands the opened project’s id to the tab’s own page fetch', async () => {
+    const row = firstActiveRow()
+    const listSpy = vi.spyOn(ipc.commands, 'backupsList')
+    const { wrapper } = mountWindow(factsOfRow(row))
+    // The tab fetches on mount (one fetch per opening, D-308 reading
+    // 1) — drain until the page settles into the hidden panel.
+    for (let round = 0; round < 100 && listSpy.mock.calls.length === 0; round += 1) {
+      await flushPromises()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    expect(listSpy.mock.calls.length).toBeGreaterThan(0)
+    const query = listSpy.mock.calls[0]?.[0]
+    expect(Object.keys(query ?? {})).toEqual(['project_id'])
+    expect(query?.project_id).toBe(row.id)
+    // The opened project's history lands in the tab (the mock world
+    // gives every project the same four-row fixture history) — the
+    // drain predicate is the rendered body, not a fixed flush count.
+    await settleUntil(() => wrapper.findAll('.ps-backups tbody tr').length === 4)
   })
 })

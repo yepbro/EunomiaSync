@@ -87,12 +87,15 @@ export type PreviewBlock =
   | { readonly kind: 'list'; readonly items: readonly string[] }
 
 /*
- * The projects family's shapes (T-366): the archived projects, the
- * exclusions and the Backups-tab rows — all DATA shapes for the seed
- * only (the real wire types arrive through src/bindings.ts). The scan
- * walk's end-state stand-ins left with T-158: the live window's rows
- * are mapped from the wire (./../../components/projects/scan-mappers),
- * and the demo-walk data has no consumer (D-295 reading 10).
+ * The projects family's shapes (T-366): the archived projects and the
+ * exclusions — all DATA shapes for the seed only (the real wire types
+ * arrive through src/bindings.ts). The scan walk's end-state stand-ins
+ * left with T-158: the live window's rows are mapped from the wire
+ * (./../../components/projects/scan-mappers), and the demo-walk data
+ * has no consumer (D-295 reading 10). The Backups-tab row shape
+ * (BackupRow, below) left its demo data with T-164: the tab reads its
+ * own page through the paged `backups_list` (D-308); the type stays
+ * only for the payload contract's legacy field.
  */
 
 /**
@@ -134,11 +137,13 @@ export type ExcludedPath = {
 }
 
 /**
- * One Backups-tab row (BKP-004: date, file, size, sync run number).
- * The demo builds the rows from the project's syncedAt (app.js
- * renderBackups, ~3049) — JS is never ported, so the seed stores that
- * OUTPUT: display strings, plus `date` (the day part the BKP-012
- * tooltip names beside the file).
+ * The settings payload's legacy `backups` field shape (D-308 reading
+ * 8): the settings Backups tab reads its own page through the paged
+ * `backups_list` since T-164, so no renderer consumes these demo
+ * display strings any more — the demo data module left with the tab's
+ * card. The TYPE stays only because the payload contract still carries
+ * the field (the frozen opener keeps passing it) until the App.vue
+ * owner drops both.
  */
 export type BackupRow = {
   readonly date: string

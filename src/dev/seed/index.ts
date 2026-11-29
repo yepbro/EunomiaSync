@@ -23,12 +23,13 @@ export * from './settings'
    sample (preview.ts) left with T-190: the tab renders
    markdown_preview's real output (D-265). */
 /* The projects family's additions (T-366): the archived projects, the
-   exclusions, the Backups-tab rows and the file-preview sample. The
-   scan walk's end state left with T-158 — the window is live over the
-   wire (D-295 reading 10). */
+   exclusions and the file-preview sample. The scan walk's end state
+   left with T-158 — the window is live over the wire (D-295 reading
+   10). The Backups-tab rows left with T-164: the tab reads its own
+   page through the paged `backups_list` (D-308), so the demo display
+   strings had no renderer left. */
 export * from './archived'
 export * from './exclusions'
-export * from './backups'
 export * from './file-preview'
 /* The service screens' additions (T-367): the sync summary and pending
    rows, and the About facts. (The activity log's seed left with T-213:

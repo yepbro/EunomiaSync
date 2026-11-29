@@ -670,7 +670,12 @@ archived branch of step 5, archive one added project first
   `project_update` (renaming here updates the entry once the matrix
   consumes the store). (Landed — T-160: the opener maps the added
   row's wire facts onto the settings payload; the PENCIL entry on an
-  existing column waits for the read-surface card.)
+  existing column waits for the read-surface card.) The window's
+  Backups tab reads the real `backups_list` for the opened project
+  (Landed — T-164, D-308: date, file, size, sync run per BKP-004;
+  empty before the first sync, the copies appear after a real run's
+  phase 2 and only for projects phase 2 backed up; restore from the
+  UI is not built — P1).
 - The color rule: from a clean project list, `r1`–`r4` get
   pairwise-different palette colors (D-29 assigns the least-used
   color; PRJ-010's full criterion is 12 projects in a row — the

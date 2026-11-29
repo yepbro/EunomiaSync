@@ -45220,3 +45220,323 @@ pre-existing warnings), format:check, typecheck, test 1419 passed /
 arm; one further unattributed single-test failure under back-to-
 back load went green on both consecutive reruns — the T-380
 precedent). No cargo — the card touches no Rust file.
+
+### D-308 — T-164: the settings Backups tab goes live — the BKP-004 copies table reads its own page through the paged `backups_list` (T-380/D-287's `{rows, total}`), the pure size formatter lands beside the tab, and the seed display world retires — 2026-11-29
+
+Problem: T-160's live window carried the Backups tab as the T-366
+skeleton — an inert table over the seed's demo display strings
+(`payload.backups`, always `[]` from the real opener), while the wire's
+paged read (D-287) had no UI consumer. The card's acceptance is a
+component test of the table on the mocks; restore-from-UI is P1 and is
+not built.
+
+Readings (rule 1; each open to more than one reading on the card):
+
+1. **The tab fetches its own facts; no store slice.** D-302 reading 2's
+   precedent (the window fetches its own page): the tab takes the
+   opened project's id as a prop and runs `backupsList` itself, on
+   mount — one fetch per opening (the dialog is mount-on-demand,
+   T-149, so every opening is a fresh read and the data never goes
+   stale across openings); a dedicated panel read fired on tab
+   ACTIVATION would need a visibility prop for a `hidden`-toggled
+   panel for no honest gain. The projects store gains nothing: the
+   page is window-local state with no second consumer (the Activity
+   window's posture); the store stays the columns' owner. No
+   generation gate, deliberately (the corrected reading, pre-battery):
+   the Activity window's gate guards its FILTER RE-FETCHES — this tab
+   has ONE fetch per mount and no re-entry path (it re-fetches by
+   remounting), so a gate would be production code with no reachable
+   false arm, the D-287 zero-caller stance; an answer landing after the
+   dialog closed writes refs that die with the unmounted instance,
+   silently. The fetch keeps the house envelope
+   split: `loadError` holds the §7.10 envelope or null (a non-envelope
+   rejection is a wiring bug, marks nothing presentable), `loadFailed`
+   records the FACT of the failure so the empty claim can never render
+   over a failed read (D-302's round-1 P2-1 lesson).
+2. **The tab consumes A PAGE at the wire's default — no limit/offset
+   in the query.** The query is exactly `{ project_id }`: the 50-row
+   default at offset 0 is the wire's own considered window for this
+   read (D-287's constants), the tab passes no page fields, and the
+   truncation notice (below) keeps the claim honest if `total` exceeds
+   the served page. Deliberate contrast with T-213: the Activity window
+   pinned MAX_PAGE_LIMIT because it is THE log explorer; the settings
+   tab is a copies table inside a modal — the wire's default is the
+   right window, and a magic 50 duplicated client-side would drift
+   from the wire's. No pager: the honest "showing the newest N of M"
+   line (the T-213 precedent) names served-of-total when `total` is
+   larger; the Load-more pager is the recorded follow-up.
+3. **The columns are the mock-up's five, mapped at the wire→view
+   boundary.** Date = `created_at` through `formatDateTime` (UI-020's
+   local time with the zone; the same fact shape PRJ-021's last-sync
+   row shows); file = `source_path` verbatim (D-193 ruling 4: the
+   resolved §9.4 path IS the "file", one stable spelling); size =
+   `size_bytes` through the new pure `formatBackupSize`; run =
+   `sync_run_id` verbatim (D-193 ruling 1: the run's id IS the "sync
+   run number" — no derived ordinal, §6.4's retention renumbers
+   anything derived), `null` rendering the em-dash cell (the honest
+   swept-run cell, D-193; the Activity window's `?? '—'` precedent);
+   the fifth column stays the mock-up's narrow save-action column with
+   its visually-hidden header and the BKP-012 tooltip (file + date) —
+   the button is INERT, the save flow is BKP-012's behavior card, not
+   this one. The mapping lives in a pure module beside the tab
+   (`settings-backups.ts`, the settings-facts/scan-mappers precedent):
+   `backupRowViews(rows, formatOptions?)` preserves the wire's
+   newest-first order (no client re-sort — a re-sort would mask a wire
+   lie), and `formatOptions` pins the stamps' rendering for tests,
+   production omitting it (system locale/zone — the
+   `toProjectColumn` mapper's exact shape).
+4. **`formatBackupSize` is a new pure formatter because none exists.**
+   The house had no bytes-to-display helper (verified). Contract:
+   1024-step units B/KB/MB/GB (TB deliberately absent — the wire
+   saturates `size_bytes` at `u32::MAX` (D-049), so "4 GB" is the
+   largest output the contract can serve; a TB branch would be dead
+   code), the number through `Intl.NumberFormat` with
+   `maximumFractionDigits: 1` and the caller's locale (production
+   passes none — system locale, UI-020's spirit; tests pass explicit
+   locales for deterministic literals), unit labels literal (technical
+   symbols, like the file marker's UTC/hash8), a negative or
+   non-integer input a loud `RangeError` (a caller bug, never
+   silently rendered). The unit is picked BEFORE rounding, pinned as a
+   characterization row: a byte under 1 MiB renders "1,024 KB" (the
+   honest arithmetic; the macOS-Finder "1 MB" rounding is a different
+   contract).
+5. **Status is served but not rendered.** The wire row carries
+   `status` (D-193's row shape — every column the tab can reach), but
+   BKP-004's column list and the frozen mock-up carry no status
+   column: the table renders exactly the four BKP-004 facts plus the
+   action column. The status fact stays on the wire row for the
+   save/restore cards' gates (BKP-012's save refuses non-ok rows;
+   S11's restore marks `missing`). The view-model narrows to what
+   renders (no dead status field).
+6. **The loading/empty/error states are the D-302 posture, local to
+   the tab.** While loading the tab claims nothing (no rows, no empty
+   sentence — the loading hint line only); a successful zero-page
+   shows the honest empty sentence; a failed read hides the empty
+   claim whatever the rejection was; the §7.10 envelope renders in the
+   PANEL via the shared AppErrorAlert (UI-011; the dialog's BaseModal
+   error region is the SAVE's region — a read refusal must not pose as
+   a save failure, and the panel placement matches the T-195 panel's
+   error-region precedent); a non-envelope rejection marks nothing
+   presentable (the quiet posture). Reopening re-fetches (fresh mount
+   — no retry affordance, none in the mock-up).
+7. **The P1 boundary is the absence of CONTROLS.** No restore, diff
+   or rollback affordance exists in the tab: the interactive surface
+   is exactly the four inert save icon buttons, pinned over a full
+   page of every §6.2 status by a scan of the INTERACTIVE element set
+   (`a, button, [role="button"], input, select, textarea`) with a
+   restore/diff/rollback/revert family check over each control's
+   accessible name — a raw `textContent` scan was the round-0 shape
+   and was evadable twice over (it missed `/restore/i` against the
+   hint's own "restoring" word, and it saw nothing but buttons). The
+   standing hint copy below the table NAMES restore as a later stage
+   — that is the mock-up's own sentence, copy rather than an
+   affordance, and the round-1 rewording says so (the original
+   "no restore copy exists anywhere" claimed more than the code
+   proves). The card covering S11's
+   restore-from-UI is the recorded follow-up (the PRJ/backup restore
+   family; its id is the board's to assign, not invented here).
+8. **The seed display world retires; the payload field becomes a
+   recorded forced seam (rule 10).** With the tab reading its own page,
+   `payload.backups` is data the window no longer reads — the
+   D-289 payload-honesty rule would remove the field, but the
+   contract lives in `app-dialogs.ts` and the real opener's object
+   literal sits in App.vue: BOTH outside this card's granted zone
+   (the frozen opener is T-214's). So: the contract keeps the field
+   byte-identical, BOTH callers now pass `[]` (App.vue already did),
+   and dropping the field plus the App.vue literal is the App.vue
+   owner's move — the recorded follow-up. The seed's demo DATA dies
+   with its last consumer (the T-213 cleanup precedent):
+   `seed/backups.ts` deleted with its re-export and a dying-plan
+   sentence in the seed index; `BackupRow` (the TYPE) stays — it is
+   the contract field's type. The DEV showcase's comment trues up: its
+   tab now answers the mock's typed unknown-id refusal (the demo
+   marker id `demo-*` has no mock row) — the refusal arm is part of
+   the UI the gallery shows, the showcase's own parity posture since
+   T-160. Manual-smoke S1 gains the tab's real-backend line (rule 11).
+
+Tests: `settings-backups.spec.ts` (NEW — the pure layer: the size
+table at both bounds with the grouping, the saturation ceiling, the
+near-boundary characterization, the de decimal comma, the RangeError
+arms; the mapper's hand-pinned stamp/date literals under an explicit
+locale+zone, the null run, the order preservation),
+`SettingsBackupsTab.spec.ts` (NEW — the AC's component test over the
+REAL mock: the five headers and the four fixture rows newest-first
+with per-cell facts, the at-rest query exactly `{ project_id }`, the
+loading-then-settled claims, the empty state, the §7.10 refusal in the
+panel with the empty claim hidden, the non-envelope rejection marking
+nothing, the truncation notice over 51 rows pinned to the served
+newest 50, the P1 absence boundary, the inert save button's tooltip),
+`ProjectSettingsDialog.spec.ts` (+1 — the seam: the window hands the
+opened project's id to the tab's fetch). Battery and checks appended
+below by amend; review rounds after.
+Mutation battery (rule 4; each red at its named oracle, each restored
+byte-identical — cmp + sha256 through the cp-from-pristine path,
+snapshots sha-guarded and re-taken when the spec files moved): M1 the
+mapper's file fact reads `backup_path` instead of `source_path` → the
+hand-pinned mapper pin and the table/notice/tooltip pins red (4);
+M2 `when` renders through `formatDate` (the time+zone dropped) → the
+hand-pinned stamp and the table's zone-marker pin red (2); M3 the
+ladder goes decimal (UNIT_STEP 1000) → the ladder, the
+characterization, the locale pass-through and the mapper's size pin
+red (4); M4 `maximumFractionDigits: 0` (the prototype's "8.4 KB"
+shape lost) → the ladder, the locale arm and the mapper pin red (3);
+M5 the unit boundary strict `>` (1024 stays bytes) → the ladder red
+(1); M6 the tab duplicates a client window into the query
+(`limit: 10`) → the at-rest scope pin, the notice pin and the dialog
+seam pin red (3); M7 the swept-run cell loses its em-dash → the
+table pin red (1); M8 the mapper invents a run ordinal from the row
+id (the retention-renumbering lie D-193 declined) → the hand-pinned
+run, the per-row-facts pin and the table pin red (3); M9 the
+loadFailed split dropped (the FACT never recorded) → both
+failure-posture pins red (2); M10 the envelope nulled → the refusal
+pin red (1); M11 the truncation gate removed → the notice pin red
+(1); M12 the save button's accessible name becomes a restore control
+→ the P1 boundary pin and the tooltip pin red (2); M13 the mapper
+client-re-sorts by `created_at` → the order-preservation pin, the
+table pin and the notice's newest-top pin red (2); M14 the dialog
+hands `facts.name` instead of the row id → the seam pin red (1, after
+the round-0 hardening below); M15 the empty claim drops its loading
+arm → the loading-claims pin red (1). Round-0 sharpenings recorded:
+the pre-existing save wiring-bug pin's oracle narrowed from the
+shared `.app-error` class to BaseModal's own `.modal-error` region —
+the tab now renders its OWN panel alert inside this window, so the
+window-level scan of the shared class would have been able to see a
+tab refusal and misattribute it to the save (M14's first run exposed
+the collision; the hardened oracle reddens the seam pin alone); the
+first M15/M12 sed passes missed the prettier-reflowed anchors and
+were re-run with exact python anchors (the first M15 run stayed green
+because no mutation had landed — the file was verified pristine by
+sha256 before the re-run).
+
+Checks (all exit 0, gated on the real status; the final tree,
+post-battery — the working files cmp-identical to the pre-battery
+snapshots): `pnpm lint` (0 errors; the 11 pre-existing warnings in
+other tasks' files), `pnpm format:check`, `pnpm typecheck`,
+`pnpm test` (1464 passed, 58 files — the card adds +18: the pure
+layer 8, the tab 9, the dialog seam 1 — over the base tree's own
+suite of 1446/56, measured by per-file runs; the base commit
+message's 1333/52 was already stale against its own tree, noted
+here so the delta arithmetic stays checkable). No cargo — the card
+touches no Rust file (the diff is src/components/projects/_,
+src/dev/_, src/locales/en/projects.json, docs/*, DECISIONS.md only).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 4×P3; the reviewer re-ran the whole read-only
+battery green (1464/58, matching the claim), re-verified the forced
+seam byte-identical (app-dialogs.ts and App.vue diff-empty), checked
+the column set against the spec row and the frozen prototype markup,
+and ran independent falsifiability probes on a throwaway /tmp copy —
+report /tmp/opencode/t-164/review-r1.md). Dispositions:
+
+- P2-1 (the manual-smoke line said the copies appear after phase 1 —
+  §9.4 labels the backup step Phase 2, and the smoke file says
+  "phase 2" everywhere else; a tester would look for rows after a
+  step that creates none): TAKEN — the line now reads "after a real
+  run's phase 2 and only for projects phase 2 backed up".
+- P2-2 (the reading-7 claim and the boundary pin outran the code:
+  the hint copy's "restoring" word is a restore mention the
+  "no restore copy anywhere" wording denied; `/restore/i` does not
+  match "restoring"; a `<a href="#diff">` anchor inserted beside the
+  hint left the file 9/9 green): TAKEN IN FULL — reading 7 and the
+  tab comment reworded to the absence-of-CONTROLS claim (the hint
+  names restore as a later stage: copy, not an affordance); the
+  boundary test now scans the INTERACTIVE element set
+  (a/button/[role=button]/input/select/textarea) requiring exactly
+  the four save buttons, asserts no control's accessible name carries
+  the restore/diff/rollback/revert family, and pins the hint's
+  "restoring" wording as the deliberate copy arm (the reviewer's
+  anchor attack reddens the pin twice over: the set count and the
+  name family); re-verified by mutation (M12 re-run on the post-fix
+  snapshots, M12b the anchor attack added).
+- P3-1 (the DEV gallery's Backups tab now always answers the mock's
+  typed unknown-id refusal — the demo marker id has no mock row — so
+  the gallery loses the BKP-004 data arm as a visual reference):
+  DECLINED with cause — the parity posture is the showcase's recorded
+  T-160 decision (the seed facts + the demo marker id are one
+  identity; pointing the payload at a real mock row would split it
+  and turn the gallery's Save arm into a live rewrite of a fixture
+  row); the BKP-004 data surface lives in the component tests and in
+  the real app after a project's first sync.
+- P3-2 (the mount-time fetch can land the refusal's role=alert inside
+  the hidden panel, where SR announcement is engine-dependent, plus
+  the one-read-per-opening cost): DECLINED with cause — the
+  announcement behavior is speculative (the reviewer's own confidence:
+  low, untested); the fetch-on-mount reading is recorded (reading 1);
+  fetch-on-first-activation would add a dialog visibility seam for an
+  unproven behavior, and the loading hint already lives with the same
+  property house-wide. Reopening the window re-mounts and re-announces
+  nothing differently.
+- P3-3 (the standing hint's "Up to 10 backups are kept per file" is a
+  hardcoded 10 while backup.retention is user-configurable 1–200,
+  default 10 — the sentence can read false): TAKEN — the key now
+  reads "Up to 10 backups are kept per file by default; …", a
+  two-word truth fix recorded here as a deliberate deviation from the
+  mock-up's exact sentence (the demo-deviation list's shape).
+- P3-4 (the file cell renders the full resolved path where the
+  mock-up showed a bare file name; `.ps-backup-file` lacks the house
+  overflow treatment and long directory names can stretch the
+  auto-layout table): TAKEN for the file cell — `overflow-wrap:
+anywhere` joins the class (the AppErrorAlert facts-rows precedent;
+  the one-rule addition to the family css recorded per rule 10, the
+  T-160 .ps-warning shape). The run-cell half DECLINED with cause —
+  the run id is a bounded 36-char hyphenated string whose longest
+  unbroken stretch (12 hex) fits the column; a wrapping rule there
+  would be dead styling.
+- Not-counted notes, both TAKEN: the inertness pin added (clicking a
+  save button calls no command — backupSave stays uncalled, no
+  re-fetch, the page unchanged; mutation M16 wires the click to
+  backupSave and reddens it), and the dialog seam test's fixed
+  flushPromises pair replaced with the house settle-drain on the
+  rendered body (the helper joins the dialog spec).
+
+Post-fix battery (fresh pristine snapshots re-taken from the amended
+tree — the D-304 rule): M12 (the save button's aria-label becomes a
+restore control) red at the hardened boundary pin and the tooltip
+pin; M12b (a restore/diff anchor added beside the hint — the
+reviewer's exact attack) red at the interactive-set count AND the
+name family; M16 (the save click wired to backupSave) red at exactly
+the new inertness pin. Every restore cmp+sha256 verified against the
+fresh snapshots. One round-0 defect caught by the re-run itself and
+fixed on the spot: the hardened boundary test's copy-arm assertion
+called `.last()` on a single-find wrapper — an API that does not
+exist there; every mutation run had crashed earlier in the test, so
+the defect never showed until the clean re-run — the assertion now
+takes the last element of `findAll('.ps-hint')`, and the clean tree
+is green (54 across the three touched files).
+Review round 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2, 3×P3; the reviewer re-ran the
+whole read-only battery green (1465/58) plus the three touched specs
+in isolation (54), verified EVERY round-1 fix landed and correct,
+UPHELD both round-1 declines with cause (the showcase's demo identity
+is unavoidable without splitting the recorded T-160 posture — fixture
+ids are generated UUIDs, never demo-*; the hidden-panel SR claim
+stays speculative and the dialog genuinely mounts on open), and ran
+its own throwaway-copy probes — report
+/tmp/opencode/t-164/review-r2.md). Dispositions:
+
+- P3-1 (the commit-message body still carried the pre-round-1 false
+  claim — "no restore copy anywhere" — and the stale counts +18/tab
+  9/M1–M15/1464 against the post-fix tree's +19/tab 10/M1–M16/1465):
+  TAKEN by the round-2 amend — the body now states the
+  absence-of-controls wording and the post-fix numbers throughout
+  (documentation hygiene; no source change).
+- P3-2 (two stray lines — a heredoc terminator and a prettier shell
+  command — had been committed into the tail of this entry by a
+  botched append): TAKEN — both lines deleted; the entry ends cleanly
+  at the round-1 battery paragraph.
+- P3-3 (one more restore-affordance shape slips the boundary pin: a
+  NON-SEMANTIC clickable element — a span with @click and restore
+  text, no role, no button tag — is outside the interactive selector
+  set and no text scan remained after round 1; the reviewer
+  demonstrated 10/10 green on a throwaway copy): TAKEN — the boundary
+  test adds the last gate: a clone of the rendered tab with ONLY the
+  standing hint removed must carry no /restor|diff|rollback|revert/i
+  anywhere in its text (the copy exemption is surgical, one node).
+  This does not overturn round-1 P2-2 (its fix landed and is correct);
+  Mutation-verified: M12c — the reviewer's exact span attack — red at
+  exactly the boundary pin, restored byte-identical (cmp + sha256,
+  fresh post-round-2 snapshots); the clean tree 10/10 green. No
+  repository file other than the spec changed for this finding.
+  Final state: ONE commit, checks all exit 0 (lint, format:check,
+  typecheck, vitest 1465 passed / 58 files), no cargo — the diff
+  touches no Rust.

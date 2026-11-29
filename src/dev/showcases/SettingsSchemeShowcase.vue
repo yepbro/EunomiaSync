@@ -4,7 +4,14 @@
 // every scheme-conditional block is visible from the gallery: A the
 // extra files with their disabled-while-off position selects, B the
 // marker hint with its live copy button, C the ready snippet. The
-// Backups tab carries the seed rows of the same project.
+// Backups tab reads its own page through the mock's `backups_list`
+// since T-164 (D-308): the payload's demo marker id has no mock row,
+// so the tab answers the mock's typed unknown-id refusal in its
+// panel — the refusal arm is part of the UI this gallery shows (the
+// parity posture this showcase has carried since T-160's Save). The
+// payload's `backups` field is the recorded forced seam (D-308
+// reading 8): the window no longer reads it; the contract and the
+// frozen opener keep it until the App.vue owner drops it.
 //
 // The payload is built through the T-160 settings view-model: the
 // seed's demo hex colors map onto the DB-040 members by INDEX
@@ -23,7 +30,7 @@ import { useDialog } from '../../components/ui/useDialog'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
 import { PROJECT_COLORS, type ProjectColor } from '../../lib/project-colors'
 import type { ProjectSettingsFacts } from '../../components/projects/settings-facts'
-import { backupsByProject, projectPalette, projects } from '../seed'
+import { projectPalette, projects } from '../seed'
 import type { Project, ProjectScheme } from '../seed'
 
 const props = defineProps<{
@@ -72,15 +79,16 @@ const project = computed(() => {
   return found ?? projects[0]
 })
 
-const backups = computed(() => backupsByProject[project.value.name] ?? [])
-
 const dialog = useDialog<
   AppDialogs['projects.settings']['payload'],
   AppDialogs['projects.settings']['result']
 >()
 dialog.show({
   project: factsOf(project.value),
-  backups: backups.value,
+  // The contract's legacy field (D-308 reading 8): the window no
+  // longer reads it; both callers pass the empty array until the
+  // App.vue owner drops the field.
+  backups: [],
 })
 </script>
 

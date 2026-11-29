@@ -58,17 +58,22 @@
 //   error). The save's `saving` flag rests the button (rule 7's cheap
 //   guard against a double send).
 //
-// - OUT OF THIS CARD'S SCOPE, deliberately: the Backups tab renders
-//   rows (BKP-004) — its save flow is a later card's; the Archive
-//   button stays inert — T-165 landed the archive DIALOG, the consumer
-//   card that opens it owns the call site and the store call. The
-//   read for an ARBITRARY project's settings EXISTS on the wire since
-//   T-382 (`project_get`, D-293); what still waits is its CALLER —
-//   the column-header pencil's payload construction, whose call site
-//   sits in the matrix header / App.vue (the consumer wiring is
-//   D-304 reading 6's recorded follow-up) — so the added-flow opener
-//   (App.vue, ./settings-facts) and the DEV showcase build today's
-//   payloads.
+// - OUT OF THIS CARD'S SCOPE, deliberately: the Archive button stays
+//   inert — T-165 landed the archive DIALOG, the consumer card that
+//   opens it owns the call site and the store call. The Backups tab
+//   reads its own page through the paged `backups_list` since T-164
+//   (D-308: the tab fetches its own facts, the dialog hands it the
+//   opened project's id); the per-row save flow (BKP-012) is still a
+//   later card's — the button is inert. The read for an ARBITRARY
+//   project's settings EXISTS on the wire since T-382 (`project_get`,
+//   D-293); what still waits is its CALLER — the column-header
+//   pencil's payload construction, whose call site sits in the matrix
+//   header / App.vue (the consumer wiring is D-304 reading 6's
+//   recorded follow-up) — so the added-flow opener (App.vue,
+//   ./settings-facts) and the DEV showcase build today's payloads.
+//   The payload's `backups` field is a recorded forced seam (D-308
+//   reading 8): the window no longer reads it; the contract and the
+//   frozen opener keep it until the App.vue owner drops it.
 import { computed, reactive, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
@@ -360,7 +365,7 @@ const onClose = (raw: string): void => {
           :aria-labelledby="backupsTabId"
           :hidden="activeTab !== 'backups'"
         >
-          <SettingsBackupsTab :backups="payload.backups" />
+          <SettingsBackupsTab :project-id="facts.id" />
         </div>
       </div>
 

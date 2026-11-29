@@ -221,6 +221,10 @@
 .ps-backup-file {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
+  /* The resolved §9.4 path can be long (deep directories): break
+     anywhere like the AppErrorAlert facts rows, so one long source
+     path cannot stretch the auto-layout table (D-308 round-1 P3-4). */
+  overflow-wrap: anywhere;
 }
 
 /* Per-row "save to a chosen location" action column (BKP-012: a narrow
