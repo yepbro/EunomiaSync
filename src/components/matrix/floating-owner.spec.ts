@@ -502,19 +502,31 @@ describe('cells and headers hold no layer state (the structural pin)', () => {
   const noLayerState =
     /popoverAnchor|menuAnchor|popoverTrigger|menuTrigger|anchorOf|placeFloating|useDismiss|useExclusiveLayer|from '\.\/VariantPopover\.vue'|from '\.\/ColumnMenu\.vue'/
 
-  // The wider no-owned-ref half: the two files may create NO reactive
-  // state of their own — their only ref-like calls are the two
-  // trigger useTemplateRef handles. (Recorded blind spots, D-294:
-  // a renamed import (`ref as r`), state wrapped in a locally defined
-  // composable, a plain mutable variable driving a re-render through
-  // a prop, and reactive state created in a descendant component all
-  // slip this needle; the escape hatches are review and the behavioral
-  // pins above.)
-  const noOwnedRefs = /\bref\(|\bshallowRef\(|\breactive\(/
+  // The wider no-owned-ref half: the two files may create no LAYER
+  // state of their own — their ref-like calls are the two trigger
+  // useTemplateRef handles plus, since T-173 (D-314, the round-1 P2-4
+  // fix), the CELL's toggle latch `toggleInFlight` — a write-in-flight
+  // gate over the assignment send, no layer fact, so the scan strips
+  // that one NAME-ANCHORED latch — cell-scoped (the round-2 P3-2
+  // fix: the header file has no latch, its scan strips nothing and
+  // stays at zero owned refs unconditionally) — before testing (a
+  // rename must edit this needle consciously; any OTHER
+  // ref/shallowRef/reactive call still reddens). (Recorded blind
+  // spots, D-294: a renamed import (`ref as r`), state wrapped in a
+  // locally defined composable, a plain mutable variable driving a
+  // re-render through a prop, and reactive state created in a
+  // descendant component all slip this needle; the escape hatches are
+  // review and the behavioral pins above.)
+  const noOwnedRefs = (source: string, allowToggleLatch = false): boolean =>
+    /\bref\(|\bshallowRef\(|\breactive\(/.test(
+      allowToggleLatch
+        ? source.replace('const toggleInFlight = ref(false)', 'const toggleInFlight = STRIPPED')
+        : source,
+    )
 
   it('MatrixCell.vue: no layer state, the inject seam and the fallback host present', () => {
     expect(noLayerState.test(forCell)).toBe(false)
-    expect(noOwnedRefs.test(forCell)).toBe(false)
+    expect(noOwnedRefs(forCell, true)).toBe(false)
     expect(forCell).toContain('FloatingLayerKey')
     expect(forCell).toContain('MatrixFloatingLayer')
     expect(forCell).toContain('inject(')
@@ -522,7 +534,7 @@ describe('cells and headers hold no layer state (the structural pin)', () => {
 
   it('ProjectColumnHeader.vue: no layer state, the inject seam and the fallback host present', () => {
     expect(noLayerState.test(forHeader)).toBe(false)
-    expect(noOwnedRefs.test(forHeader)).toBe(false)
+    expect(noOwnedRefs(forHeader)).toBe(false)
     expect(forHeader).toContain('FloatingLayerKey')
     expect(forHeader).toContain('MatrixFloatingLayer')
     expect(forHeader).toContain('inject(')

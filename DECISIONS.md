@@ -47391,3 +47391,261 @@ cmp + sha256 restores, the worktree clean throughout) and the checks
 exit 0 (1625 passed / 66 files; lint 0 errors, the 11 pre-existing
 warnings). The record closes: the card's both-arms acceptance is fully
 pinned (block + window, AGENTS.md + CLAUDE.md), the cycle complete.
+
+### D-314 — T-173: the assign checkbox toggles the main-variant assignment through MatrixActions — click and Space land `assignment_set` on the wire right away (MAIN-011), the served-id seam rides optional cell props until the matrix conversion (T-212) — 2026-11-29
+
+(Readings recorded before implementation, rule 1; the mutation
+battery and the two review rounds' dispositions close the entry.)
+
+Problem: the matrix cell's assign checkbox is a bare display input —
+clicking it flips a DOM bit that reaches nothing (no store, no wire),
+while the backend's `assignment_set` (T-331/D-192) and the library
+store's `setAssignment` (T-154/D-277) have been landed with no UI
+caller. The MatrixActions object (T-153) carries the two cell actions
+this behavior needs (`assignVariant`/`removeAssignment`) as throwing
+stubs whose behavior card must replace them in the same change that
+first calls them. MAIN-001: "A click or Space turns the main variant
+assignment on and off"; MAIN-011/MAIN-029/OUT-010: the change saves
+to the DB right away and touches no project file.
+
+Sources: card T-173; spec MAIN-001…005, MAIN-011, MAIN-029, OUT-010,
+§11.2 (rows 1–8), §11.3 (the keyboard table: "Turn an assignment on
+or off — Space"; "Space toggles the checkbox natively"), UI-010 (the
+confirmed deletions), MAIN-007 (the custom arms; "the checkbox stays
+active"), LIB-014/D-13 (the empty main is assignable), D-311 (the
+CellState module and the Enter precedent), D-277 (the store's write
+posture), D-192 (the assignment_set contract); bindings.ts's
+assignment_set doc ("On an unassigned cell, variant_id = null selects
+the active main … Disabling removes the row"); the frozen demo
+(app.js 204 — updateCellState, 3315 — the change listener: a visual
+flip only, no persistence); DECISIONS.md D-268, D-13.
+
+1. **The toggle's wire arms (the contract reading).** Toggle ON sends
+   `assignment_set(projectId, instructionId, enabled: true,
+variantId: null)` — the wire's OWN active-main selector (the
+   bindings doc's sentence); the backend resolves the instruction's
+   current active main inside its own transaction (DB-010 keeps
+   exactly one), so the client never resolves a main id itself — a
+   client-picked id could go stale between render and click (a
+   `variant_set_main` in between would assign the OLD id, a
+   non-main variant — silently wrong), and the seed-shaped row the
+   cell renders from serves no ids to pick from anyway. Toggle OFF
+   sends `enabled: false, variantId: null` — the wire removes the
+   row, and BOTH the real backend and the mock refuse a variant id
+   on a disable ("a variant is only meaningful when enabling an
+   assignment"). The equivalence on the read side is the store's own
+   contract: an assignment naming the main variant maps to the
+   `main` cell state (`AssignmentCell`'s doc — "the click-assign
+   checkbox reads it"), whatever target shape produced it.
+
+2. **The actions seam: `assignVariant`'s variantId widens to
+   `string | null`; the two cell stubs go live in createMatrixActions
+   (the module's own contract).** `null` = the wire's active-main
+   selector (reading 1 — the toggle's send), a string names one
+   variant (the variant-picker card's send, T-174's). The wired
+   bodies resolve the library store LAZILY (at fire time, not at
+   creation): createMatrixActions stays creatable outside a Pinia
+   scope — actions.spec's shape contract mounts it bare, and the
+   "App.vue's job, exactly once" posture keeps its mount semantics.
+   The mapping is pinned by test: the actions address rows and
+   columns in (instructionId, projectId) order, the store takes
+   (projectId, instructionId, …) — the deliberate swap rides the
+   wiring pins, never a caller's memory. The write outcome is
+   deliberately fire-and-`void` here: `setAssignment` never REJECTS
+   on a wire refusal (it answers `WriteOutcome`), a mapper or
+   contract bug still propagates, a refusal folds nothing and touches
+   no state, so the checkbox's visual stays truthful; the matrix
+   family has NO error region to present a refusal in today (the
+   §7.10 envelope surfaces so far are per-window), and inventing one
+   is no part of this card — the refusal-surface follow-up goes to
+   the orchestrator with the report.
+
+3. **The served-id seam rides OPTIONAL cell props
+   (`instructionId`/`projectId`) — the T-171 optional-facts posture.**
+   The grid/row are seed-fed until the matrix conversion (T-212 —
+   manual-smoke's own Pending line), and the seed shapes serve no
+   ids, so the toggle is LIVE exactly when the cell carries both id
+   props (the ids are the actions module's identity rule — ids,
+   never names); without them the seed demo's checkbox keeps its
+   native visual flip (today's behavior, byte-for-byte — the DEV
+   showcase and the component battery included). A cell carrying ids
+   WITHOUT the actions provider is a wiring bug and fails LOUDLY AT
+   MOUNT (the setup-time guard — the actions module's own "outside
+   the provider scope is a wiring bug" ruling, moved to the earliest
+   observable moment; the plain optional `inject` keeps every bare
+   mount of the T-172 battery and the showcases working, the
+   floating-layer fallback posture). The Space rule is the cell's OWN
+   keydown posture only (the T-172 Enter precedent): the cell claims
+   Space from ITSELF — the assign checkbox's Space keeps its NATIVE
+   activation (§11.3's own sentence "Space toggles the checkbox
+   natively"), whose synthesized click carries the same toggle once;
+   a button's or the select's Space keeps its native behavior. No
+   roving tabindex, no grid navigation — T-175's cards.
+
+4. **The custom arms (rows 4/5) are OUT of the toggle's reach.**
+   Unchecking a custom cell would remove the whole assignment row —
+   per-project custom text included — and UI-010 reserves exactly
+   that deletion for a CONFIRMED flow ("deleting per-project custom
+   text (MAIN-007)"); MAIN-007's own removal gesture ("deletion is
+   confirmed and assigns the main variant back") is the delete
+   icon's, not the checkbox's. The toggle therefore arms the none
+   arm (ON) and the main/variant/empty arms (OFF) only; a custom
+   cell's checkbox click is captured (the DOM flip suppressed — a
+   lying visual ahead of the store must never render) and does
+   nothing. The custom-editor card owns those arms' actions (the
+   `openCustomEditor`/`clearCustomText` stubs stay). Row 8's
+   unavailable cells stay inert by their own shape (D-311 reading —
+   the controls disabled, clicks never fire), and the live world's
+   DOM flip is ALWAYS suppressed ahead of the store: the fold
+   re-renders the checked state on success, a refusal leaves the
+   visual where it was — the checkbox never lies.
+
+5. **Scope line (the card's own).** The variant PICKER choice is
+   T-174's (the select stays inert to changes); the keyboard grid is
+   T-175's; the matrix conversion feeding real ids into the grid is
+   T-212's — until it lands, the toggle's production reach begins at
+   the cell's props seam, and the component battery exercises the
+   whole chain end-to-end over the REAL mock IPC (the house pattern):
+   click/Space → MatrixActions → the library store's setAssignment →
+   `assignment_set` on the wire → the fold answering in
+   `store.cellFor`.
+
+Tests: MatrixCell.spec.ts (the toggle describe: the AC's
+falsifiable oracle — click and Space each send assignment_set with
+the right ids and land the fold in `store.cellFor` over the real
+mock; the OFF arms incl. the empty main; the Space-on-checkbox
+no-double-toggle pin; the custom-arm exclusion with the suppressed
+flip; the unavailable and demo-world deadness; the refusal posture;
+the ids-without-provider mount throw) and actions.spec.ts (the two
+stubs leave the loudness pin; the wiring mapping pins). Mutations:
+recorded below after the battery runs; review rounds append here by
+amend.
+
+**The mutation battery** (every mutant red at exactly its named
+oracles, then restored byte-identical — cmp against the pristine
+snapshot + sha256, cp-from-pristine, never git checkout --; the first
+battery ran on the committed pre-review tree, the second on the
+round-1 fix tree with fresh snapshots):
+
+- M1 — the ON send's enabled inverted (actions.ts): the click-ON and
+  Space-ON pins, the refusal-args pin, both assignVariant wiring pins.
+- M2 — the OFF send's enabled inverted: the click-OFF, Space-OFF,
+  empty-main and variant-arm pins, the removeAssignment wiring pin.
+- M3 — the ON send's arg order swapped: both ON pins, the refusal
+  args, both wiring pins.
+- M4 — the OFF send carrying a variant id on a disable: all four
+  OFF-arm pins, the wiring pin.
+- M5 — the Space rule dead (`event.key !== 'Enter'` only): the two
+  Space pins.
+- M6 — the Space target guard dropped: the Space-on-checkbox
+  no-double pin.
+- M7 — the armed-kind disjunction dropped (custom arms armed): the
+  UI-010 exclusion pin.
+- M8 — the unavailable guard dropped: the row-8 deadness pin.
+- M9 — the demo-world early return dropped: the demo-world and
+  half-id pins.
+- M10 — the ids-without-provider setup guard dropped: the mount-throw
+  pin (first attempt: a stale prettier-reflowed anchor wrote nothing
+  and stayed 46-green; the corrected anchor reddened).
+- M11 — the empty arm excluded from the armed arms: the empty-main
+  pin.
+- M12 — the arm choice inverted in toggleAssignment: all toggle pins
+  (7 red).
+- M13 — the checkbox @click binding removed: the six click-path pins;
+  the Space, demo-world and unavailable pins stayed green as designed.
+- M15 — the variant member dropped from the armed arms: the
+  variant-arm pin.
+
+**REVIEW ROUND 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 5×P2, 7×P3; the reviewer re-ran the whole battery
+green (1639/66, lint/typecheck/format exit 0), re-verified the wire
+contract against the real backend sources
+(src-tauri/src/assignments.rs:385 — the active-main resolution inside
+the transaction; the disable-refuses-a-variant rule), grepped all
+consumers (no production caller passes the ids yet; only App.vue
+provides the actions), and ran its own falsifiability probes plus six
+behavior probes A–F on a throwaway copy; report
+/tmp/opencode/t-173/review-r1.md):
+
+- **P2-1 TAKEN.** The "checkbox never lies" claim's success half was
+  overstated: the checked binding reads the assignment PROP, which
+  tracks the store only once the conversion card (T-212) maps served
+  facts into it — the record and the component comments now qualify
+  the visual adoption as T-212's props mapping, and the new
+  LiveHarness pin pins the intended live shape (a reactive projection
+  of `store.cellFor`): ON renders checked, a settled click turns OFF,
+  checked follows the fold. T-212's brief must carry the mapping
+  obligation (the report says it; the orchestrator owns the card).
+- **P2-2 TAKEN** by this append — the promised battery is the section
+  above (the entry's tail no longer dangles), the round-1 section
+  included.
+- **P2-3 TAKEN** — a half id pair inside a provider is now a
+  MOUNT-TIME wiring error ("both ids ride together"), the pin flipped
+  to the throw pin; the silent demo-world degradation arm is gone.
+- **P2-4 TAKEN** — the per-cell in-flight latch: the armed read
+  includes `!toggleInFlight`, the wired actions answer the settled
+  send (Promise<void>), and the double-click pin proves one send
+  before settle and the OFF acting on the folded truth after.
+- **P2-5 TAKEN as the recorded follow-up** — the refusal surface
+  (UI-011's region for the matrix family) stays deferred with the
+  card named in the executor report (the board is the orchestrator's);
+  the quiet posture itself is pinned by the refusal test's real facts
+  (no fold: the rows array identity unchanged, loadFailed false).
+- **P3-1 TAKEN** — the Space branch returns on `event.repeat`; the pin
+  dispatches a post-settle auto-repeat keydown and asserts no second
+  send and no capture. (Honest note: the FIRST pin shape was masked —
+  the new latch made it pass without the guard, the mutation stayed
+  green, and the pin was restructured to the post-settle repeat before
+  it reddened; recorded here because an un-falsifiable pin is exactly
+  the audit's target.)
+- **P3-2 TAKEN** — the demo-world pin now observes the flip itself:
+  an activation click (happy-dom performs a checkbox's activation
+  behaviour on `.click()`, not on a dispatched Event) through a
+  capture listener; `checked === true` and not-prevented both pinned.
+- **P3-3 TAKEN** — `toHaveBeenCalledTimes(1)` on every AC pin; the
+  refusal test asserts the store's real no-fold facts (the rows
+  identity, loadFailed false) instead of the `loaded` tautology; the
+  custom/unavailable fixture restatements dropped (the spy-0
+  assertion is the real one).
+- **P3-4 TAKEN** — the wording corrected everywhere: setAssignment
+  never REJECTS on a wire refusal (it answers WriteOutcome); a mapper
+  or contract bug still propagates (the latch clears via finally; the
+  rejection stays an unhandled, loud, non-crashing signal).
+- **P3-5 TAKEN as the recorded follow-up** — the custom arms'
+  enabled-looking dead checkbox gets no invented hint copy (the spec
+  names none; fabricating UI text is an owner decision); the a11y gap
+  rides the custom-editor card's surface in the executor report.
+- **P3-6 TAKEN** — removeAssignment's doc now names the custom-text
+  deletion fact ("UI-010's confirmed flow only").
+- **P3-7 TAKEN** — the comment softened: the demo's roving tabindex
+  rides the CHECKBOXES (whose native activation is the toggle path
+  there); the cell-root Space rule serves a cell-focused grid only if
+  the keyboard card chooses one (the card brief's mandated posture).
+
+Round-1 fix mutations (fresh pristine-r2 snapshots, all red at
+exactly their named oracles, restored cmp+sha256-verified): R1-M1 the
+latch guard dropped → the double-click pin; R1-M2 the repeat guard
+dropped → the restructured repeat pin (verified twice — see the P3-1
+note); R1-M3 the half-pair guard dropped → the throw pin; R1-M4 the
+LiveHarness projection frozen → the live-loop and latch pins (both
+store-fed-oracle dependent); R1-M5a a stray `ref(` added beside the
+latch → the floating-owner structural pin; R1-M5b the latch renamed
+(the strip must miss) → the same structural pin — the allow-list is
+name-anchored, a rename must edit it consciously. Two checks-chain
+facts for the record: the round-1 fixes cost the T-368 structural
+pin a CONSCIOUS contract evolution (the cell may now hold exactly one
+owned ref — the toggle latch, no layer fact; the needle strips that
+one name before scanning, everything else still reddens) — and lint
+carries 13 warnings now (0 errors): the two new ones are the
+`vue/one-component-per-file` class on the battery's two test
+harnesses, the same tolerated idiom the house's other spec files
+carry (AddProjectFlow.spec, useDialogs.spec, actions.spec,
+ui.spec). Review round 2 appends here by amend.
+
+**REVIEW ROUND 2** (the next different model, opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2, 3×P3; the reviewer re-ran the whole battery green (1642/66, lint/format/typecheck exit 0), verified EVERY round-1 fix landed and correct — including the corrected "never REJECTS" wording in the sources and the commit message — re-read the wire contract against the Rust sources, checked the latch lifecycle and the Promise<void> surface for caller mismatches, and probed the structural strip; report /tmp/opencode/t-173/review-r2.md). All three P3s TAKEN by this final amend:
+
+- **P3-1 TAKEN** — the one stale "never throws" occurrence left in D-314 reading 2 (the round-1 P3-4 sweep missed the record itself) is re-trued to "never REJECTS on a wire refusal (it answers WriteOutcome); a mapper or contract bug still propagates" — the exact wording the sources and the commit message already carry.
+- **P3-2 TAKEN** — the structural strip is now CELL-SCOPED: `noOwnedRefs(source, allowToggleLatch = false)` strips the latch only when scanning MatrixCell.vue; ProjectColumnHeader.vue stays at zero owned refs unconditionally. R2-M1 (a latch-named `ref(` planted in the header source) reddened the header's structural pins under the fix and stays green only with the strip restored — the contrived scoping hole round 2 named is closed and the needle stays falsifiable (R1-M5a's stray-ref and R1-M5b's rename probes carry over unchanged).
+- **P3-3 TAKEN** — the held-Space pin's comment named the wrong failure mode ("fires the OFF"): in the pin's static-props world an unguarded post-settle repeat re-sends the STALE arm (the ON); the OFF-storm is the LiveHarness shape. The comment now says "re-sends the stale arm" — the pin itself was already falsifiable (the default-capture and the call-count both redden, R1-M2's verification).
+
+No third round per the house rule; no open findings. Final state: ONE commit (the round-1 and round-2 fixes and this record folded in by amend), checks all exit 0 — lint (0 errors; the 13 tolerated warnings, the harness class), format:check, typecheck, vitest 1642 passed / 66 files. No cargo — the diff touches no Rust file. (T-173, D-314 — the record is closed.)

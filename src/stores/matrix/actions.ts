@@ -5,12 +5,14 @@
 // once (createMatrixActions) and provides it through the typed
 // `matrixActionsKey`; descendants inject with injectMatrixActions().
 //
-// THIS CARD LANDS THE SHAPE, NOT THE BEHAVIORS: every method is a
-// throwing stub, and its behavior card replaces the stub in the same
-// change that first calls it. The throw is the contract — a call that
-// reaches a stub is a wiring bug and must be loud (the app-dialogs.ts
-// idiom), not an inert click that looks landed. The doc comment of each
-// section names the surfaces and specs the behaviors implement.
+// THIS CARD LANDED THE SHAPE, THE BEHAVIORS FOLLOW THEIR CARDS: every
+// method is a throwing stub until its behavior card replaces the stub
+// in the same change that first calls it — the cell toggle's pair
+// (`assignVariant`/`removeAssignment`) went live with T-173 (D-314).
+// The throw is the contract — a call that reaches a stub is a wiring
+// bug and must be loud (the app-dialogs.ts idiom), not an inert click
+// that looks landed. The doc comment of each section names the
+// surfaces and specs the behaviors implement.
 //
 // Identity: actions address rows and columns by ID (the DB-002 row id),
 // never by a display name — the same rule the projects store obeys.
@@ -23,6 +25,7 @@
 // durable references (specs, dialogs, rulings).
 
 import { inject, type InjectionKey } from 'vue'
+import { useLibraryStore } from '../library/store'
 
 /** Which way a column moves (PRJ-019/020: the menu pair and dragging). */
 export type ColumnMoveDirection = 'left' | 'right'
@@ -31,10 +34,27 @@ export type ColumnMoveDirection = 'left' | 'right'
 export interface MatrixCellActions {
   /** Opens the cell's variant popover (MAIN-032: the read-only "eye"). */
   openVariants(instructionId: string, projectId: string): void
-  /** Assigns the variant to the cell (§7.10 `assignment_set`). */
-  assignVariant(instructionId: string, projectId: string, variantId: string): void
-  /** Removes the cell's assignment (back to none). */
-  removeAssignment(instructionId: string, projectId: string): void
+  /**
+   * Assigns the variant to the cell (§7.10 `assignment_set`, T-173).
+   * A `null` variantId is the wire's OWN active-main selector —
+   * MAIN-001's click-assign; the backend resolves the instruction's
+   * current active main inside its own transaction (DB-010 keeps
+   * exactly one), so no caller picks a main id that could go stale
+   * between render and click. A string names one variant — the
+   * variant picker's send. Answers the settled send (Promise<void>)
+   * so a caller can latch reads until the write is out; ignoring it
+   * is the fire-and-forget posture.
+   */
+  assignVariant(instructionId: string, projectId: string, variantId: string | null): Promise<void>
+  /**
+   * Removes the cell's assignment (back to none) — §7.10
+   * `assignment_set` with `enabled: false` (the wire removes the row;
+   * it refuses a variant id on a disable, so the send carries null).
+   * On a custom/extend cell that removal DELETES the cell's stored
+   * per-project text — UI-010's confirmed flow only; the cell's
+   * toggle deliberately refuses those arms. Answers the settled send.
+   */
+  removeAssignment(instructionId: string, projectId: string): Promise<void>
   /** Opens the per-project custom editor (MAIN-007/MAIN-034; the
    * app-level `library.editor` dialog's custom mode). */
   openCustomEditor(instructionId: string, projectId: string): void
@@ -96,14 +116,33 @@ function stub(action: string): never {
 
 /**
  * Creates the actions owner — App.vue's job, exactly once. Every method
- * throws until its behavior card lands (see the module notes).
+ * is live or throws: the main-variant toggle's pair (T-173) sends the
+ * store's `setAssignment` right away (MAIN-011), the rest are still
+ * unwired shapes whose behavior cards own them (see the module notes).
  */
 export function createMatrixActions(): MatrixActions {
   return {
     cell: {
       openVariants: () => stub('cell.openVariants'),
-      assignVariant: () => stub('cell.assignVariant'),
-      removeAssignment: () => stub('cell.removeAssignment'),
+      // The main-variant toggle's send (T-173, D-314 readings 1–2):
+      // assignment_set right away — enabled with the wire's null = the
+      // active main, or the removal (enabled false, variantId null —
+      // the wire refuses a variant on a disable). The store resolves
+      // LAZILY (at fire time): creation stays possible outside a Pinia
+      // scope — the shape contract's bare-mount posture. The send
+      // answers settled (Promise<void>) so a caller can latch its
+      // reads; setAssignment never REJECTS on a wire refusal (it
+      // answers WriteOutcome) — a mapper or contract bug still
+      // propagates loudly. The family has no error region yet (the
+      // refusal-surface follow-up rides the D-314 record).
+      assignVariant: (instructionId, projectId, variantId) =>
+        useLibraryStore()
+          .setAssignment(projectId, instructionId, true, variantId)
+          .then(() => undefined),
+      removeAssignment: (instructionId, projectId) =>
+        useLibraryStore()
+          .setAssignment(projectId, instructionId, false, null)
+          .then(() => undefined),
       openCustomEditor: () => stub('cell.openCustomEditor'),
       clearCustomText: () => stub('cell.clearCustomText'),
     },

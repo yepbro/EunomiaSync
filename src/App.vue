@@ -223,8 +223,9 @@ useShortcuts({
 // down through the typed InjectionKeys — the matrix's cards adopt them
 // from below (injectMatrixUi/injectMatrixActions) instead of forking
 // the state or threading emits through every row. The state starts at
-// its defaults; the actions are shape stubs until their behavior cards
-// land (the stub throw is the wiring-bug alarm).
+// its defaults; the actions are live where their behavior cards landed
+// (the cell's main-variant toggle, T-173) and shape stubs until then
+// (the stub throw is the wiring-bug alarm).
 provide(matrixUiKey, useMatrixUi())
 provide(matrixActionsKey, createMatrixActions())
 

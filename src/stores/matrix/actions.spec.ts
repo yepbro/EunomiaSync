@@ -10,7 +10,8 @@
 // The mount pattern is useDialogs.spec.ts's (T-149): a harness that
 // creates and provides the owner and EXPOSES it, a probe that injects.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, provide } from 'vue'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -20,6 +21,7 @@ import {
   matrixActionsKey,
   type MatrixActions,
 } from './actions'
+import { useLibraryStore } from '../library/store'
 
 const mounted: VueWrapper[] = []
 
@@ -74,6 +76,10 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
   ],
 }
 
+/** The cell actions whose behavior cards landed (T-173's toggle pair)
+ *  — live sends, no longer stubs; the loudness pin skips them. */
+const WIRED_ACTIONS: ReadonlySet<string> = new Set(['assignVariant', 'removeAssignment'])
+
 describe('createMatrixActions (the shape)', () => {
   it('exposes exactly the three sections — cell, row, header', () => {
     const actions = createMatrixActions()
@@ -91,12 +97,62 @@ describe('createMatrixActions (the shape)', () => {
     const actions = createMatrixActions()
     for (const section of Object.keys(SECTIONS) as (keyof MatrixActions)[]) {
       for (const action of SECTIONS[section]) {
+        if (section === 'cell' && WIRED_ACTIONS.has(action)) continue
         const method = actions[section][action as keyof (typeof actions)[typeof section]]
         expect(() => (method as (...args: unknown[]) => void)(idArgs(section, action))).toThrow(
           `MatrixActions.${section}.${action}`,
         )
       }
     }
+  })
+
+  it('the wired toggle pair no longer throws — their behavior card landed (T-173)', () => {
+    // Pin the skip list against drift: a wired action that regresses to
+    // a stub, or a stub added under these names, must redden here.
+    setActivePinia(createPinia())
+    const actions = createMatrixActions()
+    expect(() => actions.cell.assignVariant('instruction-1', 'project-1', null)).not.toThrow()
+    expect(() => actions.cell.removeAssignment('instruction-1', 'project-1')).not.toThrow()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The toggle pair's wiring (T-173, D-314 reading 2): the actions address
+// rows and columns in (instructionId, projectId) order, the store takes
+// (projectId, instructionId, …) — the deliberate swap rides these pins,
+// never a caller's memory. The store resolves lazily at fire time, so
+// the owner still CREATES bare (the shape tests above run pinia-less).
+// ---------------------------------------------------------------------------
+
+describe('the wired cell actions send through the library store', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('assignVariant → setAssignment(projectId, instructionId, enabled: true, variantId)', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'setAssignment').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    actions.cell.assignVariant('instruction-1', 'project-1', 'variant-9')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy).toHaveBeenCalledWith('project-1', 'instruction-1', true, 'variant-9')
+  })
+
+  it('assignVariant(null) carries the wire null — the active-main selector', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'setAssignment').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    actions.cell.assignVariant('instruction-1', 'project-1', null)
+    expect(spy).toHaveBeenCalledWith('project-1', 'instruction-1', true, null)
+  })
+
+  it('removeAssignment → setAssignment(projectId, instructionId, enabled: false, null)', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'setAssignment').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    actions.cell.removeAssignment('instruction-1', 'project-1')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy).toHaveBeenCalledWith('project-1', 'instruction-1', false, null)
   })
 })
 

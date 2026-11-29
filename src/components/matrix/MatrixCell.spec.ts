@@ -12,11 +12,19 @@
 // on one select). The state derivation itself is table-tested in
 // cell-state.spec.ts against §11.2's literals; this battery pins the
 // VIEW over that state.
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { computed, defineComponent, provide } from 'vue'
 import MatrixCell from './MatrixCell.vue'
 import { i18n } from '../../i18n'
+import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
+import { useLibraryStore } from '../../stores/library/store'
+import { useProjectsStore } from '../../stores/projects/store'
+import { ipc } from '../../ipc'
+import { mockState, resetMockState, type MockLibraryRow } from '../../ipc/mock/state'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project, ProjectStatus } from '../../stores/projects/types'
 
@@ -82,6 +90,10 @@ const mountCell = (
 
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  // A spy on the facade or a store method restores (vitest's per-test
+  // hygiene — the D-272 trap rule: a mockImplementation that re-enters
+  // its own spy is an endless microtask chain; none of these do).
+  vi.restoreAllMocks()
 })
 
 const checkboxOf = (wrapper: VueWrapper): HTMLInputElement =>
@@ -370,5 +382,506 @@ describe("Enter opens the select's variant picker (§11.3, MAIN-001)", () => {
     const event = pressKey(wrapper.find('.cell-icon--eye').element)
     expect(event.defaultPrevented).toBe(false)
     expect(document.activeElement).not.toBe(selectOf(wrapper))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The main-variant toggle (T-173, MAIN-001/MAIN-011, D-314): the assign
+// checkbox's click and the cell's own Space send assignment_set through
+// MatrixActions over the REAL mock IPC — the AC's falsifiable oracle is
+// the wire call with the right ids AND the fold answering in
+// store.cellFor. The cell's rendering props stay the seed shapes (the
+// conversion that feeds served facts into the grid is T-212's); the
+// served id pair rides the optional props.
+// ---------------------------------------------------------------------------
+
+/** A small pinned world: no pre-seeded assignments — every test states
+ *  its own pairs (the §5.7 posture, store.spec's). */
+const TOGGLE_PROFILE: FixtureProfile = {
+  seed: 22,
+  projects: 4,
+  instructions: 3,
+  headings: 1,
+  assignments: 0,
+  archivedProjects: 1,
+  variantsPerInstruction: 2,
+  exclusions: 2,
+}
+
+/** The served ids the toggle addresses: the first instruction row, the
+ *  first active project, the instruction's active main (DB-010). */
+function toggleWorld(): { instructionId: string; projectId: string; mainVariantId: string } {
+  const state = mockState()
+  const instruction = state.library.find(
+    (item): item is MockLibraryRow & { kind: 'instruction' } => item.kind === 'instruction',
+  )
+  if (!instruction) throw new Error('world has no instruction row')
+  const project = state.projects.find((candidate) => candidate.state === 'active')
+  if (!project) throw new Error('world has no active project')
+  const main = instruction.variants.find((variant) => variant.isMain && variant.state === 'active')
+  if (!main) throw new Error('world instruction has no active main')
+  return { instructionId: instruction.id, projectId: project.id, mainVariantId: main.id }
+}
+
+/** The toggle's provider harness: creates the ONE actions owner (the
+ *  App.vue posture) and mounts the cell inside its scope. */
+const ToggleHarness = defineComponent({
+  components: { MatrixCell },
+  props: {
+    row: { type: Object, required: true },
+    project: { type: Object, required: true },
+    assignment: { type: Object, required: true },
+    instructionId: { type: String, default: undefined },
+    projectId: { type: String, default: undefined },
+  },
+  setup() {
+    provide(matrixActionsKey, createMatrixActions())
+    return {}
+  },
+  template:
+    '<div><MatrixCell :row="row" :project="project" :assignment="assignment" ' +
+    ':instruction-id="instructionId" :project-id="projectId" /></div>',
+})
+
+/**
+ * The LIVE harness (the round-1 P2-1 pin's shape): the assignment prop
+ * is a reactive projection of `store.cellFor` — the none↔assigned half
+ * of the conversion card's props mapping (the full served mapping is
+ * T-212's). This is the intended live shape: the checked binding
+ * follows the fold.
+ */
+const LiveHarness = defineComponent({
+  components: { MatrixCell },
+  props: {
+    row: { type: Object, required: true },
+    project: { type: Object, required: true },
+    instructionId: { type: String, required: true },
+    projectId: { type: String, required: true },
+  },
+  setup(harnessProps) {
+    provide(matrixActionsKey, createMatrixActions())
+    const store = useLibraryStore()
+    const assignment = computed<Assignment>(() =>
+      store.cellFor(harnessProps.instructionId, harnessProps.projectId).state === 'none'
+        ? { state: 'none', dirty: false }
+        : { state: 'main', dirty: false },
+    )
+    return { assignment }
+  },
+  template:
+    '<div><MatrixCell :row="row" :project="project" :assignment="assignment" ' +
+    ':instruction-id="instructionId" :project-id="projectId" /></div>',
+})
+
+/** The test's pinia — created per test (the toggle describe's
+ *  beforeEach); the same instance the harness's actions resolve. */
+let pinia: ReturnType<typeof createPinia>
+
+const mountToggled = (
+  assignment: Assignment,
+  ids: { instructionId?: string; projectId?: string },
+  row: LibraryInstruction = instruction,
+  status: ProjectStatus = 'ok',
+): VueWrapper =>
+  track(
+    mount(ToggleHarness, {
+      props: {
+        row,
+        project: project(status),
+        assignment,
+        instructionId: ids.instructionId,
+        projectId: ids.projectId,
+      },
+      global: { plugins: [pinia, i18n] },
+      attachTo: document.body,
+    }),
+  )
+
+/** Dispatch a cancelable click and return it (for defaultPrevented). */
+const clickEvent = (element: Element): Event => {
+  const event = new Event('click', { bubbles: true, cancelable: true })
+  element.dispatchEvent(event)
+  return event
+}
+
+/** Dispatch Space at an element and return the keydown (for
+ *  defaultPrevented). */
+const pressSpace = (element: Element): KeyboardEvent => {
+  const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+  element.dispatchEvent(event)
+  return event
+}
+
+/**
+ * A real activation click (happy-dom performs a checkbox's activation
+ * behaviour on `.click()`, not on a dispatched Event) — the dispatched
+ * click event is observed through a capture listener and returned, so
+ * `defaultPrevented` stays readable.
+ */
+function activationClick(element: HTMLInputElement): Event {
+  let observed: Event | null = null
+  const watch = (event: Event): void => {
+    observed = event
+  }
+  document.addEventListener('click', watch, true)
+  try {
+    element.click()
+  } finally {
+    document.removeEventListener('click', watch, true)
+  }
+  if (observed === null) throw new Error('the activation click dispatched no click event')
+  return observed
+}
+
+/** A held key's auto-repeat keydown (the `repeat` fact set). */
+const pressSpaceRepeat = (element: Element): KeyboardEvent => {
+  const event = new KeyboardEvent('keydown', {
+    key: ' ',
+    bubbles: true,
+    cancelable: true,
+    repeat: true,
+  })
+  element.dispatchEvent(event)
+  return event
+}
+
+/**
+ * The wire spy with a captured-original passthrough (the D-272 trap
+ * rule: the implementation calls `real`, never the spied property).
+ * `wireSettled` flips in BOTH arms (the finally) — the refusal test's
+ * predicate, since a refused write changes no observable store state.
+ */
+let wireSettled: boolean
+function spyAssignmentSet() {
+  const real = ipc.commands.assignmentSet.bind(ipc.commands)
+  wireSettled = false
+  return vi
+    .spyOn(ipc.commands, 'assignmentSet')
+    .mockImplementation(async (projectId, instructionId, enabled, variantId, options) => {
+      try {
+        return await real(projectId, instructionId, enabled, variantId, options)
+      } finally {
+        wireSettled = true
+      }
+    })
+}
+
+/** The house settle-drain (the gated-fetch idiom): flush until the
+ *  write's observable fact holds, loud on a stall. */
+async function settleUntil(predicate: () => boolean): Promise<void> {
+  for (let i = 0; i < 50; i += 1) {
+    if (predicate()) return
+    await flushPromises()
+  }
+  throw new Error('the toggle write did not settle within the drain bound')
+}
+
+describe('the main-variant toggle sends assignment_set (T-173, over the REAL mock)', () => {
+  beforeEach(() => {
+    pinia = createPinia()
+    setActivePinia(pinia)
+    resetMockState(TOGGLE_PROFILE)
+  })
+
+  it('a click on an unassigned cell sends assignment_set(pid, iid, true, null) — the fold lands the main cell', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(NONE, ids)
+
+    const event = clickEvent(checkboxOf(wrapper))
+    expect(event.defaultPrevented).toBe(true)
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, null])
+    expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({
+      state: 'main',
+      variantId: ids.mainVariantId,
+      isEmpty: false,
+    })
+  })
+
+  it('a click on a main-assigned cell removes the assignment — enabled false, null', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    expect(await store.setAssignment(ids.projectId, ids.instructionId, true, null)).toEqual({
+      ok: true,
+    })
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(MAIN, ids)
+
+    const event = clickEvent(checkboxOf(wrapper))
+    expect(event.defaultPrevented).toBe(true)
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'none')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, false, null])
+  })
+
+  it('Space on the cell turns the assignment ON the same way (§11.3)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(NONE, ids)
+
+    const event = pressSpace(rootOf(wrapper).element)
+    expect(event.defaultPrevented).toBe(true)
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, null])
+  })
+
+  it('Space on the cell turns the assignment OFF the same way (§11.3)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    expect(await store.setAssignment(ids.projectId, ids.instructionId, true, null)).toEqual({
+      ok: true,
+    })
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(MAIN, ids)
+
+    const event = pressSpace(rootOf(wrapper).element)
+    expect(event.defaultPrevented).toBe(true)
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'none')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, false, null])
+  })
+
+  it('the empty main toggles off the same way (an assignment of the empty main is legal — D-13)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    expect(await store.setAssignment(ids.projectId, ids.instructionId, true, null)).toEqual({
+      ok: true,
+    })
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(MAIN, ids, { ...instruction, text: null })
+
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'none')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, false, null])
+  })
+
+  it('a variant-assigned cell toggles off the same way (the OFF arm covers every assigned arm)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    expect(await store.setAssignment(ids.projectId, ids.instructionId, true, null)).toEqual({
+      ok: true,
+    })
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(SPANISH, ids)
+
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'none')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, false, null])
+  })
+
+  it('the cell claims Space from ITSELF only — the checkbox Space fires no toggle from the keydown', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(NONE, ids)
+
+    const event = pressSpace(checkboxOf(wrapper))
+    expect(event.defaultPrevented).toBe(false)
+    await flushPromises()
+    expect(spy).not.toHaveBeenCalled()
+    expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({ state: 'none' })
+  })
+
+  it('a custom cell is out of the toggle: the flip is captured, nothing is sent (UI-010)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(CUSTOM, ids)
+
+    const event = clickEvent(checkboxOf(wrapper))
+    expect(event.defaultPrevented).toBe(true)
+    await flushPromises()
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('an unavailable column sends nothing — row 8 stays inert', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(MAIN, ids, instruction, 'unavailable')
+
+    clickEvent(checkboxOf(wrapper))
+    await flushPromises()
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('the seed demo world (no served ids) keeps the native flip — not captured, the activation lands', () => {
+    spyAssignmentSet()
+    const wrapper = mountCell(NONE)
+    const checkbox = checkboxOf(wrapper)
+    // happy-dom performs a checkbox's activation behaviour on .click()
+    // (a dispatched Event would not) — the flip itself is the pin's
+    // observable: the demo world's native visual behavior stays.
+    const event = activationClick(checkbox)
+    expect(event.defaultPrevented).toBe(false)
+    expect(checkbox.checked).toBe(true)
+  })
+
+  it('half the id pair inside a provider is a wiring bug — loud at mount (round-1 P2-3)', () => {
+    const ids = toggleWorld()
+    expect(() =>
+      mount(ToggleHarness, {
+        props: {
+          row: instruction,
+          project: project(),
+          assignment: NONE,
+          instructionId: ids.instructionId,
+        },
+        global: { plugins: [pinia, i18n] },
+      }),
+    ).toThrow('both ids ride together')
+  })
+
+  it('a refused write stays quiet: the send rides, the store keeps its state', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(NONE, {
+      instructionId: 'no-such-instruction',
+      projectId: 'no-such-project',
+    })
+
+    const rowsBefore = store.rows
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => wireSettled)
+    expect(spy.mock.calls[0]).toEqual(['no-such-project', 'no-such-instruction', true, null])
+    // The refusal's real facts: the store answered WriteOutcome without
+    // folding — no state replacement, no read failure marked.
+    expect(store.rows).toBe(rowsBefore)
+    expect(store.loadFailed).toBe(false)
+  })
+
+  it('ids without the actions provider is a wiring bug — loud at mount', () => {
+    expect(() =>
+      mount(MatrixCell, {
+        props: {
+          row: instruction,
+          project: project(),
+          assignment: NONE,
+          instructionId: 'instruction-x',
+          projectId: 'project-x',
+        },
+        global: { plugins: [i18n] },
+      }),
+    ).toThrow('matrix actions provider')
+  })
+
+  it('the live loop: the store-fed checkbox follows the fold — ON renders checked, a settled click turns OFF (round-1 P2-1)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = track(
+      mount(LiveHarness, {
+        props: {
+          row: instruction,
+          project: project(),
+          instructionId: ids.instructionId,
+          projectId: ids.projectId,
+        },
+        global: { plugins: [pinia, i18n] },
+        attachTo: document.body,
+      }),
+    )
+    expect(checkboxOf(wrapper).checked).toBe(false)
+
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    expect(checkboxOf(wrapper).checked).toBe(true)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, null])
+
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'none')
+    expect(checkboxOf(wrapper).checked).toBe(false)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[1]).toEqual([ids.projectId, ids.instructionId, false, null])
+  })
+
+  it('a click while a write is in flight is latched — one send, and the settled click acts on the truth (round-1 P2-4)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = track(
+      mount(LiveHarness, {
+        props: {
+          row: instruction,
+          project: project(),
+          instructionId: ids.instructionId,
+          projectId: ids.projectId,
+        },
+        global: { plugins: [pinia, i18n] },
+        attachTo: document.body,
+      }),
+    )
+    expect(checkboxOf(wrapper).checked).toBe(false)
+
+    // Two clicks dispatched before any microtask runs: the second must
+    // find the latch shut (the stale arm — still none — must not re-send).
+    clickEvent(checkboxOf(wrapper))
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, null])
+    expect(checkboxOf(wrapper).checked).toBe(true)
+
+    // The latch is open again: the settled click acts on the folded truth.
+    clickEvent(checkboxOf(wrapper))
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'none')
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[1]).toEqual([ids.projectId, ids.instructionId, false, null])
+    expect(checkboxOf(wrapper).checked).toBe(false)
+  })
+
+  it('a held Space writes once — the auto-repeat keydowns are guarded (round-1 P3-1)', async () => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const ids = toggleWorld()
+    const spy = spyAssignmentSet()
+    const wrapper = mountToggled(NONE, ids)
+
+    expect(pressSpace(rootOf(wrapper).element).defaultPrevented).toBe(true)
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state === 'main')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids.projectId, ids.instructionId, true, null])
+    // The key is STILL held: the post-settle auto-repeats must stay
+    // guarded — without the guard a repeat re-sends the STALE arm
+    // (here the ON: the prop is static, so the arm choice still reads
+    // none; the OFF-storm shape is the LiveHarness world below). The
+    // in-flight latch cannot stand in for this pin: it is open again
+    // by the time the repeat lands.
+    expect(pressSpaceRepeat(rootOf(wrapper).element).defaultPrevented).toBe(false)
+    await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(store.cellFor(ids.instructionId, ids.projectId).state).toBe('main')
   })
 })

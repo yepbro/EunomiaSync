@@ -30,6 +30,23 @@
 // available column), then focuses the select and calls its picker —
 // demo mechanics (app.js 1443–1456): `showPicker()` when the UA has
 // it, `click()` otherwise; no floating layer, no per-cell layer state.
+// THE MAIN-VARIANT TOGGLE (T-173, MAIN-001/MAIN-011, D-314): the
+// assign checkbox's click — and Space, native on the checkbox, claimed
+// by the cell from itself like the T-172 Enter rule — turns the
+// assignment on and off through the ONE MatrixActions object (T-153):
+// ON sends assignment_set with the wire's null = the active main, OFF
+// removes the row; the change lands in the DB right away, no file is
+// touched (MAIN-011/MAIN-029/OUT-010). The toggle is live exactly
+// when the cell carries the served id pair (optional props — the
+// T-171 facts posture; the matrix conversion T-212 feeds them), the
+// custom arms are excluded (UI-010's confirmed deletion; D-314
+// reading 4), a half id pair is a mount-time wiring error, a write in
+// flight latches the armed read (a double-click cannot re-send the
+// stale arm), and the DOM flip is always suppressed in the live world
+// so the checkbox never runs ahead of the store fold — the VISUAL
+// adoption (the checked binding following the fold) is the conversion
+// card's props mapping: the binding reads the assignment prop, which
+// tracks the store only once T-212 maps served facts into it.
 // BARE-MOUNT FALLBACK (D-294 reading 3): without a provider this cell
 // falls back to the same module singleton and renders its own
 // MatrixFloatingLayer instance (the DEV showcases and the component
@@ -44,12 +61,13 @@
 // absolutely-positioned virtual window) — and takes the OPTIONAL
 // `gridColumn` fact from the grid; without it (the bare-mounted
 // showcases and specs) the cell renders the pre-T-169 static markup.
-import { computed, inject, useTemplateRef, type CSSProperties } from 'vue'
+import { computed, inject, ref, useTemplateRef, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
 import { FloatingLayerKey, useFloatingLayer, type VariantEntry } from './floating'
 import { PROJ_W, ROW_H } from './grid-metrics'
 import { deriveCellState, cellStateLabel } from './cell-state'
+import { matrixActionsKey } from '../../stores/matrix/actions'
 import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
@@ -62,6 +80,17 @@ const props = defineProps<{
   /** This cell's assignment (the seed matrix's cell). */
   readonly assignment: Assignment
   /**
+   * The served ids (T-173, D-314 reading 3 — the T-171 optional-facts
+   * posture): the pair the toggle addresses the wire by (ids, never
+   * names). Absent until the matrix conversion feeds them (T-212 —
+   * the grid is seed-fed today), so the seed demo's checkbox keeps
+   * its native visual flip; with them the assign checkbox and the
+   * cell's own Space send the toggle through MatrixActions. BOTH ids
+   * ride together — a half pair inside a provider throws at mount.
+   */
+  readonly instructionId?: string
+  readonly projectId?: string
+  /**
    * The column's grid fact (T-169): the ABSOLUTE column index (for
    * aria-colindex; 0-based, the grid adds the two pinned columns) and
    * the content x of the column's left edge. Present for every
@@ -72,6 +101,28 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+
+/**
+ * The actions owner (optional inject — the floating-layer fallback
+ * posture): bare mounts (the T-172 battery, the DEV showcases) carry
+ * no ids and never reach it; a cell carrying ids without a provider
+ * is a wiring bug and fails loudly here, at the earliest observable
+ * moment (the actions module's own outside-the-provider ruling).
+ */
+const actions = inject(matrixActionsKey)
+if ((props.instructionId !== undefined || props.projectId !== undefined) && actions === undefined) {
+  throw new Error('MatrixCell carries served ids but sits outside the matrix actions provider')
+}
+if (
+  actions !== undefined &&
+  (props.instructionId === undefined) !== (props.projectId === undefined)
+) {
+  // The round-1 P2-3 fix: a half pair inside a provider is a wiring
+  // slip the next card can make — silent demo-world degradation (a
+  // native flip with no write) is exactly the inert-click posture the
+  // actions module forbids; fail at the earliest observable moment.
+  throw new Error('MatrixCell carries half the served id pair — both ids ride together')
+}
 
 /**
  * The ONE derived state (D-311): everything below reads it — the
@@ -188,6 +239,89 @@ const togglePopover = (): void => {
 }
 
 /**
+ * The write-in-flight latch (the round-1 P2-4 fix — the one-cell form
+ * of the flow layer's inFlight idiom): the toggle reads pre-fold props,
+ * so a click dispatched while a write is out would re-send the STALE
+ * arm (a double-click's undo lands as a duplicate of the first send).
+ * The latch skips armed reads until the send settles — both arms: the
+ * fold and the quiet refusal alike.
+ */
+const toggleInFlight = ref(false)
+
+/**
+ * The toggle's armed read (D-314 reading 4): BOTH served ids present,
+ * an available column (row 8's cells are inert by their own shape),
+ * no write in flight, and a toggleable arm — `none` (click assigns
+ * the ACTIVE main) or the main/variant/empty arms (click clears the
+ * cell). The custom pair (rows 4/5) is out of the toggle's reach:
+ * unchecking would remove the whole assignment row — per-project
+ * custom text included — and UI-010 reserves that deletion for a
+ * confirmed flow (the custom-editor card's; its action stubs stay).
+ */
+const toggleArmed = computed(
+  () =>
+    props.instructionId !== undefined &&
+    props.projectId !== undefined &&
+    !cell.value.unavailable &&
+    !toggleInFlight.value &&
+    (cell.value.kind === 'none' ||
+      cell.value.kind === 'main' ||
+      cell.value.kind === 'variant' ||
+      cell.value.kind === 'empty'),
+)
+
+/**
+ * The toggle's send (MAIN-001/MAIN-011): through the ONE MatrixActions
+ * object — ON assigns the wire's active main (`assignVariant` with
+ * null; the backend resolves the current main in its own transaction),
+ * OFF removes the assignment. The ids are non-null by `toggleArmed`'s
+ * own shape; the defensive provider branch keeps the wiring contract
+ * loud if the setup guard above ever moves.
+ */
+const toggleAssignment = (): void => {
+  const instructionId = props.instructionId
+  const projectId = props.projectId
+  if (instructionId === undefined || projectId === undefined) return
+  if (actions === undefined) {
+    throw new Error('MatrixCell toggle outside the matrix actions provider')
+  }
+  toggleInFlight.value = true
+  const write =
+    cell.value.kind === 'none'
+      ? actions.cell.assignVariant(instructionId, projectId, null)
+      : actions.cell.removeAssignment(instructionId, projectId)
+  // The latch clears on BOTH arms. A rejection here is a mapper or
+  // contract bug (the store answers WriteOutcome for every wire
+  // refusal) — it propagates as an unhandled rejection, loud in the
+  // console, and the latch still clears.
+  void write.finally(() => {
+    toggleInFlight.value = false
+  })
+}
+
+/**
+ * The assign checkbox's click (MAIN-001; Space rides the same click —
+ * the checkbox's native activation synthesizes it, §11.3's "Space
+ * toggles the checkbox natively"). The demo world (no served ids)
+ * returns before touching the event: the seed's native visual flip
+ * stays exactly what it was. The live world owns the DOM flip —
+ * preventDefault keeps the checkbox from running ahead of the store:
+ * the checked binding re-renders from the assignment prop once the
+ * conversion card maps served facts into it (the round-1 P2-1
+ * qualification — until then the write's visible truth is the store,
+ * and the store's fold/refusal contract is what this component
+ * promises), a refusal leaves the visual where it was (the checkbox
+ * never lies). A disarmed arm (custom, row 8, in flight) is captured
+ * the same way and does nothing.
+ */
+const onAssignClick = (event: Event): void => {
+  if (props.instructionId === undefined || props.projectId === undefined) return
+  event.preventDefault()
+  if (!toggleArmed.value) return
+  toggleAssignment()
+}
+
+/**
  * Enter opens the select's variant picker (§11.3; D-311 reading 3).
  * The cell claims the key only from ITSELF or its assign checkbox —
  * the demo's guard (app.js 1431–1432): a button's Enter keeps its
@@ -196,12 +330,31 @@ const togglePopover = (): void => {
  * on purpose; focusing it would trip the picker's refusal). Demo
  * mechanics: focus the select, then `showPicker()` when the UA has
  * it, `click()` otherwise.
+ *
+ * SPACE (§11.3 "Turn an assignment on or off"; D-314 reading 3): the
+ * cell claims it from ITSELF only — the assign checkbox's own Space
+ * keeps its native activation (the synthesized click carries the
+ * toggle through `onAssignClick` exactly once), a button's or the
+ * select's Space keeps its native behavior. The roving-focus grid is
+ * the keyboard card's (T-175): the frozen demo rides the roving
+ * tabindex over the CHECKBOXES, whose native activation is the toggle
+ * path there — this cell-root rule serves a cell-focused grid only if
+ * the keyboard card chooses one (the card brief's mandated posture;
+ * auto-repeat guarded so a held Space stays one write).
  */
 const onCellKeydown = (event: KeyboardEvent): void => {
-  if (event.key !== 'Enter') return
+  if (event.key !== 'Enter' && event.key !== ' ') return
   const target = event.target
   const cellEl = event.currentTarget
   if (!(target instanceof HTMLElement) || !(cellEl instanceof HTMLElement)) return
+  if (event.key === ' ') {
+    if (event.repeat) return
+    if (target !== cellEl) return
+    if (!toggleArmed.value) return
+    event.preventDefault()
+    toggleAssignment()
+    return
+  }
   if (target !== cellEl && !target.classList.contains('assign')) return
   if (!activeSelect.value || cell.value.unavailable) return
   const select = cellEl.querySelector('.variant-select')
@@ -260,6 +413,7 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
         :checked="cell.kind !== 'none'"
         :disabled="cell.unavailable"
         :aria-label="accessibleName"
+        @click="onAssignClick"
       />
       <!-- Inline variant select on an assigned cell (MAIN-001); a
            custom cell shows the DISABLED "Custom" select (§11.2 rows
