@@ -33,11 +33,12 @@
     "statusLine": "Settings are applied immediately — there is no Save button.",
     "loading": "Loading settings…",
     "error": {
-      "backupRetention": "Backup limit: an integer from 1 to 200 (§6.5).",
-      "scanDepth": "Scan depth: an integer from 1 to 20 (§6.5).",
+      "numberRange": "{label}: an integer from {min} to {max} (§6.5).",
       "historyRevisions": "Versions per entity: an integer from 10 to 1000 (§6.5).",
       "logEntries": "Log entries: an integer from 1000 to 100000 (§6.5).",
-      "logDays": "Log days: an integer from 7 to 3650 (§6.5)."
+      "logDays": "Log days: an integer from 7 to 3650 (§6.5).",
+      "exclusionEmpty": "Enter a folder name — empty or whitespace-only names are not allowed.",
+      "exclusionDuplicate": "\"{name}\" is already in the excluded list."
     },
     "close": "Close"
   }

@@ -61,7 +61,7 @@
       "syncPending": "Unsynced changes (MAIN-026)",
       "syncPendingHint": "The seed's dirty projects; Run sync is inert — the run is the sync card's.",
       "settings": "Settings (DEF-001…005)",
-      "settingsHint": "The real window over the mock IPC: the Defaults section applies its changes live; the other sections stay skeleton until their cards (T-207/T-208/T-209).",
+      "settingsHint": "The real window over the mock IPC: the Defaults/Backups/Scanning sections apply their changes live; Logs and Updates stay skeleton until their cards (T-208/T-209).",
       "activity": "Activity (LOG-001…006)",
       "activityHint": "The live window over the mock fixtures (T-213): the four filters re-run the activity_list query; the filter model survives reopenings.",
       "help": "Help (HLP-001…005)",

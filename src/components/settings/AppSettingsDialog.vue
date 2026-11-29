@@ -42,38 +42,45 @@ export type AppSettingsResult = 'close'
 //   renders in the error region (the store fabricates no defaults,
 //   D-284) and reopening retries.
 //
-// - THE DEFAULTS DRAFT: seeded once per opening from the opening
-//   read's answer, then the section folds SchemeFields' emissions
-//   into it. The draft exists because consecutive control changes
-//   across an in-flight save must not lose changes (the D-304
-//   same-tick caveat's async twin): the fold lands synchronously,
-//   each commit saves the WHOLE draft group.
+// - THE DRAFTS (the fold targets, one per EDITABLE group): seeded
+//   once per opening from the opening read's answer — the defaults
+//   group (T-206), the Backups retention scalar and the Scanning
+//   group (T-207) — then each section folds its emissions into its
+//   draft (the M4 field holds the typed text locally and emits only
+//   valid values; the Scanning section folds whole scan groups). The
+//   drafts exist because consecutive control changes across an
+//   in-flight save must not lose changes (the D-304 same-tick
+//   caveat's async twin): the fold lands synchronously, each commit
+//   saves the WHOLE drafted map. ONE serialized loop serves all
+//   three groups — a per-section loop would race two `settings_set`
+//   writes, which the serialization exists to prevent. The number
+//   fields' §6.5 ranges come from the imported `settingNumberRanges`
+//   table — never the DEV seed (the T-212 boundary; D-284's recorded
+//   purpose for the range table).
 //
-// - APPLY-ON-CHANGE, SERIALIZED: one save in flight; a fold during
-//   flight marks a pending convergence, and when the flight settles
-//   the loop re-saves — the follow-up save diffs against the
-//   freshly installed map, so it carries only the true delta. A fold
-//   that converges back onto the installed map (revert-and-reapply
-//   inside one flight) is a NO-OP ask: the iteration skips the dial —
-//   the store refuses empty diffs, and calling would be the caller
-//   bug its alarm names. A refusal renders the §7.10 envelope in
-//   BaseModal's error region; the region clears on every new ask
-//   (the T-160 posture); the store touches nothing on refusal
-//   (DEF-001's "the previous value stays") while the draft keeps the
-//   user's value visible. No control rests and the window closes
-//   freely mid-save: the wire commits regardless; the store's
-//   install follows the generation gate (a reopen's read supersedes
-//   a still-in-flight save's install — the reopened window's draft
-//   then seeds from the wire's truth, see the opening load above),
-//   and this window never calls hide() programmatically (no
-//   stale-tail hazard).
+// - APPLY-ON-CHANGE, SERIALIZED: one save in flight for the WHOLE
+//   window; a fold during flight marks a pending convergence, and
+//   when the flight settles the loop re-saves — the follow-up save
+//   diffs against the freshly installed map, so it carries only the
+//   true delta. A fold that converges back onto the installed map
+//   (revert-and-reapply inside one flight) is a NO-OP ask: the
+//   iteration skips the dial — the store refuses empty diffs, and
+//   calling would be the caller bug its alarm names. A refusal
+//   renders the §7.10 envelope in BaseModal's error region; the
+//   region clears on every new ask (the T-160 posture); the store
+//   touches nothing on refusal (DEF-001's "the previous value
+//   stays") while the draft keeps the user's value visible. No
+//   control rests and the window closes freely mid-save: the wire
+//   commits regardless; the store's install follows the generation
+//   gate (a reopen's read supersedes a still-in-flight save's
+//   install — the reopened window's draft then seeds from the wire's
+//   truth, see the opening load above), and this window never calls
+//   hide() programmatically (no stale-tail hazard).
 //
-// - THE OTHER SECTIONS stay the T-367 skeleton (T-207/T-208/T-209's
-//   cards) with their value props re-plugged from the store's
-//   settled values and the imported `settingNumberRanges` table —
-//   never the DEV seed (the T-212 boundary; D-284's recorded purpose
-//   for the range table). The number sections get the clean error
-//   state (null): the range-error arm is T-207's behavior card.
+// - THE OTHER SECTIONS stay the T-367 skeleton (T-208/T-209's cards)
+//   with their value props re-plugged from the store's settled
+//   values — Logs' number fields keep the clean error state (null):
+//   their range-error arm is T-208's card.
 //
 // DEF-005 needs no code: the UI provides no path from the defaults
 // section that mutates existing projects — the section's writes go
@@ -85,6 +92,7 @@ import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
 import type { AppErrorWire } from '../../ipc'
 import { useSettingsStore } from '../../stores/settings/store'
+import { toChanges } from '../../stores/settings/mappers'
 import { settingNumberRanges, type Settings } from '../../stores/settings/types'
 import SettingsDefaultsSection from './SettingsDefaultsSection.vue'
 import SettingsBackupsSection from './SettingsBackupsSection.vue'
@@ -119,14 +127,21 @@ const store = useSettingsStore()
  */
 onMounted(async () => {
   await store.load()
-  // Only a SUCCESSFUL read seeds the draft: over a failed read the
+  // Only a SUCCESSFUL read seeds the drafts: over a failed read the
   // cached map stays in the store but the window shows no controls —
   // showing the cache would claim a freshness the failed read just
   // denied, and a stale-cache edit would write stale members back
   // over the wire's newer values (the revert hazard through the
-  // failure door). Reopening retries.
+  // failure door). Reopening retries. The seeds COPY their groups
+  // (the drafts own their objects and lists — a fold must never
+  // mutate the store's installed map in place).
   if (store.values !== null && !store.loadFailed) {
     defaultsDraft.value = { ...store.values.default }
+    backupDraft.value = store.values.backup.retention
+    scanDraft.value = {
+      maxDepth: store.values.scan.maxDepth,
+      excludeNames: [...store.values.scan.excludeNames],
+    }
   }
 })
 
@@ -141,42 +156,52 @@ let saving = false
 let pendingFold = false
 
 /**
- * The defaults draft — the fold target of the section's commits,
- * seeded per opening from the opening read (onMounted above). It is
- * the mutation surface: the store installs what this window saves.
+ * The defaults draft — the fold target of the Defaults section's
+ * commits, seeded per opening from the opening read (onMounted above).
+ * It is the mutation surface: the store installs what this window
+ * saves.
  */
 const defaultsDraft = ref<Settings['default'] | null>(null)
 
 /**
- * Whether one §6.5 default group equals another, member by member
- * (the convergence guard: a fold that lands back on the in-flight
- * save's own value is a no-op ask, not a save).
+ * The Backups fold target: the drafted retention (T-207). The M4
+ * field holds the typed text locally and emits only a valid integer;
+ * the emission folds here.
  */
-function sameDefaults(a: Settings['default'], b: Settings['default']): boolean {
-  return (
-    a.scheme === b.scheme &&
-    a.baseName === b.baseName &&
-    a.extraLocal === b.extraLocal &&
-    a.extraLocalPos === b.extraLocalPos &&
-    a.extraProject === b.extraProject &&
-    a.extraProjectPos === b.extraProjectPos
-  )
-}
+const backupDraft = ref<number | null>(null)
 
 /**
- * Folds the section's group into the draft and applies it: the ask
- * clears the error region, and the save loop runs the store's save —
- * once now, once more per fold that arrived during a flight (the
- * follow-up diffs against the freshly installed map, so only the
- * true delta travels). A fold that converges back onto the
- * installed map is a no-op ask: the iteration skips the dial (the
- * store refuses empty diffs — calling would be the caller bug its
- * alarm names) and ends the loop. A refusal renders and ends the
- * loop unless another fold arrived; the store's values stay
- * untouched either way (the store's own posture).
+ * The Scanning fold target: the drafted scan group (T-207) — the
+ * depth and the excluded names fold here synchronously, so
+ * consecutive edits across an in-flight save never compose from a
+ * stale map (the D-304 async-twin hazard: a fold that reads the
+ * store's map mid-flight reverts the member that save is carrying).
  */
-async function commitDefaults(next: Settings['default']): Promise<void> {
-  defaultsDraft.value = next
+const scanDraft = ref<Settings['scan'] | null>(null)
+
+/** Whether every draft has seeded (the loading line hides on the
+ * first fold target that exists; the sections render on all three). */
+const seeded = computed(
+  () => defaultsDraft.value !== null && backupDraft.value !== null && scanDraft.value !== null,
+)
+
+/**
+ * The serialized ask behind every section's commit: the ask clears
+ * the error region, folds the CURRENT drafts into the next map and
+ * runs the save loop — once now, once more per fold that arrived
+ * during a flight (the follow-up diffs against the freshly installed
+ * map, so only the true delta travels). A fold that converges back
+ * onto the installed map is a no-op ask: the iteration runs the
+ * STORE'S OWN diff walk (`toChanges` — one schema walk, the same
+ * function the save dial uses; a hand-written member-by-member copy
+ * would drift the moment a future editable group joins the window
+ * without joining the copy) and SKIPS the dial on an empty diff —
+ * the store refuses empty diffs, and calling would be the caller bug
+ * its alarm names. A refusal renders and ends the loop unless
+ * another fold arrived; the store's values stay untouched either way
+ * (the store's own posture).
+ */
+async function ask(): Promise<void> {
   if (saving) {
     pendingFold = true
     return
@@ -188,16 +213,52 @@ async function commitDefaults(next: Settings['default']): Promise<void> {
       pendingFold = false
       const values = store.values
       // Unreachable through this window (the body renders only on a
-      // settled map): the loud guard is the store's own
-      // save-before-load alarm's twin, not a silent skip.
-      if (values === null || defaultsDraft.value === null) return
-      if (sameDefaults(values.default, defaultsDraft.value)) break
-      const outcome = await store.save({ ...values, default: defaultsDraft.value })
+      // settled map, and every fold target seeds with it): the loud
+      // guard is the store's own save-before-load alarm's twin, not
+      // a silent skip.
+      if (
+        values === null ||
+        defaultsDraft.value === null ||
+        backupDraft.value === null ||
+        scanDraft.value === null
+      ) {
+        return
+      }
+      const next: Settings = {
+        ...values,
+        default: defaultsDraft.value,
+        backup: { retention: backupDraft.value },
+        scan: scanDraft.value,
+      }
+      // The convergence skip: the store's own diff walk — an empty
+      // diff is a no-op ask (a fold that converged back onto the
+      // in-flight save's own value), and dialing it would be the
+      // caller bug the store's empty-diff alarm names.
+      if (toChanges(values, next).length === 0) break
+      const outcome = await store.save(next)
       if (!outcome.ok) saveError.value = outcome.error
     } while (pendingFold)
   } finally {
     saving = false
   }
+}
+
+/** Folds the Defaults section's group into its draft and asks. */
+async function commitDefaults(next: Settings['default']): Promise<void> {
+  defaultsDraft.value = next
+  await ask()
+}
+
+/** Folds the Backups section's retention into its draft and asks. */
+async function commitBackup(retention: number): Promise<void> {
+  backupDraft.value = retention
+  await ask()
+}
+
+/** Folds the Scanning section's group into its draft and asks. */
+async function commitScan(next: Settings['scan']): Promise<void> {
+  scanDraft.value = next
+  await ask()
 }
 
 /** The error region's one envelope: a save refusal, else the opening
@@ -232,25 +293,27 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<AppSettingsRes
              only from a successful read; the store fabricates no
              defaults, D-284) and the error region above carries the
              envelope. -->
-        <p
-          class="ps-hint set-loading"
-          aria-live="polite"
-          :hidden="defaultsDraft !== null || store.loadFailed"
-        >
+        <p class="ps-hint set-loading" aria-live="polite" :hidden="seeded || store.loadFailed">
           {{ t('settings.loading') }}
         </p>
-        <template v-if="defaultsDraft !== null && store.values !== null">
+        <template
+          v-if="
+            defaultsDraft !== null &&
+            backupDraft !== null &&
+            scanDraft !== null &&
+            store.values !== null
+          "
+        >
           <SettingsDefaultsSection :defaults="defaultsDraft" @commit="commitDefaults" />
           <SettingsBackupsSection
-            :value="store.values.backup.retention"
+            :retention="backupDraft"
             :range="settingNumberRanges.backupRetention"
-            :error="null"
+            @commit="commitBackup"
           />
           <SettingsScanningSection
-            :depth="store.values.scan.maxDepth"
+            :scan="scanDraft"
             :range="settingNumberRanges.scanDepth"
-            :error="null"
-            :exclude-names="store.values.scan.excludeNames"
+            @commit="commitScan"
           />
           <SettingsLogsSection
             :revisions="store.values.history.maxRevisions"

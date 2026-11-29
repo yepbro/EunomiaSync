@@ -49386,3 +49386,355 @@ pre-existing warnings), `pnpm format:check`, `pnpm typecheck`, `pnpm test`
 (1682 passed / 67 files; the base at the branch point measured 1651/66 by
 a stash run). No cargo — the diff touches no Rust file. No third round
 per the house rule. (T-211, D-319 — the record is closed.)
+
+### D-322 — T-207: the Settings Backups and Scanning sections go live — the ONE M4 number field with the §6.5 boundary validation and per-field error states, the editable excluded-names chip list, and the window's serialized ask generalized over the three editable drafts — 2026-11-29
+
+Problem: the window's Backups and Scanning sections were the T-367
+skeleton re-plugged inert (D-317 reading 5) — static number inputs fed
+the settled values with the clean error state (`:error="null"`; the
+range-error arm was D-317's recorded hand-off to this card), and the
+excluded names rendered as display-only chips. The card's M4 ruling
+(the 2026-11-26 architecture review): ONE `SettingNumberField.vue`
+(label, range, hint, v-model of the stored value) holding the typed
+value LOCALLY, validating the range, showing the error, emitting the
+application; the error state PER-FIELD independent (DEF-001…004).
+Ranges from the store's `settingNumberRanges` table (D-284's recorded
+purpose; D-317's reading 5 already serves it to the sections). The
+AC's oracle: component tests of the VALUE BOUNDARIES.
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- **ONE serialized ask for the WHOLE window (the D-317 machinery
+  generalized, not forked).** The two new fold targets —
+  `backupDraft` (the retention scalar) and `scanDraft` (the scan
+  group) — join `defaultsDraft` as folds into the SAME loop
+  (`saving`/`pendingFold` shared; the landed `commitDefaults`' body
+  moved into one `ask()` behind three thin commit handlers). A
+  per-section loop would race two `settings_set` writes — the
+  single-user UI's serialization exists to prevent exactly that; the
+  store's generation gate would mask the race's symptoms, not the
+  cause. The convergence skip widened to `sameSettings` (the defaults
+  six members + the retention + the scan depth and element-wise
+  names — the groups this window edits; the inert groups are equal
+  by construction). All the landed D-317 pins stayed green through
+  the generalization (the delta pin, the converged no-op pin, the
+  refusal posture, the seeding family), and the new scan-group pins
+  ride the same machinery.
+- **The M4 contract is exactly the card's four members; the error
+  text composes from ONE key.** `SettingNumberField.vue` takes
+  (label, range, hint) + `defineModel<number>()` — no error prop
+  (the error is the component's own business, per the ruling). The
+  sentence composes at render time from
+  `settings.error.numberRange` (`{label}/{min}/{max}` named params)
+  over the VISIBLE label — the demo composes the same sentence at
+  runtime (`app.js wireSetNumber`:
+  `` `${label}: an integer from ${min} to ${max} (§6.5).` ``), and
+  the spec pins "an inline error", not a sentence (DEF-001). The
+  wording consequence, taken consciously: the composed sentence
+  names the field by its visible label ("Backups kept per file: …")
+  where the skeleton's retired per-field keys used shorter names
+  ("Backup limit: …") — one component with one label cannot carry
+  two names, and the visible label is what an SR user hears as the
+  field's name. THE RETIRED KEYS: `settings.error.backupRetention`
+  and `settings.error.scanDepth` die (their only consumers were the
+  two sections this card reworks); the three Logs keys STAY —
+  `SettingsLogsSection` renders them until T-208 adopts the shared
+  field (its range-error arm is T-208's card; no churn in a
+  not-mine surface).
+- **The typed draft is the field's own, initialized once, never
+  watched back.** The draft tracks the RAW TEXT (v-model's number
+  coercion was rejected in implementation: `type="number"`'s
+  `looseToNumber` would turn an invalid draft into a number/NaN and
+  lose the very text the error state must show — the input binds
+  `:value="draft"` and the handler reads its own target, the
+  EditorFields `@input` shape). Initialization happens at mount from
+  the prop; no watcher: every opening is a fresh mount (the demo's
+  `loadSettingsUI` re-sync IS this initialization), and the only
+  mid-opening model changes are this window's own save/refusal,
+  where the user's typed value must stay visible (the control shows
+  the intent, D-317's recorded posture). An invalid draft emits
+  NOTHING — the store is unreachable from it (the AC's
+  typed-local-value posture); a valid integer equal to the stored
+  value emits nothing either (no-op asks are the convergence guard's
+  business, not the field's emissions). Zero is refused by the
+  backup range itself — the «ноль запрещён» sentence is §6.5's own
+  range (1–200), BKP-005's pin.
+- **Scan edits fold WHOLE groups composed from the DRAFT.** The
+  Scanning section renders + commits (the Defaults-section posture:
+  no state beyond the add row's typed text); every edit — a valid
+  depth emission or a names add/remove — emits the whole next
+  `{maxDepth, excludeNames}` pair, and the fold lands in
+  `scanDraft` synchronously. The composition reads the SECTION'S
+  PROP (the draft), never `store.values`: a fold that reads the
+  store's map mid-flight reverts the sibling member that save is
+  carrying (the D-304 async-twin hazard; mutation M9 reproduces the
+  lost change — it reddens the three fold-family pins AND the
+  gated-flight pin, the composition being wrong in every case, not
+  only the concurrent one).
+- **The exclusions UX is the demo verbatim** (DEF-001's own
+  sentence): add via the button or Enter, remove via the chip's
+  cross, "empty values and duplicates are rejected". The add is
+  trimmed, non-empty (whitespace-only hits the same rejection arm —
+  the demo trims first), exact-match duplicates rejected (the demo's
+  `includes`; the spec names no case-folding and the scan matching
+  itself is backend business); the error clears on the next input
+  (the demo's `setFieldError`-on-input); a successful add clears the
+  row, drops the error and refocuses the input (the demo verbatim).
+  Enter in the input adds AND is `.prevent`ed — the form's implicit
+  submitter is Close, and the Enter-add must not close the dialog
+  (the demo's `setForm` keydown covers every text input; the
+  exclusions input is the window's only one, so the scoped handler
+  is the same contract). The pin asserts the dispatched event's
+  `defaultPrevented` AND the dialog staying open — the honest pair
+  in any DOM, since happy-dom's implicit-submit behavior is not the
+  oracle to lean on. Removal is the demo's splice-by-index (the row
+  IS its list position; index-keyed stateless rows — the add rejects
+  duplicates, so the rows are stable in practice, and the index
+  keeps the exact-splice semantics even under a hypothetical stored
+  duplicate). The add row's error is a discriminated union
+  (`{kind:'empty'} | {kind:'duplicate', name}`) — the message
+  composes from two catalog keys (`exclusionEmpty`,
+  `exclusionDuplicate` with the `{name}` param; the demo's two
+  sentences verbatim).
+- **The ranges ride the one table; the wire re-validates on write.**
+  The sections take `range` props served from the window's
+  `settingNumberRanges` import (D-317's re-plug shape); the field
+  validates against the prop for the UI arm. The store does not
+  duplicate the write-path checks (D-284's recorded posture): the
+  frontend range table and the backend's `SettingValue::from_json`
+  are the same §6.5 source's two consumers, and a refused write
+  still has the window's §7.10 envelope surface (the D-317 refusal
+  pins).
+
+Tests: +26 over the base tree (the base f2ddef5 runs 1667/67 —
+measured with a `git stash -u` full run; D-317's recorded 1647 was
+its landing tree, the review-round pins landed after it). The battery
+lands in two files:
+
+- `src/components/settings/SettingNumberField.spec.ts` (NEW, 15
+  pins): the §6.5 boundary battery over the REAL range table
+  (`describe.each` over backupRetention and scanDepth — min and max
+  APPLY, min−1 and max+1 REFUSE with the composed sentence spelled
+  as an independent literal, aria-invalid flipping), the rendered
+  contract (label, hint, the min/max/step attributes, the value),
+  the typed-local-value posture (the non-integer draft stays in the
+  input while the model keeps the stored value; the cleared field is
+  refused; "07" emits 7 canonically; an equal draft is no
+  application; the error clears when a valid value returns), and the
+  per-field independence pin (two mounts: one field's invalid draft
+  never dims the other, and the other's valid edit leaves the first
+  field's error standing).
+- `src/components/settings/AppSettingsDialog.spec.ts` +11 (over the
+  REAL mock IPC): the window-level boundary pins (the backup limit's
+  0→refused with the wire keeping 10 / 1→'1' / 200→'200' /
+  201→refused staged in one pin; the scan depth's 20→'20' / 21→
+  refused / 1→'1' / 0→refused), the window-level per-field
+  independence pin (the retention's invalid draft + the depth's
+  valid apply in the same window, then the inverse), the
+  invalid-draft-no-dial pin (0 / 5.5 / empty — no `settings_set`
+  call, the wire and the store keep 10, the input keeps the typed
+  text; then 50 applies as exactly the one canonical change), the
+  settled seven-chip render, the Add-button arm (the trimmed name,
+  the canonical wire list, the input cleared, the one-key diff), the
+  Enter arm (defaultPrevented + the add lands + the dialog stays
+  open), the empty/whitespace rejection pin, the duplicate rejection
+  pin naming the name + the error-clears-on-next-input half, the
+  cross-removal pin (the wire list updates), and the scan-group
+  gated-flight pin (the add dials a held save; the depth folds
+  during the flight; the follow-up save carries ONLY the
+  `scan.max_depth` delta and the wire KEEPS the added name — the
+  draft-composition proof).
+
+Mutation battery M1–M12 — each red at its named oracles on the
+pristine tree (snapshots taken after the last accepted edit;
+`cmp` + `sha256sum -c` verified after every restore; cp-from-pristine,
+never `git checkout --`):
+
+- (M1) the field's range check dropped (empty/non-integer kept,
+  out-of-range now emits) → 10 red: the four battery refuse pins,
+  the clears-on-valid pin, both independence pins, the window's two
+  boundary pins, the window independence pin, the no-dial pin.
+- (M2) the emission sends the raw text
+  (`model.value = raw as unknown as number`) → 12 red: every
+  APPLIES pin (the four battery accepts, the canonical-"07" pin,
+  the clears-on-valid pin, both independence pins, the window's two
+  boundary pins, the no-dial pin's valid half, the gated-flight
+  pin — the string travels, the mock's validator refuses, the
+  delta never lands); the refuse pins stay green.
+- (M3) the field's error never shows (the invalid branch keeps the
+  flag false) → 11 red: every error-VISIBILITY assertion (the four
+  battery refuse pins, the two posture pins, the clears-on-valid
+  pin, both independence pins, the window's two boundary pins, the
+  window independence pin); the no-dial pin stays green (the
+  no-dial posture is M1's family — the guard is independent of the
+  rendering).
+- (M4) the error flag shared across instances (a `globalThis`
+  module-global instead of per-setup state) → exactly 2 red: the
+  field-level and window-level independence pins, nothing else.
+- (M5) the add's duplicate check dropped → exactly the duplicate
+  pin.
+- (M6) the add's empty check dropped → exactly the empty/
+  whitespace pin.
+- (M7) the Enter `.prevent` dropped → exactly the Enter pin
+  (`defaultPrevented` false).
+- (M8) the cross's `@click` binding dropped → exactly the
+  removal pin.
+- (M9) the scan fold recomposes the names from the store map (the
+  stale-map composition) → 4 red: the gated-flight pin (the named
+  oracle — the follow-up save re-sends the stale list, the wire
+  loses the added name) plus the three immediate fold-family pins
+  (add/add-Enter/remove — the composition is wrong in every case:
+  the store installs only after the save settles).
+- (M10) the scan arm dials its own save, bypassing the shared ask →
+  exactly the gated-flight pin (the un-serialized fold dials while
+  the first save is in flight — two calls before the release).
+- (M11) the error-clear-on-input dropped → exactly the duplicate
+  pin's clear-on-input half.
+- (M12) the add's trim dropped → 2 red: the trim arm of the Add pin
+  and the whitespace-only arm of the empty pin (both trim-family
+  oracles).
+
+Checks, final tree, all exit 0, gated on the real exit codes: lint
+(0 errors; 13 warnings — all the tolerated one-component-per-file
+harness class, measured identical on the base tree), format:check,
+typecheck, test (1693 passed, 68 files; the base 1667/67, delta +26
+= the two new suites' pins). No cargo — the diff touches no Rust
+file. Docs trued in the same change (rule 11): the DEV showcase's
+header comment and the `dev.showcase.settingsHint` string (Backups/
+Scanning now live; Logs/Updates stay skeleton until T-208/T-209);
+the two sections' and the window's header comments re-written for
+the live posture. Catalog edits (all in `settings.json`, this card's
+family catalog): added `error.numberRange`, `error.exclusionEmpty`,
+`error.exclusionDuplicate`; retired `error.backupRetention` and
+`error.scanDepth` (the two converted fields; the three Logs error
+keys stay for the T-208 consumer). Readings and this battery in
+DECISIONS.md (T-207, D-322). Review rounds append to D-322 and the
+commit message by amend.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 4×P3; the reviewer verified the M4 one-component
+ruling by grep (the only type="number" inputs outside the shared
+field are the Logs skeleton's three inert displays), the one-save-
+path claim, the ranges against §6.5, the i18n key liveness, the
+frozen zones, the D-317 pin integrity, ran both changed suites green
+in a throwaway archive copy and probed two behaviors at runtime; a
+30 s timeout in the untouched frozen MatrixGrid.spec.ts under the
+copy's load re-ran green standalone — recorded, not a regression;
+report /tmp/opencode/t-207/review-r1.md). Dispositions:
+
+- **P2-1 TAKEN** — Enter in either live number field would submit
+  the form(method="dialog") and close the window: the field's input
+  had no keydown guard, the implicit submitter is Close, and the
+  reading that "the exclusions input is the window's only text
+  input" conflated text-input with text-entry field (number inputs
+  are implicit-submission fields too). The demo's own rule is
+  broader — `setForm`'s keydown prevents Enter on EVERY
+  non-radio/checkbox input — and the repo carries the identical
+  precedent (HelpDialog.vue's round-1 P2-1 record). FIX: the bare
+  `@keydown.enter.prevent` modifier on the shared field's input
+  (Enter applies nothing there — the value has already applied on
+  input); the Scanning section's Enter-add unchanged. New pins: the
+  field-level Enter-prevention pin (defaultPrevented on a dispatched
+  cancelable Enter) and the window-level pin (defaultPrevented AND
+  the dialog staying open AND the wire untouched). Mutation M13
+  (the `.prevent` dropped) reddens exactly those two pins.
+- **P2-2 TAKEN (the reviewer's option a)** — the field-level
+  "an equal draft is no application" pin could not fail and the
+  `if (parsed !== model.value)` guard was dead code: Vue's useModel
+  setter swallows an emission equal to the local (prop) value
+  (reviewer-verified by probe: the guard replaced with an
+  unconditional assignment left 15/15 field pins green — the emit
+  never happens). FIX: the guard deleted (the assignment now
+  unconditional, commented with the framework fact), the field-level
+  pin deleted. The equal-value no-op is guaranteed at TWO still-
+  falsifiable layers: the useModel swallow (the framework fact,
+  recorded here) and the window's convergence skip — whose own arm
+  stays D-317's converged no-op pin (B→A→B): the fix battery's M14
+  (the skip dropped) reddens exactly that pin. An intermediate
+  window-level equal-draft pin was written and then DELETED by this
+  disposition: the M14 measurement kept it green (an equal value
+  never reaches the ask at all), so its claim had no honest mutation
+  either — the same disease P2-2 diagnosed; the deletion is the
+  honest record. The reading-3 sentence "an equal draft emits
+  nothing either (no-op asks are the convergence guard's business,
+  not the field's emissions)" re-scoped: the no-op is the
+  FRAMEWORK's emission guarantee plus the convergence skip's; the
+  field carries no guard of its own.
+- **P3-1 TAKEN** — `sameSettings`/`sameDefaults` (a hand-written
+  walk of the editable groups) deleted; the convergence skip now
+  answers `toChanges(values, next).length === 0` — the STORE'S OWN
+  diff walk, one schema walk, drift-proof (a future editable group
+  wired into the window is automatically in the skip; a hand copy
+  would dial empty diffs — exactly the caller bug the store's alarm
+  names). The ask()'s JSDoc re-trued. The D-317 delta/no-op pins
+  stay green through the swap.
+- **P3-2 TAKEN** — the post-add refocus (the demo verbatim,
+  `addInput.value?.focus()`) was claimed but unpinned; the Add pin
+  now asserts `document.activeElement` is the add input (the suite
+  mounts attached). Mutation M15 (the refocus dropped) reddens
+  exactly it.
+- **P3-3 TAKEN as the recorded reading** — one wire write per
+  keystroke on the live number fields (typing `200` applies 2, 20,
+  200 across three serialized saves): the demo's own posture
+  (`wireSetNumber` wires `input`) and DEF-001's apply-on-change; no
+  change. If the owner ever prefers one write per committed value,
+  the M4 field is the single place to add it.
+- **P3-4 TAKEN as the recorded reading** — after a refusal the
+  drafts keep the refused value, so later asks re-send it alongside
+  the new edit; a PERMANENT refusal would leave the window
+  unsavable (the all-or-nothing wire). Unreachable today: the
+  frontend range table and both wire validators are the same §6.5
+  source, so no legitimate value can be refused; the envelope
+  surface and the draft-keeps-the-user's-value posture are the
+  designed behavior. A per-group dirty flag is the future card's
+  move if a legitimately-refusable group ever joins.
+
+Fix-tree battery (fresh pristine snapshots per the fix generation,
+cmp + sha256 verified after every restore): M13 (the Enter `.prevent`
+dropped) → exactly the two Enter pins; M14 (the convergence skip
+dropped) → exactly the D-317 converged-no-op pin (B→A→B; the
+intermediate equal-draft pin stayed green and was deleted for
+exactly that reason); M15 (the refocus dropped) → exactly the Add
+pin's focus assertion. Checks, fix tree, all exit 0: lint (0 errors;
+the 13 pre-existing harness warnings), format:check, typecheck,
+test (1694 passed, 68 files — the delta vs the landing tree +1: the
+dead pin deleted, the two Enter pins and the focus assertion added).
+Review round 2 appends to D-322 and the commit message by amend.
+
+Review round 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 1×P3; the reviewer ran the FULL read-only
+battery green in a throwaway archive copy (1694/68, lint 0 errors /
+the 13 pre-existing warnings, format:check and typecheck exit 0),
+replayed the fix-tree mutations M13–M15 from fresh snapshots (2 red /
+1 red / 1 red — exactly the recorded sets) and spot-replayed M1, M5,
+M12 (the recorded sets reproduced), verified every round-1 fix landed
+and correct (the `.prevent` attribute and its two pins; the guard
+deleted with the useModel fact commented; `toChanges` as the skip
+with no hand-written walk left — grep-verified; the refocus
+assertion), verified the two record-only readings against NEW
+evidence (P3-4 checked against the REAL Rust boundary:
+`crates/eunomia-store/src/settings.rs` uses the same §6.5 ranges and
+accepts any string list — no legitimate refusal reachable; P3-3
+checked against the mock's journaling and the demo's input wiring),
+confirmed the M4 one-component ruling, the frozen zones, the i18n
+key liveness and the App.vue `v-if` mount posture (the
+initialize-once/no-watch draft is safe across reopenings); report
+/tmp/opencode/t-207/review-r2.md). The test audit passed all four
+checks (every replayed oracle red as recorded; the one deliberate
+deletion — the dead no-op pin — justified exactly as this entry
+records it; the spec diff removes only 10 header-comment lines of
+D-317's). The single finding:
+
+- **P3-1 TAKEN** — the commit MESSAGE still carried the landing-tree
+  record (+11 pins / 1693 / the no-op pin named) while the tree and
+  this entry carried the fix-tree truth (+12 window pins / 1694 /
+  M13–M15) — the message's own "review rounds append by amend"
+  promise unmet. FIX: the message amended with both round records
+  and the corrected counts (message-only; no source change, so no
+  mutation applies — the D-315 comment-only precedent). The final
+  tree is byte-identical to the reviewed commit; the checks chain
+  re-run exit 0 on it as the closing record.
+
+The cycle is complete: ONE commit, two review rounds on two
+different models, every finding dispositioned (7 TAKEN, 2 taken as
+recorded readings, 1 message-only amend), no open findings.

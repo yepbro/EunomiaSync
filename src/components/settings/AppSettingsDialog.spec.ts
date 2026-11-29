@@ -1,12 +1,18 @@
-// The app Settings window's pins (T-206, DEF-001…005, §6.5): the
-// acceptance's oracle — a changed default applies WITHOUT a restart
-// (the save → the store's fresh-map install → the wire map, the store
-// and a second consumer all carry the new value while the window
-// stays mounted) — plus the section's fields (scheme, base file, the
-// extra files with positions), the serialized apply-on-change flow,
-// the §7.10 refusal posture in the window's error region, the
-// opening-read states (loading / failure / retry), DEF-001's
-// reopen-sync, the close contract, and the DEF-005 hint.
+// The app Settings window's pins (T-206/T-207, DEF-001…005, §6.5):
+// the acceptance's oracle — a changed default applies WITHOUT a
+// restart (the save → the store's fresh-map install → the wire map,
+// the store and a second consumer all carry the new value while the
+// window stays mounted) — plus the defaults section's fields (scheme,
+// base file, the extra files with positions), the serialized
+// apply-on-change flow, the §7.10 refusal posture in the window's
+// error region, the opening-read states (loading / failure / retry),
+// DEF-001's reopen-sync, the close contract, and the DEF-005 hint.
+// T-207 adds the live Backups/Scanning arms: the §6.5 number
+// boundaries over the REAL mock IPC (the backup limit 1–200 with the
+// zero ban — BKP-005 — and the scan depth 1–20), the per-field error
+// independence, the typed-local-value posture (an invalid draft never
+// reaches the store), and the excluded-names list's add/Enter/remove
+// arms with the empty/duplicate rejections.
 //
 // The oracles are the REAL mock backend world (every save drives the
 // real `settings_set` unless the pin's arm needs a canned answer), the
@@ -107,6 +113,26 @@ const storedValue = (key: string): string => {
   if (item === undefined) throw new Error('mock drift: the key is not in the map')
   return item.value
 }
+
+/** The live sections by body position: Defaults(0), Backups(1),
+ * Scanning(2) — Logs and Updates follow as the T-208/T-209 skeleton. */
+const sectionAt = (wrapper: VueWrapper, index: number) => {
+  const section = wrapper.findAll('.set-body > .ps-section')[index]
+  if (section === undefined) throw new Error(`no section rendered at ${index}`)
+  return section
+}
+
+const backupsSection = (wrapper: VueWrapper) => sectionAt(wrapper, 1)
+const scanningSection = (wrapper: VueWrapper) => sectionAt(wrapper, 2)
+
+const retentionInput = (wrapper: VueWrapper) => backupsSection(wrapper).get('input.set-number')
+const depthInput = (wrapper: VueWrapper) => scanningSection(wrapper).get('input.set-number')
+const addRow = (wrapper: VueWrapper) => scanningSection(wrapper).get('.set-excl-add')
+
+/** The error lines currently SHOWING (the persistent regions toggle
+ * the hidden attribute away — the loading-line posture). */
+const visibleErrors = (scope: VueWrapper | ReturnType<typeof sectionAt>) =>
+  scope.findAll('.ps-error').filter((p) => p.attributes('hidden') === undefined)
 
 beforeEach(() => {
   resetMockState(PROFILE)
@@ -604,6 +630,318 @@ describe('DEF-005: changing the defaults does not affect existing projects', () 
     expect(changes).toEqual([{ key: 'default.base_name', value: '"CLAUDE.md"' }])
     for (const change of changes) {
       expect(change.key.startsWith('default.')).toBe(true)
+    }
+  })
+})
+
+describe('the §6.5 number fields go live (T-207: the M4 field through the window)', () => {
+  it("the backup limit's boundaries: 0 refused (the wire keeps 10), 1 and 200 apply, 201 refused", async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+
+    // 0 — §6.9's own "zero is not allowed" (BKP-005): the field's
+    // error, NO dial, the wire and the store keep 10 (DEF-001: the
+    // previous value stays until it is fixed).
+    await retentionInput(wrapper).setValue('0')
+    await flushPromises()
+    const errors = visibleErrors(backupsSection(wrapper))
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.text()).toBe('Backups kept per file: an integer from 1 to 200 (§6.5).')
+    expect(update).not.toHaveBeenCalled()
+    expect(storedValue('backup.retention')).toBe('10')
+    expect(useSettingsStore().values?.backup.retention).toBe(10)
+
+    // 1 — the minimum applies.
+    await retentionInput(wrapper).setValue('1')
+    await flushPromises()
+    expect(visibleErrors(backupsSection(wrapper))).toHaveLength(0)
+    expect(storedValue('backup.retention')).toBe('1')
+
+    // 200 — the maximum applies.
+    await retentionInput(wrapper).setValue('200')
+    await flushPromises()
+    expect(visibleErrors(backupsSection(wrapper))).toHaveLength(0)
+    expect(storedValue('backup.retention')).toBe('200')
+
+    // 201 — above the range: refused again, the wire keeps 200.
+    await retentionInput(wrapper).setValue('201')
+    await flushPromises()
+    expect(visibleErrors(backupsSection(wrapper))).toHaveLength(1)
+    expect(storedValue('backup.retention')).toBe('200')
+    expect(useSettingsStore().values?.backup.retention).toBe(200)
+  })
+
+  it("the scan depth's boundaries: 1 and 20 apply, 0 and 21 refused", async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    await depthInput(wrapper).setValue('20')
+    await flushPromises()
+    expect(visibleErrors(scanningSection(wrapper))).toHaveLength(0)
+    expect(storedValue('scan.max_depth')).toBe('20')
+
+    await depthInput(wrapper).setValue('21')
+    await flushPromises()
+    const errors = visibleErrors(scanningSection(wrapper))
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.text()).toBe('Maximum folder depth: an integer from 1 to 20 (§6.5).')
+    expect(storedValue('scan.max_depth')).toBe('20')
+
+    await depthInput(wrapper).setValue('1')
+    await flushPromises()
+    expect(visibleErrors(scanningSection(wrapper))).toHaveLength(0)
+    expect(storedValue('scan.max_depth')).toBe('1')
+
+    await depthInput(wrapper).setValue('0')
+    await flushPromises()
+    expect(visibleErrors(scanningSection(wrapper))).toHaveLength(1)
+    expect(storedValue('scan.max_depth')).toBe('1')
+  })
+
+  it("each field's error state is its own: the retention's invalid draft never dims the depth", async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    // The retention goes invalid; the depth applies cleanly in the
+    // same window (one save, one error — the OTHER field's).
+    await retentionInput(wrapper).setValue('0')
+    await depthInput(wrapper).setValue('9')
+    await flushPromises()
+    expect(visibleErrors(wrapper)).toHaveLength(1)
+    expect(visibleErrors(wrapper)[0]?.text()).toContain('Backups kept per file')
+    expect(storedValue('scan.max_depth')).toBe('9')
+    expect(storedValue('backup.retention')).toBe('10')
+
+    // The inverse: the depth's invalid draft, the retention applies.
+    await depthInput(wrapper).setValue('0')
+    await retentionInput(wrapper).setValue('50')
+    await flushPromises()
+    expect(visibleErrors(wrapper)).toHaveLength(1)
+    expect(visibleErrors(wrapper)[0]?.text()).toContain('Maximum folder depth')
+    expect(storedValue('backup.retention')).toBe('50')
+    expect(storedValue('scan.max_depth')).toBe('9')
+  })
+
+  it('an invalid draft does not reach the store — no dial, and the input keeps the typed text', async () => {
+    const { wrapper } = mountWindow()
+    const store = useSettingsStore()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+
+    // Three invalid drafts in a row (out of range, non-integer,
+    // empty): none dials, the wire keeps 10.
+    await retentionInput(wrapper).setValue('0')
+    await retentionInput(wrapper).setValue('5.5')
+    await retentionInput(wrapper).setValue('')
+    await flushPromises()
+
+    expect(update).not.toHaveBeenCalled()
+    expect(storedValue('backup.retention')).toBe('10')
+    expect(store.values?.backup.retention).toBe(10)
+    // The draft is local (M4): the input keeps the typed text — the
+    // control shows the intent.
+    expect((retentionInput(wrapper).element as HTMLInputElement).value).toBe('')
+
+    // The valid value applies — exactly one change, canonical text.
+    await retentionInput(wrapper).setValue('50')
+    await flushPromises()
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0]?.[0]).toEqual([{ key: 'backup.retention', value: '50' }])
+  })
+
+  it('Enter in a number field is prevented — it must not submit the form and close the window', async () => {
+    const { wrapper, dialog } = mountWindow()
+    await flushPromises()
+
+    // The window is a form(method="dialog") whose implicit submitter
+    // is Close: an unprevented Enter in ANY text-entry field —
+    // number inputs included — would close it (the demo's setForm
+    // keydown; the HelpDialog round-1 P2-1 record). The field
+    // prevents Enter; the value has already applied on input.
+    const field = retentionInput(wrapper)
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    field.element.dispatchEvent(enter)
+    await flushPromises()
+
+    expect(enter.defaultPrevented).toBe(true)
+    expect(dialog.open).toBe(true)
+    expect(storedValue('backup.retention')).toBe('10')
+  })
+})
+
+describe("the excluded folder names (DEF-004's editable list, D-05)", () => {
+  it('the settled read renders the seven §6.5 default chips', async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    const chips = scanningSection(wrapper).findAll('.set-excl-row .chip')
+    expect(chips.map((chip) => chip.text())).toEqual([
+      'node_modules',
+      'vendor',
+      '.git',
+      'dist',
+      'build',
+      'target',
+      '.venv',
+    ])
+  })
+
+  it('Add (the button) appends the trimmed name — the wire list canonical, the input cleared', async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+
+    await addRow(wrapper).get('input').setValue('  docs  ')
+    click(wrapper, '.set-excl-add button')
+    await flushPromises()
+
+    const list = '["node_modules","vendor",".git","dist","build","target",".venv","docs"]'
+    expect(storedValue('scan.exclude_names')).toBe(list)
+    expect(useSettingsStore().values?.scan.excludeNames).toContain('docs')
+    expect((addRow(wrapper).get('input').element as HTMLInputElement).value).toBe('')
+    // A successful add refocuses the input (the demo verbatim) — the
+    // next name is one keystroke away.
+    expect(document.activeElement).toBe(addRow(wrapper).get('input').element)
+    // The scan group's change is the one list delta.
+    expect(update.mock.calls[0]?.[0]).toEqual([{ key: 'scan.exclude_names', value: list }])
+  })
+
+  it('Enter adds the name and does not close the dialog', async () => {
+    const { wrapper, dialog } = mountWindow()
+    await flushPromises()
+
+    const field = addRow(wrapper).get('input')
+    await field.setValue('logs')
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    field.element.dispatchEvent(enter)
+    await flushPromises()
+
+    // Enter is the add arm — and its default (the form's implicit
+    // submit, whose submitter is Close) is prevented: the dialog
+    // stays open.
+    expect(enter.defaultPrevented).toBe(true)
+    expect(storedValue('scan.exclude_names')).toContain('"logs"')
+    expect((field.element as HTMLInputElement).value).toBe('')
+    expect(dialog.open).toBe(true)
+  })
+
+  it('the empty draft is rejected with the demo sentence; whitespace-only hits the same arm', async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+    const defaults = '["node_modules","vendor",".git","dist","build","target",".venv"]'
+
+    await addRow(wrapper).get('input').setValue('')
+    click(wrapper, '.set-excl-add button')
+    await flushPromises()
+    const errors = visibleErrors(scanningSection(wrapper))
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.text()).toBe(
+      'Enter a folder name — empty or whitespace-only names are not allowed.',
+    )
+    expect(storedValue('scan.exclude_names')).toBe(defaults)
+    expect(update).not.toHaveBeenCalled()
+    expect(
+      (addRow(wrapper).get('input').element as HTMLInputElement).getAttribute('aria-invalid'),
+    ).toBe('true')
+
+    // Whitespace-only trims to empty — the same rejection.
+    await addRow(wrapper).get('input').setValue('   ')
+    click(wrapper, '.set-excl-add button')
+    await flushPromises()
+    expect(visibleErrors(scanningSection(wrapper))).toHaveLength(1)
+    expect(storedValue('scan.exclude_names')).toBe(defaults)
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('a duplicate is rejected, naming the name; the error clears on the next input', async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+    const defaults = '["node_modules","vendor",".git","dist","build","target",".venv"]'
+
+    await addRow(wrapper).get('input').setValue('node_modules')
+    click(wrapper, '.set-excl-add button')
+    await flushPromises()
+    const errors = visibleErrors(scanningSection(wrapper))
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.text()).toBe('"node_modules" is already in the excluded list.')
+    expect(storedValue('scan.exclude_names')).toBe(defaults)
+    expect(update).not.toHaveBeenCalled()
+
+    // The error clears as soon as the input changes (the demo's
+    // setFieldError-on-input posture).
+    await addRow(wrapper).get('input').setValue('x')
+    await flushPromises()
+    expect(visibleErrors(scanningSection(wrapper))).toHaveLength(0)
+    expect(
+      (addRow(wrapper).get('input').element as HTMLInputElement).getAttribute('aria-invalid'),
+    ).toBe('false')
+  })
+
+  it("the chip's cross removes its row — the wire list updates", async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    const rows = () => scanningSection(wrapper).findAll('.set-excl-row')
+    expect(rows()).toHaveLength(7)
+    await rows()[1]?.find('button').trigger('click') // vendor's cross
+    await flushPromises()
+
+    expect(rows()).toHaveLength(6)
+    expect(storedValue('scan.exclude_names')).toBe(
+      '["node_modules",".git","dist","build","target",".venv"]',
+    )
+    expect(useSettingsStore().values?.scan.excludeNames).not.toContain('vendor')
+  })
+
+  it('a fold during a gated flight composes from the draft: the follow-up save carries only the depth delta and the wire keeps the added name', async () => {
+    const real = ipc.commands.settingsSet
+    const calls: SettingChange[][] = []
+    let release!: () => void
+    let firstCall = true
+    ipc.commands.settingsSet = (changes) => {
+      calls.push(changes)
+      if (firstCall) {
+        firstCall = false
+        // The real command RUNS (the mock commits the list change);
+        // only the ANSWER is held back — the honest in-flight call.
+        const answer = real(changes)
+        return new Promise<SettingItem[]>((resolve) => {
+          release = () => void answer.then(resolve)
+        })
+      }
+      return real(changes)
+    }
+    try {
+      const { wrapper } = mountWindow()
+      await flushPromises()
+
+      // The add dials the gated save; the depth change folds during
+      // the flight.
+      await addRow(wrapper).get('input').setValue('logs')
+      click(wrapper, '.set-excl-add button')
+      await flushPromises()
+      await depthInput(wrapper).setValue('9')
+      expect(calls).toHaveLength(1)
+
+      // The flight settles: the follow-up save diffs against the
+      // freshly installed map — ONLY the depth delta travels, and the
+      // added name survives (the fold composed from the DRAFT, never
+      // from the mid-flight map that did not know the name).
+      release()
+      await flushPromises()
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toEqual([{ key: 'scan.max_depth', value: '9' }])
+      expect(storedValue('scan.exclude_names')).toBe(
+        '["node_modules","vendor",".git","dist","build","target",".venv","logs"]',
+      )
+      expect(storedValue('scan.max_depth')).toBe('9')
+      expect(useSettingsStore().values?.scan.maxDepth).toBe(9)
+      expect(wrapper.find('.app-error').exists()).toBe(false)
+    } finally {
+      ipc.commands.settingsSet = real
     }
   })
 })

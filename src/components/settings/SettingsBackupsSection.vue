@@ -1,57 +1,56 @@
 <script setup lang="ts">
-// The Settings window's "Backups" section (T-367, DEF-001…004): the
-// mock-up's second set-body section (docs/prototype/index.html
-// 3447–3468) — the per-file retention number with its §6.5 hint and
-// the inline error slot. The field renders in its range-error state
-// when `error` is non-null: aria-invalid, the visible error line and
-// the typed out-of-range value in the input while the stored value
-// keeps its place (DEF-001: "the previous value stays until it is
-// fixed" — the stored one). No behavior: no application, the number
-// is a static control.
-import { useId } from 'vue'
+// The Settings window's "Backups" section (T-207, DEF-001…004, D-17,
+// BKP-005): the mock-up's second set-body section — the per-file
+// retention number LIVE through the shared M4 field
+// (SettingNumberField.vue). The §6.5 range comes in as a prop from the
+// window's `settingNumberRanges` import (the one range source, D-284);
+// D-17's default and BKP-005's zero ban travel in the hint. The
+// section renders and commits, no state of its own: the field holds
+// the typed draft locally and emits only a valid integer, and the
+// emission is the window's apply-on-change ask (no Save button —
+// DEF-001).
+import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingNumberField from './SettingNumberField.vue'
 import type { SettingNumberRange } from '../../stores/settings/types'
 
 const props = defineProps<{
-  /** The stored retention value (the store's settled backup.retention). */
-  readonly value: number
-  /** The §6.5 closed range (the input's min/max and the error's
-   * wording facts). */
+  /** The drafted retention (the window's backupDraft — the fold
+   * target; the store installs what this window saves). */
+  readonly retention: number
+  /** The §6.5 closed range (1–200 — zero forbidden, BKP-005). */
   readonly range: SettingNumberRange
-  /** The range-error state: the typed out-of-range value the input
-   * shows; null is the clean state. */
-  readonly error: { readonly value: number } | null
+}>()
+
+const emit = defineEmits<{
+  /** The applied retention — the window's apply-on-change ask. */
+  commit: [retention: number]
 }>()
 
 const { t } = useI18n()
 
-const inputId = useId()
-const hintId = useId()
-const errorId = useId()
 const titleId = useId()
+
+/**
+ * The shared field's model: a view over the section's prop; the set
+ * is the commit (the D-304 whole-object contract — here the group is
+ * the one scalar).
+ */
+const retentionModel = computed<number>({
+  get: () => props.retention,
+  set: (retention) => emit('commit', retention),
+})
 </script>
 
 <template>
   <section class="ps-section" :aria-labelledby="titleId">
     <h3 :id="titleId" class="ps-section-title">{{ t('settings.backupsTitle') }}</h3>
 
-    <div class="ps-field">
-      <label class="field-label" :for="inputId">{{ t('settings.backupRetentionLabel') }}</label>
-      <input
-        :id="inputId"
-        class="ps-input set-number"
-        type="number"
-        :min="props.range.min"
-        :max="props.range.max"
-        step="1"
-        :value="props.error === null ? props.value : props.error.value"
-        :aria-invalid="props.error !== null"
-        :aria-describedby="`${hintId} ${errorId}`"
-      />
-      <p :id="hintId" class="ps-hint">{{ t('settings.backupRetentionHint') }}</p>
-      <p :id="errorId" class="ps-error" :hidden="props.error === null">
-        {{ t('settings.error.backupRetention') }}
-      </p>
-    </div>
+    <SettingNumberField
+      v-model="retentionModel"
+      :label="t('settings.backupRetentionLabel')"
+      :range="props.range"
+      :hint="t('settings.backupRetentionHint')"
+    />
   </section>
 </template>
