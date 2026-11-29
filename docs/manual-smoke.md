@@ -503,6 +503,48 @@ verdict (including the disabled gate), and reading it adds no manifest GET.
 directory, and return the test build's endpoint/key configuration to
 the shipped stable values (or discard the test-only build).
 
+## 9. The matrix's floating layers follow, clamp and dismiss by hand (any OS)
+
+Source: MAIN-032/MAIN-033 (the popover and the column menu — closed on
+outside click, Escape and scroll; the box clamps to the viewport; the
+long text is scrollable), MAIN-006's viewport-clamp sentence, the
+D-294 reading 2 (the scroll close is the refined form: the layer
+follows its trigger while the trigger stays visible and closes when a
+scroll carries the trigger out of the viewport; a resize re-clamps
+without closing), and the unit suite's limits — the specs stub the
+trigger rects and the viewport, so a real pointer, a real scroll
+gesture and real focus movement stay manual.
+
+**Prepare.** The app with a library of a few instructions and at least
+one project column; one cell whose row carries a variant with a very
+long text.
+
+**Do.**
+
+1. Open a cell's eye (the variant popover), then scroll the matrix a
+   little so the eye stays visible: the popover moves with its eye.
+2. Scroll so the eye leaves the viewport: the popover closes.
+3. With the popover open on a long-text row, scroll INSIDE the
+   popover's own text: it neither closes nor shifts.
+4. Open the popover and resize the window: while the trigger stays
+   in the viewport the popover re-clamps inside the new viewport and
+   stays open; the same for the column "⋮" menu at a viewport's right
+   edge. A resize that pushes the trigger itself out of view closes
+   the layer (the same visibility rule a scroll follows).
+5. Open the column menu, then click another cell's eye: the menu
+   closes, the popover opens — exactly one floating layer is ever
+   visible.
+6. Open any layer and press Escape; then open one and click outside
+   it (and on another layer's trigger): each closes, the trigger's
+   aria-expanded reads false.
+7. Open the column menu twice on two different columns: each fresh
+   open puts keyboard focus on the new menu's first item.
+
+**Pass.** Every step behaves as stated — the layer is never left
+stranded at a stale position (MAIN-032's clamp), at most one layer is
+visible at any moment (review H2), and focus lands in each freshly
+opened menu (the demo's app.js ~1115 fact).
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

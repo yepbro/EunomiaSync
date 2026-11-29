@@ -7,40 +7,51 @@
 // T-179's; D-212 7(i), corrected 2026-11-26). Markup facts:
 // docs/prototype/index.html 2806–2815 (#column-menu; the id became the
 // .column-menu class, declarations unchanged). Closes on outside click
-// and Escape, and the "⋮" toggles it (skeleton minimum; scroll-close
-// and the real actions are T-184/T-355's). Positioning computes from
-// this component's own element plus the anchor data —
-// container-agnostic (floating.ts).
-import { computed, onMounted, ref, toRef, useTemplateRef } from 'vue'
+// and Escape, and the "⋮" toggles it (skeleton minimum). Positioning
+// computes from this component's own element plus the anchor data —
+// container-agnostic (floating.ts). Since T-368 the anchor prop is
+// LIVE: the useFloatingLayer owner recomputes it on scroll/resize
+// (D-294), so the position is a computed over it and the box
+// re-clamps as its trigger moves. Mounted by the single
+// MatrixFloatingLayer host keyed by the owner's open sequence (the
+// focus-first-item
+// fact below re-fires per open), or, bare, by the opening header
+// itself (D-294 reading 3); its close emit names this layer's trigger
+// for the owner's stale-dismiss guard. The select actions are the
+// bulk-operations card's (§7.4, T-184 — through the payload's
+// onSelect seam).
+import { computed, onMounted, toRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { placeFloating, useDismiss, useExclusiveLayer, type Anchor } from './floating'
-
-/** The menu actions, the ids the owning header receives on select. */
-export type ColumnMenuAction = 'preview' | 'assign' | 'clear' | 'moveLeft' | 'moveRight'
+import { placeFloating, useDismiss, type Anchor, type ColumnMenuAction } from './floating'
 
 const props = defineProps<{
-  /** The "⋮" button's bottom-right corner (anchor data, not traversal). */
+  /** The "⋮" button's rect (anchor data, not traversal) — live: the
+   *  owner recomputes it on scroll/resize (D-294). */
   readonly anchor: Anchor
   /** This layer's own trigger element (the "⋮" that opened it):
    *  useDismiss ignores only THIS element's clicks. */
   readonly trigger?: Element | null
 }>()
 
-const emit = defineEmits<{ close: []; select: [action: ColumnMenuAction] }>()
+const emit = defineEmits<{
+  close: [trigger: Element | null | undefined]
+  select: [action: ColumnMenuAction]
+}>()
 
 const { t } = useI18n()
 
 const box = useTemplateRef<HTMLElement>('box')
-/** The clamped fixed position, computed after the box is laid out. */
-const position = ref({ left: 0, top: 0 })
 
-onMounted(() => {
+/**
+ * The clamped fixed position, recomputed whenever the live anchor
+ * changes (and on mount, through the same computed). The box's own
+ * size is read at evaluation; a content change without an anchor
+ * change re-clamps on the next scroll/resize or re-open.
+ */
+const position = computed(() => {
   const el = box.value
-  if (el !== null) {
-    position.value = placeFloating(props.anchor, el, { align: 'end', gap: 4 })
-    // The demo moves focus to the first item on open (app.js ~1115).
-    el.querySelector('button')?.focus()
-  }
+  if (el === null) return { left: 0, top: 0 }
+  return placeFloating(props.anchor, el, { align: 'end', gap: 4 })
 })
 
 const positionStyle = computed(() => ({
@@ -63,22 +74,28 @@ const items = computed<readonly { readonly id: ColumnMenuAction; readonly label:
 
 const onItem = (action: ColumnMenuAction): void => {
   emit('select', action)
-  emit('close')
+  emit('close', props.trigger)
 }
 
-// One column menu at a time across the matrix (review H2): mounting
-// claims the kind's single slot and closes the layer holding it;
-// unmount releases the slot.
-useExclusiveLayer('menu', () => emit('close'))
-
+// One column menu at a time across the matrix (review H2): the T-368
+// owner is the invariant (floating.ts) — the opening call replaces
+// the state; the dismissal below closes whatever is open.
 useDismiss(
   box,
-  () => emit('close'),
+  () => emit('close', props.trigger),
   // The "⋮" toggle click must not close what it just opened — this
   // layer's OWN trigger element, not a class (a class matches every
   // header's "⋮", which left two menus open at once; review H2).
   toRef(() => props.trigger),
 )
+
+// The demo moves focus to the first item on open (app.js ~1115): on
+// mount — and the host keys this component by the owner's open
+// sequence, so a fresh open remounts and this re-fires (a scroll's
+// anchor recompute keeps the instance).
+onMounted(() => {
+  box.value?.querySelector('button')?.focus()
+})
 </script>
 
 <template>

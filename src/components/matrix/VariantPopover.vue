@@ -9,46 +9,46 @@
 // app.js builds in openVariantsPopover (app.js 1238–1273). The demo's
 // id selector became the .variants-popover class (instance-reusable).
 // Closes on outside click and Escape, and the eye toggles it
-// (skeleton minimum; scroll-close is T-184/T-355's). Positioning
-// computes from this component's own element plus the anchor data —
-// container-agnostic (floating.ts; T-169 re-hosts it).
-import { computed, onMounted, ref, toRef, useTemplateRef } from 'vue'
+// (skeleton minimum). Positioning computes from this component's own
+// element plus the anchor data — container-agnostic (floating.ts).
+// Since T-368 the anchor prop is LIVE: the useFloatingLayer owner
+// recomputes it on scroll/resize (D-294), so the position is a
+// computed over it and the box re-clamps as its trigger moves.
+// Mounted by the single MatrixFloatingLayer host (or, bare, by the
+// opening cell itself — D-294 reading 3); its close emit names this
+// layer's trigger for the owner's stale-dismiss guard.
+import { computed, toRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { placeFloating, useDismiss, useExclusiveLayer, type Anchor } from './floating'
-
-/** One variant line of the popover (the caller derives it from the row). */
-export type VariantEntry = {
-  /** The variant's display name (the main is named "Main", LIB-002). */
-  readonly name: string
-  /** The variant's full text ('' when empty). */
-  readonly text: string
-  /** An empty variant outputs no text (LIB-014/D-13). */
-  readonly isEmpty: boolean
-  /** The variant currently assigned in the calling cell. */
-  readonly current: boolean
-}
+import { placeFloating, useDismiss, type Anchor, type VariantEntry } from './floating'
 
 const props = defineProps<{
   /** The row's variants, the main variant first (MAIN-032). */
   readonly entries: readonly VariantEntry[]
-  /** The trigger's bottom-right corner (anchor data, not traversal). */
+  /** The trigger's rect (anchor data, not traversal) — live: the
+   *  owner recomputes it on scroll/resize (D-294). */
   readonly anchor: Anchor
   /** This layer's own trigger element (the eye that opened it):
    *  useDismiss ignores only THIS element's clicks. */
   readonly trigger?: Element | null
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [trigger: Element | null | undefined] }>()
 
 const { t } = useI18n()
 
 const box = useTemplateRef<HTMLElement>('box')
-/** The clamped fixed position, computed after the box is laid out. */
-const position = ref({ left: 0, top: 0 })
 
-onMounted(() => {
+/**
+ * The clamped fixed position, recomputed whenever the live anchor
+ * changes (and on mount, through the same computed). The box's own
+ * size is read at evaluation; a content change without an anchor
+ * change (T-355's async text load) re-clamps on the next
+ * scroll/resize or re-open — D-294 reading 7.
+ */
+const position = computed(() => {
   const el = box.value
-  if (el !== null) position.value = placeFloating(props.anchor, el, { align: 'start', gap: 6 })
+  if (el === null) return { left: 0, top: 0 }
+  return placeFloating(props.anchor, el, { align: 'start', gap: 6 })
 })
 
 const positionStyle = computed(() => ({
@@ -56,14 +56,12 @@ const positionStyle = computed(() => ({
   top: `${position.value.top}px`,
 }))
 
-// One popover at a time across the matrix (review H2): mounting
-// claims the kind's single slot and closes the layer holding it;
-// unmount releases the slot.
-useExclusiveLayer('popover', () => emit('close'))
-
+// One popover at a time across the matrix (review H2): the T-368
+// owner is the invariant (floating.ts) — the opening call replaces
+// the state; the dismissal below closes whatever is open.
 useDismiss(
   box,
-  () => emit('close'),
+  () => emit('close', props.trigger),
   // The eye's toggle click must not close what it just opened — this
   // layer's OWN trigger element, not a class (a class matches every
   // cell's eye, which left two popovers open at once; review H2).

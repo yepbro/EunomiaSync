@@ -6,14 +6,23 @@
 // (icon + short text, or the short last-sync time on a clean column),
 // and the header icon cluster app.js injects (edit, file preview, the
 // "⋮" column menu — app.js 5079–5121; glyphs inlined as the ICONS
-// markup facts). The "⋮" opens the ColumnMenu — the skeleton's
-// minimum: open/close on click, outside click and Escape (scroll-close
-// is T-184/T-355's); the menu actions write nothing. CONTAINER-
-// AGNOSTIC: props in, one header cell out — no DOM-order traversal.
-import { computed, ref } from 'vue'
+// markup facts). The "⋮" opens the column menu through the matrix's
+// ONE floating-layer owner (T-368, useFloatingLayer via
+// provide/inject): the header holds NO layer state — the
+// aria-expanded fact derives from the owner state's trigger.
+// BARE-MOUNT FALLBACK (D-294 reading 3): without a provider this
+// header falls back to the same module singleton and renders its own
+// MatrixFloatingLayer instance (the DEV showcases and the component
+// specs mount headers bare); under the frame's provider the fallback
+// stays dormant and the frame's single host renders the layer. The
+// menu's select actions are the bulk-operations card's (§7.4, T-184 —
+// through the payload's onSelect seam); the skeleton writes nothing.
+// CONTAINER-AGNOSTIC: props in, one header cell out — no DOM-order
+// traversal.
+import { computed, inject, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ColumnMenu from './ColumnMenu.vue'
-import { anchorOf, type Anchor } from './floating'
+import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
+import { FloatingLayerKey, useFloatingLayer } from './floating'
 import type { Project, ProjectStatus } from '../../stores/projects/types'
 
 const props = defineProps<{
@@ -82,30 +91,36 @@ const statusText = computed(() => {
   }
 })
 
-// --- The skeleton's minimum menu behavior: the "⋮" toggles it. ---
-const menuOpen = ref(false)
-const menuAnchor = ref<Anchor>({ left: 0, right: 0, top: 0, bottom: 0 })
-/** The "⋮" element the dismiss check ignores (THIS header's, not a class). */
-const menuTrigger = ref<Element | null>(null)
+// --- The menu rides the ONE floating-layer owner (T-368): the
+// --- header holds no layer state — the "⋮" toggles through the owner.
+// Bare mounts (no provider — the showcases, the specs) fall back to
+// the same module singleton and render their own host instance;
+// provided headers render nothing here (the frame's host does).
+const provided = inject(FloatingLayerKey)
+const layer = provided ?? useFloatingLayer()
+const bareHost = provided === undefined
 
-const toggleMenu = (event: MouseEvent): void => {
+/** The "⋮" element — the trigger the owner's state names when open. */
+const menuBtn = useTemplateRef<Element>('menuBtn')
+
+/** True while THIS header's "⋮" is the open layer's trigger. */
+const menuOpen = computed(
+  () =>
+    layer.state.value !== null &&
+    layer.state.value.kind === 'menu' &&
+    layer.state.value.trigger === menuBtn.value,
+)
+
+const toggleMenu = (): void => {
   if (menuOpen.value) {
-    menuOpen.value = false
+    layer.close()
     return
   }
-  menuTrigger.value = event.currentTarget as Element
-  menuAnchor.value = anchorOf(event.currentTarget as Element)
-  menuOpen.value = true
-}
-
-const closeMenu = (): void => {
-  menuOpen.value = false
-}
-
-// The menu items are real buttons; their actions are the bulk-operations
-// card's behavior (§7.4) — the skeleton closes on select and writes nothing.
-const onMenuSelect = (): void => {
-  closeMenu()
+  if (menuBtn.value === null) return
+  // No onSelect yet: the menu items are the bulk-operations card's
+  // behavior (§7.4, T-184) — the skeleton's owner closes on select
+  // and writes nothing.
+  layer.open({ kind: 'menu' }, menuBtn.value)
 }
 
 // The status type guard for the template's icon branches (a ProjectStatus
@@ -148,13 +163,14 @@ const hasWarningIcon = (status: ProjectStatus): boolean =>
       </button>
       <!-- Column actions menu, at the cell's right edge (UI-023). -->
       <button
+        ref="menuBtn"
         type="button"
         class="cell-icon col-menu-btn"
         :aria-haspopup="true"
         :aria-expanded="menuOpen"
         :title="t('matrix.header.columnActions', { project: project.name })"
         :aria-label="t('matrix.header.columnActions', { project: project.name })"
-        @click="toggleMenu($event)"
+        @click="toggleMenu()"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
@@ -198,12 +214,8 @@ const hasWarningIcon = (status: ProjectStatus): boolean =>
       </svg>
       {{ statusText }}
     </span>
-    <ColumnMenu
-      v-if="menuOpen"
-      :anchor="menuAnchor"
-      :trigger="menuTrigger"
-      @close="closeMenu"
-      @select="onMenuSelect"
-    />
+    <!-- Bare-mount fallback (D-294 reading 3, the script comment): a
+         provided header renders nothing here — the frame's host does. -->
+    <MatrixFloatingLayer v-if="bareHost && menuOpen" />
   </th>
 </template>

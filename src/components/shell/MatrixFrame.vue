@@ -48,11 +48,25 @@
 // window). The frame stays the CONTAINER: the row and cell components
 // are container-agnostic (props in, no DOM-order traversal), so T-169
 // can re-host them in a virtualized container.
-import { computed } from 'vue'
+//
+// The floating layers (T-368, review H2; D-294): the frame is the
+// matrix family's layer OWNER — it creates an INSTANCE owner
+// (createFloatingLayer, so two frames on one page — the DEV gallery
+// mounts three — cannot render each other's layer, and a frame
+// unmount tears its owner's state and listeners down with it),
+// provides it through the typed FloatingLayerKey (the cells and
+// headers inject it and hold no layer state), and mounts the ONE
+// MatrixFloatingLayer host that renders the at most one open layer
+// (a variant popover, a column menu; the tooltip is T-187's). T-169
+// may re-provide its own instance and re-host; the components'
+// inject seam is the contract.
+import { computed, provide } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProjectColumnHeader from '../matrix/ProjectColumnHeader.vue'
 import MatrixHeadingRow from '../matrix/MatrixHeadingRow.vue'
 import MatrixInstructionRow from '../matrix/MatrixInstructionRow.vue'
+import MatrixFloatingLayer from '../matrix/MatrixFloatingLayer.vue'
+import { createFloatingLayer, FloatingLayerKey } from '../matrix/floating'
 import type {
   AssignmentMatrix,
   LibraryHeading,
@@ -80,6 +94,13 @@ const props = defineProps<{
 const emit = defineEmits<{ 'add-project': [] }>()
 
 const { t } = useI18n()
+
+// The floating-layer owner (T-368): created here once per frame —
+// an instance, not the module singleton — provided to every
+// descendant, rendered by the ONE host below; its scope teardown
+// (floating.ts) closes the layer and drops its listeners with the
+// frame.
+provide(FloatingLayerKey, createFloatingLayer())
 
 const isHeading = (row: LibraryRow): row is LibraryHeading => row.kind === 'heading'
 const isInstruction = (row: LibraryRow): row is LibraryInstruction => row.kind === 'instruction'
@@ -231,6 +252,11 @@ const liveMessage = computed(() => {
         </template>
       </tbody>
     </table>
+
+    <!-- The ONE floating-layer host (T-368): renders exactly the open
+         layer, positioned from its live anchor (scroll-followed,
+         floating.ts), nothing when none is open. -->
+    <MatrixFloatingLayer />
 
     <!-- The persistent live region (the house pattern — SyncPanel's
          progress hint): mounted for the frame's whole life, filled

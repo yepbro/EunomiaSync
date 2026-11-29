@@ -7,7 +7,10 @@
 // hover/focus triggers and viewport clamping are T-187's; the 600
 // character ellipsis truncation rides here (the demo's
 // TOOLTIP_MAX_CHARS fact, app.js 527/537–538), so a caller cannot
-// render an unbounded box.
+// render an unbounded box. T-187 mounts it as the matrix floating
+// layer host's third branch — the 'tooltip' kind and its close
+// policies (scroll and resize, the MAIN-006 literals) are declared in
+// floating.ts already (T-368, D-294 reading 4).
 import { computed } from 'vue'
 
 const props = defineProps<{

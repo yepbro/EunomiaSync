@@ -41250,3 +41250,408 @@ all four taken by this amend):
 The battery re-verified after the fixture changes: M3 → exactly
 the Failure-form test red; M4 → the six action-half/entity-half
 cases red; M8 and M9 unchanged. Spec now 22 tests; full suite 1137.
+### D-294 — T-368: the matrix's floating layers get ONE owner — the useFloatingLayer composable, the MatrixFloatingLayer host, cells and headers state-free — 2026-11-28
+
+(Round-1 review amendments are folded into the numbered readings and
+recorded with the battery below; the review's dispositions close the
+entry.)
+
+Problem: every matrix cell and every project header still held its own
+layer state (popoverOpen/menuOpen + anchor + trigger refs) and mounted
+its own VariantPopover/ColumnMenu; the one-open invariant lived in the
+module-level per-kind slots of useExclusiveLayer (the T-364 point fix),
+the anchor was a one-shot rect snapshot (the layer stranded on scroll),
+and every parallel card (T-169 virtualization, T-184 menu, T-187
+tooltip, T-355 variant texts) would have had to fight the per-instance
+shape (review H2, .opencode/audits/vue-architecture-review-2026-11-26.md).
+
+Sources: card T-368; review H2; T-364's D-212 floating discipline;
+spec MAIN-006, MAIN-032, MAIN-033, UI-023, §7.4, NFR-019/NFR-022;
+demo facts app.js 1101–1116 (column menu), 1228–1292 (variants
+popover), 1163–1172 (the capture scroll-close), 571–572 (tooltip).
+
+1. **Structure.** floating.ts gains the owner: a
+   createFloatingLayer() FACTORY building an owner with state
+   shallowRef<{ kind; trigger: Element; anchor: Anchor; seq: number;
+   ...payload } | null> (the payload fields inlined per kind, a flat
+   discriminated union — the card's "{ kind, trigger, payload }"
+   prose, the anchor added as the owner's own live-rect fact, the seq
+   as the host's remount key; the card's open(kind, payload) is
+   spelled open(payload, trigger), the deviation recorded here for
+   every downstream reader). open(open, trigger) REPLACES the state
+   (the previous layer closes — the exclusivity is GLOBAL across
+   kinds, not per-kind: opening a column menu closes an open popover,
+   the demo's own behavior, app.js 1291); close(trigger?) closes,
+   ignoring a stale layer's close when its trigger no longer matches
+   the current state's (reading 5). The owner attaches one document
+   scroll listener (capture, passive) and one window resize listener
+   while a layer is open, detached on close; created inside a
+   component scope it also closes its layer and detaches on scope
+   dispose (onScopeDispose(fn, true) — verified in the installed
+   @vue/reactivity 3.5.45, reactivity.d.ts:702), so a frame unmount
+   tears its owner down with it. MatrixFrame creates one INSTANCE per
+   frame and provides it through the typed FloatingLayerKey; the
+   module-singleton useFloatingLayer() is the no-provider fallback's
+   shared owner only (reading 3, and the round-1 review's P2-1: the
+   original all-singleton shape rendered the layer once per mounted
+   frame — MatrixEmptyStates mounts three — and left state and
+   listeners behind on a frame unmount). The host keys the open layer
+   by the owner's open sequence (a remount per open — the menu's
+   focus-first-item demo fact re-fires, app.js ~1115; a scroll's
+   anchor recompute keeps the instance), passing the state's live
+   anchor down as a prop.
+   Cells and headers keep NO layer state: the eye/"⋮" buttons get
+   template refs, aria-expanded derives from the owner state
+   (state.trigger === ref), and the click handler calls
+   open/close — the toggle lives in the two lines of the handler, the
+   state lives in the owner. VariantPopover/ColumnMenu keep
+   useDismiss (their dismissal IS the owner path's outside-click/
+   Escape close — the emit names the closing trigger and the host
+   forwards it to the owner, whose stale-dismiss guard ignores a
+   replaced layer's in-flight dismissal; the owner's own listeners
+   handle only the scroll/resize policies). Their position becomes a
+   computed over the (now reactive) anchor prop, so the scroll-driven
+   anchor updates re-clamp the box. T-364's per-kind exclusive slots
+   (useExclusiveLayer) were DELETED in the round-1 review's P3-2 fix:
+   with the owner in place they had no reachable behavior left (no
+   showcase or spec mounts two same-kind layers; the invariant pin
+   passes with them removed — traced during the review) and dead
+   second invariants invite confusion. The exported payload types
+   (VariantEntry, ColumnMenuAction) moved to floating.ts — the owner's
+   contract module — grep-verified zero external importers.
+
+2. **Reading: scroll follows while the trigger stays visible, closes
+   when it leaves (the blunt demo close refined).** The card demands
+   BOTH "close on scroll" (the demo's capture listener, app.js
+   1163–1172; MAIN-032 "closed on outside click, Escape and scroll")
+   AND "position recomputed on scroll" + the acceptance sentence "the
+   layer stays attached to its trigger on scroll" — mutually exclusive
+   as literally written. Chosen reading: every scroll recomputes the
+   anchor from the trigger's CURRENT rect (the follow mechanism, the
+   audit's stale-anchor defect fixed head-on), and the layer closes
+   when the scroll carries the trigger out of the viewport (or the
+   trigger leaves the document — a virtualized-away row, T-169).
+   STATED PLAINLY (the round-1 review's P2-4): MAIN-032's literal
+   any-scroll close is deliberately NOT implemented — a scroll that
+   keeps the trigger visible FOLLOWS, it does not close; the spec's
+   P0 sentence is superseded by this card's acceptance sentence and
+   the refined reading above, and docs/manual-smoke.md §9 carries the
+   hand-checkable behavior (the owner may veto the reading; the flip
+   is one policy line). For resize the card's own "close on window
+   change" bullet is likewise deliberately NOT implemented as a
+   separate policy for popover/menu (no spec sentence closes them on
+   resize; MAIN-032's "clamps to the viewport" is the re-clamp) —
+   while the trigger stays visible; a resize that pushes the trigger
+   out of the viewport closes the layer through the same visibility
+   rule (the caveat the round-2 review's P3-2 asked to be stated).
+   The tooltip kind declares MAIN-006's literal close on scroll AND
+   resize (T-187 wires its triggers), so the audit's
+   "close-on-scroll/resize written once" lands here. The blunt alternative (any scroll closes,
+   demo-verbatim) was rejected: it contradicts the card's acceptance
+   sentence verbatim and leaves the follow mechanism unobservable.
+   Consequence kept from the demo: scrolling INSIDE the open popover's
+   own content (MAIN-032's acceptance criterion — the 2999-character
+   text is scrollable) does not move the trigger, so it neither closes
+   nor shifts the box. The per-kind policy table in floating.ts states
+   this in one place; the tooltip kind declares MAIN-006's literal
+   close-on-scroll AND close-on-resize (T-187's). Deviation from the
+   demo recorded: the demo has no resize handling at all (a stale
+   menu on resize, demo defect, spec silent).
+
+3. **Reading: the bare-mount fallback (no provider) renders the layer
+   in the opener itself.** The house useAppDialogs idiom throws
+   outside its provider — that would break floating-layers.spec.ts
+   (the invariant pin mounts MatrixCell/ProjectColumnHeader bare) and
+   the DEV showcases (MatrixCellStates/ColumnHeaderStates mount them
+   bare, files owned by parallel cards). Chosen: inject(FloatingLayerKey)
+   returns undefined bare, the cell falls back to the SAME module
+   singleton and renders its own MatrixFloatingLayer instance v-if'd on
+   "the open state's trigger is MY eye/⋮" — one renderer, the opener's.
+   Provided descendants (the app: MatrixFrame) render nothing locally;
+   the ONE host lives in the frame. The invariant pin consequently
+   exercises the OWNER (the state replace) rather than the old slots,
+   and stays byte-identical green. Cross-cell race check: A's popover's
+   useDismiss fires after B's open() replaced the state (the same click
+   dispatch); A's stale close names A's trigger, the owner's guard
+   ignores it, B's layer survives — the pin's exact scenario, now
+   passed through the owner.
+
+4. **Reading: the host renders no tooltip branch yet.** The state
+   union declares 'tooltip' with its MAIN-006 policies now (the card's
+   contract line), but the renderer branch is T-187's (MAIN-006's
+   delay/hover/focus wiring and viewport clamping are that card's; a
+   half-built branch would pre-empt it). Nothing can open a tooltip
+   today — open('tooltip') exists for the policy pin and T-187's seam.
+
+5. **Reading: close carries an identity guard.** The owner's close()
+   takes the optional trigger of the CALLING layer and no-ops when it
+   is not the current state's trigger. Without it a replaced layer's
+   in-flight dismiss (the same click that opened its successor) would
+   kill the successor through the shared owner — the exact
+   per-instance-isolation the old local refs had for free. Mutation
+   M6 reds the invariant pin's test 1 through this path.
+
+6. **Known trade-off (T-169/T-184 territory, recorded):** when a cell
+   or its eye unmounts while its layer is open (assignment flips, row
+   virtualized away), the owner state survives until the next
+   scroll/resize/open heals it (the visibility rule closes a detached
+   trigger's layer); the host keeps rendering it meanwhile. The demo
+   and today's skeleton close the layer with its cell. The visible
+   window is one gesture; T-169's container owns the real fix.
+
+7. **Contract for the parallel cards** (stated where their owners will
+   find it — floating.ts's module comment and the host's): T-355
+   loads the variant texts IN THE HOST (the card's "(хосте)", the
+   round-1 review's P1-1): today's payload entries are the
+   seed-derived snapshot (the seed carries no variant ids — a
+   verified fact of src/dev/seed/types.ts — so a variant_get-shaped
+   seam cannot exist yet); when the wire ids land, that card widens
+   the popover payload with the identity its fetch needs and resolves
+   the load where the layer renders; a load landing after open()
+   re-opens (the state replace remounts the box with a fresh anchor —
+   the box's internal scroll position then resets, that card's UX
+   call to weigh); T-184 owns the menu items and passes onSelect in
+   the menu payload; T-187 adds the tooltip RENDERER to the host (the
+   state kind and policies are ready) and wires its MAIN-006
+   triggers; T-169 virtualizes the container freely — each frame's
+   owner is an instance, the host is frame-mounted, a scrolled-away
+   trigger's layer closes itself, a re-rendered trigger re-anchors.
+
+Readings 2–5 resolved before any code (rule 1). Tests and the
+mutation battery are recorded below after they run; the review
+rounds' dispositions follow them.
+
+**Tests.** floating-layers.spec.ts stays byte-identical green (the
+invariant now flows through the owner's state replace). New
+floating-owner.spec.ts, 14 tests, plus floating-owner-fallback.spec.ts
+(one test — the fallback owner's lifecycle, the round-2 review's P2-1
+pin, in its own file because the main spec's module-scope owner call
+pre-creates the singleton outside any component scope and would mask
+the lazy-creation path): the invariant is global across kinds
+(popover↔menu replacement, both directions, aria follows); the
+stale-close guard at the owner level; scroll recomputes the anchor
+from the trigger's CURRENT rect and keeps the layer open; a scroll
+carrying the trigger out of the viewport closes it; a scroll inside
+the layer's own box keeps it (MAIN-032's scrollable text); a window
+resize re-clamps the menu without closing (the clamp arithmetic
+observable through a stubbed box width, the trigger left visible);
+the popover survives a resize holding its trigger; the tooltip kind
+closes on scroll and resize (MAIN-006's literals, T-187's declared
+policies); each fresh open moves focus into the NEW menu (pinned
+through the frame's single host — the bare-mount fallback would
+remount with its own host switch and pin nothing); through the
+frame's provider the ONE host renders and the cell renders nothing
+locally; the structural source pin (the project-palette.spec
+readFileSync pattern): MatrixCell.vue and ProjectColumnHeader.vue
+carry no anchor math, no dismissal wiring, no exclusive-slot wiring,
+no direct layer-component imports — the inject seam and the fallback
+host present. The position oracle is the demo's arithmetic
+transcribed into the spec (app.js 1110–1112 / 1280–1282), never a
+call of the implementation's placeFloating; rects are stubbed on the
+trigger element.
+
+**Mutation battery** (each red on the named tests, then restored
+byte-identical — sha256 verified against the pre-battery hashes):
+
+- M1 the state replace dropped (open() early-returns when open):
+  5 red — the existing pin's both open-closes tests, the cross-kind
+  test, the stale-guard test, the focus test.
+- M2 the out-of-viewport close dropped (`if (false)`): exactly the
+  scroll-away test.
+- M3 the anchor recompute dropped (the state keeps its old anchor):
+  exactly the scroll-follow and menu-clamp tests.
+- M4 the resize listener dropped: exactly the menu-clamp and the
+  tooltip-resize tests.
+- M5 the cell regains a `popoverAnchor` ref: exactly the structural
+  pin's MatrixCell test.
+- M6 the stale-dismiss guard dropped (`void trigger`): 5 red — the
+  existing pin's both tests reddening THROUGH the cross-talk path
+  (A's in-flight dismissal killing B), the reading-5 proof.
+- M7 the tooltip's resize policy flipped to follow: exactly the
+  tooltip policy test — only after the test itself was strengthened
+  (a bare trigger's zero rect closed through the visibility path and
+  masked the policy; the test now stubs a visible trigger, so the
+  close must come from the policy).
+- M8 the remount key dropped: exactly the focus test — only after the
+  harness moved to the frame's single host (the bare-mount fallback
+  remounts with its own host switch and masked the key).
+- M9 the scroll policy ignored (every scroll closes): 3 red —
+  scroll-follow, own-box, menu-clamp (whose recompute rides a scroll).
+
+**Round-1 additions** (the review's fixes landed by this amend; the
+new pins' mutations verified the same way — each red, then restored
+sha-identical):
+
+- M10 the dismissal keydown removed from useDismiss (the card's
+  "close by Escape" unpinned): exactly the new Escape pin.
+- M11 the frame's owner reverted to the module singleton (the
+  P2-1 defect restored): exactly the two-frame test (two hosts render
+  two menus).
+- M12 the host's key re-pointed at the anchor (`:key="current.anchor"`):
+  exactly the scroll-follow test's instance-survival half (the box's
+  scrollTop resets — the popover's internal scroll position, the
+  observable for "the recompute keeps the instance", MAIN-032's
+  scrollable-text acceptance; recorded for the future: the menu-clamp
+  test's offsetWidth stub relies on the same seq-keyed instance, so
+  re-keying by the anchor breaks that test's oracle too — the round-2
+  review's P3-3 note).
+- The structural needle widened with the no-owned-ref half
+  (`\bref\(|\bshallowRef\(|\breactive\(` in the two consumer files —
+  their only ref-like calls are the two useTemplateRef handles) and
+  its RECORDED BLIND SPOTS (the D-286/D-291 discipline, the round-1
+  review's P2-3): a renamed import (`ref as r`), state wrapped in a
+  locally defined composable, a plain mutable variable driving a
+  re-render through a prop, and reactive state created in a
+  descendant component all slip the needle; the escape hatches are
+  review and the behavioral pins.
+- Test-hygiene records (the round-1 review's P3-4): this spec's
+  viewport shadowing (window.innerWidth/innerHeight defineProperty)
+  is restored in afterEach; floating-layers.spec.ts stays
+  byte-identical by design and therefore does NOT close the singleton
+  in its afterEach — its later tests rely on open() REPLACING the
+  stale state (the invariant itself), and a stale state's scroll
+  listener self-heals (a detached trigger fails isConnected → close);
+  the greenness of that file's sequence is recorded as resting on
+  this replace-and-self-heal behavior. (Round-2 note: this assumption
+  holds because the singleton is built in a detached effect scope —
+  see the round-2 disposition's P2-1; under the pre-fix lazy init the
+  assumption was false, the owner dying with the first bare
+  consumer.)
+- The round-1 review's P3-5 was DECLINED with reasons recorded in
+  floating.ts (followTrigger's doc): the suggested skip-if-unchanged
+  was tried and REVERTED — the skip suppresses the state replace when
+  the trigger is stationary, which breaks the recorded reading-7
+  contract that a box-size change re-clamps on the next scroll (the
+  position computed re-evaluates only when the anchor identity
+  changes; my own resize test caught the breakage); the per-event
+  cost is one shallow clone and two layout reads, and rAF coalescing
+  is T-169's scroll-performance territory.
+
+Checks, all exit-code gated on the real status: pnpm lint (0 errors;
+11 pre-existing warnings in other families' spec files), pnpm
+format:check, pnpm typecheck, pnpm test — counts restated at the end
+of the round-1 disposition below. No cargo: the diff touches no Rust
+file (git-verified).
+
+**Review round 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 1×P1, 5×P2, 6×P3, report
+/tmp/opencode/t-368/review-r1.md; every finding verified against the
+code before disposition):
+
+- P1-1 (the T-355 seam left the variant-text load per cell — the
+  payload carries a materialized snapshot with no identity, the host
+  nothing to fetch with, and reading 7's "the host/cell" wording
+  hedged the card's "(хосте)" instead of deciding): TAKEN as the
+  recorded ruling — reading 7 and the module comment now state the
+  load lives in the HOST; today's payload stays the snapshot (the
+  seed carries no variant ids — verified — so a variant_get-shaped
+  seam cannot exist yet), and the card widens the payload with the
+  identity when the wire ids land; the late-load remount consequence
+  recorded. Building the async machinery now would have pre-empted
+  T-355 against a wire shape nobody has seen.
+- P2-1 (the process-global owner behind per-frame hosts — three
+  frames in MatrixEmptyStates would render three layers; a frame
+  unmount left state + listeners): TAKEN in full — the
+  createFloatingLayer() factory (per-instance state, seq and
+  listeners; onScopeDispose teardown), MatrixFrame creates an
+  instance, the singleton demoted to the bare-mount fallback; pinned
+  by the two-frame test (M11's guard).
+- P2-2 (Escape named by the card but pinned nowhere; the host comment
+  misattributed dismissal to "direct-mount users"): TAKEN — the
+  Escape pin added (M10's guard) and the host/floating.ts comments
+  now state useDismiss IS the owner path's outside-click/Escape
+  dismissal.
+- P2-3 (the structural pin narrower than its title, blind spots
+  unrecorded): TAKEN — the no-owned-ref half added and the blind
+  spots recorded above.
+- P2-4 (reading 2's "MAIN-032's scroll-close is honored" overstated;
+  the resize deviation unrecorded; no manual-smoke entry): TAKEN —
+  reading 2 rewritten plainly (the literal sentence superseded, the
+  resize bullet unimplemented for popover/menu, both with rationale),
+  and docs/manual-smoke.md §9 added.
+- P2-5 (ColumnMenu's comments said "keyed by the trigger"): TAKEN —
+  reworded to the owner's open sequence.
+- P3-1 (useDismiss's doc still deferred scroll-close to T-184/T-355):
+  TAKEN — the doc now points at the owner's policies.
+- P3-2 (useExclusiveLayer unreachable and untested): TAKEN — deleted
+  (export, map, both components' calls); the deletion traced against
+  floating-layers.spec.ts (it imports only useDismiss — byte-identical
+  green stands).
+- P3-3 ("the recompute keeps the instance" unpinned): TAKEN — the
+  scroll-follow test pins the box's scrollTop through the recompute
+  (M12's guard).
+- P3-4 (viewport shadowing unrestored; the invariant spec's singleton
+  residue): TAKEN — afterEach restores the viewport; the byte-identical
+  file's assumption recorded instead of edited.
+- P3-5 (per-scroll work unbounded): PARTIALLY TAKEN then DECLINED
+  with the recorded reason above — the skip-if-unchanged broke the
+  reading-7 re-clamp contract (my resize test caught it); rAF
+  declined as T-169's territory.
+- P3-6 (the open-signature deviation unrecorded): TAKEN — reading 1
+  states the flat open(payload, trigger) spelling.
+
+Post-fix checks, all exit 0: lint, format:check, typecheck, test —
+1129 passed (1115 pre-existing + 14 new: the Escape pin and the
+two-frame pin joined as tests; the instance-survival half extended
+the scroll-follow test's assertions).
+
+**Restore-discipline incident, recorded (the D-291 lesson re-taught):**
+mutation M11's restore used `git checkout --` on MatrixFrame.vue — a
+file carrying UNCOMMITTED factory edits — which silently reverted the
+file to its committed pre-factory version and matched HEAD, so
+`git status` showed nothing wrong while the two-frame test failed.
+The cp-restore discipline (hash before, hash after, byte-identical)
+is the ONLY restore path for mutation batteries on uncommitted work;
+git is never the restore tool here. The lost edits were re-applied
+and the battery's named pins re-verified green.
+
+**Review round 2** (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0, 0×P1, 3×P2, 3×P3, report /tmp/opencode/t-368/review-r2.md;
+every finding verified against the code and the installed Vue sources
+before disposition; all taken by this amend):
+
+- P2-1 (the demoted module singleton is created inside the FIRST bare
+  consumer's component scope — the lazy call runs in its setup, so
+  the scope teardown closed the SHARED owner on that consumer's
+  unmount, killing another bare consumer's open layer; the module
+  comment and the residue record above claimed a module-lifetime
+  no-op): TAKEN — the fallback is now built in a DETACHED effect
+  scope (`new EffectScope(true).run(...)`, a root scope immune to
+  every parent; the constructor and run signatures verified in the
+  installed @vue/reactivity 3.5.45, reactivity.d.ts:668/675), the
+  comment corrected, and the fix pinned by the new
+  floating-owner-fallback.spec.ts (the main spec's module-scope owner
+  call pre-creates the singleton and masks the lazy path — recorded
+  on the new file's header). Mutation M14 (the plain lazy init
+  restored) reddens exactly that test.
+- P2-2 (the two-frame test's teardown half could not fail — after
+  the frame unmounts, no DOM query can see a ghost state): TAKEN — a
+  probe row component (stubbbed over MatrixInstructionRow, rendered
+  inside the frame's provide scope) captures the injected owner;
+  after frame A's unmount the probe's owner state must be null and a
+  scroll must touch nothing. Mutation M13 (the scope teardown
+  deleted) reddens exactly that assertion.
+- P2-3 (the commit message narrated the pre-amend design — the
+  singleton owner, the surviving useExclusiveLayer, "T-355 loads
+  where it opens", stale test counts): TAKEN — the message's body
+  rewritten to the final state in this amend (rule 11 covers the
+  commit record).
+- P3-1 (three test counts): TAKEN — 14 everywhere (the count above
+  corrected).
+- P3-2 ("re-clamps on resize without closing" not literally true — a
+  resize that pushes the trigger out closes by the visibility rule):
+  TAKEN as a caveat — stated in floating.ts's policy comment,
+  reading 2, and manual-smoke.md §9 step 4 (no separate resize-close
+  policy added; the visibility rule's close is the desirable
+  behavior).
+- P3-3 (the menu-clamp test's oracle rides the seq-keyed instance —
+  informational): RECORDED — the note joined M12's battery entry.
+
+New mutations: M13 the scope teardown deleted (exactly the two-frame
+test's teardown half), M14 the fallback's detached scope reverted to
+the plain lazy init (exactly the fallback lifecycle test) — each red,
+then restored sha-identical.
+
+Post-round-2 checks, all exit 0: lint, format:check, typecheck, test
+— 1130 passed (1115 pre-existing + 15 new: 14 in floating-owner
+.spec.ts and 1 in floating-owner-fallback.spec.ts).

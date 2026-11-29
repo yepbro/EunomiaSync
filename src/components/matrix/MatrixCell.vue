@@ -23,15 +23,21 @@
 // icon cluster on unchecked cells, the spec wins ("Every cell, assigned
 // or not", §11.2 line 810). Each cell's accessible name is
 // "instruction — project: state", including "(changed)" (NFR-019).
-// The eye button opens the read-only VariantPopover (MAIN-032) — the
-// skeleton's minimum: open/close on click, outside click and Escape
-// (scroll-close is T-184/T-355's); no assignment is ever written.
-// CONTAINER-AGNOSTIC: props in, one cell's content out; the popover
-// positioning computes from the component's own element (floating.ts).
-import { computed, ref } from 'vue'
+// The eye button opens the read-only variant popover (MAIN-032) through
+// the matrix's ONE floating-layer owner (T-368, useFloatingLayer via
+// provide/inject): the cell holds NO layer state — the owner's
+// aria-expanded fact derives from the state's trigger, and the open
+// call snapshots the entries. BARE-MOUNT FALLBACK (D-294 reading 3):
+// without a provider this cell falls back to the same module singleton
+// and renders its own MatrixFloatingLayer instance (the DEV showcases
+// and the component specs mount cells bare); under the frame's
+// provider the fallback stays dormant and the frame's single host
+// renders the layer. CONTAINER-AGNOSTIC: props in, one cell's content
+// out; the popover positioning computes from anchor data (floating.ts).
+import { computed, inject, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import VariantPopover from './VariantPopover.vue'
-import { anchorOf, type Anchor } from './floating'
+import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
+import { FloatingLayerKey, useFloatingLayer, type VariantEntry } from './floating'
 import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
@@ -135,7 +141,7 @@ const selectLabel = computed(() => t('matrix.cell.assignedText', { instruction: 
  * the real app fetches per-variant through `variant_get`), the
  * assigned one marked, empty ones noted.
  */
-const popoverEntries = computed(() => [
+const popoverEntries = computed<readonly VariantEntry[]>(() => [
   {
     name: t('matrix.popover.mainVariantLabel'),
     text: props.row.text ?? '',
@@ -150,24 +156,33 @@ const popoverEntries = computed(() => [
   })),
 ])
 
-// --- The skeleton's minimum popover behavior: the eye toggles it. ---
-const popoverOpen = ref(false)
-const popoverAnchor = ref<Anchor>({ left: 0, right: 0, top: 0, bottom: 0 })
-/** The eye element the dismiss check ignores (THIS cell's, not a class). */
-const popoverTrigger = ref<Element | null>(null)
+// --- The popover rides the ONE floating-layer owner (T-368): the
+// --- cell holds no layer state — the eye toggles through the owner. ---
+// Bare mounts (no provider — the showcases, the specs) fall back to
+// the same module singleton and render their own host instance;
+// provided cells render nothing here (the frame's host does).
+const provided = inject(FloatingLayerKey)
+const layer = provided ?? useFloatingLayer()
+const bareHost = provided === undefined
 
-const togglePopover = (event: MouseEvent): void => {
+/** The eye element — the trigger the owner's state names when open. */
+const eye = useTemplateRef<Element>('eye')
+
+/** True while THIS cell's eye is the open layer's trigger. */
+const popoverOpen = computed(
+  () =>
+    layer.state.value !== null &&
+    layer.state.value.kind === 'popover' &&
+    layer.state.value.trigger === eye.value,
+)
+
+const togglePopover = (): void => {
   if (popoverOpen.value) {
-    popoverOpen.value = false
+    layer.close()
     return
   }
-  popoverTrigger.value = event.currentTarget as Element
-  popoverAnchor.value = anchorOf(event.currentTarget as Element)
-  popoverOpen.value = true
-}
-
-const closePopover = (): void => {
-  popoverOpen.value = false
+  if (eye.value === null) return
+  layer.open({ kind: 'popover', entries: popoverEntries.value }, eye.value)
 }
 </script>
 
@@ -265,12 +280,13 @@ const closePopover = (): void => {
         </button>
         <button
           v-if="assigned && !isCustom"
+          ref="eye"
           type="button"
           class="cell-icon cell-icon--eye"
           :aria-expanded="popoverOpen"
           :title="t('matrix.popover.showTexts', { instruction: row.name })"
           :aria-label="t('matrix.popover.showTexts', { instruction: row.name })"
-          @click="togglePopover($event)"
+          @click="togglePopover()"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -298,12 +314,8 @@ const closePopover = (): void => {
     <span v-if="assignment.dirty" class="cell-changed-mark">
       {{ t('matrix.cell.changedSuffix') }}
     </span>
-    <VariantPopover
-      v-if="popoverOpen"
-      :entries="popoverEntries"
-      :anchor="popoverAnchor"
-      :trigger="popoverTrigger"
-      @close="closePopover"
-    />
+    <!-- Bare-mount fallback (D-294 reading 3, the script comment): a
+         provided cell renders nothing here — the frame's host does. -->
+    <MatrixFloatingLayer v-if="bareHost && popoverOpen" />
   </td>
 </template>
