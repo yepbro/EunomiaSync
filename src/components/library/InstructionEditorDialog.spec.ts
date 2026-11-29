@@ -1105,11 +1105,20 @@ describe('InstructionEditorDialog — the save region in flight (rule 7)', () =>
     await buttonByValue(wrapper, 'save')!.trigger('click')
     await flushPromises()
 
-    // The region rests: both action buttons and the editable surface.
+    // The region rests: both action buttons and the editable surface —
+    // the variant list's controls included (the row select and the
+    // delete icon; T-194 wired the latter's intent, the same region).
     expect((buttonByValue(wrapper, 'save')!.element as HTMLButtonElement).disabled).toBe(true)
     expect((buttonByValue(wrapper, 'cancel')!.element as HTMLButtonElement).disabled).toBe(true)
     expect(wrapper.get('textarea').attributes('disabled')).toBeDefined()
     expect(rowButtons(wrapper)[1]!.attributes('disabled')).toBeDefined()
+    expect(
+      (wrapper.get('.ie-variant-row .cell-icon--delete').element as HTMLButtonElement).disabled,
+    ).toBe(true)
+    // The DELETABLE row's delete icon rests too — the main's is
+    // disabled anyway (LIB-024); only the alternative's pin bites.
+    const deleteIcons = wrapper.findAll('.ie-variant-row .cell-icon--delete')
+    expect((deleteIcons[1]!.element as HTMLButtonElement).disabled).toBe(true)
 
     // Esc during the flight: held — the window neither closes nor
     // opens the guard.
@@ -1223,5 +1232,336 @@ describe('InstructionEditorDialog — the lifted mirrors stay the mock twins (so
     const reservedBlock =
       /function findReservedLine\(text: string\): \{ line: number; marker: string \} \| null \{[\s\S]*?\n\}/
     expect(codeOf(shared, reservedBlock)).toBe(codeOf(mock, reservedBlock))
+  })
+})
+
+describe('InstructionEditorDialog — the Delete flow (T-194, LIB-023/024, UI-010, D-299)', () => {
+  /** The rows' delete icon buttons in display order. */
+  const deleteButtons = (wrapper: VueWrapper) =>
+    wrapper.findAll('.ie-variant-row .cell-icon--delete')
+
+  /** The editor's delete confirmation (the internal chain's dialog). */
+  const confirmDialog = (wrapper: VueWrapper) =>
+    wrapper
+      .findAll('dialog')
+      .find((dialog) => dialog.element.querySelector('h2')?.textContent === 'Delete variant')
+      ?.element as HTMLDialogElement | undefined
+
+  /** The confirmation's verdict button (delete/cancel). */
+  const confirmButton = (wrapper: VueWrapper, value: string) =>
+    wrapper
+      .findAll('dialog')
+      .find((dialog) => dialog.element.querySelector('h2')?.textContent === 'Delete variant')
+      ?.findAll('button')
+      .find((button) => button.attributes('value') === value)
+
+  /** The world's active projects, in `sort_order`. */
+  const worldProjects = () =>
+    mockState()
+      .projects.filter((row) => row.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+
+  /**
+   * A third active project joins the world (the §5.7 posture: the test
+   * states its own rows — a structured clone of a fixture project with
+   * a fresh id and the next `sort_order`; the count test needs three
+   * assignments, the profile seeds two projects).
+   */
+  const addThirdProject = (): string => {
+    const state = mockState()
+    const template = state.projects.find((row) => row.state === 'active')
+    if (template === undefined) throw new Error('world has no active project')
+    const clone = structuredClone(template)
+    clone.id = 'test-project-third'
+    clone.name = 'Third'
+    clone.label = 'T3'
+    clone.sortOrder = Math.max(...state.projects.map((row) => row.sortOrder)) + 1
+    state.projects.push(clone)
+    return clone.id
+  }
+
+  it('the confirmation names the variant and the number of affected projects (LIB-023)', async () => {
+    // Three assignments over three projects: the deleted variant is a
+    // PLAIN target on one project and an EXTEND cell's base on another
+    // (DB-012 moves both), the third holds the main (it does not move).
+    // The count is ONLY the labels naming the deleted variant — not
+    // every label of the row (2 of 3), and not the main-naming subset
+    // reversed (1): the round-1 review's direction pin.
+    const world = storedInstruction(
+      mockState().library.find((item) => item.kind === 'instruction')?.id ?? '',
+    )
+    const alt = world.variants.find((variant) => !variant.isMain)!
+    const main = world.variants.find((variant) => variant.isMain)!
+    const projects = worldProjects()
+    const third = addThirdProject()
+    await ipc.commands.assignmentSet(projects[0]!.id, world.id, true, alt.id)
+    // The extend cell's base is the variant the cell holds when "+"
+    // was pressed (MAIN-034) — assign first, then setCustom extend.
+    await ipc.commands.assignmentSet(projects[1]!.id, world.id, true, alt.id)
+    await ipc.commands.assignmentSetCustom(projects[1]!.id, world.id, 'supplement', 'extend')
+    await ipc.commands.assignmentSet(third, world.id, true, main.id)
+
+    const { wrapper, store } = await openEditor((rows) => rows.find((r) => r.id === world.id))
+    const storeRow = store.byId.get(world.id)
+    if (storeRow === undefined || storeRow.kind !== 'instruction') throw new Error('row left')
+    const altName = storeRow.variants.find((variant) => variant.id === alt.id)!.name
+
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+
+    const confirm = confirmDialog(wrapper)
+    expect(confirm).toBeDefined()
+    const text = confirm!.querySelector('.modal-text')?.textContent ?? ''
+    expect(text).toContain(altName)
+    // The shipped en catalog's `other` form over the variant-naming
+    // subset: the plain target and the extend base move (2), the
+    // main-naming label does not (the total is 3, a reversed filter
+    // would say 1).
+    expect(text).toContain('2 projects are affected.')
+  })
+
+  it('the empty count names zero — a variant no project holds deletes over "no projects are affected."', async () => {
+    const { wrapper } = await openEditor()
+
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+
+    const text = confirmDialog(wrapper)!.querySelector('.modal-text')?.textContent ?? ''
+    expect(text).toContain('no projects are affected.')
+  })
+
+  it('confirming calls variant_delete with the row id and the null replacement; the fold lands, the confirm closes, the editor stays', async () => {
+    const { wrapper, store, row, dialog } = await openEditor()
+    const alt = row.variants.find((variant) => !variant.isMain)!
+
+    // D-272: the spy records the wire call and delegates to the
+    // captured original — the fold consumes the REAL answer.
+    const real = ipc.commands.variantDelete
+    const calls: Array<{ id: string; replacement: string | null }> = []
+    vi.spyOn(ipc.commands, 'variantDelete').mockImplementation(async (id, replacement) => {
+      calls.push({ id, replacement })
+      return real(id, replacement)
+    })
+
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await confirmButton(wrapper, 'delete')!.trigger('click')
+    await settleUntil(() => variantsOf(store, row.id).length === 1)
+
+    // The command: the deleted id, the LIB-023/D-125-C3 default.
+    expect(calls).toEqual([{ id: alt.id, replacement: null }])
+    const storeRow = store.byId.get(row.id)
+    if (storeRow === undefined || storeRow.kind !== 'instruction') throw new Error('row left')
+    expect(storeRow.variants.map((variant) => variant.id)).toEqual([row.variants[0]!.id])
+    expect(storeRow.variantCount).toBe(1)
+    // The confirmation is gone; the editor stays open for further work.
+    expect(confirmDialog(wrapper)).toBeUndefined()
+    expect(dialog.open).toBe(true)
+    expect(dialog.result).toBeNull()
+  })
+
+  it('cancel closes the confirmation and deletes nothing', async () => {
+    const { wrapper, store, row } = await openEditor()
+    const before = JSON.stringify(store.byId.get(row.id))
+    const real = ipc.commands.variantDelete
+    const calls: Array<{ id: string; replacement: string | null }> = []
+    vi.spyOn(ipc.commands, 'variantDelete').mockImplementation(async (id, replacement) => {
+      calls.push({ id, replacement })
+      return real(id, replacement)
+    })
+
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await confirmButton(wrapper, 'cancel')!.trigger('click')
+    await flushPromises()
+
+    expect(calls).toEqual([])
+    expect(confirmDialog(wrapper)).toBeUndefined()
+    expect(JSON.stringify(store.byId.get(row.id))).toBe(before)
+  })
+
+  it('closing the confirmation with its own Esc deletes nothing (the close verdict)', async () => {
+    const { wrapper, store, row } = await openEditor()
+    const before = JSON.stringify(store.byId.get(row.id))
+    const real = ipc.commands.variantDelete
+    const calls: Array<{ id: string; replacement: string | null }> = []
+    vi.spyOn(ipc.commands, 'variantDelete').mockImplementation(async (id, replacement) => {
+      calls.push({ id, replacement })
+      return real(id, replacement)
+    })
+
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    // The confirm's own Esc: BaseModal's topmost-dialog rule closes it
+    // with the canonical 'close' verdict — a verdict that deletes
+    // nothing, exactly like cancel.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+
+    expect(calls).toEqual([])
+    expect(confirmDialog(wrapper)).toBeUndefined()
+    expect(JSON.stringify(store.byId.get(row.id))).toBe(before)
+  })
+
+  it('cancel then REOPEN then confirm deletes — the second cycle survives the null reset (round-2 P1)', async () => {
+    // The regression the battery lacked: every earlier test ran ONE
+    // dialog cycle per editor, and `useDialog.show()` resets the
+    // result to null — a real reactive change after any previous
+    // verdict. A watcher that treated that reset as a verdict would
+    // wipe the freshly captured id and silently no-op this deletion.
+    const { wrapper, store, row } = await openEditor()
+    const alt = row.variants.find((variant) => !variant.isMain)!
+    const real = ipc.commands.variantDelete
+    const calls: Array<{ id: string; replacement: string | null }> = []
+    vi.spyOn(ipc.commands, 'variantDelete').mockImplementation(async (id, replacement) => {
+      calls.push({ id, replacement })
+      return real(id, replacement)
+    })
+
+    // Cycle 1: cancel.
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await confirmButton(wrapper, 'cancel')!.trigger('click')
+    await flushPromises()
+    expect(calls).toEqual([])
+
+    // Cycle 2: reopen, confirm — the deletion must land.
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await confirmButton(wrapper, 'delete')!.trigger('click')
+    await settleUntil(() => variantsOf(store, row.id).length === 1)
+
+    expect(calls).toEqual([{ id: alt.id, replacement: null }])
+    expect(confirmDialog(wrapper)).toBeUndefined()
+  })
+
+  it('two consecutive deletions in one editor session both land (round-2 P1)', async () => {
+    // The editor stays open after a deletion (its own test pins that),
+    // so a second delete rides the SAME dialog state — the reset-'
+    // null'-as-verdict bug would lose this one too.
+    const world = storedInstruction(
+      mockState().library.find((item) => item.kind === 'instruction')?.id ?? '',
+    )
+    await ipc.commands.variantCreate(world.id, 'Variant 2', 'empty')
+
+    const { wrapper, store } = await openEditor((rows) => rows.find((r) => r.id === world.id))
+    const storeRow = store.byId.get(world.id)
+    if (storeRow === undefined || storeRow.kind !== 'instruction') throw new Error('row left')
+    const alts = storeRow.variants.filter((variant) => !variant.isMain)
+    const real = ipc.commands.variantDelete
+    const calls: Array<{ id: string; replacement: string | null }> = []
+    vi.spyOn(ipc.commands, 'variantDelete').mockImplementation(async (id, replacement) => {
+      calls.push({ id, replacement })
+      return real(id, replacement)
+    })
+
+    // First deletion: Variant 2 (display index 2).
+    await deleteButtons(wrapper)[2]!.trigger('click')
+    await flushPromises()
+    await confirmButton(wrapper, 'delete')!.trigger('click')
+    await settleUntil(() => variantsOf(store, world.id).length === 2)
+
+    // Second deletion: Variant 1 (now the last alternative, index 1).
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await confirmButton(wrapper, 'delete')!.trigger('click')
+    await settleUntil(() => variantsOf(store, world.id).length === 1)
+
+    expect(calls).toEqual([
+      { id: alts[1]!.id, replacement: null },
+      { id: alts[0]!.id, replacement: null },
+    ])
+    expect(confirmDialog(wrapper)).toBeUndefined()
+  })
+
+  it('deleting a NON-selected variant leaves the selection on its id — no shift (R5)', async () => {
+    // A third variant joins the world: Main, Variant 1, Variant 2.
+    // The LAST row is selected and the MIDDLE one deleted — the one
+    // direction an index-keyed selection cannot survive (a row BEFORE
+    // the selected id is removed; a stored index would point past the
+    // shortened list or at another variant). The round-1 review:
+    // selecting an earlier row and deleting a later one would pass an
+    // index-keyed selection too.
+    const world = storedInstruction(
+      mockState().library.find((item) => item.kind === 'instruction')?.id ?? '',
+    )
+    await ipc.commands.variantCreate(world.id, 'Variant 2', 'empty')
+
+    const { wrapper, store } = await openEditor((rows) => rows.find((r) => r.id === world.id))
+    await rowButtons(wrapper)[2]!.trigger('click') // select Variant 2 (the last)
+    await flushPromises()
+
+    // The real user path: the click lands on a FOCUSED delete button
+    // (trigger() alone dispatches no focus) — the button the fold is
+    // about to unmount, whose loss would drop focus to body without
+    // the focus seam.
+    const deleteButton = deleteButtons(wrapper)[1]!
+    ;(deleteButton.element as HTMLButtonElement).focus()
+    await deleteButton.trigger('click') // delete Variant 1 (the middle)
+    await flushPromises()
+    await confirmButton(wrapper, 'delete')!.trigger('click')
+    await settleUntil(() => variantsOf(store, world.id).length === 2)
+
+    // The selection never moved: the pressed row is Variant 2 still —
+    // at its new display position (1), by id, not by a shifted index.
+    expect(pressedIndex(wrapper)).toBe(1)
+    expect(rowButtons(wrapper)[1]!.text()).toContain('Variant 2')
+    expect((variantNameInput(wrapper).element as HTMLInputElement).value).toBe('Variant 2')
+    // Focus does not drop to body: the selected row's button holds it.
+    expect(document.activeElement).toBe(rowButtons(wrapper)[1]!.element)
+  })
+
+  it('deleting the SELECTED variant moves the selection to the surviving main, by id — the drafts re-key', async () => {
+    const { wrapper, store, row } = await openEditor()
+    await rowButtons(wrapper)[1]!.trigger('click') // select Variant 1
+    await flushPromises()
+
+    // The real user path: the click lands on a FOCUSED delete button —
+    // the button the fold unmounts, whose loss would drop focus to
+    // body without the focus seam.
+    const deleteButton = deleteButtons(wrapper)[1]!
+    ;(deleteButton.element as HTMLButtonElement).focus()
+    await deleteButton.trigger('click')
+    await flushPromises()
+    await confirmButton(wrapper, 'delete')!.trigger('click')
+    // The fold AND the re-keyed text fetch must both have landed.
+    await settleUntil(
+      () =>
+        variantsOf(store, row.id).length === 1 &&
+        (wrapper.get('textarea').element as HTMLTextAreaElement).value.length > 0,
+    )
+
+    // The pressed row is the main (the assignments' destination,
+    // DB-012; D-299 reading 3) — by id, never by position.
+    expect(pressedIndex(wrapper)).toBe(0)
+    expect(rowOf(wrapper, 0).find('.ie-main-badge').exists()).toBe(true)
+    expect((variantNameInput(wrapper).element as HTMLInputElement).value).toBe('Main')
+    expect(document.activeElement).toBe(rowButtons(wrapper)[0]!.element)
+  })
+
+  it('a refused delete surfaces the envelope in the error region and touches nothing (UI-011)', async () => {
+    const { wrapper, store, row } = await openEditor()
+    const before = JSON.stringify(store.byId.get(row.id))
+    // The refusal path's presentation is the dialog's duty (the store
+    // returns the outcome untouched, its own spec pins the envelope):
+    // the canned refusal rides a store-action stub (D-272).
+    const envelope = {
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: { field: 'id', value: 'variant-1', reason: 'the last active variant' },
+      details: null,
+    } as const
+    vi.spyOn(store, 'deleteVariant').mockResolvedValueOnce({ ok: false, error: envelope })
+
+    await deleteButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await confirmButton(wrapper, 'delete')!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.modal-error').text()).toContain('variant-1')
+    // Nothing deleted, nothing selected: the refusal touched nothing.
+    expect(JSON.stringify(store.byId.get(row.id))).toBe(before)
+    expect(confirmDialog(wrapper)).toBeUndefined()
+    expect(pressedIndex(wrapper)).toBe(0)
   })
 })

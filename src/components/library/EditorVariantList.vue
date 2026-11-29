@@ -24,10 +24,11 @@
 // variants cannot shift it — the row's `aria-pressed` compares ids,
 // and the v-for's key is the id (a display name is not an identity,
 // the R3 rule). The component is behavior-free: it emits the row's
-// select and make-main intents and the Add pair's source, and the
+// select, make-main, delete intents and the Add pair's source, and the
 // dialog owns the writes (the store's variant commands). The Delete
-// button stays inert — its behavior is the variant-delete card's
-// (T-192); its gates are the landed LIB-024/D-207 display rules.
+// button emits the row's delete intent (T-194): the dialog owns the
+// confirmation and the store's deleteVariant; the button's disabled
+// gates are the landed LIB-024/D-207 display rules.
 import { useId, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -65,6 +66,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [id: string]
   makeMain: [id: string]
+  delete: [id: string]
   add: [source: VariantAddSource]
 }>()
 
@@ -182,9 +184,10 @@ defineExpose({ focusRow })
         <button
           type="button"
           class="cell-icon cell-icon--delete"
-          :disabled="isDeleteDisabled(row)"
+          :disabled="(props.disabled ?? false) || isDeleteDisabled(row)"
           :title="deleteTitle(row)"
           :aria-label="deleteLabel(row)"
+          @click="emit('delete', row.id)"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path

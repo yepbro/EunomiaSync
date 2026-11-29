@@ -21,9 +21,11 @@ export type VariantDeleteResult = 'cancel' | 'delete' | 'close'
 // The question and the count phrase are two catalog keys composed
 // here — vue-i18n pipe plurals are whole-message alternatives, so one
 // piped message would lose the question in the 1/other forms (round-1
-// review). No behavior: Cancel/Delete are the form's method="dialog"
-// return values, re-emitted as the typed result; the deletion and the
-// assignment move are a behavior card's (T-191's family).
+// review). No behavior beyond the typed result: Cancel/Delete are the
+// form's method="dialog" return values, re-emitted as the typed
+// result; the deletion and the assignment move are the owner's flow —
+// the editor opens this dialog over the affected-projects count and
+// runs the store's deleteVariant on 'delete' (T-194, landed).
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'

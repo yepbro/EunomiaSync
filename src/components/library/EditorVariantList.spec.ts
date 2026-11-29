@@ -1,10 +1,11 @@
 // The variant list's empty-variant marking (T-191, LIB-014/D-13,
-// LIB-015) and its action intents (T-193, LIB-017/LIB-036): the
-// behaviors the cards' "done" lines name — the empty variant in the
-// list carries the dashed mark and the dimmed style, a filled one
-// carries neither, an empty variant stays assignable, and the
-// component is behavior-free: it emits the row's select and make-main
-// intents and the Add pair's source, addressed by the row ID (R5).
+// LIB-015) and its action intents (T-193, LIB-017/LIB-036; the Delete
+// intent is T-194's): the behaviors the cards' "done" lines name — the
+// empty variant in the list carries the dashed mark and the dimmed
+// style, a filled one carries neither, an empty variant stays
+// assignable, and the component is behavior-free: it emits the row's
+// select, make-main and delete intents and the Add pair's source,
+// addressed by the row ID (R5).
 // Every mount drives the list through its user path (reading the
 // rendered rows, clicking a row), never through the internals.
 //
@@ -246,5 +247,42 @@ describe('EditorVariantList — the action intents (T-193, LIB-017/LIB-036)', ()
     expect(buttons[0]!.attributes('aria-pressed')).toBe('false')
     await buttons[0]!.trigger('click')
     expect(list.emitted('select')).toEqual([['a']])
+  })
+})
+
+describe('EditorVariantList — the Delete intent (T-194, LIB-024/D-207)', () => {
+  /** The rows' delete icon buttons in display order. */
+  const deleteButtons = (list: VueWrapper) => list.findAll('.ie-variant-row .cell-icon--delete')
+
+  it('Delete is disabled for the main variant with the hint; a deletable row emits its id', async () => {
+    const list = listWith(STANDARD_ROWS)
+
+    // The main row: disabled, the hint as tooltip AND accessible name
+    // (the shipped en copy — LIB-024's wording).
+    expect(deleteButtons(list)[0]!.attributes('disabled')).toBeDefined()
+    expect(deleteButtons(list)[0]!.attributes('title')).toBe(
+      'Make another variant main first — the main variant cannot be deleted',
+    )
+    expect(deleteButtons(list)[0]!.attributes('aria-label')).toBe(
+      'Make another variant main first — the main variant cannot be deleted',
+    )
+
+    // The deletable row: enabled, the action name, the click emits the
+    // row's ID (R5 — the identity the dialog's flow addresses).
+    expect(deleteButtons(list)[2]!.attributes('disabled')).toBeUndefined()
+    expect(deleteButtons(list)[2]!.attributes('aria-label')).toBe('Delete variant — Full')
+    await deleteButtons(list)[2]!.trigger('click')
+    expect(list.emitted('delete')).toEqual([['full-1']])
+  })
+
+  it('a single-variant instruction hides the hint entirely (D-207) — the button stays disabled', async () => {
+    // The only variant is the main one: no hint text replaces it —
+    // no title attribute at all; the accessible name stays the action
+    // name, and the disable holds.
+    const list = listWith([{ id: 'main-1', name: 'Main', main: true, isEmpty: false }])
+    const button = deleteButtons(list)[0]!
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.attributes('title')).toBeUndefined()
+    expect(button.attributes('aria-label')).toBe('Delete variant — Main')
   })
 })

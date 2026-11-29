@@ -878,9 +878,11 @@ its history contains create/delete/restore operations.
 Source: spec §8 S4; §7.3 LIB-017…025; §7.4 MAIN-001…005; D-02; D-13;
 D-207; §11.2 cell states.
 
-Pending: the matrix cell selects and the editor's variant list —
-spec §16 M2/M3. The variant commands and `assignment_set` backend are
-registered (T-329/T-331).
+Pending: the matrix cell select's live write — the select renders
+(MAIN-001), the assignment behind it is the assignments family's card.
+The editor's variant list landed (T-194: the delete confirmation with
+the affected-projects count live); the variant commands and
+`assignment_set` backend are registered (T-329/T-331).
 
 **Prepare.** One instruction, two projects, assigned to both (Main).
 Add a second variant (a copy) and an empty one ("Add variant" →

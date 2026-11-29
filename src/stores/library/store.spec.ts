@@ -839,6 +839,190 @@ describe('useLibraryStore.setVariantMain', () => {
   })
 })
 
+describe('useLibraryStore.deleteVariant (T-194)', () => {
+  /** Seeds one plain assignment on the given variant (the mock's own
+   * command — the labels the fold moves are real served facts). */
+  async function assign(projectId: string, instructionId: string, variantId: string | null) {
+    await ipc.commands.assignmentSet(projectId, instructionId, true, variantId)
+  }
+
+  it('the send carries the null replacement; the fold removes the row, keeps the count in step, and re-points the moved labels to the main', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const main = instruction.variants.find((variant) => variant.isMain)!
+    const alt = someAlternative(instruction)
+    const projects = activeProjectsInOrder()
+    await assign(projects[0]!.id, instruction.id, alt.id)
+    await assign(projects[1]!.id, instruction.id, alt.id)
+    await assign(projects[2]!.id, instruction.id, main.id) // the untouched control
+    await store.load()
+
+    // D-272: the spy records the wire call and delegates to the
+    // captured original — the fold consumes the REAL answer.
+    const real = ipc.commands.variantDelete
+    const calls: Array<{ id: string; replacement: string | null }> = []
+    vi.spyOn(ipc.commands, 'variantDelete').mockImplementation(async (id, replacement) => {
+      calls.push({ id, replacement })
+      return real(id, replacement)
+    })
+
+    const outcome = await store.deleteVariant(alt.id)
+
+    // LIB-023/D-125-C3: the UI's null replacement — the main is the
+    // destination (the read lines' oracle, the bindings contract).
+    expect(calls).toEqual([{ id: alt.id, replacement: null }])
+    expect(outcome).toEqual({ ok: true })
+    const row = storeInstruction(store, instruction.id)
+    expect(row.variants.map((variant) => variant.id)).toEqual([main.id])
+    expect(row.variantCount).toBe(1)
+    // The moved labels re-point to the main; the control label is
+    // untouched; the chip facts ride through.
+    const moved = row.labels.filter(
+      (label) => label.projectId === projects[0]!.id || label.projectId === projects[1]!.id,
+    )
+    expect(moved.map((label) => label.variantId)).toEqual([main.id, main.id])
+    expect(moved.map((label) => label.projectId)).toEqual([projects[0]!.id, projects[1]!.id])
+    expect(row.labels.find((label) => label.projectId === projects[2]!.id)?.variantId).toBe(main.id)
+    // The matrix derivation follows: a moved plain target reads as the
+    // main state (cellFromLabel over the re-pointed label). The flag is
+    // the store row's own view-model fact.
+    const servedMain = row.variants.find((variant) => variant.id === main.id)!
+    expect(store.cellFor(instruction.id, projects[0]!.id)).toEqual({
+      state: 'main',
+      variantId: main.id,
+      isEmpty: servedMain.isEmpty,
+    })
+  })
+
+  it("an extend cell's base moves with the deletion — the mode and the supplement stay (DB-012/MAIN-034)", async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const main = instruction.variants.find((variant) => variant.isMain)!
+    const alt = someAlternative(instruction)
+    const project = activeProjectsInOrder()[0]!
+    // The extend cell's base is the variant the cell holds when "+"
+    // was pressed (MAIN-034) — assign first, then setCustom extend.
+    await assign(project.id, instruction.id, alt.id)
+    await ipc.commands.assignmentSetCustom(project.id, instruction.id, 'supplement text', 'extend')
+    await store.load()
+    expect(
+      storeInstruction(store, instruction.id).labels.find((label) => label.projectId === project.id)
+        ?.mode,
+    ).toBe('extend')
+
+    const outcome = await store.deleteVariant(alt.id)
+
+    expect(outcome).toEqual({ ok: true })
+    const label = storeInstruction(store, instruction.id).labels.find(
+      (label) => label.projectId === project.id,
+    )
+    expect(label?.variantId).toBe(main.id)
+    expect(label?.mode).toBe('extend')
+    // The cell keeps the extend shape over the new base; the flag is
+    // the store row's own view-model fact.
+    const servedMain = storeInstruction(store, instruction.id).variants.find(
+      (variant) => variant.id === main.id,
+    )!
+    expect(store.cellFor(instruction.id, project.id)).toEqual({
+      state: 'custom',
+      mode: 'extend',
+      baseVariantId: main.id,
+      baseIsEmpty: servedMain.isEmpty,
+    })
+  })
+
+  it('a refusal returns the envelope and touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    // The real command's own unknown-id refusal (the defensive surface
+    // behind the disabled button; the LIB-025 shape reads the same).
+    const outcome = await store.deleteVariant('no-such-variant-id')
+
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? null : outcome.error
+    expect(error?.code).toBe('E_VALIDATION')
+    expect(error?.message_key).toBe('errors.validation')
+    expect(error?.params['field']).toBe('id')
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+
+  it('a record the tree cannot place takes the gated reload — the read is the truth', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    // A variant added behind the tree's back: only a reload can serve it.
+    await ipc.commands.variantCreate(instruction.id, 'Behind the back', 'empty')
+
+    const record = {
+      id: 'no-such-variant-id',
+      instruction_id: instruction.id,
+      name: 'Ghost',
+      content: '',
+      is_main: false,
+      state: 'deleted',
+      created_at: '2026-11-28T10:00:00.000Z',
+      updated_at: '2026-11-28T10:00:00.000Z',
+      deleted_at: null,
+    }
+    vi.spyOn(ipc.commands, 'variantDelete').mockResolvedValueOnce(record)
+
+    const outcome = await store.deleteVariant(record.id)
+
+    expect(outcome).toEqual({ ok: true })
+    // The reload ran: the behind-the-back row is served.
+    expect(
+      storeInstruction(store, instruction.id).variants.some(
+        (variant) => variant.name === 'Behind the back',
+      ),
+    ).toBe(true)
+  })
+
+  it('a committed delete is newer than an in-flight read — the fold survives', async () => {
+    // The createVariant generation pin's twin: a read holding a
+    // pre-write snapshot must not resurrect the deleted row when it
+    // settles last (the stale payload is a REAL pre-write answer,
+    // captured before the spy — D-272's trap).
+    const real = ipc.commands.libraryGet
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const alt = someAlternative(instruction)
+
+    const preWrite = await real(true)
+    let releasePreWrite!: (value: LibraryGetResultWire) => void
+    const gate = new Promise<LibraryGetResultWire>((resolve) => {
+      releasePreWrite = resolve
+    })
+    let gated = true
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation((includeHidden) => {
+      if (gated) {
+        gated = false
+        return gate
+      }
+      return real(includeHidden)
+    })
+
+    const inFlight = store.load() // holds the pre-write picture
+    const outcome = await store.deleteVariant(alt.id)
+    expect(outcome).toEqual({ ok: true })
+    expect(storeInstruction(store, instruction.id).variants.some((v) => v.id === alt.id)).toBe(
+      false,
+    )
+
+    releasePreWrite(preWrite)
+    await inFlight
+
+    // The stale install skipped: the row stays gone.
+    expect(storeInstruction(store, instruction.id).variants.some((v) => v.id === alt.id)).toBe(
+      false,
+    )
+  })
+})
+
 describe('useLibraryStore.updateInstruction (T-192)', () => {
   it('the rename folds the answered row at its position — title, variants and labels kept', async () => {
     const store = useLibraryStore()

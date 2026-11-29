@@ -42976,3 +42976,228 @@ latch-collapse mutation (exactly one red). Counts, wire fidelity,
 zone compliance and the checks battery (lint 0 errors, format:check,
 typecheck, vitest 1220/49) re-confirmed read-only. Two rounds
 complete, the commit stays ONE.
+
+### D-299 — T-194: the editor deletes a variant with confirmation — the store's `variant_delete` action with the row-and-labels fold, the Delete intent wired to the VariantDeleteDialog over the affected-projects count, and the id-keyed selection's fate on delete — 2026-11-28
+
+The requirement (LIB-023/024/025, DB-012, UI-010): Delete in the
+variant row is disabled for the current main (LIB-024, the
+"Make another variant main first" hint — hidden in the single-variant
+case, D-207) and for the last variant (LIB-025 — unreachable through
+the UI, the defensive surface behind the button); deletion is
+confirmed by a dialog naming the number of affected projects; the
+assignments of the deleted variant move to the main variant; one
+transaction. The R5 review line: adding and removing variants must not
+shift the id-keyed selection.
+
+Readings (rule 1, taken before the code):
+
+1. **The UI always sends `replacement: null` — the LIB-023/D-125-C3
+   default "move to the instruction's main variant".** The bindings
+   contract (src/bindings.ts, `variantDelete`) keeps the
+   named-successor arm (`Some(id)`) from D-12's original
+   successor-picker design; D-125's C2 ruling ("the main variant
+   cannot be deleted at all") removed the only UI surface that could
+   have named one — deleting a non-main variant needs no successor
+   name, the main is the spec's own destination (DB-012). The named
+   arm stays the command's layering, defensively reachable; the UI's
+   null is the honest word for "the main".
+2. **The affected-projects count is the served-tree count: the
+   instruction's labels whose `variantId` names the deleted variant —
+   plain variant targets AND extend cells' bases (DB-012 moves both;
+   the mock's `targetsVariant` is the same pair).** The count is
+   computed once when the confirmation opens (one window, one number).
+   Archived projects' kept assignment rows never label (DB-014), so
+   they cannot be counted client-side — the dialog names the number of
+   projects the UI can SEE moving; the command itself moves every
+   assignment (the journal's moved count may exceed the shown number
+   when archived rows exist). The count is the visible fact, honestly
+   displayed; the backend remains the move's authority.
+3. **The selection's fate (the R5 delete-half): deleting a
+   NON-selected variant never moves the selection — the selected id is
+   untouched by the fold, no index shift can occur. Deleting the
+   SELECTED variant moves the selection to the SURVIVING MAIN's id** —
+   guaranteed to exist after any UI-reachable deletion (LIB-025
+   refuses the last active variant; DB-010 keeps exactly one main),
+   the assignments' own destination (DB-012 — the editor lands where
+   the data went), and the editor's initial selection. The successor is
+   named BY ID from the folded row, never by position (R5).
+4. **The selected variant's unsaved draft dies with the confirmed
+   deletion — no nested unsaved-changes guard inside the delete
+   confirmation.** The deletion of the selected variant is itself the
+   destructive action the user explicitly confirmed (UI-010/NFR-021);
+   the draft's loss is part of what the dialog's sentence covers ("its
+   assignments move to the main variant" — and with the variant, its
+   unsaved draft). A second "you have unsaved changes" question inside
+   a destructive confirmation would ask twice for one decision. The
+   re-key happens through the selection watch (the seedDrafts path):
+   the drafts re-key to the surviving main, isDirty drops honestly.
+5. **Delete refusals surface in BaseModal's error region (UI-011) —
+   never at a field.** The command's refusal vocabulary names
+   `id`/`replacement`/`instruction_id` — no editor field (the
+   field-mapping of D-296 reading 3 is the save flow's, whose
+   envelope names the three editable fields). A refused delete touches
+   nothing and leaves the window open with the selection unchanged.
+6. **The fold updates the row in place: the variant row removed, the
+   variant count kept in step, the labels re-pointed** — the moved
+   assignments' chip facts (name/label/color) are unchanged, only
+   `variantId` follows the main (a `variant`-mode label becomes a main
+   target through the existing `cellFromLabel` derivation; an `extend`
+   label keeps its mode and supplement with the base re-pointed —
+   DB-012/MAIN-034's "the base moves, the supplement stays"). The
+   generation bump supersedes in-flight reads, the house posture. The
+   fallback arms (the tree holds no instruction for the record's id,
+   no surviving main — a deleted-main record the UI can only meet
+   stale —, or a no-op record for an id the tree already dropped)
+   take the gated reload, the read is the truth.
+7. **After a successful deletion focus moves to the (possibly new)
+   selected row's select button** — the deleted row's button unmounts
+   and would drop focus to body (the make-main seam's reuse,
+   `focusRow` by id). After deleting a non-selected variant the focus
+   lands on the unchanged selected row; after deleting the selected
+   one, on the main row it moved to.
+8. **While the confirmation is open the editor stays mounted under
+   the internal chain** (the app-dialogs registry's recorded exclusion,
+   the UnsavedChangesDialog shape): the confirm's own modal layer
+   blocks the editor's controls, so no extra region guard is needed;
+   the flow still gates on the in-flight-save flag (the intents'
+   defensive shape) and captures the pending id at open time — the
+   payload carries the display facts, the flow owns the identity.
+
+Tests (the house battery over the REAL mock: every write assertion
+drains the macrotask queue against a named predicate — settleUntil —
+and the wire-call spies capture the original before re-entering it,
+D-272): +15 — the store's 5 (the fold's row-removal/label-re-pointing
+with the null-replacement send shape over the captured original; the
+extend base's move with the mode and supplement staying; the unknown-id
+refusal; the unfoldable-record gated reload; the generation pin), the
+list's 2 (LIB-024's disabled main with the hint as tooltip AND
+accessible name over the shipped en copy; D-207's hintless single
+variant), the dialog's 8 (the count — one affected project over MIXED
+assignments, so the count is the variant-naming labels and not the
+row's every label; the zero count's pipe form; the confirm's send shape
+and fold with the editor staying open; cancel; the confirm's own Esc;
+the non-selected deletion's no-shift with focus; the selected deletion's
+move to the main with the drafts re-keyed; the refusal region with
+nothing touched).
+
+Mutation battery (each red, then byte-identical-green, sha256-verified
+restore from saved copies): M1 the fold's label re-pointing dropped →
+exactly the two label-fold tests; M2 the row removal dropped → 3 store +
+2 dialog tests; M3 the null replacement swapped for the id → 3 store +
+3 dialog tests (the send-shape oracle); M4 the 'delete' verdict check
+dropped (cancel deletes too) → the cancel and the confirm-Esc tests;
+M5 the confirm
+never opens → all 8 flow tests; M6 the list's delete emit dropped →
+the intent test + all flow tests; M7 the selection successor dropped →
+exactly the selected-deleted test; M8 the refusal arm dropped → exactly
+the refusal test; M9 the LIB-024 main arm dropped → exactly the LIB-024
+test; M10 the D-207 hint suppression dropped → exactly the D-207 test;
+M11 the focus seam dropped → both focus tests (see the round-0
+sharpening below); M12 the count mis-computed to every label → exactly
+the count test; M13 the 'close' verdict deleting → exactly the Esc
+test; M14 the captured id replaced by the selected id → the send-shape
+and non-selected tests; M15 the saving-rest dropped from the delete
+button → exactly the rule-7 in-flight test.
+
+Round-0 sharpenings the battery itself forced (each mutation exposed a
+test that could not redden — the falsifiability rule at work): the two
+focus assertions now FOCUS the delete button before clicking (the real
+user path — trigger() dispatches no focus, and <dialog>'s close-focus
+restore was silently satisfying the selected-deleted assertion); the
+count test seeds MIXED assignments (one alt, one main) so the
+variant-naming subset is distinguishable from the label total (and the
+catalog's singular form is exercised); an Esc-close test pins the
+'close' verdict as non-deleting; the rule-7 in-flight test now pins the
+DELETABLE row's delete icon resting (the main's is disabled anyway —
+the first-row assertion could not bite).
+
+Incident recorded (the D-294 trap, self-inflicted): during M11's
+debugging a `git checkout -- <spec file with uncommitted edits>`
+reverted the dialog spec to HEAD and destroyed the freshly written
+delete-flow describe block — detected immediately (grep for the new
+describe; the line count), restored by re-appending the block from this
+record's edit history, re-run green. The rule exists because it bites;
+the working rule stands: revert mutations ONLY by cp from the saved
+pristine copies, never by git.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0/P1, 2×P2, 4×P3; the report file the /tmp nightly cleaning
+destroyed before it was read — RECOVERED from the opencode session
+store's sqlite (session `review-t-194-r1`, the final message's text
+part), so the disposition below quotes the recovered summary; every
+finding re-verified against the code before the ruling):
+
+- P2-1 (the R5 no-shift test deletes a row AFTER the selected one —
+  the one direction an index-keyed selection survives): ACCEPTED. The
+  test now selects the LAST variant and deletes the MIDDLE one — a row
+  before the selected id is removed, the direction an index cannot
+  survive — and asserts the pressed row's TEXT ("Variant 2") beside
+  its new display position, so a shifted index cannot alias the same
+  row. M11's both arms re-verified red on the strengthened test
+  (byte-identical restore).
+- P2-2 (the count test cannot distinguish a main-naming filter, and
+  no count test seeded an extend base — neither the filter's direction
+  nor the DB-012/MAIN-034 extend inclusion was pinned): ACCEPTED. The
+  count test now seeds THREE projects — the deleted variant as a plain
+  target, as an EXTEND cell's base (assigned, then setCustom extend —
+  MAIN-034's base derivation), and the main on a third project — and
+  asserts "2 projects are affected.": distinguishable from the label
+  total (3, M12's mutation), from the main-naming subset (1, the
+  direction), and from an extend-ignoring filter (1). The third
+  project joins the world through the §5.7 posture (a structured clone
+  of a fixture row, fresh id, next sort_order). M12 re-verified red.
+- P3-1 (the watcher comment claimed the pending id is dropped on
+  cancel/close — it was not): ACCEPTED. Every verdict now drops the
+  pending id (read into the handler's local first); the comment states
+  the true shape, and no stale identity can outlive its confirmation.
+- P3-2 (D-299's M4 claim "exactly the cancel test" — the Esc test
+  reddens too): ACCEPTED, the record corrected above (the record must
+  not lie).
+- P3-3 (foldDeletedVariant inlines the row patch instead of composing
+  the house helpers): ACCEPTED — the fold now composes
+  replaceVariants/replaceLabels (both rebuild the row immutably; the
+  single supersede bump covers the one logical write). RM1/RM2
+  re-verified red through the refactored fold.
+- P3-4 (the delete await is not itself a guarded region): DECLINED —
+  the reviewer's own note applies: precedent-consistent with the
+  add/make-main flows (the list's controls rest with the saving flag —
+  the M15-tested surface — and the confirm's modal layer blocks the
+  editor while it is open; no corruption path found), and no house fold
+  wraps its write in a local guard.
+
+Recovered-file hygiene: the review round's artifacts now live only in
+the session store and this record; the re-run round 2's prompt lists
+the accepted round-1 findings and their fixes.
+
+Review round 2 (opencode-go/hy4-flash-free, REJECT — 1×P1, 1×P3,
+report /tmp/opencode/t-194/review-r2.md; the five round-1 fixes
+verified: P2-1/P2-2/P3-2/P3-3 fix-verified, P3-1 declared incomplete
+— correctly):
+
+- P1 (the round-1 P3-1 fix over-corrected: `useDialog.show()` resets
+  the result to `null` — a real reactive change after any previous
+  verdict — so the every-emission wipe cleared the id the opening had
+  just captured, and EVERY deletion after the first dialog verdict in
+  one editor session silently no-op'd; reachable through the ordinary
+  cancel-reopen-confirm path; the reviewer reproduced it with a
+  faithful Vue probe): ACCEPTED. The watcher now treats `null` as the
+  show() reset, not a verdict (`if (verdict === null) return`) and
+  clears the pending id on real verdicts only — the stale-identity
+  cure of round 1 stands, repeated deletions work. The battery gap
+  that let it escape both rounds — one dialog cycle per editor, a
+  fresh `useDialog` per test — closed with two regression tests: a
+  cancel-reopen-confirm cycle and two consecutive deletions in one
+  editor session. RM16 (the null guard removed) reddens exactly those
+  two; M4/M13/M14 re-verified red on the guarded watcher (cancel and
+  Esc delete nothing; the captured id is the command's); restores
+  byte-identical (sha256).
+- P3 (the empty `.review-r1-recovered.json` artifact committed by the
+  amend's `git add -A` — a leftover redirect target of the failed
+  first recovery query, contradicting the record's own hygiene note):
+  ACCEPTED — the file is removed from the commit. Lesson folded into
+  the checkout-incident record: staging is explicit, never `-A` over
+  un-reviewed dirt.
+
+Checks at the final amend: lint, format:check, typecheck, test — all
+exit 0, suite 1271 passed (+2 the round-2 regression tests). The
+record is closed.

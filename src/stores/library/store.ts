@@ -1,9 +1,10 @@
 // The library and assignments store (T-154; the variant commands
-// joined in T-193, the editor's save commands in T-192): the library
-// tree, its inline variants and labels, and the command calls —
-// `library_get`, `assignment_set`, `assignment_set_custom`,
-// `assignments_bulk`, `variant_create`, `variant_set_main`,
-// `instruction_update`, `variant_update` (§7.10).
+// joined in T-193, the editor's save commands in T-192, the delete in
+// T-194): the library tree, its inline variants and labels, and the
+// command calls — `library_get`, `assignment_set`,
+// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
+// `variant_set_main`, `variant_delete`, `instruction_update`,
+// `variant_update` (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -436,6 +437,45 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
+   * Folds a `variant_delete` record (T-194, D-299 reading 6): the
+   * deleted row leaves the tree with the served count kept in step,
+   * and the moved assignments follow — every label naming the deleted
+   * variant (a plain target or an extend cell's base, DB-012 moves
+   * both) re-points to the SURVIVING main (LIB-023/D-125-C3's
+   * null-replacement default; the chip facts are unchanged, so no
+   * record mapping is needed). A `variant`-mode label becomes a main
+   * target through the existing `cellFromLabel` derivation; an
+   * `extend` label keeps its mode and supplement with the base
+   * re-pointed (MAIN-034's "the base moves, the supplement stays").
+   *
+   * The fallback arms — no instruction row holds the record's id, no
+   * surviving main stands (a deleted-main record the UI can only meet
+   * stale: the disabled button and the command's own refusal keep it
+   * unreachable live), or a no-op record for an id the tree already
+   * dropped — return false, and the caller reloads (the read is the
+   * truth, the folds' defensive shape).
+   */
+  function foldDeletedVariant(record: VariantRecordWire): boolean {
+    const instruction = rows.value.find(
+      (row): row is LibraryInstructionRow =>
+        row.kind === 'instruction' && row.variants.some((variant) => variant.id === record.id),
+    )
+    if (instruction === undefined) return false
+    const main = instruction.variants.find((variant) => variant.isMain && variant.id !== record.id)
+    if (main === undefined) return false
+    supersedeInFlightReads()
+    const variants = instruction.variants.filter((variant) => variant.id !== record.id)
+    const labels = instruction.labels.map((label) =>
+      label.variantId === record.id ? { ...label, variantId: main.id } : label,
+    )
+    // The two halves of one row replacement, composed through the
+    // house helpers (round-1 review): both rebuild the row immutably.
+    replaceVariants(instruction.id, variants)
+    replaceLabels(instruction.id, labels)
+    return true
+  }
+
+  /**
    * `assignment_set` (§7.10): assign the main variant (`variantId`
    * null), a named variant, or clear the cell (`enabled` false). On
    * success the returned record folds into the tree — or a gated
@@ -613,6 +653,31 @@ export const useLibraryStore = defineStore('library', () => {
     return { ok: true }
   }
 
+  /**
+   * `variant_delete` (§7.10, LIB-023…025; the editor's confirmed
+   * delete, T-194): soft-deletes the variant and moves its assignments
+   * to the instruction's main variant in the command's own one
+   * transaction. The UI always sends the `null` replacement — the
+   * LIB-023/D-125-C3 default (D-125's C2 ruling removed the
+   * successor-picker surface; the main is the spec's own destination,
+   * DB-012; D-299 reading 1). The record folds into the tree — the row
+   * leaves, the labels re-point (or a gated reload repairs a fold that
+   * cannot place the row). The command's defensive refusals behind the
+   * disabled button — the LIB-025 last-active-variant refusal and the
+   * deleted-main-needs-successor shape — return the envelope to the
+   * caller and touch nothing.
+   */
+  async function deleteVariant(id: string): Promise<WriteOutcome> {
+    let record: VariantRecordWire
+    try {
+      record = await ipc.commands.variantDelete(id, null)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    if (!foldDeletedVariant(record)) await load()
+    return { ok: true }
+  }
+
   return {
     rows,
     hiddenCount,
@@ -628,6 +693,7 @@ export const useLibraryStore = defineStore('library', () => {
     assignmentsBulk,
     createVariant,
     setVariantMain,
+    deleteVariant,
     updateInstruction,
     updateVariant,
   }

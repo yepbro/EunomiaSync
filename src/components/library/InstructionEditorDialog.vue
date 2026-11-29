@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The instruction editor (T-365, UI-003; the variant actions are
-// T-193's; the save and the guarded close are T-192's): the mock-up's
-// #edit-dialog (docs/prototype/index.html 2549–2718) on the T-149
+// T-193's; the save and the guarded close are T-192's; the confirmed
+// variant delete is T-194's): the mock-up's #edit-dialog
+// (docs/prototype/index.html 2549–2718) on the T-149
 // dialog contract — BaseModal driven by the owner's Dialog object
 // (the app-level registry's 'library.editor' kind: the "+" cell opens
 // it in the custom mode, the library edit in the instruction mode),
@@ -63,6 +64,22 @@
 // disabled — focus must not drop to body). A refused write surfaces
 // its §7.10 envelope in BaseModal's error region (UI-011) and touches
 // nothing.
+//
+// The Delete flow (LIB-023/024/025, UI-010, T-194): the row's delete
+// intent opens the editor's OWN VariantDeleteDialog (the same internal
+// chain as the unsaved guard) with the stored name and the
+// affected-projects count — the labels naming the deleted variant,
+// plain targets and extend bases alike (DB-012 moves both; D-299
+// reading 2). Confirming runs the store's deleteVariant (one command,
+// the null-replacement default: the assignments move to the main in
+// the transaction's own scope). The id-keyed selection (R5): deleting
+// a non-selected variant leaves it untouched; deleting the SELECTED
+// variant moves it to the surviving main's id — the assignments' own
+// destination — the drafts re-keying through the selection watch
+// (D-299 reading 3). Focus lands on the selected row's button (the
+// deleted row's button unmounted — focus must not drop to body). A
+// refusal surfaces in the error region (the envelope names no editor
+// field, D-299 reading 5) and touches nothing.
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
@@ -80,6 +97,10 @@ import UnsavedChangesDialog, {
   type UnsavedChangesPayload,
   type UnsavedChangesResult,
 } from './UnsavedChangesDialog.vue'
+import VariantDeleteDialog, {
+  type VariantDeletePayload,
+  type VariantDeleteResult,
+} from './VariantDeleteDialog.vue'
 import {
   refusalToFieldError,
   useInstructionDraft,
@@ -403,6 +424,95 @@ async function onMakeMain(id: string): Promise<void> {
   variantListRef.value?.focusRow(id)
 }
 
+// --- The Delete flow (T-194; LIB-023/024/025, UI-010, D-299) -----------------
+
+/**
+ * The editor's OWN deletion confirmation (the app-dialogs registry's
+ * recorded internal chain — the local useDialog primitive, the
+ * UnsavedChangesDialog shape): the payload carries the display facts,
+ * the flow owns the deleted id, captured at open (D-299 reading 8).
+ */
+const deleteConfirm = useDialog<VariantDeletePayload, VariantDeleteResult>()
+
+/** The variant whose deletion the open confirmation covers. */
+let pendingDeleteId: string | null = null
+
+/**
+ * Opens the confirmation (UI-010): the stored name and the
+ * affected-projects count — the instruction's labels naming the
+ * deleted variant, plain targets and extend bases alike (DB-012 moves
+ * both; the count is computed once, one window one number, D-299
+ * reading 2). The LIB-024/D-207 display gates live in the list — the
+ * intent only fires for a deletable row.
+ */
+function onDelete(id: string): void {
+  if (saving.value) return
+  error.value = null
+  const variant = instructionRow.value.variants.find((candidate) => candidate.id === id)
+  if (variant === undefined) return
+  pendingDeleteId = id
+  deleteConfirm.show({
+    variantName: variant.name,
+    affectedProjects: instructionRow.value.labels.filter((label) => label.variantId === id).length,
+  })
+}
+
+/**
+ * The confirmation's typed verdicts: 'delete' runs the store action
+ * with the captured id; 'cancel' and 'close' leave everything as it
+ * stood. Every VERDICT drops the pending id — a re-open states it
+ * afresh, and no stale identity can outlive its confirmation. The
+ * `null` emission is NOT a verdict: `useDialog.show()` resets the
+ * result to null on every open — a real reactive change after any
+ * previous verdict — so treating it as one would wipe the id the
+ * opening just captured and silently no-op the second delete of an
+ * editor session (the round-2 P1; the two-cycle regression tests pin
+ * it).
+ */
+watch(
+  () => deleteConfirm.result,
+  (verdict) => {
+    if (verdict === null) return
+    const id = pendingDeleteId
+    pendingDeleteId = null
+    if (verdict !== 'delete' || id === null) return
+    void runConfirmedDelete(id)
+  },
+)
+
+/**
+ * The confirmed deletion: the store action (one command, the
+ * null-replacement default). A refusal surfaces in the error region
+ * (UI-011 — the envelope names no editor field, D-299 reading 5) and
+ * touches nothing. A success keeps the selection id-keyed (R5): a
+ * non-selected deletion leaves it untouched; deleting the SELECTED
+ * variant moves it to the surviving main's id (D-299 reading 3), the
+ * drafts re-keying through the selection watch — the deleted
+ * variant's unsaved draft dies with the confirmed deletion (D-299
+ * reading 4). Focus lands on the selected row's button either way
+ * (the deleted row's button unmounted; focus must not drop to body,
+ * D-299 reading 7) — the keyed reuse keeps the row element across the
+ * re-render, the make-main seam's guarantee.
+ */
+async function runConfirmedDelete(id: string): Promise<void> {
+  if (saving.value) return
+  error.value = null
+  const outcome = await library.deleteVariant(id)
+  if (!outcome.ok) {
+    error.value = outcome.error
+    return
+  }
+  if (selectedId.value !== id) {
+    variantListRef.value?.focusRow(selectedId.value)
+    return
+  }
+  const row = instructionRow.value
+  const main = row.variants.find((variant) => variant.isMain) ?? row.variants[0]
+  if (main === undefined) return
+  selectedId.value = main.id
+  variantListRef.value?.focusRow(main.id)
+}
+
 // --- The save flow (T-192; D-296 readings 1–3) ------------------------------
 
 /** A save is in flight — the whole region is one guarded region
@@ -606,6 +716,7 @@ const onClose = (raw: string): void => {
           :disabled="saving"
           @select="onSelect"
           @make-main="onMakeMain"
+          @delete="onDelete"
           @add="onAdd"
         />
 
@@ -708,6 +819,8 @@ const onClose = (raw: string): void => {
 
   <!-- The editor's internal chain (the registry's recorded exclusion):
        the unsaved-changes guard opens on top of the editor while it
-       stays mounted. -->
+       stays mounted; the deletion confirmation rides the same chain
+       (T-194). -->
   <UnsavedChangesDialog v-if="unsaved.open" :dialog="unsaved" />
+  <VariantDeleteDialog v-if="deleteConfirm.open" :dialog="deleteConfirm" />
 </template>
