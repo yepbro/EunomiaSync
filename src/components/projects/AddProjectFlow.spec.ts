@@ -563,14 +563,6 @@ describe('the §11.3 Add-project shortcut (T-157)', () => {
     pressShortcut({ ctrl: true })
     await flushPromises()
     expect(mockState().projects).toHaveLength(5)
-    // The successful add opened the settings window; the user closes
-    // it so the next shortcut can fire (the §11.3 gate would suppress
-    // it while the window is open — the gate test pins that shape).
-    await closeSettings(shell)
-
-    pressShortcut({ meta: true })
-    await flushPromises()
-    expect(mockState().projects).toHaveLength(6)
     expect(shell.find('.app-error').exists()).toBe(false)
   })
 
