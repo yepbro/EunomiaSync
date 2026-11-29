@@ -47996,3 +47996,375 @@ Checks after the round-2 fixes re-run all exit 0 (the final tree):
 lint, format:check, typecheck, test. The cycle is complete: ONE
 commit, two review rounds on two different models, every finding
 dispositioned.
+
+### D-316 — T-180: the matrix's search and project filter go live — the toolbar adopts the UI-state owner, the grid consumes it (the search slice gains the UI-004 collapse bypass and the read-only column conceal), the heading caret becomes the collapse toggle, and zero change commands ride the whole filter — 2026-11-29
+
+Problem: the D-14/UI-004 row (§7.4) had its keyboard seam landed (T-151
+focuses the real `id="search"` input) but no filtering behavior: the
+search input, the project filter select and the heading carets were
+inert, `useMatrixUi`'s refs (T-153) had no consumer, and the grid's
+landed search slice rode a placeholder `searchQuery` prop no one
+passed. The card's AC: a component test that the filter hides rows AND
+columns while NO change command is called; during the search only
+headings with a found descendant are visible; clearing the search
+restores the prior collapsing.
+
+Solution: AppToolbar.vue adopts the owner (the input v-models
+`searchQuery`; the select derives its value from and writes
+`hiddenProjectIds`), MatrixGrid.vue injects the owner (the prop seam
+re-points, the D-288 sanctioned move), MatrixHeadingRow.vue's caret
+becomes the live collapse toggle, MatrixFrame.vue's dead prop retires,
+ui.ts's identity comment trues up. MatrixCell.vue and its spec, the
+cell-state module and the matrix actions (t-173's in-flight zone) are
+untouched; App.vue needs no edit — its `provide(matrixUiKey,
+useMatrixUi())` block already owns the state this card's components
+consume.
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- _The collapse toggle is this card's._ UI-004's caret behavior had a
+  named home — MatrixHeadingRow.vue's own header ("the collapse
+  behavior itself is UI-004's card") — and the card's restore oracle
+  ("clearing the search restores the previous collapse state") is
+  unobservable unless collapsing can differ from all-expanded: the
+  caret toggle lands here. UI-004's OTHER half — "saving that state
+  between launches" — is persistence machinery the card text names
+  nowhere and the AC does not test; recorded as a follow-up card
+  candidate for the orchestrator (the session state lives in
+  `collapsedSectionIds` and survives the session today).
+- _The "matched" definition._ An instruction matches when its name
+  CONTAINS the query — the query trimmed and lower-cased, the name
+  lower-cased, substring semantics. This is the landed grid slice's
+  own semantics (MatrixGrid's `query` computed predates this card);
+  the card keeps it and pins it (case, surrounding blanks, no-match,
+  blank-only). The search reads instruction names only — headings
+  never match (the spec: "search by instruction name"; the landed
+  slice agrees).
+- _The filter's column rule._ The select is the demo's single-select
+  (docs/prototype/app.js ~167-174): "All projects" shows every column,
+  a chosen project shows ONLY its own — the demo's `col-off` lands on
+  every other column. `useMatrixUi.hiddenProjectIds` ("the ids the
+  filter conceals; empty = all show") is the general form of the same
+  observable behavior: choosing a project writes the set of all the
+  OTHER projects, "All" writes the empty set. The grid derives the
+  visible columns by filtering the served list — a READ-ONLY
+  computation over the props (the AC: the filter never mutates data,
+  never calls a command, never re-reads; zero IPC calls are the
+  App-level oracle). A conceal set that hides every column is
+  unreachable through the select (it always leaves the chosen one
+  visible); the empty states keep keying on the DATA (the landed
+  `emptyKind` precedence untouched — a filtered-away column is not
+  "no projects").
+- _Identity: the serving layer's own key, transitionally._ The state
+  comment says "row ids (DB-002), never display names"; the matrix
+  today renders the DEV seed's demo model, whose rows and projects
+  carry NO id — their identity IS the name (the seed `Assignment`'s
+  own key, the grid's v-for key). The sets therefore key by the
+  serving layer's identity token: the demo name until the matrix
+  conversion card lands (the recorded follow-up that re-points the
+  writers/readers to the DB-002 ids), the row id after. The sets are
+  session UI state — no migration exists or is needed; the writers
+  and readers always face the SAME serving layer (App.vue's single
+  `projects` source), so the keys cannot mix worlds. ui.ts's comment
+  states this honestly instead of promising ids the current data
+  cannot carry. Duplicate heading names would collapse together (the
+  demo data has none; the served world keys by id) — the same
+  transitional honesty.
+- _The search overrides collapse, exactly._ While the search is
+  active `collapsedSectionIds` is NOT CONSULTED: a heading row is
+  visible iff at least one descendant instruction matches (the
+  landed walk), and a matching instruction is visible even inside a
+  collapsed section — "collapse states are ignored" binds both
+  directions (the demo's `applyFilters`, docs/prototype/app.js
+  ~139-155). Clearing the query (blank counts as clear — the landed
+  "blank query = no search" arm) returns to the collapse walk with
+  the set untouched, which IS the restore: the state is bypassed,
+  never destroyed. When not searching: a heading is visible iff no
+  STRICT ancestor heading is collapsed; an instruction is visible iff
+  no ancestor (owner chain) is collapsed — the demo's stack walk over
+  the flat row list, same pop rule the landed search walk uses.
+- _The caret is the control._ The demo toggles on a row-level click;
+  the port binds the caret BUTTON only (the accessible control, the
+  aria-label's own subject; the row-level handler carried no
+  behavior the spec names). `aria-expanded` derives from the set —
+  the skeleton's static "true" dies; the rotation rule
+  (`.caret-btn[aria-expanded='false']`) already lives in
+  matrix-states.css.
+- _The owner is adopted from below._ Every consumer injects
+  (`injectMatrixUi`) — AppToolbar (the shell's toolbar consumes the
+  matrix's UI state exactly as T-153's comment names: "the toolbar's
+  search input … adopts these refs in its own behavior card"),
+  MatrixGrid, MatrixHeadingRow. The `searchQuery` prop (T-169's
+  placeholder seam, never passed by any caller) retires with its two
+  forwarding comments — keeping it beside the injected owner would be
+  the two-source fork the 2026-11-26 review banned. Component tests
+  that mounted the grid/rows bare now mount through a provider
+  harness (the ui.spec.ts pattern) — test infrastructure adapting to
+  the loud-injection contract, the oracles unchanged.
+
+Tests (the AC's three oracles plus the binding surface): MatrixGrid
+spec — the collapse walk (a collapsed section conceals its
+instructions, the heading stays with aria-expanded=false; a nested
+heading inside a collapsed parent hides; the depth-grammar-violating
+list still attributes correctly), the search bypass (a matching
+instruction inside a COLLAPSED section shows; its heading shows; an
+expanded heading without matches hides), the restore (collapse →
+search → clear → the section is collapsed again, the set survived the
+bypass), the column filter (choosing a project leaves exactly its
+column — header and cells; aria-colcount and the grid width follow;
+"All" restores every column), and the caret toggle's two arms.
+AppToolbar spec (new file) — the input's typing lands in
+`searchQuery` and clearing empties it; the select writes the
+all-but-chosen conceal set, "All" writes empty, and the derived value
+round-trips from a set written out-of-band. App spec — the AC oracle:
+over the real mock and the rendered seed, with EVERY command method
+spied (a filter change, a search, and a caret click happen while the
+counters stay at zero — no change command and no re-read), plus the
+end-to-end arm: the filter hides a column in the real shell and the
+search hides rows. Mutations each reddened their named pin and were
+restored byte-identical (cp-from-pristine, cmp + sha256): M1 the
+collapse walk dropped (the not-searching arm returns all rows), M2
+the search arm consults collapse (matching-inside-collapsed pin), M3
+the toggle writes the inverse set, M4 the column filter dropped, M5
+the select writes the CHOSEN name into the conceal set, M6
+aria-expanded pinned static true, M7 the search activation wipes the
+collapse set (the restore pin), M8 the input binding dropped (the
+toolbar typing pin). The battery ledger rides the final entry below.
+
+Falsification (each mutation run red at its named pins, then the
+restore byte-identical — cp-from-pristine, cmp + sha256; pristine
+snapshots taken once before M1 and verified on every restore): M1 the
+collapse walk dropped (the not-searching arm returns all rows) → 7
+red (the four collapse pins, the caret-toggle pin, the restore pin,
+the blank-counts-as-clear pin, and the collapsed-section precondition
+assertion inside the bypass test); M2 the bypass dropped (the
+collapse walk applies during the search too) → 9 red (the three named
+bypass pins — matching-inside-collapsed, expanded-heading-without-
+matches, restore — plus the landed search pins and the two
+search-driven grid tests: the heal and the live region); M3 the
+toggle inverted (present ⇒ add, absent ⇒ delete) → exactly 2 red (the
+caret-toggle pin, the App-level toggle step); M4 the column filter
+dropped (visibleProjects returns the served list) → 4 red (the three
+grid filter pins, the App filter step — the honest-miss pin stays
+green, correctly); M5 the select inverted (writes the CHOSEN name) →
+exactly 2 red (the toolbar conceal-rule pin, the App filter step);
+M6 aria-expanded pinned static true → 5 red (every aria-expanded
+assertion: the four grid pins, the App caret step); M7 a watch wiping
+the set on search activation (an ADDED defect, the D-309 M17
+pattern) → exactly 2 red (the bypass precondition and the restore
+pin; the no-search collapse pins stay green — clean targeting); M8
+the input binding dropped → 3 red (the two toolbar typing pins, the
+App search step). A REAL defect the battery caught before any review:
+the first collapse walk omitted the instruction branch's pop, so an
+instruction at a COLLAPSED heading's own depth fell inside that
+section (the demo's no-pop quirk) — the depth-violating pin reddened
+on the clean run, the pop-to-strictly-shallower-chain fix landed
+(ALG-021's attribution, the same rule the landed search walk applies),
+and the pin went green; the reading above records the difference from
+the demo deliberately.
+
+Tests: +20 over the base (1628 passed / 66 files, this card's base
+tree; +12 in MatrixGrid.spec.ts — four collapse pins, four search-
+bypass pins, four filter pins; +7 in the NEW AppToolbar.spec.ts —
+two search-input pins, five filter pins; +1 in App.spec.ts — the AC's
+zero-command oracle over the real mock and the rendered seed, which
+drives the filter, the search, a caret toggle and both resets in one
+session), and five existing suites carry mechanical provider-wiring
+adaptations for the loud injection (MatrixGrid/MatrixFrame/
+MatrixTreeRows/floating-owner mounts and the two toolbar-entry
+describes in ActivityDialog/HelpDialog specs): the provider rides the
+mount options' `global.provide` (VTU hands symbol keys to
+app.provide — verified in the installed source), no harness component,
+so the lint baseline stays at the 11 pre-existing warnings. One
+superseded pin: MatrixFrame.spec.ts's search-query-forwarding pin died
+with the prop it pinned (the D-288 sanctioned seam move) — the
+passthrough test now pins the data props only, and the search's
+visible behavior is pinned at the grid and App levels.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 5×P3; the reviewer independently re-ran the whole
+battery green (1648/67, typecheck/lint/prettier exit 0), verified the
+frozen zones untouched, and audited all four test checks — the report
+at /tmp/opencode/t-180/review-r1.md): 2×P2 TAKEN, 4×P3 TAKEN, 1×P3
+partially taken (one sub-item declined), none rejected.
+
+- _P2-1 (the DEV showcase's retired prop), TAKEN._
+  `src/dev/showcases/MatrixEmptyStates.vue` still passed the retired
+  `search-query` attribute — it fell through to `<main class=
+"matrix-wrap">` and reached nothing, so the gallery's third frame
+  (the UI-012 empty-search state, the showcase's whole reason for the
+  frame) silently stopped rendering; the file was also the LAST
+  `search-query` consumer in the tree, falsifying the original
+  commit's "never passed by any caller" claim (the record here and in
+  the commit message corrected by this amend). Fixed: the showcase
+  provides a LOCAL owner (`useMatrixUi()` + `provide(matrixUiKey)`)
+  with the query fabricated as showcase DATA on it, the attribute is
+  gone, the comment trued (the first two frames keep their own states
+  — the emptyKind precedence wins over an active query). Pinned by a
+  source pin (the gallery has no component test): no `search-query=`
+  in the showcase source, the local owner present — mutation M9
+  (the attribute re-added) reddens exactly it.
+- _P2-2 (aria-expanded contradicting the exposed subtree), TAKEN._
+  `expanded` derived from the collapse set alone, so during an active
+  search a heading whose descendants were ON SCREEN announced
+  "collapsed" — a name/role/value mismatch (NFR-019/022, P0 in
+  §12.4) that the first landing had even PINNED (the bypass test
+  asserted false while the subtree rendered). Fixed with the
+  reviewer's first option: the announced state follows the EXPOSURE —
+  while the bypass is active every RENDERED heading's subtree is
+  exposed to the search (a heading with no matching descendant is not
+  rendered at all), so the caret announces EXPANDED; the toggle still
+  writes the set and the flip surfaces the moment the search clears
+  (the restore unaffected — the set is untouched by the bypass). The
+  two contradicting pins re-pointed to the truthful value (grid
+  bypass test → 'true' during the search; the App caret step → 'true'
+  while searching, 'false' after clearing), mutation M10 (the bypass
+  arm dropped from `expanded`) reddens exactly both.
+- _P3-1 (the loose restore oracle), TAKEN._ The App test's
+  `toBeLessThan(24)` passed for any count below 24 including wrong
+  ones — tightened to `toBe(19)` (24 seed instructions minus the
+  collapsed Code Style's five, the exact restored count), mutation
+  M11 re-run (the walk dropped) reddens it.
+- _P3-2 (the overstated spy-list claim), TAKEN_ (wording). The WATCHED
+  list holds 17 mutation commands + 2 reads, not "nineteen mutation
+  commands"; the unwatched families (variant_*, scan/sync/settings/
+  backup/db/update) are unreachable from pure computeds — the record
+  and the commit message now say "the matrix-domain mutations + the
+  two domain reads" (this amend).
+- _P3-3 (the conceal set never reconciled with the served list),
+  TAKEN, scoped._ The reviewer's scenario: the filter's SHOWN project
+  leaves the served list → the set conceals every surviving column
+  while the select falls back to "All" — the lie — and the heading
+  fill cell renders an invalid `aria-colspan="0"`. Taken with the
+  reviewer's suggested pairing (the guard + the all-concealed pin,
+  "or not at all"): the toolbar now RECONCILES the set with the
+  served list on every change (one wholesale replacement, the demo's
+  own fallback as the oracle — app.js re-reads the options and shows
+  everything: stale tokens prune; a set concealing every survivor
+  empties outright so the select's "All" becomes true), and the
+  heading row renders NO fill cell at zero visible columns (a span
+  of 0 would be invalid ARIA, a defaulted 1 a lie — the absent cell
+  is the honest arm; unreachable through the select, reachable
+  out-of-band, pinned). Scope precision (round-2 F4): the
+  reconciliation keys on the SERVED LIST — the select's "All"
+  describes what the grid does AFTER a served-list change; an
+  out-of-band write concealing every survivor leaves the select
+  reading "All" over zero visible columns until the list moves (the
+  reviewer's option B — a watcher on the set itself — declined: the
+  state is unreachable through the shipped UI, the honest rendering
+  already exists, and the machinery would serve no reachable path).
+  Mutations M12 (the reconcile dropped) and
+  M13 (the v-if dropped) redden exactly their pins.
+- _P3-4 (the unpinned variants), TAKEN for four, DECLINED for one._
+  Taken: the filter×floating-layer heal (the colWindow edge the
+  container-side watcher names — M14 the rows-only watcher reddens
+  it); the collapse×live-region precedence (collapsing to zero
+  visible instructions announces nothing — M15 the search gate
+  dropped from emptyKind reddens it); the select A→B rewrite (the
+  second choice REPLACES the set, never merges — M16 the merge
+  reddens it); the file-start instruction (ALG-021's empty-stack
+  path — M17 the empty-stack-as-collapsed arm reddens it). DECLINED:
+  the duplicate-heading-names collapse — the transitional identity's
+  own disclosed limit (the demo data has no duplicate heading names;
+  the conversion card re-keys to the DB-002 ids; a pin would pin a
+  disclosed limitation, not a requirement). The reviewer's lower-risk
+  stragglers (the tautological "set empty at rest" half-assertion)
+  also cleaned: the default is ui.spec.ts's pin, the duplicate
+  assertion removed with cause.
+- _P3-5 (the stale "ABSOLUTE column index" comment), TAKEN._
+  ProjectColumnHeader's comment now states the visible-list index and
+  why the ARIA numbering stays truthful under the filter.
+
+The round-1 battery ledger (each mutation red at its named pins,
+restored byte-identical — cp-from-pristine-r1, cmp + sha256): M9 the
+showcase attribute re-added (the source pin), M10 the bypass arm
+dropped from `expanded` (the two exposure pins), M11 the walk dropped
+(the tightened toBe(19)), M12 the reconcile dropped (the reconcile
+pin), M13 the fill-cell v-if dropped (the all-concealed pin), M14 the
+heal watcher rows-only (the filter-heal pin), M15 the emptyKind search
+gate dropped (the collapse×live pin), M16 the select merged (the A→B
+pin), M17 the file-start arm broken (the file-start pin). Tests after
+the round-1 fixes: +7 declarative `it()`s over the committed 1648
+(1655 total, 67 files — the showcase source pin; the all-concealed,
+filter-heal, collapse-live-region, file-start, reconcile and A→B
+pins), plus two re-pointed exposure pins and the tightened restore
+oracle living inside already-counted tests.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0, 1×P1, 0×P2, 4×P3; the reviewer verified every round-1 fix
+landed and correct with file:line citations — including the gallery's
+single-screen mounting proving the showcase's provide leaks to no
+sibling, the reconcile watcher's no-fight/no-churn properties, and
+the zero-column rendering path — re-ran the whole battery green
+(1655/67, typecheck/lint/prettier exit 0), upheld the duplicate-names
+decline, and built an INDEPENDENT tree-shaped attribution oracle
+compared against the shipped walk over 5,978 random flat fixtures
+(0 collapse-walk mismatches, 84 search-walk mismatches against ITS
+attribution law); report /tmp/opencode/t-180/review-r2.md):
+
+- _F1 (P1 — the two walks attribute differently on grammar-violating
+  lists, breaking UI-004's iff), TAKEN WITH A CORRECTED MECHANISM._
+  The reviewer's diagnosis is right and is the finding: the collapse
+  walk and the search walk did NOT share one attribution rule (the
+  collapse walk popped the stack on instructions; the search walk
+  popped inside the match arm), so on lists violating the depth
+  grammar the two arms could disagree and a heading could render
+  without a matching descendant. The proposed FIX, though, implements
+  the wrong law: it pops the stack for EVERY row — treating an
+  instruction as ending a section — which contradicts the project's
+  own written ALG-021 contract (tree.ts: "an instruction belongs to
+  the nearest HEADING above it"; instructions are not headings and
+  the landed depth-violating pin settled the strictly-shallower
+  reading for equal-depth headings). Under the law, the reviewer's
+  minimal fixture answers differently than their oracle claimed
+  (target(1) after an interstitial instruction(0) still belongs to
+  General(0) — the nearest heading above it — so General renders when
+  target matches). THE CORRECTED FIX unifies both walks on the
+  literal law: the stack holds open HEADINGS only; a heading pops it
+  to its strictly-shallower chain and pushes; an instruction FILTERS
+  the stack to its strictly-shallower chain and NEVER mutates it (a
+  same-depth-or-deeper instruction must not strip a later
+  instruction's owner; a matching instruction must not unmark a
+  heading the next instruction still owns). All landed pins re-verify
+  unchanged (the depth-violating pair, the file-start, the bypass,
+  the restore); two NEW pins carry the fix — the collapse-side
+  attribution pin (a same-depth instruction before a deeper one does
+  not end the section: collapsing General conceals the deeper target
+  even across the interstitial) and the search-side chain-marking pin
+  (a shallower match must not strip a heading a later deeper match
+  owns). Mutations M18 (the instruction-side pop reintroduced) and
+  M19 (the match-arm pop reintroduced) redden exactly their pins,
+  restored byte-identical (cmp + sha256).
+- _F2 (P3 — the twin stale comment), TAKEN._ MatrixInstructionRow's
+  `GridColumn.index` doc said "ABSOLUTE" — the visible-list wording
+  of round-1 P3-5 mirrored there.
+- _F3 (P3 — the stale owner comment, the useShortcuts tense, the
+  commit-message counts), TAKEN._ ui.ts's header now states the live
+  adoption (the search input and the filter since T-180; Show hidden
+  and the row checkboxes still their cards' — the record's "lands the
+  OWNER, not the adoption" sentence was falsified by this very
+  commit); useShortcuts.ts's "the filtering behavior is the search
+  card's" re-trued to LANDED — a one-line comment-only edit in
+  T-151's file, the forced rule-11 idiom, recorded here; the commit
+  message's per-file test counts corrected by this amend (MatrixGrid
+  +17, AppToolbar +9, App +1 — +27 total, 1628→1655, not the +15/+8
+  the first amend claimed).
+- _F4 (P3 — the reconcile's "always" overclaim), TAKEN_ (wording,
+  the reviewer's option A). The select's "All" describes what the
+  grid does AFTER a served-list change; an out-of-band all-concealing
+  write leaves the select until the list moves. Option B (a watcher
+  on the set itself) DECLINED: the state is unreachable through the
+  shipped UI, the honest no-fill-cell rendering already exists, and
+  the watcher would serve no reachable path. The D-316 P3-3 paragraph
+  narrowed in place (this amend).
+
+Also noted, no action: the reviewer's weak-pin observation on
+AppToolbar's "at rest shows All" assertion (would pass without the
+`:value` binding) — the out-of-band round-trip pin covers the
+binding; the assertion now stands with the audit's note recorded.
+
+Tests after round 2: +2 (1657 total / 67 files — the two F1 pins).
+The final battery ledger: M1–M19, each red at its named pins,
+restored byte-identical. Checks re-run all exit 0: lint (0 errors,
+the 11 pre-existing warnings), format:check, typecheck, vitest 1657
+passed / 67 files.

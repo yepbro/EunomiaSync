@@ -24,8 +24,9 @@ import { nextTick } from 'vue'
 // pattern). At runtime vitest runs in Node, so the import resolves.
 import { readFileSync } from 'node:fs'
 import MatrixGrid from './MatrixGrid.vue'
-import { CHECK_W, NAME_W, PROJ_W } from './grid-metrics'
+import { CHECK_W, NAME_W, PINNED_W, PROJ_W } from './grid-metrics'
 import { i18n } from '../../i18n'
+import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
@@ -175,18 +176,27 @@ const L_ASSIGNMENTS = new Proxy(
 // ---------------------------------------------------------------------------
 
 const mounted: VueWrapper[] = []
+
+// The matrix's UI-state owner (T-153's, D-316): the grid injects it —
+// every mount provides a fresh owner through the mount options (VTU
+// hands symbol keys to app.provide), and the helper holds the very
+// instance so the tests drive the refs exactly the way the toolbar
+// and the caret do.
+let ui: MatrixUi | null = null
+
 const mountGrid = (props: {
   projects: readonly Project[]
   rows: readonly LibraryRow[]
   assignments: AssignmentMatrix
-  searchQuery?: string
 }): VueWrapper => {
+  const owner = useMatrixUi()
+  ui = owner
   // Attached to the document: the heal watcher (and the owner's own
   // visibility rule) key on the trigger's isConnected — a detached
   // tree would close every layer at once (the floating-owner.spec.ts
   // frame-mount pattern).
   const wrapper = mount(MatrixGrid, {
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n], provide: { [matrixUiKey]: owner } },
     props,
     attachTo: document.body,
   })
@@ -659,11 +669,50 @@ describe('MatrixGrid: the floating-layer contract (T-368/D-294 in the virtualize
     expect(grid.find('.variants-popover').exists()).toBe(true)
     // The search shrink unmounts the trigger's row WITHOUT a scroll
     // event: the container-side heal closes the layer immediately
-    // instead of stranding it until the next scroll.
-    await grid.setProps({ searchQuery: 'zzz nothing matches' })
+    // instead of stranding it until the next scroll. The query rides
+    // the UI-state owner (D-316) — the toolbar's write path.
+    ui!.searchQuery.value = 'zzz nothing matches'
     await nextTick()
     await nextTick()
     expect(grid.find('.variants-popover').exists()).toBe(false)
+  })
+
+  it('a filter change that conceals the trigger’s column heals the layer closed (round-1 P3-4)', async () => {
+    // The same container-side heal, the COLUMN edge: the trigger lives
+    // in a cell of a project column, and the filter (the owner's
+    // conceal set — the toolbar's write path) removes that column from
+    // the visible list. The colWindow shrinks, the cell unmounts, and
+    // the layer must close at once — no scroll event fires here either.
+    const first = project('alpha')
+    const second = project('beta')
+    const withVariants: readonly LibraryRow[] = library.map((row) =>
+      row.kind === 'instruction' && row.name === 'Language of responses'
+        ? { ...row, variants: [{ name: 'Strict', text: 'Run the strict formatter.' }] }
+        : row,
+    )
+    const assigned: Record<string, Record<string, Assignment>> = {
+      ...assignmentsFor(withVariants, [first, second]),
+    }
+    assigned['Language of responses'] = {
+      ...assigned['Language of responses'],
+      [first.name]: { state: 'variant', variant: 'Strict', dirty: false },
+    }
+    const grid = mountGrid({
+      projects: [first, second],
+      rows: withVariants,
+      assignments: assigned,
+    })
+    await measureGrid(grid, 1280, 800)
+    withEye(grid, 200)
+    await grid.get('.cell-icon--eye').trigger('click')
+    expect(grid.find('.variants-popover').exists()).toBe(true)
+    // Conceal the FIRST project — the one holding the open layer's
+    // trigger. The layer closes immediately; the grid keeps rendering.
+    ui!.hiddenProjectIds.value = new Set([first.name])
+    await nextTick()
+    await nextTick()
+    expect(grid.find('.variants-popover').exists()).toBe(false)
+    expect(grid.get('[role="grid"]').attributes('aria-colcount')).toBe('3')
   })
 })
 
@@ -723,13 +772,16 @@ describe('MatrixGrid: the UI-012 empty states (T-152, MAIN-010)', () => {
     // re-emits both). The pin tells the buttons APART: each emits
     // exactly its own event.
     const wrapper = mountGrid({ projects: [], rows: [], assignments: {} })
+    const grid = wrapper.findComponent(MatrixGrid)
     const buttons = wrapper.findAll('.empty-actions button')
     await buttons[0]!.trigger('click')
-    expect(wrapper.emitted('add-project')).toHaveLength(1)
-    expect(wrapper.emitted('scan-folder')).toBeUndefined()
+    // The harness is the mount root; the emits ride the GRID component
+    // (MatrixFrame re-emits both to the shell).
+    expect(grid.emitted('add-project')).toHaveLength(1)
+    expect(grid.emitted('scan-folder')).toBeUndefined()
     await buttons[1]!.trigger('click')
-    expect(wrapper.emitted('scan-folder')).toHaveLength(1)
-    expect(wrapper.emitted('add-project')).toHaveLength(1)
+    expect(grid.emitted('scan-folder')).toHaveLength(1)
+    expect(grid.emitted('add-project')).toHaveLength(1)
   })
 
   it('keeps the no-projects state over a non-empty library — no rows without columns', () => {
@@ -750,11 +802,13 @@ describe('MatrixGrid: the UI-012 empty states (T-152, MAIN-010)', () => {
     expect(state.text()).not.toContain('Add project')
   })
 
-  it('keeps the no-instructions state over an active search — nothing to search yet', () => {
+  it('keeps the no-instructions state over an active search — nothing to search yet', async () => {
     // D-259's precedence reading: an empty library is the
     // no-instructions state even mid-search; "no match" would lie
     // about a library that cannot match anything.
-    const wrapper = mountGrid({ projects: [solo], rows: [], assignments: {}, searchQuery: 'x' })
+    const wrapper = mountGrid({ projects: [solo], rows: [], assignments: {} })
+    ui!.searchQuery.value = 'x'
+    await nextTick()
     expect(wrapper.find('.empty-state').text()).toContain('No instructions yet.')
     expect(wrapper.find('.empty-state').text()).not.toContain('match the current search')
   })
@@ -775,13 +829,14 @@ describe('MatrixGrid: the UI-012 empty states (T-152, MAIN-010)', () => {
     expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(0)
   })
 
-  it('shows the empty-search state — message only, no rows, no action buttons', () => {
+  it('shows the empty-search state — message only, no rows, no action buttons', async () => {
     const wrapper = mountGrid({
       projects: [solo],
       rows: library,
       assignments: assignmentsFor(library, [solo]),
-      searchQuery: 'zzz nothing matches this',
     })
+    ui!.searchQuery.value = 'zzz nothing matches this'
+    await nextTick()
     const state = wrapper.find('.empty-state')
     expect(state.exists()).toBe(true)
     // The reference's literal (docs/prototype/index.html #empty-state).
@@ -790,28 +845,30 @@ describe('MatrixGrid: the UI-012 empty states (T-152, MAIN-010)', () => {
     expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(0)
   })
 
-  it('the search keeps a heading only while a descendant instruction matches (D-14)', () => {
+  it('the search keeps a heading only while a descendant instruction matches (D-14)', async () => {
     const wrapper = mountGrid({
       projects: [solo],
       rows: library,
       assignments: assignmentsFor(library, [solo]),
-      searchQuery: 'response tone',
     })
+    ui!.searchQuery.value = 'response tone'
+    await nextTick()
     expect(wrapper.find('.empty-state').exists()).toBe(false)
     expect(visibleRowNames(wrapper)).toEqual(['General', 'Communication', 'Response tone'])
   })
 
-  it('matches instruction names partially and case-insensitively', () => {
+  it('matches instruction names partially and case-insensitively', async () => {
     const wrapper = mountGrid({
       projects: [solo],
       rows: library,
       assignments: assignmentsFor(library, [solo]),
-      searchQuery: 'COMMIT',
     })
+    ui!.searchQuery.value = 'COMMIT'
+    await nextTick()
     expect(visibleRowNames(wrapper)).toEqual(['Git Workflow', 'Commit messages'])
   })
 
-  it('assigns an instruction to its nearest preceding shallower heading (D-14)', () => {
+  it('assigns an instruction to its nearest preceding shallower heading (D-14)', async () => {
     // The row list violates the depth grammar the seed follows (the
     // "Naming" instruction sits at depth 1 after a depth-1 heading):
     // the walk must still keep the D-14 iff — "Communication" has no
@@ -840,18 +897,20 @@ describe('MatrixGrid: the UI-012 empty states (T-152, MAIN-010)', () => {
       projects: [solo],
       rows: depthViolating,
       assignments: assignmentsFor(depthViolating, [solo]),
-      searchQuery: 'naming',
     })
+    ui!.searchQuery.value = 'naming'
+    await nextTick()
     expect(visibleRowNames(wrapper)).toEqual(['General', 'Naming'])
   })
 
-  it('treats a blank query as no search — every row renders, no state', () => {
+  it('treats a blank query as no search — every row renders, no state', async () => {
     const wrapper = mountGrid({
       projects: [solo],
       rows: library,
       assignments: assignmentsFor(library, [solo]),
-      searchQuery: '   ',
     })
+    ui!.searchQuery.value = '   '
+    await nextTick()
     expect(wrapper.find('.empty-state').exists()).toBe(false)
     expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(library.length)
   })
@@ -866,7 +925,7 @@ describe('MatrixGrid: the UI-012 empty states (T-152, MAIN-010)', () => {
     expect(wrapper.findAll('.grid-body [role="row"]')).toHaveLength(library.length)
   })
 
-  it('keeps one persistent live region — empty at rest, the state message while a state shows', () => {
+  it('keeps one persistent live region — empty at rest, the state message while a state shows', async () => {
     // The house pattern (SyncPanel's progress hint): the region mounts
     // for the grid's whole life — a region inserted together with its
     // message is not a reliable announcement (D-259). At rest it is
@@ -891,13 +950,481 @@ describe('MatrixGrid: the UI-012 empty states (T-152, MAIN-010)', () => {
       projects: [solo],
       rows: library,
       assignments: assignmentsFor(library, [solo]),
-      searchQuery: 'zzz nothing matches this',
     })
+    ui!.searchQuery.value = 'zzz nothing matches this'
+    await nextTick()
     expect(searching.find('p[aria-live="polite"]').text()).toBe(
       'No instructions match the current search.',
     )
     // The visible copy carries no live role of its own — the region
     // is the announcement, the box is the sighted text.
     expect(searching.find('.empty-state p').attributes('aria-live')).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The section collapse (UI-004, D-316): the owner's collapsedSectionIds
+// conceals a collapsed section's descendants; the heading row itself
+// stays visible with aria-expanded=false. The caret (MatrixHeadingRow,
+// injected owner) is the writer; the grid's visibleRows walk is the
+// reader.
+// ---------------------------------------------------------------------------
+
+/** The caret button of the first rendered heading row. */
+const caretOf = (wrapper: VueWrapper, name: string): ReturnType<VueWrapper['find']> =>
+  wrapper
+    .findAll('.grid-body .row-heading')
+    .find((row) => row.text().includes(name))!
+    .find('.caret-btn')
+
+describe('MatrixGrid: the section collapse (UI-004, D-316)', () => {
+  it('a collapsed section conceals its descendants; the heading row stays, aria-expanded=false', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.collapsedSectionIds.value = new Set(['General'])
+    await nextTick()
+    // "General"'s whole subtree is gone — the nested heading and the
+    // three instructions under it — while the sibling section stays.
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Git Workflow', 'Commit messages'])
+    // The heading row is the toggle: visible and announced collapsed.
+    expect(caretOf(wrapper, 'General').attributes('aria-expanded')).toBe('false')
+    expect(caretOf(wrapper, 'Git Workflow').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('a heading inside a collapsed parent conceals with its subtree', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    // "Communication" (depth 1) sits INSIDE "General" (depth 0):
+    // collapsing the parent hides the child heading too, even though
+    // the child itself is not in the set.
+    ui!.collapsedSectionIds.value = new Set(['General', 'Communication'])
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Git Workflow', 'Commit messages'])
+    // Collapsing ONLY the child hides its instructions but keeps both
+    // heading rows (a strict ancestor check, never the heading's own
+    // collapsedness).
+    ui!.collapsedSectionIds.value = new Set(['Communication'])
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toEqual([
+      'General',
+      'Communication',
+      'Git Workflow',
+      'Commit messages',
+    ])
+  })
+
+  it('the caret toggles the set wholesale — collapsed, then expanded again', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    const caret = caretOf(wrapper, 'Git Workflow')
+    await caret.trigger('click')
+    expect(ui!.collapsedSectionIds.value.has('Git Workflow')).toBe(true)
+    await nextTick()
+    expect(caretOf(wrapper, 'Git Workflow').attributes('aria-expanded')).toBe('false')
+    expect(visibleRowNames(wrapper)).toEqual([
+      'General',
+      'Communication',
+      'Language of responses',
+      'Response tone',
+      'Naming',
+      'Git Workflow',
+    ])
+    await caretOf(wrapper, 'Git Workflow').trigger('click')
+    expect(ui!.collapsedSectionIds.value.has('Git Workflow')).toBe(false)
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toEqual(library.map((row) => row.name))
+  })
+
+  it('attributes a depth-grammar-violating list by the nearest shallower heading', async () => {
+    // The same world the search walk pins: "Naming" (depth 1) follows
+    // "Communication" (depth 1) — its owner chain holds "General"
+    // (depth 0) alone, so collapsing "Communication" keeps "Naming".
+    const depthViolating: readonly LibraryRow[] = [
+      { kind: 'heading', name: 'General', depth: 0 },
+      { kind: 'heading', name: 'Communication', depth: 1 },
+      {
+        kind: 'instruction',
+        name: 'Response tone',
+        depth: 2,
+        text: 'Neutral.',
+        hidden: false,
+        variants: [],
+      },
+      {
+        kind: 'instruction',
+        name: 'Naming',
+        depth: 1,
+        text: 'camelCase.',
+        hidden: false,
+        variants: [],
+      },
+    ]
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: depthViolating,
+      assignments: assignmentsFor(depthViolating, [solo]),
+    })
+    ui!.collapsedSectionIds.value = new Set(['Communication'])
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Communication', 'Naming'])
+    ui!.collapsedSectionIds.value = new Set(['General'])
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toEqual(['General'])
+  })
+
+  it('a file-start instruction (before the first heading) survives any collapse (round-1 P3-4)', async () => {
+    // ALG-021's file-start case: the empty-stack path of the walk —
+    // the instruction's owner chain is EMPTY, no collapse can reach
+    // it, however much is folded. The served world renders depth 0
+    // here (tree.ts's written contract); the seed type's 1|2 ceiling
+    // is the demo model's, so the fixture carries the cast the
+    // depth-violating test established.
+    const fileStart = [
+      {
+        kind: 'instruction',
+        name: 'Preamble',
+        depth: 0,
+        text: 'Top of file.',
+        hidden: false,
+        variants: [],
+      },
+      { kind: 'heading', name: 'General', depth: 0 },
+      {
+        kind: 'instruction',
+        name: 'Response tone',
+        depth: 1,
+        text: 'Neutral.',
+        hidden: false,
+        variants: [],
+      },
+    ] as unknown as readonly LibraryRow[]
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: fileStart,
+      assignments: assignmentsFor(fileStart, [solo]),
+    })
+    ui!.collapsedSectionIds.value = new Set(['General'])
+    await nextTick()
+    // Document order: the file-start row precedes the heading; both
+    // survive, the heading's own subtree is hidden.
+    expect(visibleRowNames(wrapper)).toEqual(['Preamble', 'General'])
+  })
+
+  it('a same-depth instruction never ends a section for the rows after it — the collapse walk (round-2 F1)', async () => {
+    // The round-2 P1's inconsistency class, on the COLLAPSE side: an
+    // instruction (even at a heading's own depth) is not a heading and
+    // never ends a section (ALG-021's literal law — the nearest
+    // HEADING above it). "target" (depth 1) follows "Interstitial"
+    // (depth 0), which follows "General" (depth 0): target's owner
+    // chain holds General, so collapsing General conceals target even
+    // though the stack-mutating walk would have dropped General off
+    // the chain at Interstitial. (The reviewer's proposed reading —
+    // instructions ending sections — is the demo's quirk, ruled out
+    // by tree.ts's written contract; the pin pins the LAW.)
+    const violating = [
+      { kind: 'heading', name: 'General', depth: 0 },
+      {
+        kind: 'instruction',
+        name: 'Interstitial',
+        depth: 0,
+        text: 'Between sections.',
+        hidden: false,
+        variants: [],
+      },
+      {
+        kind: 'instruction',
+        name: 'target',
+        depth: 1,
+        text: 'Owned by General.',
+        hidden: false,
+        variants: [],
+      },
+    ] as unknown as readonly LibraryRow[]
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: violating,
+      assignments: assignmentsFor(violating, [solo]),
+    })
+    ui!.collapsedSectionIds.value = new Set(['General'])
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Interstitial'])
+  })
+
+  it('a matching instruction marks its chain without stripping a later one — the search walk (round-2 F1)', async () => {
+    // The round-2 P1's SEARCH side: the stack mutation inside the
+    // match arm would let a shallower match pop a heading the NEXT
+    // deeper match still owns — "Communication" here owns "Beta match"
+    // (the nearest heading above it) even after "Alpha match" (depth 1)
+    // matched; both headings must render.
+    const stacked = [
+      { kind: 'heading', name: 'General', depth: 0 },
+      { kind: 'heading', name: 'Communication', depth: 1 },
+      {
+        kind: 'instruction',
+        name: 'Alpha match',
+        depth: 1,
+        text: 'A.',
+        hidden: false,
+        variants: [],
+      },
+      {
+        kind: 'instruction',
+        name: 'Beta match',
+        depth: 2,
+        text: 'B.',
+        hidden: false,
+        variants: [],
+      },
+    ] as unknown as readonly LibraryRow[]
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: stacked,
+      assignments: assignmentsFor(stacked, [solo]),
+    })
+    ui!.searchQuery.value = 'match'
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toEqual([
+      'General',
+      'Communication',
+      'Alpha match',
+      'Beta match',
+    ])
+  })
+
+  it('collapsing to zero visible instructions leaves the live region empty (round-1 P3-4)', async () => {
+    // Only the SEARCH state may fire the empty message (the landed
+    // emptyKind precedence) — a collapse that hides every instruction
+    // announces nothing.
+    const single: readonly LibraryRow[] = [
+      { kind: 'heading', name: 'General', depth: 0 },
+      {
+        kind: 'instruction',
+        name: 'Response tone',
+        depth: 1,
+        text: 'Neutral.',
+        hidden: false,
+        variants: [],
+      },
+    ]
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: single,
+      assignments: assignmentsFor(single, [solo]),
+    })
+    ui!.collapsedSectionIds.value = new Set(['General'])
+    await nextTick()
+    expect(wrapper.findAll('.grid-body .row-instruction')).toHaveLength(0)
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    expect(wrapper.find('p[aria-live="polite"]').text()).toBe('')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The search bypass (UI-004/D-14, D-316): while the search is active the
+// collapse state is NOT CONSULTED — a heading is visible iff a
+// descendant matches, a matching instruction shows even inside a
+// collapsed section. Clearing the query returns to the collapse walk
+// with the set untouched — the restore.
+// ---------------------------------------------------------------------------
+
+describe('MatrixGrid: the search bypasses the collapse (UI-004/D-14, D-316)', () => {
+  it('a matching instruction inside a COLLAPSED section shows; its heading chain shows', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.collapsedSectionIds.value = new Set(['General'])
+    await nextTick()
+    expect(visibleRowNames(wrapper)).not.toContain('Naming')
+    ui!.searchQuery.value = 'naming'
+    await nextTick()
+    // The collapse set holds "General" — ignored: the match's whole
+    // heading chain renders.
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Communication', 'Naming'])
+    // The announced state follows the EXPOSURE under the bypass
+    // (round-1 P2-2): the subtree is on screen, so the caret announces
+    // expanded even though the set holds the heading; the set itself
+    // is untouched (the restore pin below proves it).
+    expect(caretOf(wrapper, 'General').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('an EXPANDED heading with no matching descendant hides while searching', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.searchQuery.value = 'naming'
+    await nextTick()
+    // "Git Workflow" stands expanded and uncollapsed, but the D-14 iff
+    // hides it: no descendant matches.
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Communication', 'Naming'])
+  })
+
+  it('clearing the search restores the prior collapsing — the set survived the bypass', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.collapsedSectionIds.value = new Set(['General'])
+    await nextTick()
+    ui!.searchQuery.value = 'naming'
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toContain('Naming')
+    ui!.searchQuery.value = ''
+    await nextTick()
+    // The bypass never destroyed the state: "General" is collapsed
+    // again, its subtree hidden, the sibling section intact.
+    expect(visibleRowNames(wrapper)).toEqual(['General', 'Git Workflow', 'Commit messages'])
+    expect(caretOf(wrapper, 'General').attributes('aria-expanded')).toBe('false')
+  })
+
+  it('a blank query counts as clear — the collapse walk resumes', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.collapsedSectionIds.value = new Set(['Git Workflow'])
+    ui!.searchQuery.value = '   '
+    await nextTick()
+    expect(visibleRowNames(wrapper)).toEqual([
+      'General',
+      'Communication',
+      'Language of responses',
+      'Response tone',
+      'Naming',
+      'Git Workflow',
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The project filter (D-14, D-316): the owner's hiddenProjectIds
+// conceals columns — a READ-ONLY derivation over the served list (the
+// AC: no data change, no command). The header, the cells, the grid
+// width and the ARIA counts all follow the visible set.
+// ---------------------------------------------------------------------------
+
+describe('MatrixGrid: the project filter conceals columns (D-14, D-316)', () => {
+  const trio = [project('alpha'), project('beta'), project('gamma')]
+
+  it('the concealed project loses its column — header and cells; the others stay', async () => {
+    const wrapper = mountGrid({
+      projects: trio,
+      rows: library,
+      assignments: assignmentsFor(library, trio),
+    })
+    ui!.hiddenProjectIds.value = new Set(['beta'])
+    await nextTick()
+    const headers = wrapper.findAll('.grid-head [role="columnheader"]')
+    // The two pinned corner headers + the visible project columns;
+    // each project header's text carries label, name and the short
+    // stamp (MAIN-028's cluster) — assert by membership.
+    const headerTexts = headers.map((header) => header.text())
+    expect(headers).toHaveLength(4)
+    expect(headerTexts.some((text) => text.includes('beta'))).toBe(false)
+    expect(headerTexts.filter((text) => text.includes('alpha'))).toHaveLength(1)
+    expect(headerTexts.filter((text) => text.includes('gamma'))).toHaveLength(1)
+    const cells = wrapper.get('.grid-body .row-instruction').findAll('.c-cell')
+    expect(cells.map((cell) => cell.attributes('aria-colindex'))).toEqual(['3', '4'])
+  })
+
+  it('aria-colcount and the heading fill-cell span follow the visible columns', async () => {
+    const wrapper = mountGrid({
+      projects: trio,
+      rows: library,
+      assignments: assignmentsFor(library, trio),
+    })
+    expect(wrapper.get('[role="grid"]').attributes('aria-colcount')).toBe('5')
+    ui!.hiddenProjectIds.value = new Set(['alpha', 'gamma'])
+    await nextTick()
+    expect(wrapper.get('[role="grid"]').attributes('aria-colcount')).toBe('3')
+    expect(wrapper.get('.grid-body .row-heading .c-fill').attributes('aria-colspan')).toBe('1')
+  })
+
+  it('the scroll range shrinks with the visible columns and restores with the empty set', async () => {
+    const wrapper = mountGrid({
+      projects: trio,
+      rows: library,
+      assignments: assignmentsFor(library, trio),
+    })
+    const bodyWidth = (): string => wrapper.get('.grid-body').attributes('style') ?? ''
+    expect(bodyWidth()).toContain(`${PINNED_W + 3 * PROJ_W}px`)
+    ui!.hiddenProjectIds.value = new Set(['beta'])
+    await nextTick()
+    expect(bodyWidth()).toContain(`${PINNED_W + 2 * PROJ_W}px`)
+    ui!.hiddenProjectIds.value = new Set()
+    await nextTick()
+    expect(bodyWidth()).toContain(`${PINNED_W + 3 * PROJ_W}px`)
+  })
+
+  it('a set naming none of the served projects conceals nothing (the honest miss)', async () => {
+    const wrapper = mountGrid({
+      projects: trio,
+      rows: library,
+      assignments: assignmentsFor(library, trio),
+    })
+    ui!.hiddenProjectIds.value = new Set(['delta', 'omega'])
+    await nextTick()
+    expect(wrapper.get('[role="grid"]').attributes('aria-colcount')).toBe('5')
+    expect(wrapper.findAll('.grid-head [role="columnheader"]')).toHaveLength(5)
+  })
+
+  it('every column concealed renders no fill cell — never an invalid aria-colspan=0 (round-1 P3-3)', async () => {
+    // Unreachable through the toolbar select (it always leaves the
+    // chosen column), reachable through out-of-band owner writes: the
+    // honest arm is the ABSENT cell — a span of 0 would be invalid
+    // ARIA, a defaulted 1 a lie.
+    const wrapper = mountGrid({
+      projects: trio,
+      rows: library,
+      assignments: assignmentsFor(library, trio),
+    })
+    ui!.hiddenProjectIds.value = new Set(['alpha', 'beta', 'gamma'])
+    await nextTick()
+    expect(wrapper.get('[role="grid"]').attributes('aria-colcount')).toBe('2')
+    expect(wrapper.find('.grid-body .c-fill').exists()).toBe(false)
+    expect(wrapper.find('[aria-colspan]').exists()).toBe(false)
+    // No per-column cells either — the window is empty.
+    expect(wrapper.get('.grid-body .row-instruction').findAll('.c-cell')).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The DEV showcase's write path (round-1 P2-1, D-316): the gallery has
+// no component test of its own — the source pin carries the contract.
+// The empty-states showcase must feed its third frame's search state
+// through a LOCAL injected owner; the retired `search-query`
+// attribute must never come back (it falls through to <main> and
+// reaches nothing — the state silently disappeared once already).
+// ---------------------------------------------------------------------------
+
+describe('MatrixGrid: the DEV showcase rides the injected owner (round-1 P2-1)', () => {
+  // The variable indirection is load-bearing (the metric-pin describe's
+  // readSource pattern): vite statically rewrites a `new URL('<literal>',
+  // import.meta.url)` into an asset reference, which at runtime is not
+  // a file: URL — the variable escapes the rewrite.
+  const showcaseRelative = '../../dev/showcases/MatrixEmptyStates.vue'
+  const showcaseSource = (): string =>
+    readFileSync(new URL(showcaseRelative, import.meta.url), 'utf8')
+
+  it('the empty-states showcase passes no search-query prop and provides a local owner', () => {
+    const source = showcaseSource()
+    expect(source).not.toMatch(/search-query=/)
+    expect(source).toContain('useMatrixUi()')
+    expect(source).toContain('provide(matrixUiKey')
+    expect(source).toMatch(/searchQuery\.value =/)
   })
 })

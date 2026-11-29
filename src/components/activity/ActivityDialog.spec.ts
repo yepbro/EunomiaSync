@@ -32,6 +32,7 @@ import { nextTick } from 'vue'
 import ActivityDialog from './ActivityDialog.vue'
 import type { ActivityDialogResult } from './ActivityDialog.vue'
 import AppToolbar from '../shell/AppToolbar.vue'
+import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import { useDialog, type Dialog } from '../ui/useDialog'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
@@ -866,9 +867,13 @@ describe('ActivityDialog — the filters survive reopening (the acceptance)', ()
 
 describe('AppToolbar — the Activity entry (UI-001, the D-302 reading 1 wiring)', () => {
   it('the Activity button emits open-activity', async () => {
+    // The toolbar injects the matrix's UI-state owner (T-180/D-316) —
+    // the mount carries a fresh owner in the mount options (VTU hands
+    // symbol keys to app.provide); this describe pins the Activity
+    // emit, not the filter.
     const wrapper = mount(AppToolbar, {
       props: { projects: [], hiddenCount: 0, selectedCount: 0 },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], provide: { [matrixUiKey]: useMatrixUi() } },
     })
     mounted.push(wrapper)
     const button = wrapper

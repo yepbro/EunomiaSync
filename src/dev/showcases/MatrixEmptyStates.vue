@@ -5,13 +5,20 @@
 // hand. The frames ride the REAL seed library for the search state;
 // the query is fabricated here (data, not behavior).
 //
-// The running skeleton never shows any of the three: the seed always
-// has projects and rows, and the toolbar's search input is unwired —
-// the search card passes the query into the frame (searchQuery). The
-// state actions are inert stubs: the dialogs they would open are the
+// The running app never shows any of the three: the seed always has
+// projects and rows. SINCE T-180/D-316 the grid injects the matrix's
+// UI-state owner (the searchQuery PROP is retired — the T-169 seam
+// died with its consumer), so this showcase provides a LOCAL owner
+// with the query set on it: the third frame's search state renders
+// through the injected owner, while the first two keep their own
+// states (the emptyKind precedence: no projects / no instructions
+// wins over an active query — the landed D-259 reading). The state
+// actions are inert stubs: the dialogs they would open are the
 // projects/library cards' (the dialog infrastructure is T-149's).
+import { provide } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixFrame from '../../components/shell/MatrixFrame.vue'
+import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import { assignments, library, projects } from '../seed'
 
 // The gallery binds v-model:open on every mounted screen; these roots
@@ -20,6 +27,13 @@ import { assignments, library, projects } from '../seed'
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
+
+// The LOCAL UI-state owner (the grid injects it): the search query is
+// showcase DATA fabricated here — the toolbar writes the same ref in
+// the real app.
+const ui = useMatrixUi()
+ui.searchQuery.value = 'zzz nothing in the seed matches this'
+provide(matrixUiKey, ui)
 
 const solo = projects[0]
 </script>
@@ -31,12 +45,7 @@ const solo = projects[0]
     <div class="stack">
       <MatrixFrame :projects="[]" :rows="[]" :assignments="{}" />
       <MatrixFrame :projects="[solo]" :rows="[]" :assignments="{}" />
-      <MatrixFrame
-        :projects="[solo]"
-        :rows="library"
-        :assignments="assignments"
-        search-query="zzz nothing in the seed matches this"
-      />
+      <MatrixFrame :projects="[solo]" :rows="library" :assignments="assignments" />
     </div>
   </section>
 </template>

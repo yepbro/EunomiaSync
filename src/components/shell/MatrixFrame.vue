@@ -11,7 +11,10 @@
 // (T-158's scan entry rides the same re-emit chain) and renders
 // nothing else. The region keeps its own visible identity (the aria-label —
 // an explicit role would strip <main> of its implicit main landmark);
-// the grid inside is the focusable role=grid scroller.
+// the grid inside is the focusable role=grid scroller. SINCE T-180
+// the grid consumes the matrix's UI-state owner directly
+// (injectMatrixUi — D-316): the search query travels no prop through
+// here (the T-169 placeholder seam retired with its consumer).
 import { useI18n } from 'vue-i18n'
 import MatrixGrid from '../matrix/MatrixGrid.vue'
 import type { AssignmentMatrix, LibraryRow } from '../../stores/library/types'
@@ -24,11 +27,6 @@ defineProps<{
   readonly rows: readonly LibraryRow[]
   /** The assignment cells, keyed by instruction then project name. */
   readonly assignments: AssignmentMatrix
-  /**
-   * The search query (D-14): absent or blank while the toolbar's
-   * search is not active. The search card's behavior — forwarded.
-   */
-  readonly searchQuery?: string
 }>()
 
 const emit = defineEmits<{ 'add-project': []; 'scan-folder': [] }>()
@@ -49,7 +47,6 @@ const { t } = useI18n()
       :projects="projects"
       :rows="rows"
       :assignments="assignments"
-      :search-query="searchQuery"
       @add-project="emit('add-project')"
       @scan-folder="emit('scan-folder')"
     />

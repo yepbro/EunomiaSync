@@ -34,8 +34,12 @@ const props = defineProps<{
   /** The column's project (the header shows its label, color, status). */
   readonly project: Project
   /**
-   * The column's grid fact (T-169): the ABSOLUTE column index (for
-   * aria-colindex; 0-based, the grid adds the two pinned columns) and
+   * The column's grid fact (T-169): the column's index in the VISIBLE
+   * list — absolute (over the whole served set) only while no project
+   * is filtered away, which is the resting world (since T-180/D-316
+   * the filter shortens the list; the ARIA numbering stays truthful:
+   * aria-colindex is the visible-list position and aria-colcount the
+   * visible count). 0-based, the grid adds the two pinned columns.
    * `inset` — the cell's flex margin-inline-start, non-zero for the
    * window's first column only (the corner pair consumes the pinned
    * strip, so the first header pushes itself to its column's content

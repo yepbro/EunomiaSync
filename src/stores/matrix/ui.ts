@@ -3,20 +3,27 @@
 // selection and section collapsedness live HERE — deliberately OUTSIDE
 // Pinia (they are view state of one screen, not domain data) and
 // deliberately owned once: App.vue creates the owner with useMatrixUi()
-// and provides it through the typed `matrixUiKey`; descendants inject
-// with injectMatrixUi(). A component that calls useMatrixUi() itself
-// would fork the state — the name is the FACTORY's alone.
+// and provides it down through the typed `matrixUiKey`; descendants
+// inject with injectMatrixUi(). A component that calls useMatrixUi()
+// itself would fork the state — the name is the FACTORY's alone.
 //
 // The state starts at its defaults (empty query, no filter, hidden
-// concealed, nothing selected, all sections expanded) — this card lands
-// the OWNER, not the adoption: the toolbar's search input, the Show
-// hidden toggle and the row checkboxes adopt these refs in their own
-// behavior cards (T-170…T-188), replacing the props they carry today.
+// concealed, nothing selected, all sections expanded). SINCE T-180
+// the adoption is LIVE for the search input and the project filter
+// (AppToolbar writes `searchQuery`/`hiddenProjectIds`; the grid and
+// the heading caret read/write `collapsedSectionIds` — D-316); the
+// Show hidden toggle (T-181) and the row checkboxes (the bulk card)
+// still adopt their refs in their own behavior cards.
 //
-// Identity: every id-keyed set holds row ids (DB-002), never display
-// names — the same rule the projects store obeys (D-112's posture).
-// Sets are replaced wholesale (a new Set), never mutated in place, so
-// the reactivity edges stay obvious.
+// Identity: the sets hold the serving layer's row identity token —
+// the DB-002 row id once the matrix conversion card serves the store's
+// id-keyed view-models (the end state, D-112's posture), the demo data
+// model's own key (the name — the seed AssignmentMatrix's key) until
+// then. The writers and readers always face the SAME serving layer
+// (App.vue's single source), so the tokens cannot mix worlds; the sets
+// are session UI state and never migrate (D-316). Sets are replaced
+// wholesale (a new Set), never mutated in place, so the reactivity
+// edges stay obvious.
 //
 // The provide/inject idiom is app-dialogs.ts's (T-149): a typed
 // InjectionKey, a throwing injector (a call outside the provider scope

@@ -32,7 +32,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { defineComponent, h, inject, nextTick } from 'vue'
+import { defineComponent, h, inject, nextTick, type Component } from 'vue'
 // @ts-expect-error node builtins are not part of the src tsconfig
 // project (it declares no node types; the project-palette.spec
 // pattern). At runtime vitest runs in Node, so the import resolves.
@@ -41,6 +41,7 @@ import MatrixCell from './MatrixCell.vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import MatrixFrame from '../shell/MatrixFrame.vue'
 import { FloatingLayerKey, useFloatingLayer, type Anchor, type FloatingLayerApi } from './floating'
+import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import { i18n } from '../../i18n'
 import type {
   Assignment,
@@ -49,6 +50,30 @@ import type {
   LibraryRow,
 } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
+
+// The grid inside the frame injects the matrix's UI-state owner
+// (T-180/D-316) — the frame mounts carry a fresh owner in the mount
+// options (VTU hands symbol keys to app.provide); the cell and the
+// column header inject nothing of this owner and mount bare.
+const mountFrame = (
+  props: {
+    projects: readonly Project[]
+    rows: readonly LibraryRow[]
+    assignments: AssignmentMatrix
+  },
+  stubs?: Record<string, Component | boolean>,
+): VueWrapper =>
+  track(
+    mount(MatrixFrame, {
+      global: {
+        plugins: [i18n],
+        stubs,
+        provide: { [matrixUiKey]: useMatrixUi() },
+      },
+      props,
+      attachTo: document.body,
+    }),
+  )
 
 const project = (name: string, label: string): Project => ({
   name,
@@ -273,20 +298,15 @@ describe('each frame owns its layer (the round-1 review’s P2-1)', () => {
     })
     const projectsA = [project('proj-a', 'A')]
     const projectsB = [project('proj-b', 'B')]
-    const frameA = track(
-      mount(MatrixFrame, {
-        props: { projects: projectsA, rows, assignments: assignmentsFor(rows, projectsA) },
-        global: { plugins: [i18n], stubs: { MatrixInstructionRow: Probe } },
-        attachTo: document.body,
-      }),
+    const frameA = mountFrame(
+      { projects: projectsA, rows, assignments: assignmentsFor(rows, projectsA) },
+      { MatrixInstructionRow: Probe },
     )
-    const frameB = track(
-      mount(MatrixFrame, {
-        props: { projects: projectsB, rows, assignments: assignmentsFor(rows, projectsB) },
-        global: { plugins: [i18n] },
-        attachTo: document.body,
-      }),
-    )
+    const frameB = mountFrame({
+      projects: projectsB,
+      rows,
+      assignments: assignmentsFor(rows, projectsB),
+    })
     expect(probeOwner).toBeDefined()
     await frameA.find('.col-menu-btn').trigger('click')
     // One layer in the whole document — A's instance owner, not the
@@ -433,13 +453,7 @@ describe('a fresh open remounts the renderer (the menu’s focus fact)', () => {
     // keyed) in place — the bare-mount fallback would remount with
     // its own host switch and pin nothing.
     const projects = [project('proj-a', 'A'), project('proj-b', 'B')]
-    const frame = track(
-      mount(MatrixFrame, {
-        props: { projects, rows, assignments: assignmentsFor(rows, projects) },
-        global: { plugins: [i18n] },
-        attachTo: document.body,
-      }),
-    )
+    const frame = mountFrame({ projects, rows, assignments: assignmentsFor(rows, projects) })
     const buttons = frame.findAll('.col-menu-btn')
     const firstButton = buttons[0]
     const secondButton = buttons[1]
@@ -463,13 +477,7 @@ describe('a fresh open remounts the renderer (the menu’s focus fact)', () => {
 describe('through the frame’s provider the ONE host renders (T-368 acceptance)', () => {
   it('the frame’s host renders the open layer; the cell renders nothing locally', async () => {
     const projects = [project('proj-a', 'A')]
-    const frame = track(
-      mount(MatrixFrame, {
-        props: { projects, rows, assignments: assignmentsFor(rows, projects) },
-        global: { plugins: [i18n] },
-        attachTo: document.body,
-      }),
-    )
+    const frame = mountFrame({ projects, rows, assignments: assignmentsFor(rows, projects) })
     const eye = frame.find('.cell-icon--eye')
     expect(eye.exists()).toBe(true)
     await eye.trigger('click')

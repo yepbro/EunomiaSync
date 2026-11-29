@@ -453,3 +453,122 @@ describe('App — the create-instruction window opens from the toolbar (T-185)',
     expect(options[0]!.text()).toBe('General')
   })
 })
+
+// ---------------------------------------------------------------------------
+// The D-14 filter over the real shell (T-180/D-316): the toolbar's
+// search input and project select, the grid's slice and the heading
+// carets, all over the mounted App (the DEV seed world). The AC's
+// oracle: the whole filtering session — a filter choice, a search
+// typed in, a caret toggled, a reset — calls NO change command and NO
+// read over the real mock (the filter is client-side over the served
+// rows; the vi.spyOn wrapping keeps every watched method's real
+// behavior and just counts).
+// ---------------------------------------------------------------------------
+
+describe('App: the D-14 filter rides zero commands (T-180, D-316)', () => {
+  /** The mutation families the filter could plausibly leak into, plus
+   *  the two domain reads (the no-re-read claim). TS checks every name
+   *  against the facade's own surface — a stale name fails here. */
+  const WATCHED = [
+    'assignmentSet',
+    'assignmentSetCustom',
+    'assignmentsBulk',
+    'instructionCreate',
+    'instructionUpdate',
+    'instructionHide',
+    'instructionRestore',
+    'headingCreate',
+    'headingUpdate',
+    'headingDelete',
+    'itemsMove',
+    'projectAddManual',
+    'projectUpdate',
+    'projectArchive',
+    'projectRestore',
+    'projectsReorder',
+    'exclusionRemove',
+    'projectsList',
+    'libraryGet',
+  ] as const
+
+  it('a filter choice, a search and a caret toggle call no change command and no re-read', async () => {
+    const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
+    try {
+      const shell = await mountApp()
+
+      // The filter: choosing a project conceals every OTHER column.
+      await shell.get('select#proj-filter').setValue('quotameter')
+      expect(shell.get('[role="grid"]').attributes('aria-colcount')).toBe('3')
+      const projectHeaders = shell
+        .findAll('.grid-head [role="columnheader"]')
+        .map((header) => header.text())
+      expect(projectHeaders.filter((text) => text.includes('quotameter'))).toHaveLength(1)
+      expect(projectHeaders.some((text) => text.includes('EunomiaSync'))).toBe(false)
+
+      // The search: only the matching instructions and their heading
+      // chains ("Naming conventions" under "Code Style", "Branch
+      // naming" under "Git Workflow") — the row text carries the row's
+      // fact chips too, so assert by membership.
+      await shell.get('input#search').setValue('naming')
+      const rowNames = shell.findAll('.grid-body [role="row"]').map((row) => row.text())
+      expect(rowNames).toHaveLength(4)
+      expect(rowNames.filter((text) => text.includes('Code Style'))).toHaveLength(1)
+      expect(rowNames.filter((text) => text.includes('Naming conventions'))).toHaveLength(1)
+      expect(rowNames.filter((text) => text.includes('Git Workflow'))).toHaveLength(1)
+      expect(rowNames.filter((text) => text.includes('Branch naming'))).toHaveLength(1)
+      expect(rowNames.some((text) => text.includes('General'))).toBe(false)
+
+      // A caret toggle over the searched world (UI-004's bypass): the
+      // set takes the heading, but the visible slice does NOT change —
+      // while the search is active the collapse state is ignored, the
+      // matching instruction shows regardless. The ANNOUNCED state
+      // follows the exposure (round-1 P2-2): the subtree is on screen,
+      // so the caret keeps announcing expanded while the search runs;
+      // the click's effect surfaces the moment the search clears.
+      const caret = shell
+        .findAll('.grid-body .row-heading .caret-btn')
+        .find((button) => button.attributes('aria-expanded') === 'true')!
+      await caret.trigger('click')
+      expect(
+        shell
+          .findAll('.grid-body [role="row"]')
+          .map((row) => row.text())
+          .filter((text) => text.includes('Naming conventions')),
+      ).toHaveLength(1)
+      expect(caret.attributes('aria-expanded')).toBe('true')
+      // Clearing the search hands the visibility back to the collapse
+      // walk — the toggled section's instructions hide NOW (the
+      // restore ordering: the set survived the bypass) and the
+      // announced state flips with the exposure.
+      await shell.get('input#search').setValue('')
+      const afterClear = shell.findAll('.grid-body [role="row"]').map((row) => row.text())
+      expect(afterClear.some((text) => text.includes('Naming conventions'))).toBe(false)
+      expect(afterClear.some((text) => text.includes('Git Workflow'))).toBe(true)
+      expect(caret.attributes('aria-expanded')).toBe('false')
+
+      // The filter reset: "All" restores every column.
+      await shell.get('select#proj-filter').setValue('all')
+      expect(shell.get('[role="grid"]').attributes('aria-colcount')).toBe('10')
+      const restored = shell.findAll('.grid-body .row-heading').map((row) => row.text())
+      expect(restored.some((text) => text.includes('Code Style'))).toBe(true)
+      const codeStyleCaret = shell
+        .findAll('.grid-body .row-heading')
+        .find((row) => row.text().includes('Code Style'))!
+        .find('.caret-btn')
+      expect(codeStyleCaret.attributes('aria-expanded')).toBe('false')
+      // The seed's 24 instruction rows minus the collapsed section's
+      // five — the exact restored count (round-1 P3-1's tightened
+      // oracle: `< 24` passed for any count below 24, including the
+      // wrong ones).
+      expect(shell.findAll('.grid-body .row-instruction').length).toBe(19)
+
+      // The AC's oracle itself: not ONE watched method fired across
+      // the whole session — no change command, no re-read.
+      for (const { name, spy } of watched) {
+        expect(spy.mock.calls.length, name).toBe(0)
+      }
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+})

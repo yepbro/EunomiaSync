@@ -53,6 +53,7 @@ import MatrixGrid from './MatrixGrid.vue'
 import MatrixCell from './MatrixCell.vue'
 import { i18n } from '../../i18n'
 import { formatDateTime } from '../../date'
+import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 import type { MatrixHeadingTree, MatrixInstructionTree, MatrixProjectChip } from './tree'
@@ -128,9 +129,15 @@ const assignmentsFor = (
 
 const mounted: VueWrapper[] = []
 
+// The heading row (and the grid) inject the matrix's UI-state owner
+// (T-180/D-316) — these mounts carry the fresh owner in the mount
+// options (VTU hands symbol keys to app.provide); the instruction row
+// injects nothing and mounts bare.
+const uiProvided = (): Record<symbol, unknown> => ({ [matrixUiKey]: useMatrixUi() })
+
 const mountHeading = (heading: MatrixHeadingTree, columnCount = 3): VueWrapper => {
   const wrapper = mount(MatrixHeadingRow, {
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n], provide: uiProvided() },
     props: { heading, columnCount },
   })
   mounted.push(wrapper)
@@ -155,6 +162,20 @@ const mountInstruction = (
       rowAssignments:
         rowAssignments ?? assignmentsFor([row as unknown as LibraryRow], projects)[row.name] ?? {},
     },
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+/** The grid over the tree fixtures, the UI-state provider included. */
+const mountTreeGrid = (props: {
+  projects: readonly Project[]
+  rows: readonly LibraryRow[]
+  assignments: AssignmentMatrix
+}): VueWrapper => {
+  const wrapper = mount(MatrixGrid, {
+    global: { plugins: [i18n], provide: uiProvided() },
+    props,
   })
   mounted.push(wrapper)
   return wrapper
@@ -265,11 +286,11 @@ describe('MatrixTreeRows: the tree indent (MAIN-015…023: nesting via indents)'
     // adoption card's served rows will be deeper than the seed's).
     const rows = [headingAt(4), instructionAt(5)] as unknown as readonly LibraryRow[]
     const projects = [project('EunomiaSync')]
-    const wrapper = mount(MatrixGrid, {
-      global: { plugins: [i18n] },
-      props: { projects, rows, assignments: assignmentsFor(rows, projects) },
+    const wrapper = mountTreeGrid({
+      projects,
+      rows,
+      assignments: assignmentsFor(rows, projects),
     })
-    mounted.push(wrapper)
     await wrapper.vm.$nextTick()
     const rows0 = wrapper.findAll('.grid-body [role="row"]')
     expect(rows0).toHaveLength(2)
@@ -300,11 +321,11 @@ describe('MatrixTreeRows: headings have no cells (MAIN-001)', () => {
     // no project cells (the window's columns belong to instructions).
     const rows = [headingAt(1), instructionAt(2)] as unknown as readonly LibraryRow[]
     const projects = [project('EunomiaSync'), project('Second')]
-    const grid = mount(MatrixGrid, {
-      global: { plugins: [i18n] },
-      props: { projects, rows, assignments: assignmentsFor(rows, projects) },
+    const grid = mountTreeGrid({
+      projects,
+      rows,
+      assignments: assignmentsFor(rows, projects),
     })
-    mounted.push(grid)
     await grid.vm.$nextTick()
     const headingRows = grid.findAll('.grid-body .row-heading')
     expect(headingRows).toHaveLength(1)
@@ -648,11 +669,7 @@ describe('MatrixTreeRows: the facts layout and the grid flow (T-171)', () => {
         p3: { state: 'none', dirty: false },
       },
     }
-    const wrapper = mount(MatrixGrid, {
-      global: { plugins: [i18n] },
-      props: { projects, rows, assignments },
-    })
-    mounted.push(wrapper)
+    const wrapper = mountTreeGrid({ projects, rows, assignments })
     await wrapper.vm.$nextTick()
     const gridRow = wrapper.get('.grid-body .row-instruction')
     const chips = gridRow.findAll('.proj-chip')

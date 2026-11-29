@@ -16,13 +16,22 @@
 // create window — the UI-012/§11.3 entry; Ctrl/Cmd+N is the §11.3
 // second entry, the same shell binding). Since T-151 the search input
 // exposes its focus (`focusSearch`, the §11.3 Ctrl/Cmd+F seam — the
-// shell's shortcut layer focuses this real input). Every other
-// control renders inert — the wiring belongs to its own card.
-import { useTemplateRef } from 'vue'
+// shell's shortcut layer focuses this real input). Since T-180/D-316
+// the search input and the project filter are LIVE over the matrix's
+// UI-state owner (T-153's, injected — never forked): typing lands in
+// `searchQuery` (the grid's search slice consumes it; D-14), the
+// filter select derives its value from and writes `hiddenProjectIds`
+// (the demo's semantics: a chosen project shows ONLY its own column —
+// the conceal set holds all the OTHERS; "All projects" writes the
+// empty set; the set never calls a command and never mutates data —
+// the AC). The Show hidden toggle is T-181's card; the row-selection
+// cluster is the bulk card's.
+import { computed, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Project } from '../../stores/projects/types'
+import { injectMatrixUi } from '../../stores/matrix/ui'
 
-defineProps<{
+const props = defineProps<{
   /** The tracked projects: the filter options and (later) the columns. */
   readonly projects: readonly Project[]
   /** The concealed instruction count (LIB-005…007) next to the toggle. */
@@ -38,10 +47,11 @@ defineProps<{
 // state — the T-149 owner rule, D-302 reading 1 / D-306 reading 1),
 // and "+ New instruction" emits `new-instruction` (the shell owns the
 // create window the same way — T-185, D-309 reading 10). The search
-// input exposes its focus for the shell's shortcut layer (T-151):
-// the filtering behavior stays the search card's (T-180).
-// The other controls stay stubs: the filter/toggle wiring is the
-// search card's, Settings its window's card.
+// input exposes its focus for the shell's shortcut layer (T-151) and,
+// since T-180/D-316, binds the owner's `searchQuery` — the filtering
+// behavior landed with this card. The filter select binds the owner's
+// `hiddenProjectIds` the same way; the Show hidden toggle and the
+// selection cluster stay their own cards' (T-181, the bulk card).
 const emit = defineEmits<{
   'add-project': []
   'open-activity': []
@@ -59,6 +69,71 @@ function focusSearch(): void {
 
 defineExpose({ focusSearch })
 
+// The matrix's UI state (T-153's owner, injected from below — D-316):
+// the search input and the filter select are its two writers here.
+const ui = injectMatrixUi()
+
+/**
+ * The select's derived value (the demo's two arms): "all" while the
+ * conceal set is empty; otherwise the ONE visible project's name (the
+ * select's own writes always leave exactly one project un-concealed).
+ * A set the current options cannot name — unreachable through this
+ * select, possible only through out-of-band state — falls back to
+ * "all" rather than an unnamed value.
+ */
+const filterValue = computed(() => {
+  const hidden = ui.hiddenProjectIds.value
+  if (hidden.size === 0) return 'all'
+  const shown = props.projects.find((project) => !hidden.has(project.name))
+  return shown === undefined ? 'all' : shown.name
+})
+
+/**
+ * The change writer (the demo's column rule, app.js ~167-174): a
+ * chosen project shows ONLY its own column — the conceal set takes
+ * all the OTHERS' identity tokens; "All projects" takes the empty
+ * set. The tokens are the serving layer's own key (the demo model's
+ * `name` today — ui.ts's identity note); the grid reads the same
+ * list, so the tokens cannot mix worlds. No command, no mutation of
+ * the tracked list — a read-only conceal set (the AC).
+ */
+const onFilterChange = (event: Event): void => {
+  const value = (event.target as HTMLSelectElement).value
+  ui.hiddenProjectIds.value =
+    value === 'all'
+      ? new Set<string>()
+      : new Set(props.projects.filter((project) => project.name !== value).map((p) => p.name))
+}
+
+/**
+ * The set reconciles with the served list (round-1 P3-3): the demo's
+ * own behavior on a list change is the oracle — the select re-reads
+ * the options and falls back to "All projects", every column showing
+ * (app.js re-reads `filterSelect.options` on the rebuild). Two stale
+ * arms, both reconciled here with one wholesale replacement: a token
+ * the list no longer carries is dropped (a project archived/removed
+ * while the filter stands), and a set that would conceal EVERY
+ * surviving project (the shown one left the list) empties outright —
+ * the select's honest "All" must describe what the grid does. A
+ * read-only hygiene write, never a command (the AC). With the shipped
+ * static seed list this never fires — the arm exists for the served
+ * world and is pinned.
+ */
+watch(
+  () => props.projects,
+  (served) => {
+    const hidden = ui.hiddenProjectIds.value
+    if (hidden.size === 0) return
+    const surviving = new Set(
+      [...hidden].filter((token) => served.some((project) => project.name === token)),
+    )
+    const concealsEverything = served.length > 0 && served.every((p) => surviving.has(p.name))
+    if (surviving.size !== hidden.size || concealsEverything) {
+      ui.hiddenProjectIds.value = concealsEverything ? new Set<string>() : surviving
+    }
+  },
+)
+
 const { t, n } = useI18n()
 </script>
 
@@ -70,9 +145,13 @@ const { t, n } = useI18n()
     </div>
 
     <label class="visually-hidden" for="search">{{ t('shell.toolbar.searchLabel') }}</label>
+    <!-- D-14's input (live since T-180/D-316): typing lands in the
+         owner's `searchQuery` — the grid's slice consumes it; the
+         Ctrl/Cmd+F seam (T-151) focuses this same input. -->
     <input
       id="search"
       ref="search-input"
+      v-model="ui.searchQuery.value"
       class="search"
       type="search"
       :placeholder="t('shell.toolbar.searchPlaceholder')"
@@ -81,8 +160,11 @@ const { t, n } = useI18n()
     />
 
     <label class="visually-hidden" for="proj-filter">{{ t('shell.toolbar.filterLabel') }}</label>
-    <select id="proj-filter" class="filter">
-      <option selected value="all">{{ t('shell.toolbar.filterAll') }}</option>
+    <!-- The project filter (D-14, live since T-180/D-316): the value
+         derives from the owner's conceal set, the change writes it —
+         read-only over the data (the AC). -->
+    <select id="proj-filter" class="filter" :value="filterValue" @change="onFilterChange">
+      <option value="all">{{ t('shell.toolbar.filterAll') }}</option>
       <option v-for="project in projects" :key="project.name" :value="project.name">
         {{ project.name }}
       </option>

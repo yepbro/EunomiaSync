@@ -16,6 +16,7 @@ import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import MatrixFrame from './MatrixFrame.vue'
 import { i18n } from '../../i18n'
+import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
@@ -77,13 +78,16 @@ const assignmentsFor = (
 const solo = project('EunomiaSync')
 
 const mounted: VueWrapper[] = []
+
 const mountFrame = (props: {
   projects: readonly Project[]
   rows: readonly LibraryRow[]
   assignments: AssignmentMatrix
-  searchQuery?: string
 }): VueWrapper => {
-  const frame = mount(MatrixFrame, { global: { plugins: [i18n] }, props })
+  const frame = mount(MatrixFrame, {
+    global: { plugins: [i18n], provide: { [matrixUiKey]: useMatrixUi() } },
+    props,
+  })
   mounted.push(frame)
   return frame
 }
@@ -114,19 +118,19 @@ describe('MatrixFrame: the shell region (T-169 slimming)', () => {
     expect(region.findAll('.empty-state')).toHaveLength(0)
   })
 
-  it('passes the rows and the search query through to the grid', async () => {
+  it('passes the rows through to the grid (the search travels no prop since T-180)', () => {
     const frame = mountFrame({
       projects: [solo],
       rows: library,
       assignments: assignmentsFor(library, [solo]),
     })
     // Without a query every row renders (the unmeasured fallback's
-    // bounded window covers the small fixture).
+    // bounded window covers the small fixture). The search query is
+    // the UI-state owner's business (injectMatrixUi in the grid,
+    // D-316) — the frame forwards only the data props; the search's
+    // visible behavior is pinned in MatrixGrid.spec.ts and App.spec.ts.
     const names = (): string[] => frame.findAll('.grid-body [role="row"]').map((row) => row.text())
     expect(names()).toEqual(library.map((row) => row.name))
-    // The search slice runs in the grid — the frame forwards the prop.
-    await frame.setProps({ searchQuery: 'commit' })
-    expect(names()).toEqual(['Git Workflow', 'Commit messages'])
   })
 
   it('re-emits add-project from the grid’s empty state to the shell (T-157)', async () => {

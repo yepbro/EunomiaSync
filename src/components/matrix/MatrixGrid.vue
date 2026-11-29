@@ -115,6 +115,7 @@ import type {
 } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 import type { GridColumn } from './MatrixInstructionRow.vue'
+import { injectMatrixUi } from '../../stores/matrix/ui'
 
 const props = defineProps<{
   /** The tracked projects: one pinned-width column each. */
@@ -123,13 +124,6 @@ const props = defineProps<{
   readonly rows: readonly LibraryRow[]
   /** The assignment cells, keyed by instruction then project name. */
   readonly assignments: AssignmentMatrix
-  /**
-   * The search query (D-14): absent or blank while the toolbar's
-   * search is not active. Only the rendering half lives here — the
-   * input, the shortcuts and the toggle interplays are the search
-   * card's.
-   */
-  readonly searchQuery?: string
 }>()
 
 const emit = defineEmits<{ 'add-project': []; 'scan-folder': [] }>()
@@ -147,32 +141,94 @@ provide(FloatingLayerKey, layer)
 const isHeading = (row: LibraryRow): row is LibraryHeading => row.kind === 'heading'
 const isInstruction = (row: LibraryRow): row is LibraryInstruction => row.kind === 'instruction'
 
+// The matrix's UI state (T-153's owner, D-316): the search query, the
+// project filter's conceal set and the collapsed sections are adopted
+// from below — injected, never forked by a second useMatrixUi() call.
+const ui = injectMatrixUi()
+
 /** True while the library holds at least one instruction row. */
 const hasInstructions = computed(() => props.rows.some((row) => row.kind === 'instruction'))
 
 /** The trimmed, lower-cased query; empty when no search is active. */
-const query = computed(() => (props.searchQuery ?? '').trim().toLowerCase())
+const query = computed(() => ui.searchQuery.value.trim().toLowerCase())
 
 /** True while a non-blank query is in force. */
 const searching = computed(() => query.value !== '')
 
 /**
+ * The columns the filter leaves visible (D-14): the served list minus
+ * the concealed projects — a READ-ONLY derivation, never a mutation
+ * and never a command (the AC). The identity token is the serving
+ * layer's own key — the demo model's `name` today, the DB-002 id once
+ * the conversion card serves the store's columns (ui.ts's identity
+ * note); the writer (AppToolbar's select) faces the same list, so the
+ * tokens cannot mix worlds.
+ */
+const visibleProjects = computed<readonly Project[]>(() => {
+  const hidden = ui.hiddenProjectIds.value
+  if (hidden.size === 0) return props.projects
+  return props.projects.filter((project) => !hidden.has(project.name))
+})
+
+/**
  * The rows the grid presents. Nothing — while the region shows one of
  * the two library states (no project columns, or a library without
- * instructions: the state owns the region, the D-259 reading). All
- * rows — without a query. While searching — the matched instructions
- * plus the headings with a matching descendant (D-14). A linear walk:
- * an instruction belongs to its nearest preceding shallower heading
- * (the flat `library_items` order rule, DB-005/DB-011 — the pop below
- * keeps the walk correct even for a list that violates the depth
- * grammar the seed follows), and the heading stack never exceeds the
- * two nesting levels (depth 0|1), so the marking is O(n) over the row
- * list; the rows are filtered back into document order by identity.
+ * instructions: the state owns the region, the D-259 reading). Without
+ * a query — every row no collapsed section conceals: a heading is
+ * visible unless a STRICT ancestor heading is collapsed (its own
+ * collapsedness conceals its descendants, not itself), an instruction
+ * unless ANY ancestor in its owner chain is (UI-004's collapse walk).
+ * While searching — the collapse state is NOT CONSULTED at all (UI-004:
+ * "collapse states are ignored", both directions): the matched
+ * instructions plus the headings with a matching descendant. The
+ * match: the name contains the trimmed, lower-cased query
+ * (case-insensitive substring — the landed semantics, pinned).
+ *
+ * ONE attribution rule drives both walks (round-2 F1: the two walks
+ * MUST agree, or the iff breaks on grammar-violating lists):
+ * ALG-021's literal law — an instruction belongs to the nearest
+ * HEADING above it (tree.ts's written contract); instructions are not
+ * headings and never end a section. The stack therefore holds open
+ * headings only: a HEADING pops the stack to its strictly-shallower
+ * chain and pushes itself; an INSTRUCTION only FILTERS the stack to
+ * its strictly-shallower chain (depth < its own) and never mutates it
+ * — a same-depth-or-deeper instruction must not strip a later
+ * instruction's owner, and a matching instruction must not unmark a
+ * heading the next instruction still owns. The walk is linear over
+ * the row list either way; the rows are filtered back into document
+ * order by identity. Clearing the query returns to the collapse walk
+ * with the set untouched — the bypass never destroys the state, which
+ * IS the restore (UI-004).
  */
 const visibleRows = computed<readonly LibraryRow[]>(() => {
   if (props.projects.length === 0) return []
   if (!hasInstructions.value) return []
-  if (!searching.value) return props.rows
+  if (!searching.value) {
+    const collapsed = ui.collapsedSectionIds.value
+    if (collapsed.size === 0) return props.rows
+    const visible: LibraryRow[] = []
+    const open: LibraryHeading[] = []
+    for (const row of props.rows) {
+      if (row.kind === 'heading') {
+        while (open.length > 0 && open[open.length - 1].depth >= row.depth) {
+          open.pop()
+        }
+        open.push(row)
+        const insideCollapsed = open.slice(0, -1).some((heading) => isCollapsed(heading, collapsed))
+        if (!insideCollapsed) visible.push(row)
+      } else {
+        // The owner chain: the open headings strictly shallower than
+        // this instruction — the stack itself is NOT mutated (ALG-021:
+        // the nearest heading ABOVE it; a later row may still own what
+        // this one doesn't).
+        const insideCollapsed = open.some(
+          (heading) => heading.depth < row.depth && isCollapsed(heading, collapsed),
+        )
+        if (!insideCollapsed) visible.push(row)
+      }
+    }
+    return visible
+  }
   const matched = new Set<LibraryRow>()
   const openHeadings: LibraryHeading[] = []
   for (const row of props.rows) {
@@ -183,14 +239,21 @@ const visibleRows = computed<readonly LibraryRow[]>(() => {
       openHeadings.push(row)
     } else if (row.name.toLowerCase().includes(query.value)) {
       matched.add(row)
-      while (openHeadings.length > 0 && openHeadings[openHeadings.length - 1].depth >= row.depth) {
-        openHeadings.pop()
+      // Mark the matching instruction's owner chain — the strictly
+      // shallower open headings — WITHOUT popping: the stack mutation
+      // would steal the next instruction's owner (round-2 F1).
+      for (const open of openHeadings) {
+        if (open.depth < row.depth) matched.add(open)
       }
-      for (const open of openHeadings) matched.add(open)
     }
   }
   return props.rows.filter((row) => matched.has(row))
 })
+
+/** The identity token a heading is collapsed under (ui.ts's identity
+ *  note: the serving layer's own key — the demo model's name today). */
+const isCollapsed = (heading: LibraryHeading, collapsed: ReadonlySet<string>): boolean =>
+  collapsed.has(heading.name)
 
 // --- The two virtualizers. The scroll element is the role=grid div
 // --- itself; the refs bind on mount and the watchers inside
@@ -210,7 +273,7 @@ const rowVirt = useVirtualizer(
 
 const colVirt = useVirtualizer(
   computed(() => ({
-    count: props.projects.length,
+    count: visibleProjects.value.length,
     horizontal: true,
     getScrollElement: () => scroller.value,
     estimateSize: () => PROJ_W,
@@ -246,7 +309,7 @@ const rowItems = computed<readonly VirtualItem[]>(() => {
 const colItems = computed<readonly VirtualItem[]>(() => {
   const virtual = colVirt.value
   if ((virtual.scrollRect?.width ?? 0) > 0) return virtual.getVirtualItems()
-  const count = Math.min(props.projects.length, FALLBACK_COLS)
+  const count = Math.min(visibleProjects.value.length, FALLBACK_COLS)
   return Array.from({ length: count }, (_, index) => ({
     key: index,
     index,
@@ -262,7 +325,7 @@ const colItems = computed<readonly VirtualItem[]>(() => {
  *  rowsWindow's). */
 const colWindow = computed<readonly GridColumn[]>(() =>
   colItems.value.flatMap((item) => {
-    const project = props.projects[item.index]
+    const project = visibleProjects.value[item.index]
     return project === undefined ? [] : [{ project, index: item.index, x: colX(item.index) }]
   }),
 )
@@ -294,7 +357,8 @@ const rowsWindow = computed(() => {
 
 // The container-side heal (D-294 reading 6): a trigger that left the
 // document (its row or column virtualized away by a re-render that
-// fired no scroll event — a search shrink is the reachable case)
+// fired no scroll event — a search shrink and a filter change are the
+// reachable cases)
 // closes its layer at once. Scroll-driven unmounts need no help: the
 // owner's followTrigger runs the same isConnected check on every
 // scroll. The watch rides the WINDOW changes and runs post-render —
@@ -322,8 +386,10 @@ const rowClass = (row: LibraryRow): Record<string, boolean> => ({
 })
 
 /** The grid's full scrollable geometry (uniform sizes — plain
- *  arithmetic; the virtualizers only pick the window). */
-const gridWidth = computed(() => totalWidth(props.projects.length))
+ *  arithmetic; the virtualizers only pick the window). The width
+ *  follows the VISIBLE columns — a filtered-away column contributes
+ *  nothing to the scroll range (D-316's read-only derivation). */
+const gridWidth = computed(() => totalWidth(visibleProjects.value.length))
 const gridHeight = computed(() => totalHeight(visibleRows.value.length))
 
 /**
@@ -387,7 +453,7 @@ const liveMessage = computed(() => {
     tabindex="0"
     :aria-label="t('shell.matrix.caption')"
     :aria-rowcount="visibleRows.length + 1"
-    :aria-colcount="projects.length + 2"
+    :aria-colcount="visibleProjects.length + 2"
   >
     <!-- The pinned header row (MAIN-010): the rowgroup is sticky at
          the top of the scroller; its corner cells are sticky at the
@@ -455,7 +521,7 @@ const liveMessage = computed(() => {
         <MatrixHeadingRow
           v-if="isHeading(entry.row)"
           :heading="entry.row"
-          :column-count="projects.length"
+          :column-count="visibleProjects.length"
         />
         <MatrixInstructionRow
           v-else-if="isInstruction(entry.row)"

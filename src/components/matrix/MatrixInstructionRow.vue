@@ -48,7 +48,11 @@ import type { MatrixInstructionTree } from './tree'
 export type GridColumn = {
   /** The column's project. */
   readonly project: Project
-  /** The column's ABSOLUTE index (0-based, after the pinned pair). */
+  /** The column's index in the VISIBLE list (0-based, after the
+   *  pinned pair) — absolute only while no project is filtered away
+   *  (since T-180/D-316 the filter shortens the list; the ARIA
+   *  numbering stays truthful because aria-colindex is the
+   *  visible-list position and aria-colcount the visible count). */
   readonly index: number
   /** The column's content x (the absolute-positioned cell's left). */
   readonly x: number

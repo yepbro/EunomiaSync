@@ -59,7 +59,8 @@
 // DECISIONS.md):
 //
 // - `search` → AppToolbar's `focusSearch()` — the real input focused;
-//   the filtering behavior is the search card's (T-180).
+//   the filtering behavior LANDED with the search card (T-180/D-316:
+//   the input binds the owner's `searchQuery`).
 // - `addProject` → useAddProjectFlow().start (T-157, landed).
 // - `newInstruction` → LANDED (T-185): App.vue binds the
 //   create-instruction window's owner (useDialog) — the row

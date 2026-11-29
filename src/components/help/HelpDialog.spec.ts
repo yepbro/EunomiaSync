@@ -21,6 +21,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import HelpDialog from './HelpDialog.vue'
 import type { HelpResult } from './HelpDialog.vue'
 import AppToolbar from '../shell/AppToolbar.vue'
+import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import { useDialog, type Dialog } from '../ui/useDialog'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
@@ -355,9 +356,13 @@ describe('HelpDialog — the close contract (the T-149 result union)', () => {
 
 describe('the toolbar Help entry (UI-001, T-214)', () => {
   it('the "?" button emits open-help', async () => {
+    // The toolbar injects the matrix's UI-state owner (T-180/D-316) —
+    // the mount carries a fresh owner in the mount options (VTU hands
+    // symbol keys to app.provide); this describe pins the Help emit,
+    // not the filter.
     const wrapper = mount(AppToolbar, {
       props: { projects: [], hiddenCount: 0, selectedCount: 0 },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], provide: { [matrixUiKey]: useMatrixUi() } },
     })
     mounted.push(wrapper)
     const help = wrapper
