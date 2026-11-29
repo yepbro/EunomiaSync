@@ -40,9 +40,9 @@
 // MatrixEmptyStates showcase is its only surface.
 //
 // The empty-state actions (UI-012): "Add project" emits `add-project`
-// since T-157 (the shell owns the manual-add flow — in a bare mount
-// without a listener the button stays inert, the pre-T-157 behavior);
-// "Scan folder" is still a stub (the scan card's). The other toolbar
+// since T-157 and "Scan folder" emits `scan-folder` since T-158 (the
+// shell owns both flows — in a bare mount without a listener the
+// buttons stay inert, the pre-T-157 behavior). The other toolbar
 // buttons stay stubs too: the dialogs they would open are the
 // projects/library cards' (and the dialog infrastructure is T-149's
 // window). The frame stays the CONTAINER: the row and cell components
@@ -91,7 +91,7 @@ const props = defineProps<{
   readonly searchQuery?: string
 }>()
 
-const emit = defineEmits<{ 'add-project': [] }>()
+const emit = defineEmits<{ 'add-project': []; 'scan-folder': [] }>()
 
 const { t } = useI18n()
 
@@ -270,14 +270,15 @@ const liveMessage = computed(() => {
 
     <!-- The UI-012 empty states (one at a time, the emptyKind
          precedence). "Add project" emits to the shell's flow (T-157);
-         "Scan folder" stays a stub — the scan card's. -->
+         "Scan folder" emits to the shell's scan flow (T-158, NFR-015's
+         S2 entry). -->
     <div v-if="emptyKind === 'projects'" class="empty-state">
       <p>{{ t('shell.matrix.emptyProjectsMessage') }}</p>
       <div class="empty-actions">
         <button type="button" class="btn btn-ghost" @click="emit('add-project')">
           {{ t('shell.matrix.emptyProjectsAdd') }}
         </button>
-        <button type="button" class="btn btn-ghost">
+        <button type="button" class="btn btn-ghost" @click="emit('scan-folder')">
           {{ t('shell.matrix.emptyProjectsScan') }}
         </button>
       </div>

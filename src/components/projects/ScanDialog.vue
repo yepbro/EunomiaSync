@@ -1,63 +1,71 @@
 <script lang="ts">
 // The dialog's contract types (T-149): the payload the owner's
-// show() carries and the result (the window has no form-submit
-// buttons — its action buttons are the behavior cards' inert
-// controls — so the union is the canonical 'close' alone).
-import type { ScanKnownRow, ScanNewRow, ScanSkipRow } from '../../dev/seed'
+// show() carries — the per-opening CONFIGURATION only (the live
+// progress and results are the flow's ONE state object, T-158's
+// reading 1; the seed-walk fields of the static skeleton retired with
+// it) — and the result (the window's own outcomes plus the canonical
+// 'close': the Cancel button hides with 'cancel', Esc maps to
+// 'close'; the flow treats ANY close as the cancellation it is).
+import type { ScanWindowState } from './useScanFlow'
 
 export type ScanPayload = {
-  /** The display form of the scanned root (the demo's "~/projects"). */
+  /** The display form of the scanned root (reading 7: the picked path). */
   readonly root: string
-  /** The root's expanded form (the title's tooltip data). */
+  /** The scan_start argument — the title's tooltip data and the re-run's root. */
   readonly rootPath: string
-  /** The active scan depth (the settings seed's scan.maxDepth). */
+  /** The active scan depth (the settings store's scan.maxDepth). */
   readonly maxDepth: number
-  /** The active exclusion names (the settings seed's scan.excludeNames). */
+  /** The active exclusion names (the settings store's scan.excludeNames). */
   readonly excludeNames: readonly string[]
-  /** The "Folders checked" counter (the demo walk's end value). */
-  readonly foldersChecked: number
-  /** The "Repositories found" counter (the demo walk's end value). */
-  readonly reposFound: number
-  /** The current path line (the demo walk's last step). */
-  readonly currentPath: string
-  /** The three result groups (PRJ-002). */
-  readonly newRows: readonly ScanNewRow[]
-  readonly knownRows: readonly ScanKnownRow[]
-  readonly skippedRows: readonly ScanSkipRow[]
 }
-export type ScanResult = 'close'
+export type ScanResult = 'cancel' | 'close'
 </script>
 
 <script setup lang="ts">
-// The scan window (T-366, PRJ-002…007, NFR-015): the mock-up's
+// The scan window (T-158, PRJ-002…007, NFR-015): the mock-up's
 // #scan-dialog (docs/prototype/index.html 3221–3282) on the T-149
 // dialog contract — BaseModal (size lg, the `.scan-dialog` class
-// hooking the section's height override) driven by the owner's Dialog
-// object. Everything visible is derived from the payload (the seed
-// carries the reference's demo walk END state — counters, current
-// path, the three result groups; the walk itself is the demo's timer
-// script and is never ported, D-206). Both phase blocks render at
-// rest: the demo's phase switching was JS (the `hidden` attributes
-// are its toggles); showing one phase over the other is the scan
-// card's behavior (T-160's family). The configuration line
-// interpolates the settings seed's depth and exclusions — the same
-// source the demo reads (app.js ~3450). The indeterminate bar is a
-// native <progress> without a value (the card's reading); the browser
-// paints its own indeterminate state. "Add selected" is enabled at
-// rest: the New rows arrive checked (PRJ-006). No behavior: scanning,
-// cancel, "Scan again" and the add flow are behavior cards'; the
-// buttons are the mock-up's inert type="button" controls.
+// hooking the section's height override) driven by the flow's Dialog
+// object. The window renders the ONE state object the flow owns
+// (`state` prop): phase 1 (the live counters, the current path, the
+// indeterminate bar) while the walk streams, phase 2 (the three result
+// groups) once the completed answer folds — the demo's JS `hidden`
+// toggles become the `[hidden]` bindings the ported CSS already
+// carries (scan.css's phase overrides). The configuration line
+// interpolates the payload's depth and exclusions (the flow read them
+// fresh from the settings store — §7.2's applies-without-a-restart
+// mechanism).
+//
+// The selection model (v-model:selection): the checked New rows' paths.
+// The flow checks every New row when a completed answer folds (PRJ-006)
+// and empties it on a fresh pass; toggling a checkbox writes the model
+// through. "Add selected" reads the same gating PRJ-002 states
+// (disabled while nothing is checked) — its commit behavior is the
+// commit card's (D-295 reading 9), the click stays inert.
+//
+// The buttons: Cancel hides with 'cancel' (the flow's close watcher
+// turns the close into `scan_cancel` while a walk is live — NFR-015's
+// closing-means-cancel); "Scan again" emits `again` (PRJ-002's fresh
+// pass — the flow re-runs the same root); both are the demo's
+// phase-dependent visibilities.
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
-import type { ScanSkipReason } from '../../dev/seed'
+import type { ScanSkipRowView, ScanSkipViewReason } from './scan-mappers'
 import type { CatalogKey } from '../../i18n'
 
 const props = defineProps<{
-  /** The owner's dialog state (T-149): open flag, payload, hide(). */
+  /** The owner's dialog state (T-149): open flag, config payload, hide(). */
   readonly dialog: Dialog<ScanPayload, ScanResult>
+  /** The ONE window state object (the M6 ruling): phase, progress, results. */
+  readonly state: ScanWindowState
 }>()
+
+/** The checked New rows' paths (the commit card's input). */
+const selection = defineModel<readonly string[]>('selection', { required: true })
+
+const emit = defineEmits<{ again: [] }>()
 
 const { t } = useI18n()
 
@@ -66,45 +74,69 @@ const newHeadingId = useId()
 const knownHeadingId = useId()
 const skippedHeadingId = useId()
 
-/** The window's payload (the dialog is mounted only while open). */
-const payload = computed((): ScanPayload => {
-  const value = props.dialog.payload
-  if (value === null) throw new Error('ScanDialog mounted while not open')
-  return value
-})
-
 /** The reason badge's wording key (the wording is catalog copy keyed
- * by the closed reason vocabulary, not seed data). */
-const reasonKey = {
+ * by the display reason vocabulary, not wire data). */
+const reasonKey: Record<ScanSkipViewReason, CatalogKey> = {
   excluded: 'projects.scan.reason.excluded',
   submodule: 'projects.scan.reason.submodule',
   noAccess: 'projects.scan.reason.noAccess',
   nonUtf8: 'projects.scan.reason.nonUtf8',
   archived: 'projects.scan.reason.archived',
   inExclusions: 'projects.scan.reason.inExclusions',
-} satisfies Record<ScanSkipReason, CatalogKey>
+}
 
 /** The reason's fix hint key (PRJ-002: each skipped row carries a
  * short hint on how to fix it). */
-const hintKey = {
+const hintKey: Record<ScanSkipViewReason, CatalogKey> = {
   excluded: 'projects.scan.skipHint.excluded',
   submodule: 'projects.scan.skipHint.submodule',
   noAccess: 'projects.scan.skipHint.noAccess',
   nonUtf8: 'projects.scan.skipHint.nonUtf8',
   archived: 'projects.scan.skipHint.archived',
   inExclusions: 'projects.scan.skipHint.inExclusions',
-} satisfies Record<ScanSkipReason, CatalogKey>
+}
 
 /** The badge tint class per reason (the demo's `tone` field is
- * presentation; the seed carries the reason alone). Neutral reasons
- * map to '' — the default .chip look, the text carries the meaning. */
-const reasonClass: Record<ScanSkipReason, string> = {
+ * presentation). Neutral reasons map to '' — the default .chip look,
+ * the text carries the meaning. */
+const reasonClass: Record<ScanSkipViewReason, string> = {
   excluded: 'scan-reason--warn',
   submodule: 'scan-reason--warn',
   noAccess: 'scan-reason--bad',
   nonUtf8: 'scan-reason--bad',
   archived: '',
   inExclusions: '',
+}
+
+/** The selection's membership set — the checkbox render reads it O(1)
+ * per row (the model itself stays the path array the commit card
+ * consumes). */
+const selectionSet = computed(() => new Set(selection.value))
+
+/** The skipped row's fix hint (PRJ-002/PRJ-007): the access reason
+ * quotes the row's own OS code when the wire carried one — the hint's
+ * code is row data, not the catalog constant — falling back to the
+ * code-less wording when the walk could not name it. */
+function skipHint(row: ScanSkipRowView): string {
+  if (row.reason === 'noAccess') {
+    return row.osCode !== null
+      ? t('projects.scan.skipHint.noAccess', { code: row.osCode })
+      : t('projects.scan.skipHint.noAccessUnknown')
+  }
+  return t(hintKey[row.reason])
+}
+
+/** The window's config payload (the dialog is mounted only while open). */
+const payload = computed((): ScanPayload => {
+  const value = props.dialog.payload
+  if (value === null) throw new Error('ScanDialog mounted while not open')
+  return value
+})
+
+/** Toggles one New row in the selection model (the checkbox's change). */
+function toggleRow(path: string, checked: boolean): void {
+  const next = checked ? [...selection.value, path] : selection.value.filter((row) => row !== path)
+  selection.value = next
 }
 
 /** The close event's raw result mapped onto the typed union. */
@@ -132,33 +164,39 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ScanResult>(ra
         }}
       </p>
 
-      <!-- Phase 1: progress (the demo started it on open) -->
-      <div class="scan-progress">
+      <!-- Phase 1: the live progress (the walk started on open) -->
+      <div class="scan-progress" :hidden="state.phase !== 'scanning'">
         <div class="scan-counters" aria-live="polite">
           <span>
-            <strong>{{ payload.foldersChecked }}</strong>
+            <strong>{{ state.progress.checked }}</strong>
             {{ t('projects.scan.foldersChecked') }}
           </span>
           <span>
-            <strong>{{ payload.reposFound }}</strong>
+            <strong>{{ state.progress.found }}</strong>
             {{ t('projects.scan.reposFound') }}
           </span>
         </div>
-        <code class="scan-path">{{ payload.currentPath }}</code>
+        <code class="scan-path">{{ state.progress.currentPath }}</code>
         <!-- Indeterminate: no value attribute (NFR-015's visible
              progress; the counters carry the live region). -->
         <progress class="scan-bar" aria-hidden="true"></progress>
       </div>
 
       <!-- Phase 2: results in three groups (PRJ-002) -->
-      <div class="scan-results">
+      <div class="scan-results" :hidden="state.phase !== 'completed'">
         <section class="scan-group" :aria-labelledby="newHeadingId">
           <h3 :id="newHeadingId">
-            {{ t('projects.scan.groupNew') }} <span class="chip">{{ payload.newRows.length }}</span>
+            {{ t('projects.scan.groupNew') }}
+            <span class="chip">{{ state.results.newRows.length }}</span>
           </h3>
           <div class="scan-group-list">
-            <label v-for="row in payload.newRows" :key="row.path" class="scan-row">
-              <input type="checkbox" class="scan-check" checked />
+            <label v-for="row in state.results.newRows" :key="row.path" class="scan-row">
+              <input
+                type="checkbox"
+                class="scan-check"
+                :checked="selectionSet.has(row.path)"
+                @change="toggleRow(row.path, ($event.target as HTMLInputElement).checked)"
+              />
               <span class="scan-row-name">{{ row.name }}</span>
               <code class="scan-row-path">{{ row.path }}</code>
             </label>
@@ -167,10 +205,14 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ScanResult>(ra
         <section class="scan-group" :aria-labelledby="knownHeadingId">
           <h3 :id="knownHeadingId">
             {{ t('projects.scan.groupKnown') }}
-            <span class="chip">{{ payload.knownRows.length }}</span>
+            <span class="chip">{{ state.results.knownRows.length }}</span>
           </h3>
           <div class="scan-group-list">
-            <div v-for="row in payload.knownRows" :key="row.path" class="scan-row scan-row-known">
+            <div
+              v-for="row in state.results.knownRows"
+              :key="row.path"
+              class="scan-row scan-row-known"
+            >
               <span class="scan-row-name">{{ row.name }}</span>
               <code class="scan-row-path">{{ row.path }}</code>
             </div>
@@ -179,25 +221,51 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ScanResult>(ra
         <section class="scan-group" :aria-labelledby="skippedHeadingId">
           <h3 :id="skippedHeadingId">
             {{ t('projects.scan.groupSkipped') }}
-            <span class="chip">{{ payload.skippedRows.length }}</span>
+            <span class="chip">{{ state.results.skippedRows.length }}</span>
           </h3>
           <div class="scan-group-list">
-            <div v-for="row in payload.skippedRows" :key="row.path" class="scan-row scan-row-skip">
+            <div
+              v-for="row in state.results.skippedRows"
+              :key="row.path"
+              class="scan-row scan-row-skip"
+            >
               <span class="chip scan-reason" :class="reasonClass[row.reason]">
                 {{ t(reasonKey[row.reason]) }}
               </span>
               <code class="scan-row-path">{{ row.path }}</code>
-              <span class="scan-reason-hint">{{ t(hintKey[row.reason]) }}</span>
+              <span class="scan-reason-hint">{{ skipHint(row) }}</span>
             </div>
           </div>
         </section>
       </div>
 
       <div class="modal-actions">
-        <button type="button" class="btn btn-ghost">{{ t('projects.scan.scanAgain') }}</button>
+        <!-- Phase-dependent visibilities (the demo's): "Scan again"
+             and "Add selected" belong to the result view; Cancel is
+             always the way out (its hide() is the close that cancels
+             a live walk). -->
+        <button
+          type="button"
+          class="btn btn-ghost"
+          :hidden="state.phase !== 'completed'"
+          @click="emit('again')"
+        >
+          {{ t('projects.scan.scanAgain') }}
+        </button>
         <span class="spacer"></span>
-        <button type="button" class="btn btn-ghost">{{ t('projects.scan.cancel') }}</button>
-        <button type="button" class="btn btn-primary">{{ t('projects.scan.addSelected') }}</button>
+        <button type="button" class="btn btn-ghost" @click="props.dialog.hide('cancel')">
+          {{ t('projects.scan.cancel') }}
+        </button>
+        <!-- PRJ-002's gating over the landed selection model; the
+             commit behavior is the commit card's (D-295 reading 9). -->
+        <button
+          type="button"
+          class="btn btn-primary"
+          :hidden="state.phase !== 'completed'"
+          :disabled="selection.length === 0"
+        >
+          {{ t('projects.scan.addSelected') }}
+        </button>
       </div>
     </form>
   </BaseModal>

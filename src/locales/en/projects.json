@@ -21,6 +21,7 @@
       }
     },
     "scan": {
+      "context": "Scanning a folder",
       "title": "Scan — {root}",
       "rootHint": "{root}",
       "config": "Depth {depth} · Excluded: {excluded}",
@@ -44,7 +45,8 @@
       "skipHint": {
         "excluded": "default excluded folder name (D-05)",
         "submodule": ".git is a file — add it by hand if needed (D-06)",
-        "noAccess": "os error 13 — permission denied; fix the rights and rescan",
+        "noAccess": "os error {code} — permission denied; fix the rights and rescan",
+        "noAccessUnknown": "access denied — fix the rights and rescan",
         "nonUtf8": "the path contains characters outside UTF-8 — rename it and rescan",
         "archived": "already an archived project — restore it from the archived list",
         "inExclusions": "the path was added to the exclusions list by hand"

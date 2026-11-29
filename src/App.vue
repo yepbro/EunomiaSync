@@ -64,6 +64,18 @@
 // Run sync the sync panel card's, Settings and Help their windows'
 // cards. Esc is no row of the table: BaseModal's owned Esc flow
 // (D-260) is the "Close window" row's implementation.
+//
+// The scan flow (T-158, PRJ-002/005, NFR-015, S2): this component is
+// the flow OWNER — the UI-012 empty state's "Scan folder" button (the
+// spec's one scan entry) starts it through the MatrixFrame emit, the
+// window renders below (the flow's dialog state), and the flow's
+// refusal envelope joins the manual-add flow's in the one region
+// alert (the outside-dialog surface, the point-3 note). The
+// `scan://progress` seam stays unwired at this level: `src/ipc`
+// serves commands only, and one `ipc.events` serving both backends is
+// the facade task's recorded line (the D-112 follow-up; D-295
+// reading 2) — the window runs and settles on the answer's terminal
+// counters until then.
 import { defineAsyncComponent, onMounted, provide, ref, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
@@ -75,7 +87,9 @@ import SyncPanel from './components/shell/SyncPanel.vue'
 import AppErrorAlert from './components/AppErrorAlert.vue'
 import ConfirmDialog from './components/ui/ConfirmDialog.vue'
 import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue'
+import ScanDialog from './components/projects/ScanDialog.vue'
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
+import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
@@ -122,6 +136,36 @@ const {
   },
 })
 
+// The scan flow (T-158): the same owner pattern as the manual-add
+// flow — the entry is the empty state's "Scan folder" emit, the
+// window renders below, the region alert serves the refusals. The
+// refs destructure like the add flow's (the composable's ref surface;
+// the Dialog OBJECT stays whole — the useDialog contract warns only
+// against splitting one dialog's own state object).
+const {
+  start: startScan,
+  error: scanError,
+  dialog: scanDialog,
+  state: scanState,
+  selection: scanSelection,
+  rescan: rescanScan,
+} = useScanFlow()
+
+// The region facts are PER-FLOW, but the region is ONE: either
+// flow's start clears BOTH facts, so a stale refusal can neither hide
+// the new attempt's own (the v-if chain renders one alert) nor
+// resurrect under it. The wrappers are every entry's bound — the
+// toolbar button, the empty-state pair, the §11.3 shortcut and the
+// MatrixFrame scan emit.
+const startAddEntry = (): void => {
+  scanError.value = null
+  startAddProject()
+}
+const startScanEntry = (): void => {
+  addError.value = null
+  startScan()
+}
+
 // The §11.3 dispatch (T-151): the layer owns the gate; this component
 // passes only the seams. The toolbar's template ref serves the search
 // seam (the input's focus is the toolbar's own expose).
@@ -129,7 +173,7 @@ const toolbar = useTemplateRef<InstanceType<typeof AppToolbar>>('toolbar')
 useShortcuts({
   actions: {
     search: () => toolbar.value?.focusSearch(),
-    addProject: startAddProject,
+    addProject: startAddEntry,
   },
 })
 
@@ -201,21 +245,25 @@ const SELECTED_ROWS = 0
       :projects="projects"
       :hidden-count="hiddenCount"
       :selected-count="SELECTED_ROWS"
-      @add-project="startAddProject"
+      @add-project="startAddEntry"
     />
 
-    <!-- The manual-add flow's region (T-157, UI-011): the ONE
+    <!-- The flows' region (T-157/T-158, UI-011): the ONE
          region-level error alert (the header's point-3 note) and, on
          a successful add whose folder refused the write probe, the
-         §6.9 warning. The region serves the flow's refusals — which
+         §6.9 warning. The region serves the flows' refusals — which
          arise while NO dialog of the flow is open (the offer windows
-         close before a refusal lands): a dialog-owned error would
-         render through BaseModal's own error region instead, since
-         everything outside a modal is inert. At most one of the two
-         facts shows: every new start clears both, and one attempt
+         close before a refusal lands; the scan window closes itself
+         on its own refusal): a dialog-owned error would render
+         through BaseModal's own error region instead, since
+         everything outside a modal is inert. At most one of the three
+         facts shows: every start clears its own fact, one attempt
          sets at most one. -->
     <div v-if="addError" class="add-flow-region">
       <AppErrorAlert :error="addError" context-key="projects.add.context" />
+    </div>
+    <div v-else-if="scanError" class="add-flow-region">
+      <AppErrorAlert :error="scanError" context-key="projects.scan.context" />
     </div>
     <p v-else-if="addWarning" role="alert" class="add-warning">
       <span aria-hidden="true">⚠</span>
@@ -231,7 +279,8 @@ const SELECTED_ROWS = 0
       :projects="projects"
       :rows="library"
       :assignments="assignments"
-      @add-project="startAddProject"
+      @add-project="startAddEntry"
+      @scan-folder="startScanEntry"
     />
 
     <SyncPanel :last-sync-at="lastSyncAt" :dirty-projects="dirtyProjects" />
@@ -243,6 +292,21 @@ const SELECTED_ROWS = 0
       v-for="entry in openDialogs"
       :key="entry.uid"
       :dialog="entry.dialog"
+    />
+
+    <!-- The scan flow's window (T-158): the flow owner's local per
+         the T-149 owner rule (not a registry kind). The state object
+         prop is the ONE window state the flow folds the wire into;
+         the selection model rides v-model (the commit card's input).
+         BaseModal's stacked registry gives the topmost-owns-Esc
+         semantics; closing the window IS the cancellation (the
+         flow's close watcher, NFR-015). -->
+    <ScanDialog
+      v-if="scanDialog.open"
+      v-model:selection="scanSelection"
+      :dialog="scanDialog"
+      :state="scanState"
+      @again="rescanScan()"
     />
 
     <!-- The manual-add flow's own windows (T-157): the flow owner's

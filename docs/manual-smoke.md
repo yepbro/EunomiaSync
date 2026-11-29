@@ -690,8 +690,16 @@ or `chmod 755` the denied folder.
 Source: spec §8 S2; §7.1 PRJ-002, PRJ-005…007, NFR-015; §9.6
 ALG-051…055; §6.5 scan defaults.
 
-Pending: the Scan modal (UI-002) and its result view — spec §16 M1.
-(The backend `scan_start`/`scan_cancel`/`scan_commit` are registered.)
+Landed (T-158): the scan window runs for real behind the empty
+state's "Scan folder" button (the spec's one scan entry) — the pick
+opens it, the walk runs and settles on `scan_start`'s answer,
+Cancel/closing cancels, "Scan again" re-runs. Still pending: the
+commit half ("Add selected" adds the checked rows — the `scan_commit`
+UI card) and, until the `ipc.events` facade lands, the REAL-backend
+window does not stream ticks live (the counters move on the answer's
+terminal values; the component tests prove the stream over the mock
+bus, D-295 reading 2). The steps below stay the manual proof of the
+real walk.
 
 **Prepare.** A scratch root containing: two plain repos; a repo nested
 one level inside another repo; a repo under a folder named

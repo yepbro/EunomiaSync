@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, afterEach } from 'vitest'
 import { mountApp } from './mount-app'
 import { ipc } from './ipc'
 
@@ -145,6 +145,131 @@ describe('App (the main-window shell, T-363)', () => {
       expect(wrapper.find('footer.syncbar').exists()).toBe(true)
     } finally {
       ipc.commands.appInfo = real
+    }
+  })
+})
+
+// The flows' region (T-157/T-158, UI-011) — the cross-flow precedence
+// pins (review r1 P2): the facts are per-flow but the region is ONE,
+// so EITHER flow's start clears BOTH facts — a stale refusal can
+// neither hide the new attempt's own nor resurrect under it. The
+// refusals are synthesized at the facade seam (the AddProjectFlow
+// idiom: each original is captured before the assignment and the
+// replaced command never re-enters itself); the two envelopes render
+// DISTINCT catalog copy ("cannot be reached" vs "already running"),
+// so the region's text tells them apart. The pick resolves a canned
+// path for both flows; the add refuses at `project_add_manual`, the
+// scan at `scan_start`. The scan entry is driven through the
+// MatrixFrame emit (the empty state never shows over the DEV seed's
+// projects — the emit IS the shell's binding).
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import MatrixFrame from './components/shell/MatrixFrame.vue'
+
+describe("App — the flows' region precedence (one region, both facts cleared per start)", () => {
+  const attached: VueWrapper[] = []
+  const envelope = (code: string, messageKey: string) => ({
+    code,
+    message_key: messageKey,
+    params: {},
+    details: null,
+  })
+
+  const refuseVia = (code: string, messageKey: string) => () =>
+    Promise.reject(envelope(code, messageKey))
+
+  afterEach(() => {
+    for (const shell of attached.splice(0)) shell.unmount()
+  })
+
+  it('a scan start clears a stale add error: the scan refusal shows, not the add one', async () => {
+    const realPick = ipc.commands.dialogPickFolder
+    const realAdd = ipc.commands.projectAddManual
+    const realStart = ipc.commands.scanStart
+    ipc.commands.dialogPickFolder = () => Promise.resolve('/home/dev/repos/region-pin')
+    ipc.commands.projectAddManual = refuseVia('E_PROJECT_UNAVAILABLE', 'errors.project_unavailable')
+    ipc.commands.scanStart = refuseVia('E_SYNC_RUNNING', 'errors.sync_running')
+    try {
+      const shell = await mountApp({ attach: true })
+      attached.push(shell)
+      // The add attempt refuses: the region carries the add error.
+      const add = shell.findAll('header.toolbar button').find((b) => b.text() === '+ Add project')
+      expect(add, 'the toolbar Add-project button must exist').toBeDefined()
+      await add!.trigger('click')
+      await flushPromises()
+      expect(shell.get('.add-flow-region').text()).toContain('cannot be reached')
+      // The scan attempt refuses too: the region must flip to the
+      // SCAN refusal — the stale add error neither hides it nor
+      // survives beside it.
+      shell.getComponent(MatrixFrame).vm.$emit('scan-folder')
+      await flushPromises()
+      expect(shell.get('.add-flow-region').text()).toContain('already running')
+      expect(shell.get('.add-flow-region').text()).not.toContain('cannot be reached')
+    } finally {
+      ipc.commands.dialogPickFolder = realPick
+      ipc.commands.projectAddManual = realAdd
+      ipc.commands.scanStart = realStart
+    }
+  })
+
+  it('an add start clears a stale scan error: the add refusal shows, then a successful scan leaves the region EMPTY', async () => {
+    const realPick = ipc.commands.dialogPickFolder
+    const realAdd = ipc.commands.projectAddManual
+    const realStart = ipc.commands.scanStart
+    ipc.commands.dialogPickFolder = () => Promise.resolve('/home/dev/repos/region-pin')
+    let addCalls = 0
+    ipc.commands.projectAddManual = () => {
+      addCalls += 1
+      if (addCalls === 1)
+        return Promise.reject(envelope('E_PROJECT_UNAVAILABLE', 'errors.project_unavailable'))
+      // The second add SUCCEEDS — a quiet outcome that writes no
+      // region fact of its own (the wire's `added` with no row keeps
+      // the flow's arms silent) — so whatever the region renders next
+      // is a STALE fact that survived when it should not have.
+      return Promise.resolve({
+        outcome: 'added',
+        project: null,
+        offered_root: null,
+        existing: null,
+      })
+    }
+    let scanCalls = 0
+    ipc.commands.scanStart = () => {
+      scanCalls += 1
+      if (scanCalls === 1) return Promise.reject(envelope('E_SYNC_RUNNING', 'errors.sync_running'))
+      return Promise.resolve({
+        outcome: 'completed',
+        checked: 1,
+        found: 1,
+        repositories: [{ path: '/root/one', path_key: '/root/one', class: 'new' }],
+        skipped: [],
+      })
+    }
+    try {
+      const shell = await mountApp({ attach: true })
+      attached.push(shell)
+      // The scan attempt refuses first.
+      shell.getComponent(MatrixFrame).vm.$emit('scan-folder')
+      await flushPromises()
+      expect(shell.get('.add-flow-region').text()).toContain('already running')
+      // The add attempt refuses second: the region must flip to the
+      // ADD refusal.
+      const add = shell.findAll('header.toolbar button').find((b) => b.text() === '+ Add project')
+      expect(add, 'the toolbar Add-project button must exist').toBeDefined()
+      await add!.trigger('click')
+      await flushPromises()
+      expect(shell.get('.add-flow-region').text()).toContain('cannot be reached')
+      expect(shell.get('.add-flow-region').text()).not.toContain('already running')
+      // The resurrection arm: the add attempt succeeds quietly (no
+      // new fact) — the region goes EMPTY. A stale refusal that hid
+      // behind the v-if chain would reappear the moment the newer
+      // fact cleared.
+      await add!.trigger('click')
+      await flushPromises()
+      expect(shell.find('.add-flow-region').exists(), 'a stale refusal resurrected').toBe(false)
+    } finally {
+      ipc.commands.dialogPickFolder = realPick
+      ipc.commands.projectAddManual = realAdd
+      ipc.commands.scanStart = realStart
     }
   })
 })

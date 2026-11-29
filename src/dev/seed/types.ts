@@ -116,39 +116,13 @@ export type PreviewBlock =
   | { readonly kind: 'list'; readonly items: readonly string[] }
 
 /*
- * The projects family's shapes (T-366): the scan results, the archived
- * projects, the exclusions and the Backups-tab rows — all DATA shapes
- * for the seed only (the real wire types arrive through
- * src/bindings.ts).
+ * The projects family's shapes (T-366): the archived projects, the
+ * exclusions and the Backups-tab rows — all DATA shapes for the seed
+ * only (the real wire types arrive through src/bindings.ts). The scan
+ * walk's end-state stand-ins left with T-158: the live window's rows
+ * are mapped from the wire (./../../components/projects/scan-mappers),
+ * and the demo-walk data has no consumer (D-295 reading 10).
  */
-
-/** One "New" row of the scan results (a repository to add — PRJ-002). */
-export type ScanNewRow = {
-  readonly name: string
-  /** The row's rendered display path (root-prefixed, like syncedAt). */
-  readonly path: string
-}
-
-/** One "Already added" row (no checkbox — PRJ-002). */
-export type ScanKnownRow = {
-  readonly name: string
-  readonly path: string
-}
-
-/**
- * The closed skip-reason vocabulary of the scan results (PRJ-002:
- * excluded, submodule or worktree, no access, non-UTF-8 path, archived
- * or in exclusions). The reason's badge wording and its fix hint are
- * catalog copy keyed by this value.
- */
-export type ScanSkipReason =
-  'excluded' | 'submodule' | 'noAccess' | 'nonUtf8' | 'archived' | 'inExclusions'
-
-/** One "Skipped" row: the path and the reason (PRJ-002, PRJ-007). */
-export type ScanSkipRow = {
-  readonly path: string
-  readonly reason: ScanSkipReason
-}
 
 /**
  * One archived-project row of the Archived-projects screen (demo

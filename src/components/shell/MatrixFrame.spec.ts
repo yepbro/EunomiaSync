@@ -137,18 +137,17 @@ describe('MatrixFrame empty states (T-152, UI-012)', () => {
     expect(state.text()).not.toContain('New instruction')
   })
 
-  it('emits add-project from the Add button; the Scan button stays a stub (T-157)', async () => {
-    // The shell owns the manual-add flow (T-157): a bare mount without
-    // a listener renders the same buttons, and the emit contract is
-    // what the shell binds to. The pin tells the buttons APART (the
-    // round-1 review's P3-1): the Add emits exactly once, the Scan's
-    // click changes nothing (there is no scan emit for a consumer to
-    // bind).
+  it('emits add-project and scan-folder from the empty-state pair (T-157, T-158)', async () => {
+    // The shell owns both flows (T-157's manual add, T-158's scan):
+    // the emit contract is what the shell binds to. The pin tells the
+    // buttons APART: each emits exactly its own event.
     const frame = mountFrame({ projects: [], rows: [], assignments: {} })
     const buttons = frame.findAll('.empty-actions button')
     await buttons[0]!.trigger('click')
     expect(frame.emitted('add-project')).toHaveLength(1)
+    expect(frame.emitted('scan-folder')).toBeUndefined()
     await buttons[1]!.trigger('click')
+    expect(frame.emitted('scan-folder')).toHaveLength(1)
     expect(frame.emitted('add-project')).toHaveLength(1)
   })
 

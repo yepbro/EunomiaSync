@@ -41656,3 +41656,328 @@ then restored sha-identical.
 Post-round-2 checks, all exit 0: lint, format:check, typecheck, test
 — 1130 passed (1115 pre-existing + 15 new: 14 in floating-owner
 .spec.ts and 1 in floating-owner-fallback.spec.ts).
+
+### D-295 — T-158: the scan window goes live — the picked root starts a real `scan_start`, the progress stream folds into ONE window state object, closing the window cancels, and `v-model:selection` carries the checked New rows out — 2026-11-28
+
+Problem: the scan window (PRJ-002/005, NFR-015, SYS-003, §8 S2) was the
+T-366/T-149 skeleton — every visible fact derived from a seed payload
+carrying the demo walk's END state (D-206), with no behavior: the walk
+itself was never ported. The card adds the live wire flow: the
+"Scan folder" entry picks the root, the window opens and starts a real
+`scan_start`, progress arrives on `scan://progress` as ONE
+`ScanProgressEvent` object per tick, the counters and current path
+update live, the Cancel button and ANY window close cancel the walk,
+and the checked New rows carry out through `v-model:selection`.
+
+Sources: card T-158; the 2026-11-26 architecture review note M6 (the
+window's state is ONE object instead of flat fields); spec PRJ-002,
+PRJ-005, PRJ-006, SYS-003, NFR-015, §8 S2, UI-012; the T-149 dialog
+contract; the T-153/T-155/T-156 store precedents (the seam-as-parameter
+idiom, the guard rule); the mock's `scanStart`/`scanCancel` with the
+cancel latch (T-076/D-153); bindings.ts `ScanProgressEvent`,
+`ScanRunOutcome`, `ScanClassWire`, `ScanSkip` docs.
+
+Readings (resolved before coding, rule 1):
+
+1. **The ONE state object (M6).** `ScanWindowState { phase:
+'scanning' | 'completed', progress: { checked, found, currentPath },
+results: { newRows, knownRows, skippedRows } }` — one reactive
+   object owned by the flow composable (`useScanFlow`), passed to the
+   dialog as a SECOND prop. The T-149 "one prop" letter described the
+   static skeleton transfer; the payload keeps the per-opening
+   CONFIGURATION only (root, rootPath, maxDepth, excludeNames) — the
+   payload's flat progress/result halves retire, superseded by the
+   wire (progress events + the `scan_start` answer). Mixing a live
+   object into `show(payload)` would break the Dialog contract's
+   payload semantics (set once per opening, kept readable after the
+   close); two props is the honest shape.
+2. **The events seam.** `src/ipc` serves commands only — one
+   `ipc.events` serving both backends is the facade task's recorded
+   line (the D-112 follow-up, restated by the sync store's header).
+   The flow takes the subscription as an OPTIONAL `events` parameter,
+   the minimal both-backends shape `{ onScanProgress(listener) →
+unsubscribe }` (the `SyncProgressEvents` idiom). App.vue passes
+   nothing yet — recorded follow-up: the facade task wires
+   `ipc.events.scanProgress` into the shell. The tests and the DEV
+   showcase pass `mockEvents.scanProgress` (the same payload type
+   either way). The subscription lives exactly while a run is in
+   flight (subscribed at run start, unsubscribed in the run's
+   `finally`) — tighter than mount-scoped: the listener cannot
+   outlive the window, and a second pass re-subscribes fresh.
+3. **The run lives in the flow, not the dialog.** The close→cancel
+   semantics need run liveness (a close only cancels while a walk is
+   in flight — `scan_cancel` with nothing live is the contract's
+   no-op, and sending it after completion would be noise), and the
+   re-run ("Scan again") re-enters the same run machinery. The dialog
+   stays presentational: props in, the Cancel button hides with
+   'cancel', "Scan again" emits `again`. Precedent: useAddProjectFlow
+   owns everything between the entry and the settled answer; the
+   dialogs that call IPC themselves (ProjectSettings,
+   ArchivedProjects) own windows whose behavior ends at the window.
+4. **Closing the window means cancel (NFR-015).** The flow watches
+   `dialog.open` flip false — ANY close: the Cancel button's
+   `hide('cancel')`, Esc ('close'), a programmatic hide — and, while a
+   run is in flight, sends `scan_cancel` fire-and-forget. The command
+   is idempotent by contract (answers null, no error arm — the
+   window-close race must not error in the loser branch); a rejection
+   would be a wiring bug and marks nothing. The cancelled
+   `ScanRunOutcome` folds only when the window is still open (in
+   every wired path it is already closed — the guard is the belt);
+   a completed answer landing after the close folds nothing and
+   leaves no state behind.
+5. **The entry point.** The spec names ONE scan entry: the UI-012
+   no-projects empty state's "Scan folder" button (the mock-up
+   toolbar has no scan button; the §11.3 table names no scan
+   shortcut — T-151's pending rows do not include it and none is
+   invented). MatrixFrame's stub button emits `scan-folder`; App.vue
+   binds it to the flow's `start`. The guard rule (7) covers every
+   async step (the settings read, the pick, the run) — a second start
+   while any of them is live is ignored, the useAddProjectFlow shape.
+6. **The configuration line's source.** The settings store (T-156),
+   read fresh on EVERY pass: the start reads it before the pick, and
+   the re-run ("Scan again") reads it again before re-showing the
+   payload — `load()` is generation-gated and re-reads the wire, §7.2's
+   "applies without a restart" mechanism means the window shows the
+   CURRENT table (the same source `scan_start` itself re-snapshots per
+   pass, and the demo's startScan re-read its settings each pass), and
+   the refresh rides `show()` (the same window, the new opening's
+   data). A settled-but-failed read refuses the pass and surfaces the
+   store's envelope in the region — the start path's window never
+   opens onto guessed values; the re-run path closes the window first
+   (the region is the outside-dialog surface, and no error renders
+   inside this window today). The §6.5 defaults are the wire's seeds,
+   not frontend state (the store's own "fabricates no defaults"
+   posture).
+7. **The picked root's display form.** The payload's `root` (the
+   title's display form) and `rootPath` (`scan_start`'s argument)
+   both carry the picked absolute path. The demo's `~/projects`
+   display was the demo's own typed input; the real picker returns
+   absolutes and the wire serves no home directory to abbreviate
+   with. The payload keeps both fields (the T-149 contract shape —
+   the title and the tooltip read their own fields).
+8. **Results mapping** (`scan-mappers.ts`, pure, table-tested):
+   repositories by `ScanClassWire` — 'new' → the New group, 'known' →
+   Already added, 'archived'/'excluded' → Skipped with reasons
+   'archived'/'inExclusions'; the walker's `ScanSkip` rows map
+   excluded→'excluded', submodule_or_worktree→'submodule',
+   not_utf8→'nonUtf8', access→'noAccess' — total maps with exhaustive
+   arms. Each group sorts by path code-unit order: the wire docs
+   delegate display ordering to the UI ("the UI sorts for display",
+   walk order unspecified beyond parent-before-child). Row name =
+   the path's final segment. Round 1 (review P1) corrected this
+   reading's tail: the OS code is ROW DATA, not a constant —
+   PRJ-007's literal ("goes to 'Skipped' with the OS code") and the
+   wire doc ("the OS code the UI's fix-it hint quotes") put
+   `os_code` on the view row, and the noAccess hint interpolates it
+   (`os error {code} …`), falling back to the code-less wording when
+   the walk could not name one; the skeleton's constant-text shortcut
+   was PRJ-007-inconsistent (a denied folder refused with EPERM would
+   have been shown "os error 13").
+9. **"Scan again" lands; "Add selected" stays inert.** PRJ-002's
+   literal ("From the result view, 'Scan again' starts a fresh pass")
+   is window behavior this card owns: a re-run with the same root,
+   the state reset to the scanning phase, the selection emptied. The
+   commit behavior ("adds the checked ones in one transaction") is
+   `scan_commit`'s UI card (the T-077/D-179 follow-up line) — out of
+   this card's acceptance. The button follows the mock-up's phase
+   visibility and PRJ-002's disabled-when-nothing-checked gating over
+   the landed selection model; its click stays inert (the skeleton's
+   inert-button posture, now scoped to the one behavior this card
+   does not own). Recorded follow-up: the commit card lands the click
+   and the commit result arms.
+10. **The showcase goes live.** ScanShowcase runs the same composable
+    App.vue owns against the mock backend (the AddProjectShowcase
+    pattern: "the composable is the same one App.vue owns"), passing
+    `mockEvents.scanProgress` — a mock-layer import into a DEV-only
+    file inside the DEV-only dynamically-imported src/dev tree (the
+    production bundle exclusion is static; the dist/ grep proof
+    stands). The seed's scan walk stand-ins (`dev/seed/scan.ts`, the
+    `Scan*Row`/`ScanSkipReason` seed types) retire with no consumer —
+    the demo-walk END state has no honest role in a live window.
+11. **PRJ-006's checked-by-default.** The flow sets the selection to
+    all New paths when a completed answer folds; a fresh pass empties
+    it first. The dialog renders `checked` = selection membership and
+    toggles write the model through (`defineModel`) — the owner
+    always holds the truth the commit card will consume.
+
+Structure: `src/components/projects/useScanFlow.ts` (the flow: the
+seam type, the state object, start/rescan, the close watcher), `src/
+components/projects/scan-mappers.ts` (the wire→view mapping),
+ScanDialog.vue rewritten on the config payload + the state object +
+`v-model:selection` + the `again` emit (the phase switching the
+skeleton's comment reserved for this card: the demo's `hidden`
+toggles become the `[hidden]` bindings the ported CSS already
+carries), MatrixFrame's empty-state button emits, App.vue wires the
+entry + the region error (the flow's `error` ref joins the add flow's
+in the one UI-011 region chain — both flows are user-started, one at
+a time in practice, and the region is the outside-dialog surface),
+the showcase rewritten live.
+
+Mutation battery (rule 4; each mutation red at its named oracle,
+reverted byte-identical, sha256-verified):
+
+- M1 the close watcher's `scan_cancel` dropped (`runLive` → `true`
+  early-return): the Cancel-mid-scan, the Esc-mid-scan, the
+  subscription-lifecycle and the fresh-start-after-cancel tests red
+  (the last through the leaked hold of the first — the primary arms
+  redden directly).
+- M2 the progress fold dropped: the responsiveness test red (the
+  synthetic tick landed nowhere), the terminal-counters test red (its
+  `/mid` path assert), the subscription test red (the aborted hold's
+  leak).
+- M3 the PRJ-006 selection init dropped: the checked-by-default test
+  and the re-run re-check red.
+- M4 the terminal-counter fold (answer.checked/found → progress)
+  dropped: exactly the terminal-counters test red.
+- M5 the `archived` class routed into Already added: the
+  archived-class oracle and the one-Skipped-group oracle red.
+- M6 the display sort dropped (`byPath` → identity): the sort oracle
+  and the skip-reasons oracle (its expected order assumes sorting) red.
+- M7 the settings-failure guard dropped: exactly the
+  refuse-before-the-pick test red.
+- M8 the run's unsubscribe dropped: exactly the listener-leak test red.
+- M9 the `completed` phase fold dropped: the main-line, PRJ-006,
+  terminal-counters, no-cancel-after-answer, re-run and re-entrancy
+  tests red (every settleUntil that waits for the phase hangs — the
+  named bounds throw loudly).
+- M10 the dialog's Cancel result re-typed 'close': exactly the typed
+  cancel-result test red.
+- M11 the config line's depth hardcoded: the dialog's config-line
+  oracle and the flow's payload/config oracle red.
+- M12 the indeterminate bar given a `value`: exactly the
+  indeterminate-indicator test red.
+
+Checks (all exit-code gated on the real status, rule 5): `pnpm lint`
+(0 errors; the two attribute-order warnings the first pass added
+fixed — the remaining 11 are other files' pre-existing
+one-component-per-file warnings), `pnpm format:check`,
+`pnpm typecheck` (the mappers' `os_code` number literal and the
+spec's DOMWrapper import fixed), `pnpm test` (1151 passed, 46 files —
++36 net: the mappers' 8, the dialog's 13, the flow's 15, MatrixFrame's
+stub pin replaced by the emit pair). No cargo: the diff touches no
+Rust file, and the task card is frontend-only (stated, not run). The
+commit lands BEFORE the reviews; both rounds' dispositions append
+here.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+1×P1, 2×P2, 5×P3, report /tmp/opencode/t-158/review-r1.md; all three
+primary findings taken by this amend, three P3s taken, two declined):
+
+- P1 (the OS code never reached the window — every access skip's hint
+  claimed "os error 13", contradicting PRJ-007's literal, the wire
+  doc's "the OS code the UI's fix-it hint quotes", and the S2
+  manual-smoke criterion this very commit marked Landed): taken in
+  full — `ScanSkipRowView` carries `osCode: number | null` (the
+  class-driven rows: null — a class is not an OS event), `mapSkips`
+  folds `row.os_code`, and the dialog's noAccess hint interpolates the
+  row's code (`os error {code} …`, the catalog key became the
+  template) with the code-less fallback wording when the wire named
+  none (the reviewer's proposed shape). Reading 8's tail corrected in
+  place (the skeleton's constant-text shortcut was PRJ-007-
+  inconsistent — a denied folder refused with EPERM 1 would have shown
+  13). Mutations M13 (the fold dropped: the four-reasons table and the
+  non-13 oracle red) and M14 (the code render dropped: both access
+  hint oracles red; the revert verified against the prettier-canonical
+  bytes — the sha of record predates the reformat).
+- P2-1 (the one region chain can hide a live refusal behind a stale
+  one and resurrect it: each flow cleared only its own fact, the
+  comment claimed an exclusion the code did not have): taken — either
+  flow's start now clears BOTH facts through the entry wrappers in
+  App.vue (`startAddEntry`/`startScanEntry`, every entry bound: the
+  toolbar, the empty-state pair, the §11.3 shortcut, the MatrixFrame
+  emit), the comment states the real invariant. Pinned both directions
+  at the shell level (App.spec: distinct rendered copy
+  "cannot be reached" vs "already running") plus the resurrection arm
+  (a third, quiet-successful attempt must leave the region EMPTY —
+  the v-if precedence masks a stale fact, so the pin waits it out).
+  Mutations M17/M17d (either wrapper's clear dropped): each reddens
+  exactly its direction's test — M17 needed the resurrection arm
+  first (the scan flow's own `error.value = null` masked the naive
+  version).
+- P2-2 (a completed answer landing after the close DID fold —
+  reading 4's "folds nothing and leaves no state behind" was not
+  implemented; reachable because SYS-003's cancel is the harmless
+  no-op past the walk's point of no return, so the abandoned pass
+  re-populated the commit card's selection): taken — the completed
+  fold guards on the window still being open before it touches
+  anything (the `finally` still clears liveness and the subscription).
+  Pinned: the held walk, the close, the completed release — the phase
+  stays scanning, no rows, empty selection. Mutation M15 (the guard
+  dropped): exactly the reading-4 pin red.
+- P3-1 (D-295's "+19 net" arithmetic wrong by 17): taken — +36, the
+  numstat the reviewer cited.
+- P3-2 (optional, the `selection.includes` O(rows×selection) render):
+  taken — the dialog derives a membership `Set` (computed) the
+  checkboxes read; the model itself stays the path array the commit
+  card consumes. The existing checked-render and toggle pins cover it.
+- P3-3 (optional, "Scan again" kept the opening's configuration while
+  the backend re-snapshots per pass): taken — the re-pass reads the
+  settings fresh and re-shows the payload through `dialog.show()`
+  (reading 6 amended: per-pass, the demo's own startScan rule); the
+  re-read failure refuses the re-pass the start path's way (the window
+  closes, the envelope reaches the region — the outside-dialog
+  surface; nothing renders errors inside this window today). Pinned:
+  the §6.5 row edited under the open window, the next pass carries
+  Depth 12 in the payload and the line. Mutation M16 (the re-read
+  dropped): exactly the fresh-depth test red.
+- P3-4 (DECLINED — `start()`'s dropped promise surfaces a settings
+  mapper throw as a detached unhandled rejection): the reviewer's own
+  note grants it matches the posture; folding it into the region would
+  DISGUISE a wire lie as a presentable load failure — exactly what the
+  mapper-throw rule (the T-155/T-156 posture) forbids. The loud
+  detached rejection IS the wiring-bug signal, the same shape the
+  projects store's mapper-throw rule keeps outside its rejection
+  catch. Recorded, unchanged.
+- P3-5 (the manual-smoke lead sentence read as shipped streaming):
+  taken — reworded ("runs and settles"; the seam note carries the
+  honest limit).
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 3×P2 +
+1×P3, all four taken by this amend, report /tmp/opencode/t-158/
+review-r2.md; the round-1 primaries verified landed, the zone/listener/
+cancel/M6 disciplines re-checked clean):
+
+- P2 (the settings gate was dead after any successful load: the store
+  keeps its LAST-GOOD values on a failed read — only `loadFailed`/`
+loadError` flip — so the `values === null` guard fired only on a
+  never-loaded store and every pass after the first would run on a
+  config the frontend could not vouch for, silently breaking reading
+  6): taken — `resolveSettings` gates on `values === null ||
+settings.loadFailed` and returns the settled typed values (both
+  arms — start and rescan — ride it). Pinned with the two-pass shape
+  the reviewer asked for: a good pass first, then the failing read,
+  the fresh start refuses (the envelope, the window untouched, no
+  scan dialed). Mutation M18 (the failure clause dropped) — the
+  reviewer's finding proven live: the naive one-pass version of the
+  pin stayed GREEN under the mutation (the first failing load IS the
+  never-loaded case), so the pin restructured to the two-pass shape
+  and now reddens exactly.
+- P2 (round 1's P3-3 fix opened a race: the re-pass awaits the fresh
+  settings read, and a close during that await — no run live, no
+  cancel due — was followed by `dialog.show()` resurrecting the
+  abandoned window and starting a scan whose completed answer folds
+  past the round-1 guard): taken — the re-check `if (!dialog.open)
+return` sits between the await and the show, the re-pass dies with
+  the close. Pinned: the read held, the close, the release — the
+  window stays closed, no scan dialed, no error. The release answers
+  a REAL list captured before the replacement (the T-193 idiom): the
+  arm is the race, not the declined wire-lie arm (a wire lie here
+  would detach the mapper throw — P3-4's declined posture, observed
+  live while drafting and avoided). Mutation M19 (the re-check
+  dropped): exactly the race pin red.
+- P2 (dev.json's matrixEmptyStatesHint still called the "Scan folder"
+  button a stub): taken — the hint states the scan-folder emit (T-158)
+  beside the add emit, both inert in the bare showcase mount.
+- P3 (the dialog's access-hint fixture pinned `osCode: 13` — a
+  hardcoded 13 in `skipHint` would pass every test and reintroduce
+  the round-1 P1): taken — the fixture carries a non-13 code (EPERM 1)
+  and the hint oracle asserts "os error 1" AND the absence of
+  "os error 13". Mutation M20 (the reviewer's exact hardcoded-13
+  scenario): exactly the non-13 oracle red.
+
+The battery stands at 21 mutations (M1…M17d, M18…M20), each red at
+its named oracle, each reverted byte-identical (sha256; M14's revert
+against the prettier-canonical bytes — the sha of record predates the
+reformat). Checks all exit 0: format:check, lint, typecheck, test
+(1161 passed, 46 files — +2: the flow's two round-2 pins). No cargo —
+the diff touches no Rust file (stated, not run).

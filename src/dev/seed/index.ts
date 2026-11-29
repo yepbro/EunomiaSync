@@ -22,10 +22,10 @@ export * from './settings'
    with T-190: the tab renders markdown_preview's real output
    (D-265). */
 export * from './history'
-/* The projects family's additions (T-366): the scan walk's end state
-   and its three result groups, the archived projects, the exclusions,
-   the Backups-tab rows and the file-preview sample. */
-export * from './scan'
+/* The projects family's additions (T-366): the archived projects, the
+   exclusions, the Backups-tab rows and the file-preview sample. The
+   scan walk's end state left with T-158 — the window is live over the
+   wire (D-295 reading 10). */
 export * from './archived'
 export * from './exclusions'
 export * from './backups'
