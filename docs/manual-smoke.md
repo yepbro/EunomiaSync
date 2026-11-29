@@ -983,7 +983,13 @@ the cell's text); §11.2.
 Pending: the matrix "+" affordance, the per-project custom editor and
 the library editor — spec §16 M2/M3. `assignment_set_custom` (T-331) is
 registered; clearing custom text restores the active main, and bulk clear
-leaves custom cells untouched.
+leaves custom cells untouched. The column menu's bulk pair ("Assign all
+visible" / "Clear column", T-184) landed BEHAVIOR-side: the flow derives the
+visible, affected set over the served tree, confirms at 10+ (UI-010) and
+sends `assignments_bulk` through MatrixActions — but it runs on the SERVED
+project id, which the seed-fed demo column does not carry (the matrix
+conversion feeds it), so this step still waits with the real-data matrix
+wave; the component battery pins the behavior over the mock IPC meanwhile.
 
 **Prepare.** One instruction, two projects, both assigned (Main); one
 sync done (a clean baseline) — or fold the file half into S7.

@@ -8,7 +8,9 @@
 // THIS CARD LANDED THE SHAPE, THE BEHAVIORS FOLLOW THEIR CARDS: every
 // method is a throwing stub until its behavior card replaces the stub
 // in the same change that first calls it — the cell toggle's pair
-// (`assignVariant`/`removeAssignment`) went live with T-173 (D-314).
+// (`assignVariant`/`removeAssignment`) went live with T-173 (D-314),
+// the header bulk pair (`assignAllVisible`/`clearColumn`) with T-184
+// (D-324).
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -84,10 +86,36 @@ export interface MatrixHeaderActions {
   /** Opens the file preview (MAIN-033; the `projects.preview` surface
    * over `project_build_preview` + `markdown_preview`). */
   previewFile(projectId: string): void
-  /** "Assign all visible" (§7.4, the "⋮" menu's item). */
-  assignAllVisible(projectId: string): void
-  /** "Clear column" (§7.4, the "⋮" menu's item). */
-  clearColumn(projectId: string): void
+  /**
+   * "Assign all visible" (§7.4, the "⋮" menu's item; T-184). Sends
+   * `assignments_bulk` for the column: the MAIN variant (the wire's
+   * own null active-main selector — the backend resolves EACH
+   * instruction's current main in the bulk's one transaction; this
+   * surface never sends a variant id, which the wire refuses for a
+   * multi-row bulk) onto every id in `instructionIds`. The caller
+   * (the column header's flow) derives the ids as the AFFECTED cells —
+   * unassigned, custom-free (MAIN-007; the backend belt skips custom
+   * and already-assigned pairs into `already_assigned` regardless) —
+   * so the confirmed count equals the send. The ids parameter rides
+   * the signature because the action has no component context to
+   * derive the ui state — the caller derives, this SENDS (D-324
+   * reading 5; the cell pair's sender shape). Answers the settled
+   * send (Promise<void>); a wire refusal never rejects (the store
+   * answers WriteOutcome — the matrix family's quiet posture, D-314
+   * P2-5; the surface is the recorded follow-up's).
+   */
+  assignAllVisible(projectId: string, instructionIds: readonly string[]): Promise<void>
+  /**
+   * "Clear column" (§7.4, the "⋮" menu's item; T-184). Sends
+   * `assignments_bulk` with enabled false over the column: the
+   * variant-backed cells in `instructionIds` return to none. Cells
+   * with custom text are NEVER in the ids — MAIN-007's exclusion is
+   * the caller's derivation (the backend belt still refuses to touch
+   * them) — their removal is UI-010's confirmed custom-delete flow
+   * only. The same caller-derives/action-sends shape as the assign
+   * arm (D-324 reading 5). Answers the settled send.
+   */
+  clearColumn(projectId: string, instructionIds: readonly string[]): Promise<void>
   /** Moves the column (PRJ-019/020: `projects_reorder`). */
   move(projectId: string, direction: ColumnMoveDirection): void
   /** "Locate…" — the D-09 action for an unavailable project (a new path
@@ -155,8 +183,23 @@ export function createMatrixActions(): MatrixActions {
     header: {
       openSettings: () => stub('header.openSettings'),
       previewFile: () => stub('header.previewFile'),
-      assignAllVisible: () => stub('header.assignAllVisible'),
-      clearColumn: () => stub('header.clearColumn'),
+      // The column bulk pair (T-184, D-324 readings 2 and 5): the
+      // caller derives the affected ids (the visible, custom-free set
+      // — MAIN-007), the action sends `assignments_bulk` for ONE
+      // column. enabled true carries the wire's null = each
+      // instruction's active main; false clears the variant-backed
+      // cells (the backend belt skips custom pairs into
+      // already_assigned). The store resolves lazily at fire time; a
+      // refusal answers WriteOutcome and never rejects (the quiet
+      // posture, reading 7).
+      assignAllVisible: (projectId, instructionIds) =>
+        useLibraryStore()
+          .assignmentsBulk(instructionIds, [projectId], true, null)
+          .then(() => undefined),
+      clearColumn: (projectId, instructionIds) =>
+        useLibraryStore()
+          .assignmentsBulk(instructionIds, [projectId], false, null)
+          .then(() => undefined),
       move: () => stub('header.move'),
       locate: () => stub('header.locate'),
       archive: () => stub('header.archive'),

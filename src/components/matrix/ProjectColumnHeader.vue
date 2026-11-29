@@ -17,6 +17,19 @@
 // stays dormant and the frame's single host renders the layer. The
 // menu's select actions are the bulk-operations card's (§7.4, T-184 —
 // through the payload's onSelect seam); the skeleton writes nothing.
+// THE COLUMN BULK PAIR (T-184, §7.4/UI-010/MAIN-007, D-324): the two
+// items' flow is HERE — the header is the flow's owner. The served
+// seam is the optional `projectId` prop (the cell's exact posture):
+// unfed (today's seed-fed demo grid) both items stay inert through
+// the guard; fed, the arm derives the visible, affected set over the
+// library store's served tree and the ui owner's members (READ-ONLY),
+// opens the SHARED BulkConfirmDialog at 10+ affected (UI-010: the
+// count rides the payload text), and sends `assignments_bulk` through
+// the ONE MatrixActions object — the send's ids are the confirmed
+// snapshot. Custom cells (replace or extend) enter NO arm (MAIN-007);
+// the outcome is fire-and-forget (the family's quiet posture, D-314
+// P2-5). The other menu ids keep the skeleton posture — this flow
+// never routes them at their loud stubs.
 // CONTAINER-AGNOSTIC: props in, one header cell out — no DOM-order
 // traversal. SINCE T-169 the header renders the grid's header cell —
 // a `div[role="columnheader"]`, the ARIA-grid twin of the old `<th>`
@@ -24,10 +37,22 @@
 // the grid (the column index for aria-colindex, the flex margin for
 // the row's flow placement); without it (the bare-mounted showcases
 // and specs) it renders the pre-T-169 static markup.
-import { computed, inject, useTemplateRef, type CSSProperties } from 'vue'
+import { computed, inject, useTemplateRef, watch, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
-import { FloatingLayerKey, useFloatingLayer } from './floating'
+import BulkConfirmDialog from './BulkConfirmDialog.vue'
+import type { BulkConfirmPayload, BulkConfirmResult } from './BulkConfirmDialog.vue'
+import {
+  BULK_CONFIRM_THRESHOLD,
+  bulkAffectedIds,
+  visibleColumnInstructions,
+  type ColumnBulkAction,
+} from './column-bulk'
+import { FloatingLayerKey, useFloatingLayer, type ColumnMenuAction } from './floating'
+import { injectMatrixActions } from '../../stores/matrix/actions'
+import { matrixUiKey } from '../../stores/matrix/ui'
+import { useLibraryStore } from '../../stores/library/store'
+import { useDialog } from '../ui/useDialog'
 import type { Project, ProjectStatus } from '../../stores/projects/types'
 
 const props = defineProps<{
@@ -51,9 +76,114 @@ const props = defineProps<{
    * exactly the pre-T-169 markup.
    */
   readonly gridColumn?: { readonly index: number; readonly inset: number }
+  /**
+   * The column's served project id (T-184, D-324 reading 4 — the
+   * T-171 optional-facts posture, the cell's exact precedent): the
+   * identity the column's two bulk actions address the wire by.
+   * Absent until the matrix conversion feeds it (T-212 — the grid is
+   * seed-fed today), so both items stay inert in the demo world; with
+   * it the flow goes live and BOTH providers are then required — the
+   * matrix actions provider and the matrix ui owner (a wiring bug is
+   * loud at mount, never half-inert).
+   */
+  readonly projectId?: string
 }>()
 
-const { t } = useI18n()
+const { t, n } = useI18n()
+
+// --- The column bulk flow (T-184, D-324 readings 4–7): live exactly
+// --- when the served id is carried; the wiring loudness mirrors the
+// --- cell's (a carried id without a provider is a mount-time error).
+const providedUi = inject(matrixUiKey)
+if (props.projectId !== undefined && providedUi === undefined) {
+  throw new Error(
+    'ProjectColumnHeader: a served projectId without the matrix UI provider — a wiring bug',
+  )
+}
+const actions = props.projectId === undefined ? undefined : injectMatrixActions()
+
+/**
+ * The flow's confirmation dialog (the T-149 owner rule — the header
+ * is the component the flow starts from): mounted `v-if` at this
+ * header's root while open. BaseModal is a native top-layer
+ * `<dialog>`, so the grid-header mount point is position-safe.
+ */
+const confirmDialog = useDialog<BulkConfirmPayload, BulkConfirmResult>()
+
+/**
+ * The arm the open confirmation stands over. The ids SNAPSHOT the set
+ * the count stated (confirm-what-you-saw: the continue send carries
+ * exactly them, even if the store folds in between). A plain variable
+ * on purpose — the payload carries the count text and nothing here
+ * needs reactivity, so the header source stays free of ref-style
+ * calls (the floating-owner.spec structural needle).
+ */
+let pendingBulk: { readonly action: ColumnBulkAction; readonly ids: readonly string[] } | null =
+  null
+
+/**
+ * The send, through the ONE actions object (the R4 ruling). The
+ * outcome is deliberately unconsumed (fire-and-forget): a wire
+ * refusal leaves the store untouched and the UI unchanged — the
+ * matrix family's quiet posture (D-314 P2-5); the refusal surface is
+ * the recorded follow-up's, not this card's.
+ */
+const runBulk = (action: ColumnBulkAction, ids: readonly string[]): Promise<void> => {
+  const projectId = props.projectId
+  if (projectId === undefined || actions === undefined) return Promise.resolve()
+  return action === 'assign'
+    ? actions.header.assignAllVisible(projectId, ids)
+    : actions.header.clearColumn(projectId, ids)
+}
+
+/**
+ * The menu item's arm: derive the visible, affected set at fire time
+ * (the store's served tree + the ui owner's members, READ-ONLY —
+ * D-324 readings 1–2), then send (1–9), ask (10+), or do nothing
+ * (0 affected — the column is already in the asked state).
+ */
+const startColumnBulk = (action: ColumnBulkAction): void => {
+  const projectId = props.projectId
+  // The seam unfed — the demo world: the menu closed, nothing writes
+  // (the skeleton's posture extended to the two items).
+  if (projectId === undefined || providedUi === undefined || actions === undefined) return
+  const store = useLibraryStore()
+  const visible = visibleColumnInstructions(store.rows, {
+    searchQuery: providedUi.searchQuery.value,
+    showHidden: providedUi.showHidden.value,
+    collapsedSectionIds: providedUi.collapsedSectionIds.value,
+  })
+  const affected = bulkAffectedIds(
+    visible.map((row) => ({ instructionId: row.id, cell: store.cellFor(row.id, projectId) })),
+    action,
+  )
+  if (affected.length === 0) return
+  if (affected.length >= BULK_CONFIRM_THRESHOLD) {
+    pendingBulk = { action, ids: affected }
+    confirmDialog.show({
+      text:
+        action === 'assign'
+          ? t('matrix.columnBulk.confirmAssign', { count: n(affected.length) }, affected.length)
+          : t('matrix.columnBulk.confirmClear', { count: n(affected.length) }, affected.length),
+    })
+    return
+  }
+  void runBulk(action, affected)
+}
+
+// The confirmation's answer (the T-149 contract: the owner inspects
+// the typed result after the close). 'continue' sends the snapshot;
+// 'cancel'/'close' drop it and clear the arm.
+watch(
+  () => confirmDialog.open,
+  (open) => {
+    if (open) return
+    const pending = pendingBulk
+    pendingBulk = null
+    if (pending === null || confirmDialog.result !== 'continue') return
+    void runBulk(pending.action, pending.ids)
+  },
+)
 
 /**
  * The short last-sync stamp of a clean column (MAIN-028: "19 Nov,
@@ -134,16 +264,27 @@ const menuOpen = computed(
     layer.state.value.trigger === menuBtn.value,
 )
 
+/**
+ * This card routes ONLY its two items (D-324's scope line): the other
+ * menu ids keep the skeleton's close-on-select-and-write-nothing
+ * posture — "Preview file…" is the preview card's, the moves are the
+ * reorder card's (PRJ-019/020) — and none may reach their loud stubs
+ * through this flow.
+ */
+const onColumnAction = (action: ColumnMenuAction): void => {
+  if (action === 'assign' || action === 'clear') startColumnBulk(action)
+}
+
 const toggleMenu = (): void => {
   if (menuOpen.value) {
     layer.close()
     return
   }
   if (menuBtn.value === null) return
-  // No onSelect yet: the menu items are the bulk-operations card's
-  // behavior (§7.4, T-184) — the skeleton's owner closes on select
-  // and writes nothing.
-  layer.open({ kind: 'menu' }, menuBtn.value)
+  // The bulk items' behavior is live (T-184): the onSelect seam the
+  // floating owner's payload carries — the menu itself stays the
+  // owner's (the H2 ruling, D-294).
+  layer.open({ kind: 'menu', onSelect: onColumnAction }, menuBtn.value)
 }
 
 // The status type guard for the template's icon branches (a ProjectStatus
@@ -265,5 +406,10 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
     <!-- Bare-mount fallback (D-294 reading 3, the script comment): a
          provided header renders nothing here — the grid's host does. -->
     <MatrixFloatingLayer v-if="bareHost && menuOpen" />
+    <!-- The column bulk's confirmation (T-184, UI-010): the flow's
+         own dialog state, mounted while open (the T-149 owner rule).
+         BaseModal is a native top-layer <dialog> — the grid-header
+         mount point is position-safe. -->
+    <BulkConfirmDialog v-if="confirmDialog.open" :dialog="confirmDialog" />
   </div>
 </template>

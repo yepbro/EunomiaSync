@@ -77,6 +77,10 @@
       "title": "Bulk change",
       "cancel": "Cancel",
       "continue": "Continue"
+    },
+    "columnBulk": {
+      "confirmAssign": "no changes | the main variant will be assigned in one assignment | the main variant will be assigned in {count} assignments",
+      "confirmClear": "no changes | one assignment will be cleared | {count} assignments will be cleared"
     }
   }
 }

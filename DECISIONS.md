@@ -50415,3 +50415,320 @@ format:check (plus the hook's lint/typecheck on the amend). The diff
 remains md-only; test suites remain NOT run. The cycle is complete on
 the md-only path: ONE commit (amended), ONE review round, every
 finding dispositioned. (T-218, D-327 — the record is closed.)
+
+### D-324 — T-184: the column menu's bulk pair goes live — "Assign all visible" and "Clear column" send `assignments_bulk` through the ONE MatrixActions object, the 10+ arm asks through the shared BulkConfirmDialog, and the visible-set derivation mirrors the grid over the served tree — 2026-11-29
+
+The card: the column menu's two behavior items (§7.4 bulk operations, UI-010,
+MAIN-007). The H2 dependency landed (T-368/D-294): the menu stays the floating
+owner's; this card adds BEHAVIOR AND DATA through the payload's `onSelect` seam
+(floating.ts:182, declared for exactly this card). The store's
+`assignments_bulk` path is live (T-154/D-277); the cell-section actions are the
+live precedent (T-173/T-174, D-314/D-318).
+
+**Verified facts (house rule 2, the installed sources).** The backend's bulk
+already enforces the exclusion in BOTH arms: the enable arm answers every
+existing pair into `already_assigned` without writing (src-tauri/src/assignments.rs:553-559 —
+a custom cell is `current.is_some()`), and the disable arm skips Custom/Extend
+targets into `already_assigned` ("MAIN-007/MAIN-034: bulk work never touches a
+cell with custom text", src-tauri/src/assignments.rs:563-575), pinning Rust
+tests at assignments_tests.rs:656 and :702; the mock mirrors both
+(src/ipc/mock/commands.ts:3711-3802, the custom-skip comment included). The
+spec: §7.4's bulk row (docs/spec.md:494 — "Assign all visible"/"Clear column",
+the 10+ confirmation carrying the number of changes, custom cells untouched,
+one transaction), UI-010 (docs/spec.md:840 — "bulk actions on 10 or more
+assignments"), MAIN-007 (docs/spec.md:479), D-14 (docs/spec.md:493 — search +
+project filter + Show hidden; UI-004's collapse bypass while searching). The
+UI-010 acceptance sentence "a confirmation that explains what will happen"
+(NFR-021) is BulkConfirmDialog's own header comment (the owner composes the
+count). The store surface: `assignmentsBulk(instructionIds, projectIds,
+enabled, variantId)` → `BulkWriteOutcome` with the gated-reload posture
+(src/stores/library/store.ts:559-578) and the mapped answer `toBulkWriteResult`
+(src/stores/library/mappers.ts:264-272); the wire contract
+`assignments_bulk(instruction_ids, project_ids, enabled, variant_id)` at
+src/bindings.ts:1363. The store's per-cell read `cellFor(instructionId,
+projectId)` → `AssignmentCell` (src/stores/library/store.ts:227-229), the
+served tree rows `LibraryInstructionRow` (id, title, state active|hidden,
+variants, labels) and `LibraryHeadingRow` (id, level 2–6)
+(src/stores/library/types.ts). The ui owner's members (searchQuery, showHidden,
+hiddenProjectIds, collapsedSectionIds) are read-only here
+(src/stores/matrix/ui.ts:35-46); its identity note (lines 18-26) is the token
+world this card builds on (reading 1).
+
+**Readings (pinned before implementation, rule 1).**
+
+1. **The "visible" reading.** "All visible" = the instruction rows the matrix
+   presents under the settled D-14 semantics, derived from the LIBRARY STORE's
+   served tree (the id-keyed world the write path addresses — the same world
+   `assignments_bulk` writes) composed with the ui owner's members READ-ONLY:
+   the search arm applies UI-004 (collapse ignored; the title contains the
+   trimmed lower-cased query — the grid's landed match semantics,
+   MatrixGrid.vue:153), the resting arm applies the collapse walk (an
+   instruction is concealed iff any heading in its owner chain is collapsed —
+   the nearest-heading-above attribution, ALG-021; the walk pops the open
+   stack on `level >=` and an instruction never mutates the stack, the
+   grid's round-2 F1 discipline), and the Show-hidden filter applies in BOTH
+   arms (a hidden instruction is not part of the matrix while the toggle is
+   off — D-14/LIB-005…007/MAIN-013; the search bypasses COLLAPSE only, per
+   UI-004's own sentence). TOKEN WORLD: ui.ts's identity note says the sets
+   hold the serving layer's token — the seed's names today, the DB-002 ids
+   once the conversion card serves the grid (D-316: the sets never migrate;
+   the serving layer flips wholesale). This derivation reads the collapse set
+   by HEADING ID — correct in the served world, and the served world is the
+   ONLY world where the flow is reachable, because the flow fires only when
+   the header carries the served `projectId` (reading 4), which arrives
+   exactly when the grid is store-fed. No reachable state mixes tokens.
+2. **The affected-set reading.** The client's affected count mirrors the
+   backend's own classification exactly (the confirmation must state the
+   number of changes truthfully, and the answer's `changed` double-checks
+   it): ASSIGN affects cells with NO assignment (`none`); CLEAR affects
+   variant-backed cells (`main`/`variant`); CUSTOM cells — replace AND
+   extend — are affected by NEITHER arm (MAIN-007 both items; the backend
+   belt skips them into `already_assigned` regardless). The send carries the
+   AFFECTED instruction ids only (not all visible ids): the confirm count
+   then equals the send's wire shape 1:1, and fewer ids ride the request;
+   the ids keep document order (the backend preserves request order).
+3. **The threshold and the empty column.** The confirmation arms at 10 OR
+   MORE affected (UI-010's literal); 1–9 send right away; 0 affected sends
+   nothing and opens nothing (the column is already in the asked state — a
+   click that is a complete no-op). The threshold is one named exported
+   constant (`BULK_CONFIRM_THRESHOLD = 10`), the 9/10 boundary pinned.
+4. **The seam reading.** ProjectColumnHeader gains the OPTIONAL served
+   `projectId` prop (the T-171 optional-facts posture, the cell's exact
+   precedent — D-314 reading 3): the two items are LIVE exactly when it is
+   carried; without it (today's seed-fed demo grid — MatrixGrid renders the
+   seed `Project`, which names, not ids) both items stay inert through the
+   guard — the menu still closes, nothing sends, nothing opens. Feeding the
+   header is T-212's (the conversion card's props mapping) — a recorded
+   follow-up for the orchestrator. Wiring loudness mirrors the cell: the id
+   carried without the matrix actions provider, or without the ui owner,
+   throws AT MOUNT (a wiring bug is loud, never inert); bare mounts without
+   the id stay silent (the DEV showcases and the existing specs keep
+   mounting bare — floating-layers.spec, floating-owner.spec,
+   ColumnHeaderStates).
+5. **The actions-shape reading (the deliberate widening).** The two header
+   stubs go live as
+   `assignAllVisible(projectId, instructionIds: readonly string[]):
+Promise<void>` / `clearColumn(projectId, instructionIds): Promise<void>`
+   — the T-153 target contract widens CONSCIOUSLY (actions.spec's shape pin
+   edited in the same change): the affected-ids parameter rides the send
+   because the action has no component context to derive the ui owner (the
+   ui state is provided to components, not to a factory), and the
+   confirmation's count must be composed where the dialog's owner composes
+   it (reading 6) — so the caller derives, the action SENDS (the cell pair's
+   sender shape: the store resolves lazily at fire time, the send answers
+   settled `Promise<void>`, a wire refusal never rejects). The delegation:
+   `assignmentsBulk(ids, [projectId], enabled, null)` — the wire's null is
+   the active-main selector per instruction (the backend resolves each
+   instruction's main in its own transaction; a variant id is refused for a
+   multi-row bulk by both the backend and the mock, and this card never
+   sends one). No latch: each arm derives at fire time on the then-current
+   facts; a re-fire while a send is in flight is a deliberate user act on a
+   menu that closed in between, and the store's generation-gated reload
+   converges the folds (the double-write the cell's latch guards is a
+   double-CLICK on one armed control — this flow has no such control).
+6. **The dialog reading.** BulkConfirmDialog is reused AS-IS — its shape
+   fits (the owner composes the count into the payload's `text`; the
+   result is `'continue' | 'cancel' | 'close'`); no payload widening (the
+   dialog is the shared renderer of the T-183 family too). The header is
+   the dialog's OWNER (the T-149 owner rule — the component from which the
+   flow starts): its own `useDialog<BulkConfirmPayload, BulkConfirmResult>()`
+   state, mounted `v-if` at the header's root; BaseModal is a native
+   top-layer `<dialog>`, so the mount point inside the grid header is
+   position-safe. The confirmed snapshot rides a plain closure variable
+   (the ids captured at arm time — confirm-what-you-saw: the continue send
+   carries exactly the set the count stated, even if the store folded in
+   between), consumed by a watcher on the dialog's open→close edge reading
+   the typed result; the variable deliberately keeps the header source free
+   of `ref(` (floating-owner.spec's structural needle, source-pinned).
+7. **The refusal posture (pinned honestly, no invented region).** The send's
+   `BulkWriteOutcome` is not consumed today: the actions answer settled for
+   the caller that needs to latch — this flow ignores the outcome
+   (fire-and-forget), a refusal leaves the store untouched and the UI
+   unchanged. That is the matrix family's recorded quiet posture (D-314
+   P2-5); the write-refusal surface is the existing follow-up card's —
+   this card does NOT invent an error region.
+8. **The walk twin (the duplication, recorded).** The visible walk mirrors
+   the frozen grid's `visibleRows` composition (MatrixGrid.vue:203-251)
+   over the SERVED field shapes (level vs depth, title vs name, state vs
+   hidden flag) — the grid is the t-181 frozen zone, so the walk cannot be
+   extracted this card; the mirror contract is pinned by twin tests
+   (column-bulk.spec's arms mirror MatrixGrid.spec's search/collapse arms
+   on served inputs). Follow-up for the orchestrator: when the conversion
+   wave lands the store-fed grid, the two walks should collapse into ONE
+   shared pure helper (the twin tests are the safety net until then).
+
+Scope line (the card's own): the SELECT-all/toolbar bulk family is T-183's
+(its dialogs, its toolbar chip, the `selectedRowIds` adoption); the column
+menu's OTHER items are their cards' ("Preview file…" the preview card's,
+"Move left/right" T-179's) — this card's `onSelect` routes ONLY its two ids;
+the others keep the skeleton's close-on-select-and-write-nothing posture (and
+never reach their loud stubs through this flow). The menu component itself
+gains nothing: it already emits `select` and closes (the owner's shape, H2).
+
+Implementation, tests, the mutation battery, the checks and both review
+rounds are appended to this entry as they land.
+
+**The test battery (the falsifiable oracles, +38 over the stash-measured
+base 1720/69 → 1758/71).**
+
+`column-bulk.spec.ts` (NEW, 18): the threshold's literal (UI-010's 10); the
+affected classification table-tested both arms (assign takes `none` only;
+clear takes `main`/`variant`; a custom cell — replace AND extend — enters
+neither; empty input; the all-custom column; the order preservation); the
+visible walk's arms mirroring the grid's composition on served shapes (the
+resting arm: all active instructions in document order, the collapsed
+ancestor chain, the nested-heading conceal with ALG-021's nearest-heading
+truth, the level-gap nesting, the stack discipline on a new section, the
+Show-hidden filter off and on; the search arm: the UI-004 collapse bypass,
+the trimmed lower-cased substring match, the hidden filter composing with
+the search, the blank query being no search).
+
+`ProjectColumnHeader.spec.ts` (NEW, 16, over the REAL mock IPC): the assign
+arm's send shape AND the fold landing in `store.cellFor` (every visible
+instruction to main); the clear arm's send shape AND the fold back to none;
+MAIN-007's AC on both arms over the REAL mock (the send carries only the
+affected ids — the custom replace and extend cells stay custom in the store,
+their raw rows persisting through the clear); the ui search slice scoping
+the send (the READ-ONLY consumption of the owner's member); the 10+ dialog
+(the exact plural count line, the cancel sending nothing, the continue
+sending the confirmed snapshot — the 12-id send riding the fold); the 9
+boundary (direct send, no dialog); the Show-hidden arm re-arming the 10+
+dialog; the clear arm's 10+ count line; the empty column (0 affected sends
+nothing, opens nothing — both arms); the quiet refusal (a stale projectId
+refuses on the wire, the outcome resolving, `store.rows` untouched); the
+served seam (unfed: both items close the menu and write nothing); the
+mount loudness (a carried id without the actions provider throws; a carried
+id without the ui owner throws); the unrouted menu ids (clicking "Preview
+file…" never reaches its loud stub).
+
+`actions.spec.ts` (+4): the skip list and the dummy args widened (the
+loudness pin's names stay exhaustive); the wiring mapping pins
+(assignAllVisible → `assignmentsBulk(ids, [projectId], true, null)`;
+clearColumn → `…(ids, [projectId], false, null)`; the ids view passing
+as-is; the pair no longer throwing).
+
+**The mutation battery (each red at exactly its named oracles, every
+restore cmp-verified byte-identical against the pristine snapshot,
+cp-from-pristine; filtered `-t`/file runs).**
+
+- M1 the MAIN-007 exclusion dropped from `bulkAffectedIds` → the CLEAR-arm
+  pure pins, the extend pin, and the component MAIN-007 clear pin (recorded:
+  the reddening is asymmetric — the assign arm's own `none` predicate
+  structurally excludes custom cells; the explicit guard is the CLEAR arm's
+  necessity and both arms' documentation).
+- M2 the clear classification corrupted (`true`) → six clear-arm oracles
+  (the pure pins, the REAL-mock fold, the empty column, the count line).
+- M3 the Show-hidden filter dropped → the two pure D-14 pins and the two
+  component hidden-arm pins (the send riding concealed rows; the 9-boundary
+  arming a 12-send); the Show-hidden-on pin stays green by design.
+- M4 the UI-004 search bypass corrupted (collapse consulted while
+  searching) → the pure twin pin.
+- M5 the threshold corrupted to 1 → the literal pin and every
+  below-threshold direct-send arm (the tiny world's arms, the 9 boundary).
+- M6 the assign arm's active-main null corrupted → the wiring mapping pin.
+- M7 the clear arm's enabled corrupted → the wiring pin and all three
+  REAL-mock clear arms.
+- M8 the confirmation arm dropped → the three 10+ dialog arms.
+- M9 the cancel guard dropped → the cancel-sends-nothing oracle.
+- M10 the mount loudness dropped → the ui-owner loudness pin.
+- M11 the onSelect seam dropped → ten flow oracles (every flow pin).
+
+**Checks (all exit 0, gated on the real status; logs under
+/tmp/opencode/t184-\*.log).** `pnpm lint` (0 errors; 18 warnings — the
+tolerated vue/one-component-per-file harness class, +5 of the same class for
+the spec harnesses), `pnpm format:check` (after the prettier pass over the
+new files and DECISIONS.md), `pnpm typecheck`, `pnpm test` (1758 passed /
+71 files). No cargo — the diff touches no Rust file. One full-suite red
+during development was the floating-owner structural pin matching the
+`ref(` literal inside a source COMMENT — the comment reworded, the needle
+byte-identical (recorded as the needle's known false-positive class).
+
+**Docs re-trued (rule 11).** docs/manual-smoke.md S5's Pending line: the
+column menu's bulk pair landed behavior-side behind the served-facts seam;
+the smoke step waits with the real-data matrix wave (T-212's feeding), the
+component battery pinning the behavior over the mock IPC meanwhile.
+
+Review rounds append to this entry and the commit message by amend.
+
+**REVIEW ROUND 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 6×P3; the reviewer verified the tree clean and exactly
+one commit above the base, the frozen zones byte-identical, re-read the
+backend arms against the client classification, re-ran the checks suite and
+three mutation spot-checks on a throwaway copy; report
+/tmp/opencode/t-184/review-r1.md). DISPOSITIONS:
+
+- **P2-1 TAKEN** — the collapse wiring had no component-level oracle (the
+  reviewer's own probe: neutering the `collapsedSectionIds` pass-through
+  left the battery green). The component arm lands in
+  ProjectColumnHeader.spec.ts: the world's heading splits document order,
+  the rows before it pre-assigned so the assign arm's candidates are the
+  section's none-cells — the served ID token conceals them (no send, no
+  dialog), the TITLE token (the seed writer's shape) conceals nothing (the
+  send rides the section). The token semantics are thereby pinned
+  executably at the header boundary, not only in the pure module.
+  Fix mutation R1-M1 (the pass-through neutered) reddens exactly this pin.
+- **P3-1 TAKEN (as the record + follow-up; the code unchanged)** — the
+  collapse-token coupling (the grid writer keys by seed name today, this
+  reader by the served id) is conventional between cards, not a code
+  invariant. THE OBLIGATION for the conversion wave, recorded here for the
+  orchestrator: the heading caret's writer must flip to the served heading
+  id in the SAME change that first feeds `projectId` into the headers
+  (T-212's mapping); a half-flip would make collapsed sections invisible
+  to this derivation and over-reach the bulk. The one-line note at
+  MatrixHeadingRow.vue the reviewer proposed is that file is the t-181
+  frozen zone — the note rides this record and the follow-up instead.
+- **P3-2 TAKEN (as the record correction; the code unchanged)** — reading
+  4's "loud at mount" claim narrowed to what the code does: the loudness
+  is MOUNT-time; a header instance mounted unfed and later fed the prop
+  dynamically stays silently inert (the family-wide posture — the cell's
+  seam carries the same shape). The conversion card's obligation (same
+  follow-up as P3-1): feed the served id so instances don't persist a
+  name→id flip (key the headers by the served id, or feed at mount).
+- **P3-3 TAKEN** — the confirm-what-you-saw snapshot had no oracle. The
+  12-dialog pin now moves one cell through the store's real
+  `setAssignment` between the arm and the continue and asserts the send
+  still carries the ORIGINAL 12-id snapshot. Fix mutation R1-M2 (the
+  watcher re-deriving at continue) reddens exactly this pin.
+- **P3-4 TAKEN (the reviewer's rename arm)** — the actions-spec test
+  claimed a store copy it did not assert; renamed to its true subject
+  ("the caller ids ride the send as-is — same order, same values"). The
+  store's own copy stays the D-277 record's fact.
+- **P3-5 TAKEN** — MAIN-007's extend oracle strengthened: `seedMixed`
+  returns the seeded base id and supplement; the assign pin compares
+  `baseVariantId` to the seeded base (not "non-empty") and the clear pin
+  deep-compares the raw stored targets field for field (the replace text
+  included) — a change that swapped the base or rewrote the supplement
+  now reddens.
+- **P3-6 TAKEN** — the record corrections: the lint run reports 17
+  warnings (the tolerated harness class), not 18; reading 2's "the
+  answer's `changed` double-checks it" reworded — the outcome is
+  deliberately unconsumed today (reading 7); the answer WOULD confirm the
+  count once the refusal surface's follow-up consumes it, and the belt
+  lives in the backend's classification, not in a client comparison.
+
+The round-1 fix tree re-ran the full checks chain green (see the amended
+commit message for the real exit codes and totals); the two fix mutations
+(R1-M1, R1-M2) each red at exactly their named pins, restored
+byte-identical against the pristine snapshot. Round 2 appends by amend.
+
+**REVIEW ROUND 2** (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 0×P3, ZERO findings; the reviewer verified the
+tree clean and exactly one commit above the base, read the round-1 report
+without repeating it, re-proved the two round-1 fix pins by mutation on a
+throwaway copy — R1-M1 reddens exactly the collapse-token pin, R1-M2
+reddens the snapshot pin and the clear-count pin — traced the record's
+claims against the installed sources including the vue-i18n runtime's
+plural choice for the `t(key, {count: n(len)}, len)` call, verified the
+MAIN-007 belt's honest redundancy against assignments.rs and the mock, the
+four frozen zones byte-identical to the base, the dialog state machine's
+result-reset ordering, the lazy store resolution, the structural needle,
+and re-ran the checks suite; report /tmp/opencode/t-184/review-r2.md). The
+test audit's four checks all PASS (coverage incl. the 9/10 boundary, the
+refusal, the empty column, the unfed seam and the collapse token; task
+match; falsifiability mutation-probed; no evasion — no deleted/skipped
+lines in the touched specs). Fresh eyes found no new defect; the one
+candidate gap it names ("pending cleared on every close" without a
+dedicated mutation) is recorded by the reviewer itself as unreachable
+behavior — the only opener overwrites the arm before show(). No third
+round per the house rule; no open findings. (T-184, D-324 — the record is
+closed.)

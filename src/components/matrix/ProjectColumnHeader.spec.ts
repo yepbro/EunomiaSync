@@ -1,0 +1,669 @@
+// The column menu's bulk pair — the component battery (T-184, D-324).
+// The AC's falsifiable oracles over the REAL mock IPC: the assign arm
+// sends `assignments_bulk` with the right ids and the wire's
+// active-main null and the fold answers in store.cellFor; the clear
+// arm likewise; a custom cell — replace or extend — changes under
+// NEITHER arm (MAIN-007, the card's own acceptance sentence); the 10+
+// arm asks through the shared BulkConfirmDialog, the cancel sends
+// nothing, the continue sends the confirmed snapshot (UI-010); the
+// 9/10 boundary and the empty column arm exactly; the served seam is
+// inert while unfed and loud when half-wired; the flow's refusals stay
+// quiet (the family's recorded posture). The pure arms behind these
+// pins are table-tested in column-bulk.spec.ts.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, nextTick, provide } from 'vue'
+import ProjectColumnHeader from './ProjectColumnHeader.vue'
+import { i18n } from '../../i18n'
+import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
+import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
+import { useLibraryStore } from '../../stores/library/store'
+import { useProjectsStore } from '../../stores/projects/store'
+import { mockState, resetMockState, type MockAssignmentRow } from '../../ipc/mock/state'
+import type { MockLibraryRow } from '../../ipc/mock/state'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
+import type { Project } from '../../stores/projects/types'
+
+/** The assignment target in the mock's own vocabulary — the seeded
+ *  rows use the mock's shapes (the §5.7 posture). */
+type SeedTarget = MockAssignmentRow['target']
+
+// The two worlds. The wide one arms the 10+ dialog (12 instructions);
+// the tiny one pins the below-threshold arms over the REAL mock. No
+// pre-seeded assignments — every test states its own pairs (the §5.7
+// posture, store.spec's).
+const BULK_PROFILE: FixtureProfile = {
+  seed: 184,
+  projects: 2,
+  instructions: 12,
+  headings: 1,
+  assignments: 0,
+  archivedProjects: 1,
+  variantsPerInstruction: 2,
+  exclusions: 2,
+}
+const TINY_PROFILE: FixtureProfile = { ...BULK_PROFILE, seed: 1184, instructions: 3 }
+
+// Each test's wrappers, unmounted in afterEach — a failed assertion
+// must not leak live dismiss listeners into the next test (the
+// floating-layers.spec discipline).
+const mounted: VueWrapper[] = []
+const track = (wrapper: VueWrapper): VueWrapper => {
+  mounted.push(wrapper)
+  return wrapper
+}
+
+const project = (): Project => ({
+  name: 'yepbro/site',
+  label: 'YEPBRO',
+  color: '#2563eb',
+  description: '',
+  path: '/srv/site',
+  origin: 'manual',
+  scheme: 'A',
+  baseFile: 'AGENTS.md',
+  extraLocal: false,
+  extraLocalPos: 'end',
+  extraProject: false,
+  extraProjectPos: 'end',
+  syncedAt: '19 Nov 2026, 09:14 (UTC+3)',
+  runs: 3,
+  status: 'ok',
+})
+
+/** The bulk-flow harness: the App.vue posture — the ONE actions owner
+ *  and the ONE ui owner provided, the header mounted with the served
+ *  id. The ui is exposed for the search/show-hidden arms. */
+const BulkHarness = defineComponent({
+  components: { ProjectColumnHeader },
+  props: {
+    project: { type: Object, required: true },
+    projectId: { type: String, default: undefined },
+  },
+  setup(_, { expose }) {
+    const ui = useMatrixUi()
+    provide(matrixActionsKey, createMatrixActions())
+    provide(matrixUiKey, ui)
+    expose({ ui })
+    return {}
+  },
+  template: '<div><ProjectColumnHeader :project="project" :project-id="projectId" /></div>',
+})
+
+/** Half-wired mounts for the loudness pins: each provides exactly one
+ *  of the two providers the carried id requires. */
+const UiOnlyHarness = defineComponent({
+  components: { ProjectColumnHeader },
+  props: {
+    project: { type: Object, required: true },
+    projectId: { type: String, default: undefined },
+  },
+  setup() {
+    provide(matrixUiKey, useMatrixUi())
+    return {}
+  },
+  template: '<div><ProjectColumnHeader :project="project" :project-id="projectId" /></div>',
+})
+const ActionsOnlyHarness = defineComponent({
+  components: { ProjectColumnHeader },
+  props: {
+    project: { type: Object, required: true },
+    projectId: { type: String, default: undefined },
+  },
+  setup() {
+    provide(matrixActionsKey, createMatrixActions())
+    return {}
+  },
+  template: '<div><ProjectColumnHeader :project="project" :project-id="projectId" /></div>',
+})
+
+const mountHeader = (
+  harness: typeof BulkHarness = BulkHarness,
+  projectId?: string,
+): { wrapper: VueWrapper; ui: MatrixUi } => {
+  const wrapper = track(
+    mount(harness, {
+      props: { project: project(), projectId },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    }),
+  )
+  // The harness exposes the ui owner it provides (the search and
+  // Show-hidden arms write through it — the owner's refs, never a
+  // fork).
+  const ui = (wrapper.vm as unknown as { ui: MatrixUi }).ui
+  if (ui === undefined) throw new Error('the harness did not expose the ui owner')
+  return { wrapper, ui }
+}
+
+// --- The world's facts (ids, never names).
+
+const instructionRows = (): (MockLibraryRow & { kind: 'instruction' })[] => {
+  const rows = mockState().library.filter(
+    (item): item is MockLibraryRow & { kind: 'instruction' } => item.kind === 'instruction',
+  )
+  if (rows.length === 0) throw new Error('world has no instruction rows')
+  return rows
+}
+
+/** The fixture generator deterministically seeds ONE hidden
+ *  instruction (the D-14 count fact) — the counting tests activate the
+ *  whole set first, then state their own hidden rows. */
+const activateAll = (): void => {
+  for (const row of instructionRows()) row.state = 'active'
+}
+
+const projectIdOf = (): string => {
+  const project = mockState().projects.find((candidate) => candidate.state === 'active')
+  if (project === undefined) throw new Error('world has no active project')
+  return project.id
+}
+
+const mainVariantIdOf = (row: MockLibraryRow & { kind: 'instruction' }): string => {
+  const main = row.variants.find((variant) => variant.isMain && variant.state === 'active')
+  if (main === undefined) throw new Error('world instruction has no active main')
+  return main.id
+}
+
+const alternativeVariantIdOf = (row: MockLibraryRow & { kind: 'instruction' }): string => {
+  const alternative = row.variants.find((variant) => !variant.isMain && variant.state === 'active')
+  if (alternative === undefined) throw new Error('world instruction has no active alternative')
+  return alternative.id
+}
+
+/** Seeds one assignment row into the mock store (the tests state their
+ *  own pairs — the §5.7 posture). */
+const STAMP = '2026-11-29T00:00:00.000Z'
+const seedAssignment = (projectId: string, instructionId: string, target: SeedTarget): void => {
+  mockState().assignments.push({
+    projectId,
+    instructionId,
+    target,
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  })
+}
+
+const settleUntil = async (predicate: () => boolean): Promise<void> => {
+  for (let i = 0; i < 50; i += 1) {
+    if (predicate()) return
+    await flushPromises()
+  }
+  throw new Error('the bulk write did not settle within the drain bound')
+}
+
+// --- The menu drivers.
+
+const menuButton = (wrapper: VueWrapper, label: string) => {
+  const button = wrapper.findAll('.column-menu button').find((node) => node.text() === label)
+  if (button === undefined) throw new Error(`the column menu has no "${label}" item`)
+  return button
+}
+
+/** Opens the "⋮" menu and clicks one item by its label. */
+const clickMenuItem = async (wrapper: VueWrapper, label: string): Promise<void> => {
+  await wrapper.find('.col-menu-btn').trigger('click')
+  await clickMenuItemOpen(wrapper, label)
+}
+
+/** Clicks one item of an already-open menu. */
+const clickMenuItemOpen = async (wrapper: VueWrapper, label: string): Promise<void> => {
+  await menuButton(wrapper, label).trigger('click')
+  await nextTick()
+}
+
+const dialogText = (wrapper: VueWrapper): string => {
+  const line = wrapper.find('.modal-text')
+  if (!line.exists()) throw new Error('the confirmation dialog is not open')
+  return line.text()
+}
+
+const clickDialogButton = async (wrapper: VueWrapper, value: string): Promise<void> => {
+  const button = wrapper.find(`button[value="${value}"]`)
+  if (!button.exists()) throw new Error(`no ${value} button in the dialog`)
+  ;(button.element as HTMLButtonElement).click()
+  await nextTick()
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
+
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  // A spy on the facade or a store method restores (the per-test
+  // hygiene; all spies here are call-through or store-level).
+  vi.restoreAllMocks()
+})
+
+describe('the assign arm sends assignments_bulk over the REAL mock (the AC oracle)', () => {
+  it('an all-none column sends every visible id, enabled true, the active-main null — and the fold lands them all', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const pid = projectIdOf()
+    const ids = instructionRows().map((row) => row.id)
+    expect(ids).toHaveLength(3)
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, pid)
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids, [pid], true, null])
+    await settleUntil(() => ids.every((id) => store.cellFor(id, pid).state === 'main'))
+    for (const id of ids) {
+      expect(store.cellFor(id, pid).state).toBe('main')
+    }
+  })
+
+  it('the ui search slice scopes the send — only matching instructions ride (the READ-ONLY consumption)', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    // Known titles BEFORE the load: the mock rows are mutable (the
+    // §5.7 posture), and the served tree carries the renamed facts.
+    const rows = instructionRows()
+    rows[0].title = 'Run the formatter'
+    rows[1].title = 'Ship the release'
+    rows[2].title = 'Write the docs'
+    await Promise.all([store.load(), projects.load()])
+    const pid = projectIdOf()
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper, ui } = mountHeader(BulkHarness, pid)
+    ui.searchQuery.value = '  FORMATTER '
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([[rows[0].id], [pid], true, null])
+  })
+
+  it('the ui collapse slice scopes the send — the SERVED heading id is the token (the wiring pin, round-1 P2-1)', async () => {
+    resetMockState(BULK_PROFILE)
+    activateAll()
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const pid = projectIdOf()
+    // The world's one heading splits the document order: the rows
+    // before it are its elders (no owner heading), the rows after it
+    // are its section (ALG-021). The before rows are pre-assigned so
+    // the assign arm's only candidates are the after rows — then the
+    // token decides whether those candidates are visible at all.
+    const served = store.rows
+    const headingIndex = served.findIndex((row) => row.kind === 'heading')
+    expect(headingIndex).toBeGreaterThan(0)
+    const heading = served[headingIndex]
+    if (heading.kind !== 'heading') throw new Error('unreachable')
+    const before = served
+      .slice(0, headingIndex)
+      .filter((row) => row.kind === 'instruction')
+      .map((row) => row.id)
+    const after = served
+      .slice(headingIndex + 1)
+      .filter((row) => row.kind === 'instruction')
+      .map((row) => row.id)
+    expect(before.length).toBeGreaterThan(0)
+    expect(after.length).toBeGreaterThan(0)
+    for (const id of before) {
+      expect(await store.setAssignment(pid, id, true, null)).toEqual({ ok: true })
+    }
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper, ui } = mountHeader(BulkHarness, pid)
+
+    // The served id in the set conceals the section: the assign arm's
+    // candidates are all hidden and the visible rows are already
+    // assigned — nothing rides.
+    ui.collapsedSectionIds.value = new Set([heading.id])
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(spy).not.toHaveBeenCalled()
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+
+    // The TITLE token (the seed world's writer shape) matches no
+    // heading id — nothing conceals, the section's none-cells ride.
+    // The id token is this flow's contract, pinned at the header
+    // boundary.
+    ui.collapsedSectionIds.value = new Set([heading.title])
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([after, [pid], true, null])
+  })
+})
+
+describe('the clear arm sends assignments_bulk over the REAL mock', () => {
+  it('variant-backed cells ride enabled false — the fold returns them to none', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const pid = projectIdOf()
+    const rows = instructionRows()
+    const mainId = mainVariantIdOf(rows[0])
+    const altId = alternativeVariantIdOf(rows[1])
+    seedAssignment(pid, rows[0].id, { kind: 'variant', value: mainId })
+    seedAssignment(pid, rows[1].id, { kind: 'variant', value: altId })
+    await store.load()
+    expect(store.cellFor(rows[0].id, pid).state).toBe('main')
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, pid)
+
+    await clickMenuItem(wrapper, 'Clear column')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([[rows[0].id, rows[1].id], [pid], false, null])
+    await settleUntil(
+      () =>
+        store.cellFor(rows[0].id, pid).state === 'none' &&
+        store.cellFor(rows[1].id, pid).state === 'none',
+    )
+  })
+
+  it('an all-none column has nothing to clear — no send, no dialog', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const pid = projectIdOf()
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, pid)
+
+    await clickMenuItem(wrapper, 'Clear column')
+    expect(spy).not.toHaveBeenCalled()
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+  })
+})
+
+describe('MAIN-007: a custom cell changes under NEITHER arm (the AC)', () => {
+  /** none + main + custom-replace + custom-extend in one column; the
+   *  world's remaining instructions are concealed (hidden) so the
+   *  four seeded rows are the entire visible set. */
+  const seedMixed = async (): Promise<{
+    pid: string
+    noneId: string
+    mainId: string
+    replaceId: string
+    extendId: string
+    extendBaseId: string
+    extendSupplement: string
+  }> => {
+    resetMockState(BULK_PROFILE)
+    activateAll()
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    const pid = projectIdOf()
+    const rows = instructionRows().slice(0, 4)
+    for (const row of instructionRows().slice(4)) row.state = 'hidden'
+    const mainVariant = mainVariantIdOf(rows[1])
+    const extendBase = alternativeVariantIdOf(rows[3])
+    const extendSupplement = ' the supplement'
+    seedAssignment(pid, rows[1].id, { kind: 'variant', value: mainVariant })
+    seedAssignment(pid, rows[2].id, { kind: 'custom', value: 'project-specific text' })
+    seedAssignment(pid, rows[3].id, {
+      kind: 'extend',
+      value: { base: extendBase, supplement: extendSupplement },
+    })
+    await Promise.all([store.load(), projects.load()])
+    return {
+      pid,
+      noneId: rows[0].id,
+      mainId: rows[1].id,
+      replaceId: rows[2].id,
+      extendId: rows[3].id,
+      extendBaseId: extendBase,
+      extendSupplement,
+    }
+  }
+
+  it('assign: only the none-cell rides the send — the custom texts and the main stay', async () => {
+    const world = await seedMixed()
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, world.pid)
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([[world.noneId], [world.pid], true, null])
+    await settleUntil(() => store.cellFor(world.noneId, world.pid).state === 'main')
+    // The untouched cells hold their truth (MAIN-007): the main stays,
+    // the replace cell keeps its text, the extend cell keeps its exact
+    // base (round-1 P3-5: compared to the seeded id, not "non-empty").
+    expect(store.cellFor(world.mainId, world.pid).state).toBe('main')
+    expect(store.cellFor(world.replaceId, world.pid)).toEqual({ state: 'custom', mode: 'replace' })
+    const extendCell = store.cellFor(world.extendId, world.pid)
+    expect(extendCell.state).toBe('custom')
+    expect(
+      extendCell.state === 'custom' && extendCell.mode === 'extend' ? extendCell.baseVariantId : '',
+    ).toBe(world.extendBaseId)
+  })
+
+  it('clear: only the variant-backed cell rides — the custom rows persist in the store', async () => {
+    const world = await seedMixed()
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, world.pid)
+
+    await clickMenuItem(wrapper, 'Clear column')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([[world.mainId], [world.pid], false, null])
+    await settleUntil(() => store.cellFor(world.mainId, world.pid).state === 'none')
+    // The custom rows survive the clear UNCHANGED — the raw stored
+    // targets compared field for field (round-1 P3-5; MAIN-007's
+    // belt: the mock keeps them, the backend answers them into
+    // already_assigned).
+    const raw = mockState().assignments.filter((row) => row.projectId === world.pid)
+    const replaceRow = raw.find((row) => row.instructionId === world.replaceId)
+    expect(replaceRow).toBeDefined()
+    expect(replaceRow?.target).toEqual({ kind: 'custom', value: 'project-specific text' })
+    const extendRow = raw.find((row) => row.instructionId === world.extendId)
+    expect(extendRow?.target).toEqual({
+      kind: 'extend',
+      value: { base: world.extendBaseId, supplement: world.extendSupplement },
+    })
+    expect(store.cellFor(world.replaceId, world.pid).state).toBe('custom')
+  })
+})
+
+describe('the 10+ confirmation (UI-010)', () => {
+  it('12 affected open the dialog with the count; cancel sends nothing; continue sends the snapshot', async () => {
+    resetMockState(BULK_PROFILE)
+    activateAll()
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const pid = projectIdOf()
+    const ids = instructionRows().map((row) => row.id)
+    expect(ids).toHaveLength(12)
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, pid)
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    // The ask: the count rides the payload text (the exact plural).
+    expect(wrapper.find('.modal-text').exists()).toBe(true)
+    expect(dialogText(wrapper)).toBe('the main variant will be assigned in 12 assignments')
+    expect(spy).not.toHaveBeenCalled()
+
+    // Cancel: the arm drops, nothing sends.
+    await clickDialogButton(wrapper, 'cancel')
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+    expect(spy).not.toHaveBeenCalled()
+
+    // Re-arm and continue: the send carries the confirmed SNAPSHOT —
+    // even after the world moved under the open ask (round-1 P3-3:
+    // one cell assigned through another live path between the arm and
+    // the continue; a re-derivation at continue time would send 11).
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(dialogText(wrapper)).toBe('the main variant will be assigned in 12 assignments')
+    const movedId = ids[0]
+    expect(await store.setAssignment(pid, movedId, true, null)).toEqual({ ok: true })
+    expect(store.cellFor(movedId, pid).state).toBe('main')
+    await clickDialogButton(wrapper, 'continue')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids, [pid], true, null])
+    await settleUntil(() => ids.every((id) => store.cellFor(id, pid).state === 'main'))
+  })
+
+  it('9 affected stay under the threshold — the send is direct, no dialog', async () => {
+    resetMockState(BULK_PROFILE)
+    activateAll()
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    const pid = projectIdOf()
+    // Exactly three instructions hidden while Show hidden is off —
+    // 9 remain visible (the boundary below the threshold by the
+    // settled visible-set semantics).
+    const rows = instructionRows()
+    for (const row of rows.slice(0, 3)) row.state = 'hidden'
+    await Promise.all([store.load(), projects.load()])
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, pid)
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+    expect(spy).toHaveBeenCalledTimes(1)
+    const visibleIds = rows.slice(3).map((row) => row.id)
+    expect(spy.mock.calls[0]).toEqual([visibleIds, [pid], true, null])
+  })
+
+  it('Show hidden on brings the hidden rows back — 12 affected arm the dialog again', async () => {
+    resetMockState(BULK_PROFILE)
+    activateAll()
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    const pid = projectIdOf()
+    const rows = instructionRows()
+    for (const row of rows.slice(0, 3)) row.state = 'hidden'
+    await Promise.all([store.load(), projects.load()])
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper, ui } = mountHeader(BulkHarness, pid)
+    ui.showHidden.value = true
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(wrapper.find('.modal-text').exists()).toBe(true)
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('the clear arm names its count the same way', async () => {
+    resetMockState(BULK_PROFILE)
+    activateAll()
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    const pid = projectIdOf()
+    const rows = instructionRows()
+    // Ten variant-backed cells — the clear arm's 10+ boundary.
+    const seeded = rows.slice(0, 10)
+    for (const row of seeded) {
+      seedAssignment(pid, row.id, { kind: 'variant', value: mainVariantIdOf(row) })
+    }
+    await Promise.all([store.load(), projects.load()])
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, pid)
+
+    await clickMenuItem(wrapper, 'Clear column')
+    expect(dialogText(wrapper)).toBe('10 assignments will be cleared')
+    await clickDialogButton(wrapper, 'continue')
+    expect(spy.mock.calls[0]).toEqual([seeded.map((row) => row.id), [pid], false, null])
+  })
+})
+
+describe('an empty column sends nothing (the 0-affected boundary)', () => {
+  it('assign over an all-assigned column — no send, no dialog', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    const pid = projectIdOf()
+    for (const row of instructionRows()) {
+      seedAssignment(pid, row.id, { kind: 'variant', value: mainVariantIdOf(row) })
+    }
+    await Promise.all([store.load(), projects.load()])
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, pid)
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(spy).not.toHaveBeenCalled()
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+  })
+})
+
+describe('the refusal stays quiet (the family posture, D-314 P2-5)', () => {
+  it('a stale projectId refuses on the wire — no crash, the store untouched', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const rowsBefore = store.rows
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, 'no-such-project-id')
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    await flushPromises()
+    await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.results[0]?.type).toBe('return')
+    // The outcome resolved (never rejected — the store answers
+    // WriteOutcome); the fold touched nothing.
+    expect(store.rows).toBe(rowsBefore)
+    const pid = projectIdOf()
+    for (const row of instructionRows()) {
+      expect(store.cellFor(row.id, pid).state).toBe('none')
+    }
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+  })
+})
+
+describe('the served seam (D-324 reading 4)', () => {
+  it('unfed (the demo world): the items close the menu and write nothing', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, undefined)
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+    expect(spy).not.toHaveBeenCalled()
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+    await clickMenuItem(wrapper, 'Clear column')
+    expect(spy).not.toHaveBeenCalled()
+    // The menu itself closed — the skeleton posture unchanged.
+    expect(wrapper.find('.column-menu').exists()).toBe(false)
+  })
+
+  it('a carried id without the actions provider throws at mount (the wiring is loud)', () => {
+    resetMockState(TINY_PROFILE)
+    expect(() =>
+      mount(UiOnlyHarness, {
+        props: { project: project(), projectId: 'project-1' },
+        global: { plugins: [i18n] },
+      }),
+    ).toThrow('outside the App-level matrix actions provider')
+  })
+
+  it('a carried id without the ui owner throws at mount (the wiring is loud)', () => {
+    resetMockState(TINY_PROFILE)
+    setActivePinia(createPinia())
+    expect(() =>
+      mount(ActionsOnlyHarness, {
+        props: { project: project(), projectId: 'project-1' },
+        global: { plugins: [i18n] },
+      }),
+    ).toThrow('without the matrix UI provider')
+  })
+})
+
+describe('the unrouted menu ids keep the skeleton posture', () => {
+  it('"Preview file…" closes the menu and never reaches its loud stub', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const { wrapper } = mountHeader(BulkHarness, projectIdOf())
+
+    // No throw: the preview stub (a loud wiring alarm) was not called.
+    await clickMenuItem(wrapper, 'Preview file…')
+    expect(spy).not.toHaveBeenCalled()
+    expect(wrapper.find('.column-menu').exists()).toBe(false)
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+  })
+})

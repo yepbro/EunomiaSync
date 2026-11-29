@@ -76,9 +76,16 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
   ],
 }
 
-/** The cell actions whose behavior cards landed (T-173's toggle pair)
- *  — live sends, no longer stubs; the loudness pin skips them. */
-const WIRED_ACTIONS: ReadonlySet<string> = new Set(['assignVariant', 'removeAssignment'])
+/** The actions whose behavior cards landed (T-173's toggle pair, D-314;
+ *  T-184's column bulk pair, D-324) — live sends, no longer stubs; the
+ *  loudness pin skips them. Action names are unique across sections
+ *  (the SECTIONS listing above), so the flat set is the skip list. */
+const WIRED_ACTIONS: ReadonlySet<string> = new Set([
+  'assignVariant',
+  'removeAssignment',
+  'assignAllVisible',
+  'clearColumn',
+])
 
 describe('createMatrixActions (the shape)', () => {
   it('exposes exactly the three sections — cell, row, header', () => {
@@ -97,7 +104,7 @@ describe('createMatrixActions (the shape)', () => {
     const actions = createMatrixActions()
     for (const section of Object.keys(SECTIONS) as (keyof MatrixActions)[]) {
       for (const action of SECTIONS[section]) {
-        if (section === 'cell' && WIRED_ACTIONS.has(action)) continue
+        if (WIRED_ACTIONS.has(action)) continue
         const method = actions[section][action as keyof (typeof actions)[typeof section]]
         expect(() => (method as (...args: unknown[]) => void)(idArgs(section, action))).toThrow(
           `MatrixActions.${section}.${action}`,
@@ -156,6 +163,72 @@ describe('the wired cell actions send through the library store', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// The column bulk pair's wiring (T-184, D-324 reading 5): the caller
+// derives the AFFECTED ids (the visible, custom-free set — MAIN-007),
+// the action sends `assignments_bulk` for ONE column — enabled true
+// with the wire's null active-main selector (never a variant id, which
+// the multi-row bulk refuses), enabled false clearing the
+// variant-backed cells. The ids keep the caller's order.
+// ---------------------------------------------------------------------------
+
+describe('the wired header bulk actions send through the library store', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('assignAllVisible → assignmentsBulk(ids, [projectId], enabled: true, null)', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'assignmentsBulk').mockResolvedValue({
+      ok: true,
+      result: { changed: 2, alreadyAssigned: [] },
+    })
+    const actions = createMatrixActions()
+    const ids = ['instruction-1', 'instruction-2']
+    void actions.header.assignAllVisible('project-1', ids)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids, ['project-1'], true, null])
+  })
+
+  it('clearColumn → assignmentsBulk(ids, [projectId], enabled: false, null)', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'assignmentsBulk').mockResolvedValue({
+      ok: true,
+      result: { changed: 1, alreadyAssigned: [] },
+    })
+    const actions = createMatrixActions()
+    const ids = ['instruction-2', 'instruction-1']
+    void actions.header.clearColumn('project-1', ids)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([ids, ['project-1'], false, null])
+  })
+
+  it('the caller ids ride the send as-is — same order, same values', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'assignmentsBulk').mockResolvedValue({
+      ok: true,
+      result: { changed: 0, alreadyAssigned: [] },
+    })
+    const actions = createMatrixActions()
+    void actions.header.assignAllVisible('project-1', ['instruction-1'])
+    expect(spy.mock.calls[0]?.[0]).toEqual(['instruction-1'])
+  })
+
+  it('the pair no longer throws — their behavior card landed (T-184)', () => {
+    // Pin the skip list against drift: a wired action that regresses
+    // to a stub, or a stub added under these names, must redden here.
+    setActivePinia(createPinia())
+    const store = useLibraryStore()
+    vi.spyOn(store, 'assignmentsBulk').mockResolvedValue({
+      ok: true,
+      result: { changed: 0, alreadyAssigned: [] },
+    })
+    const actions = createMatrixActions()
+    expect(() => actions.header.assignAllVisible('project-1', [])).not.toThrow()
+    expect(() => actions.header.clearColumn('project-1', [])).not.toThrow()
+  })
+})
+
 /** Dummy id arguments satisfying each signature (ids, never names). */
 function idArgs(section: keyof MatrixActions, action: string): unknown[] {
   if (section === 'cell') {
@@ -164,7 +237,13 @@ function idArgs(section: keyof MatrixActions, action: string): unknown[] {
       : ['instruction-1', 'project-1']
   }
   if (section === 'row') return ['instruction-1']
-  return action === 'move' ? ['project-1', 'left'] : ['project-1']
+  // The header section: the bulk pair carries the affected instruction
+  // ids beside the column's project id; the rest are single-id shapes.
+  return action === 'move'
+    ? ['project-1', 'left']
+    : action === 'assignAllVisible' || action === 'clearColumn'
+      ? ['project-1', ['instruction-1', 'instruction-2']]
+      : ['project-1']
 }
 
 describe('the typed InjectionKey (the T-149 idiom)', () => {
