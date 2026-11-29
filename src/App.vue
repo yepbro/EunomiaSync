@@ -51,13 +51,21 @@
 // opener; until then the flow completes without it (recorded in
 // DECISIONS.md).
 //
-// The shortcut (§11.3): a window-level keydown is THIS card's one
-// direct wiring — Ctrl OR Cmd (the platform modifier), Shift, N —
-// gated by BaseModal's useAnyDialogOpen() so it does not fire while
-// ANY dialog is open (the spec's sentence; D-260's gate). T-151 (the
-// shortcuts card) generalizes over this handler when the systematic
-// layer lands; the boundary is recorded in DECISIONS.md.
-import { defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue'
+// The shortcuts (§11.3): the systematic layer (useShortcuts, T-151)
+// owns the window-level dispatch — the combo table, the strict
+// platform normalization (Ctrl everywhere, Cmd on macOS) and the
+// single D-260 gate (useAnyDialogOpen, read inside the layer) — and
+// this component is the OWNER passing the seams. The landed rows:
+// Add project (Ctrl/Cmd+Shift+N — T-157's flow; T-157's own direct
+// keydown handler was absorbed into the layer per D-285's boundary
+// record) and Search (Ctrl/Cmd+F — the toolbar's real input focused;
+// the filtering behavior is T-180's). The pending rows' windows are
+// their own cards' (the boundary record: DECISIONS.md, D-288 and
+// useShortcuts.ts's header): New instruction the library card's,
+// Run sync the sync panel card's, Settings and Help their windows'
+// cards. Esc is no row of the table: BaseModal's owned Esc flow
+// (D-260) is the "Close window" row's implementation.
+import { defineAsyncComponent, onMounted, provide, ref, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
 import { ipc } from './ipc'
@@ -71,7 +79,7 @@ import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
-import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
+import { useShortcuts } from './components/shell/useShortcuts'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
 import { matrixUiKey, useMatrixUi } from './stores/matrix/ui'
 import type { AssignmentMatrix, LibraryRow } from './stores/library/types'
@@ -107,29 +115,16 @@ const {
   restoreOffer: addRestoreOffer,
 } = useAddProjectFlow()
 
-// The §11.3 gate (D-260): the shortcut does not fire while ANY dialog
-// is open — BaseModal's open count spans the registry windows and the
-// locally owned ones alike (the flow's own offers included).
-const anyDialogOpen = useAnyDialogOpen()
-
-/**
- * The one direct shortcut wiring (§11.3, "Add project"):
- * Ctrl/Cmd+Shift+N — the platform modifier is Ctrl everywhere and Cmd
- * on macOS, Shift+N both cases. A keydown while any dialog is open is
- * ignored (the gate above); the flow's own re-entrancy guard covers
- * the pick, which is NOT a dialog. preventDefault only when the app
- * acts (the gated keydown stays the browser's business).
- */
-function onWindowKeydown(event: KeyboardEvent): void {
-  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return
-  if (event.key !== 'N' && event.key !== 'n') return
-  if (anyDialogOpen.value) return
-  event.preventDefault()
-  startAddProject()
-}
-
-onMounted(() => window.addEventListener('keydown', onWindowKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
+// The §11.3 dispatch (T-151): the layer owns the gate; this component
+// passes only the seams. The toolbar's template ref serves the search
+// seam (the input's focus is the toolbar's own expose).
+const toolbar = useTemplateRef<InstanceType<typeof AppToolbar>>('toolbar')
+useShortcuts({
+  actions: {
+    search: () => toolbar.value?.focusSearch(),
+    addProject: startAddProject,
+  },
+})
 
 // The matrix's UI-state owner and its ONE actions object (T-153, the
 // 2026-11-26 review's ruling): created here, exactly once, and passed
@@ -195,6 +190,7 @@ const SELECTED_ROWS = 0
     <RootWarningBanner :running-as-root="runningAsRoot" />
 
     <AppToolbar
+      ref="toolbar"
       :projects="projects"
       :hidden-count="hiddenCount"
       :selected-count="SELECTED_ROWS"
@@ -246,7 +242,8 @@ const SELECTED_ROWS = 0
          locals per the T-149 owner rule (none is a registry kind).
          BaseModal's stacked registry gives the topmost-owns-Esc
          semantics; while any of them is open the §11.3 gate suppresses
-         the shortcut (the keydown handler's gate). -->
+         the library shortcuts (the gate the shortcut layer reads from
+         BaseModal, useShortcuts.ts). -->
     <ConfirmDialog v-if="addRootOffer.open" :dialog="addRootOffer" />
     <ConfirmDialog v-if="addDuplicateNotice.open" :dialog="addDuplicateNotice" />
     <RestoreProjectDialog v-if="addRestoreOffer.open" :dialog="addRestoreOffer" />

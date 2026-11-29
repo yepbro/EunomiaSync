@@ -39850,3 +39850,218 @@ M4 — the dirty chip's label mutated ("the active project count" →
 the unity pin unaffected (the site still routes through the helper).
 The battery re-run green after the round's fixes (the counts below
 updated).
+
+### D-288 — T-151: the §11.3 window-shortcut layer — one keydown dispatch for the shell rows (Search, New instruction, Add project, Run sync, Settings, Help), the strict Ctrl/Cmd normalization, the D-260 gate read from its single owner, T-157's direct handler absorbed, and the pending rows' seams recorded — 2026-11-28
+
+Problem: §11.3's shell shortcut rows were unlanded except one: T-157's
+Ctrl/Cmd+Shift+N was a DIRECT window keydown handler in App.vue
+(D-285's boundary record names this card as the generalizer), and the
+other five rows had no wiring at all. The architecture review's R1
+ruling (2026-11-26) requires the "is any window open" fact to come
+from ONE owner of the window UI state, not from a set of refs;
+D-260 landed that owner as `useAnyDialogOpen()` on BaseModal (every
+dialog is a BaseModal, so one reactive gate spans the registry
+windows and the locally owned ones alike). This card lands the
+systematic layer and absorbs the direct handler.
+
+Solution: `src/components/shell/useShortcuts.ts` (the shell family) —
+a static combo table (row = key + modifier + Shift + gated), ONE
+window keydown listener installed/uninstalled with the owning
+component's lifecycle, and the owner's actions table passed by
+App.vue. Each §11.3 row maps to a seam; only an acting app
+preventDefaults.
+
+Readings recorded (Rule 1):
+
+- **The gate's scope is the spec's own sentence, narrower than the
+  card's shorthand.** The card says "shortcuts don't fire while a
+  dialog is open"; §11.3's sentence says: the LIBRARY shortcuts —
+  search, New instruction, Add project, Run sync — do not fire while
+  any dialog is open, while Settings (Ctrl/Cmd+,) and Help (F1) "open
+  their windows on top of an open dialog". The spec wins (AGENTS.md
+  preamble; the card cites §11.3): four rows gated, two rows ungated.
+  The gate itself is NOT a parameter — the composable calls
+  `useAnyDialogOpen()` from BaseModal itself, so no caller can re-point
+  it at a ref set (the R1 ruling enforced structurally, not by
+  convention).
+- **Esc ("Close window") is no row of the table.** BaseModal's owned
+  Esc flow (D-260) IS the row's implementation: the topmost open
+  window closes itself through the guard flow — landed and pinned by
+  BaseModal's own specs since T-149. A shell-level Esc handler would
+  race that document-capture owner (a second Esc consumer behind the
+  topmost dialog), and with NO window open it could only mean closing
+  the MAIN window — which is the §9.4 close-interception path (the
+  `sync://close-confirmation` ask, `sync_confirm_exit`), the OS
+  chrome's business, not a keyboard shortcut; global hotkeys are out
+  for v1 (D-28). The layer dispatches nothing for Escape (pinned:
+  with a window open, BaseModal claims the keydown — defaultPrevented
+  — and the layer stays idle; with none open, Esc passes through
+  untouched).
+- **The platform normalization is strict.** The spec table's
+  "Ctrl/Cmd" reads as: the platform's ONE modifier — Ctrl everywhere,
+  Cmd (Meta) on macOS — and the OTHER key must be up, so Ctrl combos
+  on macOS and Cmd combos elsewhere fire nothing. Shift must match
+  the row exactly (the N/Shift+N pair is two rows); Alt down matches
+  nothing; letters match case-insensitively (Shift+N arrives as
+  event.key 'N') and by the physical key as well (event.code — the
+  layout reading below). T-157's handler was LENIENT (Ctrl OR Cmd on
+  every platform — its comment described the strict intent, its code
+  accepted both); the layer implements the strict reading, and the
+  Apple fact sits behind one injectable (`isMac`, default the UA
+  sniff — the rule-3 gate for deterministic tests; happy-dom builds
+  its UA from process.platform (X11; Linux / Darwin / Win32), so no
+  dev platform's token carries "Mac" and the sniff answers the Ctrl
+  branch deterministically — the shell specs exercise it everywhere,
+  the layer specs pin BOTH branches explicitly).
+- **The pending rows are unserved seams, not stubs** (the T-157
+  openSettings pattern): an absent action dispatches nothing and does
+  NOT preventDefault — the app does not steal a combo it cannot
+  serve. The boundary record, which card completes which row:
+  - `search` — LANDED as the toolbar's real input focus: AppToolbar
+    exposes `focusSearch()` (a template ref + defineExpose; the
+    input's `id="search"` markup fact stays), App.vue wires it. The
+    input's FILTERING behavior is the search card's (T-180); the
+    shortcut already focuses the real control, and T-180 completes
+    the behavior (and may re-point the seam if the search UI moves).
+  - `addProject` — LANDED: `useAddProjectFlow().start` (T-157).
+  - `newInstruction` — pending the LIBRARY card: the editor's
+    production call site. A new-instruction flow needs the created
+    row the editor's payload wants (`instruction` is a
+    `LibraryInstruction`), and nothing opens `library.editor` in
+    production yet (AppToolbar's own note: "New instruction the
+    library card's").
+  - `runSync` — pending the SYNC PANEL's behavior card. The sync
+    store's `run()` exists (T-155), but the store's production
+    instantiation (the load + the two event seams) rides the
+    `ipc.events` facade line T-155 itself records, and the panel's
+    own Run button is still skeleton — the shortcut must not run
+    real syncs ahead of its own button and presentation (a silent
+    refusal would violate UI-011's spirit with no surface to show
+    it).
+  - `openSettings` — pending the SETTINGS APPLICATION family (T-203's,
+    per D-216's owner list: "T-203's (the settings application, the
+    range validation, the exclusions editing)"): the window's
+    controls are inert and its payload feeding is unwired; it is not
+    an app-registry kind yet (the card text's "the app catalog's
+    settings kind" reads forward — no such kind exists today, and
+    this card does not grow the T-149 registry). AppSettingsDialog.vue's
+    own header says "the settings card's (T-199's family)" — a stale
+    pointer (T-199 is the SYNC-RUN family per D-216); this record
+    corrects it, and the file is left to its owner's zone.
+  - `openHelp` — pending the HELP WINDOW card: the window's payload
+    type is a DEV-seed stand-in (`HelpArticle` from src/dev/seed),
+    and production must not import the seed (the T-212 boundary) —
+    the window cannot be served faithfully until its real corpus
+    exists.
+- **The wiring point touches AppToolbar.** The search seam needs the
+  input focusable from the owner, so AppToolbar (T-363's landed
+  file, not a frozen zone; no parallel task owns it) gained the
+  one-method expose and a template ref — recorded here per the
+  transparency rule; the component's header comment keeps its
+  "every other control renders inert" claim truthful.
+- **T-157's spec follows the behavior it pins.** The two meta-press
+  pins in AddProjectFlow.spec.ts were pinned under the lenient
+  handler; under the strict normalization a Meta press fires nothing
+  on the test platform (Linux), so the flow keeps ONE entry pin on
+  the platform modifier and the both-platform coverage moves to the
+  layer's spec (its home since T-151) — a mechanical consequence of
+  the absorbed handler, recorded here (rule 11).
+
+Tests: `useShortcuts.spec.ts`, 13 pins at two levels (11 at landing,
++2 in round 1). The LAYER specs
+mount a harness with spy seams — the table-driven invocation pin
+(each combo fires exactly its own seam, siblings idle, the acted
+combo preventDefaulted), the non-matching battery (plain keys, stray
+Alt/Shift, wrong keys), the N/Shift+N discrimination, BOTH platform
+branches (Cmd acts on macOS and Ctrl must not; Ctrl acts elsewhere
+and Cmd must not; the sibling key down is a different combo), the
+gate through a REAL open BaseModal (the four library rows hold — no
+preventDefault — while Settings/Help fire on top; after the window
+closes the rows act again), the Esc reading (BaseModal claims Esc
+through a connected element and the layer stays idle; with no window
+open Esc passes untouched), the unserved-rows pin (no steal), and
+the listener's death with the component. The SHELL specs mount the
+real App (mountApp attached) over the real mock backend: Ctrl+F
+focuses the toolbar's search input, the gate holds BOTH shell rows
+while the flow's own offer window is open (the D-260 gate covers the
+locally owned windows — the T-157 pin now at the layer's level too)
+and releases them after it closes, and the four pending rows stay
+inert at the shell (no window, no stolen key). Falsification,
+each mutation red then byte-identical-green (cmp): M1 the gate check
+dropped — 2 red (the layer gate pin, the shell gate pin); M2 the
+dispatch tail dropped — 6 red (every invocation pin, the shell
+focus included); M3 the normalization loosened to Ctrl OR Cmd —
+exactly the platform pin red; M4 preventDefault moved ahead of the
+gate/action checks — 3 red (the blocked combo's no-preventDefault
+pin, the LAYER unserved-rows pin, the SHELL unserved-rows pin — the
+bare-Esc arm matches no row and stays green); M5 the unmount removal
+deleted — 4 red (the hygiene pin, the layer unserved-rows pin, the
+shell gate pin — the leaked first App's flow answers the stub a
+second time — and the shell unserved-rows pin; the set re-run and
+named pin-by-pin on the final code, review round 1's P3-2); M6 the
+Shift check dropped — 5 red (the discrimination and mismatch
+batteries). One first M5 attempt's pattern missed the line (the file
+untouched, 11 green) — discarded as a no-op, re-applied with a line
+deletion, verified red; the failed attempt is recorded so the
+mutation trail stays honest.
+
+Forced deviations: none beyond the AppToolbar expose above; the mock,
+the bindings, the Rust side, the stores and the dialog machinery are
+untouched. No cargo — the card touches no Rust.
+
+Review round 1 (deepseek-v4.1-flash, ACCEPT WITH FIXES — 0×P0, 0×P1,
+2×P2, 9×P3; all taken by this amend): P2-1 the openSettings boundary
+record named T-199 (the sync-run family) where D-216 assigns the
+settings application to T-203's family — corrected above, with the
+stale pointer inside AppSettingsDialog.vue itself left to its owner's
+zone; P2-2 the letter rows matched event.key only, so a non-Latin
+layout (a Cyrillic Ctrl+F arrives as key 'а') silenced Search, New
+instruction and Add project — the letter rows now accept the physical
+key (event.code 'KeyF'/'KeyN') as a fallback, the layout pin added
+(a Cyrillic key with the right code fires; a Latin key with a foreign
+code still fires — the code only FALLS BACK; a foreign key over a
+wrong code fires nothing), mutation-verified: M7 the code fallback
+dropped reddens exactly the layout pin; the Settings row (',') stays
+key-based deliberately — punctuation codes are model-dependent where
+letter codes are stable, and the comma character exists on every
+layout (a fuller physical-key normalization is its own card if a
+layout need shows up); P3-1 the M4 ledger's third red pin was wrong —
+corrected to the reviewer's trio above (the bare-Esc arm matches no
+row and stays green); P3-2 M5's red set re-run on the final code and
+named pin-by-pin (4 red; the reviewer's re-derivation said 3 — the
+run settles it); P3-3 the happy-dom UA sentence strengthened (the
+platform-derived UA carries "Mac" on no platform — the claim is now
+the stronger true one); P3-4 App.vue's stale "the keydown handler's
+gate" comment re-pointed at the layer; P3-5 AppToolbar's Settings
+comment now says the combo row is an unserved seam (D-288); P3-6 the
+layer specs' redundant in-test unmounts dropped (the afterEach owns
+cleanup; the hygiene test keeps its unmount — that act IS its
+assertion); P3-7 the shell gate's Ctrl+F assertion gained the
+positive half (focus stays INSIDE the open dialog); P3-8 the
+matchesRow wording corrected (Alt is a global rejection, not a row
+field); P3-9 (optional, taken) the layer now ignores a keydown
+another handler already claimed (defaultPrevented) or one inside an
+IME composition (isComposing) — pinned by its own test and
+mutation-verified: M8 the guard dropped reddens exactly that test.
+Post-amend checks re-run: all four exit 0, 1022 tests (+2 — the
+layout and the claimed-keydown pins; the spec file runs 13 pins
+against the landing's 11). The mutation trail's own honesty note: the
+first M7/M8 runs were DISCARDED — their restore step used
+`git checkout` against a file holding uncommitted round-1 edits and
+wiped them (the runs then measured the wrong tree, and one pattern
+was shell-mangled besides); the edits were reapplied and both
+mutations re-run against the final tree with copy-file restores,
+which are the runs this record cites.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0, 0×P1, 0×P2, 2×P3; the reviewer re-ran all four checks (exit 0,
+1022 passed), verified every round-1 fix landed, and probed the
+claimed-keydown guard against BaseModal's capture claims (Esc/Tab
+only — no §11.3 row is ever suppressed by it)): both P3s taken by
+this amend — P3-1 matchesRow's contract comment had the modifier
+states inverted ("modifier up, sibling down" where the code requires
+pressed/released; the same comment round 1's P3-8 touched, the
+inversion survived it); P3-2 the Tests paragraph's "11 pins" was
+stale against the 13-pin file (the count now lives in the body, not
+only the addendum). Post-amend checks re-run: all four exit 0,
+1022 tests.

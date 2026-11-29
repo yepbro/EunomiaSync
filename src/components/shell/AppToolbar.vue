@@ -8,8 +8,11 @@
 // Activity/Settings glyphs are the ICONS markup facts app.js injects
 // in the demo (app.js ~2590), inlined here as plain template SVG.
 // One behavior since T-157: "+ Add project" emits `add-project` (the
-// shell owns the flow); every other control renders inert — the wiring
-// belongs to its own card.
+// shell owns the flow), and since T-151 the search input exposes its
+// focus (`focusSearch`, the §11.3 Ctrl/Cmd+F seam — the shell's
+// shortcut layer focuses this real input). Every other control renders
+// inert — the wiring belongs to its own card.
+import { useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Project } from '../../stores/projects/types'
 
@@ -24,11 +27,23 @@ defineProps<{
 
 // The one wired control (T-157, PRJ-001): "+ Add project" emits; the
 // shell (App.vue) owns the manual-add flow (the pick, the command, the
-// offers) — the toolbar is an entry, not the owner. The other controls
-// stay stubs: the search/filter/toggle wiring is the search card's,
+// offers) — the toolbar is an entry, not the owner. The search input
+// exposes its focus for the shell's shortcut layer (T-151): the
+// filtering behavior stays the search card's (T-180). The other
+// controls stay stubs: the filter/toggle wiring is the search card's,
 // New instruction the library card's, Activity/Settings/Help their
 // windows' cards.
 const emit = defineEmits<{ 'add-project': [] }>()
+
+/** The search input (the `id="search"` markup fact, by template ref). */
+const searchInput = useTemplateRef<HTMLInputElement>('search-input')
+
+/** The §11.3 Ctrl/Cmd+F seam: focus the real input (T-151). */
+function focusSearch(): void {
+  searchInput.value?.focus()
+}
+
+defineExpose({ focusSearch })
 
 const { t, n } = useI18n()
 </script>
@@ -43,6 +58,7 @@ const { t, n } = useI18n()
     <label class="visually-hidden" for="search">{{ t('shell.toolbar.searchLabel') }}</label>
     <input
       id="search"
+      ref="search-input"
       class="search"
       type="search"
       :placeholder="t('shell.toolbar.searchPlaceholder')"
@@ -85,7 +101,9 @@ const { t, n } = useI18n()
     <!-- Activity (§7.7 UI row) and Settings (DEF-001…004): icon ghost
          buttons in the right cluster, per the spec toolbar sketch.
          Icon-only keeps the cluster inside the UI-001 minimum width of
-         960px. The other Settings entry point is Ctrl/Cmd + , (§11.3). -->
+         960px. The other Settings entry point is Ctrl/Cmd + , (§11.3) —
+         that row is an unserved seam pending the settings window card
+         (D-288): the combo dispatches nothing today. -->
     <button
       type="button"
       class="btn btn-ghost btn-icon"

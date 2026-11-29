@@ -521,15 +521,16 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
 })
 
 describe('the §11.3 Add-project shortcut (T-157)', () => {
-  it('Ctrl+Shift+N and Cmd+Shift+N each run the flow', async () => {
+  it('the shortcut entry runs the flow', async () => {
+    // One entry pin on the test platform's modifier: since T-151 the
+    // Ctrl/Cmd normalization (both platform branches) is the shortcut
+    // layer's own pin (useShortcuts.spec.ts), and the layer fires only
+    // the platform modifier — the old both-modifiers press here would
+    // pin the leniency T-157's direct handler had and the layer drops.
     const shell = await mountShell()
     pressShortcut({ ctrl: true })
     await flushPromises()
     expect(mockState().projects).toHaveLength(5)
-
-    pressShortcut({ meta: true })
-    await flushPromises()
-    expect(mockState().projects).toHaveLength(6)
     expect(shell.find('.app-error').exists()).toBe(false)
   })
 
@@ -589,7 +590,7 @@ describe('the §11.3 Add-project shortcut (T-157)', () => {
       await flushPromises()
       pressShortcut({ ctrl: true })
       await flushPromises()
-      pressShortcut({ meta: true })
+      pressShortcut({ ctrl: true })
       await flushPromises()
       expect(pickCalls).toBe(1)
     } finally {
