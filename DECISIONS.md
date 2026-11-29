@@ -39633,3 +39633,220 @@ states the measured numbers, and the falsification is mutation-verified:
 test by timeout (5614 ms > 5000 ms, 1 failed / 66 passed), restored
 byte-identical. Post-amend checks re-run: all four exit 0, 984 tests
 (+67).
+
+### D-286 — T-386: the store-integer → wire-i32 conversions consolidated to one `wire_i32` spelling — three spellings deleted, the audit-missed fourth copy (headings.rs) folded, the posture (try_from + expect, never a clamp) pinned — 2026-11-28
+
+Problem: T-386's card (the triage of T-121's honest executor note, D-217's
+task). The "store count → wire i32" conversion — specta forbids
+BigInt-style wire types (precision loss; D-138's `wire_count`
+conversion, D-217's chips reading), and the counts this app moves never
+reach the bound, so every site carries the same reasoned-panic posture
+(try_from + expect) — had accumulated three spellings with one semantics
+and different texts: `wire_count(count: i64)` in `commands.rs` (the
+sync-run summary's five counters), the inline
+`i32::try_from(dirty).expect("the active project count fits the wire's
+i32")` in `sync_reads.rs` (the dirty chip), and `wire_position(position:
+i64)` in `commands.rs` (the `instruction_create` receipt's row
+position). Every new read-command site risks a fourth spelling or a
+weakened posture (a silent clamp, an `Err` arm) — the same drift class
+D-274 closed for the D-037 fallback builders.
+
+Audit (grep over `i32::try_from` at the task's base 19d6169): FOUR
+sites, not the card's three — the card's three plus
+`HeadingRecord::from_store`'s inline
+`i32::try_from(item.position).expect("the library row count fits the
+wire's i32 position")` (`headings.rs`, landed with T-330's heading
+lifecycle): the same conversion (a store i64 library row position onto
+the wire's i32), drifted only by its message's wording. Also found and
+ruled out: `progress_count` (`usize` → `u32`, the `sync://progress`
+event wire — a different target type and message tail; the posture's
+u32 twin, ruled a deliberate non-copy by the D-149 method and kept; its
+doc now names [`wire_i32`] as the sibling), and `headings_tests.rs`'s
+`i32::try_from(heading.position).unwrap()` — a test-side oracle
+building an expectation, not a wire conversion (test files are exempt
+from the pin). No integer `as i32` casts exist in shipped code (grep) —
+the silent-truncation spelling never landed.
+
+Readings recorded before coding (rule 1):
+
+- _The fourth copy migrates._ The card's own motivation names exactly
+  this drift ("a new read-command site risks inventing a fourth
+  spelling"); T-378's precedent ruled the audit-missed `dirty_fallback`
+  in ("leaving it would keep exactly the drift class the card names").
+  `headings.rs` is owned by no parallel window (the frozen zones are
+  `backups.rs`, the store's backup module, the bindings, the mock, the
+  frontend). Its message unifies onto `wire_position`'s established
+  sentence ("the library's row count fits the wire's i32") — a
+  panic-path text change only: the Ok path is byte-identical, and no
+  pin holds any of the four labels (grep; the only test touching the
+  site is the headings oracle's own i64→i32 conversion, untouched).
+- _One helper, the domain label as data, the texts verbatim at the
+  call sites._ The helper is `wire_i32(count, domain)` — the body is
+  literally `i32::try_from(count).expect(domain)`, so the call sites
+  keep their exact reasoned-expect sentences (the labels survive
+  verbatim, greppable) and the diagnostics stay subject-specific. The
+  rejected variant — a prefix label plus a centralized " fits the
+  wire's i32" suffix assembled by a `format!` — was declined on two
+  grounds: the helper sits on per-row paths (`HeadingRecord::from_store`
+  maps every library row; the `format!` would allocate a never-read
+  String per item on the hot path), and the message would materialize
+  eagerly on every call for an impossible branch.
+- _The generic source bound (`i32: TryFrom<T, Error = TryFromIntError>`)._
+  The family's sources are two integer kinds: the store's row facts are
+  i64 and the dirty chip's iterator count is usize. Declined
+  alternatives: an `as i64` widening at the usize site (an `as`-cast at
+  a conversion site would be a new silent-truncation spelling — the
+  wire's i32 conversions carry none, grep), an
+  inline `i64::try_from` hop (a remnant spelling against the card's
+  spirit), two typed helpers (the card says ONE). The Error-equality
+  bound keeps the failure mode the single narrowing error every source
+  shares; the body keeps the literal `i32::try_from` spelling, which is
+  what the unity pin scans.
+- _The name `wire_i32`, not the surviving `wire_count`._ The family
+  spans counts (run counters, the dirty chip) and positions (library
+  rows); the name names the mechanical conversion (a store integer onto
+  the wire's i32), the label names the domain. `wire_count` and
+  `wire_position` are deleted — keeping either as a thin alias would
+  falsify the one-spelling claim exactly the way D-274 deleted
+  `storage_fallback` rather than annotating it.
+- _The home is `commands.rs`_, at the former `wire_count` spot: the
+  command layer is the wire conversions' existing house (two of the
+  three spellings lived here; `sync_reads.rs` and `headings.rs` already
+  import from `crate::commands`, so no new coupling direction;
+  `errors.rs` is the error contract's house — a different concern; a
+  new `wire.rs` module for one helper is a new seam, not a convention).
+
+Migration map: the five sync-run summary counters (`commands.rs`,
+`summary_of`), the `instruction_create` receipt's position
+(`commands.rs`), the dirty chip (`sync_reads.rs`), the heading row's
+position (`headings.rs`, `from_store`) — eight production call sites,
+three deleted spellings (`wire_count`, `wire_position`, the headings
+inline). No wire DTO, binding, or mock change: the conversion is
+internal — specta sees the same i32 fields, no bindings regen.
+
+Tests: the helper's behavior pins live at its home, `commands.rs`'s
+inline suite: `wire_i32_answers_the_in_range_store_integer_unchanged`
+(identity over the in-range span from BOTH source kinds — i64 and
+usize literals, the ±i32 boundaries asserted as literals, never
+derived) and `wire_i32_panics_with_the_call_site_label_verbatim`
+(`should_panic` on the exact call-site sentence — the label passthrough
+is pinned behavior). The structural unity pin lives in `ipc_tests.rs`
+(`the_wire_i32_conversion_has_one_spelling_in_the_workspace`, the
+D-274 shape): the D-263 shared reader (`strip_comments`, CRLF-safe)
+over every workspace source (`src`, `crates`, `benches`, `build.rs`)
+with the `*_tests.rs` files exempt, the needle the conversion's
+`i32::try_from` spelling itself — ANY inline reappearance in shipped
+code reddens, whatever its label — asserting exactly one home,
+`commands.rs`, compared as `PathBuf`s (the D-274 round-1 P1-1 class).
+The needle is broad by design: it would also redden a non-wire i32
+narrowing, and that needs a recorded ruling, not a silent inline; the
+pin also guards the helper's own posture — a body rewritten away from
+`i32::try_from` empties the home and reddens.
+
+Mutations, each reverted sha-verified byte-identical: M1 — the dirty
+chip re-inlined (`i32::try_from(dirty).expect(...)` back in
+`sync_reads.rs`) → the unity pin red, its message naming the second
+home (the ТЗ's own drift scenario). M2 — the posture weakened to a
+silent fallback (`match count.try_into() { Ok(n) => n, Err(_) => 0 }`)
+→ BOTH posture-bearing pins red: the panic pin (no panic fires) and
+the unity pin (the `i32::try_from` spelling gone from `commands.rs`);
+the identity pin stays green (the in-range path is preserved — the
+fallback is invisible until the impossible happens, which is exactly
+why two pins hold it). M3 — a call-site label mutated ("the active
+project count" → "the dirty count") → all three pins green: the
+recorded boundary — the labels are prose on the impossible path and
+are NOT pinned per site (eight label pins would be noise); what IS
+pinned is the passthrough mechanic at the helper (M2's panic pin) and
+the one-spelling law (M1). The round-1 label pin below closed this
+boundary for the three production sentences — re-proven as M4.
+
+Battery: `cargo fmt --all -- --check` (exit 0), `cargo clippy
+--workspace --all-targets -- -D warnings` (exit 0), `cargo test
+--workspace -- --test-threads=4` (exit 0, 2339 passed, 0 failed — no
+load-flakes fired this run), `cargo test --doc --workspace` (D-195,
+exit 0) — all CARGO_BUILD_JOBS=2, synchronous, gated on the real exit
+codes.
+
+Honest boundaries: `progress_count` keeps its usize→u32 spelling
+(ruled real — a different wire); the per-site labels on the impossible
+panic path are unpinned (M3's boundary); `headings.rs`'s unified label
+is the one panic-text change in the diff (behavior identical, no
+oracle held the old text).
+
+Follow-ups for the board: none forced by this task; if a future site
+needs a u32 count conversion beyond `progress_count`'s fixed shape,
+widen the family consciously (a `wire_u32` twin or a target-type
+parameter is an owner decision).
+
+Round-1 review addendum (D-286, same task; report
+`/tmp/opencode/t-386/review-r1.md`, opencode-go/deepseek-v4.1-flash —
+verdict ACCEPT WITH FIXES, no P0/P1; 3×P2, 6×P3): the round verified
+the label-survival claim mechanically (every parent-site sentence
+reconstructed from the base, byte-identical except the deliberately
+unified headings label), the posture, the non-copies and the unity
+pin's home; the three new pins plus 15 touched-area tests and fmt
+re-run green by the reviewer. Findings fixed here, all by amend —
+
+- P2-1 (taken): the generic-bound reading claimed "the workspace
+  carries no integer `as` casts" — false in general (the codebase
+  casts freely elsewhere: `items.len() as i64`, logging's `as u64`, …
+  — including this diff's own two files). The true, verified claim is
+  narrower and now stands: no `as i32` exists in shipped code — the
+  wire's i32 conversions never grew the silent-truncation spelling.
+  Reworded in place.
+- P2-2 (taken): the unity pin's spelling blind spot recorded (the
+  pin's comment and this entry's boundaries): the needle holds the
+  literal `i32::try_from` spelling — the same drift spelled
+  `count.try_into().expect(...)` or a fully-qualified
+  `TryFrom::try_from` slips it. Widening the needle was declined (bare
+  `try_into` false-positives on the crates' legitimate conversions —
+  marker_clock's seven alone) and the boundary recorded, the D-274
+  round-1 P2-3 precedent.
+- P2-3 (taken): the card's central promise — the per-site texts
+  survive — had no pin (the helper's should_panic pin passes a
+  synthetic label; M3 recorded that a mutated production label reddens
+  nothing). Closed by a structural label pin in `ipc_tests.rs`
+  (`the_wire_count_labels_survive_verbatim_at_their_call_sites`): the
+  three sentences counted over the shipped sources (comments stripped,
+  `*_tests.rs` exempt) at EXACTLY their migrated counts — 5 (the run
+  counters), 1 (the dirty chip), 2 (the receipt and the heading row) —
+  so a reworded, genericized, or dropped label reddens; a legitimate
+  new site sharing a sentence is a conscious pin bump (the exact-once
+  idiom's exactly-N form; the sentences never overlap — each names a
+  different count class). M3's boundary is closed for the three
+  production sentences; what stays unpinned is a NEW site's prose
+  (the pin forces it through the helper, whose passthrough is pinned).
+- P3s (taken): the identity pin's comment claimed a clamp reddens
+  "here" — false, a clamp is identity over the in-range span (M2's
+  own record); the comment now names the pins a clamp DOES redden;
+  the `size_bytes` citation dropped from the helper doc and the
+  Problem paragraph — the phase-2 `size_bytes` helper is a u64→i64
+  WIDENING (`sync_phase2.rs`) and the D-049 wire `size_bytes` is
+  u32-SATURATING, neither is this posture (D-138's `wire_count`
+  conversion and D-217's chips reading are the true lineage); the
+  headings oracle is i64→i32 (`heading.position` is the store's
+  LibraryItem field), not i32→i32; the helper doc's "every count and
+  position narrows HERE" scoped to the i32-wire family; the exemption
+  rationale reworded (the `*_tests.rs` rule is a FILE-NAME rule — test
+  code inside a scanned file is not exempt; commands.rs's inline suite
+  must never spell the needle); `domain` strengthened to `&'static
+str` — every site passes a literal, and the type makes the rule-8
+  claim compile-time (the review's optional P3, taken as an
+  owner-consistent ruling: the sibling `d037_fallback` keeps `&str`
+  only because a caller passes a derived message).
+- Declined: a second needle for the `try_into` spelling (the noise
+  grounds above; the boundary is recorded instead).
+
+The wire's OTHER integer narrowings, named in the boundaries at the
+round's request: `AddedProject.sort_order` narrows a store i64
+position onto the wire's u32 with a saturating `unwrap_or(u32::MAX)`
+(the D-049 shape — a display order must not panic a list read) and
+`progress_count` is the u32 twin — deliberate different postures
+outside this family.
+
+New mutation for the label pin, reverted sha-verified byte-identical:
+M4 — the dirty chip's label mutated ("the active project count" →
+"the dirty count") → the label pin red (its sentence's count 1 → 0),
+the unity pin unaffected (the site still routes through the helper).
+The battery re-run green after the round's fixes (the counts below
+updated).

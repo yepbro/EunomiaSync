@@ -86,7 +86,7 @@ use eunomia_store::sync_runs::SyncRunStatus;
 
 use crate::commands::{
     SyncRunSummary, dirty_verdict, managed_db, managed_sync_flag, run_error_code_or_none,
-    summary_of,
+    summary_of, wire_i32,
 };
 use crate::db::sync_runs_to_app_error;
 use crate::dirty_recalc::DirtyState;
@@ -229,9 +229,10 @@ async fn sync_status_impl<R: Runtime>(app: AppHandle<R>) -> Result<SyncStatus, A
         is_running,
         last_success_finished_at: last_success,
         last_attempt_partial: last_attempt.is_some_and(|run| run.status == SyncRunStatus::Partial),
-        // The wire's i32 (the sync chips' posture, D-138): a count of
-        // projects, never near the bound.
-        dirty_projects: i32::try_from(dirty).expect("the active project count fits the wire's i32"),
+        // The wire's i32 through the shared `wire_i32` (the sync
+        // chips' posture, D-138): a count of projects, never near the
+        // bound.
+        dirty_projects: wire_i32(dirty, "the active project count fits the wire's i32"),
     })
 }
 

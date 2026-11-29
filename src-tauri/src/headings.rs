@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{activity_log_to_app_error, managed_db};
+use crate::commands::{activity_log_to_app_error, managed_db, wire_i32};
 use crate::db;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
@@ -75,8 +75,11 @@ impl HeadingRecord {
             id: item.id,
             title: item.title,
             level,
-            position: i32::try_from(item.position)
-                .expect("the library row count fits the wire's i32 position"),
+            // The store's i64 row position onto the wire's i32 — the
+            // shared `wire_i32` (T-386; the same reasoned-expect
+            // posture the former inline spelling carried, its text
+            // unified onto the established library-row label).
+            position: wire_i32(item.position, "the library's row count fits the wire's i32"),
             created_at: item.created_at,
             updated_at: item.updated_at,
         }

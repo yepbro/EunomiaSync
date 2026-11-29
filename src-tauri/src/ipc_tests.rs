@@ -1026,6 +1026,140 @@ fn the_two_unreachable_command_arms_route_through_the_shared_fallback_class_only
 }
 
 #[test]
+fn the_wire_i32_conversion_has_one_spelling_in_the_workspace() {
+    // The structural unity pin (T-386, the D-274 one-spelling law
+    // applied to the wire-count conversion, T-378's shape): the
+    // store's i64 narrows onto the wire's i32 through ONE helper,
+    // `commands::wire_i32` — the three per-site spellings it replaced
+    // (`wire_count`, the dirty chips' inline conversion,
+    // `wire_position`) were identical mechanics that drifted only by
+    // their expect labels, and a fourth had already grown in
+    // `headings.rs` by the time the card landed. Arrange & Act: every
+    // workspace `.rs` source (comments stripped — the shared reader,
+    // D-263's CRLF-safe fold). The `*_tests.rs` exemption is the
+    // house's FILE-NAME rule, and this pin's needle text lives in one
+    // — test code inside a SCANNED file is not exempt: commands.rs's
+    // inline suite is scanned and stays green only because it never
+    // spells the needle, so a new oracle there must not write
+    // `i32::try_from` literally. The needle is the conversion's
+    // `i32::try_from` spelling — any inline reappearance of THIS
+    // spelling is the drift class (a re-inlined site, a new spelling
+    // with a fresh label). Recorded blind spot (D-286's boundaries):
+    // the same drift spelled `count.try_into().expect(...)` or a
+    // fully-qualified `TryFrom::try_from` slips the needle — widening
+    // it (bare `try_into` false-positives on the crates' legitimate
+    // conversions) needs a recorded ruling, not a silent edit.
+    // `progress_count`'s u32 twin is a different shape on a
+    // different wire (ruled real in D-286); a non-wire i32 narrowing
+    // would redden this pin too and needs a recorded ruling, not a
+    // silent inline.
+    let files = crate::config_tests::workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let needle = "i32::try_from";
+    let mut home = Vec::new();
+    for file in &files {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("a listed source file must be readable");
+        let stripped = crate::config_tests::strip_comments(&text);
+        let hits = stripped.matches(needle).count();
+        if hits > 0 {
+            home.push((file.clone(), hits));
+        }
+    }
+
+    // Assert: exactly one conversion spelling, and it lives in
+    // `commands.rs` — the command layer, the wire conversions' house
+    // (`sync_reads.rs` and `headings.rs` already import from it).
+    // Compared as `PathBuf`s, never as separator-joined strings — a
+    // Windows checkout builds both sides with `\` and a hardcoded `/`
+    // would redden this pin on the windows-latest leg alone (the
+    // D-274 round-1 P1-1 class).
+    let expected = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("commands.rs");
+    assert_eq!(
+        home,
+        vec![(expected, 1)],
+        "the store-integer → wire-i32 conversion must have exactly one \
+         spelling, `wire_i32` in commands.rs — an inline `i32::try_from` \
+         outside it is the drift class T-386 closed; route the count \
+         through the shared helper instead"
+    );
+}
+
+#[test]
+fn the_wire_count_labels_survive_verbatim_at_their_call_sites() {
+    // The card's central promise (T-386, the round-1 P2-3 fix): the
+    // consolidation must not rewrite the diagnostics — each migrated
+    // site keeps its exact reasoned-expect sentence as the domain
+    // label. The passthrough MECHANIC is pinned behaviorally at the
+    // helper (commands.rs's should_panic pin); THIS pin holds the
+    // production TEXTS themselves, structurally: comments stripped —
+    // the shared reader — over the shipped sources (the `*_tests.rs`
+    // files exempt), each sentence occurring EXACTLY at its migrated
+    // sites' count, so a reworded, genericized, or dropped label
+    // reddens. A legitimate new site sharing a sentence is a
+    // conscious pin bump — the exact-once idiom's exactly-N form
+    // (the sentences never overlap: each names a different count
+    // class).
+    let files = crate::config_tests::workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let mut shipped = Vec::new();
+    for file in &files {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("a listed source file must be readable");
+        shipped.push(crate::config_tests::strip_comments(&text));
+    }
+    for (sentence, expected, site) in [
+        (
+            "a run's project count fits the wire's i32",
+            5,
+            "the sync-run summary's five counters",
+        ),
+        (
+            "the active project count fits the wire's i32",
+            1,
+            "the dirty chip",
+        ),
+        (
+            "the library's row count fits the wire's i32",
+            2,
+            "the instruction_create receipt and the heading row",
+        ),
+    ] {
+        let hits: usize = shipped
+            .iter()
+            .map(|text| text.matches(sentence).count())
+            .sum();
+        assert_eq!(
+            hits, expected,
+            "{site}: the label `{sentence}` must survive verbatim at \
+             exactly its {expected} migrated site(s) — a reworded or \
+             dropped label is the drift class T-386 closed; a new site \
+             sharing the sentence bumps this pin's count consciously"
+        );
+    }
+}
+
+#[test]
 fn the_recovery_gate_is_taken_before_the_recovery_mode_guard() {
     // The order pin (the config_tests.rs style) for the window
     // T-322's round-1 review found (P2-1): the recovery-mode guard is

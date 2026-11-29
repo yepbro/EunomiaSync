@@ -91,6 +91,7 @@
 //! blocking I/O and never run on the async workers, and the tail's
 //! ERR-001 daily copy is a `VACUUM INTO` — a file copy too.
 
+use std::num::TryFromIntError;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1349,8 +1350,9 @@ impl SyncProgressReporter {
 /// consults it from phase 3's blocking-pool closures too.
 type ProgressClock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
 
-/// A `usize` count on the `sync://progress` wire (u32, the
-/// `wire_count` reasoned-panic posture: a run's project count fits).
+/// A `usize` count on the `sync://progress` wire (u32 — the
+/// reasoned-panic posture of [`wire_i32`], its u32 twin on this event
+/// wire: a run's project count fits).
 fn progress_count(count: usize) -> u32 {
     u32::try_from(count).expect("a run's project count fits the wire's u32")
 }
@@ -1969,13 +1971,34 @@ pub(crate) async fn pipeline_refusal<R: Runtime>(
     }
 }
 
-/// The run repository's counter on the wire's integer — the store's
-/// i64 count of projects into specta-safe i32 (BigInt types are
-/// forbidden on the wire to avoid precision loss). A run cannot hold
-/// `i32::MAX` projects; the reasoned-panic posture over that bound
-/// (the phase-2 `size_bytes` shape).
-fn wire_count(count: i64) -> i32 {
-    i32::try_from(count).expect("a run's project count fits the wire's i32")
+/// The one store-integer → wire-`i32` conversion (T-386, the D-274
+/// one-spelling policy — T-378's fallback consolidation applied to the
+/// wire counts): every count and position bound for the wire's i32
+/// narrows HERE, whatever integer the source carries — the store's
+/// row facts arrive as i64, an in-memory count (the dirty chips'
+/// iterator count, D-217) as usize. Specta forbids BigInt-style wire
+/// types (precision loss), and the counts this app moves (a run's
+/// projects, the dirty chips, the library's rows) are nowhere near
+/// the bound, so the posture is the reasoned panic — try_from +
+/// expect (D-138's `wire_count` conversion, D-217's chips reading;
+/// born from T-121's honest note) — NEVER a clamp (a clamp would
+/// silently answer a wrong count on the wire; the panic is the honest
+/// impossible-state answer) and never an `Err` (a display read grows
+/// no failure mode for arithmetic that cannot happen). The
+/// `TryFromIntError` equality bound keeps the failure mode the single
+/// narrowing error every source shares. The `domain` label carries
+/// the call site's own reasoned-expect sentence, so the diagnostics
+/// stay subject-specific and every migrated site keeps its exact
+/// text (the label names a count class, never a stored value — rule
+/// 8's discipline at the label too); `&'static str` makes that
+/// discipline compile-time — every site passes a literal, and a
+/// derived label needs a deliberate conversion. The u32 twin on the
+/// `sync://progress` wire is [`progress_count`].
+pub(crate) fn wire_i32<T>(count: T, domain: &'static str) -> i32
+where
+    i32: TryFrom<T, Error = TryFromIntError>,
+{
+    i32::try_from(count).expect(domain)
 }
 
 /// Which user-shaped stop [`stop_run`] is writing — the journaling
@@ -2191,11 +2214,26 @@ pub(crate) async fn summary_of<R: Runtime>(
                 // i32 — a run cannot hold two billion projects; the
                 // reasoned-panic posture over that bound, the
                 // `size_bytes` shape.
-                projects_total: wire_count(run.projects_total),
-                projects_written: wire_count(run.projects_written),
-                projects_unchanged: wire_count(run.projects_unchanged),
-                projects_skipped: wire_count(run.projects_skipped),
-                projects_failed: wire_count(run.projects_failed),
+                projects_total: wire_i32(
+                    run.projects_total,
+                    "a run's project count fits the wire's i32",
+                ),
+                projects_written: wire_i32(
+                    run.projects_written,
+                    "a run's project count fits the wire's i32",
+                ),
+                projects_unchanged: wire_i32(
+                    run.projects_unchanged,
+                    "a run's project count fits the wire's i32",
+                ),
+                projects_skipped: wire_i32(
+                    run.projects_skipped,
+                    "a run's project count fits the wire's i32",
+                ),
+                projects_failed: wire_i32(
+                    run.projects_failed,
+                    "a run's project count fits the wire's i32",
+                ),
                 details: run.details,
                 projects: rows
                     .into_iter()
@@ -5887,7 +5925,10 @@ async fn instruction_create_impl<R: Runtime>(
             Ok(InstructionCreated {
                 instruction_id: placed.id,
                 variant_id: variant.id,
-                position: wire_position(placed.position),
+                position: wire_i32(
+                    placed.position,
+                    "the library's row count fits the wire's i32",
+                ),
             })
         })
         .await
@@ -6386,13 +6427,6 @@ fn journal_instruction(
     // would pick up its mirroring.
     mirror.record(&entry);
     Ok(())
-}
-
-/// The `AddedProject.sort_order` decision's twin: the store's i64
-/// position on the i32 wire (specta forbids 64-bit integers; the
-/// library's row count always fits — set L is 1 000 items).
-fn wire_position(position: i64) -> i32 {
-    i32::try_from(position).expect("the library's row count fits the wire's i32")
 }
 
 /// Maps a library store failure of the four instruction commands'
@@ -7897,6 +7931,47 @@ mod tests {
                 from.duration_since(start)
             );
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // The wire-count conversion (T-386, D-286): the helper's own
+    // behavior — the identity over the in-range span and the domain
+    // label riding the reasoned panic verbatim. The one-spelling claim
+    // over the workspace is pinned structurally in `ipc_tests.rs`
+    // (the pin's needles must not live in the file they scan).
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn wire_i32_answers_the_in_range_store_integer_unchanged() {
+        // The conversion is total over i32's own span: the source
+        // integer passes through with value and sign untouched, from
+        // BOTH source kinds the sites use (the store's i64 row facts,
+        // the in-memory usize count). The boundaries are asserted as
+        // literals, never derived (the suite's
+        // mutation-honesty trick). A posture change to a clamp or a
+        // saturating conversion stays green HERE by design — a clamp
+        // is identity over the in-range span — and reddens the panic
+        // pin and the unity pin instead (D-286's M2).
+        assert_eq!(wire_i32(0_i64, "test"), 0);
+        assert_eq!(wire_i32(41_i64, "test"), 41);
+        assert_eq!(wire_i32(2_147_483_647_i64, "test"), 2_147_483_647);
+        assert_eq!(wire_i32(-2_147_483_648_i64, "test"), -2_147_483_648);
+        assert_eq!(wire_i32(41_usize, "test"), 41);
+        assert_eq!(wire_i32(2_147_483_647_usize, "test"), 2_147_483_647);
+    }
+
+    #[test]
+    #[should_panic(expected = "the domain label rides the panic verbatim")]
+    fn wire_i32_panics_with_the_call_site_label_verbatim() {
+        // The posture's diagnostic contract: the panic message opens
+        // with the CALL SITE's own sentence (`expect` prefixes it; the
+        // `TryFromIntError` detail follows), so a genericized or
+        // reworded label reddens here — the subject-specific
+        // diagnostic is pinned behavior, not prose.
+        wire_i32(
+            2_147_483_648_i64,
+            "the domain label rides the panic verbatim",
+        );
     }
 
     // -----------------------------------------------------------------------
