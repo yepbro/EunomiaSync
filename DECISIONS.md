@@ -41104,3 +41104,149 @@ taken by this amend):
   derivation re-orders stably (main first, alternatives in their
   order), the comments are true again, and the make-main pins assert
   the moved row (M18's guard). Reading 8 records the rule.
+
+### D-292 — The Activity display-stage label mapper: the D-119 RENDER half landed before the window, the legacy `project.changed` rows mapped by the exact details form, and the genuine rows left to their own display — 2026-11-28
+
+Problem: T-249 closes D-119's tracked RENDER half. The T-078-era
+journal rows — `project.changed`, no entity columns, a
+`{"path":…}` details cell — still render as a project change
+attributable to no object (D-106's recorded cost), and the Activity
+window (T-213) that would host the fix is not started. The card
+allows the mapping "in the window or before it"; the display
+contract itself had three open readings: what the mapper's output
+form is, exactly which rows the legacy discriminator catches, and
+what the genuine `project.changed` display is.
+
+Solution: a standalone display-stage mapper before the window, the
+D-119 literal as the discriminator, and a two-variant label union
+the window consumes when T-213 lands.
+
+- _The reading: a pure mapper in its own module, consumed by the
+  window later._ `src/components/activity/entry-label.ts` exports
+  `activityEntryLabel(entry: ActivityEntry): ActivityEntryLabel` —
+  a total function from the `activity_list` wire row
+  (`src/bindings.ts`, imported, never forked) to a display
+  descriptor: the exclusion-removed variant (catalog key + the path
+  param) or the raw-action variant (the row's own `object.verb`
+  string, today's skeleton display). The window rewiring stays
+  T-213's job; the mapper carries no Vue and no window state, so
+  its tests are pure-function tests plus one catalog-resolution
+  leg. The module placement follows the `app-error-actions.ts`
+  precedent (a mapping table beside its consumer's family, tested
+  against the real catalog).
+- _The discriminator: the D-119 literal, verbatim._ A row is a
+  legacy exclusion removal iff `action === "project.changed"` AND
+  both entity columns are null AND `details` parses to exactly the
+  one-key `{"path": <string>}` form. The form check is exact — not
+  "has a path key": the Rust `Details` vocabulary (verified in
+  `crates/eunomia-store/src/action_log.rs`, `to_json`) puts a
+  `path` key into `Details::File` (`{"path":"…"}`, the legacy and
+  new exclusion shape) but ALSO into `Details::Failure`
+  (`{"code":…,"path":…?}`), and `Details::Bulk` is
+  `{"changed":N}` — the genuine `project.changed` producers write
+  entity-attributed rows with no details (`project_update`,
+  `project_relink`) or the bulk form with no entity
+  (`projects_reorder`), so every genuine row fails the literal and
+  keeps its own display. The action check rides the literal too:
+  another action carrying a path-form details cell with no entity
+  (no current producer writes one, so the pin is a drift guard) is
+  NOT renamed — only the two exclusion families map.
+- _The new rows map natively._ `action === "exclusion.removed"`
+  (D-119's member, entity `(exclusion, id)`) with the same exact
+  path form yields the SAME descriptor — same key, same param
+  shape — so legacy and new rows render one understandable label.
+  An exclusion row whose details do not parse to the path form
+  (no current producer; the honest-degradation reading) falls back
+  to the raw-action variant: the display never fabricates a path.
+- _The label carries the path (the card's "with the path")._ The
+  catalog key is `activity.action.exclusionRemoved` = "Exclusion
+  removed: {path}" in `src/locales/en/activity.json` (the file is
+  this task's zone; the `i18n` merge needs no change). The key
+  literal is exported as `EXCLUSION_REMOVED_KEY` and typed
+  `satisfies CatalogKey`, so a catalog rename fails `vue-tsc` in
+  the mapper — the same two-gate typo story the i18n module
+  records.
+
+Tests: `entry-label.spec.ts` — the legacy row (the D-119 literal
+shape, entity columns null, the canonical `{"path":…}` text) maps
+to the exclusion-removed descriptor whose `t()` rendering is the
+catalog literal; the new-shape row maps to the deep-equal SAME
+descriptor (the acceptance criterion's "one understandable label");
+the three genuine `project.changed` near-misses (entity-attributed
+with no details; the bulk form; a path-with-extra form) and the
+other-action drift guard stay raw-action; a malformed-details
+exclusion row falls back to raw-action. Mutations each red at
+exactly its own guards, each reverted byte-identical (sha-verified,
+`cmp`): M1 the legacy arm dropped → 4 red (the two legacy oracles,
+the same-label pin that consumes the legacy descriptor, the
+`_Deserialize` twin); M2 the native arm dropped → exactly the
+same-label pin; M3 the exact one-key form loosened to "has a path"
+→ exactly the path-with-extra pin; M4 the action half dropped
+(details-only discrimination) → the two action-half pins
+(`backup.created` with a real entity; the entity-less unknown-action
+drift guard); M5 the honest fallback replaced by a fabricated
+`path ?? ''` label → 7 red (the three genuine `project.changed`
+pins, the four degradation cases); M6 the path param taken from the
+wrong column → 4 red (every path-carrying label assertion). No
+mock, fixture, binding, or Rust change — the fixtures are typed
+literals in the spec (the brief's rule), and cargo is not part of
+this task's battery.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES
+— 0×P0/P1, 1×P2, 3×P3, report /tmp/opencode/t-249/review-r1.md;
+all four taken by this amend):
+
+- P2-1 (the entity conjunct of the D-119 literal had no
+  falsification — no fixture combined `project.changed` + entity
+  columns + the one-key path cell, so the mutant dropping the
+  conjunct reddened nothing): the entity-half pin added as a
+  three-case `it.each` (both columns; only the kind; only the id —
+  each half of the conjunct caught), recorded below as M7.
+- P3-1 (the degradation battery rode only the native family and
+  no cell hit the parsed-null guard — removing it throws on a
+  `'null'` cell instead of degrading): the battery grew the
+  `'null'` and bare-string cells plus the legacy family's own
+  malformed case, recorded below as M8.
+- P3-2 (`{"path":""}` passed the string check and rendered a
+  blank-path label): accepted on the strict reading — the label
+  promises the path, so an empty string is unusable path data and
+  degrades like absent data (`path.length > 0`), recorded below
+  as M9.
+- P3-3 (comment typo: `` `{"path"}` `` for the JSON form): fixed.
+
+The battery extended: M7 the entity conjunct dropped → exactly the
+three entity-half cases red; M8 the parsed-null guard removed →
+exactly the JSON-null cell red (the throw); M9 the empty-path guard
+removed → exactly the empty-path cell red. Each revert
+byte-identical (`cmp`). Spec now 21 tests.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES —
+0×P0/P1, 1×P2, 3×P3, report /tmp/opencode/t-249/review-r2.md;
+all four taken by this amend):
+
+- P2 (the commit message still described the pre-amend record —
+  14 tests, 1129 passed, M1–M6 — while the commit carried the
+  round-1 fixes and D-292 recorded M1–M9): the message re-amended
+  to the post-round-2 truth (22 tests, 1137 passed, +22, the
+  battery and both rounds' dispositions) — rule 11 applies to the
+  permanent change record too.
+- P3-1 (the `backup.created` fixture called it THE other
+  `Details::File` producer, but `sync_phase4`'s written-result
+  rows also carry `Details::File` with a project entity): reworded
+  to "one of", and the second real producer
+  (`sync.project_result`, entity = project) added as a second
+  action-half fixture.
+- P3-2 (the path-with-extra fixture was a hybrid no producer
+  writes, while its comment cited `Details::Failure`): the cell
+  replaced with the real Failure form `{"code":…,"path":…}`; M3
+  re-verified red on it.
+- P3-3 (the `typeof`/`Array.isArray` guards are subsumed by the
+  one-key check — arrays and strings key by index, never "path" —
+  so no mutation of them could redden anything): the guards
+  dropped to the honest minimal form (`parsed === null` is the
+  only throw risk, kept and M8-falsified); the array/primitive
+  battery cases stay as honest-degradation behavior examples.
+
+The battery re-verified after the fixture changes: M3 → exactly
+the Failure-form test red; M4 → the six action-half/entity-half
+cases red; M8 and M9 unchanged. Spec now 22 tests; full suite 1137.

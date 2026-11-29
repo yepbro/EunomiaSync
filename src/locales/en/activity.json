@@ -28,6 +28,9 @@
     "tableCaption": "Activity log: time, action, project or path, result",
     "colTime": "Time",
     "colAction": "Action",
+    "action": {
+      "exclusionRemoved": "Exclusion removed: {path}"
+    },
     "colObject": "Project / path",
     "colResult": "Result",
     "empty": "Nothing matches the current filters.",
