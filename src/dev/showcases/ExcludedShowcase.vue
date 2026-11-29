@@ -1,13 +1,14 @@
 <script setup lang="ts">
-// DEV showcase (T-366): the excluded-paths window (PRJ-013…018) with
-// the seed's demo list — path, the human-readable reason badge and
-// the "Added <date>" stamp, each row ending in the inert Remove
-// action.
+// DEV showcase (T-167): the excluded-paths window (PRJ-013…018) LIVE
+// over the mock — the window reads its own `exclusions_list` on mount
+// (D-310 reading 1), so the gallery stages no rows: the fixture
+// world's exclusions are the demo list (the T-214/D-303 showcase
+// parity posture). Remove is the real flow: the confirm, the command,
+// the re-read.
 import { useI18n } from 'vue-i18n'
 import ExcludedPathsDialog from '../../components/projects/ExcludedPathsDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
-import { exclusions } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
@@ -17,7 +18,7 @@ const dialog = useDialog<
   AppDialogs['projects.excluded']['payload'],
   AppDialogs['projects.excluded']['result']
 >()
-dialog.show({ rows: exclusions })
+dialog.show()
 </script>
 
 <template>

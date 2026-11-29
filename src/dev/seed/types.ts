@@ -87,15 +87,18 @@ export type PreviewBlock =
   | { readonly kind: 'list'; readonly items: readonly string[] }
 
 /*
- * The projects family's shapes (T-366): the archived projects and the
- * exclusions — all DATA shapes for the seed only (the real wire types
- * arrive through src/bindings.ts). The scan walk's end-state stand-ins
- * left with T-158: the live window's rows are mapped from the wire
+ * The projects family's shapes (T-366): the archived projects — all
+ * DATA shapes for the seed only (the real wire types arrive through
+ * src/bindings.ts). The scan walk's end-state stand-ins left with
+ * T-158: the live window's rows are mapped from the wire
  * (./../../components/projects/scan-mappers), and the demo-walk data
  * has no consumer (D-295 reading 10). The Backups-tab row shape
  * (BackupRow, below) left its demo data with T-164: the tab reads its
  * own page through the paged `backups_list` (D-308); the type stays
- * only for the payload contract's legacy field.
+ * only for the payload contract's legacy field. The exclusions shapes
+ * (ExcludedPath/ExclusionReason) left with T-167: the window reads
+ * its own `exclusions_list` (D-310 reading 1) and the wire's
+ * `ExclusionEntry` is the row shape.
  */
 
 /**
@@ -121,19 +124,6 @@ export type ArchivedProject = {
   /** The "Archived <date>" display stamp (the demo's rendered string). */
   readonly archivedAt: string
   readonly origin: ProjectOrigin
-}
-
-/** The §6.2 `project_exclusions` reason enum (DDL mirror). */
-export type ExclusionReason = 'removed_scanned' | 'manual'
-
-/** One excluded-path row (demo EXCLUSIONS, DDL shape: path, reason,
- * created stamp; app.js ~4271). The badge wording is catalog copy
- * keyed by `reason`. */
-export type ExcludedPath = {
-  readonly path: string
-  readonly reason: ExclusionReason
-  /** The "Added <date>" display stamp. */
-  readonly addedAt: string
 }
 
 /**

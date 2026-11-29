@@ -17,10 +17,12 @@ export type RemoveExclusionResult = 'cancel' | 'remove' | 'close'
 // its projects can be added as usual (the demo's composition,
 // app.js ~4336). The path arrives through the payload — required
 // since T-149: the mock-up's static "Placeholder." fallback is gone,
-// a caller always names the path (the dev gallery's showcase passes
-// the seed's demo exclusion). No behavior: Cancel/Remove are the
+// a caller always names the path — the live window passes the served
+// row's path, the dev gallery's standalone showcase a literal demo
+// path (T-167; the seed module retired with the window's card). No
+// behavior: Cancel/Remove are the
 // form's method="dialog" return values, re-emitted as the typed
-// result; the removal flow is a behavior card's.
+// result; the removal flow is the window's behavior card's.
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'

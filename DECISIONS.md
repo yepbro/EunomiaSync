@@ -46259,3 +46259,287 @@ the send gate removed the harmful consequence and the arm is pinned
 as-is. Final state: ONE commit, the checks all exit 0 (lint,
 format:check, typecheck, test — 1513 passed / 60 files), no cargo —
 the diff touches no Rust. The record is closed.
+
+### D-310 — T-167: the Excluded paths window goes live — the D-10 list reads its own `exclusions_list`, Remove confirms through the window's own chain (UI-010) and the confirmed removal re-reads the served list, the focus rule is the demo's index rule, and the seed's exclusions module retires — 2026-11-29
+
+The requirement (D-10, PRJ-013…018, UI-002, UI-010): the "Excluded
+paths" window shows the excluded rows — the path, a human-readable
+reason badge ("Removed by archiving" / "Added manually") and the date —
+with a Remove action that requires confirmation, and after a row is
+deleted the focus stays inside the dialog. The T-366 skeleton rendered
+the seed's demo list with an inert Remove; the entry point (the
+settings "Updates and About" link buttons, DEF-001/D-10) is T-209's,
+not landed, so the window ships without a production opener (the
+recorded deferral; the component tests and the DEV showcase drive it).
+
+Readings chosen (Rule 1, recorded before implementation):
+
+- **(1) The fetch is the window's own; the registry payload goes
+  void.** The settings link names no data — a rows-carrying payload
+  would make the opener fetch what only this window renders. The
+  window runs `exclusions_list` on mount (the D-308 tab reading 1:
+  one fetch per opening — the dialog is mount-on-demand, T-149, so
+  every opening is a fresh read) and the `projects.excluded` contract
+  entry in app-dialogs.ts becomes `Dialog<void, 'close'>` (the
+  ActivityDialog posture: the window is self-contained). The
+  re-fetches are TOKEN-GUARDED (the round-1 P2-1 correction, dated:
+  see the review paragraph below — the "no generation gate … the two
+  fetches are sequential by construction" dismissal that stood here
+  described the landing as that round found it and was factually
+  wrong about the second removal; the corrected fetch runs the
+  HistoryDialog's `listRequest` idiom with both arms guarded).
+  The states are the house posture: `listLoaded` flips on the first
+  settled read either arm (the D-303 round-1 P3-2 — an empty `rows` is
+  not a fact yet), the empty sentence needs `listLoaded && !loadFailed
+&& rows.length === 0` (the D-308 loadFailed split — the empty claim
+  never renders over a failed read), and the §7.10 envelope renders in
+  the window's BaseModal error region (UI-011) — this window has no
+  save, so the region is the window's own, shared by the read and the
+  removal (the HistoryDialog shape), a fresh intent clearing it. No
+  loading line: the HistoryDialog's minimal list shape — a
+  "Loading…" announcement would fire on every post-removal refetch;
+  the claims are gated instead.
+
+- **(2) The removal's confirmation strategy is the RE-READ, not a
+  client fold.** `exclusion_remove` answers nothing (D-283's family
+  census: `heading_delete`, `items_move`, `exclusion_remove` are the
+  unit answers — nothing to fold). After a confirmed removal the
+  window re-runs `exclusions_list` (the T-195 restore reading 6's
+  reload arm: the SERVED list is the truth; a splice fold would claim
+  a state the wire never confirmed) — the list is screen-sized (the
+  bindings' own note: the list is exactly the screen's data), so the
+  re-read is one cheap query. The last good list stays under a failed
+  removal or a failed re-read; the refusal's envelope surfaces in the
+  window's error region and touches nothing (the D-299 reading 5).
+
+- **(3) The focus rule is the demo's own index rule** (app.js ~4346:
+  the row now at the removed row's index, else the first remaining,
+  else Close — the D-282 archived-window family oracle in the T-166
+  spec), evaluated against the RE-READ's row list, not a DOM capture:
+  unlike the T-195 restore (whose surviving row element was captured
+  at intent time), the removed row's element dies, so the intent
+  captures the identity AND its index (the D-299 reading 8 shape —
+  the payload carries the display fact, the flow owns the identity).
+  The last row's removal hands focus to the Close button; a refused
+  removal leaves the focus where the confirm's close-restore put it —
+  the refused row's own button (the T-166 refusal test's pin).
+
+- **(4) The badge's unknown-reason arm is the demo's own degrade.**
+  The wire types `reason` as the stored spelling of the §6.2 CHECK
+  vocabulary; the two known members map to catalog wording, a foreign
+  literal renders verbatim (the prototype's `EXCLUSION_REASONS[
+x.reason] ?? x.reason` — the display never fabricates, the
+  entry-label posture). The CSS modifier class rides the raw literal
+  (a class name, not copy); unknown members take the neutral chip
+  look. The badge test stages the foreign literal through a spy that
+  replaces one `exclusionsList` answer with a legal wire row carrying
+  it — the mock's fixtures can never produce one (the CHECK), and the
+  staged answer is the wire's own shape, not a test twin of the
+  component.
+
+- **(5) The date is the calendar day: `formatDate`** (date-only, the
+  backups tab's own date-column precedent in settings-backups.ts) in
+  the mock-up's "Added {date}" wrap. UI-020's always-with-the-zone
+  rule binds TIME renderings; a date-only stamp shows no time
+  (formatDate's own contract). Production omits the options (system
+  locale/zone); the pure mapper accepts `formatOptions` so tests pin
+  exact literals (the D-308 mapper precedent). The mapper
+  (excluded-views.ts) preserves the wire's served order (oldest
+  first — a client re-sort would mask a wire lie), maps id/path/reason
+  verbatim, and formats the date.
+
+- **(6) The keying and the seed's fate.** Rows key by the wire `id`
+  (the removal's address; the skeleton's path key predates the wire).
+  The confirm dialog's payload keeps carrying the path (the display
+  fact the confirmation names); the flow owns the id and the index,
+  captured at intent time. The verdict watcher treats `null` as the
+  show() reset, never a verdict (the D-299 round-2 P1 lesson; the
+  two-cycle test removes two rows in one window session). The seed's
+  exclusions module and its two types (`ExcludedPath`,
+  `ExclusionReason`) die with their last consumers — the dying-plan
+  pattern (T-164's seed/backups.ts, D-303's history module); the DEV
+  showcase re-points to the live window over the mock's real fixture
+  exclusions (the T-214/D-303 showcase parity posture), the confirm's
+  standalone showcase passes a literal demo path. The `projects.
+archived` kind stays byte-identical — it is T-166's payload-driven
+  window, not this card's.
+
+The entry point stays deferred: the settings link buttons are T-209's;
+the wiring lands there (rule 11 — no production opener exists to
+document, the DEV gallery is the live surface until then).
+
+Tests (the house battery over the REAL mock; spies record the call and
+stage scenarios, never replace the happy path): excluded-views.spec.ts
+NEW, 4 pins — the field mapping with the pinned date literal under an
+explicit locale+zone, the served order preserved, the empty list, the
+stamp is date-only (no time/zone text); ExcludedPathsDialog.spec.ts
+NEW, 17 pins — the row facts over the real fixture (path verbatim,
+both badge wordings, the "Added <date>" stamp, the wire's oldest-first
+order, the aria-label repeating the path, the enum-named badge
+classes), the loading-first claims over a gated fetch (nothing claimed
+until the wire speaks), the empty sentence over a settled zero list,
+the §7.10 refusal in the region with the empty claim hidden, the quiet
+posture over a non-envelope rejection, the unknown-reason degrade
+through the staged answer, the AC literal (Remove opens the confirm
+and sends NO command; Cancel and the confirm's own Esc send nothing;
+the confirmed removal calls `exclusionRemove` with THAT row's id — the
+second row's intent addressing the second id, not the first), the
+re-read serving the list minus the row (the real mock state moved),
+the focus rule (the same-index row after a middle removal; Close after
+the last row's removal; `activeElement` pinned inside the window with
+the button focused before the click — the D-299 round-0 lesson), the
+removal refusal (a stale id — the real mock's E_VALIDATION, staged by
+removing the row from the store while the confirmation sat open —
+renders in the region, the rows stay, the focus is back on the row's
+button), the non-envelope removal rejection marking nothing, the
+two-cycle pin (two removals in one session — the null-guard lesson),
+the confirm's text naming the row's path, the close contract, and the
+opening-focus fact.
+
+One more recorded reading, forced by the battery (rule 4 at work):
+**the OPENING focus is the Close action — the demo's own literal**
+(app.js ~4323 focuses `exCloseBtn` on open) and, structurally, this
+window's BaseModal opening contract lands on the same control: the
+list is the window's own mount fetch, so at showModal() time the
+not-yet-loaded dialog's first focusable IS Close. The deviation from
+the archived window's first-row reading (D-282) is the fetch posture —
+that window receives its rows through the payload before the opening.
+The pin waits for the settled rows before asserting, so the assertion
+is not a race artifact: the focus stays on Close after the list
+renders, and nothing in the window moves it.
+
+Mutation battery (each red at its named oracle, then restored
+byte-identical — cmp + sha256, cp-from-pristine, the snapshot itself
+re-verified consistent before the clean re-run): M1 the confirm gate
+dropped (Remove sends immediately) → 9 reds, every confirm/AC test;
+M2 the removal's id swapped for the first row's → exactly the
+addressing pin; M3 the re-read dropped (a client splice instead) →
+the re-read pin + the two focus pins (the splice's stale DOM breaks
+the demo rule the re-read's patching satisfies); M4 the explicit
+focus dropped → exactly the two focus pins; M5 the focus index
+off-by-one → exactly the same-index pin (the aria-label catch — the
+off-by-one fell into the first-remaining fallback); M6 the empty
+arm's Close hand-off dropped → exactly the last-row pin; M7 the null
+guard dropped from the verdict watcher → exactly the two-cycle pin;
+M8 the loadFailed split dropped → the refusal-state and quiet-posture
+pins; M9 the badge map's wordings swapped → exactly the badge pin;
+M10 the degrade arm fabricating a wording → exactly the degrade pin;
+M11 the date formatter swapped to formatDateTime → both date pins;
+M12 the order re-sorted newest-first → the order pin + the
+order-dependent component pins. Process incident, self-inflicted and
+caught by the verify step (the D-294/D-299 discipline at work): M3's
+first run went green because the mutation edit and the M2 restore-cp
+ran CONCURRENTLY and the cp clobbered the mutation before the run —
+the pre-run content check the battery's own discipline requires
+exposed it, and the re-applied M3 reddened as recorded. Mutations and
+restores are strictly sequential from here (the working rule now
+states it: never batch a restore-cp with the next mutation edit).
+
+ROUND-1 REVIEW (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0/P1, 2×P2, 3×P3; the reviewer re-ran the read-only battery green
+(1531/63), reproduced M1/M4/M5/M7 independently on a throwaway copy,
+checked the demo's focus rule and degrade verbatim against app.js,
+and demonstrated the P2-1 interleaving live; report
+/tmp/opencode/t-167/review-r1.md):
+
+- P2-1 TAKEN IN FULL — reading 1's dismissal of a generation gate was
+  FACTUALLY WRONG, corrected here by Rule 11 (the sentence above
+  described the landing as this round found it; the correction is
+  dated and stands): "sequential by construction" covered the mount
+  read vs the FIRST re-read only — the removal flow's confirm closes
+  while its re-read is still in flight, so a SECOND removal can start
+  and re-read before the first settles, and the unguarded fetch let a
+  stale answer land last, resurrecting rows the wire no longer
+  serves (the reviewer demonstrated the resurrection in a throwaway
+  copy). The fix is the HistoryDialog's `listRequest` idiom: a read
+  generation token in `fetchList`, BOTH arms guarded — a stale
+  success writes nothing and a stale failure cannot bury a fresh
+  success either; the component header's "no generation gate"
+  paragraph re-trued. Two regression pins stage the interleaving:
+  the stale re-read answer (a gate holding the pre-removal list,
+  released after the second removal's fresh re-read) and the stale
+  re-read FAILURE (a gate resolving a refusal after the fresh
+  success) — the envelope tests prove the failure machinery, these
+  pins prove the token. Mutations M13 (the success-arm guard
+  dropped) and M14 (the catch-arm guard dropped) each redden exactly
+  its pin; the pristine snapshot was re-taken after the accepted
+  fixes (the D-304 rule) before both runs. The reviewer's proposed
+  alternative (an in-flight `removing` ref making the row buttons
+  inert for the flow's duration) was DECLINED with cause: it adds a
+  new interaction state (dead controls) to solve what the token
+  solves, and its "no confirm a row being removed" bonus would mask
+  the stale-id refusal path the window is required to survive
+  honestly (the refusal posture is a tested behavior here).
+- P2-2 TAKEN — RemoveExclusionDialog.vue's header still claimed the
+  showcase "passes the seed's demo exclusion"; the file is in this
+  card's granted zone (the confirm dialog skeleton), so the sentence
+  is re-trued directly (the window passes the served row's path, the
+  standalone showcase a literal demo path) and no forced-deviation
+  record is needed.
+- P3-1 TAKEN — `focusAfterRemoval` now runs after an explicit
+  `await nextTick()` with the comment: the re-read's rows write
+  triggers the re-render on the next tick, and the focus lookup
+  needs the patched list, not a scheduler accident (the archived
+  window's explicit-tick precedent). Behavior-neutral (the pins were
+  already green), robustness-only.
+- P3-2 TAKEN — a pin for the failed re-read after a SUCCESSFUL
+  removal: the envelope renders in the region, the last good list
+  stays (the removed row still rendered — the honest stale screen
+  until a read succeeds), the focus rule lands inside the window on
+  the still-rendered row's button — a real rendered control, not a
+  phantom DOM node (the focus consequence the reviewer asked to be
+  recorded is this sentence), the store moved underneath (the
+  assertion reads the served truth back through the oracle read),
+  and a later retry is a fresh intent whose stale-id refusal the
+  refusal posture (already pinned) handles.
+- P3-3 TAKEN on all three facts — the gated-fetch test retitled to
+  what it proves ("claims nothing before the read settles, then
+  renders the served rows"; the id-keying claim it could not carry
+  is pinned behaviorally by the focus test's element identity after
+  the refetch); the vacuous `expect(served).toHaveLength(3)` dropped
+  from the non-envelope removal test; the quiet-read test's settle
+  predicate no longer pre-true (it settles on the read having gone
+  out and drains the rejection before asserting the silence, with
+  the comment naming why no DOM predicate can exist there — the
+  quiet posture renders nothing by design).
+
+Checks after the fixes, all exit 0: lint, format:check, typecheck,
+vitest 1534 passed / 63 files (the two new suites now carry 24; the
+count reflects the round-1 additions — the round-2 fix grows one pin
+in place, keeping the suite at 20 window tests). No cargo — the diff
+touches no Rust file.
+
+ROUND-2 REVIEW (the next different model,
+opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0/P1/P2, 1×P3; the
+reviewer re-ran the whole read-only battery green (1534/63), verified
+EVERY round-1 fix landed and correct (independently re-ran M13/M14 on
+a throwaway copy — each reddens exactly its interleaving pin), the AC
+and two-cycle pins genuine, the states posture, the zone guard and
+rule 11 all passing; report /tmp/opencode/t-167/review-r2.md):
+
+- P3-1 TAKEN — the degrade arm's plain-object `REASON_KEYS[reason]`
+  walked `Object.prototype`: a foreign reason literal naming a
+  prototype member (`__proto__`, `constructor`, `toString`) resolved
+  to a non-undefined junk value and reached `t()`, which threw
+  (vue-i18n code 17) and aborted the window's render — the exact
+  opposite of reading 4's verbatim-degrade contract. The reviewer
+  demonstrated the throw on a throwaway copy; reachability is low
+  today (the §6.2 CHECK narrows the enum) but the wire type is a
+  blind string and a widened enum is exactly how this arrives. The
+  fix is the activity-catalog precedent: the own-property
+  `hasOwnProperty.call` guard before the lookup, with the comment
+  naming the attack; the degrade pin stages a second row whose
+  reason IS `__proto__` beside the existing foreign literal,
+  asserting both render verbatim. Mutation M15 (the guard dropped —
+  plain indexing restored) reddens exactly the hardened pin; the
+  pristine snapshot was re-taken after the fix (the D-304 rule)
+  before the run, restored byte-identical.
+
+Checks after the round-2 fix, all exit 0: lint, format:check,
+typecheck, vitest 1534 passed / 63 files (the two new suites carry
+24; one pin hardened in place). No cargo — the diff touches no Rust
+file. No third round per the house rule; no open findings.
+
+Checks gate on real exit codes (PIPESTATUS/$?, never a piped tail);
+cargo is not run — the diff touches no Rust file. Review rounds append
+to this entry and the commit message by amend.

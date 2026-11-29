@@ -21,8 +21,9 @@
 // types are TYPE-ONLY (they vanish from the production bundle — the
 // payload shapes describe real IPC data as their cards wire them:
 // the settings kind carries the T-160 settings view-model, the
-// archived/excluded kinds still carry the skeleton's seed stand-ins
-// until their read-surface cards).
+// archived kind still carries the skeleton's seed stand-in until its
+// backend gap closes; the excluded kind went void with T-167 — the
+// window reads its own `exclusions_list`, D-310 reading 1).
 import { inject, type Component, type InjectionKey } from 'vue'
 import AboutDialog from '../about/AboutDialog.vue'
 import InstructionEditorDialog from '../library/InstructionEditorDialog.vue'
@@ -31,7 +32,7 @@ import ExcludedPathsDialog from '../projects/ExcludedPathsDialog.vue'
 import ProjectSettingsDialog from '../projects/ProjectSettingsDialog.vue'
 import type { Dialog } from './useDialog'
 import type { Dialogs } from './useDialogs'
-import type { ArchivedProject, BackupRow, ExcludedPath } from '../../dev/seed'
+import type { ArchivedProject, BackupRow } from '../../dev/seed'
 import type { ProjectSettingsFacts } from '../projects/settings-facts'
 
 /** The five windows' payload→result contracts, keyed by kind. */
@@ -41,9 +42,12 @@ export interface AppDialogs {
     payload: { readonly rows: readonly ArchivedProject[] }
     result: 'close'
   }
-  /** "Excluded paths" — the settings link (§6.2 project_exclusions). */
+  /** "Excluded paths" — the settings link (§6.2 project_exclusions).
+   * The window is self-contained since T-167 (D-310 reading 1): it
+   * reads its own `exclusions_list` on mount, so the opening carries
+   * no data (the ActivityDialog void-payload posture). */
   'projects.excluded': {
-    payload: { readonly rows: readonly ExcludedPath[] }
+    payload: void
     result: 'close'
   }
   /** "About" — the settings section's link (UPD-005, REL-004). */
