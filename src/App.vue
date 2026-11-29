@@ -57,12 +57,14 @@
 // this component is the OWNER passing the seams. The landed rows:
 // Add project (Ctrl/Cmd+Shift+N — T-157's flow; T-157's own direct
 // keydown handler was absorbed into the layer per D-285's boundary
-// record) and Search (Ctrl/Cmd+F — the toolbar's real input focused;
-// the filtering behavior is T-180's). The pending rows' windows are
+// record), Search (Ctrl/Cmd+F — the toolbar's real input focused;
+// the filtering behavior is T-180's) and Help (F1 — T-214, the
+// window below; the row is ungated: it opens on top of an open
+// dialog, the spec's own sentence). The pending rows' windows are
 // their own cards' (the boundary record: DECISIONS.md, D-288 and
 // useShortcuts.ts's header): New instruction the library card's,
-// Run sync the sync panel card's, Settings and Help their windows'
-// cards. Esc is no row of the table: BaseModal's owned Esc flow
+// Run sync the sync panel card's, Settings the settings window's
+// card. Esc is no row of the table: BaseModal's owned Esc flow
 // (D-260) is the "Close window" row's implementation.
 //
 // The scan flow (T-158, PRJ-002/005, NFR-015, S2): this component is
@@ -92,6 +94,8 @@ import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue
 import ScanDialog from './components/projects/ScanDialog.vue'
 import ActivityDialog from './components/activity/ActivityDialog.vue'
 import type { ActivityDialogResult } from './components/activity/ActivityDialog.vue'
+import HelpDialog from './components/help/HelpDialog.vue'
+import type { HelpResult } from './components/help/HelpDialog.vue'
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
@@ -181,6 +185,13 @@ const startScanEntry = (): void => {
 const activityDialog = useDialog<void, ActivityDialogResult>()
 const openActivity = (): void => activityDialog.show(undefined)
 
+// The Help window (T-214, HLP-001…005): the same shell-local owner
+// posture (D-306 reading 1). The toolbar's "?" button is the UI-001
+// entry and F1 the §11.3 row — both land here; the window renders
+// the app-resources registry through markdown_preview on its own.
+const helpDialog = useDialog<void, HelpResult>()
+const openHelp = (): void => helpDialog.show(undefined)
+
 // The §11.3 dispatch (T-151): the layer owns the gate; this component
 // passes only the seams. The toolbar's template ref serves the search
 // seam (the input's focus is the toolbar's own expose).
@@ -189,6 +200,7 @@ useShortcuts({
   actions: {
     search: () => toolbar.value?.focusSearch(),
     addProject: startAddEntry,
+    openHelp,
   },
 })
 
@@ -262,6 +274,7 @@ const SELECTED_ROWS = 0
       :selected-count="SELECTED_ROWS"
       @add-project="startAddEntry"
       @open-activity="openActivity"
+      @open-help="openHelp"
     />
 
     <!-- The flows' region (T-157/T-158, UI-011): the ONE
@@ -335,6 +348,13 @@ const SELECTED_ROWS = 0
          the Esc semantics; while it is open the §11.3 gate
          suppresses the shortcuts. -->
     <ActivityDialog v-if="activityDialog.open" :dialog="activityDialog" />
+
+    <!-- The Help window (T-214, HLP-001…005): the shell-local owner
+         (D-306 reading 1). Opened by the toolbar's "?" (UI-001) and
+         the ungated §11.3 F1 row — it stacks onto an open dialog per
+         the spec's own sentence; BaseModal's stacked registry owns
+         the Esc semantics. -->
+    <HelpDialog v-if="helpDialog.open" :dialog="helpDialog" />
 
     <!-- The manual-add flow's own windows (T-157): the flow owner's
          locals per the T-149 owner rule (none is a registry kind).

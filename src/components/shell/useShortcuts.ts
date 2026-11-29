@@ -73,9 +73,10 @@
 // - `openSettings` → pending the settings window card: the window's
 //   controls are inert and its payload feeding is unwired (it is not an
 //   app-registry kind yet).
-// - `openHelp` → pending the help window card: the payload type is a
-//   DEV-seed stand-in (HelpArticle from src/dev/seed), and production
-//   must not import the seed (the T-212 boundary).
+// - `openHelp` → LANDED (T-214): App.vue binds the Help window's
+//   owner (useDialog) — the row dispatches its show(). The window
+//   renders the app-resources registry (the seed is not a
+//   production fact — the T-212 boundary, D-306 reading 2).
 import { onBeforeUnmount, onMounted } from 'vue'
 import { useAnyDialogOpen } from '../ui/BaseModal.vue'
 
@@ -98,7 +99,8 @@ export type ShortcutActions = {
   readonly runSync?: ShortcutAction
   /** Settings — Ctrl/Cmd+, (ungated: opens on top). Pending its card. */
   readonly openSettings?: ShortcutAction
-  /** Help — F1 (ungated: opens on top). Pending the help window card. */
+  /** Help — F1 (ungated: opens on top). Landed: the Help window's
+   * show() (T-214). */
   readonly openHelp?: ShortcutAction
 }
 

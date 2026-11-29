@@ -408,17 +408,32 @@ describe('the shell’s §11.3 rows through the real App (T-151)', () => {
   })
 
   it('the pending rows stay inert at the shell: no window, no stolen key', async () => {
+    // The pending set shrank with T-214: F1 is the Help window's row
+    // now (it opens the window and the app claims the key) — its
+    // landed side is the shell test below. The remaining pendings:
+    // New instruction, Run sync, Settings.
     const shell = await mountShell()
     const events = [
       press('n', { ctrl: true }),
       press('Enter', { ctrl: true, shift: true }),
       press(',', { ctrl: true }),
-      press('F1'),
     ]
     await flushPromises()
     expect(shell.findAll('dialog.modal')).toHaveLength(0)
     for (const event of events) {
       expect(event.defaultPrevented).toBe(false)
     }
+  })
+
+  it('the F1 row opens the Help window at the shell (T-214 lands the row)', async () => {
+    const shell = await mountShell()
+    const event = press('F1')
+    await flushPromises()
+    await flushPromises()
+    // The window opened over the real corpus's render batch — and
+    // the app acted, so the keydown is the app's (preventDefault).
+    expect(shell.findAll('dialog.modal')).toHaveLength(1)
+    expect(shell.get('h2').text()).toBe('Help')
+    expect(event.defaultPrevented).toBe(true)
   })
 })

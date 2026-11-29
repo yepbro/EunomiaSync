@@ -44870,3 +44870,353 @@ passed; report /tmp/opencode/t-170/review-r2.md). Disposition:
   round-2 amend — the body now states +13/1333/M1–M10 and the
   PRECAUTIONARY framing with the exact numbers. No repository file
   changed for this finding (documentation hygiene only).
+
+### D-306 — T-214: the Help window goes live — the F1 row and the toolbar "?" open it, the articles are Markdown app resources rendered through `markdown_preview`, the client search shows the live "N of M articles match" counter and highlights in the list and the text, the selection survives reopening — 2026-11-29
+
+Problem: the T-367 skeleton renders the seed's typed-block corpus with
+an inert search input (the query came from the payload; no filtering,
+no counter update, no highlights). The card makes F1 (the D-288
+pending row) and the UI-001 toolbar entry open the window, builds the
+production article source the card names (Markdown in the app
+resources, HLP-005), renders through the same preview command
+(markdown_preview, T-056/D-15/SEC-005), and lands the HLP-001 search:
+client-side matching, highlights in the list and the text, the live
+counter announced to screen readers, the empty state with the open
+article staying, the selection surviving reopening, the search
+resetting on open.
+
+Readings (rule 1; each open to more than one reading on the card or
+in the skeleton's stand-ins):
+
+1. **The window's owner is App.vue, not the app-dialogs registry.**
+   The D-302 reading 1 posture verbatim: the registry is other
+   families' enumerated contract and a shared-file edit under four
+   parallel tasks is a merge hazard; the ScanDialog/ActivityDialog
+   precedent puts the Help window on the local `useDialog` owner
+   pattern. App.vue creates the dialog state, the toolbar's "?"
+   button (the UI-001 entry) emits `open-help`, and the §11.3 F1 row
+   dispatches through useShortcuts' existing `openHelp` seam — the
+   actions-table binding is the owner's (D-288's pending-row record).
+   The row is ungated already (Help opens on top of an open dialog,
+   the spec's own sentence). useShortcuts.ts gets a COMMENT-ONLY
+   truthing edit (its openHelp bullet describes the payload as a
+   DEV-seed stand-in pending the help card — false after this card);
+   the runtime table and seam are untouched. Recorded as a forced
+   consequence (rule 10/11): the file is not a frozen zone, and a
+   doc that names the retired payload would lie.
+
+2. **The payload retires to void; the articles are the card's own
+   production resources.** The skeleton's HelpPayload carried the
+   seed's typed corpus; T-151's recorded note forbids production
+   importing the seed. The production source is the card's literal
+   reading: Markdown files as app resources (HLP-005 "stored in the
+   app resources as Markdown … updated together with the app"),
+   bundled through Vite's `?raw` glob (`import.meta.glob('./articles/
+*.md', { query: '?raw', import: 'default', eager: true })` — the
+   mechanism verified working under the installed vite 8.3.8 /
+   vitest 4.1.12 with a scratch probe before adoption, rule 2). The
+   files live at `src/components/help/articles/NN-slug.md`; the
+   numbered slugs make the glob's lexicographic key order the
+   HLP-001 list order. The registry (`articles.ts`) parses each
+   file: the first `# ` line is the title, the rest is the body — a
+   file without one throws at import naming the path (our own
+   content; loud beats silently missing). The seed's typed-block
+   module (dev/seed/help.ts, the HelpBlock/HelpArticle types, the
+   index re-export) loses its last consumer and deletes — its own
+   recorded fate in types.ts ("die together with the seed when the
+   remaining skeleton surfaces convert"); the corpus's CONTENT
+   re-materializes as the production .md resources, restoring the
+   frozen prototype's inline emphasis the seed had dropped (backticks,
+   bold — markdown is the native carrier now) and keeping the seed's
+   two-paragraph reduction for the six stub articles (the content
+   cards T-216…218 complete them). The DEV showcase renders the REAL
+   window over the production resources (the T-213 posture), its
+   query arm driving the window's real search input.
+
+3. **The render path is the runtime `markdown_preview` command — the
+   card's primary reading; build-time rendering declined.** No
+   faithful build-time access to the Rust pipeline exists: a vite
+   plugin would shell cargo (fragile, cross-platform CI cost) or
+   re-implement pulldown-cmark+sanitization in JS (a divergence risk
+   against the card's own "same command" requirement). ALL articles
+   render through ONE batched, idempotent ensure at window mount,
+   cached at module scope for the session: a second call joins the
+   in-flight batch; a settled batch answers from the cache (the
+   corpus is session-immutable app content — a reopen triggers no
+   IPC). The batched reading is what makes the demo's corpus rule
+   portable: the demo pre-renders every article at load and searches
+   `textContent` of the RENDERED body ("HLP-001: match on the title
+   or the rendered body text" — the demo's own comment, the oracle);
+   matching over raw markdown instead would count matches the reader
+   never sees (link targets, fence markers) and lie in the counter.
+
+4. **The rendered HTML surfaces through the ONE v-html owner.**
+   MarkdownPreview.vue is the single v-html in src/ (the D-265
+   confinement, source-scanned both directions) and its header
+   already names the help surface among its consumers. The help pane
+   hands it the sanitized html. The D-15 warnings BLOCK is suppressed
+   for the help window via a new optional `showWarnings` prop
+   (default true — the editor's callsites unchanged): the warnings
+   are the draft-authoring aid, the help corpus is shipped content —
+   a warning there is a content bug, guarded by the registry's
+   fence-balance test (the one real warning kind), not reader-facing
+   UI; MarkdownWarnings' clean-text hint ("No Markdown warnings.")
+   would otherwise sit under every article. The pane renders no
+   wrapper box of its own — `.ie-preview` (global via main.css's
+   instruction-editor.css import) IS the article body box, so the
+   skeleton's duplicate `.help-article` typography section retires.
+
+5. **The search highlight and corpus are string twins of the demo's
+   DOM operations (JS never ported, D-206 — the behavior ported).**
+   `htmlPlain` (tags stripped, the escaper's five entities decoded)
+   is the corpus — the demo's textContent twin; `markHtml` (the
+   sanitized html tokenized into tags and text runs, matching text
+   runs mark-wrapped through splitMark) is the TreeWalker's twin.
+   Matches are never highlighted across element boundaries — the
+   demo's own recorded rule — and such occurrences still match the
+   filter (the demo's comment). Security posture: markHtml's input
+   is the already-sanitized pipeline product (the same trust
+   MarkdownPreview extends); it inserts ONLY `<mark>` tags around
+   slices of that input — no decode, no reinterpretation — so the
+   v-html confinement stays MarkdownPreview's alone and the help
+   components add none.
+
+6. **The two HLP-001 sentences split their owner by construction.**
+   "The selected article survives reopening" — module scope (the
+   D-302 reading 9 posture: the dialog unmounts on close, so the
+   singleton ref is the survival; the demo's own behavior: "the last
+   article stays selected"). "The search resets when the window
+   opens" — a per-mount local ref starting '' (the reset falls out
+   of the mount). The selection's fallback rule is the demo's:
+   filtered out of the match set → the first match shows; zero
+   matches → the open article stays (HLP-001, UI-012).
+
+7. **The milliseconds posture: no loading or error surface, claims
+   gate on readiness.** The bindings contract puts the render in the
+   milliseconds range and makes no `Err` reachable (the
+   EditorTextTabs precedent: a rejection leaves the previous state
+   standing, the catch is the documented no-op). While a corpus's
+   batch is in flight, the search input is disabled and the counter
+   shows only the at-rest "All N articles" (registry-true,
+   render-independent) — the window never claims "N of M match" over
+   an incomplete corpus (the D-302 P2-1 claims posture); after the
+   batch settles the input enables. Reopens over a warm cache never
+   see the gate.
+
+8. **The help corpus is the search's and the window's own fixture
+   seam.** The dialog takes an OPTIONAL `articles` prop (default the
+   production registry): the DEV showcase passes nothing (the real
+   corpus — the honest preview), the dialog tests inject a small
+   fixture corpus so behavior pins stay content-independent against
+   the content cards' evolving article texts; the production
+   registry itself is tested directly against HLP-001's minimum-set
+   sentence (the eight named articles, the spec literal as the
+   independent oracle).
+
+Solution: `src/components/help/articles.ts` + `articles/*.md` (the
+registry), `useHelpWindow.ts` (the module-scope render cache and the
+batched ensure), the rewritten HelpDialog.vue (void payload, the live
+search, the counter, the fallback and survival rules), highlight.ts's
+htmlPlain/markHtml twins, the MarkdownPreview showWarnings prop, the
+AppToolbar emit, the App.vue bindings (the F1 seam + the entry), the
+seed's help module deletion and the showcase re-point.
+
+(Battery, review rounds and dispositions appended below as they land.)
+
+Mutation battery (rule 4; each red at its named oracle on the final
+tree unless noted, each restored byte-identical — cmp + sha256, the
+pristine snapshot sha-guarded in /tmp/opencode/t-214/):
+
+- M1 the two articles' titles swapped → articles.spec's minimum-set
+  order test (+ the §6.9-punctuation arm) red. M2 the title parse
+  accepts any heading depth → the deeper-heading throw test red.
+  M3 htmlPlain's entity decode dropped → highlight.spec's decode
+  test red. M4 markHtml's mark wrap dropped → highlight.spec ×4 +
+  the dialog's body-highlight test red. M5 markHtml's tag tokenizer
+  dropped (a naive whole-string split) → exactly the attribute test
+  red. M6 the list click dead → the AC-click, the fallback and the
+  reopen tests red. M7 the counter's n/m swapped → the counter test
+  (+ the corpus-decode and zero-match arms) red. M8 aria-live
+  dropped → exactly the counter-announcement test red. M9 the query
+  hoisted to module scope (the reset dies) → the reopen test red
+  (the held-promise gate test reddened too — the stale query leaks
+  into its 'All 3' rest claim). M10 the selection hoisted out of
+  module scope → exactly the reopen test red. M11 the fallback
+  dropped → exactly the fallback test red. M12 the empty state's
+  hidden condition flipped → exactly the zero-match test red.
+  M13a REMOVING the `ready.value ||` early-return stayed GREEN — a
+  real finding, not a masked oracle: the line was dead redundancy
+  (the todo filter is the same predicate — the renders cache — and
+  the behavior test cannot and should not distinguish two
+  implementations of one behavior), so the redundancy was REMOVED
+  from the code and the mutation re-aimed at the real gate. M13b
+  the todo filter dropped (a warm reopen re-renders) → exactly the
+  reopen test's idempotence pin red. M14 :show-warnings="false"
+  dropped → exactly the warnings-suppression test red. M15
+  :disabled="!ready" dropped → exactly the held-promise gate test
+  red. M16 the openHelp seam unbound in App.vue → the
+  useShortcuts.spec F1 shell test + App.spec's F1 test red. M17 the
+  toolbar emit dropped → the AppToolbar pin + App.spec's toolbar
+  test red.
+
+Checks on the final tree, all exit 0 (gated on the real status):
+lint (0 errors; the 11 warnings are other files' pre-existing
+baseline), format:check, typecheck, test 1415 passed / 56 files
+(+41 tests / +3 files over the pristine base — the base measured
+1374/53 by stash-verified run, not from T-213's stale message
+count). One flake recorded per the T-380 precedent: MatrixGrid.spec's
+flow-placement header test timed out once mid-battery under
+back-to-back full-suite load, green on its own rerun and in the
+consecutive full-suite run, file untouched. No cargo — the card
+touches no Rust file (stated, not run).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, synchronous,
+report /tmp/opencode/t-214/review-r1.md): ACCEPT WITH FIXES — 0×P0,
+0×P1, 2×P2, 5×P3. Dispositions:
+
+- **P2-1 ACCEPTED — Enter in the search closed the window.** The
+  search input is the one text input inside the method="dialog"
+  form whose Close button is a submit button: an unprevented Enter
+  implicitly submits and closes the dialog over the user's query
+  (the reviewer reproduced the mechanism in Chromium on identical
+  markup; the suite was green because no test pressed Enter). Fixed
+  with the house idiom (ConfirmDialog's): `@keydown.enter.prevent`
+  on the input, the Close button's native submit intact; pinned by
+  a new test (a real keydown from the input: the keydown is
+  prevented AND the native dialog stays open AND the query
+  survives); mutation M18 (the prevent dropped) reddens exactly it.
+- **P2-2 ACCEPTED — markHtml could split an entity spelling.** The
+  run tokenizer split only on tags, so a query that is a substring
+  of `&lt;`/`&amp;`/… ("lt", "amp", "t", "39") put a <mark> INSIDE
+  the entity: the spelling renders as visible text and the marked
+  characters are ones the reader never sees — a divergence from the
+  TreeWalker oracle too (the demo sees decoded text and can never
+  split an entity). Fixed: entities are ATOMIC tokens in markHtml —
+  each text run is split into entity tokens and literal chunks,
+  splitMark runs on the literals only. The boundary rule's entity
+  twin recorded: a query overlapping an entity's spelling filters
+  (the decoded corpus contains it) but never highlights. The
+  double-escaped arm pinned too (`&amp;lt;` is VISIBLE text whose
+  chars mark). Mutation M19 (the atomicity dropped — a naive
+  whole-run split) reddens exactly the new test.
+- **P3-1 ACCEPTED** — App.spec's readiness wait selected the
+  TOOLBAR's search input (never disabled): a dead gate with a false
+  comment. The selector is scoped to the window's input
+  (`.help-body input[type="search"]`) and the comment corrected.
+- **P3-2 ACCEPTED** — the fallback showed the first match but left
+  the stored selection, so clearing the query snapped back to the
+  pre-search article while the demo repoints its selection variable.
+  The fallback now MOVES the module-scope selection (a watch on the
+  match set re-points it at the first match; zero matches move
+  nothing — the open article stays), and the pin extends to the
+  clear-the-query arm (the demo parity the reading 6 wording
+  claimed). Mutation M20 (the watch removed) reddens exactly the
+  extended test.
+- **P3-3 ACCEPTED** — the registry test pinned an EXACT eight-title
+  set while HLP-001 says "minimum set" (a legal ninth article would
+  redden it), and the demo-spelling oracle qualification was missing
+  from reading 8. The test now pins the eight as an ORDERED PREFIX
+  plus the floor length; reading 8's wording amended below.
+- **P3-4 DECLINED with cause (recorded)** — a single failed render
+  would keep the search gate shut for the mount. The contract makes
+  Err unreachable today (the recorded reading 7 posture, the
+  EditorTextTabs precedent), and the alternative — searching over a
+  partially-landed corpus — is exactly the claims lie the gate
+  exists to prevent: the counter's "N of M match" would be computed
+  over fewer bodies than M names. The honest wedge is the gate; the
+  consequence is now stated in reading 7's wording.
+- **P3-5 DECLINED with cause (recorded)** — the at-rest counter says
+  "All N articles" while the AC's literal names only the under-query
+  form; that wording is the demo's own (`helpSearchHint`) and the
+  recorded reading 7's. Stated in reading 7's amendment; no change.
+
+Amended readings (the review's qualifications folded in): reading 7
+— the readiness gate is per-batch and its consequence is explicit: a
+failed render keeps the corpus incomplete and the gate shut until a
+fresh mount (honest over search-enabled-with-a-lying-count);
+" All N articles" at rest is the demo's own at-rest wording — the
+AC's literal names the under-query form. Reading 8 — the HLP-001
+set is a FLOOR pinned as an ordered prefix; the titles' spelling is
+the frozen prototype's (the spec's list is its shorthand).
+
+Round-1 mutations (each red at its named oracle, restored
+byte-identical — cmp + sha256 over the pristine-round1 snapshot):
+M18 the Enter prevent dropped → exactly the Enter test red. M19 the
+entity atomicity dropped (a naive whole-run split) → exactly the
+entity test red. M20 the fallback watch removed → exactly the
+extended fallback test red.
+
+A PROCESS INCIDENT recorded (the D-294/D-297 precedent): during the
+M18 verification the restore reached for `git checkout --` on
+HelpDialog.vue (the brief forbids it) — the file was COMMITTED by
+then, so the checkout restored the PRE-fix committed version and
+destroyed the round-1 fixes in that file (the mutation's red had
+already been captured in the log). The fixes were re-applied by
+hand, the file cmp/sha-verified against a fresh snapshot, the help
+suite green; every subsequent restore went through the cp-from-
+snapshot path. No other file was touched by the slip.
+
+Checks after the round-1 fixes, all exit 0: lint (0 errors, the same
+11 pre-existing warnings), format:check, typecheck, test 1417
+passed / 56 files twice consecutively (+2 the Enter and fallback-
+parity tests, +1 the entity test; the earlier one-off unattributed
+failure on the first post-fix run went green on both consecutive
+reruns — recorded per the T-380 precedent).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash-free, synchronous, report
+/tmp/opencode/t-214/review-r2.md): ACCEPT — 0×P0/P1/P2, three
+non-blocking P3 notes. All five round-1 fixes re-verified as real
+and mutation-catchable; no residue of the checkout incident in
+HelpDialog.vue; the seed boundary, the v-html confinement, the
+batched idempotent render, the frozen zones, the styling boundary,
+the i18n usage and the commit-message-vs-tree claims all re-checked.
+Dispositions:
+
+- **P3-R2-1 ACCEPTED — decoded-character queries never highlighted
+  in the body.** The reviewer was right that the round-1 entity twin
+  documented a fidelity GAP as if it were a rule: the corpus decodes,
+  so a query containing an escapable character ("<script") filtered
+  the article in while the body showed no highlight, where the
+  demo's decoded text nodes WOULD highlight it. Fixed: markLiterals
+  now matches on the run's DECODED view (a token map — entity
+  spellings carry their decoded character), the match spans are
+  found there, an entity token the span touches is wrapped WHOLE
+  (the spelling never splits), literal tokens contribute exactly
+  their in-span slices, and consecutive touching pieces come back as
+  ONE <mark> group; no decoded match → byte-identical. The existing
+  entity-atomicity and double-escaped arms keep their exact
+  expectations (re-traced); the new arm pins `<script` and a bare
+  `<`. Mutation M21 (the match view reverted to the escaped text)
+  reddens exactly the new test. Round-1's "the boundary rule's
+  entity twin" wording is superseded by this fix.
+- **P3-R2-2 DECLINED with cause (recorded)** — the readiness gate's
+  native disabled removes the input from the screen-reader path for
+  the gate's duration. The gate is a first-open-only milliseconds
+  flash (the bindings contract; a warm reopen never sees it), and
+  the reviewer's own note says nothing announces readiness even with
+  a focusable input; disabled is the truthful affordance for "not
+  usable yet". The honest-alternative proposal (readonly +
+  aria-disabled) adds surface for no announcement gain. Reading 7
+  owns the tradeoff; noted here.
+- **P3-R2-3 ACCEPTED — the parser's CRLF trim lie.** The doc comment
+  (and the round-1 reading of the parse) said leading blank lines
+  are trimmed, but `/^\n+/` misses a CRLF body's leading `\r\n` (no
+  shipped file affected — all eight are LF). Fixed to
+  `/^[\r\n]+/`; a CRLF arm added to the parse tests. Mutation M22
+  (the trim reverted to LF-only) reddens exactly it.
+
+Round-2 mutations: M21 → exactly the decoded-match test red; M22 →
+exactly the CRLF test red. Both restores byte-identical (cmp +
+sha256 against the pristine-round2 snapshot). One restore slip
+during M21's first pass — the snapshot cp failed (missing parent
+directories) and the mutated file stayed live; caught immediately by
+the restore's own failure output, the correct code re-applied by the
+inverse one-line sed, verified by the suite, and the snapshot taken
+BEFORE the M22 rerun. No repository file lost.
+
+Checks on the final tree, all exit 0: lint (0 errors, the 11
+pre-existing warnings), format:check, typecheck, test 1419 passed /
+56 files twice consecutively (+2: the decoded-match arm and the CRLF
+arm; one further unattributed single-test failure under back-to-
+back load went green on both consecutive reruns — the T-380
+precedent). No cargo — the card touches no Rust file.

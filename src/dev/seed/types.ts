@@ -74,9 +74,11 @@ import type { ProjectColor } from '../../lib/project-colors'
  * EDITOR's Preview tab no longer rides this type: it renders
  * markdown_preview's real output since T-190 (D-265), and the
  * editor's own sample (preview.ts) was removed with it; this type
- * (and HelpBlock) die together with the seed when the remaining
- * skeleton surfaces convert. The seed data rides the same DEV-only
- * branch as the rest of the bundle.
+ * dies together with the seed when the remaining skeleton surfaces
+ * convert (HelpBlock/HelpArticle left with T-214 — the help
+ * articles are app-resources Markdown now, D-306 reading 2). The
+ * seed data rides the same DEV-only branch as the rest of the
+ * bundle.
  */
 export type PreviewBlock =
   | { readonly kind: 'heading'; readonly level: 2 | 3 | 4; readonly text: string }
@@ -156,25 +158,8 @@ export type BackupRow = {
  * wire → view-model boundary); the demo DATA stays in ./sync.ts. The
  * activity display types left with T-213: the live window serves the
  * wire rows (src/bindings.ts) and the component's own vocabulary
- * (src/components/activity/activity-catalog.ts).
+ * (src/components/activity/activity-catalog.ts). The help corpus's
+ * typed blocks (HelpBlock/HelpArticle) left with T-214: the articles
+ * are app-resources Markdown now (src/components/help/articles/,
+ * D-306 reading 2).
  */
-
-/**
- * One typed block of a help article's body (the FAQ is Markdown in the
- * real app — HLP-005; the demo mini renderer's block vocabulary): a
- * section heading (the demo's `####`, an h4 under the pane's h3), a
- * paragraph, a fenced code block, or a list (`ordered` picks ol/ul).
- * Paragraph and list texts are plain strings — the demo's inline
- * Markdown emphasis (backticks, bold) is not modeled.
- */
-export type HelpBlock =
-  | { readonly kind: 'heading'; readonly text: string }
-  | { readonly kind: 'paragraph'; readonly text: string }
-  | { readonly kind: 'code'; readonly text: string }
-  | { readonly kind: 'list'; readonly ordered: boolean; readonly items: readonly string[] }
-
-/** One help article (HLP-001…005): the title and its typed body. */
-export type HelpArticle = {
-  readonly title: string
-  readonly body: readonly HelpBlock[]
-}

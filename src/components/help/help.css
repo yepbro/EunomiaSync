@@ -1,12 +1,17 @@
 /*
- * Help modal (T-367, HLP-001…004): the mock-up's section
- * (docs/prototype/styles.css 2770–2967) ported with the theme-token
- * swap applied (the swap table lives in DECISIONS.md, D-206/D-211;
- * the reference's muted and faint text tokens both map to
- * `--ink-muted`, its text token to `--ink`, its strong-border token
- * to `--line`). The empty state rides the ported `.hist-empty`
- * (src/components/library/history.css, T-365's section); the article's
- * body typography mirrors the editor preview's ported rules.
+ * Help modal (T-367 layout, T-214 behavior; HLP-001…004): the
+ * mock-up's section (docs/prototype/styles.css 2770–2967) ported
+ * with the theme-token swap applied (the swap table lives in
+ * DECISIONS.md, D-206/D-211; the reference's muted and faint text
+ * tokens both map to `--ink-muted`, its text token to `--ink`, its
+ * strong-border token to `--line`). The empty state rides the ported
+ * `.hist-empty` (src/components/library/history.css, T-365's
+ * section). The article body box is the SHARED `.ie-preview`
+ * ruleset (instruction-editor.css — the D-15 preview surface
+ * MarkdownPreview renders into; T-214's `.help-article` duplicate
+ * typography section retired with the seed-block renderer, D-306
+ * reading 4): this file keeps the panes, the host that lets
+ * `.ie-preview` flex and scroll, and the help-specific mark cue.
  *
  * The mock-up's class names are kept (the porting rule).
  */
@@ -123,75 +128,24 @@
   line-height: 1.3;
 }
 
-.help-article {
+/* The host hands the pane's height to the shared .ie-preview box
+   (flex: 1 1 auto + overflow-y there) so the article body is the
+   scroller, like the editor preview (D-306 reading 4). */
+.help-article-host {
   flex: 1 1 auto;
+  min-inline-size: 0;
   min-block-size: 0;
-  overflow-y: auto;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 10px 14px;
-}
-
-.help-article p {
-  margin: 0 0 8px;
-}
-
-.help-article h3,
-.help-article h4,
-.help-article h5,
-.help-article h6 {
-  margin: 12px 0 6px;
-  line-height: 1.3;
-}
-
-.help-article h3 {
-  font-size: 14px;
-}
-.help-article h4 {
-  font-size: 13px;
-}
-.help-article h5,
-.help-article h6 {
-  font-size: 12.5px;
-}
-
-.help-article ul,
-.help-article ol {
-  margin: 0 0 8px;
-  padding-inline-start: 22px;
-}
-
-.help-article li {
-  margin: 2px 0;
-}
-
-.help-article pre {
-  margin: 0 0 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  overflow-x: auto;
-}
-
-.help-article code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-}
-
-.help-article :not(pre) > code {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 1px 4px;
+  display: flex;
+  flex-direction: column;
 }
 
 /* Search matches (HLP-001) in the list titles and the article body:
    the accent-soft background is the cue, the text color stays --ink
-   for AA contrast in both themes */
+   for AA contrast in both themes. The body's marks live inside the
+   shared .ie-preview box — scoped to the help host, the editor and
+   file previews render no marks. */
 .help-item mark,
-.help-article mark {
+.help-article-host mark {
   background: var(--accent-soft);
   color: var(--ink);
   border-radius: 2px;

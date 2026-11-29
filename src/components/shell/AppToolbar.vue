@@ -7,12 +7,14 @@
 // classes are the mock-up's (docs/prototype/index.html 67–158); the
 // Activity/Settings glyphs are the ICONS markup facts app.js injects
 // in the demo (app.js ~2590), inlined here as plain template SVG.
-// One behavior since T-157: "+ Add project" emits `add-project` (the
-// shell owns the flow), and since T-151 the search input exposes its
-// focus (`focusSearch`, the §11.3 Ctrl/Cmd+F seam — the shell's
-// shortcut layer focuses this real input); since T-213 the Activity
-// button emits `open-activity` (the shell owns the window). Every
-// other control renders inert — the wiring belongs to its own card.
+// Wired controls: "+ Add project" emits `add-project` (T-157, the
+// shell owns the flow), the Activity button emits `open-activity`
+// (T-213), and since T-214 the "?" button emits `open-help` (the
+// shell owns the window — the UI-001 entry; F1 is the §11.3 second
+// entry, the same shell binding). Since T-151 the search input
+// exposes its focus (`focusSearch`, the §11.3 Ctrl/Cmd+F seam — the
+// shell's shortcut layer focuses this real input). Every other
+// control renders inert — the wiring belongs to its own card.
 import { useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Project } from '../../stores/projects/types'
@@ -26,16 +28,17 @@ defineProps<{
   readonly selectedCount: number
 }>()
 
-// The wired controls (T-157, T-213): "+ Add project" emits (the
+// The wired controls (T-157, T-213, T-214): "+ Add project" emits (the
 // shell owns the manual-add flow — the pick, the command, the
-// offers), and the Activity button emits `open-activity` (the shell
-// owns the window's dialog state — the T-149 owner rule, D-302
-// reading 1). The search input exposes its focus for the shell's
-// shortcut layer (T-151): the filtering behavior stays the search
-// card's (T-180). The other controls stay stubs: the filter/toggle
-// wiring is the search card's, New instruction the library card's,
-// Settings/Help their windows' cards.
-const emit = defineEmits<{ 'add-project': []; 'open-activity': [] }>()
+// offers), the Activity button emits `open-activity` and the "?" Help
+// button emits `open-help` (the shell owns those windows' dialog
+// state — the T-149 owner rule, D-302 reading 1 / D-306 reading 1).
+// The search input exposes its focus for the shell's shortcut layer
+// (T-151): the filtering behavior stays the search card's (T-180).
+// The other controls stay stubs: the filter/toggle wiring is the
+// search card's, New instruction the library card's, Settings its
+// window's card.
+const emit = defineEmits<{ 'add-project': []; 'open-activity': []; 'open-help': [] }>()
 
 /** The search input (the `id="search"` markup fact, by template ref). */
 const searchInput = useTemplateRef<HTMLInputElement>('search-input')
@@ -148,14 +151,16 @@ const { t, n } = useI18n()
       {{ t('shell.toolbar.newInstruction') }}
     </button>
 
-    <!-- Help (HLP-001): ghost button, the last toolbar button per the
-         §11.1 sketch (…[Activity] [Settings] [?]); the other entry
-         point is F1 (§11.3) -->
+    <!-- Help (HLP-001, T-214): ghost button, the last toolbar button
+         per the §11.1 sketch (…[Activity] [Settings] [?]); the other
+         entry point is F1 (§11.3) — both bind to the shell's window
+         owner in App.vue -->
     <button
       type="button"
       class="btn btn-ghost"
       :title="t('shell.toolbar.helpTitle')"
       :aria-label="t('shell.toolbar.helpLabel')"
+      @click="emit('open-help')"
     >
       {{ t('shell.toolbar.help') }}
     </button>

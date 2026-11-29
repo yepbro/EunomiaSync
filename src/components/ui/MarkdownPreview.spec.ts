@@ -85,6 +85,30 @@ describe('MarkdownPreview — the render surface (SEC-005)', () => {
     expect(body(wrapper).text()).toBe('')
     expect(body(wrapper).findAll('*')).toHaveLength(0)
   })
+
+  it('renders the html alone when showWarnings is false (the help surface, T-214)', () => {
+    // D-306 reading 4: the help window's corpus is shipped content —
+    // the warnings block (its clean-text hint included) is the
+    // editor's authoring aid, not reader-facing UI. Falsifiable both
+    // ways: the block's absence is pinned here, and removing the
+    // prop's default reddens the untouched editor tests above.
+    const wrapper = mount(MarkdownPreview, {
+      global: { plugins: [i18n] },
+      props: { html: '<p>Body only.</p>', warnings: [], showWarnings: false },
+    })
+    mounted.push(wrapper)
+    expect(body(wrapper).text()).toBe('Body only.')
+    expect(wrapper.find('.ie-warnings').exists()).toBe(false)
+  })
+
+  it('renders the warnings block when showWarnings is explicitly true', () => {
+    const wrapper = mount(MarkdownPreview, {
+      global: { plugins: [i18n] },
+      props: { html: '<p>Clean.</p>', warnings: [], showWarnings: true },
+    })
+    mounted.push(wrapper)
+    expect(noWarningsHint(wrapper).attributes('hidden')).toBeUndefined()
+  })
 })
 
 describe('MarkdownPreview — the warnings (D-15, non-blocking)', () => {

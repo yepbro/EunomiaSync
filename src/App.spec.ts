@@ -315,3 +315,54 @@ describe('App — the Activity window opens from the toolbar (T-213)', () => {
     expect(query?.offset).toBe(0)
   })
 })
+
+describe('App — the Help window opens from F1 and the toolbar (T-214)', () => {
+  const attached: VueWrapper[] = []
+
+  afterEach(() => {
+    for (const shell of attached.splice(0)) shell.unmount()
+  })
+
+  async function openAndSettled(shell: VueWrapper): Promise<void> {
+    await flushPromises()
+    await flushPromises()
+    // The corpus's render batch: the search gate lifts when the
+    // articles have landed (the settled window is the pin). The
+    // selector is the WINDOW's input — the toolbar's search input is
+    // a different element that never disables (round-1 P3-1).
+    await vi.waitFor(() => {
+      const input = shell.get('.help-body input[type="search"]')
+      if (input.attributes('disabled') !== undefined) throw new Error('batch in flight')
+    })
+  }
+
+  it('F1 opens the live window over the real corpus', async () => {
+    const shell = await mountApp({ attach: true })
+    attached.push(shell)
+    expect(shell.find('.help-body').exists(), 'the window must not be open before F1').toBe(false)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1' }))
+    await openAndSettled(shell)
+    expect(shell.get('h2').text()).toBe('Help')
+    // The app-resources registry: the HLP-001 set opens on its first
+    // article, rendered through the mock's markdown_preview.
+    const titles = shell.findAll('.help-item .help-item-label').map((item) => item.text())
+    expect(titles[0]).toBe('Quick start')
+    expect(titles.length).toBe(8)
+    expect(shell.get('.help-article-pane h3').text()).toBe('Quick start')
+    expect(shell.get('.help-article-host .ie-preview').text()).toContain('local library')
+    expect(shell.get('.help-hint').text()).toBe('All 8 articles')
+  })
+
+  it('the toolbar "?" opens the same window', async () => {
+    const shell = await mountApp({ attach: true })
+    attached.push(shell)
+    const help = shell
+      .findAll('header.toolbar button')
+      .find((button) => button.attributes('aria-label') === 'Help')
+    expect(help, 'the toolbar Help button must exist').toBeDefined()
+    await help!.trigger('click')
+    await openAndSettled(shell)
+    expect(shell.get('h2').text()).toBe('Help')
+    expect(shell.get('.help-article-pane h3').text()).toBe('Quick start')
+  })
+})

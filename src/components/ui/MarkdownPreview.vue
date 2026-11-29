@@ -30,17 +30,30 @@ import MarkdownWarnings from './MarkdownWarnings.vue'
 /** The markdown_preview payload — the real wire type via the facade. */
 type PreviewPayload = Awaited<ReturnType<typeof ipc.commands.markdownPreview>>
 
-defineProps<{
-  /** The sanitized HTML (SEC-005) from the backend, rendered verbatim. */
-  readonly html: string
-  /** D-15's non-blocking warnings, rendered by MarkdownWarnings. */
-  readonly warnings: PreviewPayload['warnings']
-}>()
+withDefaults(
+  defineProps<{
+    /** The sanitized HTML (SEC-005) from the backend, rendered verbatim. */
+    readonly html: string
+    /** D-15's non-blocking warnings, rendered by MarkdownWarnings. */
+    readonly warnings: PreviewPayload['warnings']
+    /**
+     * Whether the D-15 warnings block renders next to the body. The
+     * editor's Preview tab (the default) shows it — the warnings are
+     * the draft-authoring aid. The help window (T-214) passes false:
+     * its corpus is shipped app content, where a warning would be a
+     * content bug (guarded by the registry's own tests), not
+     * reader-facing UI — and MarkdownWarnings' clean-text hint would
+     * otherwise sit under every article (D-306 reading 4).
+     */
+    readonly showWarnings?: boolean
+  }>(),
+  { showWarnings: true },
+)
 </script>
 
 <template>
   <!-- The single v-html in src/ — see the script header. -->
   <!-- eslint-disable-next-line vue/no-v-html -->
   <div class="ie-preview" v-html="html"></div>
-  <MarkdownWarnings :warnings="warnings" />
+  <MarkdownWarnings v-if="showWarnings" :warnings="warnings" />
 </template>
