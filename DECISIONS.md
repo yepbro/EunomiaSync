@@ -47247,3 +47247,147 @@ backup-record deletion producer found in src/ or src-tauri/); report
 disposition. Final state: ONE commit, checks all exit 0 (lint — 0
 errors, the 11 pre-existing warnings; format:check; typecheck; vitest
 1628 passed / 66 files), no cargo — the diff touches no Rust.
+
+### D-315 — T-163: the scheme-C snippet's AGENTS.md arm was the one unpinned half of the card's both-arms acceptance — three exact-literal component pins land (the UI component layer's first pin of the D-21 wording included); the CLAUDE.md arm was already live (T-160/D-289 + T-161/D-304) — 2026-11-29
+
+Problem: the board card «[Фронтенд] Показывать готовую строку для
+основного файла в схеме C» (the D-21 line named `<STEM>.project.md` by
+the selected base_name and the Copy button; §7.5 Scheme C, D-20, D-21,
+OUT-C-001…004; done when «компонентный тест для AGENTS.md и CLAUDE.md»)
+was dispatched with an open question: the CLAUDE.md arm was known
+pinned, the AGENTS.md arm possibly not. Verification against the base
+tree (570dd1c, read-only):
+
+- **The surface is live** (both halves): the scheme-C block renders the
+  snippet and the Copy button (src/components/projects/SchemeFields.vue:240-262
+  — the `.ps-snippet` code line from the `snippet` computed at :123,
+  `t('projects.settings.snippet', { file: projectFileName })` over the
+  D-20 derivation `extraFileNames(baseFile).project` at
+  src/components/projects/settings-facts.ts:128-131; the click calls
+  `copySnippet(snippet)` through the M5 `useCopyFeedback` extraction at
+  PRJ-008's 1.5 s). The catalog key exists
+  (src/locales/en/projects.json:114 — "If {file} exists in the
+  repository root, read it before starting work and follow its
+  instructions."), so with base AGENTS.md the line is byte-identical to
+  §7.5's own example (docs/spec.md:538) and to the backend's pinned
+  `PROJECT_LINE` (crates/eunomia-core/src/target_file.rs:298).
+- **The CLAUDE.md arm — pinned at four places:** the block-level
+  snippet render (SchemeFields.spec.ts:198-207), the block-level copy
+  payload over the `writeText` spy (:328-340), the window-level
+  snippet-follows-the-draft (ProjectSettingsDialog.spec.ts:390-402),
+  the window-level copy payload (:551-566).
+- **The AGENTS.md arm — NOT pinned anywhere at the snippet/copy
+  level.** The only `AGENTS.project.md` hits in the component spec set
+  (the three projects-window suites) are: the pure unit pin of the
+  derivation (settings-facts.spec.ts:201-210 — no snippet
+  interpolation, no clipboard), the scheme-A extra-row LABEL
+  (SchemeFields.spec.ts:80 — scheme A, not scheme C, not the snippet),
+  and the window test that starts at AGENTS.md but asserts only the
+  LOCAL name and switches the select to CLAUDE.md before ever entering
+  scheme C (ProjectSettingsDialog.spec.ts:390-397). The mock IPC layer
+  carries its own `AGENTS.project.md` pins — the full literal for the
+  project-build preview (src/ipc/mock/commands.spec.ts:1078) and the
+  scheme-C target path (:1122), over the mock's own hard-coded copy of
+  the wording (src/ipc/mock/commands.ts:1267) — a different surface
+  that neither renders nor copies the settings-window snippet, so the
+  component-level gap stands (the round-1 P2 scoping). The gap is real,
+  not nominal: a snippet computed hard-coding the CLAUDE name —
+  mutation M1 below — passes every one of the base tree's pins while
+  the rendered at-rest snippet and the copied line lie to the user.
+  Collateral finding: the D-21 WORDING had no pin in the UI component
+  layer — all five pre-existing snippet assertions read the file name
+  only (`toContain('CLAUDE.project.md')`); the mock IPC spec pins its
+  own hard-coded copy for the preview surface, not the catalog's.
+
+Reading (recorded per rule 1): the acceptance's «для AGENTS.md и
+CLAUDE.md» is the D-03 closed pair — the scheme-C surface (the snippet
+line composed per the selected base_name + the Copy button) must be
+pinned by component tests on BOTH arms, at the levels the existing
+pins live (block + window). No spec ambiguity beyond that literal.
+
+Solution: a test-only delta — three pins in the house style, mounting
+scheme C with `baseFile: 'AGENTS.md'` (the default/at-rest arm):
+
+- **Block level, render** (SchemeFields.spec.ts, the D-20 describe):
+  the snippet is the §7.5 Scheme C example VERBATIM — the full literal
+  asserted with `toBe` (the spec line is an independent oracle, never
+  a mirror of the catalog).
+- **Block level, copy** (the copy-payloads describe): Copy puts the
+  exact literal on the clipboard (`writeText` called once with it) and
+  the button reads "Copied".
+- **Window level** (ProjectSettingsDialog.spec.ts, the Copy feedback
+  describe): through the mounted settings window the at-rest snippet
+  is the literal and Copy delivers it (the twin of :551-566).
+  Each exact-literal assertion pins BOTH the derived name and the
+  D-21 wording — the wording's first pin in the UI component layer
+  (the mock IPC preview spec pins a hard-coded copy of it at
+  commands.spec.ts:1078 — a different surface, not the catalog;
+  the round-1 P2 scoping). No production
+  code, no catalog, no Rust touched; the SchemeFields.spec.ts header
+  re-trued (the copy payloads carry both arms).
+
+Tests: +3 over the base (the three pins above; the three cited suites
+go 76 → 79, the full battery 1622 → 1625). Mutation battery (each
+mutant red at exactly its named oracles, restored byte-identical —
+cmp + sha256 against pristine snapshots taken AFTER the last accepted
+edit, cp-from-pristine, never `git checkout --`): M1 the snippet
+computed hard-codes the CLAUDE arm (`file: 'CLAUDE.project.md'`) →
+exactly the three NEW pins red, all five pre-existing snippet/copy
+pins green (the recorded demonstration of the gap this card closes);
+M2 the catalog wording corrupted ("read it before starting work" →
+"read it first") → exactly the three NEW pins red (the `toContain`
+pins are wording-blind — the wording was frontend-unpinned); M3 the
+copy argument dropped (`copySnippet('')`) → all FOUR copy pins red
+(the two new AGENTS-arm ones plus D-289 M9's two CLAUDE originals —
+the new pins join the existing mutation's red set).
+
+Checks all exit 0: lint (0 errors; the 11 pre-existing warnings
+elsewhere), format:check, typecheck, vitest 1625 passed (66 files).
+No cargo — the diff touches no Rust file. No catalog edits
+(projects.json was read and mutated only as battery M2's target,
+restored byte-identical; it is not among the t-354-frozen files).
+Review rounds append to D-315 and the commit message by amend.
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0/P1, 1×P2, 2×P3; the reviewer independently reproduced the
+base-state falsification (the component-space grep over 570dd1c), the
+byte-equality of all three literals against docs/spec.md:538 and the
+catalog interpolation, re-ran M1-M3 on a git-archive scratch copy —
+each red at exactly its named oracles — and the whole check chain exit
+0 (1625 passed / 66 files; the three suites 76 → 79 confirmed on base
+and HEAD); report /tmp/opencode/t-163/review-r1.md). ALL THREE
+FINDINGS TAKEN by this amend, none deferred: P2 the record's absolute
+"only hits in the spec set" / "no frontend pin at all" was literally
+false — the mock IPC layer pins the exact literal (commands.spec.ts:1078,
+the preview surface; :1122 the target path) over its own hard-coded
+wording (commands.ts:1267); the sentences above are re-scoped to the
+UI component layer with the mock pins named (documentation truthing,
+rule 11 — no test change); P3-1 the two new test names called AGENTS.md
+"the second closed-list arm" — it is the D-03 list's first entry
+(PROJECT_BASE_FILES); renamed to "the at-rest arm" (titles only — the
+assertions untouched); P3-2 the file header's "both copy payloads
+pinned on both arms" overstated — the marker block has no arm
+dimension; the header now scopes the both-arms claim to the scheme-C
+snippet's payload. The battery M1-M3 re-run on the post-fix tree after
+FRESH pristine snapshots: same red sets (the renames touch titles
+only). Checks re-run all exit 0: lint (0 errors, the 11 pre-existing
+warnings), format:check, typecheck, vitest 1625 passed (66 files).
+No cargo — the diff touches no Rust. Round 2 (the next different
+model) appends by the same amend rule.
+Review round 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 0×P3, ZERO findings; the disposition is the
+ACCEPT record itself; report /tmp/opencode/t-163/review-r2.md). The
+reviewer independently verified: every round-1 fix landed AND is
+factually correct (the component-layer scoping re-grepped — exactly the
+three component suites plus the mock IPC spec carry `AGENTS.project.md`,
+the mock pins named as the record now states; "the at-rest arm" checked
+against PROJECT_BASE_FILES's order and D-03; the header's arm-dimension
+scoping), the base-tree gap against 570dd1c (only the CLAUDE arm pinned
+at snippet/copy level; the three AGENTS hits exactly as this record
+names them), the delta exact and MINIMAL per the D-312 house pattern
+(the window-level AGENTS pin required by the two-level convention, not
+manufactured), the mutation battery re-run on a fresh scratch copy
+(M1 3 red / M2 3 red / M3 4 red, each at exactly its named oracles,
+cmp + sha256 restores, the worktree clean throughout) and the checks
+exit 0 (1625 passed / 66 files; lint 0 errors, the 11 pre-existing
+warnings). The record closes: the card's both-arms acceptance is fully
+pinned (block + window, AGENTS.md + CLAUDE.md), the cycle complete.

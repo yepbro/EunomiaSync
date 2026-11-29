@@ -5,7 +5,9 @@
 // the hints' placement (the .local.md-not-in-Git hint travels with the
 // block; the DB-023 dirty hint does NOT — D-304 reading 3), the D-20
 // derived names following the base file, the resting position selects,
-// and the two copy payloads.
+// and the copy payloads — the scheme-C snippet's payload pinned on
+// BOTH D-03 base-file arms (AGENTS.md and CLAUDE.md, the T-163
+// acceptance); the marker block has no arm dimension.
 //
 // The oracles are the spec's literals and the clipboard's received
 // text — not the component's internals. The component is mounted
@@ -205,6 +207,17 @@ describe('the derived names follow the base file (D-20)', () => {
     await wrapper.setProps({ modelValue: value({ scheme: 'C', baseFile: 'CLAUDE.md' }) })
     expect(wrapper.find('.ps-snippet').text()).toContain('CLAUDE.project.md')
   })
+
+  it('AGENTS.md — the at-rest arm — renders the D-21 line verbatim around AGENTS.project.md', async () => {
+    // The at-rest arm (scheme C over the default base file): the
+    // snippet is the §7.5 Scheme C example VERBATIM (docs/spec.md:538)
+    // — the exact-literal oracle pins both the derived name and the
+    // D-21 wording itself (the CLAUDE pin above reads the name only).
+    const { wrapper } = mountFields(value({ scheme: 'C', baseFile: 'AGENTS.md' }))
+    expect(wrapper.find('.ps-snippet').text()).toBe(
+      'If AGENTS.project.md exists in the repository root, read it before starting work and follow its instructions.',
+    )
+  })
 })
 
 describe('the position selects rest while their Include flag is off', () => {
@@ -336,6 +349,26 @@ describe('the copy payloads (the block owns the buttons)', () => {
 
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText.mock.calls[0]?.[0]).toContain('CLAUDE.project.md')
+    expect(button.text()).toBe('Copied')
+  })
+
+  it('scheme C copies the D-21 snippet around AGENTS.project.md — the clipboard oracle on the at-rest arm', async () => {
+    // The AC names BOTH base-file arms (T-163): the clipboard payload
+    // is pinned here as the §7.5 Scheme C example VERBATIM — the
+    // exact-literal oracle covers the derived name AND the D-21
+    // wording in one assertion (docs/spec.md:538).
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    clipboardWith({ writeText })
+    const { wrapper } = mountFields(value({ scheme: 'C', baseFile: 'AGENTS.md' }))
+    const button = wrapper.findAll('button').find((candidate) => candidate.text() === 'Copy')
+    if (button === undefined) throw new Error('no Copy button')
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText.mock.calls[0]?.[0]).toBe(
+      'If AGENTS.project.md exists in the repository root, read it before starting work and follow its instructions.',
+    )
     expect(button.text()).toBe('Copied')
   })
 })

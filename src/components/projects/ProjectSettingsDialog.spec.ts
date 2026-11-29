@@ -565,6 +565,29 @@ describe('the Copy feedback (PRJ-008: "Copied" / "Copy failed" for 1.5 s)', () =
     expect(button.text()).toBe('Copied')
   })
 
+  it('scheme C on the AGENTS arm: the at-rest snippet is the D-21 line and Copy puts it on the clipboard', async () => {
+    // The AC names BOTH base-file arms (T-163): through the mounted
+    // window the snippet is the §7.5 Scheme C example VERBATIM
+    // (docs/spec.md:538) and the clipboard receives exactly it.
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    clipboardWith({ writeText })
+    const row = firstActiveRow()
+    const { wrapper } = mountWindow(factsOfRow(row, { scheme: 'C', baseFile: 'AGENTS.md' }))
+    expect(wrapper.find('.ps-snippet').text()).toBe(
+      'If AGENTS.project.md exists in the repository root, read it before starting work and follow its instructions.',
+    )
+    const button = wrapper.findAll('button').find((candidate) => candidate.text() === 'Copy')
+    if (button === undefined) throw new Error('no Copy button')
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText.mock.calls[0]?.[0]).toBe(
+      'If AGENTS.project.md exists in the repository root, read it before starting work and follow its instructions.',
+    )
+    expect(button.text()).toBe('Copied')
+  })
+
   it('scheme B: a successful copy puts the marker pair on the clipboard', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     clipboardWith({ writeText })
