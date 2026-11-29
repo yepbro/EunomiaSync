@@ -39,6 +39,7 @@ export type {
   AddedProject_Serialize as AddedProjectWire,
   AssignmentRecord as AssignmentRecordWire,
   AssignmentTargetRecord as AssignmentTargetWire,
+  BackupCopyPage_Serialize as BackupCopyPageWire,
   BackupCopyRecord_Serialize as BackupCopyRecordWire,
   BuildPreview,
   BulkAssignmentResult as BulkAssignmentResultWire,

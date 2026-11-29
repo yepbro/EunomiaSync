@@ -32,12 +32,16 @@
 //!   statuses (`pruned`/`missing`/`discarded` are history, not
 //!   copies), scopes strictly by the "project and file" pair, and
 //!   answers `None` honestly when the pair has no checked copy;
-//! * the BKP-004 listing (T-125): `list_for_project` answers one
-//!   project's whole row history — every §6.2 CHECK status, rows
-//!   never deleted (§6.4) — newest first (D-122's ordering, the id
-//!   tiebreak included), scoped strictly to the caller's project,
-//!   `Ok(vec![])` for a project without rows, and the typed `Member`
-//!   refusal for a corrupt status cell (D-039);
+//! * the BKP-004 listing (T-125/T-380): `list_for_project` answers
+//!   one page of the project's row history — every §6.2 CHECK status,
+//!   rows never deleted (§6.4) — newest first (D-122's ordering, the
+//!   id tiebreak included), scoped strictly to the caller's project,
+//!   with the whole history's `total` beside the page (both from the
+//!   caller's one transaction); `LIMIT`/`OFFSET` window the D-122
+//!   order deterministically (an offset past the tail is the honest
+//!   empty page over an unchanged total), the empty page is the
+//!   honest answer for a project without rows, and a corrupt status
+//!   cell is the typed `Member` refusal (D-039);
 //! * the BKP-012 export lookup (T-353): `get` answers the id-addressed
 //!   row verbatim (every column, the status decoded), `None` for an id
 //!   naming no row (the command layer's typed refusal), and the same
@@ -54,8 +58,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eunomia_core::backup_name::{BackupTime, backup_relative_path};
 use eunomia_core::project::{BaseName as CoreBaseName, ProjectId, Scheme as CoreScheme};
 use eunomia_store::backup_records::{
-    BackupRecordStatus, BackupRecordsError, CheckedCopy, NewBackupRecord, all_paths, get, insert,
-    last_checked, list_for_project,
+    BackupRecordPage, BackupRecordStatus, BackupRecordsError, CheckedCopy, NewBackupRecord,
+    all_paths, get, insert, last_checked, list_for_project,
 };
 use eunomia_store::backup_retention;
 use eunomia_store::projects::{AddedVia, NewProject};
@@ -903,7 +907,14 @@ fn list_for_project_returns_every_status_newest_first_and_scoped() {
     )
     .expect("the foreign record should insert");
 
-    let rows = list_for_project(&conn, &project).expect("the listing should work");
+    // The whole-history page: the store bounds nothing (the IPC layer
+    // does), so the test windows everything with one bound-large page.
+    let page = list_for_project(&conn, &project, u32::MAX, 0).expect("the listing should work");
+    assert_eq!(
+        page.total, 4,
+        "the total counts the scoped history alone — the foreign row is outside it"
+    );
+    let rows = &page.records;
     assert_eq!(
         rows.iter().map(|row| row.status).collect::<Vec<_>>(),
         wanted.map(|(_, status, _)| status).to_vec(),
@@ -960,9 +971,12 @@ fn list_for_project_breaks_the_same_stamp_tie_by_id_desc() {
     .expect("the second record should insert");
     assert!(second > first, "UUIDv7 TEXT ids sort by creation");
 
-    let rows = list_for_project(&conn, &project).expect("the listing should work");
+    let page = list_for_project(&conn, &project, u32::MAX, 0).expect("the listing should work");
     assert_eq!(
-        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        page.records
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
         vec![second.as_str(), first.as_str()],
         "the later insert wins the same-stamp tie"
     );
@@ -973,8 +987,9 @@ fn list_for_project_answers_empty_for_a_project_without_records() {
     let (conn, _guard, _data) = records_db("list-empty");
     let project = seed_project(&conn, 1);
 
-    let rows = list_for_project(&conn, &project).expect("the listing should work");
-    assert_eq!(rows, Vec::new(), "no rows is the honest empty list");
+    let page = list_for_project(&conn, &project, u32::MAX, 0).expect("the listing should work");
+    assert_eq!(page.records, Vec::new(), "no rows is the honest empty page");
+    assert_eq!(page.total, 0, "and the total says so too");
 }
 
 #[test]
@@ -1012,11 +1027,103 @@ fn list_for_project_refuses_a_corrupt_status_cell() {
         .expect("restoring the CHECK should work");
 
     assert_eq!(
-        list_for_project(&conn, &project),
+        list_for_project(&conn, &project, u32::MAX, 0),
         Err(BackupRecordsError::Member {
             column: "status",
             found: "pending".to_owned(),
         })
+    );
+}
+
+#[test]
+fn list_for_project_slices_the_page_and_counts_outside_it() {
+    // The T-380 paging contract: `LIMIT`/`OFFSET` window the D-122
+    // order deterministically — `offset 0` is the newest page, an
+    // offset past the tail is the honest empty page — while `total`
+    // keeps counting the whole scoped history, independent of the
+    // window (the count a paginating UI needs for "page N of M").
+    let (conn, _guard, _data) = records_db("list-page");
+    let project = seed_project(&conn, 1);
+    let run = seed_run(&conn, &project);
+    let source = "/repos/repo-1/AGENTS.md";
+    // Six rows on a real timeline, stamps 5 (newest) … 0 (oldest);
+    // the insert order mixes the timeline so a page that rode the
+    // insertion order instead of the sort key is caught.
+    let inserted: [(usize, BackupRecordStatus, &str); 6] = [
+        (3, BackupRecordStatus::Pruned, "2026-11-21T12:00:03.000Z"),
+        (5, BackupRecordStatus::Ok, "2026-11-21T12:00:05.000Z"),
+        (0, BackupRecordStatus::Discarded, "2026-11-21T12:00:00.000Z"),
+        (4, BackupRecordStatus::Ok, "2026-11-21T12:00:04.000Z"),
+        (1, BackupRecordStatus::Missing, "2026-11-21T12:00:01.000Z"),
+        (2, BackupRecordStatus::Ok, "2026-11-21T12:00:02.000Z"),
+    ];
+    for (n, status, created_at) in inserted {
+        insert(
+            &conn,
+            &stamped_record(
+                &project,
+                &run,
+                source,
+                &agents_path(&project, "Project 1", n, stamp_time(n)),
+                &digest(n),
+                status,
+                created_at,
+            ),
+        )
+        .expect("the fixture record should insert");
+    }
+    // The newest-first spelling the pages are asserted against — the
+    // fixture's own stamp literals, never the code's answer (D-122's
+    // order).
+    let newest_first_stamps: [&str; 6] = [
+        "2026-11-21T12:00:05.000Z",
+        "2026-11-21T12:00:04.000Z",
+        "2026-11-21T12:00:03.000Z",
+        "2026-11-21T12:00:02.000Z",
+        "2026-11-21T12:00:01.000Z",
+        "2026-11-21T12:00:00.000Z",
+    ];
+    // The stamps each page served, spelled through a helper so the
+    // three page assertions read as one shape.
+    fn page_stamps(page: &BackupRecordPage) -> Vec<&str> {
+        page.records
+            .iter()
+            .map(|row| row.created_at.as_str())
+            .collect()
+    }
+    // The first page: the two newest rows, the total unchanged.
+    let page = list_for_project(&conn, &project, 2, 0).expect("page one should work");
+    assert_eq!(page.total, 6, "the total counts the whole history");
+    assert_eq!(
+        page_stamps(&page),
+        newest_first_stamps[0..2].to_vec(),
+        "offset 0 is the newest page"
+    );
+
+    // The middle page: the window slides over the same sort key.
+    let page = list_for_project(&conn, &project, 2, 2).expect("page two should work");
+    assert_eq!(page.total, 6);
+    assert_eq!(
+        page_stamps(&page),
+        newest_first_stamps[2..4].to_vec(),
+        "offset windows ride the created_at DESC, id DESC order"
+    );
+
+    // The last full page can overhang the tail: one row answers.
+    let page = list_for_project(&conn, &project, 2, 5).expect("the tail page should work");
+    assert_eq!(page.total, 6);
+    assert_eq!(page.records.len(), 1, "the page serves the remaining row");
+    assert_eq!(page.records[0].created_at, newest_first_stamps[5]);
+
+    // An offset past the tail: the honest empty page, total unchanged.
+    let page = list_for_project(&conn, &project, 2, 6).expect("the past-tail page should work");
+    assert!(
+        page.records.is_empty(),
+        "an offset past the tail answers no rows"
+    );
+    assert_eq!(
+        page.total, 6,
+        "the empty page's total still counts the whole history"
     );
 }
 

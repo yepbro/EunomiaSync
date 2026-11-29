@@ -40415,3 +40415,140 @@ Round-2 tally: 2×P2 + 6×P3, all taken; the reviewer's verified-without-
 findings list (the async region's exhaustiveness, the M5 fidelity, the
 §6.9 arm equality, the palette mapping, the pin counts, the zone
 discipline) kept in the report at the cited path.
+
+### D-287 — T-380: `backups_list` answers one page (`rows` + `total`) — the store's `list_for_project` gains SQL `LIMIT`/`OFFSET` over the D-122 sort key with the COUNT in the caller's transaction, the wire form the `activity_list` house shape (T-125's follow-up, the D-193 list form carried into a paged contract before the UI ships) — 2026-11-28
+
+The task (triaged from the DRAFT, source: D-193 ruling 6): the copy
+history accumulates on every sync/migration (DB-014 — retention flips
+statuses, rows never delete), so the tab's wire answer would grow
+without bound; the paging lands now, before T-164 renders it. The
+audit head-note on T-164's card covers the change.
+
+Readings (rule 1; each open to more than one reading on the card):
+
+1. **Query = one struct, not flat args.** The card names
+   `ActivityListQuery` (commands.rs:456-478) as the limit/offset
+   spelling; the repo's generated bindings carry zero flat-`Option`
+   command arguments (verified before the choice), so the house form
+   for optional query fields is the struct. `backups_list` now takes
+   `BackupsListQuery { project_id, limit: Option<i32>, offset:
+Option<i32> }` (`deny_unknown_fields` — a typo'd field fails
+   loudly, never silently widens; wire fields snake_case, the house
+   convention) as its single `query` argument — the exact
+   `activity_list` invocation form. `project_id` is required (the
+   scope, not a filter — unlike `ActivityListQuery`'s optional one).
+2. **`total` is `u32`, saturated — not the card's `i32` shorthand.**
+   The card names `ActivityPage` (commands.rs:521-524) as the page
+   form to copy and that form's `total` is `u32` through the
+   saturating boundary (specta forbids 64-bit TS integers, D-049); a
+   negative count is meaningless. The named precedent wins over the
+   shorthand literal. The rows' field name is the card's own (`rows`,
+   deliberately not `ActivityPage`'s `entries`).
+3. **The paging constants are restated in backups.rs.**
+   `DEFAULT_PAGE_LIMIT`/`MAX_PAGE_LIMIT` (50/500) live module-private
+   in commands.rs — T-386's frozen zone this session — so backups.rs
+   declares its own pair with the values copied verbatim and doc
+   comments naming the twins; the pairing is conscious: if
+   `activity_list`'s defaults ever move, these move with them.
+4. **The store read changes in place.** `list_for_project(conn,
+project_id, limit: u32, offset: u32) -> BackupRecordPage {
+records, total: u64 }` — the COUNT first, then the paged SELECT
+   (`ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?` — the window
+   rides the sort key, D-122's ordering), both bound to the project id
+   alone, both inside the caller's transaction (D-037): page and
+   total describe one snapshot. Not a sibling function: the card
+   names "list_for_project + COUNT в той же транзакции", the zone
+   grants this read, and leaving the unpaged read in place would keep
+   a production function with zero production callers. The store
+   bounds nothing (the documented `ActivityQuery` contract — the IPC
+   layer validates: limit 1..=500 default 50, offset ≥ 0, every
+   rejection the typed `E_VALIDATION` naming field/value/reason,
+   parsed BEFORE the database opens).
+
+Forced zone deviations (rule 10; flagged to the orchestrator for the
+merge): the two sync-suite helpers that read the whole history —
+`sync_kill_tests.rs`'s and `sync_pipeline_tests.rs`'s
+`backup_records_of` — got the mechanical `u32::MAX, 0` page arguments
+(the unbounded page spell: the store bounds nothing, a test's
+whole-history read says so), T-379's forced-deviation precedent;
+`src/ipc/contract.ts` gained one additive type-only re-export
+(`BackupCopyPage_Serialize as BackupCopyPageWire`) — the D-003 access
+point the mock's typed answer requires (the T-155 precedent).
+commands.rs itself is untouched (diff-verified).
+
+The mock twin mirrors the real order exactly: bounds first, then the
+unknown-id refusal, then the page — `rows` sliced off the sorted
+history, `total` the history's length. The spec's §7.10 Command notes
+gained the `backups_list` contract sentence (it had none — only the
+module-table name); the BKP-004 requirement row itself names no wire
+shape and stays.
+
+Verification. New Rust oracles: the store's
+`list_for_project_slices_the_page_and_counts_outside_it` (6 rows on a
+mixed-timeline insert order; first/middle/tail windows asserted
+against the fixture's own stamp literals; the past-tail offset answers
+the empty page over the unchanged total 6), plus the four adapted
+listings (the whole-history page carries `total` = the scoped count —
+the foreign row outside it; the tiebreak, the empty page, the corrupt
+cell unchanged) — in `tests/backup_records.rs`, the module's test
+home. The command's oracles in `backups_tests.rs`:
+`backups_list_slices_the_history_and_counts_outside_the_page` (the
+same four windows over the mock IPC), the existing newest-first pin
+extended with the page-level `total` (the fixture's own count) and
+the wire shape (the page carries exactly `rows`/`total`, a row
+exactly the seven BKP-004 columns),
+`backups_list_serves_the_default_page_limit` (51 rows — one past the
+default: the absent limit serves 50, `total` 51, the tail page at
+offset 50 serves the one remaining row), and
+`backups_list_refuses_out_of_range_page_bounds` (limit 0/501/-3 →
+`must be between 1 and 500`; offset −1 → `must be 0 or greater`);
+the unknown/archived rulings adapt to the new invoke shape and stay
+(their envelopes byte-identical). The mock's battery mirrors the
+three forms: slicing with past-tail, the default limit proven with
+47 added rows (51 total → page 50, the tail page the oldest added
+row — the page rode the sort, not the array order), and the bounds
+refusals.
+
+Mutations, each red at exactly its own oracle, each reverted
+byte-identical (sha1-verified): M1 the store's LIMIT dropped from the
+paged SELECT → the store slicing test reddened (6 stamps ≠ 2); M2 the
+COUNT broken (`total: 0`) → the slicing arms reddened both sides
+(store: total 0 ≠ 6; command: total 0 ≠ 6 — the command oracle rides
+the same store read); M3 the command's default dropped
+(`unwrap_or(0)`) → the default-limit test reddened (the default call
+itself refused: limit 0 fails the 1..=500 bound, so the invoke
+errored where the page was expected); M4 the mock's `slice` removed → the mock
+test reddened at its first window (4 rows ≠ 2, the assertion ahead of
+the default-limit arm); M5 (round-1 review P2) the store's ORDER BY
+dropped → the slicing tests reddened on both sides (the page answered
+the insertion order, stamps 0, 1 ≠ 5, 4 — the seed had to be genuinely
+mixed first: the test originally seeded newest-first, which IS the
+answer's order and would have stayed green; the seed now walks
+[3, 5, 0, 4, 1, 2] and the mutation catches). Battery: `cargo fmt --all --
+--check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo test --workspace -- --test-threads=4` (run 1 exit 101 — the
+export pin's documented regenerate-on-first-run red, the run
+regenerated `src/bindings.ts` to the `{ query }`/`BackupCopyPage`
+forms; run 3 clean — every target 0 failed), `cargo test --doc
+--workspace` (D-195), `pnpm typecheck`, `pnpm lint` (0 errors, 9
+pre-existing warnings), `pnpm format:check`, `pnpm test` (920 green,
++1). No load-flakes fired this session.
+
+Review round 1 (the session rule; deepseek-v4.1-flash, FIX — all five
+findings taken by amend): P1 ARCHITECTURE.md and the `backups` module
+comment in lib.rs still stated the pre-change contract ("whole
+history", "empty list") — rule 11's same-change clause, an omission
+this entry had not recorded; both rewritten to the paged contract (the
+lib.rs line is a doc-only comment in the shared registration file — no
+zone owns it, flagged alongside the test helpers). P2 the slicing
+test's oracle claim was false — its seed walked newest-first, which IS
+the answer's order, so a dropped ORDER BY stayed green there; the seed
+now mixes ([3, 5, 0, 4, 1, 2]) and the M5 mutation proves the catch.
+P3 the bounds oracle asserted field/reason but not `params.value` —
+added. P3 the mock's bounds-before-scope order was unpinned — the
+mock's bounds refusals now send the unknown project id (a bounds
+refusal must win, not the project refusal). P3 the battery line said
+vitest "+2" — one test was added, corrected to "+1". Declined: none.
+The re-run after the fixes: fmt, clippy -D warnings, the lib test
+target, the store's backup_records target, doc tests, typecheck, lint,
+format:check, vitest — all exit 0.

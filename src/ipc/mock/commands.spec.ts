@@ -5594,11 +5594,16 @@ describe('backupsList (T-125)', () => {
     if (!archived) throw new Error('the fixture world must hold an archived project')
     const journalBefore = state.activity.length
 
-    const rows = await commands.backupsList(project.id)
+    // The default page (no limit/offset sent): the seeded history fits
+    // under DEFAULT_PAGE_LIMIT, so the default page IS the whole
+    // history here.
+    const page = await commands.backupsList({ project_id: project.id })
+    const rows = page.rows
 
     // The seeded history, newest first: the live copy, the limit-pruned
     // row, the missing copy, and the run-orphaned discarded row (its
     // §6.4-swept run leaves the honest null link).
+    expect(page.total).toBe(4)
     expect(rows.map((row) => row.status)).toEqual(['ok', 'pruned', 'missing', 'discarded'])
     expect(rows.map((row) => row.id)).toEqual([
       `${project.id}-bak-3`,
@@ -5629,14 +5634,102 @@ describe('backupsList (T-125)', () => {
     // Read-only and strictly scoped: no journal entry, and the archived
     // project's own history lists (DB-014 — the read is state-agnostic).
     expect(state.activity).toHaveLength(journalBefore)
-    expect(await commands.backupsList(archived.id)).toHaveLength(4)
-    // The unknown-id refusal and the known-empty answer.
-    await expect(commands.backupsList('missing')).rejects.toMatchObject({
+    const archivedPage = await commands.backupsList({ project_id: archived.id })
+    expect(archivedPage.rows).toHaveLength(4)
+    expect(archivedPage.total).toBe(4)
+    // The unknown-id refusal and the known-empty page.
+    await expect(commands.backupsList({ project_id: 'missing' })).rejects.toMatchObject({
       code: 'E_VALIDATION',
       params: { field: 'project_id', reason: 'no project has this id' },
     })
     state.backupRecords = state.backupRecords.filter((row) => row.projectId !== project.id)
-    await expect(commands.backupsList(project.id)).resolves.toEqual([])
+    await expect(commands.backupsList({ project_id: project.id })).resolves.toEqual({
+      rows: [],
+      total: 0,
+    })
+  })
+
+  it('slices the requested page and keeps the total outside it — like the real command (T-380)', async () => {
+    const state = mockState()
+    const project = state.projects[0]!
+
+    // The slicing windows ride the newest-first order over the seeded
+    // four-row history; `total` counts the whole history whatever the
+    // window asks for.
+    const firstPage = await commands.backupsList({ project_id: project.id, limit: 2 })
+    expect(firstPage.rows.map((row) => row.id)).toEqual([
+      `${project.id}-bak-3`,
+      `${project.id}-bak-2`,
+    ])
+    expect(firstPage.total).toBe(4)
+
+    const middlePage = await commands.backupsList({
+      project_id: project.id,
+      limit: 2,
+      offset: 2,
+    })
+    expect(middlePage.rows.map((row) => row.id)).toEqual([
+      `${project.id}-bak-1`,
+      `${project.id}-bak-0`,
+    ])
+    expect(middlePage.total).toBe(4)
+
+    // An offset past the tail: the honest empty page, total unchanged.
+    const pastTail = await commands.backupsList({
+      project_id: project.id,
+      limit: 2,
+      offset: 4,
+    })
+    expect(pastTail.rows).toEqual([])
+    expect(pastTail.total).toBe(4)
+
+    // The absent limit serves DEFAULT_PAGE_LIMIT rows — proven with a
+    // history one past the default: 47 older rows join the seeded four,
+    // the default page serves exactly 50 of the 51, and the tail page
+    // (offset 50) serves the one remaining row — the oldest added one,
+    // so the page provably rode the sort, not the array order.
+    const oldestStamp = isoUtc(BASE_TS_MS + 100 * 1000)
+    for (let i = 0; i < 47; i++) {
+      state.backupRecords.push({
+        id: `${project.id}-bak-old-${i}`,
+        sync_run_id: null,
+        source_path: `${project.path}/AGENTS.md`,
+        backup_path: `backups/${project.id}__/AGENTS.md.old.${`${i}`.padStart(8, '0')}.bak`,
+        size_bytes: 1,
+        status: 'ok',
+        created_at: isoUtc(BASE_TS_MS + (100 + i) * 1000),
+        projectId: project.id,
+      })
+    }
+    const defaultPage = await commands.backupsList({ project_id: project.id })
+    expect(defaultPage.rows).toHaveLength(50)
+    expect(defaultPage.total).toBe(51)
+    expect(defaultPage.rows[0]!.id).toBe(`${project.id}-bak-3`)
+    const tailPage = await commands.backupsList({ project_id: project.id, offset: 50 })
+    expect(tailPage.rows.map((row) => row.id)).toEqual([`${project.id}-bak-old-0`])
+    expect(tailPage.rows[0]!.created_at).toBe(oldestStamp)
+    expect(tailPage.total).toBe(51)
+
+    // The page bounds refuse exactly like the real command — and they
+    // refuse BEFORE the scope is checked: an unknown project id with an
+    // out-of-range bound names the bound, not the project (the real
+    // boundary order, bounds first).
+    await expect(commands.backupsList({ project_id: 'missing', limit: 0 })).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      params: { field: 'limit', value: '0', reason: 'must be between 1 and 500' },
+    })
+    await expect(commands.backupsList({ project_id: 'missing', limit: 501 })).rejects.toMatchObject(
+      {
+        code: 'E_VALIDATION',
+        params: { field: 'limit', value: '501', reason: 'must be between 1 and 500' },
+      },
+    )
+    await expect(commands.backupsList({ project_id: 'missing', offset: -1 })).rejects.toMatchObject(
+      {
+        code: 'E_VALIDATION',
+        params: { field: 'offset', value: '-1', reason: 'must be 0 or greater' },
+      },
+    )
   })
 })
 

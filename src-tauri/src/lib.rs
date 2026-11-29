@@ -307,10 +307,12 @@ pub(crate) mod project_update;
 // `revisions_list` and `revision_get` over the store's version repository.
 pub(crate) mod revisions;
 
-// The Backups module (spec §7.10, BKP-004/BKP-012, T-125/T-353):
-// `backups_list` — one project's whole `backup_records` history,
+// The Backups module (spec §7.10, BKP-004/BKP-012, T-125/T-353/T-380):
+// `backups_list` — one page of a project's `backup_records` history,
 // every §6.2 CHECK status (§6.4 keeps the history as status), newest
-// first, through the store's per-project read on the one `Db::run`
+// first, with the whole history's `total` beside the page (the
+// `activity_list` paging form), through the store's per-project paged
+// read on the one `Db::run`
 // transaction executor — and `backup_save` — the id-addressed export
 // of one stored copy to an OS-save-dialog location, verified against
 // the record's BKP-010 columns through the §9.5 atomic write.

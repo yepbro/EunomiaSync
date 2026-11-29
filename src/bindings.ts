@@ -1328,12 +1328,21 @@ export const commands = {
 	 */
 	revisionsList: (instructionId: string, options?: InvokeOptions) => __TAURI_INVOKE<RevisionSummaryRecord_Serialize[]>("revisions_list", { instructionId }, options),
 	/**
-	 *  Lists the project's backup copies for the "Backups" tab (BKP-004):
-	 *  date, file, size, sync run and status of every record, newest
-	 *  first. One `Db::run` read transaction; nothing is written or
-	 *  journaled.
+	 *  Lists one page of the project's backup copies for the "Backups"
+	 *  tab (BKP-004): date, file, size, sync run and status of the
+	 *  requested window, newest first, with `total` counting the whole
+	 *  history. One `Db::run` read transaction carries both the page and
+	 *  the COUNT (one consistent state); nothing is written or journaled.
+	 * 
+	 *  The page bounds parse before the database is touched: `limit`
+	 *  defaults to [`DEFAULT_PAGE_LIMIT`] and must stay within
+	 *  1..=[`MAX_PAGE_LIMIT`], `offset` defaults to 0 and may not be
+	 *  negative — every rejection is the typed `E_VALIDATION` naming the
+	 *  field, the value and the reason (the `activity_list` boundary
+	 *  order). An unknown project id refuses the same way after the
+	 *  bounds; the read itself is state-agnostic (DB-014).
 	 */
-	backupsList: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<BackupCopyRecord_Serialize[]>("backups_list", { projectId }, options),
+	backupsList: (query: BackupsListQuery_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupCopyPage_Serialize>("backups_list", { query }, options),
 	/**
 	 *  Exports one stored copy to a location the OS save dialog chooses
 	 *  (BKP-012): the per-row "Save to a chosen location" action of the
@@ -2084,6 +2093,61 @@ export type AssignmentTargetRecord =
 } };
 
 /**
+ *  The `backups_list` response: one page of the project's history plus
+ *  the pagination meta — `total` counts the whole history (independent
+ *  of limit/offset), so the UI can render "page N of M" without a
+ *  second round trip. Both numbers leave one read transaction, so the
+ *  page and its total describe one consistent state (the
+ *  `ActivityPage` shape; the rows' field name is the wire contract
+ *  this page spells, D-287).
+ */
+export type BackupCopyPage = BackupCopyPage_Serialize | BackupCopyPage_Deserialize;
+
+/**
+ *  The `backups_list` response: one page of the project's history plus
+ *  the pagination meta — `total` counts the whole history (independent
+ *  of limit/offset), so the UI can render "page N of M" without a
+ *  second round trip. Both numbers leave one read transaction, so the
+ *  page and its total describe one consistent state (the
+ *  `ActivityPage` shape; the rows' field name is the wire contract
+ *  this page spells, D-287).
+ */
+export type BackupCopyPage_Deserialize = {
+	/**
+	 *  The page's rows, newest first (`created_at DESC, id DESC`, the
+	 *  D-122 ordering).
+	 */
+	rows: BackupCopyRecord_Deserialize[],
+	/**
+	 *  How many rows the project's history holds in total (saturated
+	 *  at `u32::MAX`).
+	 */
+	total: number,
+};
+
+/**
+ *  The `backups_list` response: one page of the project's history plus
+ *  the pagination meta — `total` counts the whole history (independent
+ *  of limit/offset), so the UI can render "page N of M" without a
+ *  second round trip. Both numbers leave one read transaction, so the
+ *  page and its total describe one consistent state (the
+ *  `ActivityPage` shape; the rows' field name is the wire contract
+ *  this page spells, D-287).
+ */
+export type BackupCopyPage_Serialize = {
+	/**
+	 *  The page's rows, newest first (`created_at DESC, id DESC`, the
+	 *  D-122 ordering).
+	 */
+	rows: BackupCopyRecord_Serialize[],
+	/**
+	 *  How many rows the project's history holds in total (saturated
+	 *  at `u32::MAX`).
+	 */
+	total: number,
+};
+
+/**
  *  One Backups-tab row: BKP-004's "the date, file, size, and sync run
  *  number" plus the card's status — every `backup_records` column the
  *  tab can reach except `project_id` (the scope the caller named, not
@@ -2181,6 +2245,59 @@ export type BackupCopyRecord_Serialize = {
 	 *  name carries).
 	 */
 	created_at: string,
+};
+
+/**
+ *  The request DTO of `backups_list` (§7.10 Backups module, BKP-004):
+ *  the caller-named project scope plus the optional page — the
+ *  `ActivityListQuery` house form (the project's one existing paging
+ *  shape, D-284's reading). Field names are the wire contract
+ *  (snake_case, the house convention of `DbBackupInfo`/`AppError`);
+ *  unknown keys are rejected (`deny_unknown_fields`): a typo'd field
+ *  must fail loudly, never silently fall back to the default page.
+ */
+export type BackupsListQuery = BackupsListQuery_Serialize | BackupsListQuery_Deserialize;
+
+/**
+ *  The request DTO of `backups_list` (§7.10 Backups module, BKP-004):
+ *  the caller-named project scope plus the optional page — the
+ *  `ActivityListQuery` house form (the project's one existing paging
+ *  shape, D-284's reading). Field names are the wire contract
+ *  (snake_case, the house convention of `DbBackupInfo`/`AppError`);
+ *  unknown keys are rejected (`deny_unknown_fields`): a typo'd field
+ *  must fail loudly, never silently fall back to the default page.
+ */
+export type BackupsListQuery_Deserialize = {
+	/**  The project whose history the tab lists. */
+	project_id: string,
+	/**
+	 *  The page size (1..=MAX_PAGE_LIMIT; defaults to
+	 *  DEFAULT_PAGE_LIMIT).
+	 */
+	limit?: number | null,
+	/**  How many matching rows to skip (>= 0; defaults to 0). */
+	offset?: number | null,
+};
+
+/**
+ *  The request DTO of `backups_list` (§7.10 Backups module, BKP-004):
+ *  the caller-named project scope plus the optional page — the
+ *  `ActivityListQuery` house form (the project's one existing paging
+ *  shape, D-284's reading). Field names are the wire contract
+ *  (snake_case, the house convention of `DbBackupInfo`/`AppError`);
+ *  unknown keys are rejected (`deny_unknown_fields`): a typo'd field
+ *  must fail loudly, never silently fall back to the default page.
+ */
+export type BackupsListQuery_Serialize = {
+	/**  The project whose history the tab lists. */
+	project_id: string,
+	/**
+	 *  The page size (1..=MAX_PAGE_LIMIT; defaults to
+	 *  DEFAULT_PAGE_LIMIT).
+	 */
+	limit: number | null,
+	/**  How many matching rows to skip (>= 0; defaults to 0). */
+	offset: number | null,
 };
 
 /**

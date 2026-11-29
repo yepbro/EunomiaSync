@@ -514,14 +514,19 @@ Rust commands are registered through `tauri-specta`:
    `src-tauri/src/revisions.rs`) read instruction+variant summaries
    newest-first without materializing snapshots, or one full revision by id,
    through the store's typed history repository — and the Backups
-   module's `backups_list` (T-125, `src-tauri/src/backups.rs`,
-   BKP-004): one project's whole `backup_records` history — date,
+   module's `backups_list` (T-125/T-380, `src-tauri/src/backups.rs`,
+   BKP-004): one page of a project's `backup_records` history — date,
    file, size, sync run id and status, every §6.2 CHECK status (§6.4
    keeps the history as status), newest
-   first (D-122's ordering) — through the store's per-project read
-   (`backup_records::list_for_project`) on one `Db::run` read
-   transaction; an unknown project id is the typed `E_VALIDATION`
-   refusal, a known project without rows the honest empty list, and
+   first (D-122's ordering) with the whole history's `total` beside
+   the page (the `activity_list` paging form: optional `limit`
+   defaulting to 50 within 1..=500, `offset` defaulting to 0, both
+   validated at the boundary; the page and its total leave one
+   `Db::run` read transaction) — through the store's per-project paged
+   read (`backup_records::list_for_project`) — an unknown project id is
+   the typed `E_VALIDATION`
+   refusal, a known project without rows the honest empty page over
+   total 0, and
    the no-database answer is the `E_DB_LOCKED`/`NoDatabase` refusal
    the other read commands share — and the Backups module's
    `backup_save` (T-353, BKP-012): the id-addressed export of one

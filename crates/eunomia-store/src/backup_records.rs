@@ -33,11 +33,12 @@
 //!   statuses: the set the orphan report subtracts from the files it
 //!   lists under `backups/`, so a copy no row mentions is the only
 //!   thing that report can name (D-190).
-//! * [`list_for_project`] — one project's whole row history, every
-//!   status, newest first (D-122's ordering): the Backups tab's read
-//!   (BKP-004, T-125) — the scope is the caller's project id, and the
-//!   read itself never validates it (the command layer does, a
-//!   projects fact, not a backup-records fact).
+//! * [`list_for_project`] — one page of the project's row history,
+//!   every status, newest first (D-122's ordering), plus the whole
+//!   history's count: the Backups tab's read (BKP-004, T-125/T-380) —
+//!   the scope is the caller's project id, and the read itself never
+//!   validates it (the command layer does, a projects fact, not a
+//!   backup-records fact).
 //! * [`get`] — one row by its id: the export command's lookup
 //!   (BKP-012, T-353). A pure id keying that never scopes by project
 //!   (the export is id-addressed, D-193's list carrying the handle)
@@ -465,15 +466,39 @@ impl RawBackupRecord {
     }
 }
 
-/// Lists one project's whole `backup_records` history — every §6.2
-/// CHECK status, rows never deleted (§6.4) — newest first
+/// One page of the BKP-004 listing's answer (the "Backups" tab,
+/// T-125/T-380): the requested rows plus the count a paginating UI
+/// needs. Both queries run in the caller's transaction (the app-layer
+/// executor of DECISIONS.md D-037 wraps them in one), so the page and
+/// its total describe one consistent state — the
+/// [`ActivityPage`](crate::action_log::ActivityPage) reasoning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupRecordPage {
+    /// The page's rows, newest first (`created_at DESC, id DESC` —
+    /// the D-122 ordering, the same-millisecond id tiebreak included).
+    pub records: Vec<BackupRecord>,
+    /// How many rows the project's history holds in total —
+    /// independent of `limit`/`offset` ("page N of M" without a second
+    /// round trip).
+    pub total: u64,
+}
+
+/// Reads one page of the project's `backup_records` history — every
+/// §6.2 CHECK status, rows never deleted (§6.4) — newest first
 /// (`created_at DESC, id DESC`: the same "newest" D-122 fixed for the
 /// retention window and the BKP-010 dedup lookup, the same-millisecond
-/// id tiebreak included). BKP-004's Backups tab read (T-125); the
-/// scope is the caller's project id, state-agnostic (DB-014: an
-/// archived project keeps its data).
+/// id tiebreak included), with the whole history's count beside it.
+/// BKP-004's Backups tab read (T-125/T-380); the scope is the caller's
+/// project id, state-agnostic (DB-014: an archived project keeps its
+/// data). `LIMIT`/`OFFSET` ride the sort key, so the page windows are
+/// deterministic: `offset 0` is the newest page, and an `offset` past
+/// the tail is the honest empty page over an unchanged total.
 ///
-/// The listing joins **the caller's** transaction (D-037, the
+/// The page bounds are the caller's contract, not this read's: like
+/// the [`ActivityQuery`](crate::action_log::ActivityQuery) paging, the
+/// store only requires that a `u32` page of rows fits in memory — the
+/// IPC layer bounds the wire (the command layer validates before this
+/// runs). The listing joins **the caller's** transaction (D-037, the
 /// `last_checked` shape — a pure per-project keying that never
 /// validates the project itself: an unknown id is the caller's
 /// boundary fact, refused in the command layer through
@@ -484,24 +509,48 @@ impl RawBackupRecord {
 /// Returns [`BackupRecordsError::Member`] when a returned row's
 /// `status` cell is outside its closed vocabulary (D-039's
 /// corrupt-cells policy — surfaced, never guessed around), and
-/// [`BackupRecordsError::Sql`] when the query fails. A project with
-/// no rows is `Ok(vec![])`, not an error.
+/// [`BackupRecordsError::Sql`] when either statement fails. A project
+/// with no rows is the honest empty page (`records` empty, `total` 0),
+/// not an error.
 pub fn list_for_project(
     conn: &Connection,
     project_id: &str,
-) -> Result<Vec<BackupRecord>, BackupRecordsError> {
+    limit: u32,
+    offset: u32,
+) -> Result<BackupRecordPage, BackupRecordsError> {
+    // The count first, the page second — both bound to the project's
+    // id alone, both inside the caller's transaction, so the pair
+    // describes one snapshot (rows written between the statements
+    // would be a visibility window the caller never sees: D-037's one
+    // connection serializes writers against this whole closure).
+    let total: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM backup_records WHERE project_id = ?1",
+        rusqlite::params![project_id],
+        |row| row.get(0),
+    )?;
     let mut statement = conn.prepare(
         "SELECT id, project_id, sync_run_id, source_path, backup_path,
                 size_bytes, sha256, status, created_at
            FROM backup_records
           WHERE project_id = ?1
-          ORDER BY created_at DESC, id DESC",
+          ORDER BY created_at DESC, id DESC
+          LIMIT ? OFFSET ?",
     )?;
     let rows = statement
-        .query_map([project_id], RawBackupRecord::from_row)?
+        .query_map(
+            rusqlite::params![project_id, i64::from(limit), i64::from(offset)],
+            RawBackupRecord::from_row,
+        )?
         .map(|raw| raw.map_err(BackupRecordsError::from))
         .collect::<Result<Vec<_>, BackupRecordsError>>()?;
-    rows.into_iter().map(RawBackupRecord::into_record).collect()
+    let records = rows
+        .into_iter()
+        .map(RawBackupRecord::into_record)
+        .collect::<Result<Vec<_>, BackupRecordsError>>()?;
+    Ok(BackupRecordPage {
+        records,
+        total: u64::try_from(total).unwrap_or(0),
+    })
 }
 
 /// Reads one `backup_records` row by its id — the export command's

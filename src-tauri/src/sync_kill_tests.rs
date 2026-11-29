@@ -1952,16 +1952,20 @@ fn a_kill_between_the_write_and_its_stamp_leaves_the_file_whole_the_row_unwritte
 }
 
 /// One project's whole `backup_records` history — the §6.4 rows phase
-/// 2's ONE record transaction writes after every copy lands (the
-/// read the Backups tab serves).
+/// 2's ONE record transaction writes after every copy lands (the read
+/// the Backups tab serves). The bound-large page windows everything:
+/// the store bounds nothing (the IPC layer does — the T-380 paging
+/// contract), so a test's whole-history read spells the unbounded
+/// page.
 fn backup_records_of(world: &World, index: usize) -> Vec<String> {
     let database = database_of(world);
     let project_id = world.project(index).id.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::backup_records::list_for_project(tx, &project_id)
+        eunomia_store::backup_records::list_for_project(tx, &project_id, u32::MAX, 0)
             .map_err(crate::db::backup_records_to_app_error)
-            .map(|rows| {
-                rows.into_iter()
+            .map(|page| {
+                page.records
+                    .into_iter()
                     .map(|row| row.status.as_str().to_owned())
                     .collect()
             })

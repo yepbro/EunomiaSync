@@ -960,14 +960,17 @@ fn set_setting(world: &World, key: SettingKey, value: SettingValue) {
 }
 
 /// One project's whole `backup_records` history, newest first — the
-/// §6.4 lifecycle rows (BKP-004's Backups tab read).
+/// §6.4 lifecycle rows (BKP-004's Backups tab read). The bound-large
+/// page windows everything: the store bounds nothing (the IPC layer
+/// does — the T-380 paging contract).
 fn backup_records_of(world: &World, index: usize) -> Vec<BackupRecord> {
     let database = database_of(world);
     let project_id = world.project(index).id.clone();
-    tauri::async_runtime::block_on(
-        database
-            .run(move |tx| list_for_project(tx, &project_id).map_err(backup_records_to_app_error)),
-    )
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        list_for_project(tx, &project_id, u32::MAX, 0)
+            .map(|page| page.records)
+            .map_err(backup_records_to_app_error)
+    }))
     .expect("reading the backup records must work")
 }
 

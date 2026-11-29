@@ -54,6 +54,7 @@ import type {
   ActivityPageWire,
   ActivityEntryWire,
   AssignmentTargetWire,
+  BackupCopyPageWire,
   BulkAssignmentResultWire,
   AppInfo,
   DbVerifyViolationWire,
@@ -4171,39 +4172,65 @@ export const mockCommands: IpcCommands = {
   },
 
   // -------------------------------------------------------------------------
-  // The Backups read (§7.10 Backups module, T-125, BKP-004): the mock
-  // twin of the Rust `backups_list` — the same typed unknown-id
-  // refusal, the same newest-first order (D-122's ordering with the id
-  // tiebreak), over the seeded `backupRecords` rows. Read-only: no
-  // journal entry, no row change. Known limit, deliberate (D-108's
-  // posture): no mock command writes backup rows (the `syncRun`
-  // stand-in does not model phase 2), so tests edit the rows
-  // directly.
+  // The Backups read (§7.10 Backups module, T-125/T-380, BKP-004): the mock
+  // twin of the Rust `backups_list` — the same page bounds (limit
+  // 1..=500 default 50, offset ≥ 0, every rejection the typed
+  // `E_VALIDATION`), the same typed unknown-id refusal, the same
+  // newest-first order (D-122's ordering with the id tiebreak) sliced
+  // into the requested page, with `total` counting the whole project
+  // history outside the page. Read-only: no journal entry, no row
+  // change. Known limit, deliberate (D-108's posture): no mock command
+  // writes backup rows (the `syncRun` stand-in does not model phase 2),
+  // so tests edit the rows directly.
   // -------------------------------------------------------------------------
 
   /**
-   * `backups_list` (§7.10, BKP-004): one project's whole backup-copy
-   * history — date, file, size, sync run and status — every §6.2
-   * CHECK status (§6.4 keeps the history as status), newest first. An
-   * unknown project id is the typed `E_VALIDATION` refusal (the
-   * `revisions_list` twin: a caller bug, never silently "no
-   * backups"); a known project with no rows is the honest empty list.
+   * `backups_list` (§7.10, BKP-004): one page of the project's
+   * backup-copy history — date, file, size, sync run and status —
+   * every §6.2 CHECK status (§6.4 keeps the history as status),
+   * newest first, with `total` counting the whole history independent
+   * of the window (the `ActivityPage` shape, `rows`). The boundary
+   * validates exactly like the real command: limit 1..=500 (default
+   * 50), offset ≥ 0 — every rejection is `E_VALIDATION` naming
+   * field/value/reason. An unknown project id is the typed
+   * `E_VALIDATION` refusal (the `revisions_list` twin: a caller bug,
+   * never silently "no backups"); a known project with no rows is the
+   * honest empty page.
    */
-  async backupsList(projectId) {
-    const state = mockState()
-    if (!state.projects.some((row) => row.id === projectId)) {
+  async backupsList(query) {
+    const limit = query.limit ?? DEFAULT_PAGE_LIMIT
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_LIMIT) {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
+        field: 'limit',
+        value: String(limit),
+        reason: `must be between 1 and ${MAX_PAGE_LIMIT}`,
+      })
+    }
+    const offset = query.offset ?? 0
+    if (!Number.isInteger(offset) || offset < 0) {
+      return rejectWith('E_VALIDATION', 'errors.validation', {
+        field: 'offset',
+        value: String(offset),
+        reason: 'must be 0 or greater',
+      })
+    }
+    if (!mockState().projects.some((row) => row.id === query.project_id)) {
       return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'project_id',
         reason: 'no project has this id',
       })
     }
-    return state.backupRecords
-      .filter((row) => row.projectId === projectId)
+    const history = mockState()
+      .backupRecords.filter((row) => row.projectId === query.project_id)
       .sort(
         (left, right) =>
           right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id),
       )
-      .map(toBackupCopyRecord)
+    const page: BackupCopyPageWire = {
+      rows: history.slice(offset, offset + limit).map(toBackupCopyRecord),
+      total: history.length,
+    }
+    return page
   },
 
   // -------------------------------------------------------------------------

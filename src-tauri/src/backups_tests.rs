@@ -17,7 +17,7 @@ use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::sync_runs::{NewSyncRunProject, create_running};
 use tauri::Manager;
 
-use crate::backups::BackupCopyRecord;
+use crate::backups::{BackupCopyPage, BackupCopyRecord};
 
 fn backups_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
     let temp = tempfile::tempdir().expect("temp directory creates");
@@ -483,15 +483,24 @@ fn backups_list_returns_the_projects_history_newest_first() {
     expected.sort_by(|left, right| right.created_at.cmp(&left.created_at));
     let webview = main_webview(&app);
 
-    let listed: Vec<BackupCopyRecord> = invoke(
+    // The default page (no limit/offset sent): the whole fixture
+    // history fits under DEFAULT_PAGE_LIMIT, so the default page IS
+    // the whole history here.
+    let listed: BackupCopyPage = invoke(
         &webview,
         "backups_list",
-        serde_json::json!({ "projectId": project }),
+        serde_json::json!({ "query": { "project_id": project } }),
     )
     .expect("the listing succeeds");
+    assert_eq!(
+        listed.total,
+        expected.len() as u32,
+        "the total counts the project's whole history, the foreign row excluded"
+    );
 
     // The full row shape, every field, newest first — the swept row's
     // run link is the honest `None`, the foreign project's row absent.
+    let listed = listed.rows;
     assert_eq!(
         listed.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         expected
@@ -530,16 +539,33 @@ fn backups_list_returns_the_projects_history_newest_first() {
         Some(run.as_str()),
         "the live run's rows name their run"
     );
-    // The wire key set: exactly the seven BKP-004 columns, no extras.
+    // The wire shape: the page carries exactly `rows` and `total`, and
+    // a row carries exactly the seven BKP-004 columns, no extras.
     let raw: serde_json::Value = invoke(
         &webview,
         "backups_list",
-        serde_json::json!({ "projectId": project }),
+        serde_json::json!({ "query": { "project_id": project } }),
     )
     .expect("the raw listing succeeds");
+    let mut page_keys = raw
+        .as_object()
+        .expect("the wire answer is a page object")
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    page_keys.sort_unstable();
+    assert_eq!(
+        page_keys,
+        vec!["rows", "total"],
+        "the page carries exactly the page field set"
+    );
     let mut keys = raw
+        .as_object()
+        .expect("the wire answer is a page object")
+        .get("rows")
+        .expect("the page's rows")
         .as_array()
-        .expect("the wire answer is an array")
+        .expect("the rows are an array")
         .first()
         .expect("the seeded rows list")
         .as_object()
@@ -594,10 +620,10 @@ fn backups_list_refuses_unknown_ids_and_answers_empty_for_known_or_archived_proj
     let (project, archived, record) = seeded;
     let webview = main_webview(&app);
 
-    let unknown: Result<Vec<BackupCopyRecord>, serde_json::Value> = invoke(
+    let unknown: Result<BackupCopyPage, serde_json::Value> = invoke(
         &webview,
         "backups_list",
-        serde_json::json!({ "projectId": "missing" }),
+        serde_json::json!({ "query": { "project_id": "missing" } }),
     );
     let unknown = unknown.expect_err("an unknown project id refuses");
     assert_eq!(unknown["code"], serde_json::json!("E_VALIDATION"));
@@ -607,23 +633,25 @@ fn backups_list_refuses_unknown_ids_and_answers_empty_for_known_or_archived_proj
         serde_json::json!("no project has this id")
     );
 
-    let empty: Vec<BackupCopyRecord> = invoke(
+    let empty: BackupCopyPage = invoke(
         &webview,
         "backups_list",
-        serde_json::json!({ "projectId": project }),
+        serde_json::json!({ "query": { "project_id": project } }),
     )
-    .expect("a known project with no rows answers an empty list");
-    assert_eq!(empty, Vec::<BackupCopyRecord>::new());
+    .expect("a known project with no rows answers an empty page");
+    assert_eq!(empty.rows, Vec::<BackupCopyRecord>::new());
+    assert_eq!(empty.total, 0, "the empty page's total is the honest 0");
 
-    let archived_rows: Vec<BackupCopyRecord> = invoke(
+    let archived_page: BackupCopyPage = invoke(
         &webview,
         "backups_list",
-        serde_json::json!({ "projectId": archived }),
+        serde_json::json!({ "query": { "project_id": archived } }),
     )
     .expect("an archived project's history still lists (DB-014)");
-    assert_eq!(archived_rows.len(), 1);
-    assert_eq!(archived_rows[0].id, record.id);
-    assert_eq!(archived_rows[0].status, "ok");
+    assert_eq!(archived_page.rows.len(), 1);
+    assert_eq!(archived_page.total, 1);
+    assert_eq!(archived_page.rows[0].id, record.id);
+    assert_eq!(archived_page.rows[0].status, "ok");
     assert!(
         journal_of(&database).is_empty(),
         "the listing journals nothing"
@@ -631,13 +659,238 @@ fn backups_list_refuses_unknown_ids_and_answers_empty_for_known_or_archived_proj
 }
 
 #[test]
+fn backups_list_slices_the_history_and_counts_outside_the_page() {
+    let (_temp, app) = backups_app();
+    let database = database_of(&app);
+    let seeded = tauri::async_runtime::block_on(database.run(|tx| {
+        let project = seed_project(tx, 1)?;
+        let run = seed_run(tx, &project, 1)?;
+        // Six rows on a real timeline, stamps 5 (newest) … 0
+        // (oldest); the insert order is genuinely mixed (newest-first
+        // would BE the answer's order and catch nothing) so a page
+        // that rode the insertion order instead of the sort key is
+        // caught. All `ok`: paging is status-blind (every §6.2 status
+        // lists — the newest-first test owns that pin).
+        for n in [3, 5, 0, 4, 1, 2] {
+            seed_record(
+                tx,
+                &project,
+                "Project 1",
+                Some(&run),
+                SeedRow {
+                    n,
+                    status: BackupRecordStatus::Ok,
+                    created_at: Box::leak(format!("2026-11-21T12:00:0{n}.000Z").into_boxed_str()),
+                    size_bytes: 64,
+                },
+            )?;
+        }
+        Ok(project)
+    }))
+    .expect("the seed transaction commits");
+    let project = seeded;
+    let webview = main_webview(&app);
+    // The fixture's own stamps, newest first — the page windows are
+    // asserted against the stamps, never against the code's answer.
+    let newest_first_stamps: [&str; 6] = [
+        "2026-11-21T12:00:05.000Z",
+        "2026-11-21T12:00:04.000Z",
+        "2026-11-21T12:00:03.000Z",
+        "2026-11-21T12:00:02.000Z",
+        "2026-11-21T12:00:01.000Z",
+        "2026-11-21T12:00:00.000Z",
+    ];
+    // The stamps each page served, spelled through a helper so the
+    // page assertions read as one shape.
+    fn stamps_of(page: &BackupCopyPage) -> Vec<&str> {
+        page.rows
+            .iter()
+            .map(|row| row.created_at.as_str())
+            .collect()
+    }
+
+    // The first page: the two newest rows; the total counts the whole
+    // history, the window notwithstanding.
+    let page: BackupCopyPage = invoke(
+        &webview,
+        "backups_list",
+        serde_json::json!({ "query": { "project_id": project, "limit": 2 } }),
+    )
+    .expect("the first page succeeds");
+    assert_eq!(page.total, 6, "the total counts the whole history");
+    assert_eq!(
+        stamps_of(&page),
+        newest_first_stamps[0..2].to_vec(),
+        "offset 0 is the newest page, newest first within it"
+    );
+
+    // The middle page: the window slides over the same sort key.
+    let page: BackupCopyPage = invoke(
+        &webview,
+        "backups_list",
+        serde_json::json!({ "query": { "project_id": project, "limit": 2, "offset": 2 } }),
+    )
+    .expect("the middle page succeeds");
+    assert_eq!(page.total, 6);
+    assert_eq!(
+        stamps_of(&page),
+        newest_first_stamps[2..4].to_vec(),
+        "the offset windows ride the created_at DESC, id DESC order"
+    );
+
+    // The last full-size page can overhang the tail: the remaining
+    // row answers.
+    let page: BackupCopyPage = invoke(
+        &webview,
+        "backups_list",
+        serde_json::json!({ "query": { "project_id": project, "limit": 2, "offset": 5 } }),
+    )
+    .expect("the tail page succeeds");
+    assert_eq!(page.total, 6);
+    assert_eq!(stamps_of(&page), vec![newest_first_stamps[5]]);
+
+    // An offset past the tail: the honest empty page over an
+    // unchanged total.
+    let page: BackupCopyPage = invoke(
+        &webview,
+        "backups_list",
+        serde_json::json!({ "query": { "project_id": project, "limit": 2, "offset": 6 } }),
+    )
+    .expect("the past-tail page succeeds");
+    assert!(
+        page.rows.is_empty(),
+        "an offset past the tail serves no rows"
+    );
+    assert_eq!(
+        page.total, 6,
+        "the empty page's total still counts the whole history"
+    );
+    assert!(
+        journal_of(&database).is_empty(),
+        "the paging read journals nothing"
+    );
+}
+
+#[test]
+fn backups_list_serves_the_default_page_limit() {
+    let (_temp, app) = backups_app();
+    let database = database_of(&app);
+    let seeded = tauri::async_runtime::block_on(database.run(|tx| {
+        let project = seed_project(tx, 1)?;
+        let run = seed_run(tx, &project, 1)?;
+        // Fifty-one rows — one past DEFAULT_PAGE_LIMIT — so the
+        // default page is caught either way: a missing default (LIMIT
+        // 0), a doubled one, or a dropped LIMIT all fail the count.
+        // The stamps climb one second per row (all inside the seed
+        // era's minute, which the name builder's `minute: 0` also
+        // fixes — name stamp and `created_at` say the same second).
+        for n in 0..=50 {
+            seed_record(
+                tx,
+                &project,
+                "Project 1",
+                Some(&run),
+                SeedRow {
+                    n,
+                    status: BackupRecordStatus::Ok,
+                    created_at: Box::leak(
+                        format!("2026-11-21T12:{:02}:{:02}.000Z", n / 60, n % 60).into_boxed_str(),
+                    ),
+                    size_bytes: 64,
+                },
+            )?;
+        }
+        Ok(project)
+    }))
+    .expect("the seed transaction commits");
+    let project = seeded;
+    let webview = main_webview(&app);
+
+    let page: BackupCopyPage = invoke(
+        &webview,
+        "backups_list",
+        serde_json::json!({ "query": { "project_id": project } }),
+    )
+    .expect("the default page succeeds");
+    assert_eq!(
+        page.rows.len(),
+        50,
+        "the absent limit serves DEFAULT_PAGE_LIMIT rows, not the dump"
+    );
+    assert_eq!(page.total, 51, "the total keeps counting past the page");
+    // The default page rides the newest-first order: the newest row
+    // first, the newest unserved row second... the last served row is
+    // the 50th of the history.
+    assert_eq!(page.rows[0].created_at, "2026-11-21T12:00:50.000Z");
+    assert_eq!(page.rows[1].created_at, "2026-11-21T12:00:49.000Z");
+    assert_eq!(page.rows[49].created_at, "2026-11-21T12:00:01.000Z");
+
+    // The default's tail page: offset 50 serves the one remaining row.
+    let tail: BackupCopyPage = invoke(
+        &webview,
+        "backups_list",
+        serde_json::json!({ "query": { "project_id": project, "offset": 50 } }),
+    )
+    .expect("the default tail page succeeds");
+    assert_eq!(tail.rows.len(), 1);
+    assert_eq!(tail.rows[0].created_at, "2026-11-21T12:00:00.000Z");
+    assert_eq!(tail.total, 51);
+    assert!(
+        journal_of(&database).is_empty(),
+        "the paging read journals nothing"
+    );
+}
+
+#[test]
+fn backups_list_refuses_out_of_range_page_bounds() {
+    let (_temp, app) = backups_app();
+    let webview = main_webview(&app);
+
+    // limit 0 and limit past MAX: the typed E_VALIDATION naming the
+    // field, the value and the reason (the `activity_list` shapes).
+    for limit in [0, 501, -3] {
+        let refused: Result<BackupCopyPage, serde_json::Value> = invoke(
+            &webview,
+            "backups_list",
+            serde_json::json!({ "query": { "project_id": "p", "limit": limit } }),
+        );
+        let error = refused.expect_err("an out-of-range limit refuses");
+        assert_eq!(error["code"], serde_json::json!("E_VALIDATION"));
+        assert_eq!(error["params"]["field"], serde_json::json!("limit"));
+        assert_eq!(
+            error["params"]["value"],
+            serde_json::json!(limit.to_string())
+        );
+        assert_eq!(
+            error["params"]["reason"],
+            serde_json::json!("must be between 1 and 500")
+        );
+    }
+
+    // A negative offset refuses the same way, naming offset.
+    let refused: Result<BackupCopyPage, serde_json::Value> = invoke(
+        &webview,
+        "backups_list",
+        serde_json::json!({ "query": { "project_id": "p", "offset": -1 } }),
+    );
+    let error = refused.expect_err("a negative offset refuses");
+    assert_eq!(error["code"], serde_json::json!("E_VALIDATION"));
+    assert_eq!(error["params"]["field"], serde_json::json!("offset"));
+    assert_eq!(error["params"]["value"], serde_json::json!("-1"));
+    assert_eq!(
+        error["params"]["reason"],
+        serde_json::json!("must be 0 or greater")
+    );
+}
+
+#[test]
 fn the_backups_command_answers_honestly_without_a_database() {
     let app = backups_app_without_db();
     let webview = main_webview(&app);
-    let listed: Result<Vec<BackupCopyRecord>, serde_json::Value> = invoke(
+    let listed: Result<BackupCopyPage, serde_json::Value> = invoke(
         &webview,
         "backups_list",
-        serde_json::json!({ "projectId": "p" }),
+        serde_json::json!({ "query": { "project_id": "p" } }),
     );
     let error = listed.expect_err("the listing refuses without a database");
     assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));
@@ -692,20 +945,22 @@ fn the_command_maps_the_store_listing_untouched() {
     }))
     .expect("the seed transaction commits");
     let store_project = seeded.clone();
-    let store_rows = tauri::async_runtime::block_on(database.run(move |tx| {
-        list_for_project(tx, &store_project).map_err(crate::db::backup_records_to_app_error)
+    let store_page = tauri::async_runtime::block_on(database.run(move |tx| {
+        list_for_project(tx, &store_project, u32::MAX, 0)
+            .map_err(crate::db::backup_records_to_app_error)
     }))
     .expect("the store listing succeeds");
-    assert_eq!(store_rows.len(), 2);
+    assert_eq!(store_page.records.len(), 2);
     let webview = main_webview(&app);
-    let listed: Vec<BackupCopyRecord> = invoke(
+    let listed: BackupCopyPage = invoke(
         &webview,
         "backups_list",
-        serde_json::json!({ "projectId": seeded }),
+        serde_json::json!({ "query": { "project_id": seeded } }),
     )
     .expect("the listing succeeds");
-    assert_eq!(listed.len(), store_rows.len());
-    for (row, store_row) in listed.iter().zip(store_rows.iter()) {
+    assert_eq!(listed.total as usize, store_page.records.len());
+    let store_rows = &store_page.records;
+    for (row, store_row) in listed.rows.iter().zip(store_rows.iter()) {
         assert_eq!(row.id, store_row.id);
         assert_eq!(row.sync_run_id, store_row.sync_run_id);
         assert_eq!(row.source_path, store_row.source_path);
@@ -791,10 +1046,11 @@ fn backup_save_writes_the_copy_byte_for_byte_to_the_chosen_path() {
     // by-id read cannot see a second row, the listing can).
     let count_project = project;
     let count = tauri::async_runtime::block_on(database.run(move |tx| {
-        list_for_project(tx, &count_project).map_err(crate::db::backup_records_to_app_error)
+        list_for_project(tx, &count_project, u32::MAX, 0)
+            .map_err(crate::db::backup_records_to_app_error)
     }))
     .expect("the listing reads back");
-    assert_eq!(count.len(), 1, "the export added no row");
+    assert_eq!(count.records.len(), 1, "the export added no row");
 }
 
 #[test]

@@ -1,17 +1,26 @@
-//! The Backups module (spec §7.10, BKP-004/BKP-012, T-125/T-353):
-//! `backups_list` — one project's whole `backup_records` history for
-//! the project-settings "Backups" tab — and `backup_save` — the
-//! per-row "Save to a chosen location" export of one stored copy.
+//! The Backups module (spec §7.10, BKP-004/BKP-012, T-125/T-353/T-380):
+//! `backups_list` — one page of a project's `backup_records` history
+//! for the project-settings "Backups" tab, with the whole history's
+//! count beside it — and `backup_save` — the per-row "Save to a chosen
+//! location" export of one stored copy.
 //!
 //! `backups_list` joins the one `Db::run` transaction executor
-//! (D-037), writes nothing and journals nothing. The answer is the
-//! project's every row — all four §6.2 CHECK statuses, rows never
-//! deleted (§6.4 keeps the history as status; D-193's ruling) —
+//! (D-037), writes nothing and journals nothing. The answer is one
+//! page of the project's rows — all four §6.2 CHECK statuses, rows
+//! never deleted (§6.4 keeps the history as status; D-193's ruling) —
 //! newest first (`created_at DESC, id DESC`, the D-122 ordering),
-//! scoped by the caller's project id. An unknown id is the typed
-//! `E_VALIDATION` refusal (the `revisions_list` precedent: a caller
-//! bug, never silently "no backups"); a known project without rows is
-//! the honest empty list. The read is state-agnostic — an archived
+//! scoped by the caller's project id, with `total` counting the whole
+//! history independent of the page (the `activity_list` shape: the
+//! UI renders "page N of M" without a second round trip, and page and
+//! total leave one read transaction — one consistent state). The
+//! page's shape is the activity_list house form: `limit`/`offset`
+//! defaulting to `DEFAULT_PAGE_LIMIT`/0, `limit` bounded to a
+//! single-IPC-payload window (`MAX_PAGE_LIMIT`) — the history
+//! accumulates on every sync/migration (DB-014), so the wire answers
+//! windows, never dumps. An unknown id is the typed `E_VALIDATION`
+//! refusal (the `revisions_list` precedent: a caller bug, never
+//! silently "no backups"); a known project without rows is the honest
+//! empty page over total 0. The read is state-agnostic — an archived
 //! project's history lists too (DB-014).
 //!
 //! `backup_save` (BKP-012, D-203 (2)) is the export, NOT the restore
@@ -113,25 +122,124 @@ fn unknown_project_refusal() -> AppError {
     refusal
 }
 
-/// Lists the project's backup copies for the "Backups" tab (BKP-004):
-/// date, file, size, sync run and status of every record, newest
-/// first. One `Db::run` read transaction; nothing is written or
-/// journaled.
+/// The page size `backups_list` uses when the caller sends none — the
+/// same number `activity_list`'s `DEFAULT_PAGE_LIMIT` serves (one
+/// desktop window's worth of rows). The command-module twin is
+/// module-private there, so the value is restated here; the pairing is
+/// conscious and recorded (D-287): the two defaults move together.
+const DEFAULT_PAGE_LIMIT: i32 = 50;
+
+/// The largest page `backups_list` serves: a bound on a single IPC
+/// payload, not on the window (which paginates with `offset`) — the
+/// same response-size guard `activity_list`'s `MAX_PAGE_LIMIT` draws,
+/// over a history that only grows (DB-014: retention flips statuses,
+/// rows never delete).
+const MAX_PAGE_LIMIT: i32 = 500;
+
+/// The request DTO of `backups_list` (§7.10 Backups module, BKP-004):
+/// the caller-named project scope plus the optional page — the
+/// `ActivityListQuery` house form (the project's one existing paging
+/// shape, D-284's reading). Field names are the wire contract
+/// (snake_case, the house convention of `DbBackupInfo`/`AppError`);
+/// unknown keys are rejected (`deny_unknown_fields`): a typo'd field
+/// must fail loudly, never silently fall back to the default page.
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BackupsListQuery {
+    /// The project whose history the tab lists.
+    pub(crate) project_id: String,
+    /// The page size (1..=MAX_PAGE_LIMIT; defaults to
+    /// DEFAULT_PAGE_LIMIT).
+    pub(crate) limit: Option<i32>,
+    /// How many matching rows to skip (>= 0; defaults to 0).
+    pub(crate) offset: Option<i32>,
+}
+
+/// The `backups_list` response: one page of the project's history plus
+/// the pagination meta — `total` counts the whole history (independent
+/// of limit/offset), so the UI can render "page N of M" without a
+/// second round trip. Both numbers leave one read transaction, so the
+/// page and its total describe one consistent state (the
+/// `ActivityPage` shape; the rows' field name is the wire contract
+/// this page spells, D-287).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub(crate) struct BackupCopyPage {
+    /// The page's rows, newest first (`created_at DESC, id DESC`, the
+    /// D-122 ordering).
+    pub(crate) rows: Vec<BackupCopyRecord>,
+    /// How many rows the project's history holds in total (saturated
+    /// at `u32::MAX`).
+    pub(crate) total: u32,
+}
+
+impl BackupCopyPage {
+    /// Shapes a store [`BackupRecordPage`](eunomia_store::backup_records::BackupRecordPage)
+    /// into its wire form: the rows through the row mapping above, the
+    /// total through the same saturating narrowing the `ActivityPage`
+    /// boundary draws (specta forbids 64-bit integers on the TS wire,
+    /// D-049).
+    fn from_store(page: eunomia_store::backup_records::BackupRecordPage) -> Self {
+        Self {
+            rows: page
+                .records
+                .into_iter()
+                .map(BackupCopyRecord::from_store)
+                .collect(),
+            total: u32::try_from(page.total).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+/// Lists one page of the project's backup copies for the "Backups"
+/// tab (BKP-004): date, file, size, sync run and status of the
+/// requested window, newest first, with `total` counting the whole
+/// history. One `Db::run` read transaction carries both the page and
+/// the COUNT (one consistent state); nothing is written or journaled.
+///
+/// The page bounds parse before the database is touched: `limit`
+/// defaults to [`DEFAULT_PAGE_LIMIT`] and must stay within
+/// 1..=[`MAX_PAGE_LIMIT`], `offset` defaults to 0 and may not be
+/// negative — every rejection is the typed `E_VALIDATION` naming the
+/// field, the value and the reason (the `activity_list` boundary
+/// order). An unknown project id refuses the same way after the
+/// bounds; the read itself is state-agnostic (DB-014).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn backups_list<R: Runtime>(
     app: AppHandle<R>,
-    project_id: String,
-) -> Result<Vec<BackupCopyRecord>, AppError> {
-    backups_list_impl(app, project_id)
+    query: BackupsListQuery,
+) -> Result<BackupCopyPage, AppError> {
+    backups_list_impl(app, query)
         .await
         .inspect_err(logging::backups_list_failed)
 }
 
 async fn backups_list_impl<R: Runtime>(
     app: AppHandle<R>,
-    project_id: String,
-) -> Result<Vec<BackupCopyRecord>, AppError> {
+    query: BackupsListQuery,
+) -> Result<BackupCopyPage, AppError> {
+    // The page bounds first — the IPC boundary's validation of
+    // untrusted input (the `activity_list` order): every rejection is
+    // `E_VALIDATION` naming the field, before any database is opened.
+    let limit = query.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
+    if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
+        return Err(crate::commands::rejected_field(
+            "limit",
+            &limit.to_string(),
+            &format!("must be between 1 and {MAX_PAGE_LIMIT}"),
+        ));
+    }
+    let offset = query.offset.unwrap_or(0);
+    if offset < 0 {
+        return Err(crate::commands::rejected_field(
+            "offset",
+            &offset.to_string(),
+            "must be 0 or greater",
+        ));
+    }
+    let limit = u32::try_from(limit).expect("bounded to 1..=MAX_PAGE_LIMIT above");
+    let offset = u32::try_from(offset).expect("rejected when negative above");
+    let project_id = query.project_id;
     let database = managed_db(&app)?;
     database
         .run(move |transaction| {
@@ -141,8 +249,11 @@ async fn backups_list_impl<R: Runtime>(
             eunomia_store::projects::get(transaction, &project_id)
                 .map_err(crate::commands::projects_store_to_app_error)?
                 .ok_or_else(unknown_project_refusal)?;
-            list_for_project(transaction, &project_id)
-                .map(|rows| rows.into_iter().map(BackupCopyRecord::from_store).collect())
+            // One transaction carries the page and its total: the
+            // store's COUNT and the paged SELECT describe one
+            // snapshot (the `activity_list` answer's reasoning).
+            list_for_project(transaction, &project_id, limit, offset)
+                .map(BackupCopyPage::from_store)
                 .map_err(db::backup_records_to_app_error)
         })
         .await
