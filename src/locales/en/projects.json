@@ -124,6 +124,7 @@
       "colRun": "Sync run",
       "colSave": "Save backup to a file",
       "saveTitle": "Save backup to a file — {file}, {date}",
+      "saveDone": "Backup saved to {path}",
       "backupsHint": "Up to 10 backups are kept per file by default; restoring from a backup is a later stage (D-17).",
       "backupsTableCaption": "Backup copies",
       "backupsLoading": "Loading the backup list…",

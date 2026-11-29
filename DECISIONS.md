@@ -46990,3 +46990,260 @@ by both sides (the finding holds on main). The verdict: the no-delta
 finding is TRUE, nothing of the card's scope is missing; the card is
 closable as done-by-the-dependency. Second round waived per the md-only
 exception.
+
+### D-313 — T-354: the Backups tab's save action goes live — each row's inert save button calls `backup_save` with the row's id, the answer renders as a polite confirmation line, refusals through the tab's own panel envelope, and the save column is one guarded region — 2026-11-29
+
+Problem: T-164/D-308 landed the settings Backups tab with the BKP-012
+save column INERT (the save flow was that card's behavior card); the
+`backup_save` contract itself has been live since T-353/D-233. This
+card wires the existing buttons to the command and decides the four
+open UI questions: the in-flight guard's region, the success feedback,
+the refusal's rendering region, and the cancel answer's rendering.
+
+Verified contract (rule 2, citations): `backupSave(id: string) →
+Promise<string | null>` — src/bindings.ts:1420, doc comment
+bindings.ts:1388–1419. The answer is the path actually written, or
+`null` when the user cancelled the OS dialog (`dialog_pick_folder`'s
+"nothing on cancel" shape). Refusals: the typed `E_VALIDATION` for an
+unknown id and `E_RESTORE_SOURCE_MISSING` naming the record's status
+for the terminal statuses (`pruned`/`missing`/`discarded`) — §7.6
+BKP-012 (spec.md:551), §10's row (spec.md:763), D-233 readings 1/3.
+The OS save dialog opens FROM RUST (SEC-001, spec.md:194): the
+frontend never opens a dialog — the button sends only the row's id.
+The mock twin already serves every arm (src/ipc/mock/commands.ts:
+4309–4329 — the unknown-id refusal, the terminal-status refusal, the
+one-shot `backupExportCancelled` latch answering `null`, the success
+path through the `<stem>.backup-<stamp>.<ext>` twin), so this card
+adds NO mock arm and touches no mock contract (mode.spec's command
+set stays truthful).
+
+Readings (rule 1; each open to more than one reading on the card):
+
+1. **The save column is ONE guarded region: while any save is in
+   flight, every save button in the tab rests.** The handler also
+   early-returns on an in-flight save, so the guard is code, not only
+   an attribute (rule 7's whole-region posture: the guard lives across
+   the entire `.await`). Rationale: the real command opens a BLOCKING
+   OS save dialog from Rust on every call (D-233 solution:
+   `blocking_save_file`); two concurrent exports would stack two OS
+   dialogs, and a per-row guard's only gain — concurrent different-row
+   saves — is exactly the stacking this posture refuses. The resting
+   treatment is the house's `.cell-icon:disabled` pair (opacity 0.35,
+   cursor default — instruction-editor.css:188's precedent), a
+   three-line scoped rule in project-settings.css. The clicked row's
+   identity is not tracked: with the whole column resting, a per-row
+   `savingId` would be state with no reader.
+2. **Success feedback is the command's answer, as a polite
+   confirmation line.** After `Ok(Some(path))` the panel gains the
+   line "Backup saved to {path}" in an `aria-live="polite"` region —
+   the AboutDialog check-result posture (a persistent wrapper present
+   in the a11y tree BEFORE the text arrives, the inner line mounting
+   with the answer; the originally-recorded `:hidden`-toggled shape
+   was corrected by round-1 P3-3 — a `display:none` region that
+   appears together with its text is not reliably announced). The
+   line wraps anywhere (an OS-chosen path is arbitrary-length text;
+   the round-1 P3-1 treatment, the file cell's).
+   The path IS the honest fact (D-233 reading 1: the written path, not
+   an echo of the suggestion). One new i18n key `saveDone` in
+   locales/en/projects.json — unavoidable (the existing `saveTitle`
+   names the copy's file and date, the tooltip's claim, not the
+   destination), a minimal append to the file shared with the t-162
+   zone, flagged in the task report. A fresh save intent clears BOTH
+   the confirmation and any prior refusal: a stale "saved to X" line
+   above a new in-flight save invites misreading which export it
+   names.
+3. **A refusal renders through the tab's own §7.10 envelope region
+   (the D-308 panel posture), under a separate `saveError`.** The
+   read's `loadError` and the save's `saveError` are different intents
+   with different lifecycles; in practice they are mutually exclusive
+   (a failed read leaves no rows, hence nothing to click), but the
+   refs stay separate so neither can pose as the other (the D-308
+   round-1 hardening's lesson about misattributed refusals). A fresh
+   intent clears the refusal (the ProjectSettingsDialog save arm's
+   own posture, its spec pin's shape). A non-envelope rejection marks
+   nothing presentable — the quiet posture, the load's split, no
+   `saveFailed` flag (the save has no empty-style claim to gate). The
+   dialog's BaseModal `.modal-error` region stays the WINDOW save's
+   (project_update's) region untouched — the D-308 comment calling it
+   "the SAVE's region" trues up to name the window save specifically;
+   the frozen dialog spec is unaffected (its refusal pin stubs
+   `projectUpdate` while the tab's real fetch succeeds — no tab alert
+   exists to collide; its wiring-bug pin's oracle is the absence of
+   `.modal-error`, which a tab-panel alert never renders into).
+4. **The cancel answer (`null`) renders nothing.** It is not a
+   refusal (no §10 code, no envelope) and not a success claim (no
+   file was written — a confirmation line would lie); the quiet
+   posture is the honest rendering of "the user answered the OS
+   dialog themselves".
+5. **The status gate stays backend-side; the tab sends only the id.**
+   The handler calls `backupSave(row.id)` and never pre-checks the
+   row's status: the refusal vocabulary (E_RESTORE_SOURCE_MISSING
+   naming the status) is the command's own contract (BKP-012, D-233
+   reading 3), and a client-side status gate would duplicate it and
+   risk drift (the view-model deliberately carries no status —
+   D-308 reading 5 stands, now with the save card as its first
+   consumer decision).
+6. **`E_VALIDATION` is unreachable through the tab's real flow and is
+   not pinned at the tab level.** The sent ids come from the
+   just-served page; §6.4's retention keeps records at their stored
+   status (§10's effect column: "the record keeps its stored status")
+   — no producer deletes rows, so no served id can go unknown. The
+   envelope-rendering machinery the code would use is identical to
+   the read refusal's (same AppErrorAlert region), which the tab spec
+   already pins with an E_VALIDATION refusal. The pruned-row arm —
+   the AC's named refusal — is pinned directly.
+
+Tests (the AC's falsifiable oracle, over the REAL mock IPC — the
+house pattern; battery appended below by amend): the re-trued pins —
+the D-308 inertness pin ("clicking it calls no command") becomes the
+AC's call half ("clicking a row's save calls backupSave with exactly
+that row's id") — a deliberate, task-tied test change, the
+check-evasion rule's demanded justification being this card itself
+(the button's live behavior is the card's subject); the tooltip pin
+widens to the AC's label half (every row's button names THAT row's
+file and a date) and its stale "inert" comment re-true — and the
+retired pin's NO-RE-FETCH half (the old pin also asserted no
+`backupsList` re-fetch on click) retired with it, recorded here so no
+future reader assumes it is still asserted: a save does not re-fetch
+the page, and that absence is no longer pinned (round-1 P3-6's audit
+note). The new pins —
+the success arm (the confirmation names the mock's answered path, no
+alert), the refusal arm (a pruned row renders E_RESTORE_SOURCE_MISSING
+in the panel; a fresh intent clears it), the cancel arm (nothing
+renders), the in-flight guard (a gated save rests the whole column, a
+click in flight sends nothing, the release re-arms), the non-envelope
+save rejection marking nothing. The P1 boundary pin stands unchanged
+(the interactive surface is still exactly the save buttons — D-308's
+reading 7 is this card's untouched boundary; the restore/diff/rollback
+absence stays).
+
+Mutation battery (rule 4; each red at its named oracle, each restored
+byte-identical — cmp + sha256 through the cp-from-pristine path,
+snapshots sha-guarded): M1 the handler sends a literal instead of the
+row's id → the AC's call pin red (plus the four downstream save-flow
+pins that ride a real send); M2 the `:disabled` binding dropped → the
+in-flight pin's resting arm red; M3 the handler's early-return guard
+dropped → the in-flight pin red — but ONLY after a round-0
+sharpening: the first M3 run stayed GREEN because happy-dom
+suppresses `trigger('click')` on a disabled button, so the guard had
+no reachable oracle and the pin's "no second send" arm was carried by
+the attribute alone (the T-214 M13a lesson). The sharpening names the
+guard's REAL purpose — the synchronous double-click window: two
+clicks in one JS turn both reach the handler before Vue patches
+`disabled` into the DOM, so the pin's layer 1 fires two raw
+`dispatchEvent` calls on the still-enabled button and M3 reddens
+exactly there; M4 the success arm never sets `saveDone` → the
+success pin red (plus the settle consumers); M5 the refusal arm never
+sets `saveError` → the refusal pin red; M6 the intent-time
+`saveError` clear dropped → the refusal pin's fresh-intent arm red;
+M7 the cancel answer rendered as a success line → the cancel pin
+red; M8 a non-envelope rejection surfaced as a hand-built alert →
+the quiet pin red; M9 the accessible name loses the file fact →
+the per-row label pin red. Final tree clean-run: 15/15 in the tab
+spec, the working files cmp-identical to the pristine snapshots.
+
+Checks (all exit 0, gated on the real status; the final tree,
+post-battery): `pnpm lint` (0 errors; the 11 pre-existing warnings in
+other tasks' files), `pnpm format:check`, `pnpm typecheck`,
+`pnpm test` (1627 passed, 66 files — the base tree measured
+stash-verified at 1622/66, so the delta is exactly +5: the tab spec's
+ten pins became fifteen, two of them re-trued, five new; no new
+files). No cargo — the diff touches no Rust file (the diff is
+SettingsBackupsTab.vue/.spec.ts, settings-backups.ts,
+project-settings.css, locales/en/projects.json, docs/manual-smoke.md,
+DECISIONS.md only).
+
+Scope discipline: the tab, its columns, its states and its read are
+T-164's landed work — this card adds ONLY the live save action. Docs
+trued in the same change (rule 11): the tab header's and
+saveTitle's INERT sentences, settings-backups.ts's status-consumption
+sentence, and manual-smoke.md S1's Backups-tab line (the save action
+now drives the real `backup_save`). The DEV showcase needs NO change,
+checked before claiming it (rule 2): its gallery opens the window on
+a demo marker id, the tab's READ refuses (the typed unknown-id
+refusal in the panel), no rows render — hence no save buttons exist
+on that gallery's surface, and every showcase comment's claim stays
+true as written.
+
+ROUND-1 REVIEW (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 6×P3; the reviewer verified the contract against
+the installed bindings and the mock twin, traced all 15 tests'
+reachability, checked the frozen zones and re-ran the battery green
+at HEAD — 1627/66, 15/15 in the touched spec; report
+/tmp/opencode/t-354/review-r1.md). Dispositions:
+
+- P2-1 TAKEN — the "fresh intent clears the CONFIRMATION" half was
+  unpinned (deleting the intent-time `saveDone` clear kept all 15
+  green: every test starts `saveDone` at null). The new pin stages
+  success → then the `pruned` row's intent, asserting the stale path
+  line is gone when the refusal lands; M10 (the intent-time
+  `saveDone.value = null` dropped) reddens exactly it (fresh
+  post-round-1 snapshots, cmp+sha256 restore). The suite is 16 pins.
+- P2-2 TAKEN as the rule-10 forced-deviation record — the frozen
+  ProjectSettingsDialog.vue:65–67 header comment still says "the
+  per-row save flow (BKP-012) is still a later card's — the button is
+  inert", now false; the file is the t-162 zone's, untouched by this
+  card by rule 10, so the one-line correction ("the per-row save flow
+  landed in T-354/D-313") is HANDED TO THAT FILE'S OWNER, recorded
+  here as the forced deviation, and reported to the orchestrator as a
+  follow-up. The intentionally-kept "former inertness pin" wording in
+  the tab spec's comment is true as written (it names the retired
+  pin, not the button).
+- P3-1 TAKEN — `.ps-backups-saved` gains `overflow-wrap: anywhere`
+  (an OS-chosen path is arbitrary-length unbreakable text; the file
+  cell's own D-308 round-1 P3-4 treatment).
+- P3-2 TAKEN — `.ps-backups .cell-icon:disabled:hover` suppresses the
+  global `.cell-icon:hover` tint (the resting look was incomplete;
+  the instruction-editor precedent shares that gap, the fix stays
+  local to this tab's rule).
+- P3-3 TAKEN — the live region re-shaped to the AboutDialog posture
+  it cited: a persistent `<div aria-live="polite">` wrapper present
+  before the text, the inner line mounting with the answer (the
+  `:hidden`-toggled shape would not reliably announce its first
+  answer; reading 2's text above corrected accordingly). The tests'
+  visibility predicates became text predicates. The tab's loading
+  hint keeps the same pre-existing `:hidden` shape — T-164's landed
+  surface, outside this card's scope, unchanged.
+- P3-4 DECLINED with cause — the focus-loss/a11y redesign (focus
+  restoration after the in-flight disable, or an aria-disabled +
+  handler-guard scheme) is a design change with no house precedent
+  for post-flight focus restoration, on a medium-confidence finding;
+  the strongest guard (real `disabled`) stays. Reported as a
+  follow-up card for the orchestrator (the house a11y pattern for
+  in-flight resting controls needs an owner ruling).
+- P3-5 DECLINED with cause — the refusal's `status` param renders
+  only inside the collapsed envelope: that is AppErrorAlert's own
+  documented MVP posture (its header: param shapes beyond path/
+  project are not yet stable, the catalog messages are
+  placeholder-free, the envelope is the one surface for them), and
+  both surfaces (the catalog sentence, the alert) are T-353/T-143
+  landed code outside this card's zone. BKP-012's "naming the
+  record's status" is the command's wire contract (the params), which
+  the envelope carries verbatim. An AppErrorAlert params-rendering
+  enhancement is a possible follow-up; the card's AC (the code in the
+  panel) is met.
+- P3-6 TAKEN — the retired no-re-fetch half is now named in the Tests
+  paragraph (see above).
+
+Post-fix state: fresh pristine snapshots, M10 red at exactly the new
+pin, every restore cmp+sha256-verified; the clean tree 16/16 in the
+tab spec. Checks re-run all exit 0 (counts in the commit message).
+
+ROUND-2 REVIEW (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 0×P3; the reviewer verified every round-1
+fix landed AND correct, upheld both round-1 declines (the focus-loss
+redesign without a house precedent; the status-param envelope
+rendering per AppErrorAlert's own documented posture), re-ran the
+whole read-only battery green (1628/66, 16/16 in the touched spec,
+lint/typecheck/format), traced the double-click race probe's
+soundness (the raw-dispatchEvent window: no microtask runs between
+the two dispatches, so the attribute alone cannot satisfy the probe —
+removing the handler guard makes the race spy count 2), verified the
+refusal-region separation against the frozen dialog spec's pins, the
+exactly-one-i18n-key claim, the SEC-001 posture (only the row id
+leaves the webview), and the E_VALIDATION reachability reading (no
+backup-record deletion producer found in src/ or src-tauri/); report
+/tmp/opencode/t-354/review-r2.md). No findings; nothing to
+disposition. Final state: ONE commit, checks all exit 0 (lint — 0
+errors, the 11 pre-existing warnings; format:check; typecheck; vitest
+1628 passed / 66 files), no cargo — the diff touches no Rust.

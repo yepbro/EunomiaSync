@@ -23,18 +23,32 @@
 // the empty sentence; over a FAILED read the empty claim stays hidden
 // whatever the rejection was (the loadFailed split), the §7.10
 // envelope rendering in the PANEL via the shared AppErrorAlert — the
-// dialog's BaseModal error region is the SAVE's region and must not
-// pose as this read's — and a non-envelope rejection marks nothing
-// presentable (a wiring bug, the quiet posture).
+// dialog's BaseModal error region is the WINDOW save's (project_
+// update's) region, not this read's — and a non-envelope rejection
+// marks nothing presentable (a wiring bug, the quiet posture).
 //
 // RESTORE FROM THE UI IS P1 AND IS NOT BUILT (reading 7): the
 // boundary is the ABSENCE OF CONTROLS — no restore, diff or rollback
 // affordance exists here: the tab's interactive surface is exactly
-// the inert save buttons (pinned by the boundary test over the
+// the save buttons (pinned by the boundary test over the
 // interactive-element set, not a raw text scan). The standing hint
 // copy below the table NAMES restore as a later stage — that is the
-// mock-up's own sentence, copy rather than an affordance. The save
-// button stays INERT (the BKP-012 save flow is that card's behavior).
+// mock-up's own sentence, copy rather than an affordance.
+//
+// THE SAVE ACTION IS LIVE (T-354, BKP-012, D-313): each row's button
+// calls `backup_save` with the row's id — the OS save dialog opens
+// from Rust (SEC-001), the button sends only the id, and the status
+// gate is the command's own refusal vocabulary (reading 5). While a
+// save is in flight the whole save column is one guarded region
+// (reading 1: the real command opens a blocking OS dialog per call —
+// two concurrent exports would stack two OS dialogs). The outcome
+// renders in the panel: the written path as the polite confirmation
+// line (reading 2 — the command's answer is the honest fact), a
+// refusal through the tab's own §7.10 envelope region under a
+// separate `saveError` (reading 3 — never the dialog's window-save
+// region), a dialog cancel through nothing (reading 4: neither a
+// refusal nor a success claim); a fresh intent clears both outcome
+// renderings.
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppErrorAlert from '../AppErrorAlert.vue'
@@ -104,10 +118,60 @@ const truncated = computed(
 )
 
 /** The save action's tooltip/accessible name: the file and the
- * backup date (BKP-012; the demo's saveTitle, app.js ~3057). The
- * button is inert — the save flow is BKP-012's behavior card. */
+ * backup date (BKP-012; the demo's saveTitle, app.js ~3057). */
 const saveTitle = (row: BackupRowView): string =>
   t('projects.settings.saveTitle', { file: row.file, date: row.date })
+
+// --- The save action (T-354, BKP-012, D-313) ---------------------------
+
+/** A save is in flight — the WHOLE save column rests while it lasts
+ * (reading 1: one guarded region; the real command opens a blocking
+ * OS save dialog per call). */
+const savePending = ref(false)
+/** The save's §7.10 envelope, when the contract held; null renders
+ * nothing (a non-envelope rejection is a wiring bug, the quiet
+ * posture). Separate from the read's `loadError`: different intents,
+ * neither must pose as the other (reading 3) — and in practice
+ * mutually exclusive, a failed read leaving no rows to click. */
+const saveError = ref<AppErrorWire | null>(null)
+/** The last successful save's written path (the command's answer —
+ * the honest fact, D-233 reading 1); null claims nothing. */
+const saveDone = ref<string | null>(null)
+
+/** The confirmation sentence, empty while nothing is claimed — the
+ * live region is a persistent wrapper (the AboutDialog posture): it
+ * exists in the a11y tree BEFORE the text arrives, so the first
+ * answer announces (a `hidden`-toggled region appearing with its
+ * text would not — round-1 P3-3). */
+const saveDoneLine = computed(() =>
+  saveDone.value === null ? '' : t('projects.settings.saveDone', { path: saveDone.value }),
+)
+
+/**
+ * Exports one row's copy through the id-addressed command (BKP-012):
+ * the OS save dialog opens from Rust (SEC-001), the button sends only
+ * the row's id, and the status gate is the command's own refusal
+ * vocabulary — `E_RESTORE_SOURCE_MISSING` naming the record's status
+ * (reading 5; the view-model deliberately carries no status). A fresh
+ * intent clears both prior outcome renderings first (reading 2: a
+ * stale path line above a new save invites misreading).
+ */
+async function saveCopy(row: BackupRowView): Promise<void> {
+  if (savePending.value) return // the guarded region: no second send
+  savePending.value = true
+  saveError.value = null
+  saveDone.value = null
+  try {
+    const written = await ipc.commands.backupSave(row.id)
+    // `null` is the user cancelling the OS dialog — neither a refusal
+    // nor a success claim; the quiet posture (reading 4).
+    if (written !== null) saveDone.value = written
+  } catch (caught: unknown) {
+    saveError.value = asAppErrorWire(caught)
+  } finally {
+    savePending.value = false
+  }
+}
 </script>
 
 <template>
@@ -138,11 +202,16 @@ const saveTitle = (row: BackupRowView): string =>
              ruling 1 — no derived ordinal). -->
         <td>{{ row.run ?? '—' }}</td>
         <td class="ps-backup-save">
+          <!-- One guarded region (D-313 reading 1): while any export
+               is in flight every save button rests; the handler's
+               own guard is the second layer (rule 7). -->
           <button
             type="button"
             class="cell-icon cell-icon--save"
             :title="saveTitle(row)"
             :aria-label="saveTitle(row)"
+            :disabled="savePending"
+            @click="saveCopy(row)"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M16 13h-3V3h-2v10H8l4 4 4-4zM4 19v2h16v-2H4z" />
@@ -166,7 +235,20 @@ const saveTitle = (row: BackupRowView): string =>
     {{ t('projects.settings.backupsTruncated', { shown: n(rows.length), total: n(total) }) }}
   </p>
   <!-- The read refusal in the panel's own region (UI-011): the
-       dialog's error region is the save's, not this read's. -->
+       dialog's error region is the WINDOW save's, not this read's. -->
   <AppErrorAlert v-if="loadError !== null" :error="loadError" />
+  <!-- The save action's outcome (D-313 readings 2–4), before the
+       standing hint so the hint stays the table's own last word: the
+       refusal in the tab's own envelope region (never the window
+       save's), the written path as the polite confirmation, a dialog
+       cancel silent. The live region is the AboutDialog posture — a
+       persistent wrapper present before its text, the inner line
+       mounting with the answer (round-1 P3-3). Fresh intent clears
+       both outcome renderings; the two alerts cannot show together
+       (a failed read leaves no rows to click). -->
+  <AppErrorAlert v-if="saveError !== null" :error="saveError" />
+  <div class="ps-backups-saved" aria-live="polite">
+    <p v-if="saveDoneLine !== ''" class="ps-hint">{{ saveDoneLine }}</p>
+  </div>
   <p class="ps-hint">{{ t('projects.settings.backupsHint') }}</p>
 </template>

@@ -234,6 +234,28 @@
   text-align: center;
 }
 
+/* An in-flight export rests the whole column (D-313 reading 1): the
+   house cell-icon disabled pair (the instruction-editor precedent),
+   plus the hover tint suppressed — the global .cell-icon:hover would
+   otherwise light a resting button (round-1 P3-2). */
+.ps-backups .cell-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ps-backups .cell-icon:disabled:hover {
+  color: var(--ink-muted);
+  background: transparent;
+}
+
+/* The save confirmation line (D-313 reading 2): an OS-chosen path is
+   arbitrary-length text with no break points — wrap anywhere like the
+   file cell above (the D-308 round-1 P3-4 treatment; round-1 P3-3
+   moved the line under this persistent live-region wrapper). */
+.ps-backups-saved {
+  overflow-wrap: anywhere;
+}
+
 /* Danger zone (PRJ-013…018: archive with type-to-confirm) */
 .ps-danger {
   display: flex;

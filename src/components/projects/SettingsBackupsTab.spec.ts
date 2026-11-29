@@ -1,12 +1,14 @@
-// The settings Backups tab's component pins (T-164, BKP-004, D-308) —
-// the card's acceptance: a component test of the table on the mocks.
-// The oracles are the spec literals, the REAL mock backend world (the
-// tab drives the real paged `backupsList`; a spy records the call
-// without replacing it) and the mock fixture's own builder facts (the
-// per-project history: statuses discarded/missing/pruned/ok oldest to
-// newest, sizes 64·(n+1) bytes, the oldest row's run swept to null) —
-// not the component's internals. Vitest runs against the mock IPC
-// backend (vite.config.ts's env).
+// The settings Backups tab's component pins (T-164, BKP-004, D-308;
+// the save action live since T-354, BKP-012, D-313) — the card's
+// acceptance: a component test of the table on the mocks. The
+// oracles are the spec literals, the REAL mock backend world (the
+// tab drives the real paged `backupsList` and the real `backupSave`;
+// a spy records the call without replacing it) and the mock fixture's
+// own builder facts (the per-project history: statuses
+// discarded/missing/pruned/ok oldest to newest, sizes 64·(n+1)
+// bytes, the oldest row's run swept to null) — not the component's
+// internals. Vitest runs against the mock IPC backend
+// (vite.config.ts's env).
 //
 // The zone pin (the Activity window's idiom, D-302 round-2 P3-F2):
 // the when/tooltip cells render in the SYSTEM zone, so the tests pin
@@ -285,41 +287,186 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     expect(/restor|diff|rollback|revert/i.test(clone.textContent ?? '')).toBe(false)
   })
 
-  it('the save button is inert: clicking it calls no command', async () => {
-    const project = firstActiveRow()
-    const saveSpy = vi.spyOn(ipc.commands, 'backupSave')
-    const listSpy = vi.spyOn(ipc.commands, 'backupsList')
-    const wrapper = mountTab(project.id)
-    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
-    const callsAfterLoad = listSpy.mock.calls.length
-
-    const button = wrapper.find('tbody button')
-    await button.trigger('click')
-    await flushPromises()
-    await flushPromises()
-    // Inert: no export arm, no re-fetch, nothing — the save flow is
-    // BKP-012's card; the P1 boundary test above pins the surface.
-    expect(saveSpy).not.toHaveBeenCalled()
-    expect(listSpy.mock.calls.length).toBe(callsAfterLoad)
-    expect(wrapper.findAll('tbody tr')).toHaveLength(4)
-  })
-
-  it('names file and date in the inert save button’s tooltip', async () => {
+  it('carries a save button in every row, named with that row’s file and date', async () => {
     const project = firstActiveRow()
     const wrapper = mountTab(project.id)
     await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
 
     const history = mockState().backupRecords.filter((row) => row.projectId === project.id)
-    const firstButton = wrapper.find('tbody button')
-    const label = firstButton.attributes('aria-label') ?? ''
-    // The file fact is deterministic; the date part's exact rendering
-    // is the host locale's — the unit spec pins it under an explicit
-    // locale. The tooltip must carry both halves (BKP-012).
-    expect(label).toContain(history[3]!.source_path)
-    expect(label).toMatch(/\d/)
-    expect(firstButton.attributes('title')).toBe(label)
-    // Inert: a save-icon button carries no click side effect surface
-    // beyond itself — the save flow is BKP-012's card; this pin is the
-    // rendering contract (the P1 boundary test above pins the rest).
+    const tableRows = wrapper.findAll('tbody tr')
+    // The AC's label half (T-354): EVERY row carries its save button,
+    // and the button's accessible name names THAT row's file plus a
+    // date (BKP-012's tooltip fact; the date half's exact rendering is
+    // the host locale's — the unit spec pins it under an explicit
+    // locale). The title mirrors the aria-label.
+    expect(tableRows).toHaveLength(history.length)
+    for (let n = 0; n < tableRows.length; n += 1) {
+      const button = tableRows[n]!.find('button')
+      expect(button.exists()).toBe(true)
+      const label = button.attributes('aria-label') ?? ''
+      // The served page is newest-first; fixture history is oldest
+      // first — row n is history's (length − 1 − n)-th record.
+      expect(label).toContain(history[history.length - 1 - n]!.source_path)
+      expect(label).toMatch(/\d/)
+      expect(button.attributes('title')).toBe(label)
+    }
+  })
+
+  it('the save click calls backupSave with exactly the clicked row’s id', async () => {
+    const project = firstActiveRow()
+    const saveSpy = vi.spyOn(ipc.commands, 'backupSave')
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
+
+    // The served page's top row is the live `ok` copy — its export
+    // passes the command's own status gate. The click sends exactly
+    // the row's id (BKP-012's AC; the former T-164 inertness pin,
+    // deliberately re-trued by this card — D-313).
+    const history = mockState().backupRecords.filter((row) => row.projectId === project.id)
+    await wrapper.find('tbody button').trigger('click')
+    await settleUntil(() => wrapper.find('.ps-backups-saved').text() !== '')
+
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(saveSpy.mock.calls[0]).toEqual([history[3]!.id])
+    expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+  })
+
+  it('a successful save announces the written path and renders no refusal', async () => {
+    const project = firstActiveRow()
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
+
+    // The oracle is the command's own answer (read-only on the mock):
+    // the line must render THE ANSWER, not a re-derived name.
+    const expected = await ipc.commands.backupSave(`${project.id}-bak-3`)
+    expect(typeof expected).toBe('string')
+
+    await wrapper.find('tbody button').trigger('click')
+    await settleUntil(() => wrapper.find('.ps-backups-saved').text() !== '')
+    expect(wrapper.find('.ps-backups-saved').text()).toBe(`Backup saved to ${expected}`)
+    expect(wrapper.find('.app-error').exists()).toBe(false)
+  })
+
+  it('a fresh intent clears the prior confirmation — both halves of reading 2', async () => {
+    const project = firstActiveRow()
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
+
+    // Row 0 exports through: the confirmation names its path.
+    await wrapper.find('tbody button').trigger('click')
+    await settleUntil(() => wrapper.find('.ps-backups-saved').text() !== '')
+
+    // The next intent is the `pruned` row: the stale path line is
+    // gone the moment the refusal lands (reading 2: a stale
+    // "saved to X" above a new outcome invites misreading which
+    // export it names). Without the intent-time clear this stays
+    // non-empty — the pin reddens exactly there (M10).
+    await wrapper.findAll('tbody button')[1]!.trigger('click')
+    await settleUntil(() => wrapper.find('.app-error').exists())
+    expect(wrapper.find('.app-error').text()).toContain('E_RESTORE_SOURCE_MISSING')
+    expect(wrapper.find('.ps-backups-saved').text()).toBe('')
+  })
+
+  it('a pruned row refuses with E_RESTORE_SOURCE_MISSING; a fresh intent clears it', async () => {
+    const project = firstActiveRow()
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
+
+    // Served newest-first: the second row is the `pruned` copy. The
+    // refusal is the command's own vocabulary (BKP-012, D-233), the
+    // panel is the tab's own envelope region (D-308's posture).
+    await wrapper.findAll('tbody button')[1]!.trigger('click')
+    await settleUntil(() => wrapper.find('.app-error').exists())
+    expect(wrapper.find('.app-error').text()).toContain('E_RESTORE_SOURCE_MISSING')
+    // No confirmation over a refusal: nothing was written.
+    expect(wrapper.find('.ps-backups-saved').text()).toBe('')
+
+    // A fresh intent clears the refusal (D-313 reading 3): the live
+    // `ok` row exports through and the outcome is the confirmation.
+    await wrapper.find('tbody button').trigger('click')
+    await settleUntil(() => wrapper.find('.ps-backups-saved').text() !== '')
+    expect(wrapper.find('.app-error').exists()).toBe(false)
+  })
+
+  it('a cancelled dialog answers nothing: no confirmation, no refusal', async () => {
+    const project = firstActiveRow()
+    // The mock's one-shot latch IS the dialog's "cancel" answer
+    // (T-394's stand-in; the real command answers `None`).
+    mockState().backupExportCancelled = true
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
+
+    await wrapper.find('tbody button').trigger('click')
+    await settleUntil(
+      () => wrapper.findAll('tbody button')[0]!.attributes('disabled') === undefined,
+    )
+    // The quiet posture (D-313 reading 4): neither a success claim
+    // nor a refusal — the user answered the OS dialog themselves.
+    expect(wrapper.find('.ps-backups-saved').text()).toBe('')
+    expect(wrapper.find('.app-error').exists()).toBe(false)
+  })
+
+  it('an in-flight save rests the whole column: no second send until it settles', async () => {
+    const project = firstActiveRow()
+
+    // Layer 1, the double-click race probe (rule 7's synchronous
+    // window): two clicks in ONE JS turn — the DOM cannot have
+    // patched `disabled` between them (Vue batches), so the HANDLER's
+    // own guard must bail the second send. Raw dispatchEvent, not
+    // trigger(): the button is enabled, the race is real.
+    const raceSpy = vi.spyOn(ipc.commands, 'backupSave')
+    const raceWrapper = mountTab(project.id)
+    await settleUntil(() => raceWrapper.findAll('tbody tr').length === 4)
+    const raceButton = raceWrapper.find('tbody button')
+    raceButton.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    raceButton.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+    expect(raceSpy).toHaveBeenCalledTimes(1)
+    raceSpy.mockRestore()
+
+    // Layer 2, the resting attribute over a genuine gated flight: the
+    // export stalls behind a gate, then falls through to the REAL
+    // mock (the gated-fetch idiom).
+    const originalSave = ipc.commands.backupSave
+    let releaseSave: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      releaseSave = resolve
+    })
+    const saveSpy = vi
+      .spyOn(ipc.commands, 'backupSave')
+      .mockImplementationOnce((id) => gate.then(() => originalSave(id)))
+
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
+
+    await wrapper.find('tbody button').trigger('click')
+    // In flight: EVERY save button rests (D-313 reading 1 — one
+    // guarded region; the real command opens a blocking OS dialog
+    // per call, two concurrent exports would stack two dialogs).
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    for (const button of wrapper.findAll('tbody button')) {
+      expect(button.attributes('disabled')).toBeDefined()
+    }
+
+    releaseSave?.()
+    await settleUntil(
+      () => wrapper.findAll('tbody button')[0]!.attributes('disabled') === undefined,
+    )
+    // Settled: the column re-arms and the answer is the confirmation.
+    expect(wrapper.find('.ps-backups-saved').text() !== '').toBe(true)
+  })
+
+  it('marks nothing over a non-envelope save rejection (the quiet posture)', async () => {
+    const project = firstActiveRow()
+    vi.spyOn(ipc.commands, 'backupSave').mockRejectedValueOnce(new Error('wiring bug'))
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
+
+    await wrapper.find('tbody button').trigger('click')
+    await settleUntil(
+      () => wrapper.findAll('tbody button')[0]!.attributes('disabled') === undefined,
+    )
+    expect(wrapper.find('.app-error').exists()).toBe(false)
+    expect(wrapper.find('.ps-backups-saved').text()).toBe('')
   })
 })

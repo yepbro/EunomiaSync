@@ -15,7 +15,8 @@
 // swept-run honest cell. The wire's `status` is deliberately not
 // mapped: BKP-004's column list and the frozen mock-up carry no status
 // column — the view-model narrows to what renders (reading 5); the
-// save/restore cards consume the status from the wire row directly.
+// save action sends only the row's id and the status gate is the
+// command's own refusal vocabulary (T-354/D-313 reading 5).
 //
 // The row order is the wire's own (newest first, D-122's sort key) and
 // is never re-sorted here: a client re-sort would mask a wire lie.
