@@ -15,18 +15,34 @@ test('app shell renders', async ({ page }) => {
   await expect(page.locator('footer.syncbar')).toBeVisible()
 })
 
-test('the shell renders its seed content (skeleton phase)', async ({ page }) => {
-  // T-363: the main window renders on the seed (src/dev/seed) with no
-  // IPC round-trip — the project filter carries the tracked projects
-  // and the sync panel shows the seed's facts. The old assertion here
-  // read the `app_info` version line; T-212 (the About window card)
-  // wires app_info into the shell and restores it.
+// The split reality since T-199 (D-339): the shell's MATRIX data
+// surface still renders on the DEV seed (src/dev/seed) — the project
+// filter carries the seed's tracked projects until the real-data
+// conversion wires `projects_list` in (App.vue's skeleton note). The
+// sync panel is NOT seed-fed anymore: it reads the sync store over
+// the mocked IPC, and the mock's fresh world (set S — pinned by
+// playwright.config's webServer env, so an ambient VITE_IPC_FIXTURES
+// cannot move the pins' world; a locally reused dev server keeps the
+// world it was started with) is a COLD START: no run memory
+// (`sync_status` answers `last_success_finished_at: null` — the
+// documented stand-in limit, pinned in the mock commands spec) and a
+// clean world with no dirty rows. The panel's honest facts for that
+// world (D-339 reading 3): the counter pill's zero form with the raw
+// badge, and NO stamp slot at all — a stamp before the first success
+// would claim a run that never happened.
+test('the shell renders its seed content beside the live sync panel (mock cold start)', async ({
+  page,
+}) => {
   await page.goto('/')
   const options = page.locator('select.filter option')
   await expect(options).toHaveCount(9) // "All projects" + the seed's 8
   await expect(options.filter({ hasText: 'EunomiaSync' }).first()).toBeAttached()
-  await expect(page.locator('.sync-last strong')).toHaveText('19 Nov 2026, 14:32 (UTC+3)')
-  await expect(page.locator('.sync-counter')).toContainText('4 projects with unsynced changes')
+  // The counter FIRST: the pill renders only once the store's load
+  // has settled, so this wait is what makes the stamp-absence pin
+  // below mean the honest cold start, not the pre-load skeleton.
+  await expect(page.locator('.sync-counter')).toContainText('no projects with unsynced changes')
+  await expect(page.locator('.sync-counter .badge')).toHaveText('0')
+  await expect(page.locator('.sync-last')).toHaveCount(0)
 })
 
 // UI-021 (T-145): the theme follows the OS setting and switches LIVE —

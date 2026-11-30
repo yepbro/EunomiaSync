@@ -55251,6 +55251,152 @@ rule's actual mechanism, not its documentation's.
   this entry saying "the same 22 pre-existing warnings" describe
   their own runs — the constant they refer to no longer exists.
 
+### D-344 — the post-merge e2e smoke red (CI run 46403374637): T-199's live panel removed the seed facts the shell smoke still asserted — the test re-trues to the mock's cold-start facts (honest absence + the zero counter) — 2026-11-30
+
+**The incident.** CI run 46403374637 (push 02ad463..a54eb9e, the
+T-200 merge) went red in the `e2e` job (job id 141795301427): one
+test, `e2e/smoke.spec.ts` "the shell renders its seed content
+(skeleton phase)", failed at its `.sync-last strong` pin —
+`element(s) not found`, timeout 5 s. 4 of 5 e2e tests green; every
+other job's substance green. The known updater flake
+(`updater_tests::a_cancel_latched_before_task_attachment_aborts_the_task`,
+ubuntu-24.04) is a separate card in INBOX and Rust was not in the
+push — out of scope here, untouched.
+
+**The diagnosis.** T-199 (8a08ed7, D-339) moved SyncPanel.vue from
+seed props to the live sync store: the seed's static
+`lastSuccessfulSync`/`dirtyProjectCount` pair left
+src/dev/seed/projects.ts (the barrel's left-with comment records
+the departure), and the panel now renders the store's
+`lastSuccessAtLabel`/`dirtyCount` — but only once its load has
+settled (D-339 reading 3, honest absence). The e2e smoke's lines
+28–29 stayed on the T-363 skeleton reality and CI caught what the
+executor checks could not: `pnpm test` (vitest) does not run the
+Playwright suite, and D-339's TESTS paragraph lists only
+SyncPanel/App/useShortcuts specs — the e2e file was never in the
+change's audit surface (the gap this entry closes). The DOM fact
+behind the refusal: in the e2e world the mock serves a COLD START —
+`sync_status` answers `last_success_finished_at: null` (the
+stand-in's documented one-run memory starts empty; pinned in
+mock commands.spec's cold-start test), so `showStamp` is false and
+NO `.sync-last` element exists at all — the old locator could never
+resolve again.
+
+**The reading (rule 1, chosen before the fix).** Two forms were
+available for the new pins:
+
+- (а) add a deterministic last-success stamp to the mock's fresh
+  `sync_status` answer (the old seed pair's shape) and assert it
+  exactly. DECLINED: the null cold start is the mock's DOCUMENTED
+  limit ("the seeded world carries none, so a fresh mock answers
+  `null`" — the syncStatus doc comment) and a pinned contract
+  (commands.spec's cold-start test asserts the null member);
+  fabricating a stamp would change the stand-in's cold-start
+  contract, its pin, and every consumer's fresh-world expectation
+  just to keep a smoke line alive — and the e2e would then pin a
+  fact no real cold start ever serves.
+- (б) assert the honest facts the mock actually serves. TAKEN: the
+  spec is the truth (MAIN-024/027, §9.4 phase 4 step 4) — the stamp
+  is "the time of the last successful sync", and a world with no
+  successful sync HAS no fact to show; D-339 reading 3 makes that
+  absence honest UI ("a stamp before the first sync would claim a
+  run that never happened"). The e2e therefore pins the absence
+  itself, and the counter's zero form for the clean world.
+
+The mock's fresh world was verified by direct probe (a temporary
+spec over the real `mockCommands`, deleted after): set S (the
+default `VITE_IPC_FIXTURES`-unset profile, seed 141) answers
+`{is_running: false, last_success_finished_at: null,
+last_attempt_partial: false, dirty_projects: 0}` with two active
+columns, both clean. Deterministic by construction (the seeded PRNG,
+no clock), so the pins are stable facts, not luck.
+
+**The fix** (e2e/smoke.spec.ts only — the test, its title and its
+header comment; no production, mock or seed file touched):
+
+- The title re-trues to the split reality: "the shell renders its
+  seed content beside the live sync panel (mock cold start)" — the
+  MATRIX surface (the project filter's 9 options, the seed's
+  'EunomiaSync' row) is still seed-fed (App.vue's skeleton note,
+  the real-data conversion's recorded line), while the panel is
+  live since T-199.
+- The header comment states the two worlds and cites the mock's
+  cold-start facts (the null member and its pin) instead of the
+  dead "no IPC round-trip / the sync panel shows the seed's facts"
+  claims; the stale sentence promising "T-212 (the About window
+  card) wires app_info into the shell and restores it [the version
+  line]" is dropped — that card closed as the About WINDOW (D-326)
+  and never restored a shell version line (observed in passing: the
+  repo's records use "T-212" for BOTH that closed About card and
+  the pending matrix conversion card — a numbering collision worth
+  an owner sweep, reported to the orchestrator, not resolved here).
+- The pins, in a deliberate order: the counter FIRST
+  (`toContainText('no projects with unsynced changes')` — the
+  catalog's zero plural form, plus the raw badge `toHaveText('0')`),
+  THEN `.sync-last` `toHaveCount(0)`. The pill renders only once the
+  store's load has settled (`showCounter` gates on `loaded`), so
+  waiting for it is what makes the absence pin mean the honest
+  cold start rather than the pre-load skeleton — asserting the
+  absence first would pass vacuously before any read landed.
+
+**Falsifiability battery** (each mutant red at exactly its named
+pin, restores cmp-verified against the pristine copy):
+M1 the stamp gate broken (showStamp without the label check) → the
+`.sync-last` count pin alone (1 red / 4 green); M2 the counter's
+plural choice broken → the words pin; M3 the badge binding broken →
+the badge pin.
+
+**The other four e2e tests** audited for the same disease: 'app
+shell renders' pins the shell structure (the h1, toolbar, and the
+unconditional syncbar footer — nothing accidentally green);
+matrix-grid.spec.ts rides the seed-fed grid's layout (untouched by
+T-199/T-200); the two theme tests are bridge/CSS facts. No changes
+needed.
+
+**Checks** (all with the real exit status, no pipes): `pnpm lint`
+(0 errors, 3 pre-existing `vue/require-default-prop` warnings),
+`pnpm format:check`, `pnpm typecheck`, `pnpm test` (2101 passed /
+82 files — twice, stable; the file/test counts differ from D-342's
+recorded 2036/81 on the same tree, the loaded-run undercount class
+already recorded in D-339's correction), and the mandatory local
+`pnpm run e2e` — 5 passed (the fixed test green at 1.4 s).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 2×P3; the reviewer verified the scope — one
+commit, clean tree, the DECISIONS hunk append-only (byte-compared
+against the base) — re-verified the mock's null cold start and its
+pin, traced set S's determinism through the seeded draws, confirmed
+the load-order reasoning against the store's install sequence
+(`installStatus` runs before `loaded` flips, so no window exists
+where the absence pin could pass vacuously), pulled the CI run's
+own logs (the run/job numbers, the failing locator, the only other
+red job being the known updater flake — the out-of-scope ruling
+confirmed), re-ran every check with the real exit codes, and
+audited the changed test — all four checks PASS; report
+/tmp/opencode/ci-fix/review-r1.md). DISPOSITIONS — P2-1 TAKEN: the
+e2e world was assumed, not pinned — the webServer env spreads
+`...process.env` and only forced `VITE_IPC_MOCK`, so an ambient
+`VITE_IPC_FIXTURES=m/l` (the README's own dev commands) would move
+the pins' world and red the smoke for an environment reason;
+playwright.config now pins `VITE_IPC_FIXTURES: 's'` (the smoke
+header comment re-trued with it, naming the reused-dev-server
+caveat). The fix is proven load-bearing both ways: the suite stays
+green under an ambient `VITE_IPC_FIXTURES=m`, and the battery
+mutant R1-M1 (the pin honoring the ambient var) reds exactly the
+counter-words pin. P3-1 DECLINED here — the positive stamp arm
+(a driven mock run, then the stamp appears) is a future card's
+e2e, not this cold-start CI fix; reported to the orchestrator as a
+follow-up. P3-2 taken as a note: "clean world" is the seed's own
+fact (two `rng.bool()` draws), re-trued in the same change if the
+seed ever changes — no action now. Checks re-run after the fix, all
+exit 0: lint (0 errors, the same 3 warnings), format:check,
+typecheck, pnpm test (2101/82), pnpm run e2e (5 passed, also green
+under the ambient `=m`). The cycle is complete: ONE commit, ONE
+review round (the CI-fix exception — the out-of-window incident
+mode), every finding dispositioned (1 TAKEN, 1 DECLINED with a
+follow-up reported, 1 note), no open findings. (CI run 46403374637,
+D-344 — the record is closed.)
+
 ### D-345 — The stash incident of the T-176/T-196 window: the true root cause (the repository-wide stash stack), the correction of D-338's attribution, and the labelled-stash protocol for parallel worktrees — 2026-11-30
 
 **Why this entry exists.** D-338 (T-176) records the loss of that card's

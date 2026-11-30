@@ -21,6 +21,13 @@ export default defineConfig({
     env: {
       ...process.env,
       VITE_IPC_MOCK: '1',
+      // Pin the fixture world: the smoke pins ride set S's facts (the
+      // zero-dirty counter, the null cold start) — an ambient
+      // VITE_IPC_FIXTURES (the README's `=m`/`=l` dev commands) must
+      // not move them (round-1 P2-1). A locally REUSED dev server
+      // keeps the world it was started with; that case stays
+      // documented in the smoke spec's header.
+      VITE_IPC_FIXTURES: 's',
     },
   },
   projects: [
