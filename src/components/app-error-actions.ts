@@ -34,8 +34,15 @@
 // The override map's keys are open strings (family keys are an open
 // vocabulary, D-034): a typo'd key simply never matches and the code's
 // group applies — the pin test walks the values into the catalog.
+//
+// The module also carries the §10-code-keyed display facts beyond the
+// action column: `ERROR_NO_CHANGES`/`errorNoChangesKey` (T-204, D-363)
+// answers "was anything written?" for the codes whose failure
+// guarantees it — the BKP-005/S10 no-write reassurance both error
+// surfaces consult.
 
 import type { ErrorCode } from '../ipc'
+import type { CatalogKey } from '../i18n'
 
 /**
  * The §10 user-action groups. The value is the action group id; the
@@ -80,6 +87,31 @@ export type ErrorActionGroupId =
 export const ERROR_ACTION_OVERRIDES = {
   'errors.update_migration_failed': 'installPreviousVersion',
 } as const
+
+// The no-write half (T-204, BKP-005/S10): codes whose failure
+// CONTRACTUALLY guarantees no project file was changed. BKP-005
+// ("There is no forced write without a backup") and S10's success line
+// ("no project file is changed") make the fact a property of the code
+// itself — the phase-2 stop aborts before any write — so the display
+// states it as static copy keyed by the code, never derived from row
+// tallies. Deliberately PARTIAL: only a code with a guaranteed no-write
+// fact joins (the `Partial<Record<ErrorCode, CatalogKey>>` annotation
+// keeps a typo'd key — no union member — and a non-catalog value
+// compile errors); the write-phase codes
+// (`E_WRITE_FAILED`/`E_VERIFY_FAILED`) must never join — files DID
+// change there.
+export const ERROR_NO_CHANGES: Partial<Record<ErrorCode, CatalogKey>> = {
+  E_BACKUP_FAILED: 'errors.noChanges.backup',
+}
+
+/**
+ * The no-write reassurance's catalog key for a code, or null when the
+ * code carries no such fact (the common case — the consumer renders
+ * nothing).
+ */
+export function errorNoChangesKey(code: ErrorCode): CatalogKey | null {
+  return ERROR_NO_CHANGES[code] ?? null
+}
 
 /**
  * The catalog key of the user action for an error: the family-key

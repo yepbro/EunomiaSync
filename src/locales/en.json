@@ -47,6 +47,12 @@
       "osCodeKind": "{code} — OS error {osCode} ({osKind})",
       "kind": "{code} — {osKind}"
     },
+    "cause": {
+      "label": "Cause"
+    },
+    "noChanges": {
+      "backup": "No project file was changed — the run stopped before the write step."
+    },
     "actions": {
       "label": "What to do",
       "wait": "Wait until the running operation finishes, then try again.",

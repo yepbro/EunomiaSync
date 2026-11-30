@@ -108,6 +108,14 @@
   color: var(--ink-muted);
 }
 
+/* The no-write reassurance (T-204, D-363): the calm "nothing was
+   damaged" line under the run-note — the success family's ink (the
+   same tone the verdict badge uses for "all good"), a fact not an
+   alarm. */
+.ss-no-changes {
+  color: var(--accent-strong);
+}
+
 /* Counters row: Written n · Unchanged n · Skipped n · Failed n */
 .ss-counters {
   display: flex;

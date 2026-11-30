@@ -25,6 +25,16 @@ export type SyncSummaryResult = 'close'
 // pending view lives in UnsyncedChangesDialog since T-200, so this
 // window keeps only the summary.
 //
+// The backup failure's cold face (T-204, BKP-005/S10, D-363): a
+// run-level `E_BACKUP_FAILED` code carries the no-write reassurance
+// beside the code chip + §10 hint — the fact the code itself
+// guarantees (the stop happened before the write step). The full
+// detailed display (name, source path, backups folder, OS facts,
+// cause) is the live refusal's surface through AppErrorAlert; the
+// cold row serves none of the STRUCTURED fields (its details cell is
+// the class-only abort line — id, copy path, OS text — no name, no
+// source path, no os_code/os_kind), and nothing is fabricated here.
+//
 // The reads (reading 9): the window performs ONE cold-only load on
 // mount (`!sync.loaded` — a cold opening needs the world; a post-run
 // opening's store facts are the run's own answer). `noRuns` renders
@@ -38,7 +48,7 @@ import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
 import SyncSummaryTable from './SyncSummaryTable.vue'
-import { errorActionKey } from '../app-error-actions'
+import { errorActionKey, errorNoChangesKey } from '../app-error-actions'
 import { useSyncStore } from '../../stores/sync/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import { toErrorCode, toSummaryDisplayRows } from '../../stores/sync/mappers'
@@ -119,6 +129,18 @@ const runCode = computed(() =>
 )
 
 /**
+ * The no-write reassurance (T-204, BKP-005/S10, D-363): keyed by the
+ * run-level code — an `E_BACKUP_FAILED` run stopped before the write
+ * step, and the window says so beside the code chip. The full BKP-005
+ * field display is the live envelope's surface (AppErrorAlert, D-363);
+ * the cold row serves no structured BKP-005 fields (its details cell
+ * is the class-only abort line) and none are fabricated here.
+ */
+const noChangesKey = computed(() =>
+  runCode.value === null ? null : errorNoChangesKey(runCode.value),
+)
+
+/**
  * The honest-empty gates (reading 9, round-1 P2-1): nothing claims
  * before the store's own read settles — the cold mount load is in
  * flight between the mount and `loaded`, and a note or an alert painted
@@ -171,6 +193,13 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<SyncSummaryRes
             <span class="ss-hint">{{ t(errorActionKey(runCode, '')) }}</span>
           </span>
           <span v-if="run.details !== null" class="ss-details">{{ run.details }}</span>
+        </p>
+        <!-- The no-write reassurance (T-204, BKP-005/S10, D-363): the
+             cold row cannot carry the full BKP-005 envelope (the
+             backend's class-only discipline), but the code alone
+             guarantees nothing was written — stated, not implied. -->
+        <p v-if="noChangesKey !== null" class="modal-text ss-no-changes">
+          {{ t(noChangesKey) }}
         </p>
 
         <div class="ss-counters" role="group" :aria-label="t('sync.countersLabel')">

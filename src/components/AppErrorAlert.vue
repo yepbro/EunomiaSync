@@ -16,12 +16,25 @@
 //     `details.os_kind` join the visible row when present;
 //     `details.os_message` is raw diagnostic material and stays inside
 //     the collapsed envelope (the bindings' documented contract).
+//     THE ONE SANCTIONED EXCEPTION (T-204/D-363): an
+//     `E_BACKUP_FAILED` envelope's `os_message` is not raw OS text but
+//     the backend's own composed BKP-005 message (name, source path,
+//     backups folder path, cause, recommendation — one line the
+//     producer docs call the field-list carrier), and BKP-005 demands
+//     the folder path and the cause IN the message — so for that one
+//     code the line renders as the visible "Cause" row (verbatim, not
+//     interpolated into localized copy; every other code keeps the
+//     envelope-only rule).
 //   - **What to do** — the §10 user action for the code, grouped in
 //     `./app-error-actions.ts` (keyed by the closed ErrorCode union;
 //     message-family keys ride their code's group, with the one
 //     sanctioned family-key override — UPD-004's rolled-back
 //     migration). The action message may interpolate `params` (the
 //     override names the pre-migration backup path).
+//   - **The no-write reassurance** (T-204, BKP-005/S10, D-363) — for a
+//     code whose failure contractually guarantees no project file was
+//     changed (`errorNoChangesKey`), a calm line inside the alert
+//     states it explicitly; today exactly `E_BACKUP_FAILED`.
 //
 // Fallback policy for an unknown `message_key` (a family key the catalog
 // does not carry yet, or a producer/registry drift): the title falls
@@ -57,7 +70,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AppErrorWire } from '../ipc'
-import { errorActionKey } from './app-error-actions'
+import { errorActionKey, errorNoChangesKey } from './app-error-actions'
 import { useCopyFeedback } from './ui/useCopy'
 
 /**
@@ -111,6 +124,21 @@ const whyText = computed(() => {
   return t('errors.why.code', { code })
 })
 
+/**
+ * "Cause" (T-204/D-363): the producer-composed BKP-005 line of an
+ * `E_BACKUP_FAILED` envelope — the backups folder path and the cause
+ * explanation BKP-005 demands in the message — rendered verbatim as
+ * its own row. Every other code keeps `os_message` envelope-only
+ * (the bindings' raw-material rule); a missing line renders no row.
+ */
+const causeText = computed(() => {
+  if (props.error.code !== 'E_BACKUP_FAILED') return null
+  return props.error.details?.os_message ?? null
+})
+
+/** The no-write reassurance's key, when the code guarantees it (D-363). */
+const noChangesKey = computed(() => errorNoChangesKey(props.error.code))
+
 /** "What to do": the §10 user action group (or the family-key override). */
 const actionText = computed(() =>
   t(errorActionKey(props.error.code, props.error.message_key), props.error.params),
@@ -159,9 +187,19 @@ const { state: copyState, copy: copyEnvelope } = useCopyFeedback(2500)
         <dd>
           <code>{{ whyText }}</code>
         </dd>
+        <!-- The composed BKP-005 line of a backup failure (the backups
+             folder path and the cause, D-363): verbatim, its own row. -->
+        <template v-if="causeText !== null">
+          <dt>{{ t('errors.cause.label') }}</dt>
+          <dd class="cause">{{ causeText }}</dd>
+        </template>
         <dt>{{ t('errors.actions.label') }}</dt>
         <dd>{{ actionText }}</dd>
       </dl>
+      <!-- The no-write reassurance (BKP-005/S10, D-363): stated, not
+           implied — inside the alert region so it announces with the
+           message. -->
+      <p v-if="noChangesKey !== null" class="no-changes">{{ t(noChangesKey) }}</p>
     </div>
     <details class="envelope-details">
       <summary>{{ t('errors.details.summary') }}</summary>
@@ -229,6 +267,19 @@ const { state: copyState, copy: copyEnvelope } = useCopyFeedback(2500)
   overflow-wrap: anywhere;
 }
 
+/* The composed BKP-005 line (T-204): long machine prose — keep it
+   readable beside the short code row above. */
+.facts dd.cause {
+  white-space: pre-line;
+}
+
+/* The no-write reassurance (T-204): a calm, distinct line under the
+   facts — the "nothing was damaged" fact the user scans for. */
+.no-changes {
+  margin: 0 0 0.5rem;
+  color: #15803d;
+}
+
 .facts code {
   font-size: 0.9em;
 }
@@ -279,6 +330,10 @@ const { state: copyState, copy: copyEnvelope } = useCopyFeedback(2500)
   .app-error {
     border-color: #f87171;
     background: #2c1a1a;
+  }
+
+  .no-changes {
+    color: #4ade80;
   }
 
   .envelope {

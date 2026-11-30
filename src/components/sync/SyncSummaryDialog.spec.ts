@@ -27,6 +27,10 @@
 //    render presents its envelope and never the note over it.
 // 5. THE JOIN (reading 6): a project archived after the run renders
 //    the honest fallback label and never vanishes.
+// 6. THE BACKUP NO-WRITE LINE (T-204, BKP-005/S10, D-363): a cold
+//    backup-aborted read states "no project file was changed" beside
+//    the code chip; a write-phase failure or a no-code stop renders
+//    none (the line would lie there).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -574,6 +578,66 @@ describe('SyncSummaryDialog reads (reading 9)', () => {
       expect(note.find('.ss-details').text()).toBe('awaiting the empty-build confirmation')
     } finally {
       ipc.commands.syncLastResult = real2
+    }
+  })
+})
+
+describe('SyncSummaryDialog backup no-write line (T-204, BKP-005/S10, D-363)', () => {
+  it('a cold backup-aborted read states the no-write reassurance beside the code', async () => {
+    stageWritable()
+    // The real phase-2 abort shape: the run row `aborted` with
+    // E_BACKUP_FAILED and the free-text details cell (the class-only
+    // abort line — id, copy path, OS text; the structured BKP-005
+    // fields live only on the live refusal's envelope).
+    const real = ipc.commands.syncLastResult
+    ipc.commands.syncLastResult = () =>
+      Promise.resolve(
+        coldCodedRead('aborted', 'E_BACKUP_FAILED', 'project abc: CopyFailed: refused'),
+      )
+    try {
+      const { pinia } = createStore()
+      await useSyncStore(pinia).load()
+      const wrapper = await mountDialog(pinia, { load: false })
+
+      // BKP-005/S10's fact, stated: no project file was changed.
+      expect(wrapper.find('.ss-no-changes').text()).toBe(i18n.global.t('errors.noChanges.backup'))
+    } finally {
+      ipc.commands.syncLastResult = real
+    }
+  })
+
+  it('a write-phase failure renders no reassurance — files DID change there', async () => {
+    stageWritable()
+    // E_WRITE_FAILED is a phase-3 code: the write ran. The no-write
+    // line would lie here — the negative half of the code gate.
+    const real = ipc.commands.syncLastResult
+    ipc.commands.syncLastResult = () =>
+      Promise.resolve(coldCodedRead('failed', 'E_WRITE_FAILED', 'project abc: refused'))
+    try {
+      const { pinia } = createStore()
+      await useSyncStore(pinia).load()
+      const wrapper = await mountDialog(pinia, { load: false })
+
+      expect(wrapper.find('.ss-code').text()).toBe('E_WRITE_FAILED')
+      expect(wrapper.find('.ss-no-changes').exists()).toBe(false)
+    } finally {
+      ipc.commands.syncLastResult = real
+    }
+  })
+
+  it('a no-code stop renders no reassurance (the gate-stop shape)', async () => {
+    stageWritable()
+    const real = ipc.commands.syncLastResult
+    ipc.commands.syncLastResult = () =>
+      Promise.resolve(coldCodedRead('aborted', null, 'awaiting the empty-build confirmation'))
+    try {
+      const { pinia } = createStore()
+      await useSyncStore(pinia).load()
+      const wrapper = await mountDialog(pinia, { load: false })
+
+      expect(wrapper.find('.ss-no-changes').exists()).toBe(false)
+    } finally {
+      ipc.commands.syncLastResult = real
     }
   })
 })

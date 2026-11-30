@@ -58542,6 +58542,197 @@ REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
   sequence closes when the window merges; renumbering this record to
   D-361 would create exactly the collision the rule warns about.
 
+### D-363 — T-204: the detailed backup error goes visible — the envelope's composed BKP-005 line renders as the alert's own Cause row, the no-write reassurance keys off the closed §10 code on both surfaces the failure reaches, and the envelope-only rule for `os_message` is amended for producer-composed spec lines — 2026-11-30
+
+Sources: card T-204; docs/spec.md BKP-005/009 (spec.md:549, "The
+message includes: project name, source file path, backups folder
+path, OS code or error type, an explanation of the cause, and a
+recommendation"; "There is no forced write without a backup"), S10
+(spec.md:620, "a detailed error is shown … Success: no project file
+is changed"), UI-011 (spec.md:841), NFR-018; src/bindings.ts
+(`AppError`/`ErrorDetails` — `params` `project`/`path`,
+`details.os_code`/`os_kind`/`os_message`); the producer's own contract
+(src-tauri/src/sync_phase2.rs `backup_failed_envelope` — the composed
+`os_message` line "project {name}: backing up {source} into {folder}
+failed: {error}. Fix the cause …", the module doc naming `details` the
+carrier of BKP-005's field list); D-034's pointer ("the error-UI task
+must render `details` inside the message block (not only behind the
+collapsed section) where BKP-005 demands"), D-113's envelope-only
+ruling, D-357's run-note precedent (the summary window's run-level
+code + §10 hint + details line); docs/manual-smoke.md S10's pending
+"the summary's detailed-error presentation".
+
+READINGS (rule 1, taken before the code):
+
+1. **The detailed error lives on the two surfaces the failure
+   reaches; each renders what ITS wire serves.** (a) The LIVE refusal:
+   `sync_run` rejects with the typed `E_BACKUP_FAILED` envelope whose
+   field list IS BKP-005's — name and source path in `params` (the
+   visible Where row), OS code and type in `details.os_code`/`os_kind`
+   (the visible Why row), the §10 recommendation on the action row,
+   and the backups folder path plus the cause explanation inside the
+   producer-COMPOSED `details.os_message` line. The panel's error
+   region already renders that envelope through `AppErrorAlert`
+   (the run-refusal surface, D-339's readings); T-204 makes the alert
+   carry the remaining fields visibly (readings 2–3). (b) The SUMMARY
+   window: the cold `sync_last_result` row serves verdict, run-level
+   code and the free-text details cell ONLY — the cell carries the
+   class-only abort line ("project <id>: <BackupError Display>", the
+   copy path and OS text included) but NONE of the structured BKP-005
+   fields (no project NAME, no source path param, no
+   `os_code`/`os_kind`, the backups folder not its own fact — the
+   backend's own oracle: "the stored row carries the id and the OS
+   facts, never the project NAME"), so the window renders the code chip +
+   §10 hint + details it already has (D-357 round-1 P2-3) and gains
+   the one fact its shape CAN serve: the no-write reassurance
+   (reading 3). No field is fabricated on either surface; the full
+   seven-field display is pinned where the wire serves the seven
+   fields — the envelope alert's battery.
+2. **The composed BKP-005 line becomes a visible Cause row; raw OS
+   text stays envelope-only.** D-113 ruled `os_message` envelope-only
+   when no producer existed; the bindings' own sentence scopes the
+   material it protects ("raw diagnostic material … never
+   interpolated into the localized message"). `E_BACKUP_FAILED`'s
+   `os_message` is a different thing: the backend's own composed
+   BKP-005 message (name, source, folder, cause, recommendation — one
+   line the phase-2 doc calls the envelope's field-list carrier), not
+   an OS Display string. BKP-005 (P0) demands folder and cause IN THE
+   MESSAGE, and D-034's pointer already obliges the error UI to render
+   demanded `details` inside the message block — so the alert renders
+   the line as its own labeled row (`errors.cause.label` "Cause") when
+   the envelope's code is `E_BACKUP_FAILED` and `details.os_message`
+   is present. The amendment's scope is exactly producer-composed
+   spec lines for that one code: every other code keeps the
+   envelope-only rule (the E_WRITE_FAILED pin stands, unchanged).
+   Rendering verbatim as its own row is not interpolation into a
+   localized message (NFR-006's letter holds), the same posture as
+   the summary's verbatim details cell.
+3. **The no-write reassurance keys off the closed §10 code — one
+   fact, one catalog key, two surfaces.** BKP-005 ("no forced write")
+   and S10 ("no project file is changed") make "no file was changed"
+   a CONTRACTUAL fact of an `E_BACKUP_FAILED` outcome (the phase-2
+   stop aborts before any write; T-F1 pins it backend-side), so the
+   frontend states it as static copy keyed by the code — never
+   derived from row tallies (a recount could only lie). The table
+   `ERROR_NO_CHANGES` lands in app-error-actions.ts beside the §10
+   action groups (annotated
+   `Partial<Record<ErrorCode, CatalogKey>>` —
+   deliberately partial: only codes with a guaranteed no-write fact
+   join; a typo'd key is no union member and fails the compile check),
+   consulted by `errorNoChangesKey(code)`; today exactly
+   `E_BACKUP_FAILED` → `errors.noChanges.backup`. Both consumers —
+   the alert (the envelope's `code`) and the summary window (the run
+   row's narrowed `errorCode`) — render the SAME key; the write-phase
+   codes (`E_WRITE_FAILED`/`E_VERIFY_FAILED`) must never join: files
+   DID change there.
+4. **The alert stays generic; no sync-store or panel change.** The
+   additions key off the envelope's own fields (the §10 code is the
+   closed vocabulary the component already switches on for the Why
+   row), so any future consumer of an `E_BACKUP_FAILED` envelope gets
+   the BKP-005 display for free; SyncPanel.vue and the sync store stay
+   untouched (the panel's run-refusal surface lights up through the
+   component it already mounts).
+
+TEST PLAN (rule 4 — every pin falsifiable, oracles independent):
+AppErrorAlert.spec gains a describe staging the REAL wire envelope
+TRANSCRIBED from `backup_failed_envelope`'s shape (the producer
+source + bindings as the oracle, not the component — the composed
+line rebuilt from the producer's own format string, `BackupError`'s
+Display spelling and the `pro.yepbro.eunomiasync` data root; the
+copy path the one staged value): the seven-field
+AC pins — the title (what), the Where row carrying the project name
+AND the source file path, the Why row carrying the code AND the OS
+code AND the error type, the Cause row carrying the composed line
+(WHICH contains the backups folder path and the cause text — asserted
+against the staged line's own substrings), the What-to-do row (the
+recommendation), and the reassurance line ("No project file was
+changed …"); plus the negatives — a non-backup envelope renders
+neither a Cause row nor a reassurance (the envelope-only rule, the
+existing raw-OS pin stands), and a backup envelope without the
+composed line (`os_message` null, details present) renders no Cause
+row. SyncSummaryDialog.spec: a cold coded backup
+read renders the reassurance line beside the run-note; the no-code
+gate-stop shape renders none. Mutations red at each named pin, then
+byte-identical restores.
+
+**REVIEW ROUND 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 3×P2, 5×P3; the reviewer verified the scope — one
+commit, clean tree, the frozen zones untouched, checks re-run green —
+and audited the tests: coverage/matching/evasion PASS, two
+falsifiability gaps named; report
+/tmp/opencode/reviews/t-204/round-1.md). DISPOSITIONS — landed in
+this amend:
+
+- P2-1 TAKEN — the staged os_message was an invented line
+  ("CopyFailed: failed to copy the file…") over an invented data
+  root: the producer's composed line is "cannot write the backup copy
+  <copy path>: <source>" (backup.rs's Display) under
+  `pro.yepbro.eunomiasync` (data_dirs.rs). The fixture is
+  re-transcribed from the producer's own format string + Display +
+  data root (the copy path the one staged value), the substring pin
+  now "cannot write the backup copy", the params staged in the wire's
+  BTreeMap order (path first), and the "field-for-field" comment
+  corrected to "transcribed from the producer". The test plan above
+  re-trued in place.
+- P2-2 TAKEN — the envelope-only ruling is D-113's (the T-143 entry);
+  D-143 is the file-log size decision. Both D-363 sentences and the
+  spec comment re-pointed.
+- P2-3 TAKEN (wording, not design) — the cold row's details cell DOES
+  carry the class-only abort line's copy path and OS text; what it
+  lacks is the STRUCTURED BKP-005 fields (name, source param,
+  os_code/os_kind, the folder as its own fact — the backend's own
+  oracle "the stored row carries the id and the OS facts, never the
+  project NAME"). Reading 1(b), the window's header and doc comments,
+  and the dialog spec comment narrowed accordingly; the no-Cause-row
+  conclusion unchanged.
+- P3-1 TAKEN — the S10 pass bullet's summary-window sentence was not
+  executable (no production opener; a warm session keeps the previous
+  run). Now states the cold-start condition and marks the half
+  pending with the recorded T-203 follow-up.
+- P3-2 TAKEN — the gate-isolating negative added: the SAME
+  CopyFailed-kind composed details under `E_WRITE_FAILED` render
+  neither row (a mutant keying on os_kind stays red).
+- P3-3 TAKEN — the Cause row pinned inside `role="alert"`; the
+  `os_message: null`-with-details-present arm pinned (no row,
+  reassurance stays); the kind-only `NameFailed` shape (os_code null)
+  pinned — Why names the kind alone, Cause still renders.
+- P3-4 TAKEN — the exact-set pin: `Object.keys(ERROR_NO_CHANGES)`
+  equals exactly `['E_BACKUP_FAILED']`.
+- P3-5 TAKEN (wording adjusted) — the reassurance reads "the run
+  stopped before the write step" (the reviewer's "before any project
+  file was written" doubled the noun; the chosen form removes the
+  "write the backup copy" ambiguity the same way).
+
+**REVIEW ROUND 2** (the chain fell through: opencode-go/hy4-flash-free
+answered "Model unavailable"; per the local review-model chain the
+round ran on zai-coding-plan/glm-5.3#max — ACCEPT, 0×P0, 0×P1, 0×P2,
+2×P3; the reviewer re-ran the full suite green (87 files / 2271
+tests), audited contract fidelity against the producer sources
+(sync_phase2.rs, backup.rs, backup_name.rs, data_dirs.rs), the
+contrast numbers of the reassurance ink, and confirmed ALL EIGHT
+round-1 dispositions (report
+/tmp/opencode/reviews/t-204/round-2.md). DISPOSITIONS — landed in
+this amend:
+
+- R2-P3-1 TAKEN — the test plan's phrase "without `details`" was
+  stale against the landed sharper test (details present,
+  `os_message` null); re-trued in place.
+- R2-P3-2 TAKEN — the kind-only arm's staged message now uses the
+  producer's real NameFailed Display ("the backup name was refused:
+  …", backup.rs:757-759) instead of the invented "cannot name the
+  backup copy"; the pin asserts the real spelling.
+
+The cycle is complete: ONE commit, TWO review rounds on two different
+models (deepseek-v4.1-flash; then glm-5.3#max after the chain's second
+model answered unavailable), every finding dispositioned (round 1:
+3×P2 + 5×P3 all TAKEN; round 2: 2×P3 all TAKEN), no open findings.
+The mutation battery: R1-era mutants A–E (the Cause row dropped; the
+code gate dropped; the alert reassurance dropped; a write-phase code
+joined the table; the dialog reassurance dropped) and the round-1
+fixes' mutants F–G (the gate keyed on os_kind; a second code in the
+table) each red at exactly its named pin, every restore
+cmp-verified. (T-204, D-363 — the record is closed.)
+
 ### D-365 — T-415: the mock scanStart's empty-path rejection adopts the real command's SEC-003 sentence — the invented "the scan root must not be empty" retires for the wire-pinned Display form, and the pin carries the full field envelope — 2026-11-30
 
 Sources: card T-415 (the D-273/T-394 mock-cleanup series' flash

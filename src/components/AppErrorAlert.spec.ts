@@ -3,7 +3,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AppErrorAlert from './AppErrorAlert.vue'
-import { ERROR_ACTION_GROUPS, ERROR_ACTION_OVERRIDES, errorActionKey } from './app-error-actions'
+import {
+  ERROR_ACTION_GROUPS,
+  ERROR_ACTION_OVERRIDES,
+  ERROR_NO_CHANGES,
+  errorActionKey,
+  errorNoChangesKey,
+} from './app-error-actions'
 import { i18n } from '../i18n'
 import type { AppErrorWire, ErrorCode } from '../ipc'
 
@@ -11,8 +17,11 @@ import type { AppErrorWire, ErrorCode } from '../ipc'
 // `details` renders all four blocks (what/where/why/what-to-do) plus
 // the collapsed copyable envelope; unknown message keys fall back
 // honestly; the OS facts stay visible (BKP-005) while the raw OS
-// message stays in the envelope. Every assertion derives from the
-// spec/copy text, never from the component's internals.
+// message stays in the envelope — the one T-204/D-363 exception being
+// the backup failure's composed BKP-005 line, which renders as the
+// visible Cause row beside the no-write reassurance. Every assertion
+// derives from the spec/copy text, never from the component's
+// internals.
 
 /** A §7.10 envelope with every block exercised (params + OS details). */
 const writeFailed: AppErrorWire = {
@@ -510,5 +519,169 @@ describe('errors catalog (en)', () => {
     ])
     const missing = [...groups].filter((group) => !te(`errors.actions.${group}`))
     expect(missing).toEqual([])
+  })
+
+  it('resolves the no-write reassurance key for E_BACKUP_FAILED only (T-204, D-363)', () => {
+    // The table is deliberately partial: exactly the codes whose
+    // failure guarantees no file was changed join. The resolved key is
+    // real catalog copy; a write-phase code resolves null (its files
+    // DID change).
+    expect(errorNoChangesKey('E_BACKUP_FAILED')).toBe('errors.noChanges.backup')
+    expect(te('errors.noChanges.backup')).toBe(true)
+    expect(errorNoChangesKey('E_WRITE_FAILED')).toBeNull()
+    expect(errorNoChangesKey('E_VERIFY_FAILED')).toBeNull()
+    // The exact-set pin: today exactly one code joins — a mutant
+    // adding any other code to the table fails here.
+    expect(Object.keys(ERROR_NO_CHANGES)).toEqual(['E_BACKUP_FAILED'])
+  })
+})
+
+describe('the detailed backup error (T-204, BKP-005/009/S10/UI-011, D-363)', () => {
+  // The REAL wire shape of a backup failure, transcribed from the
+  // producer (`backup_failed_envelope` in sync_phase2.rs over
+  // `BackupError`'s Display, eunomia-fs/backup.rs): code, message_key,
+  // params {project, path} (the wire's BTreeMap order, path first),
+  // and details whose os_message is the COMPOSED BKP-005 line (name,
+  // source, backups folder, cause, recommendation — the producer's own
+  // format string and Display spelling, the `pro.yepbro.eunomiasync`
+  // data root of data_dirs.rs; the copy path is the one staged value).
+  // The staged literals below are the oracle: the AC ("the message
+  // contains all the listed fields") is checked against them, never
+  // against the component.
+  const DATA_DIR = '/home/alice/.local/share/pro.yepbro.eunomiasync'
+  const BACKUP_PROJECT = 'Alice'
+  const BACKUP_SOURCE = '/home/alice/repo/AGENTS.md'
+  const BACKUP_FOLDER = `${DATA_DIR}/backups/0197c0b1-0aaa-7000-8000-000000006666__alice`
+  const BACKUP_COPY = `${BACKUP_FOLDER}/AGENTS.md.20261117T120000000Z.1a2b3c4d.bak`
+  const BACKUP_OS_MESSAGE =
+    `project ${BACKUP_PROJECT}: backing up ${BACKUP_SOURCE} into ${BACKUP_FOLDER} failed: ` +
+    `cannot write the backup copy ${BACKUP_COPY}: Permission denied (os error 13). ` +
+    'Fix the cause from the error text and run the sync again.'
+
+  const backupFailed: AppErrorWire = {
+    code: 'E_BACKUP_FAILED',
+    message_key: 'errors.backup_failed',
+    params: { path: BACKUP_SOURCE, project: BACKUP_PROJECT },
+    details: { os_code: 13, os_kind: 'CopyFailed', os_message: BACKUP_OS_MESSAGE },
+  }
+
+  /** The exact JSON the Copy button must put on the clipboard. */
+  const BACKUP_ENVELOPE = JSON.stringify(
+    {
+      code: 'E_BACKUP_FAILED',
+      message_key: 'errors.backup_failed',
+      params: { path: BACKUP_SOURCE, project: BACKUP_PROJECT },
+      details: { os_code: 13, os_kind: 'CopyFailed', os_message: BACKUP_OS_MESSAGE },
+    },
+    null,
+    2,
+  )
+
+  describe('the seven-field message (the AC: all the listed fields)', () => {
+    let wrapper: VueWrapper
+    beforeEach(() => {
+      wrapper = mountAlert(backupFailed)
+    })
+
+    it('answers WHAT happened from the message key', () => {
+      expect(wrapper.find('.title').text()).toBe('⚠ A backup could not be created or verified')
+    })
+
+    it('answers WHERE with the project name AND the source file path', () => {
+      expect(rowValue(wrapper, 'Where')).toBe(`${BACKUP_PROJECT} — ${BACKUP_SOURCE}`)
+    })
+
+    it('answers WHY with the code, the OS code and the error type', () => {
+      expect(rowValue(wrapper, 'Why')).toBe('E_BACKUP_FAILED — OS error 13 (CopyFailed)')
+    })
+
+    it('renders the composed Cause row with the backups folder path and the cause', () => {
+      // BKP-005 demands the folder path and the cause explanation IN
+      // the message (D-363's amendment): the line renders verbatim —
+      // pinned equal to the staged producer line, its field substrings
+      // pinned present — and inside the alert region (the message the
+      // screen reader announces).
+      expect(rowValue(wrapper, 'Cause')).toBe(BACKUP_OS_MESSAGE)
+      const cause = rowValue(wrapper, 'Cause')
+      expect(cause).toContain(BACKUP_FOLDER)
+      expect(cause).toContain('cannot write the backup copy')
+      expect(wrapper.find('[role="alert"]').find('dd.cause').text()).toBe(BACKUP_OS_MESSAGE)
+    })
+
+    it('answers WHAT TO DO with the §10 recommendation', () => {
+      expect(rowValue(wrapper, 'What to do')).toBe(
+        'Fix the cause described in the error and try again.',
+      )
+    })
+
+    it('states the no-write reassurance explicitly, inside the alert region', () => {
+      // S10's success line ("no project file is changed") — stated,
+      // not implied, and announced with the message.
+      const alert = wrapper.find('[role="alert"]')
+      const line = alert.find('.no-changes')
+      expect(line.exists()).toBe(true)
+      expect(line.text()).toBe(
+        'No project file was changed — the run stopped before the write step.',
+      )
+      expect(alert.text()).toContain('No project file was changed')
+    })
+
+    it('keeps the full wire form in the collapsed envelope', () => {
+      expect(wrapper.find('.envelope').text()).toBe(BACKUP_ENVELOPE)
+    })
+  })
+
+  it('a non-backup envelope renders neither the Cause row nor the reassurance', () => {
+    // The envelope-only rule stands for every other code (D-113), and
+    // a write-phase failure DID change files — the no-write line would
+    // lie there.
+    const wrapper = mountAlert(writeFailed)
+    expect(wrapper.findAll('dt').some((dt) => dt.text() === 'Cause')).toBe(false)
+    expect(wrapper.find('.no-changes').exists()).toBe(false)
+    // The raw OS message stays envelope-only (the pre-existing pin,
+    // re-asserted beside the new rows).
+    expect(wrapper.find('.facts').text()).not.toContain('Permission denied (os error 13)')
+  })
+
+  it('the code gate, not the error shape, decides: a CopyFailed kind under another code renders nothing', () => {
+    // The negative that isolates the gate: the SAME details shape
+    // (CopyFailed kind, a composed backup-shaped line) under a
+    // write-phase code renders neither row — a mutant keying the Cause
+    // row on os_kind instead of the code stays red here.
+    const wrapper = mountAlert({
+      ...writeFailed,
+      details: { os_code: 13, os_kind: 'CopyFailed', os_message: BACKUP_OS_MESSAGE },
+    })
+    expect(wrapper.findAll('dt').some((dt) => dt.text() === 'Cause')).toBe(false)
+    expect(wrapper.find('.no-changes').exists()).toBe(false)
+  })
+
+  it('a backup envelope without the composed line renders no Cause row, reassurance stays', () => {
+    // details and os_message are optional on the wire (hand-built
+    // subsets): the row is honest about the absence, the code alone
+    // still guarantees the no-write fact.
+    const wrapper = mountAlert({
+      ...backupFailed,
+      details: { os_code: 13, os_kind: 'CopyFailed', os_message: null },
+    })
+    expect(wrapper.findAll('dt').some((dt) => dt.text() === 'Cause')).toBe(false)
+    expect(wrapper.find('.no-changes').text()).toBe(
+      'No project file was changed — the run stopped before the write step.',
+    )
+  })
+
+  it('a kind-only backup failure (no raw OS code) keeps every visible field', () => {
+    // BKP-005's "OS code OR error type": NameFailed carries no errno —
+    // the Why row names the kind alone, the Cause row still renders.
+    // The composed line uses the producer's real NameFailed Display
+    // ("the backup name was refused: …", backup.rs).
+    const nameFailedMessage = `project ${BACKUP_PROJECT}: backing up ${BACKUP_SOURCE} into ${BACKUP_FOLDER} failed: the backup name was refused: the project name is not spellable. Fix the cause from the error text and run the sync again.`
+    const wrapper = mountAlert({
+      ...backupFailed,
+      details: { os_code: null, os_kind: 'NameFailed', os_message: nameFailedMessage },
+    })
+    expect(rowValue(wrapper, 'Why')).toBe('E_BACKUP_FAILED — NameFailed')
+    expect(rowValue(wrapper, 'Cause')).toContain('the backup name was refused')
+    expect(wrapper.find('.no-changes').exists()).toBe(true)
   })
 })

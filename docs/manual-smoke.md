@@ -1528,15 +1528,22 @@ synced" (MAIN-026).
 Source: spec §8 S10; §7.5 OUT-006/019; §7.6 BKP-005/009/010; §9.4
 phase 2; §15.2 T-F1; §10 `E_BACKUP_FAILED`.
 
-Pending: the summary's detailed-error presentation — spec §16 M5. (The
-summary window's component landed with T-203/D-357 — skip and error
-rows carry their `E_*` code and the §10 what-to-do hint, and the
-post-run opening wiring is the recorded follow-up — while the
-run-level presentation below is the §16 M5 item. The phase-2 abort
-semantics are landed backend and pinned by the run-level T-F1 test in
-`sync_pipeline_tests.rs` over the injected copy seam, T-127; the
-mechanics below are real-OS — an actually refused folder, the
-production retrier, the log line.)
+Pending: the post-run opening wiring only — MAIN-024's "When it
+finishes, a summary opens" needs the run entry's owner (SyncPanel's
+`run()` outcome arm) to `show()` the window (the recorded T-203
+follow-up). The detailed-error presentation itself landed with
+T-204/D-363: the LIVE refusal (the panel's error region) renders the
+full BKP-005 message through the error alert — what happened, Where
+(project name — source file path), Why (code — OS error and type), a
+visible Cause row with the composed line (the backups folder path and
+the cause), What to do (the recommendation), and the "No project file
+was changed" line (S10's success fact) — and the summary window (the
+component landed with T-203/D-357) states the same no-write fact
+beside the run-level `E_*` code chip and the §10 what-to-do hint. The
+phase-2 abort semantics are landed backend and pinned by the run-level
+T-F1 test in `sync_pipeline_tests.rs` over the injected copy seam,
+T-127; the mechanics below are real-OS — an actually refused folder,
+the production retrier, the log line.
 
 **Prepare.** Three scheme-A projects sharing one assigned instruction.
 Sync once — it creates the target files, and phase 2 backs up existing
@@ -1564,10 +1571,20 @@ second of three).
 **Pass when.**
 
 - The run aborted with `E_BACKUP_FAILED` (§10). Project 2's error
-  carries all the BKP-005 fields: the project name, the source file
-  path, the backups folder path, the OS code or error type, an
-  explanation of the cause, and a recommendation (UI-011's four
-  questions).
+  carries all the BKP-005 fields (T-204/D-363's alert, the panel's
+  error region): the project name and the source file path on the
+  Where row, the OS code or error type on the Why row, the backups
+  folder path and the explanation of the cause on the visible Cause
+  row, the recommendation on the What-to-do row (UI-011's four
+  questions), and the explicit "No project file was changed" line
+  (BKP-005's "no forced write"; S10's success line). The summary
+  window's same line (the `E_BACKUP_FAILED` code with the no-write
+  fact beside it) shows on a COLD start — the aborted row arrives
+  through the `sync_last_result` read; a warm session keeps the
+  previous run (a refusal touches no state), and no production path
+  opens the window after a run yet (the recorded T-203 follow-up —
+  this half stays pending with it; the DEV gallery can stage the
+  window meanwhile).
 - Project 1's subfolder holds exactly what it held before the run: the
   copy this run created was deleted (the copies of the run are
   discarded and removed, §9.4 phase 2 step 2), and copies predating
