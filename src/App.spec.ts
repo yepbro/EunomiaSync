@@ -1,6 +1,7 @@
 import { describe, expect, it, afterEach, vi } from 'vitest'
 import { mountApp, unmountAllAppShells } from './mount-app'
 import { ipc } from './ipc'
+import { formatDateTime } from './date'
 import { mockState, resetMockState } from './ipc/mock/state'
 import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
 import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
@@ -72,11 +73,40 @@ describe('App (the main-window shell, T-363)', () => {
     expect(wrapper.find('.toggle-count').text()).toBe('2')
   })
 
-  it('renders the seed sync facts (last-sync stamp, unsynced counter)', async () => {
+  it('renders the sync facts from the sync store, not the seed (T-199)', async () => {
+    // The live panel (T-199): the stamp and the counter are the sync
+    // store's facts over the mock IPC, no longer the seed's display
+    // strings. This world (mountApp resets no mock state — the file's
+    // tests own their facts): one dirty active project, one recorded
+    // success — the panel renders exactly those, with the plural
+    // catalog wording; the mock-up's 4-dirty/19-Nov seed figures
+    // belonged to the skeleton wiring.
+    resetMockState({
+      seed: 199,
+      projects: 3,
+      instructions: 2,
+      headings: 0,
+      assignments: 2,
+      archivedProjects: 1,
+      variantsPerInstruction: 1,
+      exclusions: 0,
+    })
+    const actives = mockState()
+      .projects.filter((row) => row.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    actives.forEach((row, index) => {
+      row.dirty = index === 0
+    })
+    mockState().lastSyncSuccessAt = '2026-11-19T11:32:22.000Z'
     const wrapper = await mountApp()
-    expect(wrapper.find('.sync-last strong').text()).toBe('19 Nov 2026, 14:32 (UTC+3)')
-    expect(wrapper.find('.sync-counter .badge').text()).toBe('4')
-    expect(wrapper.find('.sync-counter').text()).toContain('4 projects with unsynced changes')
+    // The display form rides the store's mapper (src/date) with the
+    // environment's own locale/zone — the mirror of the mapper call,
+    // the same oracle shape the matrix row specs pin.
+    expect(wrapper.find('.sync-last strong').text()).toBe(
+      formatDateTime('2026-11-19T11:32:22.000Z'),
+    )
+    expect(wrapper.find('.sync-counter .badge').text()).toBe('1')
+    expect(wrapper.find('.sync-counter').text()).toContain('1 project with unsynced changes')
   })
 
   it('keeps the selection cluster hidden while no rows are selected', async () => {
@@ -490,6 +520,60 @@ describe('App — the Help window opens from F1 and the toolbar (T-214)', () => 
     await openAndSettled(shell)
     expect(shell.get('h2').text()).toBe('Help')
     expect(shell.get('.help-article-pane h3').text()).toBe('Quick start')
+  })
+})
+
+// The §11.3 Run sync row's shell seam (T-199): the row's combo-table
+// pin lives in useShortcuts.spec.ts (the table's home); the SHELL
+// wiring — the dispatch reaches the sync panel's exposed `run()` and a
+// real mock run lands — is the feature's only road to the user (the
+// T-213 shell-pin idiom).
+describe('App — the §11.3 Run sync row reaches the panel (T-199)', () => {
+  const attached: VueWrapper[] = []
+
+  afterEach(() => {
+    for (const shell of attached.splice(0)) shell.unmount()
+  })
+
+  it('Ctrl+Shift+Enter starts a sync through the panel', async () => {
+    // A pinned world (mountApp resets no mock state — the file's
+    // tests own their facts): every active row writable, so the run
+    // completes. The deterministic oracle is the stand-in's run-row
+    // memory — every terminal arm writes it (completed, partial,
+    // even the D-25 gate stop), and no arm runs without the dispatch
+    // reaching the panel.
+    resetMockState({
+      seed: 199,
+      projects: 2,
+      instructions: 2,
+      headings: 0,
+      assignments: 2,
+      archivedProjects: 0,
+      variantsPerInstruction: 1,
+      exclusions: 0,
+    })
+    for (const row of mockState().projects) {
+      if (row.state === 'active') {
+        row.available = true
+        row.unavailableReason = null
+        row.targetMatchesBuild = false
+        row.emptyBuildOverNonEmptyFile = false
+        row.writeFails = false
+      }
+    }
+    const shell = await mountApp({ attach: true })
+    attached.push(shell)
+    expect(mockState().lastSyncRun, 'no run may exist before the combo').toBeNull()
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        ctrlKey: true,
+        shiftKey: true,
+        cancelable: true,
+      }),
+    )
+    await flushPromises()
+    expect(mockState().lastSyncRun).not.toBeNull()
   })
 })
 

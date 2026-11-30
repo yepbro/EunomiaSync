@@ -53891,3 +53891,305 @@ test (1972 passed / 79 files). No cargo — no Rust file touched. The
 cycle is complete: ONE commit, TWO review rounds on two different
 models, every finding dispositioned (round 1: 5 TAKEN; round 2: 2
 TAKEN), no open findings. (T-355, D-337 — the record is closed.)
+
+### D-339 — T-199: the sync panel goes live — the Run sync button and the §11.3 shortcut share the panel's one run entry, the last-success stamp and the partial note share one slot, the dirty counter renders the store's lockstep count with the three plural forms, and the panel's error surface presents the run's refusals and a failed read — 2026-11-29
+
+Sources: card T-199; docs/spec.md MAIN-024…027/030/031, UI-001, UI-022,
+LOG-007, §7.10 (`sync_status`/`sync_run`), §9.4 (phase 4 step 4), §11.3;
+docs/prototype/index.html 2509–2548; the T-155 store and the T-363
+skeleton it skins.
+
+READINGS (rule 1):
+
+1. **The stamp slot is XOR.** The brief says "the time of the last
+   successful sync … or 'Last attempt: partial'"; §9.4 phase 4 step 4
+   says a partial attempt leaves the overall time unupdated "and the
+   UI shows 'Last attempt: partial'". The chosen display: ONE slot —
+   the partial note replaces the stamp until the next `success` moves
+   the derived time back in. The alternative (both facts rendered
+   side by side) is declined: the mock-up's footer has one stamp slot
+   (docs/prototype/index.html 2524–2527), and §9.4's sentence names
+   the partial note as what the UI shows. The underlying FACTS stay
+   independent (the store keeps `lastSuccessAtLabel` and
+   `lastAttemptPartial` separately — §7.10's four read facts), so a
+   future reading change is a template edit, not a store one.
+2. **The panel's catalog namespace moves to `sync.*`.** The brief
+   names src/locales/en/sync.json as the keys' home; the skeleton's
+   panel keys live in shell.json's `shell.sync` block (a T-363-era
+   placement). The five existing keys move wholesale into sync.json
+   (`runSync` already exists there for the dialog family — reused),
+   and the new keys join them. shell.json's `shell.sync` block is
+   deleted; it served only this panel (grep-verified). This finishes
+   the per-feature split for the sync family the temporary-split
+   header (src/i18n) already points at.
+3. **Honest absence before the facts exist.** Until the store's load
+   settles (`loaded`), the stamp and the counter render NOTHING —
+   "no projects with unsynced changes" before any read would claim a
+   fact nobody served, and a stamp before the first sync would claim
+   a run that never happened. On a failed read (`loadFailed` with a
+   §7.10 envelope) the facts stay hidden and the panel's error
+   surface presents the envelope through AppErrorAlert (UI-011's
+   consuming-card posture, the store's own recorded line). A failed
+   read whose rejection is not an envelope (a wiring bug) renders
+   neither facts nor alert — the store's documented posture.
+4. **The run's refusal is the panel's alert.** `run()`'s `{ ok, error }`
+   refusals render in the panel's error region (the interaction-
+   scoped presentation is the calling card's — the store's recorded
+   line). `E_SYNC_RUNNING` in particular arrives when the §11.3
+   shortcut fires while a run is live (the button is disabled; the
+   shortcut is not) — MAIN-030's "a second start … is not possible"
+   is enforced by the disabled button, the store's optimistic-flag
+   posture, and the backend's flag, and the refusal TELLS the user
+   why nothing started. The alert clears at the next run attempt; a
+   successful refresh also clears a stale load-failure alert.
+5. **The counter/stamp follow a completed run through a refresh read.**
+   The store folds the run answer's own status facts (MAIN-027's
+   rule), but the dirty set re-derives only on a read (the
+   `state://dirty` event seam has no production wiring — one
+   `ipc.events` serving both backends is the facade task's recorded
+   line, the D-112 follow-up). The panel therefore re-reads
+   (`sync.load()`) after every `completed` outcome: the read
+   re-derives the dirty set from FRESH project columns (the mock
+   twin clears the rows' flags; the real after-sync pass does the
+   same), so the pill matches the world right after a run. The
+   generation gate makes the refresh safe against a newer run or
+   read (a superseded refresh installs nothing). The panel shows the
+   animation alone during a run until events flow (the store's
+   documented between-facts state) — the "k of N" text renders when
+   `sync.progress` facts exist, which they will once the facade
+   lands and a backend emits.
+6. **The D-25 confirmation dialog is NOT this card's.** The brief's
+   spec list (§9.4 phase 4, MAIN-024…031) names no confirmation
+   window; the Unsynced and Summary dialogs are T-200's and T-203's.
+   The panel's `run()` returns the `needsConfirmation` outcome to
+   its caller unchanged and shows nothing — the run stops honestly
+   (the gate-stop's aborted row folds through the store's own
+   refresh), and the asking window is a follow-up card.
+7. **The counter pill's words go through the plural catalog, the
+   badge number stays raw.** The skeleton's shape (and the INBOX
+   follow-up's signal) is kept: the badge renders the raw count
+   (aria-hidden — the words next to it carry the information), the
+   text line renders the three-form catalog message with the count
+   interpolated through `n()` (the i18n module's recorded
+   pluralization posture).
+
+IMPLEMENTATION (the store is UNTOUCHED — additive at the panel only;
+T-176's read surface keeps every public fact it reads):
+
+- **SyncPanel.vue** drops its seed props and consumes
+  `useSyncStore()` (the region-owning fetch: `load()` at mount; the
+  window-own-fetch posture, D-308/D-310's line). The template keeps
+  the mock-up's markup (docs/prototype/index.html 2510–2546) and
+  drives it from the view-models: the disabled-while-running button
+  (`:disabled="sync.isRunning"`, MAIN-030), the progress region
+  `:hidden="!sync.isRunning"` with the "k of N" text gated on
+  `sync.progress` facts (reading 5), the one last-sync slot with the
+  partial note ahead of the stamp (reading 1), and the counter pill
+  from `sync.dirtyCount` (the store's MAIN-024/026 lockstep fact —
+  the dirty ROWS' count, not the raw set).
+- **The ONE run entry**: the panel's `run()` (exposed) clears the
+  run refusal, awaits `sync.run()`, folds a non-ok outcome's
+  envelope into the panel's error region, and — on `completed` —
+  fires the refresh read `void sync.load()` (reading 5). App.vue
+  wires the §11.3 `runSync` action to `syncPanel.value?.run()`
+  (the AppToolbar `focusSearch` expose idiom; useShortcuts.ts's
+  row-saga comments updated). The D-25 `needsConfirmation` outcome
+  returns to the caller unchanged — no UI in this card (reading 6).
+- **The error surface** (readings 3–4): two alert branches — the
+  run refusal (context key `sync.runContext`) outranking a failed
+  read (`sync.loadFailed && sync.loadError !== null`, context key
+  `sync.loadContext`), both through AppErrorAlert in a
+  `.sync-panel-error` strip above the footer (the add-flow-region's
+  fixed-row rhythm: `flex: none; padding: 8px 12px`). A failed read
+  whose rejection is not an envelope renders neither facts nor
+  alert (the store's wiring-bug posture). The facts render only
+  under `loaded && !loadFailed`.
+- **App.vue** drops the seed wiring (`lastSyncAt`/`dirtyProjects`
+  refs and the two `loadSeed` lines die); the header comment's
+  shortcut saga re-trued (Run sync landed). **useShortcuts.ts**
+  header and `ShortcutActions.runSync` doc re-trued (the row is
+  served; the pending set is empty).
+- **The seed's static pair leaves** (rule 11 — their comments
+  claimed they fed the panel): `src/dev/seed/projects.ts` loses
+  `lastSuccessfulSync`/`dirtyProjectCount`; the barrel's
+  left-with comments record the departure (the seed/churn precedent,
+  T-213/T-212's lines).
+- **The catalog namespace moves** (reading 2): the five panel keys
+  leave shell.json's `shell.sync` block; sync.json's `sync.*` gains
+  them (`runSync` reused — the dialog family already had it) plus
+  `runSyncTitle`, `lastSyncLabel`, `lastAttemptPartial`,
+  `progress` ("{done} of {total}"), `counterTitle`, `counter`
+  (the three-form plural, verbatim from the skeleton),
+  `runContext`, `loadContext`.
+
+TESTS (+16 over the measured base: 2004 → 2020 passed / 80 files;
+each falsifiable against a spec literal or the mock world's facts,
+never a mirror of the implementation):
+
+- **SyncPanel.spec.ts** rebuilt into three batteries over the REAL
+  mock IPC (`resetMockState(PROFILE)` per test — the world's
+  verdict set is owned, the store.spec cleanVerdicts posture): THE
+  FACTS (the honest-absence gate before `loaded`; the counter's
+  three plural forms 0/1/2 with the raw badge; the stamp rendering
+  the store's display form — the wiring pin, the form's own
+  contract is date/index.spec's and mappers.spec's; the partial
+  note replacing the stamp while BOTH facts are served at once —
+  the reading-1 XOR pin); THE RUN (the disabled property while a
+  held `sync_run` is live and the progress region showing, the
+  release completing through the store's folds with the stamp
+  surviving the refresh read; a completed run re-deriving the
+  counter e2e — the mock's after-sync pass clears the flags, the
+  refresh read makes the pill follow; a success moving the stamp
+  in; a partial attempt moving it never; a non-E_SYNC_RUNNING
+  refusal presenting its envelope with the run context key and
+  freeing the button; the E_SYNC_RUNNING refusal keeping the live
+  state — the store's contract, the button stays disabled; a
+  failed status read presenting ITS envelope with the load
+  context key while the facts stay hidden); THE PINNED LAYOUT
+  (source pins: `.syncbar` `flex: none` in the `.app` flex column
+  with `.matrix-wrap` scrolling between the fixed rows, plus the
+  main.css import-pin). The UI-022 motion battery rides unchanged
+  (harness adapted: no props, Pinia joined, the world reset per
+  test).
+- **App.spec.ts**: the §11.3 Run sync row's shell seam (the T-213
+  shell-pin idiom) — Ctrl+Shift+Enter dispatch reaches the panel's
+  exposed `run()` and a real mock run lands (the stand-in's
+  run-row memory non-null on every terminal arm); the obsolete
+  seed-facts pin re-trued to the store-driven facts (the mock
+  world's one dirty row and one success render exactly).
+- **useShortcuts.spec.ts**: the "pending rows stay inert" pin
+  transformed — the pending set is EMPTY now (the test's own
+  shrinking-set saga documented: T-214, T-185, T-206, and now
+  T-199); the pin flips to the landed-row assertion
+  (preventDefault + no window + the mock run landed).
+
+MUTATION BATTERY M1–M10 — each red at exactly its named pin(s),
+every restore cmp-verified from pristine copies
+(/tmp/opencode/t-199/pristine):
+
+- M1 the raw instant instead of the display label → the stamp pin
+  and both run-stamp pins (3 red).
+- M2 the XOR broken (the partial note never shows) → both partial
+  pins (2 red).
+- M3 the post-run refresh dropped → the counter-follows pin
+  (1 red).
+- M4 the disabled gate dropped → the MAIN-030 pin and the
+  E_SYNC_RUNNING live-state pin (2 red).
+- M5 the plural broken (always the n≥2 form) → the singular, zero
+  and counter-follow pins (3 red).
+- M6 the progress region permanently hidden → the progress pin
+  (1 red).
+- M7 the run refusal never surfaced → both refusal pins (2 red).
+- M8 the load-failure surface dropped → the failed-read pin
+  (1 red).
+- M9 the §11.3 row left unserved → the App shell pin and the
+  transformed useShortcuts pin (the latter also through
+  defaultPrevented) (1 red in each file).
+- M10 `.syncbar`'s `flex: none` dropped → the MAIN-025 source pin
+  (1 red).
+
+CHECKS all exit 0 on the final tree: pnpm lint (0 errors; 22
+warnings measured IDENTICAL on the stashed base), pnpm
+format:check (one prettier pass on SyncPanel.vue mid-development),
+pnpm typecheck, pnpm test (2020 passed / 80 files; the stashed
+base measured 2004 — the D-337 record's 1972/79 for this same
+commit was that record's own loaded-run figure, the base is
+larger than it). No cargo — no Rust file touched (D-195's chain
+not due). Review rounds append below.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES
+— 0×P0, 0×P1, 0×P2, 6×P3; the reviewer verified the scope (one
+commit, clean tree), the frozen zones clean, the store untouched
+with T-176's surface intact, the run flow against the store's
+contract, the i18n mechanism and the error surfaces, and audited
+the tests — all four checks PASS with one coverage gap named;
+report /tmp/opencode/t-199/review-r1.md). DISPOSITIONS — all six
+TAKEN, all landed in this amend:
+
+- P3-1 TAKEN (rule 11) — useShortcuts.spec.ts's file header still
+  described the dead "pending rows staying inert" subject;
+  re-worded to the landed-row pin (the saga's end).
+- P3-2 TAKEN (rule 11) — src/i18n/index.ts's pluralization example
+  cited the deleted `shell.sync.counter`; re-pointed to
+  `sync.counter` (comment-only).
+- P3-3 TAKEN (rule 11) — manual-smoke §7 and §9 "Pending" notes
+  re-scoped: the panel (button, progress region, stamp, pill)
+  landed with T-199; what remains is the summary modal (T-203),
+  the per-column icons, any Cancel control (the panel names none —
+  MAIN-024's row) and the dialog (T-200, the pill click's seam);
+  the S7 cancel paragraph re-anchored ("when one lands", not "when
+  the panel lands"). The T-355 precedent covers executor edits to
+  this file's behavior-owned notes.
+- P3-4 TAKEN — the "k of N" text arm had no oracle: the held-run
+  test now subscribes a hand-rolled `SyncProgressEvents` through
+  the store's public `watchProgress` seam (the store.spec idiom)
+  and emits one payload, pinning the rendered "2 of 8" beside the
+  animation; R1-M1 (the text span dropped) reddens exactly it.
+- P3-5 TAKEN — the "already running" alert outlived the run it
+  described: `run()` now clears a standing refusal on the ok
+  outcome (`runError.value = outcome.ok ? null : outcome.error`) —
+  the panel is the only run starter, so the described run's own
+  completion IS the clearing fact; the undo arm's alert still
+  shows (it is set after the store's internal flip, the watch
+  alternative declined for exactly that ordering). New pin: the
+  held-run + mid-flight shortcut refusal clears when the held run
+  releases; R1-M2 (the clear reverted) reddens exactly it.
+- P3-6 TAKEN (store-level, additive — the panel must not claim
+  zero on a stood-down join) — the store grows ONE fact,
+  `joinFailed` (the last settled load's projects read failed; set
+  under the same generation gate, reset on success; no existing
+  fact touched — T-176's surface intact), and the pill's gate
+  reads it; the projects region's error surface still owns the
+  story. New pin: a rejected `projectsList` hides the pill while
+  the stamp shows; R1-M3 (the gate dropped) reddens exactly it.
+
+The round-1 fix battery R1-M1…M3 each red at exactly its named
+pin, every restore cmp-verified (pristine copies refreshed for the
+fixed tree). Checks re-run all exit 0 on the fixed tree: lint
+(0 errors; the same 22 pre-existing warnings), format:check (one
+prettier pass on SyncPanel.vue), typecheck, pnpm test (2022 passed
+/ 80 files — +2 pins: the P3-5 clearing arm, the P3-6 join-fact
+arm; the held-run test extended in place). Review round 2 appends
+below.
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2, 3×P3; the reviewer verified
+ALL six round-1 fixes landed and correct against the sources, the
+frozen zones clean, the store's contract honored, and audited the
+tests — all four checks PASS, the needsConfirmation UI-less
+passthrough noted as out-of-acceptance, not elevated; report
+/tmp/opencode/t-199/review-r2.md). DISPOSITIONS — all three TAKEN,
+all landed in this amend:
+
+- P3-1 TAKEN (rule 11) — manual-smoke §6's "Pending" note still
+  named the landed button and progress region (the twin note S7
+  was re-scoped in round 1, §6 was missed); re-scoped to the
+  summary modal only, mirroring the S7 wording.
+- P3-2 TAKEN (rule 11) — manual-smoke §9's "Pass when" bullets
+  contradicted the shipped catalog and the live pill: the wording
+  corrected to "2 projects with unsynced changes" (the catalog's
+  `sync.counter` form) and the post-sync expectation re-trued to
+  the zero form with badge 0 (the pill stays — the zero form is
+  MAIN-026's own wording, matching the same document's §7 line).
+- P3-3 TAKEN — a newer load failure could be masked by a standing
+  run refusal (the template's precedence is static; reading 4's
+  "more recent" premise broke once another consumer — the About
+  card's mount `sync.load()` — settles a load failure AFTER a
+  refusal): the panel now watches `sync.loadFailed` and a newly
+  failed load clears the standing refusal, letting the load's
+  envelope show; the reverse order still wins by the template
+  (a refusal set after a failed load IS the newer fact). The
+  ordinal alternative declined: one watch covers every current and
+  future consumer with less machinery. New pin: the refusal → the
+  failed foreign load flips the strip's context line from "Running
+  the sync" to "Loading the sync status"; R2-M1 (the watch
+  dropped) reddens exactly it.
+
+The round-2 fix battery R2-M1 red at exactly its named pin, the
+restore cmp-verified. Checks re-run all exit 0 on the final tree:
+lint (0 errors; the same 22 pre-existing warnings), format:check,
+typecheck, pnpm test (2023 passed / 80 files — +1 pin, the
+round-2 precedence arm). The cycle is complete: ONE commit, TWO
+review rounds on two different models, every finding dispositioned
+(round 1: 6 TAKEN; round 2: 3 TAKEN), no open findings. (T-199,
+D-339 — the record is closed.)

@@ -41,13 +41,6 @@
       "emptyProjectsAdd": "Add project",
       "emptyProjectsScan": "Scan folder",
       "emptySearchMessage": "No instructions match the current search."
-    },
-    "sync": {
-      "runSync": "Run sync",
-      "runSyncTitle": "Run sync (Ctrl+Shift+Enter)",
-      "lastSyncLabel": "Last successful sync:",
-      "counterTitle": "Projects with unsynced changes — click for the list",
-      "counter": "no projects with unsynced changes | {count} project with unsynced changes | {count} projects with unsynced changes"
     }
   }
 }

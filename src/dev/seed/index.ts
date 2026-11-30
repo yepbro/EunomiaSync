@@ -44,5 +44,8 @@ export * from './file-preview'
    left with T-212: the window reads its own `app_info` (D-326 reading
    1), the static pair moved to components/about/about-facts (D-326
    reading 3), and the update-metadata pair was already unconsumed —
-   the update demo verdicts live in the mock state.) */
+   the update demo verdicts live in the mock state.) The sync panel's
+   static pair (the last-sync stamp string and the derived dirty
+   count) left with T-199: the panel is live over the sync store's
+   own facts (D-339), not the seed's display strings. */
 export * from './sync'

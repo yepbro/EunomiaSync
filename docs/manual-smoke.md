@@ -331,10 +331,11 @@ the composition this item walks: a REAL held-open target inside a
 REAL app run — the app's own watch service, progress and finish
 included.
 
-Pending: the "Run sync" button, the progress region and the summary
-modal — spec §16 M3/M5, the same dependency S7 names (the backend the
-item drives is landed and pinned); until the UI lands, the item waits
-beside S7.
+Pending: the summary modal — spec §16 M3/M5, the same dependency S7
+names (the backend the item drives is landed and pinned). The sync
+panel itself landed with T-199 — the Run sync button and the
+progress region — so only the run's summary window keeps the item
+waiting beside S7.
 
 **Prepare.** Two throwaway scheme-A repos (the scenario section's
 common preparation), each added as a project and synced once, so both
@@ -1126,13 +1127,17 @@ reused). One more instruction unassigned anywhere.
 Source: spec §8 S7; §9.4; §7.5 OUT-006…020; ALG-031…033; D-24; §10
 (the `E_*` table).
 
-Pending: "Run sync", the progress region, the summary modal and the
-per-column state icons — spec §16 M3/M5. (The backend `sync_run`, the
-phase modules, the `sync://progress` event (T-119) and `sync_cancel`
-(T-120) are registered; the panel — including any Cancel control that
-would call `sync_cancel` mid-run — is not.)
+Pending: the summary modal and the per-column state icons — spec §16
+M3/M5. (The backend `sync_run`, the phase modules, the
+`sync://progress` event (T-119) and `sync_cancel` (T-120) are
+registered. The sync panel itself landed with T-199 — the Run sync
+button, the progress region, the last-sync stamp and the counter
+pill over the sync store — but any Cancel control that would call
+`sync_cancel` mid-run is not (MAIN-024's row names none), and the
+run's "k of N" text waits for the events facade (the D-112
+follow-up): the region shows the animation alone.)
 
-The manual check the Cancel control gains when the panel lands
+The manual check a Cancel control gains when one lands
 (T-337/D-234): cancel a run mid-flight (before the backups) and open
 the Activity window — the run's bracket shows the `sync.run_started`
 entry (info, ok) closed by the `sync.run_cancelled` entry (info,
@@ -1225,9 +1230,11 @@ targets only).
 
 Source: spec §8 S9; DB-020…023; MAIN-024…028.
 
-Pending: the sync panel's counter pill and the "Unsynced changes"
-dialog — spec §16 M4 (the table maps S9 to it). (The dirty-recalc
-backend — DB-022, `state://dirty` — is landed.)
+Pending: the "Unsynced changes" dialog — spec §16 M4 (the table maps
+S9 to it). (The dirty-recalc backend — DB-022, `state://dirty` — is
+landed; the sync panel's counter pill landed with T-199 — the live
+pill over the sync store's dirty facts, and its click is the
+dialog's T-200 seam.)
 
 **Prepare.** Two projects, one instruction assigned to both; one sync
 done — the pill is empty, the dialog's empty state is "Everything is
@@ -1247,16 +1254,19 @@ synced" (MAIN-026).
 
 **Pass when.**
 
-- The pill showed "2 projects have unsynced changes" after step 1 and
-  the singular form after step 3 — both MAIN-026 wordings; the column
-  headers show the "unsynced changes" state (MAIN-028).
+- The pill showed "2 projects with unsynced changes" after step 1 and
+  the singular form after step 3 — both MAIN-026 wordings (the
+  catalog's `sync.counter` forms); the column headers show the
+  "unsynced changes" state (MAIN-028).
 - The dialog lists one row per dirty project with the project and its
   target file (scheme C shows `<STEM>.project.md`); the counter equals
   the number of dirty projects (S9's success line).
 - The counter follows the DB-021 rule: an edit that cannot change a
   build — hiding an instruction with no assignments, for example —
   adds nothing to it.
-- After the sync the pill is gone.
+- After the sync the pill reads "no projects with unsynced changes"
+  with the badge at 0 (the pill stays — the zero form is MAIN-026's
+  own wording, not a hidden pill).
 - Optional cross-check: changing a project's scheme or file name in
   its settings dirties it too (DB-023), and the old file under the
   previous name is not deleted. (The save command behind the modal is

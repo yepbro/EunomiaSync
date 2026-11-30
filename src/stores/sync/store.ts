@@ -222,6 +222,18 @@ export const useSyncStore = defineStore('sync', () => {
   const projectsStore = useProjectsStore()
 
   /**
+   * Whether the LAST settled load's projects read failed: the dirty
+   * join stood down (the store header's posture — the event-folded
+   * set is kept, and on a cold start that set is EMPTY), so the dirty
+   * count is not a fact anyone served. A consumer rendering the count
+   * must not claim it — the panel hides the pill while this holds
+   * (the projects region's own error surface owns the story). The
+   * fact follows the load's generation gate (a superseded read
+   * installs nothing) and is additive: no existing fact changes.
+   */
+  const joinFailed = ref(false)
+
+  /**
    * The dirty rows: the set joined with the projects store's columns,
    * in the columns' wire order (ALG-001). An id the columns do not
    * hold yields no row (the benign race; ./mappers `toDirtyRows`).
@@ -350,6 +362,11 @@ export const useSyncStore = defineStore('sync', () => {
       if (generation !== loadGeneration) return
       installStatus(status)
       installLastResult(lastResult)
+      // The join's own fact rides the same gate: a failed projects
+      // read stands the join down for THIS load (the count is then
+      // the folded set, unknown-claimed — see joinFailed's doc); a
+      // successful one re-arms it.
+      joinFailed.value = !joinUsable
       if (joinUsable) {
         dirtyIds.value = new Set(
           projectsStore.columns.filter((column) => column.dirty).map((column) => column.id),
@@ -605,6 +622,7 @@ export const useSyncStore = defineStore('sync', () => {
     loaded,
     loadError,
     loadFailed,
+    joinFailed,
     dirtyCount,
     dirtyRows,
     load,

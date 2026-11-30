@@ -31,6 +31,14 @@
     "pendingEmpty": "Everything is synced.",
     "pendingHint": "Files change only on the explicit “Run sync” command (G5) — nothing is written meanwhile.",
     "runSync": "Run sync",
+    "runSyncTitle": "Run sync (Ctrl+Shift+Enter)",
+    "lastSyncLabel": "Last successful sync:",
+    "lastAttemptPartial": "Last attempt: partial",
+    "progress": "{done} of {total}",
+    "counterTitle": "Projects with unsynced changes — click for the list",
+    "counter": "no projects with unsynced changes | {count} project with unsynced changes | {count} projects with unsynced changes",
+    "runContext": "Running the sync",
+    "loadContext": "Loading the sync status",
     "close": "Close"
   }
 }

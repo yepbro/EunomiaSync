@@ -175,18 +175,3 @@ export const projects: readonly Project[] = [
     status: 'deleted',
   },
 ]
-
-/**
- * The sync panel's last-sync stamp: the mock-up footer's static value —
- * the newest per-project `syncedAt` in the demo data (EunomiaSync's).
- * Kept as an explicit fact rather than a derived max: the stamps are
- * display strings, not comparable dates.
- */
-export const lastSuccessfulSync = '19 Nov 2026, 14:32 (UTC+3)'
-
-/**
- * The sync panel's unsynced-changes counter, derived from the statuses
- * (the mock-up footer shows 4; the four `dirty` projects above are its
- * source of truth).
- */
-export const dirtyProjectCount = projects.filter((p) => p.status === 'dirty').length

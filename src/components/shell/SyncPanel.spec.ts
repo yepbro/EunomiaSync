@@ -1,12 +1,59 @@
-// UI-022 component test (the card's done-when: a component test with
-// reduce-motion emulation): the sync spinner's animation is turned off
-// when the OS "reduce motion" setting is on (spec §7.11 UI-022; the
-// MAIN-030 spinner note). The enforcement itself is stylesheet-only —
-// motion.css's universal `@media (prefers-reduced-motion: reduce)` gate
-// and sync-summary.css's spinner-local reduced rule, both landed with
-// T-363/T-367 — and the reading behind that shape is D-257: no
-// component or composable knows the setting, so this spec mounts the
-// real SyncPanel and reads computed styles with the OS state emulated.
+// The sync panel's spec (T-199): the live panel's own battery over the
+// REAL mock IPC (the vitest backend — VITE_IPC_MOCK=1 in
+// vite.config.ts's test.env), joined with the UI-022 motion battery
+// the file has carried since the T-363 skeleton.
+//
+// Three batteries:
+//
+// 1. THE FACTS (MAIN-024/026/027): the honest-absence gate (nothing
+//    renders before the store's load settles — a "no projects" pill
+//    or a stamp before any read would claim facts nobody served,
+//    D-339 reading 3), the counter's lockstep with the world's dirty
+//    set through the catalog's THREE plural forms (0 | 1 | n —
+//    MAIN-026's singular/plural wording; the badge stays the raw
+//    decorative number, reading 7), the stamp rendering the store's
+//    display form (mapped through src/date — the wiring pin; the
+//    form's own contract is date/index.spec's and mappers.spec's),
+//    and the partial arm: "Last attempt: partial" REPLACES the stamp
+//    in the one slot (§9.4 phase 4 step 4; D-339 reading 1's XOR).
+// 2. THE RUN (MAIN-030, §9.4 phase 4): the button is disabled while
+//    a run is live and re-enables on every exit (the optimistic flip
+//    is the store's; the panel's pin is the wiring), a completed run
+//    re-derives the counter through the refresh read (the dirty set
+//    follows the world without the events facade — D-339 reading 5;
+//    the mock's after-sync pass clears the rows' flags, the read is
+//    what makes the pill match), a success moves the stamp in and a
+//    partial attempt moves it never (the mock's MAIN-027 mirror),
+//    a refused run presents its §7.10 envelope in the panel's error
+//    region and frees the button (reading 4), and a failed status
+//    read presents ITS envelope with the load context key while the
+//    facts stay hidden (reading 3).
+// 3. THE PINNED LAYOUT (MAIN-025, source pins): the syncbar is
+//    `flex: none` in the `.app` column whose matrix region scrolls
+//    between the fixed rows — the button visible at any scroll
+//    position and window size. The rule lives in the shipped
+//    stylesheets, so the pins read them from disk (the theme.spec.ts
+//    readFileSync pattern: the stylesheet IS the artifact the webview
+//    renders); the dynamic proof is §15's E2E row, not a component
+//    test with no layout engine.
+//
+// The run tests stage the whole world explicitly (the store.spec
+// cleanVerdicts posture): the fixture generator seeds mixed §5.7
+// markings and D-25/phase-3 flags by design, so a test that asserts a
+// specific run outcome must OWN the verdict set, not diff against a
+// hidden baseline. The mock's `syncRun` answers through its own
+// flag guard and phase arms, so the refusal and the gate arms run
+// against the same code the app runs.
+//
+// UI-022 motion battery (unchanged since T-363, harness adapted): the
+// sync spinner's animation is turned off when the OS "reduce motion"
+// setting is on (spec §7.11 UI-022; the MAIN-030 spinner note). The
+// enforcement itself is stylesheet-only — motion.css's universal
+// `@media (prefers-reduced-motion: reduce)` gate and sync-summary.css's
+// spinner-local reduced rule, both landed with T-363/T-367 — and the
+// reading behind that shape is D-257: no component or composable
+// knows the setting, so this spec mounts the real SyncPanel and reads
+// computed styles with the OS state emulated.
 //
 // The stylesheets are asserted as shipped (the theme.spec.ts style:
 // the stylesheet IS the artifact the webview renders); they are read
@@ -48,16 +95,32 @@
 // import resolves; the cue to remove the directive when node types are
 // added).
 import { readFileSync } from 'node:fs'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import SyncPanel from './SyncPanel.vue'
 import { i18n } from '../../i18n'
+import { ipc } from '../../ipc'
+import { formatDateTime } from '../../date'
+import { mockAppError } from '../../ipc/mock/errors'
+import { mockState, resetMockState, type MockProjectRow } from '../../ipc/mock/state'
+import { busEvent, createEventBus } from '../../ipc/mock/events'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
+import type {
+  SyncProgressEventWire,
+  SyncRunOutcomeWire,
+  SyncRunSummaryWire,
+} from '../../ipc/contract'
+import { useSyncStore } from '../../stores/sync/store'
 
 const readSource = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
 const motionCss = readSource('../../styles/motion.css')
 const syncSummaryCss = readSource('../sync/sync-summary.css')
+const syncPanelCss = readSource('./sync-panel.css')
+const baseCss = readSource('../../styles/base.css')
+const matrixFrameCss = readSource('./matrix-frame.css')
 // The shipped route: without these imports the stylesheets above never
 // reach the webview — the route itself is pinned in the source-pin
 // section (the theme.spec.ts import-pin pattern, review P1-1).
@@ -66,27 +129,71 @@ const mainCss = readSource('../../assets/main.css')
 /** Stand-in theme tokens: the contract is the flip, not the palette. */
 const TOKEN_FIXTURE = ':root { --accent: #0a6cff; --line: #9aa3ad }'
 
-// ---------------------------------------------------------------------------
-// happy-dom device emulation
-// ---------------------------------------------------------------------------
-
-/** happy-dom's emulated OS device surface (IBrowserSettings.device). */
-function device(): { prefersReducedMotion: string } {
-  const emulated = (
-    window as unknown as {
-      happyDOM?: { settings?: { device?: { prefersReducedMotion?: unknown } } }
-    }
-  ).happyDOM?.settings?.device
-  if (!emulated || typeof emulated.prefersReducedMotion !== 'string') {
-    throw new Error(
-      'reduce-motion emulation needs the happy-dom environment (vite.config.ts test.environment)',
-    )
-  }
-  return emulated as { prefersReducedMotion: string }
+/** A small pinned world: 3 projects (the last archived), a few rows. */
+const PROFILE: FixtureProfile = {
+  seed: 41,
+  projects: 3,
+  instructions: 4,
+  headings: 1,
+  assignments: 4,
+  archivedProjects: 1,
+  variantsPerInstruction: 1,
+  exclusions: 1,
 }
 
 // ---------------------------------------------------------------------------
-// Harness: stylesheets injected once, a fresh mount per OS state
+// World staging: the tests own the whole verdict set (the store.spec
+// cleanVerdicts posture — no hidden baseline).
+// ---------------------------------------------------------------------------
+
+/** The mock's active rows, in `sort_order` — the run's order. */
+function activeRows(): MockProjectRow[] {
+  return mockState()
+    .projects.filter((row) => row.state === 'active')
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+}
+
+/** Every active row writable: no skip, no gate, no phase-3 refusal. */
+function stageWritable(): void {
+  for (const row of activeRows()) {
+    row.available = true
+    row.unavailableReason = null
+    row.targetMatchesBuild = false
+    row.emptyBuildOverNonEmptyFile = false
+    row.writeFails = false
+  }
+}
+
+/** Exactly the first `count` active rows dirty, none else. */
+function stageDirty(count: number): void {
+  const rows = activeRows()
+  rows.forEach((row, index) => {
+    row.dirty = index < count
+  })
+}
+
+/** A Serialize-shape run summary for the stand-in's one-run memory. */
+function wireSummaryFor(
+  overrides: Partial<SyncRunSummaryWire> & Pick<SyncRunSummaryWire, 'run_id' | 'verdict'>,
+): SyncRunSummaryWire {
+  return {
+    started_at: '2026-11-17T12:00:00.000Z',
+    finished_at: '2026-11-17T12:00:09.000Z',
+    projects_total: 0,
+    projects_written: 0,
+    projects_unchanged: 0,
+    projects_skipped: 0,
+    projects_failed: 0,
+    details: null,
+    projects: [],
+    ...overrides,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Harness: a fresh Pinia and world per test, the panel attached to the
+// document (the motion battery's computed styles need a connected
+// element — happy-dom returns an empty manager otherwise).
 // ---------------------------------------------------------------------------
 
 const injected: HTMLStyleElement[] = []
@@ -101,26 +208,44 @@ beforeAll(() => {
   }
 })
 
+beforeEach(() => {
+  resetMockState(PROFILE)
+})
+
 afterEach(() => {
   // The file-level default: one test's OS state must not leak into the
   // next test's first computation.
-  device().prefersReducedMotion = 'no-preference'
+  const emulated = (
+    window as unknown as {
+      happyDOM?: { settings?: { device?: { prefersReducedMotion?: unknown } } }
+    }
+  ).happyDOM?.settings?.device
+  if (emulated && typeof emulated.prefersReducedMotion === 'string') {
+    emulated.prefersReducedMotion = 'no-preference'
+  }
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  vi.restoreAllMocks()
 })
 
 afterAll(() => {
   for (const style of injected.splice(0)) style.remove()
 })
 
-/** Mounts the panel attached to the document (computed styles need a
- * connected element — happy-dom returns an empty manager otherwise). */
-function mountPanel(): VueWrapper {
+/**
+ * Mounts the panel attached to the document and lets its mount load settle.
+ * The pinia instance is the test's active one, so a test can reach THE
+ * same store instance the panel consumes (`useSyncStore()` after this
+ * returns — the progress seam's subscription idiom).
+ */
+async function mountPanel(): Promise<VueWrapper> {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   const wrapper = mount(SyncPanel, {
     attachTo: document.body,
-    global: { plugins: [i18n] },
-    props: { lastSyncAt: '19 Nov 2026, 14:32 (UTC+3)', dirtyProjects: 4 },
+    global: { plugins: [pinia, i18n] },
   })
   mounted.push(wrapper)
+  await flushPromises()
   return wrapper
 }
 
@@ -130,55 +255,386 @@ function elOf(wrapper: VueWrapper, selector: string): HTMLElement {
   return el
 }
 
-function spinnerOf(wrapper: VueWrapper): HTMLElement {
-  return elOf(wrapper, '.sync-spinner')
+function counterTextOf(wrapper: VueWrapper): string {
+  return wrapper.find('.sync-counter').text()
+}
+
+function runButtonOf(wrapper: VueWrapper) {
+  return wrapper.find('.syncbar button[type="button"].btn-primary')
 }
 
 // ---------------------------------------------------------------------------
-// The component states (UI-022's two arms)
+// 1. The facts (MAIN-024/026/027)
 // ---------------------------------------------------------------------------
 
-describe('SyncPanel spinner motion (UI-022, D-257)', () => {
-  it('animates under the default OS state: sync-spin runs, the gate idle', () => {
-    // The premise of "turned off": with motion allowed the spinner
-    // carries the shipped animation — the shorthand getter reads the
-    // authored cascade back (happy-dom does not expand shorthands into
-    // longhand getters, so the whole declaration is the oracle).
-    const wrapper = mountPanel()
-    const cs = window.getComputedStyle(spinnerOf(wrapper))
-    expect(cs.animation).toBe('sync-spin 0.9s linear infinite')
-    // The accent segment is half of the accent→line flip the reduce arm
-    // asserts (review P2-3): the default ring must actually differ.
-    expect(cs.borderBlockStartColor).toBe('#0a6cff')
-    // The gate must be INACTIVE here, not merely present: an element
-    // with no authored motion shows an empty transition-duration while
-    // the gate is media-scoped, and 0.01ms if the gate ever leaks
-    // outside the @media (review P2-2's unconditional-gate mutation).
-    expect(window.getComputedStyle(elOf(wrapper, '.syncbar')).transitionDuration).toBe('')
+describe('SyncPanel facts (MAIN-024/026/027)', () => {
+  it('keeps the facts hidden until the load settles (honest absence, reading 3)', async () => {
+    // Mount WITHOUT letting the load settle: no stamp, no counter —
+    // neither a "no projects" pill nor a stamp may claim a fact
+    // nobody has served yet.
+    const wrapper = mount(SyncPanel, {
+      attachTo: document.body,
+      global: { plugins: [createPinia(), i18n] },
+    })
+    mounted.push(wrapper)
+    expect(wrapper.find('.sync-last').exists()).toBe(false)
+    expect(wrapper.find('.sync-counter').exists()).toBe(false)
+    await flushPromises()
+    // The settled fresh world HAS a counter fact (zero dirty) — but
+    // still no stamp (no successful sync ever ran).
+    expect(wrapper.find('.sync-counter').exists()).toBe(true)
+    expect(wrapper.find('.sync-last').exists()).toBe(false)
   })
 
-  it('turns the animation off under reduce motion: static ring, capped longhands', () => {
-    device().prefersReducedMotion = 'reduce'
-    const wrapper = mountPanel()
-    const cs = window.getComputedStyle(spinnerOf(wrapper))
-    // sync-summary.css's reduced rule: no spin …
-    expect(cs.animation).toBe('none')
-    // … and a uniform static ring (the accent segment swapped for the
-    // line color — a stopped spinner must not read as mid-spin).
-    expect(cs.borderBlockStartColor).toBe('#9aa3ad')
-    // motion.css's universal gate caps the animation longhands with
-    // !important — belt to the local rule's braces: even if a future
-    // edit re-adds a name here, the gate holds the motion at 0.01ms × 1.
-    expect(cs.animationDuration).toBe('0.01ms')
-    expect(cs.animationIterationCount).toBe('1')
+  it('counter: 2 dirty projects — plural words and the raw badge', async () => {
+    stageDirty(2)
+    const wrapper = await mountPanel()
+    expect(counterTextOf(wrapper)).toContain('2 projects with unsynced changes')
+    // The badge is the raw decorative number (reading 7); the words
+    // beside it carry the information.
+    expect(wrapper.find('.sync-counter .badge').text()).toBe('2')
+  })
+
+  it('counter: 1 dirty project — the singular form', async () => {
+    stageDirty(1)
+    const wrapper = await mountPanel()
+    expect(counterTextOf(wrapper)).toContain('1 project with unsynced changes')
+    expect(counterTextOf(wrapper)).not.toContain('projects with unsynced changes')
+    expect(wrapper.find('.sync-counter .badge').text()).toBe('1')
+  })
+
+  it('counter: 0 dirty — the zero form, no numeral in the words', async () => {
+    stageDirty(0)
+    const wrapper = await mountPanel()
+    expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')
+    expect(wrapper.find('.sync-counter .badge').text()).toBe('0')
+  })
+
+  it('stamp: the store display form with the zone, not the raw instant', async () => {
+    // The wiring pin: the slot renders the store's DISPLAY form. The
+    // form's own contract (local time + zone, UI-020) is pinned by
+    // date/index.spec and mappers.spec — here a mutant rendering the
+    // raw ISO (or the label alone, or nothing) must go red.
+    mockState().lastSyncSuccessAt = '2026-11-19T11:32:22.123Z'
+    const wrapper = await mountPanel()
+    const stamp = wrapper.find('.sync-last strong')
+    expect(stamp.text()).toBe(formatDateTime('2026-11-19T11:32:22.123Z'))
+  })
+
+  it('a partial attempt replaces the stamp with the partial note (reading 1 XOR)', async () => {
+    // Both facts served at once (the §7.10 status read carries them
+    // independently) — the ONE slot shows the partial note only
+    // (§9.4 phase 4 step 4).
+    mockState().lastSyncSuccessAt = '2026-11-01T09:00:00.000Z'
+    mockState().lastSyncRun = {
+      summary: wireSummaryFor({ run_id: 'run-p', verdict: 'partial' }),
+      errorCode: null,
+    }
+    const wrapper = await mountPanel()
+    expect(wrapper.find('.sync-last').text()).toContain('Last attempt: partial')
+    expect(wrapper.find('.sync-last strong').exists()).toBe(false)
   })
 })
 
 // ---------------------------------------------------------------------------
-// Source pins (the theme.spec.ts style): the gate's reach cannot be
-// computed for pseudo-elements in happy-dom, so its shape is pinned on
-// the shipped source — the files these tests read are the files the
-// webview renders.
+// 2. The run (MAIN-030, §9.4 phase 4)
+// ---------------------------------------------------------------------------
+
+describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
+  it('disables the button while a run is live, shows the progress region, re-enables after', async () => {
+    // A held `sync_run`: the panel's optimistic disabled state is
+    // observable mid-flight; releasing completes the run through the
+    // store's own folds.
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = () => held
+    try {
+      const wrapper = await mountPanel()
+      const button = runButtonOf(wrapper)
+      expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      expect(wrapper.find('.sync-progress').attributes('hidden')).toBeDefined()
+
+      await button.trigger('click')
+      // The optimistic flip is synchronous inside the store's run()
+      // (before its first await): a second start is not possible
+      // (MAIN-030), and the progress region shows (the animation
+      // alone — no progress facts ride the held answer). The
+      // property is the state browsers gate clicks on (happy-dom
+      // leaves a stale `disabled=""` attribute behind after
+      // `el.disabled = false`, so the attribute is not the oracle).
+      expect((button.element as HTMLButtonElement).disabled).toBe(true)
+      expect(wrapper.find('.sync-progress').attributes('hidden')).toBeUndefined()
+
+      // The progress text's arm (round-1 P3-4): with the store
+      // subscribed to a progress source — the seam the events facade
+      // will hand it — a folded event renders the "k of N" line
+      // (MAIN-030's live region) beside the animation.
+      const store = useSyncStore()
+      const bus = createEventBus<{ 'sync://progress': SyncProgressEventWire }>()
+      const progress = busEvent(bus, 'sync://progress')
+      store.watchProgress({ onProgress: progress.on })
+      progress.emit({ phase: 'write', done: 2, total: 8 })
+      await flushPromises()
+      expect(wrapper.find('.sync-progress').text()).toContain('2 of 8')
+
+      // The replaced command never ran the mock's body, so the
+      // refresh read that follows a completed run must find the
+      // world the answer describes — the tests own the world's
+      // facts (the cleanVerdicts posture): the run row and the
+      // success time land in the stand-in's memory before the
+      // read, exactly what the real backend's committed row makes
+      // `sync_status` answer.
+      const heldSummary = wireSummaryFor({ run_id: 'run-held', verdict: 'success' })
+      mockState().lastSyncSuccessAt = heldSummary.finished_at
+      mockState().lastSyncRun = { summary: heldSummary, errorCode: null }
+      release({ outcome: 'completed', summary: heldSummary })
+      await flushPromises()
+      // The optimistic flip reconciled: the button is free (the
+      // property is the state browsers gate clicks on — happy-dom
+      // leaves a stale `disabled=""` attribute behind after
+      // `el.disabled = false`, so the attribute is not the oracle).
+      expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      expect(wrapper.find('.sync-progress').attributes('hidden')).toBeDefined()
+      // The completed answer's folds are visible: the success verdict
+      // moved the stamp in (the summary's finished_at, MAIN-027's
+      // rule at the panel level), and the refresh read confirms it —
+      // the stamp survives the refresh (the read is the truth, and
+      // here the truth agrees with the fold).
+      expect(wrapper.find('.sync-last strong').exists()).toBe(true)
+      expect(wrapper.find('.sync-last strong').text()).toBe(
+        formatDateTime(heldSummary.finished_at as string),
+      )
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('a completed run re-derives the counter — the pill follows the world (reading 5)', async () => {
+    stageWritable()
+    stageDirty(2)
+    const wrapper = await mountPanel()
+    expect(counterTextOf(wrapper)).toContain('2 projects with unsynced changes')
+
+    await runButtonOf(wrapper).trigger('click')
+    await flushPromises()
+
+    // The mock's after-sync pass cleared the rows' dirty flags; the
+    // panel's refresh read re-derived the set from the fresh columns.
+    // A mutant dropping the refresh leaves the stale "2" — red.
+    expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')
+    expect(wrapper.find('.sync-counter .badge').text()).toBe('0')
+  })
+
+  it('a successful run moves the last-success stamp in (§9.4 phase 4 step 4)', async () => {
+    stageWritable()
+    const wrapper = await mountPanel()
+    expect(wrapper.find('.sync-last').exists()).toBe(false)
+
+    await runButtonOf(wrapper).trigger('click')
+    await flushPromises()
+
+    const stamp = wrapper.find('.sync-last strong')
+    expect(stamp.exists()).toBe(true)
+    // The run answer's own fold (MAIN-027: only a success moves the
+    // derived time), rendered in the store's display form.
+    const served = mockState().lastSyncSuccessAt
+    expect(served).not.toBeNull()
+    expect(stamp.text()).toBe(formatDateTime(served as string))
+  })
+
+  it('a partial attempt shows the note and the stamp stays absent', async () => {
+    stageWritable()
+    stageDirty(2)
+    activeRows()[0].writeFails = true
+    const wrapper = await mountPanel()
+
+    await runButtonOf(wrapper).trigger('click')
+    await flushPromises()
+
+    // One failed row over one written one: the §9.4 verdict is
+    // partial — the derived time moves never, the note shows.
+    expect(wrapper.find('.sync-last').text()).toContain('Last attempt: partial')
+    expect(wrapper.find('.sync-last strong').exists()).toBe(false)
+  })
+
+  it('a refused run presents its envelope and frees the button (reading 4)', async () => {
+    // A refusal that is NOT the another-run-is-live envelope: the
+    // store's undo arm — nothing is live, the optimistic flip
+    // reconciles, the refusal presents.
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = async () => {
+      throw mockAppError('E_DB_LOCKED', 'errors.db_locked')
+    }
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+
+      const alert = wrapper.find('.sync-panel-error .app-error')
+      expect(alert.exists()).toBe(true)
+      expect(alert.text()).toContain('The database is busy')
+      // The run context key renders as the alert's lead-in line.
+      expect(alert.text()).toContain('Running the sync')
+      // The undo arm: the button is free — a wedged disabled button
+      // would be the louder lie (the property, not the attribute —
+      // happy-dom's stale-attribute quirk).
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+
+      // The next attempt clears the refusal and completes.
+      ipc.commands.syncRun = real
+      stageWritable()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.sync-panel-error').exists()).toBe(false)
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('an E_SYNC_RUNNING refusal keeps the live state: another run holds the flag', async () => {
+    // The store's contract (T-155): this refusal means ANOTHER run is
+    // live — the optimistic guess was accidentally right, so the live
+    // state stays up and the button stays disabled (MAIN-030), while
+    // the refusal still tells the user why nothing started.
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = async () => {
+      throw mockAppError('E_SYNC_RUNNING', 'errors.sync_running')
+    }
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+
+      const alert = wrapper.find('.sync-panel-error .app-error')
+      expect(alert.exists()).toBe(true)
+      expect(alert.text()).toContain('A sync is already running')
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('the already-running alert clears when the run it described completes (round-1 P3-5)', async () => {
+    // Run A held; the shortcut's seam (the exposed run — the panel is
+    // the only run starter) attempts run B mid-flight: the refusal
+    // informs and the live state stays up. When A completes, the ok
+    // outcome IS the end of the run B's alert described — the alert
+    // must not outlive it.
+    stageWritable()
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.syncRun
+    let calls = 0
+    ipc.commands.syncRun = () => {
+      calls += 1
+      if (calls === 1) return held
+      return Promise.reject(mockAppError('E_SYNC_RUNNING', 'errors.sync_running'))
+    }
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await (wrapper.vm as unknown as { run: () => Promise<unknown> }).run()
+      await flushPromises()
+      expect(wrapper.find('.sync-panel-error .app-error').exists()).toBe(true)
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+
+      const summary = wireSummaryFor({ run_id: 'run-a', verdict: 'success' })
+      mockState().lastSyncSuccessAt = summary.finished_at
+      mockState().lastSyncRun = { summary, errorCode: null }
+      release({ outcome: 'completed', summary })
+      await flushPromises()
+      expect(wrapper.find('.sync-panel-error').exists()).toBe(false)
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+      expect(wrapper.find('.sync-last strong').exists()).toBe(true)
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('a failed projects read hides the pill instead of claiming zero (round-1 P3-6)', async () => {
+    // The join stood down (the folded set is empty on a cold start —
+    // the count is NOT a served fact): the pill must not render
+    // "no projects with unsynced changes". The status facts are
+    // independent of the join — the stamp still shows.
+    mockState().lastSyncSuccessAt = '2026-11-19T11:32:22.123Z'
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw mockAppError('E_DB_LOCKED', 'errors.db_locked')
+    }
+    try {
+      const wrapper = await mountPanel()
+      expect(wrapper.find('.sync-last strong').text()).toBe(
+        formatDateTime('2026-11-19T11:32:22.123Z'),
+      )
+      expect(wrapper.find('.sync-counter').exists()).toBe(false)
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('a newer load failure outranks a standing run refusal (round-2 P3-3)', async () => {
+    // The refusal is set; then ANOTHER consumer's load — the About
+    // card's mount line is the recorded precedent — settles after it
+    // and FAILS: its envelope is the newest fact and the strip flips
+    // to it (reading 4's "more recent" premise restored).
+    const realRun = ipc.commands.syncRun
+    const realStatus = ipc.commands.syncStatus
+    ipc.commands.syncRun = async () => {
+      throw mockAppError('E_DB_LOCKED', 'errors.db_locked')
+    }
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.sync-panel-error .app-error').text()).toContain('Running the sync')
+
+      ipc.commands.syncRun = realRun
+      ipc.commands.syncStatus = async () => {
+        throw mockAppError('E_DB_LOCKED', 'errors.db_locked')
+      }
+      await useSyncStore().load()
+      await flushPromises()
+      expect(wrapper.find('.sync-panel-error .app-error').text()).toContain(
+        'Loading the sync status',
+      )
+    } finally {
+      ipc.commands.syncRun = realRun
+      ipc.commands.syncStatus = realStatus
+    }
+  })
+
+  it('a failed status read presents ITS envelope and hides the facts (reading 3)', async () => {
+    const real = ipc.commands.syncStatus
+    ipc.commands.syncStatus = async () => {
+      throw mockAppError('E_DB_LOCKED', 'errors.db_locked')
+    }
+    try {
+      const wrapper = await mountPanel()
+      const alert = wrapper.find('.sync-panel-error .app-error')
+      expect(alert.exists()).toBe(true)
+      expect(alert.text()).toContain('The database is busy')
+      // The load context key renders as the alert's lead-in line.
+      expect(alert.text()).toContain('Loading the sync status')
+      // The facts stay hidden — no zero-claim pill, no stamp.
+      expect(wrapper.find('.sync-counter').exists()).toBe(false)
+      expect(wrapper.find('.sync-last').exists()).toBe(false)
+      // The run entry itself stays available.
+      expect(runButtonOf(wrapper).exists()).toBe(true)
+    } finally {
+      ipc.commands.syncStatus = real
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 3. The pinned layout (MAIN-025, source pins — the readFileSync
+// pattern: the stylesheet IS the artifact the webview renders; the
+// dynamic proof is §15's E2E row).
 // ---------------------------------------------------------------------------
 
 /** Removes CSS comments so prose cannot fake a declaration. */
@@ -202,6 +658,98 @@ function extractBlock(css: string, headerNeedle: string): string {
   }
   throw new Error(`unbalanced braces after: ${headerNeedle}`)
 }
+
+describe('the pinned layout (MAIN-025, source pins)', () => {
+  it('the syncbar is flex:none in the .app column whose matrix region scrolls', () => {
+    // The panel itself: a fixed row (the rule lives here — a mutant
+    // dropping flex:none lets the bar flex into the scroll region).
+    expect(extractBlock(stripComments(syncPanelCss), '.syncbar')).toContain('flex: none')
+    // The shell column: toolbar, matrix region, syncbar stacked —
+    // the column is the pinned row's frame (base.css).
+    const app = extractBlock(stripComments(baseCss), '.app {')
+    expect(app).toContain('display: flex')
+    expect(app).toContain('flex-direction: column')
+    // The region between the fixed rows scrolls (matrix-frame.css) —
+    // the button stays visible at any scroll position.
+    const wrap = extractBlock(stripComments(matrixFrameCss), '.matrix-wrap')
+    expect(wrap).toContain('flex: 1 1 auto')
+    expect(wrap).toContain('overflow: hidden')
+  })
+
+  it('main.css ships the sync panel stylesheet (the route into the app)', () => {
+    // The computed/source pins above inject and read the stylesheet
+    // by path; the webview gets it only through main.css's import
+    // (the theme.spec.ts import-pin pattern).
+    const css = stripComments(mainCss)
+    expect(css).toContain("@import '../components/shell/sync-panel.css'")
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The component states (UI-022's two arms)
+// ---------------------------------------------------------------------------
+
+// happy-dom device emulation (the module header's emulation notes).
+function device(): { prefersReducedMotion: string } {
+  const emulated = (
+    window as unknown as {
+      happyDOM?: { settings?: { device?: { prefersReducedMotion?: unknown } } }
+    }
+  ).happyDOM?.settings?.device
+  if (!emulated || typeof emulated.prefersReducedMotion !== 'string') {
+    throw new Error(
+      'reduce-motion emulation needs the happy-dom environment (vite.config.ts test.environment)',
+    )
+  }
+  return emulated as { prefersReducedMotion: string }
+}
+
+function spinnerOf(wrapper: VueWrapper): HTMLElement {
+  return elOf(wrapper, '.sync-spinner')
+}
+
+describe('SyncPanel spinner motion (UI-022, D-257)', () => {
+  it('animates under the default OS state: sync-spin runs, the gate idle', async () => {
+    // The premise of "turned off": with motion allowed the spinner
+    // carries the shipped animation — the shorthand getter reads the
+    // authored cascade back (happy-dom does not expand shorthands into
+    // longhand getters, so the whole declaration is the oracle).
+    const wrapper = await mountPanel()
+    const cs = window.getComputedStyle(spinnerOf(wrapper))
+    expect(cs.animation).toBe('sync-spin 0.9s linear infinite')
+    // The accent segment is half of the accent→line flip the reduce arm
+    // asserts (review P2-3): the default ring must actually differ.
+    expect(cs.borderBlockStartColor).toBe('#0a6cff')
+    // The gate must be INACTIVE here, not merely present: an element
+    // with no authored motion shows an empty transition-duration while
+    // the gate is media-scoped, and 0.01ms if the gate ever leaks
+    // outside the @media (review P2-2's unconditional-gate mutation).
+    expect(window.getComputedStyle(elOf(wrapper, '.syncbar')).transitionDuration).toBe('')
+  })
+
+  it('turns the animation off under reduce motion: static ring, capped longhands', async () => {
+    device().prefersReducedMotion = 'reduce'
+    const wrapper = await mountPanel()
+    const cs = window.getComputedStyle(spinnerOf(wrapper))
+    // sync-summary.css's reduced rule: no spin …
+    expect(cs.animation).toBe('none')
+    // … and a uniform static ring (the accent segment swapped for the
+    // line color — a stopped spinner must not read as mid-spin).
+    expect(cs.borderBlockStartColor).toBe('#9aa3ad')
+    // motion.css's universal gate caps the animation longhands with
+    // !important — belt to the local rule's braces: even if a future
+    // edit re-adds a name here, the gate holds the motion at 0.01ms × 1.
+    expect(cs.animationDuration).toBe('0.01ms')
+    expect(cs.animationIterationCount).toBe('1')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Source pins (the theme.spec.ts style): the gate's reach cannot be
+// computed for pseudo-elements in happy-dom, so its shape is pinned on
+// the shipped source — the files these tests read are the files the
+// webview renders.
+// ---------------------------------------------------------------------------
 
 const REDUCED = 'prefers-reduced-motion: reduce'
 

@@ -1,46 +1,171 @@
 <script setup lang="ts">
-// The bottom sync panel (T-363, MAIN-024…027): pinned outside the
-// scroll area — `flex: none` in the `.app` column — with the Run sync
-// button, the run-progress slot (hidden while nothing runs: the
-// sync-behavior card fills and styles it), the last-sync stamp and the
-// unsynced-changes counter. Markup and classes are the mock-up's
-// (docs/prototype/index.html 2509–2548); no behavior in this skeleton.
+// The live sync panel (T-199, MAIN-024…027/030/031): the T-363
+// skeleton's markup driven by the sync store's view-models. Pinned
+// outside the scroll area — `flex: none` in the `.app` column — so the
+// Run sync button is visible at every scroll position and window size
+// (MAIN-025; the layout posture is base.css/matrix-frame.css's, pinned
+// by source in the spec). The facts, left to right:
+//
+// - The Run sync button (MAIN-024). Disabled while a run is live
+//   (MAIN-030's "a second start … is not possible"; the store holds
+//   the SYS-004 flag). It and the §11.3 Ctrl/Cmd+Shift+Enter shortcut
+//   (App.vue's wiring) share THIS component's `run()` — one entry, one
+//   error surface. The click's await never rejects silently: the
+//   store returns the refusals as `{ ok, error }` and a wire lie
+//   throws loudly by its own contract.
+// - The run-progress region (MAIN-030): shown while a run ticks; the
+//   "k of N" text renders only while the store holds progress facts —
+//   without them (the optimistic start, or the events facade still
+//   pending — the D-112 follow-up) the region shows the animation
+//   alone. "k of N" is a polite live region, the spinner is
+//   decorative and drops its animation under reduced motion (UI-022,
+//   D-257 — the spec file keeps the motion battery).
+// - The last-sync slot (MAIN-027, §9.4 phase 4 step 4): the last
+//   successful sync's local time with the zone (the store's display
+//   form, mapped through src/date), or — after a partial attempt —
+//   "Last attempt: partial" in its place, until the next success
+//   moves the derived time back in (the D-339 reading 1 XOR slot).
+// - The unsynced-changes counter (MAIN-024/026): the store's
+//   dirty-row count — the pill and the "Unsynced changes" dialog are
+//   the same number by construction. The badge is the raw count
+//   (decorative); the words render the catalog's three plural forms
+//   with the count interpolated through `n()` (D-339 reading 7). The
+//   click is T-200's dialog — the button stays inert here.
+//
+// The facts render only once the store's load has settled, and a
+// failed read hides them behind the panel's error surface (D-339
+// reading 3): a §7.10 envelope presents through AppErrorAlert with
+// the load context key; the run's refusals present with the run
+// context key (D-339 reading 4) and clear when an attempt lands —
+// the next attempt replaces them, an ok outcome clears the standing
+// one (the alert must not outlive the run it described). A
+// completed run triggers a refresh read so the counter and the stamp
+// follow the world without the events facade (D-339 reading 5) — the
+// store's generation gate makes a superseded refresh install nothing.
+//
+// The D-25 empty-build confirmation window is NOT this card's
+// (D-339 reading 6): `run()` returns the `needsConfirmation` outcome
+// to its caller unchanged and shows nothing — the follow-up card
+// owns the asking window.
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AppErrorAlert from '../AppErrorAlert.vue'
+import type { AppErrorWire } from '../../ipc'
+import { useSyncStore, type RunOutcome } from '../../stores/sync/store'
 
-defineProps<{
-  /** The demo's last-sync stamp (the newest per-project syncedAt). */
-  readonly lastSyncAt: string
-  /** Projects with unsynced changes: the badge and the counter line. */
-  readonly dirtyProjects: number
-}>()
-
+const sync = useSyncStore()
 const { t, n } = useI18n()
+
+/** The panel loads its facts at mount (the region-owning fetch). */
+onMounted(() => {
+  void sync.load()
+})
+
+/** The last attempt's refusal (the run's own §7.10 envelope); null at rest. */
+const runError = ref<AppErrorWire | null>(null)
+
+// A NEWER load failure outranks a standing run refusal: another
+// consumer loads the same store (AboutUpdateCard's mount line is the
+// recorded precedent) and its settled failure is the newest fact —
+// the refusal yields (round-2 P3-3; reading 4's "more recent" premise
+// held only while the panel was the sole trigger of either fact).
+// The reverse order already wins by the template's precedence: a
+// refusal set after a failed load IS the newer fact.
+watch(
+  () => sync.loadFailed,
+  (failed) => {
+    if (failed) runError.value = null
+  },
+)
+
+/**
+ * The ONE Run-sync entry: the button and the §11.3 shortcut both land
+ * here (App.vue passes the exposed seam). The refusal — when the wire
+ * serves one — presents in the panel's error region; a completed run
+ * triggers the refresh read that re-derives the dirty facts
+ * (D-339 reading 5).
+ */
+async function run(): Promise<RunOutcome> {
+  runError.value = null
+  const outcome = await sync.run()
+  // An ok outcome clears any standing refusal — including the
+  // "already running" one a mid-run shortcut attempt set: the run it
+  // described is THIS outcome (the panel is the only run starter),
+  // and the alert must not outlive it (round-1 P3-5). A refusal
+  // replaces whatever stood (the more recent fact wins).
+  runError.value = outcome.ok ? null : outcome.error
+  if (outcome.ok && outcome.kind === 'completed') void sync.load()
+  return outcome
+}
+
+defineExpose({ run })
+
+/** The stamp slot's partial arm (§9.4 phase 4 step 4; reading 1). */
+const showPartialNote = computed(() => sync.loaded && !sync.loadFailed && sync.lastAttemptPartial)
+/** The stamp slot's success arm: a settled fact and no partial note in front of it. */
+const showStamp = computed(
+  () =>
+    sync.loaded && !sync.loadFailed && !sync.lastAttemptPartial && sync.lastSuccessAtLabel !== null,
+)
+/**
+ * The counter pill renders once the count is a read fact (reading 3)
+ * AND the dirty join stood up: a failed projects read leaves the
+ * folded set unknown-claimed (empty on a cold start) — the pill must
+ * not claim zero then (round-1 P3-6; the store's `joinFailed` fact,
+ * the projects region's error surface owns the story).
+ */
+const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.joinFailed)
 </script>
 
 <template>
+  <!-- The panel's error surface (readings 3–4): the run's own refusal
+       outranks a failed read — it is the more recent and more specific
+       fact. A failed read whose rejection is not a §7.10 envelope
+       (a wiring bug) renders neither this nor the facts. -->
+  <div v-if="runError !== null" class="sync-panel-error">
+    <AppErrorAlert :error="runError" context-key="sync.runContext" />
+  </div>
+  <div v-else-if="sync.loadFailed && sync.loadError !== null" class="sync-panel-error">
+    <AppErrorAlert :error="sync.loadError" context-key="sync.loadContext" />
+  </div>
+
   <footer class="syncbar">
-    <button type="button" class="btn btn-primary" :title="t('shell.sync.runSyncTitle')">
-      {{ t('shell.sync.runSync') }}
+    <button
+      type="button"
+      class="btn btn-primary"
+      :disabled="sync.isRunning"
+      :title="t('sync.runSyncTitle')"
+      @click="run()"
+    >
+      {{ t('sync.runSync') }}
     </button>
 
-    <!-- Run progress (MAIN-030): shown by the sync-behavior card while
-         a run ticks; "k of N" is a polite live region, the spinner is
-         decorative and drops its animation under reduced motion. -->
-    <span class="sync-progress" aria-live="polite" hidden>
+    <!-- Run progress (MAIN-030): shown while a run ticks; the "k of N"
+         text waits for progress facts (the events facade's line), the
+         spinner alone covers the optimistic start. -->
+    <span class="sync-progress" aria-live="polite" :hidden="!sync.isRunning">
       <span class="sync-spinner" aria-hidden="true"></span>
-      <span></span>
+      <span v-if="sync.progress !== null">{{
+        t('sync.progress', { done: n(sync.progress.done), total: n(sync.progress.total) })
+      }}</span>
     </span>
 
-    <span class="sync-last">
-      {{ t('shell.sync.lastSyncLabel') }}
-      <strong>{{ lastSyncAt }}</strong>
+    <!-- The last-sync slot (MAIN-027, reading 1): the partial note
+         replaces the stamp until the next success moves the time in. -->
+    <span v-if="showPartialNote" class="sync-last">{{ t('sync.lastAttemptPartial') }}</span>
+    <span v-else-if="showStamp" class="sync-last">
+      {{ t('sync.lastSyncLabel') }}
+      <strong>{{ sync.lastSuccessAtLabel }}</strong>
     </span>
 
     <span class="spacer"></span>
 
-    <button type="button" class="sync-counter" :title="t('shell.sync.counterTitle')">
-      <span class="badge" aria-hidden="true">{{ dirtyProjects }}</span>
-      <span>{{ t('shell.sync.counter', { count: n(dirtyProjects) }, dirtyProjects) }}</span>
+    <!-- The unsynced-changes counter (MAIN-024/026, reading 7): the
+         badge is the raw count, the words the catalog's plural forms.
+         The click opens the "Unsynced changes" dialog — T-200's. -->
+    <button v-if="showCounter" type="button" class="sync-counter" :title="t('sync.counterTitle')">
+      <span class="badge" aria-hidden="true">{{ sync.dirtyCount }}</span>
+      <span>{{ t('sync.counter', { count: n(sync.dirtyCount) }, sync.dirtyCount) }}</span>
     </button>
   </footer>
 </template>

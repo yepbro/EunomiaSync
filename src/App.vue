@@ -76,14 +76,14 @@
 // record), Search (Ctrl/Cmd+F — the toolbar's real input focused;
 // the filtering behavior is T-180's), Help (F1 — T-214, the window
 // below; the row is ungated: it opens on top of an open dialog, the
-// spec's own sentence) and New instruction (Ctrl/Cmd+N — T-185, the
-// create window below; the row is gated like every library row).
-// The pending rows' windows are their own cards' (the boundary
-// record: DECISIONS.md, D-288 and useShortcuts.ts's header): Run
-// sync the sync panel card's. Settings landed (T-206, D-317 — the
-// window below, the ungated Ctrl/Cmd+, row).
-// Esc is no row of the table: BaseModal's owned Esc flow (D-260) is
-// the "Close window" row's implementation.
+// spec's own sentence), New instruction (Ctrl/Cmd+N — T-185, the
+// create window below; the row is gated like every library row), and
+// Run sync (Ctrl/Cmd+Shift+Enter — T-199: the sync panel's exposed
+// `run()`, the same entry its button uses, so the shortcut and the
+// button share one error surface). Settings landed (T-206, D-317 —
+// the window below, the ungated Ctrl/Cmd+, row). Esc is no row of
+// the table: BaseModal's owned Esc flow (D-260) is the "Close
+// window" row's implementation.
 //
 // The scan flow (T-158, PRJ-002/005, NFR-015, S2): this component is
 // the flow OWNER — the UI-012 empty state's "Scan folder" button (the
@@ -279,6 +279,9 @@ const startupModeActive = computed(
 // template ref serves the search seam (the input's focus is the
 // toolbar's own expose).
 const toolbar = useTemplateRef<InstanceType<typeof AppToolbar>>('toolbar')
+/** The sync panel's template ref: the §11.3 Run sync row's seam (the
+ * panel's exposed `run()` — the same entry its button uses, T-199). */
+const syncPanel = useTemplateRef<InstanceType<typeof SyncPanel>>('syncPanel')
 const shellAction =
   (action: () => void): (() => void) =>
   (): void => {
@@ -292,6 +295,9 @@ useShortcuts({
     openHelp: shellAction(openHelp),
     newInstruction: shellAction(openCreateInstruction),
     openSettings: shellAction(openSettings),
+    runSync: shellAction(() => {
+      void syncPanel.value?.run()
+    }),
   },
 })
 
@@ -310,9 +316,6 @@ provide(matrixActionsKey, createMatrixActions())
 const projects = shallowRef<readonly Project[]>([])
 /** The concealed instructions (LIB-005…007) next to "Show hidden". */
 const hiddenCount = ref(0)
-/** The sync panel's last-sync stamp and unsynced-changes counter. */
-const lastSyncAt = ref('')
-const dirtyProjects = ref(0)
 /** The library rows in document order (the matrix body, T-364). */
 const library = shallowRef<readonly LibraryRow[]>([])
 /** The assignment cells, keyed by instruction then project name. */
@@ -370,14 +373,14 @@ async function checkStartupMode(): Promise<void> {
   migrationFailed.value = error !== null && isMigrationFailureEnvelope(error) ? error : null
 }
 
-/** The DEV seed's one load (the DEV-only data the skeleton renders). */
+/** The DEV seed's one load (the DEV-only data the skeleton renders).
+ * The sync panel is not fed here since T-199: it reads the sync
+ * store's own facts (the live panel), not the seed's display strings. */
 async function loadSeed(): Promise<void> {
   if (!import.meta.env.DEV) return
   const seed = await import('./dev/seed')
   projects.value = seed.projects
   hiddenCount.value = seed.hiddenInstructionCount
-  lastSyncAt.value = seed.lastSuccessfulSync
-  dirtyProjects.value = seed.dirtyProjectCount
   library.value = seed.library
   assignments.value = seed.assignments
 }
@@ -535,7 +538,7 @@ const SELECTED_ROWS = 0
       @scan-folder="startScanEntry"
     />
 
-    <SyncPanel :last-sync-at="lastSyncAt" :dirty-projects="dirtyProjects" />
+    <SyncPanel ref="syncPanel" />
 
     <!-- The app-level dialog windows (T-149): mounted on demand — only
          the open stack entries render; a closed window costs nothing. -->

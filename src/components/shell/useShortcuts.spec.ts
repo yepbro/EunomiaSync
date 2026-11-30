@@ -16,9 +16,10 @@
 // registry semantics) — and the SHELL specs mount the real App
 // (mountApp attached) over the real mock backend: the landed rows
 // (search focus, add project, F1's Help window, Ctrl+N's create
-// window), the gate through the flow's own window, and the pending
-// rows staying inert (no seam yet — the boundary record in
-// DECISIONS.md).
+// window), the gate through the flow's own window, and the last
+// pending row's landing: Ctrl/Cmd+Shift+Enter reaches the sync
+// panel's exposed run() (T-199 — the pending set is empty now, the
+// boundary record's saga is over).
 //
 // Cleanup contract: mountLayer registers every harness and the
 // afterEach unmounts them — no test tears its own wrapper down (the
@@ -31,7 +32,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import BaseModal from '../ui/BaseModal.vue'
 import { ipc } from '../../ipc'
 import { mountApp } from '../../mount-app'
-import { resetMockState } from '../../ipc/mock/state'
+import { resetMockState, mockState } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { useShortcuts, type ShortcutActions } from './useShortcuts'
 
@@ -408,18 +409,25 @@ describe('the shell’s §11.3 rows through the real App (T-151)', () => {
     }
   })
 
-  it('the pending rows stay inert at the shell: no window, no stolen key', async () => {
-    // The pending set shrank three times: F1 with T-214 (the Help
+  it('the last pending row landed: Ctrl+Shift+Enter acts at the shell (T-199)', async () => {
+    // The pending set shrank four times: F1 with T-214 (the Help
     // window's row), Ctrl/Cmd+N with T-185 (the create-instruction
-    // window's row) and Ctrl/Cmd+, with T-206 (the Settings window's
-    // row — its shell test below). The remaining pending: Run sync.
+    // window's row), Ctrl/Cmd+, with T-206 (the Settings window's
+    // row — its shell test below) and Ctrl/Cmd+Shift+Enter with
+    // T-199 (the sync panel's run — THIS pin). The pending set is
+    // now empty: every §11.3 shell row is served, so an unserved-row
+    // inertness pin has no subject left.
     const shell = await mountShell()
-    const events = [press('Enter', { ctrl: true, shift: true })]
+    const event = press('Enter', { ctrl: true, shift: true })
     await flushPromises()
+    // The app acted — the keydown is the app's (preventDefault) —
+    // and no window opened (the run's dialogs are T-200/T-203's).
+    expect(event.defaultPrevented).toBe(true)
     expect(shell.findAll('dialog.modal')).toHaveLength(0)
-    for (const event of events) {
-      expect(event.defaultPrevented).toBe(false)
-    }
+    // The dispatch reached the panel's exposed run() and a real mock
+    // run landed: the stand-in's run-row memory is non-null on every
+    // terminal arm (completed, partial, even the D-25 gate stop).
+    expect(mockState().lastSyncRun).not.toBeNull()
   })
 
   it('the Ctrl+, row opens the Settings window at the shell (T-206 lands the row)', async () => {

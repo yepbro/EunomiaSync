@@ -27,7 +27,7 @@
 //
 // Pluralization uses vue-i18n's pipe-separated plural forms — the
 // CLDR plural-rule message format vue-i18n ships ("ICU plurals" in
-// UI-020's wording), e.g. `shell.sync.counter`; counts interpolate
+// UI-020's wording), e.g. `sync.counter`; counts interpolate
 // through the composer's `n()` so numbers format per locale.
 //
 // Enforcement: user-visible raw text in templates is banned by the

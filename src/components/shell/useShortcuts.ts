@@ -67,12 +67,11 @@
 //   dispatches its show(). The window is the library family's
 //   CreateInstructionDialog; the row is gated like every library row
 //   (it never fires under an open window).
-// - `runSync` → pending the sync panel's behavior card: the sync
-//   store's run() exists (T-155), but the store's production
-//   instantiation (the load + the two event seams) rides the ipc.events
-//   facade line that T-155 records, and the panel's own Run button is
-//   still skeleton — the shortcut must not run real syncs ahead of its
-//   own button and presentation.
+// - `runSync` → LANDED (T-199): App.vue binds the sync panel's
+//   exposed `run()` — the same entry the panel's button uses, so the
+//   shortcut and the button share one run path and one error surface.
+//   The row is gated like every library row (it never fires under an
+//   open window).
 // - `openSettings` → LANDED (T-206): App.vue binds the Settings
 //   window's owner (useDialog) — the row dispatches its show(). The
 //   window is self-contained (the void payload): it reads the
@@ -102,7 +101,8 @@ export type ShortcutActions = {
   readonly newInstruction?: ShortcutAction
   /** Add project — Ctrl/Cmd+Shift+N. Landed: the manual-add flow. */
   readonly addProject?: ShortcutAction
-  /** Run sync — Ctrl/Cmd+Shift+Enter. Pending the sync panel card. */
+  /** Run sync — Ctrl/Cmd+Shift+Enter. Landed (T-199): the sync
+   * panel's exposed `run()` (the button's own entry). */
   readonly runSync?: ShortcutAction
   /** Settings — Ctrl/Cmd+, (ungated: opens on top). Landed: the
    * Settings window's show() (T-206). */

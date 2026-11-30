@@ -1,12 +1,14 @@
 /*
- * Sync panel (T-363): the mock-up's Sync panel section
- * (docs/prototype/styles.css 899–949) ported verbatim with the
- * theme-token swap applied. The panel is `flex: none` inside the
- * `.app` column (base.css), so it stays pinned below the scroll area
- * at every window size (MAIN-025; T-148's absorbed criterion). The
- * run-progress styles (styles.css 2297+) landed with the sync-summary
- * section (src/components/sync/sync-summary.css, T-367) — the progress
- * element renders `hidden` in this skeleton.
+ * Sync panel (T-363 skeleton, live since T-199): the mock-up's Sync
+ * panel section (docs/prototype/styles.css 899–949) ported verbatim
+ * with the theme-token swap applied. The panel is `flex: none` inside
+ * the `.app` column (base.css), so it stays pinned below the scroll
+ * area at every window size (MAIN-025; T-148's absorbed criterion).
+ * The run-progress styles (styles.css 2297+) landed with the
+ * sync-summary section (src/components/sync/sync-summary.css, T-367);
+ * the panel renders the region `hidden` while nothing runs (T-199).
+ * The error strip above the footer (T-199) keeps the flows' region's
+ * fixed-row rhythm.
  *
  * One swap beyond the token table: the badge's text is the palette's
  * on-accent token, not the reference's literal #ffffff — white on the
@@ -17,6 +19,16 @@
  */
 
 /* ----- Sync panel (MAIN-024…027: pinned below the scroll area) ---------- */
+
+/* The panel's error strip (T-199): the same fixed-row rhythm as the
+   flows' region above the matrix (add-project.css's posture) — the
+   alert inside keeps its own max-width, the strip itself stays
+   `flex: none` so the matrix region keeps scrolling between fixed
+   rows (MAIN-025). */
+.sync-panel-error {
+  flex: none;
+  padding: 8px 12px;
+}
 
 .syncbar {
   display: flex;
