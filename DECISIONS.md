@@ -53454,3 +53454,152 @@ TAKEN, both comment/record-only:
   The cycle is complete: ONE commit, TWO review rounds on two different
   models, every finding dispositioned (round 1: six TAKEN; round 2:
   two TAKEN), no open findings. (T-182, D-334 — the record is closed.)
+
+### D-336 — the CI ENOBUFS incident (run 46355900433): the green vitest suite killed its own step by drowning the runner's log socket — the step's output goes to a file, the tail reaches the log, the exit code survives by construction, and the full log rides a failure-only artifact — 2026-11-29
+
+**The incident.** Run 46355900433 (push 03c2b5d) went red on BOTH
+ubuntu legs (`ubuntu-latest`, `ubuntu-24.04`), twice — the original
+attempt and the `--failed` rerun, i.e. deterministic, not a flake — in
+the `test-matrix` job's "Frontend unit tests" step: `Error: write
+ENOBUFS` (errno −105, syscall `write`), an unhandled `'error'` event
+on Node's stdout Socket, then exit 1 and `[ELIFECYCLE] Test failed`.
+The suite itself was GREEN: 78/78 test files ✓, zero failing tests;
+the process died mid-flush while printing the results. The
+windows-latest leg's original failure (the startup-budget test at
+5.68 s vs the 2 s + tolerance budget) passed on the rerun — the
+documented D-256 slow-runner flake class, closed as flake, untouched
+by this fix.
+
+**The volume, measured** (the step's archived output, one leg):
+~2.63M lines / ~285 MB. Of those, 2,611,482 lines (99.3%) are object
+dump members of `[Vue warn]` component traces — 1,217 warnings (1,024×
+`injection "Symbol(eunomia.matrix-actions)" not found`, 184×
+`matrix-floating-layer`, plus a tail) whose `at <MatrixGrid
+projects=[…]…>` / `at <MatrixCell row={…}>` frames print the FULL
+1000-item fixture arrays through Node's util.inspect (~90 shown items
+per array, `… 1000 more items`, six lines per item). The vitest
+default reporter's own lines: ~115. errno 105 on write is ENOBUFS:
+the runner's log socket ran out of buffer space under the burst, the
+write failed on the child's side, and Node's unhandled `'error'`
+event took the process down. deja corroborates the class on this
+machine: a past session measured the same errno through Node streams
+at multi-MiB stdout bursts in another project.
+
+**The fix (direction chosen: log-to-file + tail, workflow-only).**
+The step redirects its output to `$RUNNER_TEMP/vitest.log` (wrapped in
+`timeout -k 30s 1500s` — calibrated BELOW the job's 45-minute cap so a
+hung suite ends on the step's own terms with `ec=124`, the tail still
+printing and the artifact still uploading) and the log socket sees
+only the runner's step framing plus `tail -c 200000` — a tail capped
+in BYTES, not lines, so a single long line (a JSON dump, a base64
+snapshot) cannot re-create the burst. The exit code is preserved BY
+CONSTRUCTION (rule 5): the capture sits in the `|| ec=$?` arm — the
+default `bash -e` cannot abort the script on the test command's
+failure there — the tail carries `|| true` (its failure must never
+pre-empt the gate), an `echo` of the captured code ties the visible
+evidence to the gate, and `exit $ec` is the step's last executed
+statement; no `cmd | tail` shape exists anywhere in the step (tail
+reads the file after the command has exited). A failure-only artifact
+(`frontend-test-log-<matrix.os>-attempt-<run_attempt>`) uploads the
+full log, so the tail never becomes the only evidence — this very
+incident was root-caused from the full output. The upload is gated on
+the step's OWN outcome (`id: frontend-tests` +
+`steps.frontend-tests.outcome == 'failure'`, not `failure()`, which
+any earlier step's failure would also arm): when it fires the step
+ran, so the redirect has created the log and `if-no-files-found:
+warn` stays purely as belt-and-braces. The name carries matrix.os
+because the two ubuntu legs are separate jobs (artifact names collide
+inside a run) and run_attempt because a `--failed` rerun re-runs the
+step.
+
+Local proofs, all on the exact step shape under `bash -e`: a command
+exiting 3 — the echo and tail printed, the script exited 3; the green
+case exited 0; a HANGING command killed by the step's own timeout —
+`ec=124`, the partial tail printed, exit 124; a 300 × 100 KB-line
+burst — `tail -c 200000` emitted exactly 200,000 bytes; the
+counterfactual WITHOUT the `|| ec=$?` guard aborts before the tail
+(the guard is load-bearing for the tail; the exit code itself
+survives both shapes — `bash -e` aborts with the command's code —
+the recorded nuance); `shellcheck -s bash` exits 0 on the exact step
+script; the YAML parses (PyYAML safe_load). Actionlint is not
+installed on this machine — parse + shellcheck + the shell dry-runs
+are the local verification ceiling for a workflow change; the
+artifact step's first live exercise is the manual-smoke item proposed
+below.
+
+**The declined directions, with cause.**
+
+- A terser reporter (`vitest run --reporter=dot`, or a reporter
+  switch in the config): does not fix this class — the volume is the
+  tests' own console output (the Vue warnings), which the reporters
+  forward; 99.3% of the flood would remain. It also changes a config
+  surface to save a socket the file-redirect saves unconditionally.
+- Silencing the warnings at the source (provide the missing matrix
+  injections in the test harness, or targeted warnHandler filters):
+  the REAL volume fix, but it is test code in the matrix specs — a
+  zone frozen for the parallel matrix task during this incident, and
+  blanket silencing would mask genuine Vue diagnostics. **Follow-up
+  for the orchestrator:** the matrix specs' missing `provide`s
+  (1,024 `matrix-actions` + 184 `matrix-floating-layer` warnings per
+  Linux leg) deserve their own task; the workflow change makes CI
+  deterministic regardless of it. When that follow-up lands and the
+  console volume returns to normal, this step can go back to the
+  plain `pnpm run test` and the redirect can be deleted (the
+  redirect's own cost: the reporter's ~115 per-test duration lines —
+  the slow-suite triage material of the D-256/D-332 classes — no
+  longer reach the archived log).
+
+D-numbering note: D-334/D-335 sit with the parallel executor tasks
+that drew them from the shared task-id-mcp counter while this fix
+was in flight — the gaps in this file's tail are the expected shape
+of concurrent on-demand numbering (unique, never reused), not burned
+identifiers; their entries land with their tasks' merges.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 7×P3; the reviewer verified the scope (one commit
+above the base, clean tree, DECISIONS.md a single append-only hunk),
+re-ran the checks read-only (YAML parse, prettier, the bash -e
+dry-runs including the counterfactual, shellcheck — which the record
+had missed as available), and independently re-verified every number
+in this entry against the archived log (2,629,882 lines /
+285,751,130 bytes; 1,217/1,024/184 warning counts; 78 ✓ file lines,
+zero non-✓; ~115 reporter lines; the vitest 4.1.12 reporter source
+confirming the failure block prints immediately before the summary);
+report /tmp/opencode/ci-fix-enobufs/review-r1.md; the test audit
+PASS on all four checks — real coverage, falsifiability, honest
+numbers, no evasion — with the artifact half named as the one
+unfalsified-locally surface). DISPOSITIONS — P2-1 TAKEN (the tail
+was line-capped, not byte-capped: 300 × 100 KB lines would emit a
+30 MB single burst — the immunity claim was false for exactly the
+dump material this suite produces; now `tail -c 200000`, verified:
+the burst probe emits exactly 200,000 bytes). P2-2 TAKEN with the
+value recalibrated (the reviewer proposed 2400 s, which at ~10 min
+of preceding steps would exceed the job's 45-minute cap and never
+fire — the artifact would die with the runner exactly as without
+the fix; 1500 s keeps 10+25+upload inside the cap; verified: the
+hang dry-run exits 124 with the partial tail printed). P3-1 TAKEN
+(`|| true` on the tail). P3-2 TAKEN (the `echo` of the captured
+code — an empty log keeps its evidence). P3-3 TAKEN (`id:
+frontend-tests` + the outcome gate replaces `failure()`; the
+warn-noise path disappears by construction). P3-4 DECLINED with
+cause — the manual-smoke item is real (rule 11: what automation
+cannot prove goes to the manual checklist) but
+`docs/manual-smoke.md` is outside this executor's sanctioned diff
+surface (workflow files + this append-only entry) and parallel
+executors own that file's sections (D-329's §10 landed from the
+matrix task); REPORTED to the orchestrator with paste-ready text:
+on a scratch branch force a failing frontend test and confirm (a)
+the red step shows only the tail + the exit line, (b)
+`frontend-test-log-ubuntu-<label>-attempt-<n>` exists holding the
+full log, (c) a `--failed` rerun adds `attempt-<n+1>` with no name
+clash. P3-5 TAKEN (the immunity claim reworded to the byte bound;
+shellcheck added to the proofs). P3-6 TAKEN (the exit condition and
+the redirect's triage cost recorded above). P3-7 TAKEN in the
+clarifying form (the numbering note above; nothing is burned — the
+shared counter's concurrent draws are the designed behavior).
+
+Post-fix expectation: both ubuntu legs green on the next push with
+the step's log reduced to its framing, the exit line, and a ≤200 KB
+tail; the D-256 windows flake class is unchanged and stays
+rerun-first. Not tied to a board task — the CI-fix service-commit
+exception (the emergency path outside the task windows).
