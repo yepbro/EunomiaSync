@@ -50732,3 +50732,279 @@ dedicated mutation) is recorded by the reviewer itself as unreachable
 behavior — the only opener overwrites the arm before show(). No third
 round per the house rule; no open findings. (T-184, D-324 — the record is
 closed.)
+
+### D-326 — T-212: the About window's real data — the seed payload retires to the self-contained `app_info` read (one wire object), the static facts live behind one module seam, and the licenses list is the stub until the generator lands — 2026-11-29
+
+Problem: AboutDialog (the T-367 skeleton, composed with T-211's landed
+update card) renders its whole fact sheet from the T-149 registry
+payload's seven flat seed fields (`productName/version/identifier/
+author/repositoryUrl/repositoryLabel/licenses`) — a seed stand-in; not
+one field is a wire fact. The card's job: the REAL `app_info` data, the
+Update channel line (D-27), and the dependency licenses (whose
+generator is infra card T-235 — not landed; the card's own sentence
+allows the stub until then). The architecture review 2026-11-26 note M6
+(the scan-window entry's recorded reading) rules the window's data ONE
+object, not flat fields.
+
+Contract facts (rule 2, the installed sources): `appInfo()`
+(src/bindings.ts:45) answers `AppInfo` (bindings.ts:2045–2089) —
+`version` (CARGO_PKG_VERSION), `identifier` (the D-020 literal
+`pro.yepbro.eunomiasync`), `author` (CARGO_PKG_AUTHORS, the Cargo
+manifest form `Den Brooks <denis@yepbro.pro>`), `license` (the SPDX
+`MIT OR Apache-2.0`), `repository` (the REL-004 URL), plus the
+`data_dir`/`db_created_fresh` (§5.5) and `running_as_root` (NFR-023)
+fields the About window does not render. The mock arm
+(src/ipc/mock/commands.ts:2608–2621) carries the same canned shape (the
+version is package.json's). The registry contract `'help.about'`
+(src/components/ui/app-dialogs.ts:53–65) carries the seven flat fields
+today, and its only `show()` caller is the DEV showcase. `AppInfo`
+serves NO product-name field — the wire cannot display-name the app.
+Precedents: D-310 reading 1 (T-167) set the self-contained void-payload
+posture (`exclusions_list` read on mount); D-260's BaseModal error
+region is the window's one shared region; D-319 landed the update card
+inside this window. UPD-005 (docs/spec.md:573), REL-004 (:925), UI-002
+(:794); D-27 is spec.md's decision-table row (:101, the updater
+posture) the channel line names.
+
+Readings (resolved before coding, rule 1):
+
+1. **The payload retires to `void`; the window reads its own
+   `app_info` on mount** — the ExcludedPathsDialog/ActivityDialog
+   self-contained posture (D-310 reading 1's exact shape): the About
+   facts are a fact sheet, not per-opening configuration, so the
+   opening carries no data and the future settings-link caller calls
+   `show()` bare. The M6 one-object ruling lands as
+   `info = ref<AppInfo | null>` — the wire object held WHOLE, never
+   spread into flat refs. Every open re-reads (BaseModal's
+   mount-on-demand), so the facts are the session's newest, not a
+   stale opening snapshot.
+
+2. **The wire-served vs static split.** Wire-served and rendered
+   verbatim: `version` (the brand chip and the row), `identifier`,
+   `author` (the Cargo manifest form — the seed's em-dash demo form
+   retires), `repository` (the href). The wire's `license` (SPDX
+   `MIT OR Apache-2.0`) and the catalog's dual-license line state the
+   same fact in machine and display form; the window renders the
+   DISPLAY form only (the prototype's linked names — the frozen visual
+   reference), the SPDX string renders nowhere; the field corroborates
+   and its source is pinned backend-side (the AppInfo doc,
+   bindings.ts:2032–2035). Static: the brand line's product name
+   (`EunomiaSync` — AppInfo serves no name and widening AppInfo is a
+   backend change this card may not make), the Update channel line
+   (the D-27 posture; the catalog's landed wording is the prototype's
+   rendering — spec UPD-005's line plus REL-004's GitHub Releases
+   fact), and the dependency licenses (reading 3). The window consumes
+   the UPD-005 subset of the ONE object; `data_dir`/`db_created_fresh`/
+   `running_as_root` serve their own §5.5/NFR-023 surfaces (App.vue's
+   banner reads the latter) and render no About row.
+
+3. **The licenses stub's shape (the T-235 seam).** A new module
+   `src/components/about/about-facts.ts` holds the two static facts the
+   wire does not serve: `PRODUCT_NAME` and `DEPENDENCY_LICENSES` (the
+   demo's compact sample, docs/prototype/index.html 3909–3914, the
+   block 3906–3916), rendered inside the collapsible `<details>` with
+   the catalog's demo-data hint (`about.licensesHint`). The seam is
+   honest by
+   construction: one module, one consumer, the follow-up recorded —
+   T-235 replaces the constant with the generated resource (and keeps
+   `PRODUCT_NAME`). The stub is the production display too: the real
+   window shows the demo list until the generator lands (the card's
+   «до её готовности — заглушка»).
+
+4. **The failed read: one shared error region; the fact block claims
+   nothing until the wire spoke.** The read's envelope lands in
+   BaseModal's error region — the SAME ref the update card's envelopes
+   lift into (D-260's one region; the ExcludedPathsDialog's
+   read+flow shared-region shape, latest envelope wins; the card's
+   new-attempt null-clear is the region's reset idiom). The fact block
+   (brand line + rows) renders only after a successful read
+   (`v-if`): no loading line (the HistoryDialog shape — the command is
+   non-database and near-instant) and no empty claims over a failed
+   read (the loadFailed posture, D-308 reading 6). A non-envelope
+   rejection renders nothing (the facade guard's quiet posture) — the
+   static parts (title, licenses stub, update card, Close) keep the
+   window usable.
+
+5. **The repository label is derived, not stored.** The wire serves the
+   URL (one source); the display label is its scheme-stripped form
+   (`https://github.com/yepbro/EunomiaSync` →
+   `github.com/yepbro/EunomiaSync` — the prototype's label, the seed's
+   "visible label" demo rendering). A display derivation in the
+   component; the seed's separate flat field retires with the payload.
+
+Scope notes: the registry edit (`app-dialogs.ts`, `'help.about'` →
+void payload) mechanically re-shapes the two mount sites that pass the
+seed payload — AboutUpdateCard.spec.ts's two `show(PAYLOAD)` calls
+(the card's pins untouched; the adaptation is the contract change, not
+a behavior edit) and AboutShowcase.vue (which then renders the DEV
+mock's canned facts — the parity posture: the showcase truths the same
+wire path the window runs). The seed's `about.ts` retires whole: the
+display constants lose their only consumer (the showcase), and its
+update-metadata pair (`aboutNextVersion`/`aboutReleaseChanges`) is
+ALREADY unconsumed — T-211's demo verdicts live in the mock state
+(`setMockUpdateCheckVerdict`), so the seed header's "seeded for that
+card" claim is false today (rule 11: the claim dies with the module,
+recorded in the seed index's retirement-comment pattern). The catalog
+needs no new key: every rendered string already has one (T-367's port
+plus T-211's card keys).
+
+The test battery (the AC's oracle — the all-fields component test over
+the REAL mock IPC, `src/components/about/AboutDialog.spec.ts`, new,
+7 tests; the oracles are the spec's literals, the wire answers
+themselves — the DOM must equal the wire — and the prototype's markup
+literals):
+
+1. every `app_info` fact rendered: the brand chip = the wire's
+   version, the version row the same fact, the identifier literal in
+   the row's code element, the author's Cargo manifest form verbatim,
+   the repository href = the wire's URL with the scheme-stripped
+   label;
+2. the dual-license display: the wire's SPDX corroborated
+   (`MIT OR Apache-2.0`), the row's `Dual license:` prefix, both
+   linked texts and the prototype's hrefs; the D-27 channel line
+   verbatim (UPD-005's sentence plus REL-004's releases fact);
+3. the licenses stub: the `<details>` closed at rest, opening reveals
+   the prototype's six demo rows and the demo-data hint (the T-235
+   seam pinned);
+4. the composition: T-211's update card renders at rest inside the
+   window (the startup verdict's latest-version line and the check
+   button — the card untouched, its own 31-test spec still green after
+   the mechanical `show()` adaptation);
+5. Close = the typed close result (`value="close"`);
+6. the failed read: the envelope in the real backend's own shape
+   (`E_DB_LOCKED` + the DataRootMissing diagnostic, commands.rs:414–419,
+   synthesized at the facade seam) lifts into BaseModal's error
+   region, the fact block claims nothing, the static parts keep the
+   window whole and usable;
+7. the quiet posture: a non-envelope rejection renders no region and
+   no facts (the facade guard's rule).
+
+The mutation battery (each mutation applied to the committed shape,
+its named oracle watched red, the file restored and verified
+byte-identical by `cmp` against the pristine copy):
+
+- M1 the mount read dropped → 'renders every app_info fact' red;
+- M2 the brand chip hardcoded to the demo version → the same pin red
+  (the DOM no longer equals the wire);
+- M3 the label derivation reduced to the raw URL → the same pin red;
+- M4 the channel row deleted → the dual-license/channel pin red
+  ('no fact row labeled Update channel');
+- M5 `DEPENDENCY_LICENSES` emptied → the licenses-stub pin red
+  (0 rows ≠ the prototype's 6);
+- M6 the error lift dropped → the envelope-region pin red;
+- M7 the fact block's `v-if` gate removed → five fact pins red (the
+  block claims over a failed read);
+- M8 the MIT link href mangled → the dual-license display pin red;
+- M9 the update card composition dropped → the composition pin red,
+  and T-211's own card pins reddened as corroboration (the
+  composition is load-bearing).
+
+Checks at the commit (all exit 0, gated on the real exit codes, logs
+in /tmp/opencode/t-212/): `pnpm lint` (0 errors, the 14 pre-existing
+warnings), `pnpm format:check`, `pnpm typecheck`, `pnpm test`
+(1758 passed / 71 files; the base at the branch point measured
+1751 / 70 by a stash run — the delta is +7 tests, +1 file, all this
+card's). No cargo — the diff touches no Rust file (the read-only
+commands.rs grep cited the failure shape only).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 4×P3; the reviewer verified the tree clean and
+exactly one commit above the base, re-ran the checks read-only, verified
+the M6 posture, the byte-untouched card, the wire-vs-static split
+against bindings.ts and the mock arm, the stub seam and the failed-read
+posture; report /tmp/opencode/t-212/review-r1.md). DISPOSITIONS:
+
+- **P2-1 TAKEN** — a non-envelope read rejection CLEARED an envelope the
+  card had already lifted (`error.value = asAppErrorWire(caught)` writes
+  null through): the guard's own contract (src/ipc/index.ts:62–70, the
+  card's `surface()` posture at AboutUpdateCard.vue:223–226) is
+  mark-nothing-and-keep-the-previous-state, and the losing order is the
+  likely one (the child mounts first; the startup `failed` envelope is a
+  successful wire answer, lifted before the parent's read settles).
+  Fixed by mirroring the card (`const wire = asAppErrorWire(caught);
+if (wire !== null) error.value = wire`); a NEW pin stages the card's
+  failed startup, rejects the read non-envelope, and asserts the card's
+  alert still shows after the read settled. Fix mutation R1-M1 (the
+  guard reverted) reddens exactly that pin.
+- **P2-2 TAKEN** — the stale seed claim (rule 11): src/dev/seed/
+  types.ts:150–153 still said "the About facts are plain seed strings in
+  ./about.ts"; the clause now records the departure (the window reads
+  its own `app_info`, the static pair in components/about/about-facts.ts).
+- **P3-1 TAKEN** — the repository-label oracle mirrored the production
+  regex (rule 4: a wrong-but-consistent derivation could not redden);
+  the pin now asserts the prototype's independent literal
+  (`github.com/yepbro/EunomiaSync`, index.html:3851). Fix mutation
+  R1-M2 (the derivation broken) reddens it.
+- **P3-2 TAKEN** — two prototype line citations corrected against the
+  file itself (rule 2): the product name is index.html:3850 (not 3851),
+  the licenses rows 3909–3914, block 3906–3916 (not 3896–3902);
+  about-facts.ts and D-326 reading 3 re-cited.
+- **P3-3 TAKEN** — the synthesized envelope now carries the real
+  backend's shape (details with `os_kind: 'DataRootMissing'`, the
+  commands.rs:414–419 facts; `satisfies AppErrorWire`) and the test
+  asserts the region's rendering (the code and the os_kind), not merely
+  its presence; D-326 battery item 6's wording corrected by this
+  record. Fix mutation R1-M3 (the details dropped) reddens the content
+  pin.
+- **P3-4 TAKEN** — the close test now EXERCISES the typed result: the
+  BaseModal.spec.ts replay idiom (happy-dom does not implement dialog
+  form submission; the UA writes returnValue, closes, fires `close`)
+  drives the window's onClose → `dialog.open === false` and
+  `dialog.result === 'close'`. Fix mutation R1-M4 (the mapping
+  corrupted) reddens it ('cancel' ≠ 'close').
+- **P3-5 DECLINED** — the licensesHint sentence ("generated at build
+  time (REL-004)") is the frozen prototype's own literal (the visual
+  reference is frozen byte-identical per the project charter) and states
+  the spec's REL-004 fact, whose generator is the planned infra card
+  T-235; rewording the display would deviate from the approved mock-up
+  without an owner ruling. The interim display shows the prototype's
+  sentence — the T-235 follow-up lands the truth the sentence already
+  describes.
+
+The test audit (the four checks) passed: real coverage (every AC field
+plus both boundary arms), task match, falsifiability (the two named
+weaknesses became P3-1/P3-3 and are fixed), no check evasion (the only
+pre-existing spec touched shows exactly the mechanical show()
+adaptation).
+
+The round-1 fixes carry their own mutations (R1-M1…R1-M4, each red at
+exactly its named oracle, every restore byte-identical by cmp from the
+pristine copies) and the checks chain re-run all exit 0 on the fix tree:
+lint (0 errors, the 14 pre-existing warnings), format:check, typecheck,
+test 1759 passed / 71 files (+1 — the P2-1 keep-envelope pin).
+
+Review round 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2, 1×P3; the reviewer verified the
+clean tree and the single commit above the base, re-ran the checks
+read-only (1759/71 confirmed), verified the M6 posture, the
+byte-untouched card (blob sha256 equal to the base's), the mechanical
+spec adaptation, the wire/static split, the stub seam (the deleted
+seed's update-metadata pair re-verified unconsumed at the base via
+`git grep 2efd133`), the failed-read posture including round 1's P2-1
+pin, and the recorded numbers; it weighed the round-1-declined P3-5
+independently and did NOT re-raise it — no new spec or mock-up citation
+overrides the frozen-prototype ruling; report
+/tmp/opencode/t-212/review-r2.md). DISPOSITIONS:
+
+- **P3-1 TAKEN** — the round-1 citation fix was applied to
+  about-facts.ts but NOT to D-326 reading 3 itself, which still cited
+  index.html 3896–3902 (the repository anchor and the channel row) —
+  while the round-1 disposition claimed "D-326 reading 3 re-cited".
+  The clause now cites 3909–3914 (the block 3906–3916), and the
+  disposition's claim is true as of this amend (rule 2/rule 11; the
+  reviewer's line numbers verified against the file). No code change —
+  the record's one-line correction; the amend's delta is Markdown-only
+  (the commit message's round-2 appendix included), so per the owner's
+  md-only ruling the test suite is not re-run — lint, format:check and
+  typecheck re-run all exit 0 on the whole tree, and the suite's green
+  stands recorded on the identical code (1759 / 71, twice: the
+  round-1-fix run and the reviewer's own re-run).
+
+The test audit's four checks pass again (real coverage incl. the three
+boundary arms; task match; falsifiability — the M1–M9/R1-M1…M4 named
+mutations; no check evasion — the card spec's mechanical-only diff
+re-verified, no skip/only/todo).
+
+Final state: ONE commit (round 1's and round 2's fixes and all records
+folded in by amend), the checks as above, no third round per the house
+rule, no open findings. (T-212, D-326 — the record is closed.)

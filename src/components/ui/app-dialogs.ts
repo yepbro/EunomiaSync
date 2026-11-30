@@ -23,7 +23,9 @@
 // the settings kind carries the T-160 settings view-model, the
 // archived kind still carries the skeleton's seed stand-in until its
 // backend gap closes; the excluded kind went void with T-167 — the
-// window reads its own `exclusions_list`, D-310 reading 1).
+// window reads its own `exclusions_list`, D-310 reading 1; the about
+// kind went void with T-212 — the window reads its own `app_info`,
+// D-326 reading 1).
 import { inject, type Component, type InjectionKey } from 'vue'
 import AboutDialog from '../about/AboutDialog.vue'
 import InstructionEditorDialog from '../library/InstructionEditorDialog.vue'
@@ -50,17 +52,12 @@ export interface AppDialogs {
     payload: void
     result: 'close'
   }
-  /** "About" — the settings section's link (UPD-005, REL-004). */
+  /** "About" — the settings section's link (UPD-005, REL-004). The
+   * window is self-contained since T-212 (D-326 reading 1): it reads
+   * its own `app_info` on mount, so the opening carries no data (the
+   * ExcludedPathsDialog/ActivityDialog void-payload posture). */
   'help.about': {
-    payload: {
-      readonly productName: string
-      readonly version: string
-      readonly identifier: string
-      readonly author: string
-      readonly repositoryUrl: string
-      readonly repositoryLabel: string
-      readonly licenses: readonly string[]
-    }
+    payload: void
     result: 'close'
   }
   /** "Instruction editor" — the "+" cell's custom mode (MAIN-007,

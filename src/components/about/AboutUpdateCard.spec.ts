@@ -45,27 +45,18 @@ const PROFILE: FixtureProfile = {
   exclusions: 0,
 }
 
-/** The window's payload (display facts; the card reads none of them). */
-const PAYLOAD: AppDialogs['help.about']['payload'] = {
-  productName: 'EunomiaSync',
-  version: '0.1.0',
-  identifier: 'pro.yepbro.eunomiasync',
-  author: 'Den Brooks — denis@yepbro.pro',
-  repositoryUrl: 'https://github.com/yepbro/EunomiaSync',
-  repositoryLabel: 'github.com/yepbro/EunomiaSync',
-  licenses: ['rusqlite 0.32 — MIT/Apache-2.0'],
-}
-
 const mounted: VueWrapper[] = []
 
 /** Mounts the About window open over a FRESH Pinia (the card reads the
- * sync store; a test may pass its own warmed store). */
+ * sync store; a test may pass its own warmed store). The opening is
+ * bare since T-212 (D-326 reading 1): the window reads its own
+ * `app_info` — the card reads none of the window's facts. */
 const mountWindow = (pinia: ReturnType<typeof createPinia> = createPinia()): VueWrapper => {
   const dialog = useDialog<
     AppDialogs['help.about']['payload'],
     AppDialogs['help.about']['result']
   >()
-  dialog.show(PAYLOAD)
+  dialog.show()
   const wrapper = mount(AboutDialog, {
     props: { dialog },
     global: { plugins: [i18n, pinia] },
@@ -610,7 +601,7 @@ describe('AboutUpdateCard edges (the review round 1 audit)', () => {
       AppDialogs['help.about']['payload'],
       AppDialogs['help.about']['result']
     >()
-    dialog.show(PAYLOAD)
+    dialog.show()
     const wrapper = mount(AboutDialog, {
       props: { dialog },
       global: {

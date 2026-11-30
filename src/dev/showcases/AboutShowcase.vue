@@ -1,37 +1,23 @@
 <script setup lang="ts">
-// DEV showcase (T-367): the About window (UPD-005, REL-004) — the
-// product rows, the stable-channel line and the collapsible
-// dependency licenses; the update block is live since T-211 (the
-// check button, the startup-verdict states and the confirm-gated
-// install render over the mock commands).
+// DEV showcase (T-212): the About window (UPD-005, REL-004) — the
+// window is self-contained since T-212 (D-326 reading 1): it reads its
+// own `app_info` on mount, so the showcase opens it bare and the
+// gallery shows the DEV mock's canned fact sheet (commands.ts's
+// appInfo arm) — the same wire path the real window runs. The update
+// block is live since T-211 (the check button, the startup-verdict
+// states and the confirm-gated install render over the mock
+// commands).
 import { useI18n } from 'vue-i18n'
 import AboutDialog from '../../components/about/AboutDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
-import {
-  appAuthor,
-  appIdentifier,
-  dependencyLicenses,
-  productName,
-  productVersion,
-  repositoryLabel,
-  repositoryUrl,
-} from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
 const dialog = useDialog<AppDialogs['help.about']['payload'], AppDialogs['help.about']['result']>()
-dialog.show({
-  productName,
-  version: productVersion,
-  identifier: appIdentifier,
-  author: appAuthor,
-  repositoryUrl,
-  repositoryLabel,
-  licenses: dependencyLicenses,
-})
+dialog.show()
 </script>
 
 <template>

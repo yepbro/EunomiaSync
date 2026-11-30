@@ -150,8 +150,10 @@ export type BackupRow = {
 /*
  * The service screens' shapes (T-367): the activity entries and the
  * help articles — all DATA shapes for the seed only (the real wire
- * types arrive through src/bindings.ts; the About facts are plain seed
- * strings in ./about.ts and carry no shape here). The sync summary and
+ * types arrive through src/bindings.ts; the About facts left with
+ * T-212 — the window reads its own `app_info` (D-326 reading 1) and
+ * the static pair lives in components/about/about-facts.ts, so no
+ * About shape lives here). The sync summary and
  * pending ROW shapes left with T-155 (src/stores/sync/types.ts — the
  * wire → view-model boundary); the demo DATA stays in ./sync.ts. The
  * activity display types left with T-213: the live window serves the

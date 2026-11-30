@@ -37,9 +37,12 @@ export * from './assignments'
 export * from './archived'
 export * from './file-preview'
 /* The service screens' additions (T-367): the sync summary and pending
-   rows, and the About facts. (The activity log's seed left with T-213:
-   the live window serves the mock fixtures; the help corpus's typed
-   blocks left with T-214 — the articles are app-resources Markdown in
-   src/components/help/articles/, D-306 reading 2.) */
+   rows. (The activity log's seed left with T-213: the live window
+   serves the mock fixtures; the help corpus's typed blocks left with
+   T-214 — the articles are app-resources Markdown in
+   src/components/help/articles/, D-306 reading 2. The About facts
+   left with T-212: the window reads its own `app_info` (D-326 reading
+   1), the static pair moved to components/about/about-facts (D-326
+   reading 3), and the update-metadata pair was already unconsumed —
+   the update demo verdicts live in the mock state.) */
 export * from './sync'
-export * from './about'
