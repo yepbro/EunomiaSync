@@ -58275,6 +58275,199 @@ the record is closed.)
 
 Review rounds append to this entry and the commit message by amend.
 
+### D-361 — T-414: the updater publication-gap flake closed with a synchronized release gate — both red legs diagnosed against the installed tokio sources (the `Closed` panic is the abort winning; the join-`Ok` red is tokio's cooperative cancellation completing a zero-yield future), the tested cancel-before-attach behavior keeps its teeth — 2026-11-30
+
+Sources: card T-414 (the CI-fix brief): the three pre-history
+observations (D-275's checks note; D-359's caveat, ten-plus
+consecutive loaded reds on the pristine base; CI run 46504909034,
+job test-matrix ubuntu-latest, panic `the gated task must be
+released after attachment: "Closed(..)"`, 1104 passed / 1 failed,
+same-binary green/red flips excluding code causation); the D-256
+load-flake family (the closed sibling) and D-278's deadline posture
+(deadlines are safety nets, never oracles).
+
+The diagnosis (Rule 2, every claim verified against the installed
+tokio 1.54.1 sources and a temporary instrumented copy — see the
+probe note below). The witness
+`a_cancel_latched_before_task_attachment_aborts_the_task` spawns a
+task whose future owns the test channel's ONLY receiver and parks it
+on `recv` (the release send is the channel's first and only message;
+the sender outlives the test), latches the token
+(`cancel_for_test`), attaches the abort callback
+(`attach_for_test`), and then released the gate with a `try_send`
+that carried `.expect("the gated task must be released after
+attachment")`. The attach on a latched token is synchronous —
+`attach` reads `cancelled` (Acquire; `latch` stored it Release on
+the same thread before) under the slot mutex and calls the abort
+handle — but `AbortHandle::abort` only MARKS the cancellation:
+tokio 1.54.1 `src/runtime/task/harness.rs:118-129` (`remote_abort`)
+runs `transition_to_notified_and_cancel`
+(`runtime/task/state.rs:303-333`), which commits `CANCELLED` on the
+task's state word — on an idle snapshot directly; on a RUNNING
+snapshot through the running branch ("the thread running the task
+will notice the cancelled bit when it stops polling"); the future's
+drop — and with it the receiver — executes on a runtime worker
+(`cancel_task` at pop or at poll-end), and `is_finished`'s own doc
+(`runtime/task/abort.rs:57-63`) states the cancellation "may take
+some time". The flake had TWO red legs:
+
+1. **The CI leg (`Closed(..)` panic): the abort winning.** The
+   abort's drop landed before the release send: the receiver died
+   with the aborted task, the channel closed, and the unconditional
+   `.expect` on `try_send` panicked. The receiver's only owner is
+   the spawned future, which cannot complete (it parks on `recv`;
+   the sender is alive; the release is the first send) and cannot
+   panic before its park, so `Closed` was affirmative evidence the
+   tested behavior worked — a false positive, the D-256-class red
+   whose message contradicts reality. This refines D-359's
+   parenthetical ("the abort sometimes fails to land"): the captured
+   CI panic is the abort landing EARLIER than the test assumed, not
+   failing.
+
+2. **The join-`Ok` leg (D-359's "abort failed to land" reading was
+   half right): tokio's cooperative cancellation completing a
+   zero-yield future.** The abort's commit can land on a RUNNING
+   task — the worker's `transition_to_running` reads its snapshot
+   before the abort's CAS commits (a few-microsecond window that
+   load widens into milliseconds of preemption) — and the abort's
+   CAS then retries onto the RUNNING snapshot and commits through
+   the running branch, deferring the cancellation to that poll's
+   end. The poll-end check (`transition_to_idle` → `Cancelled` →
+   `cancel_task`) would then drop the future — BUT the gated future
+   is ZERO-YIELD: if `recv`'s poll runs after the release permit is
+   already in the channel, `recv` consumes it in that same poll and
+   the future returns `Ready`, and harness's `Ready` path
+   (`poll_inner`, `runtime/task/harness.rs:212-214`: "if res ==
+   Poll::Ready(()) { return PollFuture::Complete; }") completes the
+   task WITHOUT consulting the cancel bit — the task completes normally, the join answers
+   `Ok(())`, and the `is_err()` assertion reddened. That is tokio's
+   documented cooperative semantics (`abort` docs: a cancelled task
+   "might complete as usual"), not an updater defect — but it made
+   the old assertions (join must fail, flag must never set) load-
+   sensitive: they demanded an interrupt tokio cannot guarantee for
+   a mid-poll future with no yield point.
+
+Readings (rule 1, before any code):
+
+1. **The intermediate ruling (the release outcome stops being an
+   oracle) fixed leg 1 and was INSUFFICIENT — caught by this card's
+   own stress battery.** Accepting `Ok | Closed` at the release
+   site removed the false-positive red, and the solo stress series
+   (5 × `--test-threads=1` under load 9–13) immediately exposed leg
+   2: two of five runs reddened at the join assertion with
+   `ran=true` — the task had RUN. A temporary probe (timeline
+   prints inside the witness, then a vendored instrumented tokio
+   copy behind `[patch.crates-io]` tracing
+   `transition_to_notified_and_cancel`/`transition_to_running`/
+   `transition_to_idle` with state-word addresses) captured the
+   failing interleaving end to end and pinned the mechanism above.
+   All probe edits (updater.rs eprintlns, the Cargo.toml patch, the
+   probe test) were removed; updater.rs is byte-identical to base
+   (sha1 `e576fc38…` before and after every probe cycle, `cmp`
+   verified).
+2. **The card's first lever — the synchronized gate — is the right
+   one once the gate is placed correctly.** Gating BEFORE the latch
+   (waiting for a confirmed park) is unobservable — a future cannot
+   signal its own park — and a start-flag gate still leaves poll #2
+   able to consume a post-gate permit inside the pre-commit poll.
+   The honest gate is AFTER the attach: **the release waits for the
+   abort's visible completion (`handle.inner().is_finished()`),
+   bounded by a deadline.** Every commit path ends in a drop
+   deterministically: an idle commit is dropped at the next pop; a
+   RUNNING commit defers to the in-flight poll, which can only park
+   (the permit does not exist — the send is now gated BEHIND the
+   drop) and is then dropped by the poll-end cancel check. With the
+   send ordered after the observed drop, the permit can never race
+   a live poll: leg 1 becomes the ALWAYS outcome of the send
+   (`Closed`, accepted), leg 2 becomes unreachable (no poll alive
+   when the permit lands), and the join assertion holds in every
+   interleaving. The deadline is the safety net, never the oracle
+   (the D-278 posture): a correct attach settles in milliseconds;
+   the assertion's message is behavioral.
+3. **Rule 4 preserved with a proof.** The mutant the witness exists
+   to catch — `attach` storing the callback without honoring the
+   latched cancel — never reaches the drop: `is_finished` never
+   turns true (the task parks forever, nothing drops it), the
+   deadline expires, and the gate reddens with the behavioral
+   message "the pre-attachment cancel must abort the spawned task"
+   BEFORE the release could arm the gate for it. The two downstream
+   assertions are unchanged and keep double-pinning the behavior.
+   The production machine in `updater.rs` needs no change (the
+   defect was the test's ordering, not the token): production check
+   futures are real network requests with yield points, so the
+   cooperative abort genuinely interrupts them at the next await;
+   the zero-yield shape existed only in the witness.
+
+Landing: `src-tauri/src/updater_tests.rs`, the witness only — the
+synchronized release gate (the bounded `is_finished` spin) between
+`attach_for_test` and the release, the release rewritten as the
+whole-outcome match (`Ok | Closed` accepted, `Full` still a panic —
+unreachable on a one-slot first send), and the in-test comment
+carrying the mechanism and the ruling (rule 11). The test name, its
+opening contract comment, and the production machine are untouched.
+
+Mutation probe (rule 4; M1: `attach`'s `cancelled` check replaced by
+`if false` — the latched cancel is never honored at attach, the
+callback is merely stored): red at the gate, "the pre-attachment
+cancel must abort the spawned task" (the deadline path — the mutant
+never aborts, nothing drops the task). Restored byte-identical
+(sha1 `e576fc38…` before and after, `cmp` clean). No mutant of the
+cancel-honoring path exists that the old shape caught and the new
+one misses: the no-abort mutant's red moved from the join assertion
+to the gate assertion with the same message; the old shape's
+additional reds were the two false-positive legs this task removes.
+Scope note (the round-1 review's M2): an EAGER-abort mutant
+(`attach` aborting even without a latch) used to redden this
+witness nondeterministically through the `Closed` panic and is now
+deterministically green here — by design, the gate only proves the
+latched path — and it is caught by the sibling
+`cancelling_a_running_check_aborts_the_http_request_not_only_the_
+answer`, which the review verified red on exactly that mutant.
+
+Checks (all exit-code gated, CARGO_BUILD_JOBS=2, on the final tree,
+under the window's parallel cargo load — load average 6–16 across
+the session): `cargo fmt --all -- --check`; `cargo clippy
+--workspace --all-targets -- -D warnings`; the solo stress series —
+10 × `cargo nextest run -p eunomia-sync updater_tests
+--test-threads=1` — all green (the same battery that caught the
+intermediate fix's 2-of-5 leg-2 reds); the full
+`cargo nextest run --no-fail-fast --test-threads=4` — 2267 passed /
+0 failed; `cargo test --doc --workspace` — 100 doc tests (88 + 12,
+D-195); `pnpm format:check` (after prettier re-wrapped this entry's
+markdown — insertions only, no content lines changed).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
+0×P0, 0×P1, 1×P2, 2×P3; report
+/tmp/opencode/reviews/t-414/round-1.md). The reviewer re-verified
+the mechanism against the installed tokio sources independently and
+ran its own mutants (M1 the no-abort mutant — red at the gate in
+2.0 s, matching this entry; M2 the eager-abort mutant — the witness
+green, the sibling test red). DISPOSITIONS:
+
+- _P2-1 TAKEN_ — the "no mutant missed" claim qualified to the
+  cancel-honoring path, and the eager-abort mutant's coverage note
+  added (the sibling
+  `cancelling_a_running_check_aborts_the_http_request_not_only_the_answer`
+  catches it; verified red by the reviewer on exactly that mutant).
+- _P3-1 TAKEN_ — the gate assertion got its own deadline-naming
+  message ("the pre-attachment cancel must complete within the 2 s
+  gate (is_finished stayed false)"), removing the triage ambiguity
+  with the join assertion's message; the join message stays. The
+  optional constant lift was declined: the sibling
+  `await_with_deadline` budget is spelled inline the same way.
+- _P3-2 TAKEN_ — the tokio citations now carry file/line:
+  `runtime/task/harness.rs:118-129` (`remote_abort`),
+  `runtime/task/harness.rs:212-214` (the `Ready` fast path),
+  `runtime/task/state.rs:303-333`
+  (`transition_to_notified_and_cancel`),
+  `runtime/task/abort.rs:57-63` (`is_finished` and its "may take
+  some time" doc) — numbers verified against the pristine registry
+  source, not the probe copy.
+
+Post-amend checks (exit-code gated): `cargo fmt --all -- --check`
+exit 0; `cargo clippy -p eunomia-sync --all-targets -- -D warnings`
+exit 0; five solo witness runs green; `pnpm format:check` exit 0.
+
 ### D-362 — T-410: the DEV-gallery root-warning screen — both arms of the launch fact over a forced-true fixture, the dev-facing strings are new gallery keys while the banner's copy stays the existing key, and no showcase spec per the neighbors' practice — 2026-11-30
 
 Sources: card T-410 (the D-266 reading 3 follow-up candidate);

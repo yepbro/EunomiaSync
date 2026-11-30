@@ -1425,9 +1425,48 @@ fn a_cancel_latched_before_task_attachment_aborts_the_task() {
 
     token.cancel_for_test();
     token.attach_for_test(&handle);
-    release_tx
-        .try_send(())
-        .expect("the gated task must be released after attachment");
+    // The synchronized release gate (the D-361 ruling): hold the release
+    // until the abort has VISIBLY completed — the runtime finished dropping
+    // the aborted task (`is_finished`). The commit always ends in a drop,
+    // deterministically: a commit landing on an idle task stays in (or
+    // enters) the run queue and is dropped at the next pop; a commit landing
+    // on an in-flight poll defers to that poll's end (tokio's cooperative
+    // cancellation), but the gated future can only park at its `recv` — the
+    // release permit does not exist yet — so the poll ends `Pending`, the
+    // poll-end check observes the cancellation, and the drop happens. This
+    // closes the race that reddened CI run 46504909034 from both sides: the
+    // `Closed(..)` panic (the abort's drop winning the race against the old
+    // unconditional `.expect` on the release send) and the join-`Ok` red
+    // (a zero-yield future completing its in-flight poll `Ready` after the
+    // permit raced in, which finishes the task with the cancel bit ignored —
+    // tokio's documented cooperative semantics, not a code defect). Waiting
+    // replaces that wall-clock luck with an observed fact; the deadline is
+    // the safety net, never the oracle (the D-278 posture) — a correct
+    // attach settles in milliseconds, while a mutant that fails to abort
+    // never settles and reddens HERE, before the release could even arm the
+    // gate for it.
+    let drop_deadline = Instant::now() + Duration::from_secs(2);
+    while !handle.inner().is_finished() {
+        assert!(
+            Instant::now() < drop_deadline,
+            "the pre-attachment cancel must complete within the 2 s gate (is_finished stayed false)"
+        );
+        std::thread::sleep(Duration::from_micros(50));
+    }
+
+    // By `is_finished` the receiver has died with the aborted future, so the
+    // release send observes `Closed` — the abort-won outcome, accepted as
+    // such. The release stays as the whole-outcome match so the gate it arms
+    // remains honest if the synchronization above is ever relaxed: `Ok`
+    // leaves the no-abort mutant catchable (the task passes `recv`, sets the
+    // flag and reddens below); a full one-slot buffer on the first send is
+    // unreachable — a broken premise, not a tolerated outcome.
+    match release_tx.try_send(()) {
+        Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Closed(())) => {}
+        Err(tokio::sync::mpsc::error::TrySendError::Full(())) => {
+            panic!("the one-slot release gate must be empty before the release")
+        }
+    }
 
     assert!(
         await_with_deadline(handle).is_err(),
