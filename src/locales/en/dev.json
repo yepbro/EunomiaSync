@@ -70,6 +70,8 @@
       "helpQueryHint": "The wrapper types \"sync\" into the window's real search input once the render batch lands: matching titles and body text highlight, the counter updates; a no-match query shows the empty state with the open article staying.",
       "about": "About (UPD-005, REL-004)",
       "aboutHint": "The product rows, the channel line and the collapsible licenses; the update block is live (T-211) — the check runs over the mock commands (the settled up-to-date verdict), the sync-disabled install gate and the confirmation render in About.",
+      "recovery": "Recovery screen (§10 E_DB_CORRUPT)",
+      "recoveryHint": "The §10 recovery-mode screen over the mock fixtures (T-219): the copies list reads db_backups_list, the restore/recreate pair confirms through the shared renderer and resolves over the mock; in the real app the shell mounts this screen instead of the main window and its recovered emit re-probes (the showcase has no shell, so the screen simply stays).",
       "confirm": "Confirm dialog — plain mode (UI-010, NFR-021)",
       "confirmHint": "The shared renderer's plain arm (T-150): title, explanation line, Cancel/Continue in the primary tone. Esc resolves 'close'.",
       "confirmDemoTitle": "Continue with the bulk assign?",

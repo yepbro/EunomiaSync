@@ -1,0 +1,30 @@
+{
+  "recovery": {
+    "title": "Database recovery",
+    "lead": "The database is damaged and could not be opened. Restore it from a copy below, or start with an empty database — the damaged database is kept either way.",
+    "dataDirLabel": "Data folder",
+    "dataDirUnavailable": "The data folder path is unavailable.",
+    "openDataFolder": "Open data folder",
+    "copiesTitle": "Database copies in db-backups/",
+    "loading": "Reading the copies…",
+    "empty": "No copies in db-backups/ yet. Copies appear there at every startup and before every migration.",
+    "copiesLegend": "Database copies",
+    "copyFacts": "{size}, modified {modified}",
+    "restore": "Restore the selected copy",
+    "recreate": "Start with empty database",
+    "cancel": "Cancel",
+    "confirmRestoreTitle": "Restore this copy?",
+    "confirmRestoreMessage": "The damaged database will be replaced with the copy \"{name}\". The damaged database is kept first, as db-backups/pre-recovery-<UTC>.sqlite3 — it is not deleted.",
+    "confirmRecreateTitle": "Start with an empty database?",
+    "confirmRecreateMessage": "A fresh empty database will replace the damaged one. The damaged database is kept first, as db-backups/pre-recovery-<UTC>.sqlite3 — it is not deleted.",
+    "confirmRestoreGo": "Restore",
+    "confirmRecreateGo": "Start empty",
+    "listContext": "Reading the database copies failed.",
+    "actionContext": "The recovery action failed.",
+    "copyRefused": "The copy “{name}” was refused. The details below say why — pick another copy, or start with an empty database.",
+    "listFailed": "Reading the copies failed.",
+    "sizeBytes": "{size} B",
+    "sizeKib": "{size} KiB",
+    "sizeMib": "{size} MiB"
+  }
+}

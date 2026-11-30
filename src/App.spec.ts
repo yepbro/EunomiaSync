@@ -2,6 +2,7 @@ import { describe, expect, it, afterEach, vi } from 'vitest'
 import { mountApp } from './mount-app'
 import { ipc } from './ipc'
 import { mockState, resetMockState } from './ipc/mock/state'
+import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
 
 // The shell contract (T-363): the main window renders the root warning
 // banner (T-168), the toolbar, the matrix frame and the sync panel.
@@ -503,6 +504,11 @@ describe('App: the D-14 filter rides zero commands (T-180, D-316)', () => {
     const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
     try {
       const shell = await mountApp()
+      // T-219's landed startup probe reads `projects_list` ONCE on
+      // mount (the recovery-mode probe) — the pin's claim is about the
+      // FILTERING SESSION, so the baseline is the post-mount counts
+      // and the oracle is: no FURTHER call.
+      const baseline = new Map(watched.map(({ name, spy }) => [name, spy.mock.calls.length]))
 
       // The filter: choosing a project conceals every OTHER column.
       await shell.get('select#proj-filter').setValue('quotameter')
@@ -574,10 +580,12 @@ describe('App: the D-14 filter rides zero commands (T-180, D-316)', () => {
       // ones).
       expect(shell.findAll('.grid-body .row-instruction').length).toBe(18)
 
-      // The AC's oracle itself: not ONE watched method fired across
-      // the whole session — no change command, no re-read.
+      // The AC's oracle itself: not ONE watched method fired BEYOND
+      // the mount's own startup probe — no change command, no re-read.
       for (const { name, spy } of watched) {
-        expect(spy.mock.calls.length, name).toBe(0)
+        expect(spy.mock.calls.length, `${name}: a filter action drove a call`).toBe(
+          baseline.get(name),
+        )
       }
     } finally {
       vi.restoreAllMocks()
@@ -590,6 +598,10 @@ describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)'
     const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
     try {
       const shell = await mountApp()
+      // T-219's landed startup probe reads `projects_list` ONCE on
+      // mount (the recovery-mode probe); this pin's claim is about the
+      // TOGGLE — the oracle is no call BEYOND the post-mount baseline.
+      const baseline = new Map(watched.map(({ name, spy }) => [name, spy.mock.calls.length]))
 
       // THE NO-RECOUNT ARM (D-321 reading 2): both hidden rows are
       // CONCEALED at rest (no .row-hidden row in the body), yet the
@@ -660,13 +672,210 @@ describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)'
       await shell.get('input#search').setValue('')
       expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(1)
 
-      // THE AC'S ORACLE ITSELF: not ONE watched method fired across
-      // the whole session — the filter does not change data.
+      // THE AC'S ORACLE ITSELF: not ONE watched method fired BEYOND
+      // the mount's own startup probe — the toggle rides zero commands.
       for (const { name, spy } of watched) {
-        expect(spy.mock.calls.length, name).toBe(0)
+        expect(spy.mock.calls.length, `${name}: the toggle drove a call`).toBe(baseline.get(name))
       }
     } finally {
       vi.restoreAllMocks()
+    }
+  })
+})
+
+// The §10 recovery mode (T-219): the corrupt startup replaces the
+// shell. The entry is the startup probe — the projects store's load()
+// read — whose refusal carrying the recorded no-database diagnostic
+// (E_DB_LOCKED + details.os_kind "NoDatabase", managed_db's D-049
+// fallback in src-tauri/src/commands.rs) is the mode's verdict: a live
+// session without a managed database is exactly the E_DB_CORRUPT
+// state (every other init failure aborts the process, D-027/D-049).
+// The refusals are synthesized at the facade seam (the root-banner
+// stub posture: no module mocks; each original is captured before the
+// assignment and restored in finally; this file's tests run
+// sequentially).
+describe('App — the §10 recovery mode replaces the shell (T-219)', () => {
+  /** The real backend's recovery-mode envelope (commands.rs:607-619). */
+  const noDatabaseEnvelope = {
+    code: 'E_DB_LOCKED',
+    message_key: 'errors.db_locked',
+    params: {},
+    details: {
+      os_kind: 'NoDatabase',
+      os_message: 'no database is running (recovery mode?)',
+    },
+  }
+
+  it('renders the recovery screen instead of the shell on the NoDatabase probe', async () => {
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw noDatabaseEnvelope
+    }
+    try {
+      const shell = await mountApp()
+      // The recovery screen mounts; the shell's three regions (and
+      // the flows' region) do not — the screen REPLACES the shell.
+      expect(shell.find('.recovery').exists()).toBe(true)
+      expect(shell.find('header.toolbar').exists()).toBe(false)
+      expect(shell.find('main.matrix-wrap').exists()).toBe(false)
+      expect(shell.find('footer.syncbar').exists()).toBe(false)
+      // The screen's path fact rides the same app_info read (the mock
+      // arm's canned data_dir).
+      expect(shell.find('.recovery-path code').text()).toBe('/home/dev/.local/share/eunomiasync')
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('a probe refusal without the NoDatabase diagnostic keeps the shell', async () => {
+    // A plain busy-lock envelope: the code alone is NOT the mode — the
+    // diagnostic tag decides (the facade's predicate).
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw { code: 'E_DB_LOCKED', message_key: 'errors.db_locked', params: {}, details: null }
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.recovery').exists()).toBe(false)
+      expect(shell.find('header.toolbar').exists()).toBe(true)
+      expect(shell.find('main.matrix-wrap').exists()).toBe(true)
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('a probe rejection that is not an envelope keeps the shell', async () => {
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw new Error('wiring bug')
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.recovery').exists()).toBe(false)
+      expect(shell.find('header.toolbar').exists()).toBe(true)
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('recovered re-probes: a healthy probe brings the shell back', async () => {
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw noDatabaseEnvelope
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.recovery').exists()).toBe(true)
+      // The confirmed command resolved (the screen emits); the shell
+      // re-probes. From here the real mock answers — a healthy probe.
+      ipc.commands.projectsList = real
+      shell.getComponent(RecoveryScreen).vm.$emit('recovered')
+      await flushPromises()
+      expect(shell.find('.recovery').exists()).toBe(false)
+      expect(shell.find('header.toolbar').exists()).toBe(true)
+      expect(shell.find('main.matrix-wrap').exists()).toBe(true)
+      // The seed reloaded with the shell (the DEV data the skeleton
+      // renders): the toolbar's filter options are back.
+      expect(shell.findAll('select.filter option').length).toBe(9)
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('recovered with a still-refusing probe keeps the recovery screen', async () => {
+    // The reading's other arm (D-330 reading 6, the round-1 P3-1 fix):
+    // the probe's fresh verdict outranks a resolved command — a
+    // resolved restore whose probe still answers NoDatabase is a wire
+    // lie, and the screen must NOT flip on the promise alone.
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw noDatabaseEnvelope
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.recovery').exists()).toBe(true)
+      shell.getComponent(RecoveryScreen).vm.$emit('recovered')
+      await flushPromises()
+      expect(shell.find('.recovery').exists()).toBe(true)
+      expect(shell.find('header.toolbar').exists()).toBe(false)
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('renders the root warning on the recovery screen too (NFR-023)', async () => {
+    // The round-1 P2-1 fix: the mode screen itself creates files (the
+    // pre-recovery preserve, the fresh database) — the launch's root
+    // fact is not one template branch's. The true arm through the
+    // facade seam (the root-banner posture: a runtime stub of the
+    // commands object).
+    const realInfo = ipc.commands.appInfo
+    const realList = ipc.commands.projectsList
+    ipc.commands.appInfo = async () => {
+      return { ...(await realInfo()), running_as_root: true }
+    }
+    ipc.commands.projectsList = async () => {
+      throw noDatabaseEnvelope
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.recovery').exists()).toBe(true)
+      const banner = shell.find('.root-warning')
+      expect(banner.exists()).toBe(true)
+      expect(banner.text()).toMatch(/owned by root/)
+      // The banner is the recovery screen's standing first row: the
+      // screen section follows it.
+      const after = banner.element.nextElementSibling
+      expect(after?.classList.contains('recovery')).toBe(true)
+    } finally {
+      ipc.commands.appInfo = realInfo
+      ipc.commands.projectsList = realList
+    }
+  })
+
+  it('the §11.3 shortcuts stay dead on the recovery screen (round-1 P2-2)', async () => {
+    // The layer is installed for App's lifetime; on the mode screen a
+    // combo must neither start a flow (the folder picker would open
+    // from a mode with no projects) nor set a window state that would
+    // pop the moment the shell returns.
+    const real = ipc.commands.projectsList
+    const realPick = ipc.commands.dialogPickFolder
+    let pickCalls = 0
+    ipc.commands.projectsList = async () => {
+      throw noDatabaseEnvelope
+    }
+    ipc.commands.dialogPickFolder = vi.fn(async () => {
+      pickCalls += 1
+      return null
+    })
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.recovery').exists()).toBe(true)
+      // The gated rows: Add project (Ctrl/Cmd+Shift+N — the layer's
+      // own normalization is tested there; the raw event here), New
+      // instruction (Ctrl/Cmd+N) and Settings (Ctrl/Cmd+,).
+      const fire = (key: string): void => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            ctrlKey: true,
+            shiftKey: key === 'N',
+            bubbles: true,
+          }),
+        )
+      }
+      fire('N')
+      fire('n')
+      fire(',')
+      await flushPromises()
+      expect(pickCalls).toBe(0)
+      expect(shell.findComponent(RecoveryScreen).emitted('recovered')).toBeUndefined()
+      // The ungated rows' windows live inside the replaced branch — no
+      // window is open on the mode screen either way.
+      expect(shell.find('dialog[open]').exists()).toBe(false)
+    } finally {
+      ipc.commands.projectsList = real
+      ipc.commands.dialogPickFolder = realPick
     }
   })
 })

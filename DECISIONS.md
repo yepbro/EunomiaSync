@@ -51243,3 +51243,331 @@ and did not re-raise any round-1 finding; report
   member, so the hazard is unreachable), and a mutation cannot apply
   to a no-change disposition (the D-322 round-2 message-only
   precedent).
+
+### D-330 — T-219: the recovery screen goes live — the E_DB_CORRUPT mode screen replaces the shell on the startup probe's NoDatabase verdict, the copies list with the confirmed restore/recreate pair and the folder opener, and the post-success re-probe back to the shell — 2026-11-29
+
+Problem: spec §10's `E_DB_CORRUPT` row (docs/spec.md:761) starts the app
+in recovery mode INSTEAD of the main window — "the data directory path,
+the list of `db-backups/` copies, 'Open data folder' and 'Start with
+empty database' buttons; `db_recreate` and `db_restore_backup` run only
+after a confirmation (NFR-021)". The backend landed (T-024/D-049: the
+corrupt startup continues alive and database-less; the four commands
+`db_backups_list`/`db_restore_backup`/`db_recreate`/`app_open_data_folder`
+work exactly then), and the envelope display machinery landed
+(`AppErrorAlert` + the message_key rendering, the §10 action groups).
+Open questions: how the frontend LEARNS it is in recovery mode (no §7.10
+event carries it); where the screen mounts; what happens after a
+successful restore/recreate; the confirmation shapes; the empty-copies
+state; what the mock must add.
+
+Solution, readings taken before implementation (rule 1), each verified
+against the installed sources:
+
+- _Entry — the startup probe over the projects store's landed read._
+  The shell (App.vue) already reads `app_info` on mount (T-168). The
+  probe for the mode is the projects store's own landed `load()`
+  (`projects_list(null)`, src/stores/projects/store.ts:126-137): a
+  database-backed read whose recovery-mode refusal is the recorded
+  D-037/D-049 fallback envelope — `E_DB_LOCKED` with
+  `details.os_kind === "NoDatabase"` (managed_db,
+  src-tauri/src/commands.rs:607-619). The predicate is sound because of
+  D-049's lifecycle decision: a corrupt startup is the ONLY init
+  failure that leaves a live process, and it leaves NO `Db` managed —
+  every other init failure keeps the D-027 abort, so
+  NoDatabase-on-a-startup-read in a live session is exactly the corrupt
+  verdict's consequence (bindings.ts:426 documents the refusal for the
+  projects family). The probe's healthy answer is not discarded: it
+  folds into the store's columns (the store's own semantics; the real
+  data rendering is the matrix-conversion card's). Any OTHER probe
+  failure (a busy lock, a non-envelope) keeps the shell — recovery mode
+  is the recorded state, not any database error (the D-266 posture).
+  The predicate lives in the facade (`isRecoveryModeEnvelope`,
+  src/ipc/index.ts, next to `asAppErrorWire`) citing the envelope's
+  producer; the shell checks `store.loadError` after the awaited load.
+- _Mount point — the conditional shell._ `recoveryMode` flips App.vue's
+  template: `<RecoveryScreen v-if>` REPLACES the whole `.app` column —
+  toolbar, matrix, syncbar, the flows' region, the dialog stack, the
+  DEV gallery. The §10 sentence's "start in recovery mode" is a mode
+  screen, not a dialog: no BaseModal, no Esc ownership, no close arm —
+  the §10 row names no exit but the recovery itself. The root warning
+  banner (NFR-023) stays part of the replaced shell: §10's screen list
+  is exhaustive about what the recovery screen shows, and the banner is
+  the main window's posture. In mock/dev the probe never refuses (the
+  mock store is always healthy), so the shell-level flip is reachable
+  in tests through the facade seam stub (the App.spec root-banner
+  posture, a runtime stub, no module mocks) and the screen itself
+  through the DEV gallery.
+- _The screen's facts._ `data_dir` arrives as a prop from the shell's
+  EXISTING `app_info` read — app_info is designed to answer in recovery
+  mode (bindings.ts:36-45; D-049 publishes the DataRoot before the open
+  can fail), so one read serves both the banner and the screen. The
+  copies list fetches on mount through `db_backups_list` (the
+  ActivityDialog window posture: the screen fetches its own page),
+  rendered in the served order (newest first — both backends sort) with
+  the DTO's three facts (name/size/modified_utc, bindings.ts:2413-2430;
+  the kind stays readable from the name, never duplicated — D-049's DTO
+  ruling; the modified time renders through src/date's formatDateTime,
+  the ActivityDialog pattern). States: loading; the list; the honest
+  empty state (§10's own "pick a copy or an empty database" with no
+  copies on disk — the restore entry rests disabled, recreate and the
+  opener stay live); a failed list read renders the §7.10 envelope
+  through AppErrorAlert in the screen's own region (the D-308 panel
+  posture).
+- _Selection and the destructive pair._ The copies render as a radio
+  list (§10's "Pick a copy"); "Restore the selected copy" arms only
+  with a selection. BOTH destructive buttons confirm through the shared
+  ConfirmDialog renderer (T-150) via useDialog — NFR-021's own sentence
+  names the pair destructive and confirmed "on the recovery screen,
+  outside UI-010's list" (docs/spec.md:898); the confirmation copy
+  explains what will happen INCLUDING the preserve fact (the damaged
+  database is kept as `db-backups/pre-recovery-<UTC>.sqlite3` —
+  bindings.ts:62-69/72-77, D-049's preserve mechanics), NFR-021's
+  explanation duty. `app_open_data_folder` is NOT destructive (§10
+  confirms only the recovery pair; SEC-001 keeps the opener Rust-side —
+  bindings.ts:46-54): it sends immediately, no confirmation. Declining
+  a confirmation sends nothing and keeps the selection (retry stays
+  possible).
+- _Send posture._ One destructive send in flight (the T-173 latch
+  posture): both destructive buttons rest while any send is out; a
+  refusal renders the envelope in the screen's region, a fresh ask
+  clears it (the D-317 posture); a non-envelope rejection marks nothing
+  (the facade's `asAppErrorWire` quiet posture, src/ipc/index.ts:64-79);
+  a resolved send fires `recovered` exactly once.
+- _Post-success — the re-probe._ A resolved `db_restore_backup`/
+  `db_recreate` performs the hook's tail itself — `Db::open` over the
+  replaced path, the ERR-001 daily copy, `app.manage` — so the app
+  continues WITHOUT a restart (D-049's lifecycle tail). The screen
+  emits `recovered`; the shell re-runs the probe (the same
+  `store.load()`); a healthy probe flips the mode off and the shell
+  mounts again (the DEV seed reloads; in production the matrix data
+  wiring is the conversion card's). A post-resolution probe that still
+  refuses keeps the screen — the probe's fresh verdict outranks a
+  resolved promise.
+- _Mock posture — no new command arms._ The four recovery commands'
+  arms already serve exactly the real contracts (mock/commands.ts:
+  2623-2657): the list from the generated fixtures, the folder opener a
+  no-op, `db_recreate` a no-op, and `db_restore_backup` refusing an
+  unknown name with the typed `errors.validation` envelope naming
+  `name` — which IS the screen's failed-restore oracle: the spec stages
+  a copy, the screen renders it, the copy is then removed from the mock
+  state, and the send meets the stale-screen refusal the real command
+  answers for a vanished copy (E_VALIDATION, the D-049 validation
+  paragraph). The one additive piece is a driver,
+  `setMockDbBackups(list)`, staging the empty and the stale worlds (the
+  `setMockUpdateCheckVerdict` posture, mock/state.ts:991-1005). No
+  `db_recreate` failure latch: the mock has no disk to fail, the AC's
+  named envelope is the failed RESTORE, and the recreate refusal rides
+  the same ask/settle fold — recorded scoping, not an omission.
+- _DEV showcase._ The screen joins the gallery (screens.ts +
+  RecoveryShowcase.vue + dev.json keys) — the parity posture; the
+  showcase drives the same component the shell mounts and ignores
+  `recovered` (no owner listens there).
+- _i18n._ A new family file `src/locales/en/recovery.json` (the
+  per-feature split, D-207 ruling 3), registered in src/i18n/index.ts;
+  every UI string keyed (the `eunomia/no-raw-ui-text` rule); the
+  conditional shell adds no strings. Docs re-trued in the same change
+  (rule 11): manual-smoke.md §4's pending-surface sentence (the screen
+  exists at the component level over the mock IPC; the manual run
+  exercises the real hook + screen) and ARCHITECTURE.md's components
+  tree (the recovery family joins; the count moves).
+
+Tests (the AC's oracle — component tests over the REAL mock IPC):
++16 over the stash-measured base (1790/71 → 1806/72, the battery green
+on the base and on the tree) — RecoveryScreen.spec.ts NEW (12 pins):
+the served list renders with the fixtures' names/facts newest-first
+(the served order asserted against a fresh read, the size against the
+spec's own re-statement, the stamp through the shared formatter);
+choosing a copy and confirming sends `db_restore_backup` with exactly
+that copy's name (a capture facade spy); "Start with empty database"
+sends `db_recreate` after its confirmation; "Open data folder" sends
+`app_open_data_folder` with NO confirmation; the confirmations gate
+both destructive sends (decline sends nothing and keeps the
+selection); the one-in-flight latch (a gated send rests BOTH
+destructive buttons and the radios); the empty-copies state (the
+driver renders the honest line, the restore rests, the other two stay
+live); the failed-restore stale-screen refusal — the copy removed from
+the mock state between render and send, the REAL arm's E_VALIDATION
+envelope rendering in the screen's region with the refused name in the
+copyable params, the screen staying, a fresh ask clearing the stale
+envelope and the healed retry answering `recovered`; the failed-list
+envelope (the wire-shaped E_DISK_FULL stub); the non-envelope
+rejections marking nothing on BOTH arms (the list's fallback line, the
+send's quiet posture); the data-dir prop and its honest unavailable
+arm. App.spec.ts +4 over the facade seam (the root-banner stub
+posture): the NoDatabase probe replaces the shell (the three regions
+gone, the data-dir line from the app_info answer), a plain
+E_DB_LOCKED refusal keeps the shell, a non-envelope rejection keeps
+the shell, and the `recovered` emit re-probes healthy and reloads the
+DEV seed. THE TWO RE-TRUED PINS (the check-evasion audit's
+justification, tied to this card): the T-180/T-181 zero-command pins
+counted every session call against ZERO — the shell's landed startup
+probe IS a `projects_list` read, so both pins take the post-mount
+baseline and assert no FURTHER call (the oracle keeps its full
+strength: any filter- or toggle-driven call still reddens). Mock
+delta: `setMockDbBackups(list)` only — no command arm added, the
+mock's command set stays truthful (the four recovery arms already
+served the real contracts; the failed-restore envelope rides the REAL
+unknown-name refusal). Mutation battery M1–M11 (each red at exactly
+its named oracle, every restore cmp-verified from the pristine
+snapshot): M1 the restore confirmation skipped → the restore-gate
+pin; M2 the chosen name replaced by a constant → the send pin; M3 the
+`recovered` emit dropped → the four recovered-riding pins; M4 the
+empty state's resting restore unbound → the empty pin; M5 the
+predicate's os_kind diagnostic dropped (the code alone) → the
+plain-E_DB_LOCKED shell pin; M6 the in-flight latch unset → the latch
+pin; M7 the failed-list flag dropped → the envelope pin; M8 the
+fresh-ask clear dropped → the stale-refusal pin's clear assertion;
+M9 the shell re-probe dropped → the re-probe pin; M10 the send's
+quiet posture dropped (every rejection rendered) → the quiet pin; M11
+the post-recovery seed reload dropped → the re-probe pin's filter
+count ("expected 1 to be 9"). Checks all exit 0 on the final tree:
+pnpm lint (0 errors; 14 warnings, all the harness
+vue/one-component-per-file class in the parallel zones' spec files,
+none in this diff), pnpm format:check (after the prettier --write
+reflow of the new files), pnpm typecheck (one real error fixed on the
+way: the deferred promise's control-flow narrowing — a no-op default
+instead of `let x: Fn | null`), pnpm test (1806 passed / 72 files; no
+load-timeout flake this run). No cargo — the diff touches no Rust
+file. Docs re-trued (rule 11): manual-smoke.md §4's pending-surface
+sentence, ARCHITECTURE.md's components tree (the recovery family; the
+count re-counted honestly at 59 — the landed tree's own number) and
+its App.vue line, and the "Recovery mode" paragraph's closing
+boundary sentence. DEV showcase: the recovery screen joins the
+gallery (screens.ts, RecoveryShowcase.vue, the dev.json keys; the
+showcase drives the real screen and ignores `recovered`).
+Review rounds append to this entry and the commit message by amend.
+(T-219, D-330)
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 3×P2, 5×P3; the reviewer verified the tree clean and
+exactly one commit above the base, re-read the wire contracts against
+bindings/mock, re-read the Rust producers (`managed_db`, the setup
+hook's corrupt-only arm), ran the checks read-only — its one full-suite
+timeout in a foreign suite under load re-ran green in isolation, the
+recorded flake class; report /tmp/opencode/t-219/review-r1.md).
+DISPOSITIONS:
+
+- P2-1 TAKEN — the root banner rides BOTH branches: the reading that
+  kept it out ("§10's screen list is exhaustive") was an inference the
+  spec does not make, and the mode screen itself creates files (the
+  pre-recovery preserve, the fresh database) — exactly NFR-023's
+  warning surface. The recovery branch now mounts
+  RootWarningBanner above RecoveryScreen (the healthy branch's
+  placement pin untouched); the new shell pin drives the root arm
+  through the app_info seam stub and asserts the banner above the
+  screen. R1-M1 (the banner dropped from the branch) reddens exactly
+  it.
+- P2-2 TAKEN (the reviewer's fix-first finding) — the §11.3 layer
+  stayed live on the mode screen: the actions fired (Ctrl/Cmd+Shift+N
+  would open the OS folder picker from a database-less mode; the
+  window rows would set states that pop when the shell returns). The
+  fix gates EVERY seam through the shellAction wrapper reading
+  recoveryMode at fire time (the screen has no shortcut surface; the
+  §11.3 rows govern the main window — the F1 row's ungated stacking
+  semantics is a window-stack rule, and the mode screen has no Help
+  entry either; recorded). The new shell pin fires
+  Ctrl/Cmd+Shift+N / Ctrl/Cmd+N / Ctrl/Cmd+, through the window while
+  the mode screen is up: no pick, no dialogs. R1-M2 (the gate
+  removed) reddens exactly it.
+- P2-3 TAKEN in part, the redesign half DECLINED with cause — the
+  failed-restore refusal's rendered copy was generic ("A field or
+  value failed validation" / "Fix the invalid field, then save
+  again") and hid WHICH copy failed (the `name` param lives only in
+  the collapsed envelope; the alert's where-row knows path/project).
+  TAKEN: the screen-local refused-copy line renders the params' name
+  above the alert (the D-313-style bounded echo — the screen owns the
+  context), pinned in the stale-refusal pin; R1-M5 reddens it.
+  DECLINED: changing the shared alert's §10 action row (a
+  recovery-specific override in ERROR_ACTION_OVERRIDES or a new
+  message family) is the errors family's landed machinery, not this
+  card's zone — the same class T-354/D-313 round-1 P3-5 declined on
+  the shared-alert MVP posture; the envelope carries the params and
+  the screen's own line now answers "where". Reported as a follow-up
+  candidate for the errors family's owner.
+- P3-1 TAKEN — the still-refusing re-probe arm pinned: the stub keeps
+  refusing through `recovered`; the screen stays (the fresh verdict
+  outranks the resolved promise). R1-M3 (the verdict ignored, the
+  mode flipped unconditionally) reddens exactly it.
+- P3-2 TAKEN — the folder opener's rejection is a screen fact: the
+  catch lands the envelope in the action region (null stays silent —
+  the quiet posture), the opener-refusal pin; R1-M4 (the catch
+  dropped) reddens it.
+- P3-3 TAKEN — a refused restore re-reads the list: the vanished copy
+  leaves the radios and a no-longer-served selection clears (the
+  restore rests until a re-pick), pinned in the stale-refusal pin;
+  R1-M6 (the re-read dropped) reddens it.
+- P3-4 DECLINED with cause — the pre-flip shell flash (the shell
+  paints before the probe settles on a corrupt start): a probing
+  tri-state renders NOTHING on every healthy launch too — a blank
+  first paint on the happy path to shorten a rare corrupt case's
+  flash is the wrong trade, and the T-168 posture (the shell renders,
+  the async facts arrive when they arrive) is the landed house shape
+  every App.spec pin builds on. Recorded; the orchestrator may weigh
+  a follow-up card.
+- P3-5 TAKEN — manual-smoke §4's re-trued text overpromised: its pass
+  facts are observed on the matrix, whose production data rides the
+  conversion card; the dependency sentence added.
+- The size-oracle nit TAKEN — the fixture sizes never reach the byte
+  branch nor the u32 saturation fact: the size-arms pin stages the
+  wire DTO honestly (512 B, 1.5 MiB, u32::MAX → "4096.0 MiB",
+  bindings.ts:2406-2411's own documented display fact); R1-M7 (the
+  byte branch dropped) reddens it.
+
+The round-1 fix battery R1-M1…M7 each red at exactly its named pin,
+every restore cmp-verified (fresh pristine2 snapshots). Checks re-run
+all exit 0 on the fix tree: lint (0 errors; the same 14 tolerated
+warnings), format:check, typecheck, pnpm test 1811 passed / 72 files
+(base 1790/71 → +21: the three new shell pins, the opener pin, the
+size-arms pin, and the stale-refusal pin widened with the
+name-line/re-read assertions). No cargo — the diff touches no Rust
+file. Review round 2 appends to D-330 and the commit message by
+amend.
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 3×P3; the reviewer verified the scope
+(clean tree, exactly one commit above the base, no frozen-zone file
+touched, DECISIONS.md a single append-only hunk), re-ran the checks
+read-only — 1811/72 green at its review point, plus the i18n
+coverage suite — and verified EVERY round-1 fix landed AND correct
+against the sources, including the mount mechanism's soundness
+(`managed_db`, the setup hook's corrupt-only arm, the OpenerError
+exclusion from the recovery predicate); report
+/tmp/opencode/t-219/review-r2.md). DISPOSITIONS — all three findings
+TAKEN:
+
+- P3-1 TAKEN — the opener's catch assigned unconditionally: an
+  off-contract rejection could ERASE a rendered, still-valid refusal
+  (the quiet posture marks nothing, it does not clear). The guard
+  lands: a valid envelope REPLACES the region's content, an
+  off-contract one changes nothing. The D-317 fresh-intent clear stays
+  scoped to the destructive pair's own asks (whose handlers own it) —
+  the opener is a different action family and does not clear the
+  destructive refusal (the recorded reading; the reviewer's
+  parenthetical "clear at click time" declined as it would re-open the
+  exact erasure the finding names). The opener pin reworked to the
+  REAL wire form (see P3-3) with the survive-the-off-contract arm;
+  R2-M1 (the guard dropped) reddens exactly it.
+- P3-2 TAKEN — the post-refusal re-read was fire-and-forget while the
+  latch dropped: the re-arm window could re-send a doomed name. The
+  `reloading` gate holds the latch (the buttons and the radios rest on
+  `sendInFlight || reloading`) through the re-read; the new pin gates
+  `db_backups_list` with a deferred promise and asserts the pair
+  RESTING during the window and the fresh pick arming the restore
+  after it; R2-M2 (the gate dropped) reddens exactly it.
+- P3-3 TAKEN — the opener-refusal pin stubbed a fabricated
+  E_NO_WRITE_ACCESS envelope; the REAL opener failure is the D-037
+  fallback — E_DB_LOCKED with the `OpenerError` detail
+  (commands.rs:389-397, re-verified). The stub retuned to the wire
+  form and the region asserted against it; the diagnostic tag also
+  keeps the envelope distinct from the recovery verdict (the
+  predicate's `NoDatabase` key), which the pin's comment records. A
+  retune, not a code fix — its own truth is the suite's, no mutation.
+
+The round-2 fix battery R2-M1/M2 each red at exactly its named pin,
+every restore cmp-verified (fresh pristine3 snapshots). Checks re-run
+all exit 0 on the final tree: lint (0 errors; the 14 tolerated
+warnings), format:check, typecheck, pnpm test 1812 passed / 72 files
+(base 1790/71 → +22). No cargo — the diff touches no Rust file. The
+cycle is complete: ONE commit, TWO review rounds on two different
+models, every finding dispositioned. (T-219, D-330 — the record is
+closed.)

@@ -4,7 +4,8 @@
 // during the frontend skeleton work the texts live in per-feature
 // files under `src/locales/en/<feature>.json` (today `shell.json` for
 // the main-window shell, `matrix.json` for the matrix family,
-// `library.json` for the library family and `dev.json` for the
+// `library.json` for the library family, `recovery.json` for the
+// §10 recovery-mode screen (T-219) and `dev.json` for the
 // DEV-only gallery) and are merged into the one catalog here at load
 // time; the base `src/locales/en.json` keeps its T-142 content
 // untouched. When the skeleton phase ends, the per-feature files are
@@ -12,8 +13,9 @@
 // away. Today: `shell.json` (the main-window shell), `matrix.json`
 // (the matrix family), `library.json` (the library family),
 // `projects.json` (the projects family, T-366), `sync.json`,
-// `settings.json`, `activity.json`, `help.json` and `about.json` (the
-// service screens, T-367) and `dev.json` (the DEV-only gallery).
+// `settings.json`, `activity.json`, `help.json`, `about.json`
+// (the service screens, T-367), `recovery.json` (the recovery-mode
+// screen, T-219) and `dev.json` (the DEV-only gallery).
 // Key convention (UI-020's `project.settings.title` example): a nested
 // namespace per UI feature (`app.*` for the base catalog, `shell.*`
 // for the main-window shell, `dev.*` for the gallery, later
@@ -48,6 +50,7 @@ import settings from '../locales/en/settings.json'
 import activity from '../locales/en/activity.json'
 import help from '../locales/en/help.json'
 import about from '../locales/en/about.json'
+import recovery from '../locales/en/recovery.json'
 import dev from '../locales/en/dev.json'
 
 // The dev namespace serves only the DEV-only gallery (T-363): the
@@ -68,6 +71,7 @@ const catalog = {
   ...activity,
   ...help,
   ...about,
+  ...recovery,
   ...devMessages,
 }
 

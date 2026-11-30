@@ -222,8 +222,14 @@ Source: D-186, ARCHITECTURE.md's "Recovery mode" paragraph, spec §10's
 healthy launch runs. The IPC suite proves it over the mock runtime
 (`ipc_tests.rs`, the T-322 batteries); the one thing it cannot reach is
 the real `setup` hook's recovery-mode return followed by the real
-screen's command — this run. Pending the recovery screen (the
-recovery-UI task): until it lands, the item waits.
+screen's command — this run. The recovery screen landed (T-219): the
+frontend mounts it when its startup probe answers the recorded
+no-database envelope, the destructive pair confirms through the shared
+renderer, and a resolved action re-probes back into the main window.
+Dependency: the pass facts below are observed on the matrix, whose
+production data still rides the conversion card (T-212) — in a build
+without it the main window returns empty, and the item waits for that
+landing to be fully runnable.
 
 **Prepare.** App closed. A project with one assigned instruction,
 synced once — its unsynced-changes dot clear, no external-change mark.

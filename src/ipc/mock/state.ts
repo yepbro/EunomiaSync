@@ -120,6 +120,16 @@ export type MockState = {
   projects: MockProjectRow[]
   settings: SettingItem[]
   activity: ActivityEntryWire[]
+  /**
+   * The `db-backups/` copies (§7.10 `db_backups_list`, the §10
+   * recovery screen's list). Seeded per profile by the fixture
+   * generator (newest first); tests stage their own worlds — the
+   * empty folder, a copy that later vanishes — through
+   * `setMockDbBackups`. The real folder's contents change outside the
+   * app (ERR-001's daily copies, D-049's pre-recovery preserves), so
+   * a list that drifts between render and send is a REAL state the
+   * screen must survive, not a mock-only fiction.
+   */
   backups: DbBackupInfo[]
   /** The D-10 screen's rows (§6.2 `project_exclusions`), in wire shape. */
   exclusions: ExclusionEntry[]
@@ -1002,6 +1012,21 @@ export function setMockStartupUpdateStatus(status: UpdateStartupStatusWire): voi
  */
 export function setMockUpdateCheckVerdict(result: UpdateCheckResultWire | null): void {
   mockState().updateCheckVerdict = result
+}
+
+/**
+ * Drives the `db-backups/` listing the recovery screen reads (T-219):
+ * replaces the whole `db_backups_list` answer's source array. The
+ * empty array is the honest empty folder (the AC's empty-copies
+ * state); removing a SERVED copy between render and send stages the
+ * stale-screen world the real command answers with its typed
+ * `errors.validation` refusal (a copy that vanished — the failed
+ * restore's envelope the AC names). `resetMockState` restores the
+ * fixture list. The order is the caller's: the command sorts by
+ * `modified_utc` newest-first on serve, exactly like the real read.
+ */
+export function setMockDbBackups(backups: DbBackupInfo[]): void {
+  mockState().backups = backups
 }
 
 /**

@@ -121,6 +121,7 @@
 @import '../components/activity/activity.css';
 @import '../components/help/help.css';
 @import '../components/about/about.css';
+@import '../components/recovery/recovery.css';
 
 /* The frozen mock-up is not a source of utility candidates (see the
    header note above). */

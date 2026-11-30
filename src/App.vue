@@ -6,6 +6,15 @@
 // panel is visible at every window size (MAIN-025; T-148's absorbed
 // criterion).
 //
+// The shell is CONDITIONAL since T-219: the §10 recovery mode (the
+// E_DB_CORRUPT corrupt startup) replaces the whole column with the
+// recovery screen. The startup probe is the projects store's landed
+// load() — its refusal naming the recorded no-database envelope
+// (isRecoveryModeEnvelope, the facade) is the mode's verdict, sound
+// because D-049 leaves a live process only for the corrupt startup and
+// leaves it database-less; the screen's `recovered` emit re-probes and
+// a healthy probe brings the shell back (D-330 readings 1-2 and 6).
+//
 // No bulk IPC here: the skeleton phase renders the matrix's data on
 // the seed (src/dev/seed), which reaches the shell ONLY through the
 // DEV-guarded dynamic import below — in a production build the guard
@@ -85,11 +94,12 @@
 import { defineAsyncComponent, onMounted, provide, ref, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
-import { ipc } from './ipc'
+import { ipc, isRecoveryModeEnvelope } from './ipc'
 import AppToolbar from './components/shell/AppToolbar.vue'
 import MatrixFrame from './components/shell/MatrixFrame.vue'
 import RootWarningBanner from './components/shell/RootWarningBanner.vue'
 import SyncPanel from './components/shell/SyncPanel.vue'
+import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
 import AppErrorAlert from './components/AppErrorAlert.vue'
 import ConfirmDialog from './components/ui/ConfirmDialog.vue'
 import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue'
@@ -105,6 +115,7 @@ import type { AppSettingsResult } from './components/settings/AppSettingsDialog.
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
+import { useProjectsStore } from './stores/projects/store'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
 import { useDialog } from './components/ui/useDialog'
@@ -219,17 +230,37 @@ const openCreateInstruction = (): void => createDialog.show(undefined)
 const settingsDialog = useDialog<void, AppSettingsResult>()
 const openSettings = (): void => settingsDialog.show(undefined)
 
+// The §10 recovery mode (T-219): true while the startup probe's
+// refusal named the recorded no-database envelope — a live session
+// with NO managed database is exactly the E_DB_CORRUPT recovery state
+// (D-049: the corrupt startup is the only init failure that leaves the
+// process alive, database-less). While true, the recovery screen
+// replaces this whole shell — and the §11.3 layer below gates every
+// row off (the round-1 P2-2 fix: a combo firing on the mode screen
+// must not start a flow — the folder picker would open from a mode
+// that has no projects — nor set a window state that would pop the
+// moment the shell returns).
+const recoveryMode = ref(false)
+
 // The §11.3 dispatch (T-151): the layer owns the gate; this component
-// passes only the seams. The toolbar's template ref serves the search
-// seam (the input's focus is the toolbar's own expose).
+// passes only the seams. Every seam is gated by the recovery mode
+// above — the mode screen has no shortcut surface (the round-1 P2-2
+// fix). The toolbar's template ref serves the search seam (the input's
+// focus is the toolbar's own expose).
 const toolbar = useTemplateRef<InstanceType<typeof AppToolbar>>('toolbar')
+const shellAction =
+  (action: () => void): (() => void) =>
+  (): void => {
+    if (recoveryMode.value) return
+    action()
+  }
 useShortcuts({
   actions: {
-    search: () => toolbar.value?.focusSearch(),
-    addProject: startAddEntry,
-    openHelp,
-    newInstruction: openCreateInstruction,
-    openSettings,
+    search: shellAction(() => toolbar.value?.focusSearch()),
+    addProject: shellAction(startAddEntry),
+    openHelp: shellAction(openHelp),
+    newInstruction: shellAction(openCreateInstruction),
+    openSettings: shellAction(openSettings),
   },
 })
 
@@ -263,16 +294,33 @@ const assignments = shallowRef<AssignmentMatrix>({})
  */
 const runningAsRoot = ref(false)
 
-onMounted(async () => {
-  // The root warning's fact (T-168, NFR-023): the wire flag already
-  // carries the platform gate (D-266 reading 1). A failed fetch stays
-  // hidden — the shell must not break over a warning's fact, and the
-  // region-level error surface is T-157's wiring, not this card's.
-  try {
-    runningAsRoot.value = (await ipc.commands.appInfo()).running_as_root
-  } catch {
-    // Hidden stays the honest state: no fact, no warning.
-  }
+/**
+ * The data directory path (T-219, §10's first recovery fact): the same
+ * `app_info` read carries it, and the command answers in recovery mode
+ * too (bindings.ts:36-45 — D-049 publishes the DataRoot before the
+ * open can fail), so ONE read serves both the banner and the screen.
+ * Empty until it resolves; a failed read leaves it empty and the
+ * screen renders its own honest unavailable line.
+ */
+const dataDir = ref('')
+
+// The projects store (T-153): its landed load() is the startup probe's
+// read — `projects_list(null)`, a database-backed read whose
+// recovery-mode refusal is the recorded envelope (D-330 reading 1).
+// The healthy answer folds into the store's columns (the store's own
+// semantics); the matrix's real-data rendering stays the conversion
+// card's.
+const projectsStore = useProjectsStore()
+
+/** The startup/recovery probe: loads the store, reads the verdict. */
+async function checkRecoveryMode(): Promise<void> {
+  await projectsStore.load()
+  const error = projectsStore.loadError
+  recoveryMode.value = error !== null && isRecoveryModeEnvelope(error)
+}
+
+/** The DEV seed's one load (the DEV-only data the skeleton renders). */
+async function loadSeed(): Promise<void> {
   if (!import.meta.env.DEV) return
   const seed = await import('./dev/seed')
   projects.value = seed.projects
@@ -281,7 +329,43 @@ onMounted(async () => {
   dirtyProjects.value = seed.dirtyProjectCount
   library.value = seed.library
   assignments.value = seed.assignments
+}
+
+onMounted(async () => {
+  // The root warning's fact (T-168, NFR-023) and the recovery
+  // screen's path fact (T-219): one read, both facts. A failed fetch
+  // keeps both hidden — the shell must not break over a warning's
+  // fact, and the region-level error surface is T-157's wiring, not
+  // this card's.
+  try {
+    const info = await ipc.commands.appInfo()
+    runningAsRoot.value = info.running_as_root
+    dataDir.value = info.data_dir
+  } catch {
+    // Hidden stays the honest state: no fact, no warning.
+  }
+  // The recovery probe (T-219): the shell's first database-backed
+  // read. The verdict flips the whole shell; the probe's own failure
+  // posture (a busy lock, a wiring bug) is not the mode — the shell
+  // stays (the D-266 posture).
+  await checkRecoveryMode()
+  if (recoveryMode.value) return
+  await loadSeed()
 })
+
+/**
+ * The recovery screen's `recovered` (T-219, D-330 reading 6): the
+ * confirmed command resolved and manages the reopened database (the
+ * command performed the hook's tail — D-049), so re-probe: a healthy
+ * probe brings the shell back (the seed reloads in DEV); a probe that
+ * still refuses keeps the recovery screen — the fresh verdict
+ * outranks the resolved promise.
+ */
+async function onRecovered(): Promise<void> {
+  await checkRecoveryMode()
+  if (recoveryMode.value) return
+  await loadSeed()
+}
 
 // Row selection is the matrix card's behavior (bulk assignment, UI-010);
 // the skeleton renders the toolbar's selection cluster hidden at rest.
@@ -289,7 +373,23 @@ const SELECTED_ROWS = 0
 </script>
 
 <template>
-  <div class="app">
+  <!-- The §10 recovery mode (T-219): a corrupt startup's screen
+       REPLACES the shell (the mode-screen reading, D-330 reading 2) —
+       not a dialog; the §10 row names no exit but the recovery
+       itself. The screen receives the data directory path from the
+       mount's app_info read (answers in recovery mode too) and its
+       `recovered` emit re-probes: a healthy probe brings this shell
+       back. The probe's own refusal drives the flip — see
+       checkRecoveryMode above. The NFR-023 banner rides BOTH branches
+       (the round-1 P2-1 fix): the mode screen itself creates files
+       (the pre-recovery preserve, the fresh database), so the root
+       warning is a fact of this launch, not of one template branch. -->
+  <template v-if="recoveryMode">
+    <RootWarningBanner :running-as-root="runningAsRoot" />
+    <RecoveryScreen :data-dir="dataDir" @recovered="onRecovered()" />
+  </template>
+
+  <div v-else class="app">
     <h1 class="visually-hidden">{{ t('app.title') }}</h1>
 
     <!-- NFR-023 (T-168): the Linux root warning — the backend's

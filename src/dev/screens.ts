@@ -65,6 +65,7 @@ import ActivityShowcase from './showcases/ActivityShowcase.vue'
 import HelpRestShowcase from './showcases/HelpRestShowcase.vue'
 import HelpQueryShowcase from './showcases/HelpQueryShowcase.vue'
 import AboutShowcase from './showcases/AboutShowcase.vue'
+import RecoveryShowcase from './showcases/RecoveryShowcase.vue'
 /* The ui family (T-150): the shared confirmation renderer's two arms —
    the plain mode and the name-confirmation mode (one showcase each,
    the established pattern). */
@@ -225,6 +226,15 @@ export const screens: readonly Screen[] = [
     component: HelpQueryShowcase,
   },
   { id: 'about', title: 'About (UPD-005, REL-004)', component: AboutShowcase },
+  /* The §10 recovery-mode screen (T-219): the mode screen the shell
+     mounts instead of the main window on the corrupt startup's
+     NoDatabase verdict — its own gallery entry, the fixture-backed
+     list. */
+  {
+    id: 'recovery',
+    title: 'Recovery screen (§10 E_DB_CORRUPT)',
+    component: RecoveryShowcase,
+  },
   /* The ui family (T-150): the shared confirmation renderer (M1) —
      both arms, the gallery's demo copy over the payload. */
   {

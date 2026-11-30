@@ -59,7 +59,8 @@ export { IPC_MOCK_ENV } from './mode'
 export type { IpcBackendKind }
 // Wire types UI code may need (the AppError alert renders one; D-003:
 // components reach the contract through this facade, never bindings).
-export type { AppErrorWire, ErrorCode } from './contract'
+// DbBackupInfo: the recovery screen's row type (T-219).
+export type { AppErrorWire, ErrorCode, DbBackupInfo } from './contract'
 
 /**
  * Is this rejection the §7.10 envelope the contract promises? The
@@ -88,4 +89,23 @@ export function asAppErrorWire(value: unknown): AppErrorWire | null {
     paramsIsRecord
     ? (value as AppErrorWire)
     : null
+}
+
+/**
+ * Is this rejection the recovery-mode verdict — the no-database
+ * fallback `managed_db` answers for every database command when no `Db`
+ * is managed (`src-tauri/src/commands.rs`, the recorded D-037 fallback
+ * with the `NoDatabase` diagnostic)? The diagnostic tag decides, not
+ * the code: a plain `E_DB_LOCKED` (a busy lock past its retries) names
+ * no `NoDatabase` kind and is not the mode.
+ *
+ * A live session answering this envelope is exactly the §10
+ * `E_DB_CORRUPT` recovery mode: the corrupt startup is the only init
+ * failure that leaves the process alive, and it leaves NO database
+ * managed (D-049) — every other init failure keeps the D-027 abort.
+ * The recovery screen's entry probe (App.vue's startup read) checks
+ * this predicate on its refusal.
+ */
+export function isRecoveryModeEnvelope(error: AppErrorWire): boolean {
+  return error.code === 'E_DB_LOCKED' && error.details?.os_kind === 'NoDatabase'
 }
