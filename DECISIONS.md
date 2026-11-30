@@ -58811,3 +58811,66 @@ The mutation re-verified against the final pin: the invented sentence
 flipped back — the pin fails on both spellings; restored byte-clean
 (`cmp` identical), the pin green again. The fixes amended into the
 task's single commit.
+
+### D-368 — T-406: the dead `payload.backups` field drops from the 'projects.settings' dialog contract — D-308 reading 8's recorded follow-up closes, the contract re-pins through its `satisfies` + `useDialogs` typing, and the forced-seam comments true up — 2026-11-30
+
+Sources: card T-406 (the owner's triage narrowed the follow-up to the
+drop itself); the payload-honesty rule (D-289 — a payload member the
+window ignores is a lie in the payload); the forced-seam record (D-308
+reading 8 — both callers pinned `[]` while the field's zones were
+frozen); the contract and its pins (src/components/ui/app-dialogs.ts:37
+the import, :97-103 the payload, :120 the `satisfies`); the openers
+(src/App.vue:184-187; src/dev/showcases/SettingsSchemeShowcase.vue:86-88);
+the dialog's only payload reads (src/components/projects/ProjectSettingsDialog.vue:112-131 —
+`payload.project` alone); the tab's own page fetch
+(src/components/projects/SettingsBackupsTab.vue:91 —
+`backupsList({ project_id })` on mount; the T-164/D-308 reading 1 fact
+re-verified in the installed sources before the edit).
+
+FACT (rule 2, verified before the edit): at HEAD no code reads
+`payload.backups` — the dialog destructures only `.project`, the tab
+fetches its own page. The field has been dead weight since T-164: the
+T-160 window DID read it (`git show 9ac564d:src/components/projects/ProjectSettingsDialog.vue`
+line 350, `<SettingsBackupsTab :backups="payload.backups" />`), and
+T-164 (`5b4a102`) swapped the prop to `:project-id`. The drop is
+compile-safe by construction: a stale opener literal carrying
+`backups` fails vue-tsc with TS2353 (the excess-property check over
+`show(payload: Payload)`, useDialog.ts:42 through useDialogs.ts:69 and
+its factory — reproduced by the reviewer on a throwaway export of this
+exact commit, repo untouched).
+
+Checks (all exit 0, this worktree): `pnpm lint` (the three pre-existing
+MatrixCell.vue require-default-prop warnings, the file untouched),
+`pnpm format:check`, `pnpm typecheck`, `pnpm test` (87 files, 2283
+passed). Grep oracles (each empty): `backups:` over App.vue and
+SettingsSchemeShowcase.vue; `BackupRow` over app-dialogs.ts; any
+`backups:`-payload spelling over src/.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash; report
+/tmp/opencode/reviews/t-406/round-1.md — 0×P0, 0×P1, 3×P2, 2×P3).
+DISPOSITIONS:
+
+- _P2-1 TAKEN_ — the first-draft comments claimed "the window never
+  read it": a false history (the T-160 window read the field until
+  T-164, see the FACT above). Both comments now say the window
+  STOPPED reading it when the tab took over its own page (rule 11);
+  the showcase's duplicated own-page clause folded in the same edit
+  (the round's P3-2).
+- _P2-2 RECORDED, NOT TAKEN (zone)_ — src/dev/seed/types.ts:101-104
+  and :135-143 still say the type stays because "the payload contract
+  still carries the field (the frozen opener keeps passing it)" — a
+  live lie after this drop, but the seed module is OUTSIDE this card's
+  granted five-file zone (the brief's zone discipline outranks the
+  comment fix). The residual claims are recorded HERE instead of
+  silently edited; the comment true-up rides the seed owner's next
+  pass through the file.
+- _P2-3 TAKEN_ — this entry is the record.
+- _P3-1 RECORDED (follow-up)_ — `BackupRow` (src/dev/seed/types.ts:144)
+  is now a zero-importer exported type: D-308's reason for keeping it
+  ("it is the contract field's type") is gone. Its deletion is the
+  seed owner's cleanup (the T-213 seed-retirement class), not this
+  card's.
+
+Checks re-run green after the fixes (all exit 0): `pnpm lint`,
+`pnpm format:check`, `pnpm typecheck`, `pnpm test` (87 files, 2283
+passed). The fixes amended into the task's single commit.

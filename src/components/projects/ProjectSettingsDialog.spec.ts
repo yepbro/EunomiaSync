@@ -97,7 +97,7 @@ const mountWindow = (
     AppDialogs['projects.settings']['payload'],
     AppDialogs['projects.settings']['result']
   >()
-  dialog.show({ project: facts, backups: [] })
+  dialog.show({ project: facts })
   const wrapper = mount(ProjectSettingsDialog, {
     props: { dialog },
     global: { plugins: [i18n, pinia] },

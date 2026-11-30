@@ -71,9 +71,10 @@
 //   header / App.vue (the consumer wiring is D-304 reading 6's
 //   recorded follow-up) — so the added-flow opener (App.vue,
 //   ./settings-facts) and the DEV showcase build today's payloads.
-//   The payload's `backups` field is a recorded forced seam (D-308
-//   reading 8): the window no longer reads it; the contract and the
-//   frozen opener keep it until the App.vue owner drops it.
+//   The payload carries the facts only: the former `backups` field
+//   is dropped (D-308 reading 8's recorded follow-up) — the window
+//   stopped reading it when the tab took over its own page (T-164,
+//   above).
 import { computed, reactive, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'

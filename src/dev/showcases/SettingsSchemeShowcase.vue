@@ -9,9 +9,9 @@
 // so the tab answers the mock's typed unknown-id refusal in its
 // panel — the refusal arm is part of the UI this gallery shows (the
 // parity posture this showcase has carried since T-160's Save). The
-// payload's `backups` field is the recorded forced seam (D-308
-// reading 8): the window no longer reads it; the contract and the
-// frozen opener keep it until the App.vue owner drops it.
+// payload carries the facts only: the former `backups` field is
+// dropped (D-308 reading 8's recorded follow-up) — the window
+// stopped reading it when the tab took over its own page (T-164).
 //
 // The payload is built through the T-160 settings view-model: the
 // seed's demo hex colors map onto the DB-040 members by INDEX
@@ -85,10 +85,6 @@ const dialog = useDialog<
 >()
 dialog.show({
   project: factsOf(project.value),
-  // The contract's legacy field (D-308 reading 8): the window no
-  // longer reads it; both callers pass the empty array until the
-  // App.vue owner drops the field.
-  backups: [],
 })
 </script>
 

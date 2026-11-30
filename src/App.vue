@@ -184,7 +184,6 @@ const {
   openSettings: (added) => {
     void dialogs.open('projects.settings', {
       project: settingsFactsFromAdded(added),
-      backups: [],
     })
   },
 })

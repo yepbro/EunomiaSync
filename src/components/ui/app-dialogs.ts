@@ -34,7 +34,7 @@ import ExcludedPathsDialog from '../projects/ExcludedPathsDialog.vue'
 import ProjectSettingsDialog from '../projects/ProjectSettingsDialog.vue'
 import type { Dialog } from './useDialog'
 import type { Dialogs } from './useDialogs'
-import type { ArchivedProject, BackupRow } from '../../dev/seed'
+import type { ArchivedProject } from '../../dev/seed'
 import type { ProjectSettingsFacts } from '../projects/settings-facts'
 
 /** The five windows' payload→result contracts, keyed by kind. */
@@ -93,11 +93,14 @@ export interface AppDialogs {
    * palette and the base-file list are deliberately absent: both are
    * FIXED vocabularies (project-colors' members, settings-facts'
    * PROJECT_BASE_FILES), not per-opening data — a caller list the
-   * window silently ignored would be a lie in the payload. */
+   * window silently ignored would be a lie in the payload. The
+   * backups page is not per-opening data either: the Backups tab
+   * reads its own page through the paged `backups_list` (T-164) —
+   * the payload's former `backups` field is dropped (D-308 reading
+   * 8's recorded follow-up). */
   'projects.settings': {
     payload: {
       readonly project: ProjectSettingsFacts
-      readonly backups: readonly BackupRow[]
     }
     result: 'save' | 'cancel' | 'close'
   }
