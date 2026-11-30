@@ -24,6 +24,8 @@ import { computed, defineComponent, provide } from 'vue'
 import MatrixCell from './MatrixCell.vue'
 import { i18n } from '../../i18n'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
+import { useDialogs } from '../ui/useDialogs'
+import { appDialogComponents, type AppDialogs } from '../ui/app-dialogs'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import { ipc } from '../../ipc'
@@ -1620,5 +1622,261 @@ describe('the eye toggles the popover and the payload carries the fetch ids (T-3
     // The layer never opened: the state is untouched.
     expect(wrapper.find('.variants-popover').exists()).toBe(false)
     expect(wrapper.find('.cell-icon--eye').attributes('aria-expanded')).toBe('false')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The per-project custom flow (T-188, MAIN-007, UI-010, S5, D-355):
+// the "+" and the edit icon open the app-level `library.editor`
+// dialog's custom mode (the TEXT-FIELD-ONLY shape — one textarea, no
+// name fields, no variant list, no MAIN-034 radio), the custom Save
+// carries `assignment_set_custom` (the dialog spec pins the send, this
+// battery pins the ENTRY over the real dialog mount), and the delete
+// icon asks (UI-010) and the confirmed send returns the ACTIVE main
+// (the fold lands it). The card's AC decomposes here: the "+" opens
+// THAT editor (the mount is real — the component stack from App.vue's
+// posture), the structural pins live in the dialog battery.
+// ---------------------------------------------------------------------------
+
+/**
+ * The flow harness (the App.vue posture): the ONE dialogs owner plus
+ * the ONE actions owner carrying it, the cell inside the scope, and
+ * the open stack rendered — a real click opens the REAL window.
+ */
+const DialogHostHarness = defineComponent({
+  components: { MatrixCell },
+  props: {
+    row: { type: Object, required: true },
+    project: { type: Object, required: true },
+    assignment: { type: Object, required: true },
+    instructionId: { type: String, required: true },
+    projectId: { type: String, required: true },
+  },
+  setup() {
+    const dialogs = useDialogs<AppDialogs>(appDialogComponents)
+    provide(matrixActionsKey, createMatrixActions(dialogs))
+    return { openDialogs: dialogs.current }
+  },
+  template:
+    '<div><MatrixCell :row="row" :project="project" :assignment="assignment" ' +
+    ':instruction-id="instructionId" :project-id="projectId" />' +
+    '<component :is="entry.component" v-for="entry in openDialogs" ' +
+    ':key="entry.uid" :dialog="entry.dialog" /></div>',
+})
+
+describe('the custom flow opens the editor and clears with confirmation (T-188, over the REAL mock)', () => {
+  beforeEach(() => {
+    pinia = createPinia()
+    setActivePinia(pinia)
+    resetMockState(TOGGLE_PROFILE)
+  })
+
+  /** The world with the served ids, both stores loaded — the live
+   *  cell's own facts (the display names the dialog titles with come
+   *  from the SERVED rows, the payload's instructionId/projectId
+   *  address them). */
+  async function customWorld(): Promise<{
+    ids: { instructionId: string; projectId: string; mainVariantId: string }
+    servedInstructionName: string
+    servedProjectName: string
+  }> {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const state = mockState()
+    const served = state.library.find(
+      (item): item is MockLibraryRow & { kind: 'instruction' } =>
+        item.id === toggleWorld().instructionId,
+    )
+    if (!served) throw new Error('world has no served instruction row')
+    return {
+      ids: toggleWorld(),
+      servedInstructionName: served.title,
+      servedProjectName: state.projects.find((candidate) => candidate.state === 'active')!.name,
+    }
+  }
+
+  const mountFlow = (
+    assignment: Assignment,
+    ids: { instructionId: string; projectId: string },
+    row: LibraryInstruction = instruction,
+  ): VueWrapper =>
+    track(
+      mount(DialogHostHarness, {
+        props: {
+          row,
+          project: project(),
+          assignment,
+          instructionId: ids.instructionId,
+          projectId: ids.projectId,
+        },
+        global: { plugins: [pinia, i18n] },
+        attachTo: document.body,
+      }),
+    )
+
+  it('the "+" on an unassigned cell opens the TEXT-FIELD-ONLY custom editor (MAIN-007, S5)', async () => {
+    const { ids, servedInstructionName, servedProjectName } = await customWorld()
+    const wrapper = mountFlow(NONE, ids)
+
+    await wrapper.find('.cell-icon--add').trigger('click')
+    await flushPromises()
+
+    // The app-level window mounted (the REAL InstructionEditorDialog).
+    const editor = document.querySelector('.modal.modal-xl')
+    expect(editor).not.toBeNull()
+    // The TEXT-FIELD-ONLY shape: one textarea, no name fields, no
+    // variant list, no MAIN-034 radio pair (T-357's).
+    expect(wrapper.findAll('textarea')).toHaveLength(1)
+    expect(wrapper.findAll('input[type="text"]')).toHaveLength(0)
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0)
+    expect(wrapper.findAll('.ie-variant-item')).toHaveLength(0)
+    // The payload's ids address the SERVED rows; the title names them.
+    expect(wrapper.find('.modal-xl h2').text()).toContain(servedProjectName)
+    expect(wrapper.find('.modal-xl h2').text()).toContain(servedInstructionName)
+    // An empty draft — no prefill (the store serves no custom text;
+    // D-355 reading 2).
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('the edit icon on a custom cell opens the same editor (the custom pair arms)', async () => {
+    const { ids, servedProjectName } = await customWorld()
+    const store = useLibraryStore()
+    await store.setAssignmentCustom(ids.projectId, ids.instructionId, 'Stored text.', 'replace')
+    const wrapper = mountFlow(CUSTOM, ids)
+
+    await wrapper.find('.cell-icon--edit').trigger('click')
+    await flushPromises()
+
+    // The same CUSTOM window (the round-1 P3-4 fix: the shape alone
+    // would pass an instruction-mode mutant — the title names the
+    // project, and the name fields are absent).
+    expect(wrapper.findAll('textarea')).toHaveLength(1)
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0)
+    expect(wrapper.findAll('input[type="text"]')).toHaveLength(0)
+    expect(wrapper.find('.modal-xl h2').text()).toContain(servedProjectName)
+  })
+
+  it('the seed world (no served ids) keeps the "+" inert — no editor, no throw', async () => {
+    const wrapper = mountCell(CUSTOM)
+
+    await wrapper.find('.cell-icon--add').trigger('click')
+    await wrapper.find('.cell-icon--edit').trigger('click')
+    await wrapper.find('.cell-icon--delete').trigger('click')
+    await flushPromises()
+
+    // The id seam returns before the actions owner is touched: no
+    // window opened, no confirmation, nothing on the wire.
+    expect(document.querySelector('.modal.modal-xl')).toBeNull()
+    expect(wrapper.find('.modal').exists()).toBe(false)
+  })
+
+  it('the delete icon asks (UI-010); cancel drops the ask and sends nothing', async () => {
+    const { ids } = await customWorld()
+    const store = useLibraryStore()
+    await store.setAssignmentCustom(ids.projectId, ids.instructionId, 'Stored text.', 'replace')
+    const wireSpy = vi.spyOn(ipc.commands, 'assignmentSetCustom')
+    const wrapper = mountFlow(CUSTOM, ids)
+
+    await wrapper.find('.cell-icon--delete').trigger('click')
+    await flushPromises()
+
+    // The confirmation names the consequence (NFR-021) in the danger
+    // tone — the stored text has no way back.
+    expect(wrapper.find('.modal-error, .modal .modal-actions').exists()).toBe(true)
+    const confirm = wrapper.findAll('button').find((b) => b.text() === 'Delete')
+    const cancel = wrapper.findAll('button').find((b) => b.text() === 'Cancel')
+    expect(confirm).toBeDefined()
+    expect(cancel).toBeDefined()
+    expect(confirm!.classes()).toContain('btn-danger')
+
+    await cancel!.trigger('click')
+    await flushPromises()
+
+    expect(wireSpy).not.toHaveBeenCalled()
+    // The cell keeps its custom text.
+    expect(store.cellFor(ids.instructionId, ids.projectId).state).toBe('custom')
+  })
+
+  it('the Escape close sends nothing either (the canonical close arm, the T-182 mirror)', async () => {
+    const { ids } = await customWorld()
+    const store = useLibraryStore()
+    await store.setAssignmentCustom(ids.projectId, ids.instructionId, 'Stored text.', 'replace')
+    const wireSpy = vi.spyOn(ipc.commands, 'assignmentSetCustom')
+    const wrapper = mountFlow(CUSTOM, ids)
+
+    await wrapper.find('.cell-icon--delete').trigger('click')
+    await flushPromises()
+    // BaseModal's owned key flow: Esc on the topmost dialog closes it
+    // with the canonical 'close' — the verdict check must drop the
+    // ask and send nothing (the round-1 P2-2 fix).
+    const target = document.activeElement ?? document.body
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+
+    expect(wireSpy).not.toHaveBeenCalled()
+    expect(store.cellFor(ids.instructionId, ids.projectId).state).toBe('custom')
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('the confirmed delete sends assignment_set_custom(null) — the ACTIVE main returns (MAIN-007)', async () => {
+    const { ids } = await customWorld()
+    const store = useLibraryStore()
+    await store.setAssignmentCustom(ids.projectId, ids.instructionId, 'Stored text.', 'replace')
+    const real = ipc.commands.assignmentSetCustom.bind(ipc.commands)
+    const calls: unknown[][] = []
+    vi.spyOn(ipc.commands, 'assignmentSetCustom').mockImplementation(
+      async (projectId, instructionId, content, mode, options) => {
+        calls.push([projectId, instructionId, content, mode])
+        return real(projectId, instructionId, content, mode, options)
+      },
+    )
+    const wrapper = mountFlow(CUSTOM, ids)
+
+    await wrapper.find('.cell-icon--delete').trigger('click')
+    await flushPromises()
+    const confirm = wrapper.findAll('button').find((b) => b.text() === 'Delete')
+    await confirm!.trigger('click')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state !== 'custom')
+
+    // The clear arm verbatim: content null, mode null.
+    expect(calls).toEqual([[ids.projectId, ids.instructionId, null, null]])
+    // The fold: the cell's assignment is the active MAIN again.
+    const cell = store.cellFor(ids.instructionId, ids.projectId)
+    expect(cell.state).toBe('main')
+    expect(cell.state === 'main' ? cell.variantId : null).toBe(ids.mainVariantId)
+  })
+
+  it('an extend cell deletes through the same confirmation — the main returns, not the base (D-355 reading 3)', async () => {
+    // The extend world is unreachable through today's UI (the seed
+    // carries none; the served grid is T-212's) — built through the
+    // mock's own command; the pin guards the store/wire contract.
+    // The base is deliberately NOT the main (a variant target first,
+    // the extend over it): a base-equal-main world would pass a
+    // base-restoring mutant too (the round-1 P2-1 fix).
+    const { ids } = await customWorld()
+    const store = useLibraryStore()
+    const state = mockState()
+    const alt = state.library
+      .find(
+        (item): item is MockLibraryRow & { kind: 'instruction' } => item.id === ids.instructionId,
+      )!
+      .variants.find((variant) => variant.isMain === false && variant.state === 'active')!
+    await store.setAssignment(ids.projectId, ids.instructionId, true, alt.id)
+    await store.setAssignmentCustom(ids.projectId, ids.instructionId, 'Supplement.', 'extend')
+    const wrapper = mountFlow(EXTEND, ids)
+
+    await wrapper.find('.cell-icon--delete').trigger('click')
+    await flushPromises()
+    const confirm = wrapper.findAll('button').find((b) => b.text() === 'Delete')
+    await confirm!.trigger('click')
+    await settleUntil(() => store.cellFor(ids.instructionId, ids.projectId).state !== 'custom')
+
+    const cell = store.cellFor(ids.instructionId, ids.projectId)
+    expect(cell.state).toBe('main')
+    expect(cell.state === 'main' ? cell.variantId : null).toBe(ids.mainVariantId)
+    // The discriminating arm: the extend's base (the alternative) did
+    // NOT survive the clear — the wire assigns the ACTIVE MAIN.
+    expect(cell.state === 'main' ? cell.variantId : null).not.toBe(alt.id)
   })
 })

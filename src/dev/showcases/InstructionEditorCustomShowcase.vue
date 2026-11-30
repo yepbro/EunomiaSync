@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // DEV showcase (T-365; store-driven since T-193): the instruction
-// editor in the per-project custom mode (MAIN-007, MAIN-034) — the
-// .ie-custom window: the variant list and the name fields hidden, the
-// replace/extend radio group shown. The data mirrors the demo's
-// custom-cell ADD flow (app.js 2680–2692): the cell's replace draft
-// starts as the base variant's text (read through the editor's own
-// `variant_get`), and the "Appended after" label names the instruction
-// and base variant the supplement appends to.
+// editor in the per-project custom mode (MAIN-007) — the
+// TEXT-FIELD-ONLY window since T-188 (D-355 reading 1): the variant
+// list and the name fields unmounted, the MAIN-034 radio pair is
+// T-357's. The payload seeds the field through its `customText`
+// member (the contract's prefill arm — a live opener passes none
+// until T-357's prefill read lands; this showcase demonstrates the
+// member, not the live entry's empty-draft shape).
 import { onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
@@ -14,12 +14,14 @@ import InstructionEditorDialog from '../../components/library/InstructionEditorD
 import { useDialog } from '../../components/ui/useDialog'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
 import { useLibraryStore } from '../../stores/library/store'
+import { useProjectsStore } from '../../stores/projects/store'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
 const library = useLibraryStore()
+const projects = useProjectsStore()
 
 const dialog = useDialog<
   AppDialogs['library.editor']['payload'],
@@ -27,7 +29,7 @@ const dialog = useDialog<
 >()
 
 onMounted(async () => {
-  await library.load()
+  await Promise.all([library.load(), projects.load()])
   const row = library.rows.find((candidate) => candidate.kind === 'instruction')
   if (row === undefined || row.kind !== 'instruction') {
     throw new Error('showcase fixture drift: the world holds no instruction row')
@@ -36,11 +38,16 @@ onMounted(async () => {
   if (main === undefined) {
     throw new Error('showcase fixture drift: the instruction row holds no main variant')
   }
+  const project = projects.columns[0]
+  if (project === undefined) {
+    throw new Error('showcase fixture drift: the world holds no project column')
+  }
   const base = await ipc.commands.variantGet(main.id)
   dialog.show({
     instructionId: row.id,
+    projectId: project.id,
     mode: 'custom',
-    projectName: 'quotameter',
+    projectName: project.name,
     customText: base.content,
     customBaseLabel: `${row.title} — ${base.name}`,
   })

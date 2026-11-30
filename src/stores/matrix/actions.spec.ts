@@ -22,6 +22,11 @@ import {
   type MatrixActions,
 } from './actions'
 import { useLibraryStore } from '../library/store'
+import { useProjectsStore } from '../projects/store'
+import { mockState, resetMockState } from '../../ipc/mock/state'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
+import type { AppDialogs } from '../../components/ui/app-dialogs'
+import type { Dialogs } from '../../components/ui/useDialogs'
 
 const mounted: VueWrapper[] = []
 
@@ -79,10 +84,15 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
 
 /** The actions whose behavior cards landed (T-173's toggle pair, D-314;
  *  T-184's column bulk pair, D-324; T-182's row hide/restore pair,
- *  D-334; T-196's heading delete, D-341) — live sends, no longer
- *  stubs; the loudness pin skips them. Action names are unique across
- *  sections (the SECTIONS listing above), so the flat set is the skip
- *  list. */
+ *  D-334; T-196's heading delete, D-341; T-188's custom-text clear,
+ *  D-355) — live sends, no longer stubs; the loudness walk skips
+ *  them. Action names are unique across sections (the SECTIONS listing
+ *  above), so the flat set is the skip list. `openCustomEditor` stays
+ *  IN the walk deliberately (T-188): its no-provider throw carries the
+ *  same path prefix, so the walk stays green while still pinning the
+ *  loudness rule at both layers — wired, it throws only outside the
+ *  dialogs provider.
+ */
 const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'assignVariant',
   'removeAssignment',
@@ -91,6 +101,7 @@ const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'hide',
   'restore',
   'deleteHeading',
+  'clearCustomText',
 ])
 
 describe('createMatrixActions (the shape)', () => {
@@ -232,6 +243,114 @@ describe('the wired header bulk actions send through the library store', () => {
     const actions = createMatrixActions()
     expect(() => actions.header.assignAllVisible('project-1', [])).not.toThrow()
     expect(() => actions.header.clearColumn('project-1', [])).not.toThrow()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The cell custom pair's wiring (T-188, D-355 reading 3): the editor
+// entry opens the app-level `library.editor` dialog's custom mode
+// through the dialogs owner `createMatrixActions` takes (the payload
+// built from the ids — the project name from the projects store, no
+// customText: the store serves no custom text, the prefill is
+// T-357's); the confirmed delete sends `assignment_set_custom`'s
+// clear arm (content null — the wire assigns the active main back).
+// The store resolves lazily at fire time, so the owner still CREATES
+// bare and the no-provider editor call is the loud wiring throw.
+// ---------------------------------------------------------------------------
+
+/** A small served world: enough rows for one instruction-project
+ *  pair (the payload pin's names come from the first row/column). */
+const CUSTOM_PROFILE: FixtureProfile = {
+  seed: 22,
+  projects: 3,
+  instructions: 2,
+  headings: 1,
+  assignments: 0,
+  archivedProjects: 0,
+  variantsPerInstruction: 2,
+  exclusions: 0,
+}
+
+/** A fake dialogs owner — only `open` rides the MatrixDialogOpener
+ *  contract; the recorded calls are the pin's observables. */
+function fakeDialogs(): Dialogs<AppDialogs> & { open: ReturnType<typeof vi.fn> } {
+  const open = vi.fn(() => Promise.resolve('save' as const))
+  return { open, current: { value: [] } } as unknown as Dialogs<AppDialogs> & {
+    open: ReturnType<typeof vi.fn>
+  }
+}
+
+describe('the wired cell custom pair (T-188, D-355 reading 3)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('clearCustomText → setAssignmentCustom(projectId, instructionId, null, null) — the clear arm', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'setAssignmentCustom').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    void actions.cell.clearCustomText('instruction-1', 'project-1')
+    expect(spy).toHaveBeenCalledTimes(1)
+    // The deliberate swap rides the pin, never a caller's memory (the
+    // D-314 reading-2 order posture): the action takes (instructionId,
+    // projectId), the store (projectId, instructionId).
+    expect(spy.mock.calls[0]).toEqual(['project-1', 'instruction-1', null, null])
+  })
+
+  it('clearCustomText never rejects on a wire refusal — the WriteOutcome quiet posture', async () => {
+    const store = useLibraryStore()
+    vi.spyOn(store, 'setAssignmentCustom').mockResolvedValue({
+      ok: false,
+      error: { code: 'E_VALIDATION', message_key: 'errors.validation', params: {}, details: null },
+    })
+    const actions = createMatrixActions()
+    await expect(
+      actions.cell.clearCustomText('instruction-1', 'project-1'),
+    ).resolves.toBeUndefined()
+  })
+
+  it('openCustomEditor opens library.editor in the custom mode — the payload carries the ids and the served project name', async () => {
+    resetMockState(CUSTOM_PROFILE)
+    const projects = useProjectsStore()
+    await projects.load()
+    const state = mockState()
+    const project = state.projects.find((candidate) => candidate.state === 'active')!
+    const dialogs = fakeDialogs()
+    const wired = createMatrixActions(dialogs)
+    void wired.cell.openCustomEditor('instruction-9', project.id)
+    expect(dialogs.open).toHaveBeenCalledTimes(1)
+    expect(dialogs.open).toHaveBeenCalledWith('library.editor', {
+      instructionId: 'instruction-9',
+      projectId: project.id,
+      mode: 'custom',
+      projectName: project.name,
+    })
+  })
+
+  it('openCustomEditor without the dialogs owner is a loud wiring throw', () => {
+    const actions = createMatrixActions()
+    expect(() => actions.cell.openCustomEditor('instruction-1', 'project-1')).toThrow(
+      'MatrixActions.cell.openCustomEditor outside the app dialogs provider',
+    )
+  })
+
+  it('openCustomEditor against an unloaded projects store is a loud wiring throw', () => {
+    resetMockState(CUSTOM_PROFILE)
+    const actions = createMatrixActions(fakeDialogs())
+    expect(() => actions.cell.openCustomEditor('instruction-1', 'project-1')).toThrow(
+      'MatrixActions.cell.openCustomEditor: no project column has this id',
+    )
+  })
+
+  it('the clear arm sits in the loudness walk skip list — the restored-stub drift pin (the D-341 form)', () => {
+    // The drift pin: a restored clearCustomText stub reddens the
+    // wiring test above (the spy would not be called); THIS pin names
+    // the walk contract its comment describes — the clear arm must
+    // stay in the wired set the loudness walk skips, or the walk
+    // throws at it again. (The provider-throw arm is the previous
+    // test's own — not duplicated here, the round-1 P3-6 disposition;
+    // the constant self-check is the landed D-341 idiom.)
+    expect(WIRED_ACTIONS.has('clearCustomText')).toBe(true)
   })
 })
 

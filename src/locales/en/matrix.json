@@ -70,6 +70,12 @@
       "edit": "Edit the custom instruction — {instruction} — {project}",
       "editExtend": "Edit the custom instruction (supplements {variant}) — {instruction} — {project}",
       "delete": "Delete the custom instruction — {instruction} — {project}",
+      "deleteConfirm": {
+        "title": "Delete custom instruction",
+        "message": "The per-project custom text will be deleted; the cell assigns the main variant back.",
+        "confirm": "Delete",
+        "cancel": "Cancel"
+      },
       "extendMarkTitle": "Supplements {variant} — appended after the library variant text"
     },
     "bulk": {

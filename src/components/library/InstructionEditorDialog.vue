@@ -7,12 +7,15 @@
 // (the app-level registry's 'library.editor' kind: the "+" cell opens
 // it in the custom mode, the library edit in the instruction mode),
 // size xl. Two-pane window: the variant list on the left
-// (EditorVariantList), the name fields, the custom-mode radio group
-// and the Edit/Preview tabs on the right. Two modes (the payload's
-// `mode`): 'instruction' — the library edit, the full two-pane
-// window; 'custom' — the per-project custom editor of MAIN-007, where
-// the mock-up's .ie-custom class hides the variant list and the name
-// fields and shows the MAIN-034 replace/extend radio group.
+// (EditorVariantList), the name fields and the Edit/Preview tabs on
+// the right. Two modes (the payload's `mode`): 'instruction' — the
+// library edit, the full two-pane window; 'custom' — the per-project
+// custom editor of MAIN-007 (T-188), the TEXT-FIELD-ONLY shape the
+// requirement states: the variant list and the name fields do not
+// mount, and the MAIN-034 replace/extend radio group is T-357's
+// (D-355 reading 1 — the skeleton's static block was removed here;
+// leaving it visible while this card's send pins `replace` would let
+// the user pick extend and silently store a replace cell).
 //
 // The data source is the LIBRARY STORE (T-193, D-290 reading 1): the
 // payload names the instruction's id, the variant list derives from
@@ -41,8 +44,17 @@
 // BaseModal's error region (UI-011). A successful save re-keys the
 // drafts to the stored truth (the folded title; the variant's stored
 // body through the same `variant_get` read) and closes with 'save'.
-// The custom mode's Save keeps the skeleton's semantics — its save is
-// `assignment_set_custom`, another family's card (D-296 reading 2).
+// THE CUSTOM MODE'S SAVE (T-188, MAIN-007, D-355 reading 2): the
+// dirty-gated `assignment_set_custom` through the store — the text
+// stored in the assignment itself, no variant reference (§6.2,
+// replace mode; the mode pair is T-357's) — closing with 'save' on
+// the fold; an untyped save (no dirty text) sends nothing (an
+// existing cell's stored text survives the open-and-close), a
+// refused send surfaces in the error region (the `custom_text`
+// vocabulary is unfielded, D-296 reading 3) and the window stays
+// open. The editor opens on an EMPTY draft: the store serves no
+// custom text (D-187; no read command exists), the prefill read is
+// T-357's own UI task (types.ts' recorded defer).
 //
 // Closing with unsaved changes confirms (UI-003): Esc runs BaseModal's
 // owned guard (`beforeClose`), the Cancel button the same flow with
@@ -137,7 +149,6 @@ const { t } = useI18n()
 const library = useLibraryStore()
 
 const titleId = useId()
-const modeLabelId = useId()
 
 /** The window's payload (the dialog is mounted only while open). */
 const payload = computed((): AppDialogs['library.editor']['payload'] => {
@@ -145,6 +156,16 @@ const payload = computed((): AppDialogs['library.editor']['payload'] => {
   if (value === null) throw new Error('InstructionEditorDialog mounted while not open')
   return value
 })
+
+// The custom mode's save target rides the payload (T-188): a custom
+// opening without it is a wiring bug the same breath the window mounts
+// — the earliest observable moment (the cell's own id-pair guards,
+// D-314 reading 3). The instruction mode carries none.
+if (props.dialog.payload?.mode === 'custom' && props.dialog.payload.projectId === undefined) {
+  throw new Error(
+    'InstructionEditorDialog: the custom mode carries no projectId — the custom save target',
+  )
+}
 
 /**
  * The instruction row the payload addresses — the variant facts'
@@ -295,10 +316,11 @@ watch([nameDraft, variantNameDraft, textDraft], () => {
 /**
  * Seeds the drafts for a selection: the name from the row (served by
  * the tree), the text cleared until the fetch lands, the refusals and
- * the error region cleared. In the custom mode the text is the
- * payload's stored custom text (MAIN-007) — not a variant body; the
- * selection machinery (and its variant_get read) idles while the list
- * is hidden, so the custom mode returns before ANY draft moves.
+ * the error region cleared. In the custom mode nothing mounts of the
+ * selection machinery (the list and the fields are the instruction
+ * mode's panes), so the custom mode returns before ANY draft moves —
+ * the payload's stored custom text (MAIN-007) stays the field's
+ * baseline.
  */
 function seedDrafts(id: string): void {
   if (payload.value.mode === 'custom') return
@@ -566,23 +588,63 @@ function onSelect(id: string): void {
 }
 
 /**
- * Saves the dirty fields (D-296 reading 1): `instruction_update` for
- * the title draft when it differs from the store row's title,
- * `variant_update` for the selected variant's dirty fields (the wire's
- * `null` keeps a stored value), sequentially — a refusal stops the
- * sequence at its field (the typed `E_VALIDATION`/`E_CONTENT_RESERVED`
- * mapping; the unfielded one takes the error region) and the other
- * entity is not sent. A full success re-keys the drafts to the stored
- * truth and closes with 'save'. The custom mode keeps the skeleton's
- * close semantics — its save is `assignment_set_custom`, another
- * family's card (D-296 reading 2). The variant identity is captured
- * ONCE before the awaits: the region is frozen while saving, and the
- * re-key must target the entity that was saved even if a stale intent
- * ever slipped through.
+ * Saves (D-296 reading 1 for the instruction mode; T-188/D-355 reading
+ * 2 for the custom one). The INSTRUCTION mode sends the dirty fields
+ * — `instruction_update` for the title draft when it differs from the
+ * store row's title, `variant_update` for the selected variant's dirty
+ * fields (the wire's `null` keeps a stored value), sequentially — a
+ * refusal stops the sequence at its field (the typed
+ * `E_VALIDATION`/`E_CONTENT_RESERVED` mapping; the unfielded one takes
+ * the error region) and the other entity is not sent. A full success
+ * re-keys the drafts to the stored truth and closes with 'save'. The
+ * variant identity is captured ONCE before the awaits: the region is
+ * frozen while saving, and the re-key must target the entity that was
+ * saved even if a stale intent ever slipped through.
+ *
+ * The CUSTOM mode sends `assignment_set_custom` through the store —
+ * the text draft stored in the assignment itself, no variant reference
+ * (§6.2, replace mode; the mode pair is T-357's, D-355 reading 1) —
+ * DIRTY-GATED: an untyped save sends nothing and closes (an existing
+ * cell's stored text survives the open-and-close; there is no prefill
+ * — the store serves no custom text — so an untyped draft IS the
+ * stored text's silence, not an erasure). A refused send surfaces in
+ * the error region (the `custom_text` vocabulary is unfielded at
+ * `refusalToFieldError`, D-296 reading 3) and the window stays open;
+ * a success closes with 'save'. (The payload's projectId is
+ * mount-guarded above — this read cannot miss; the narrowing arm
+ * stays defensive.)
  */
 async function onSave(): Promise<void> {
   if (payload.value.mode === 'custom') {
-    props.dialog.hide('save')
+    // The in-flight entry guard (rule 7's one guarded region): the
+    // button rests, but the guard protects the whole region (the
+    // round-1 P3-5 fix — the instruction branch's own posture).
+    if (saving.value) return
+    const projectId = payload.value.projectId
+    if (projectId === undefined) {
+      throw new Error('InstructionEditorDialog custom save: the payload carries no projectId')
+    }
+    if (!dirtyFields.value.text) {
+      props.dialog.hide('save')
+      return
+    }
+    saving.value = true
+    try {
+      error.value = null
+      const outcome = await library.setAssignmentCustom(
+        projectId,
+        instructionRow.value.id,
+        textDraft.value,
+        'replace',
+      )
+      if (!outcome.ok) {
+        mapRefusal(outcome.error)
+        return
+      }
+      props.dialog.hide('save')
+    } finally {
+      saving.value = false
+    }
     return
   }
   if (saving.value) return
@@ -709,23 +771,18 @@ const title = computed(() =>
     : t('library.editor.titleEdit', { name: instructionRow.value.title }),
 )
 
-/** The custom mode's .ie-custom class: the mock-up hides the left
- * pane and the name fields through it (styles.css 1204–1211). */
+/** The custom mode's .ie-custom class: the mock-up's one-column body
+ * (the variant list and the name fields do not mount — the template's
+ * v-if, the D-355 reading-1 shape; the class keeps the grid one-pane). */
 const bodyClass = computed(() => (payload.value.mode === 'custom' ? 'ie-custom' : undefined))
 
-/** MAIN-034: the placeholder follows the mode — the extend draft
- * starts from empty (its wording says what will be appended). */
-const placeholder = computed(() => {
-  if (payload.value.mode === 'custom' && customMode.value === 'extend') {
-    return t('library.editor.placeholderExtend')
-  }
-  return payload.value.mode === 'custom'
+/** MAIN-007's custom editor: the field's own wording (the extend arm
+ *  is T-357's — the mode pair does not exist in this mode yet). */
+const placeholder = computed(() =>
+  payload.value.mode === 'custom'
     ? t('library.editor.placeholderCustom')
-    : t('library.editor.placeholder')
-})
-
-/** The MAIN-034 radio choice: local UI state, replace is the default. */
-const customMode = ref<'replace' | 'extend'>('replace')
+    : t('library.editor.placeholder'),
+)
 
 /** The close event's raw result mapped onto the typed union. */
 const onClose = (raw: string): void => {
@@ -746,7 +803,14 @@ const onClose = (raw: string): void => {
       <h2 :id="titleId">{{ title }}</h2>
 
       <div class="ie-body" :class="bodyClass">
+        <!-- The instruction mode's two-pane window: the custom mode
+             (T-188, D-355 reading 1) mounts neither pane — the
+             TEXT-FIELD-ONLY shape MAIN-007 states, and the DOM says
+             so (the battery pins it without the stylesheet). The
+             selection machinery idles while the list is unmounted
+             (seedDrafts returns before any draft moves). -->
         <EditorVariantList
+          v-if="payload.mode !== 'custom'"
           ref="variantList"
           :variants="variantRows"
           :selected-id="selectedId"
@@ -759,6 +823,7 @@ const onClose = (raw: string): void => {
 
         <div class="ie-main">
           <EditorFields
+            v-if="payload.mode !== 'custom'"
             ref="fields"
             v-model:instruction-name="nameDraft"
             v-model:variant-name="variantNameDraft"
@@ -766,41 +831,6 @@ const onClose = (raw: string): void => {
             :variant-name-error="variantNameError"
             :disabled="saving"
           />
-
-          <!-- Custom-instruction mode only (.ie-custom): how the
-               per-cell text relates to the library variant (MAIN-034). -->
-          <div class="ie-mode-group" role="radiogroup" :aria-labelledby="modeLabelId">
-            <span :id="modeLabelId" class="field-label">{{ t('library.editor.modeLabel') }}</span>
-            <label class="ie-mode-option">
-              <input
-                type="radio"
-                name="ie-custom-mode"
-                value="replace"
-                :checked="customMode === 'replace'"
-                @change="customMode = 'replace'"
-              />
-              <span class="ie-mode-text">
-                <strong>{{ t('library.editor.modeReplace') }}</strong>
-                <span class="ie-mode-hint">{{ t('library.editor.modeReplaceHint') }}</span>
-              </span>
-            </label>
-            <label class="ie-mode-option">
-              <input
-                type="radio"
-                name="ie-custom-mode"
-                value="extend"
-                :checked="customMode === 'extend'"
-                @change="customMode = 'extend'"
-              />
-              <span class="ie-mode-text">
-                <strong>{{ t('library.editor.modeExtend') }}</strong>
-                <span class="ie-mode-hint">{{ t('library.editor.modeExtendHint') }}</span>
-              </span>
-            </label>
-            <p class="ie-mode-base" :hidden="customMode !== 'extend'">
-              {{ t('library.editor.modeBase', { base: payload.customBaseLabel ?? '' }) }}
-            </p>
-          </div>
 
           <EditorTextTabs
             ref="textTabs"

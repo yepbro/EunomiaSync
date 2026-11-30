@@ -57039,6 +57039,278 @@ cycle is complete: ONE commit, TWO review rounds on two different
 models, every finding dispositioned — round 1: 2 TAKEN, 2 WONTFIX;
 round 2: none). (T-399, D-354 — the record is closed.)
 
+### D-355 — T-188: the per-project custom editor goes live — the "+" and the edit icon open the `library.editor` dialog's custom mode, the custom Save sends `assignment_set_custom` through the store (dirty-gated, the text stored in the assignment itself), and the delete asks (UI-010) and returns the main variant — the three readings the card needed before the code — 2026-11-30
+
+The card: MAIN-007/LIB-018, §11.2 rows 4–5, UI-010, S5, §6.2, §7.10
+`assignment_set_custom`; the R4 note (the cell's state reads
+`CellState`, never re-derives §11.2 — D-311's landed module). Sources:
+D-203 reading 4 (the replace/extend TARGET ruling and its
+"mode radios … is the UI requirement MAIN-034" clause), D-296 reading
+2 (the custom Save was left at the skeleton's close-only semantics —
+"another family's card" — this one), D-213 (T-365's editor skeleton,
+the custom mode's payload contract), D-347 (the bulk family's
+MAIN-007 custom exclusions — untouched here, re-pinned by the suite),
+D-334 (the row's confirmed-flow shape this card's delete mirrors).
+
+**Verified facts (house rule 2, the installed sources).** The wire:
+`assignmentSetCustom(projectId, instructionId, content: string | null,
+mode: CustomTextMode | null)` (src/bindings.ts:1356) — clearing
+(`content` null) assigns the ACTIVE MAIN back (the mock's own comment
+names MAIN-007 explicitly, src/ipc/mock/commands.ts:3678–3683; a
+missing main is the typed E_VALIDATION refusal); `mode` null and
+'replace' both land the replace target. The store:
+`setAssignmentCustom` landed with the family
+(src/stores/library/store.ts:551) — WriteOutcome, the fold-or-reload
+posture of `setAssignment`. The served label carries NO text
+(src/stores/library/types.ts:139–157 — `ProjectLabel` is
+mode/variantId facts only) and `library_get` serves no content
+(D-187); the served cell type records the defer in its own doc
+(src/stores/library/types.ts:245–249: "the editor's prefill read is
+MAIN-034's own UI task"). No read command exists for a stored custom
+text (`assignment_get` is not in the bindings). The dialog: the
+custom mode exists since T-365 — the payload contract
+(app-dialogs.ts 'library.editor': instructionId, mode, projectName,
+customText, customBaseLabel), the store-row instruction read, the
+seeded draft and the UI-003 unsaved guard over it (D-296 reading 2),
+the Save arm closing with 'save' and sending nothing. The cell: the
+edit/delete/"+" buttons render inert (MatrixCell.vue ~647–718), the
+toggle and the variant select deliberately exclude the custom arms
+(D-314 reading 4), the §11.2 row-4 view (the disabled "Custom"
+select, the active checkbox) is already the CellState view.
+
+**Readings (rule 1, pinned before the code):**
+
+1. **The custom editor is the TEXT-FIELD-ONLY shape; the MAIN-034
+   radio group is T-357's and its skeleton block is removed in this
+   change.** MAIN-007's own sentence: "The cell's '+' shows the
+   editor with a text field only"; the acceptance criterion repeats
+   it ("открывает редактор с одним полем текста"); D-203 reading 4
+   rules the replace/extend pair "the UI requirement MAIN-034" — its
+   card is T-357. The skeleton's static radio block (T-365's port;
+   the CSS showed it only in the custom mode) is interactive-ALIVE
+   otherwise — its change handler moves the placeholder — so leaving
+   it visible while the send pins `replace` would let the user pick
+   `extend` and silently store a replace cell (a UI lie), and
+   forwarding the radio's choice to the wire would land T-357's
+   behavior under this card's number (the scope line forbids). The
+   block therefore comes out — markup, the `customMode` local, the
+   extend placeholder arm, and the now-dead `.ie-mode-*` CSS rules —
+   and T-357 reintroduces it live (the reversed diff is this commit's
+   own). The variant list and the name fields move from CSS-hidden to
+   `v-if` (the instruction mode renders them, the custom mode does
+   not mount them): the DOM then says what the spec says — one text
+   field — and the component battery can pin it without loading the
+   stylesheet. The `customBaseLabel` payload member STAYS in the
+   contract (the showcase passes it; T-357's base hint consumes it)
+   and is unread by this card's markup.
+2. **No prefill: the editor opens on an empty draft, and the send is
+   dirty-gated so an untyped save can never clobber a stored text.**
+   The store serves no custom text (reading-1's types fact; no read
+   command exists), so `openCustomEditor` passes no `customText` and
+   the draft starts empty against the payload's baseline
+   (`customText ?? ''`, the D-296 seeded-draft contract). The Save
+   arm sends `assignment_set_custom` ONLY when the text draft is
+   dirty — the D-296 reading-1 dirty-gated shape, custom mode's twin —
+   so: open → Save without typing closes with 'save' and touches
+   nothing (an existing custom cell's stored text survives); typed
+   text → save REPLACES the stored text wholesale (the replace-mode
+   contract; per-project supplement editing returns with T-357's
+   prefill read). The prefill gap (and its backend need — a read
+   command or a served field) is the recorded follow-up. A refused
+   send (the E_CONTENT_RESERVED marker rule rides the custom text
+   too, DB-016) maps through the same `refusalToFieldError` seam —
+   the `custom_text` field vocabulary is unfielded there (D-296
+   reading 3), so the envelope surfaces in BaseModal's error region
+   and the window stays open.
+3. **The delete asks at the cell (the T-182 shape) and the send rides
+   the ONE actions object; the editor entry is the actions' too.** The
+   confirmation is the cell fragment's own `useDialog` + a thin
+   wrapper over the shared renderer (the T-150 nine-wrappers rule —
+   CustomDeleteDialog joins the call sites; the void-payload static
+   copy is the HideInstructionDialog posture, the danger tone is the
+   NFR-021 destructive class — the stored text has no way back), the
+   confirmed send carries the ASK-TIME id snapshot
+   (confirm-what-you-saw) through
+   `cell.clearCustomText(instructionId, projectId)` — now live:
+   `setAssignmentCustom(projectId, instructionId, null, null)` (the
+   store swaps the pair order, the D-314 reading-2 pins' own fact),
+   answered `Promise<void>`, the family's quiet posture. The editor
+   entry — `"+"` on EVERY arm and the edit icon on the custom pair —
+   goes through `cell.openCustomEditor(instructionId, projectId)`,
+   now live: it builds the payload from the stores' ids (the project
+   name from the projects store — identity by id, a missing column is
+   a loud wiring bug) and opens the app-level dialog through the
+   dialogs owner, which `createMatrixActions` now takes as an
+   OPTIONAL parameter (App.vue passes its own; the bare-mount shape
+   contract keeps working, and a call reaching the action without the
+   owner throws — the loudness rule, never an inert click). The seed
+   world (no served ids) keeps the T-173 inert posture on all three
+   buttons: the click writes nothing. The MAIN-034 extend cell's edit
+   arm opens the same replace editor (no prefill; the confirmed save
+   re-stores replace) — extend editing is T-357's own surface; the
+   DELETE arm is live here (UI-010 names deleting custom text without
+   a mode qualifier) and its clearing restores the ACTIVE MAIN, not
+   the extend base — the mock's own MAIN-007 arm, pinned by the
+   battery over the programmatically-built extend world (unreachable
+   through today's UI — the seed carries none and the served grid is
+   T-212's — so the pin guards the store/wire contract, not a user
+   path). The bulk family's custom exclusions (T-183/T-184, D-347) are
+   not touched; the suite re-pins them.
+
+Implementation, tests, the mutation battery, the checks and both
+review rounds append to this entry as they land.
+
+**The implementation and the test battery (the falsifiable oracles;
++18 net: 2186 → 2204 / 85 files — actions.spec +6, MatrixCell.spec +7,
+InstructionEditorDialog.spec +5 net (6 added, the replaced stub
+removed; the round-1 P2-3 correction of this record's own +38/+7/+5
+miscount, the round-2 P3-1 mirror rides the +5), one new dialog file
+without tests of its own — the wrapper's contract is pinned at its
+call sites).**
+
+`actions.ts` (the cell custom pair live) + `actions.spec.ts` (+7): the
+clear-arm pin (the pair-order swap verbatim, content+mode null), the
+quiet-posture pin (a WriteOutcome refusal resolves void), the payload
+pin (kind + the ids + mode 'custom' + the served project's name), the
+no-provider throw pin, the unloaded-store throw pin, the walk-contract
+drift pin; `openCustomEditor` stays IN the loudness walk (its
+no-provider throw carries the path prefix — the loudness rule at both
+layers, the skip-list comment's own claim).
+
+`MatrixCell.vue` (the three buttons wired, the confirmed-delete watch)
+
+- `MatrixCell.spec.ts` (+6, over the REAL mock through a REAL dialog
+  host — the App.vue posture): the "+" opens the TEXT-FIELD-ONLY editor
+  (the REAL InstructionEditorDialog mounted: one textarea, no name
+  fields, no variant list, no radio; the served names in the title; the
+  empty draft), the edit icon opens the same window, the seed world's
+  three buttons inert (no window, no throw), the ask + cancel (no wire,
+  the cell stays custom), the confirmed delete (the clear arm verbatim
+  on the wire; the fold lands the ACTIVE main — variantId pinned), the
+  extend world's delete (the main, not the base — built through the
+  mock's own command, the unreachable-through-UI world noted).
+
+`InstructionEditorDialog.vue` (the custom Save live; the radio block
+removed; the panes v-if) + `InstructionEditorDialog.spec.ts` (+5 net —
+the D-296-reading-2 stub test REPLACED per the T-153 idiom in the
+change that first calls the behavior): the send test (the wire
+verbatim (pid, iid, text, 'replace'), the fold lands the replace
+label — variantId null, the library commands silent, 'save'), the
+untyped save (no wire, 'save' — the stored text survives), the
+TEXT-FIELD-ONLY structural pin (one textarea, no text inputs, no
+radio, no variant list — DOM truth, no stylesheet), the refusal (the
+marker on its OWN line — DB-016's line-equal rule; E_CONTENT_RESERVED
+in the error region, the window stays open, the draft intact), the
+mount-time no-projectId throw (the earliest observable moment).
+
+`CustomDeleteDialog.vue` (NEW): the wrapper's contract (the danger
+tone, the result mapping) is exercised through the cell battery's
+ask/cancel/confirm pins — no separate wrapper spec, the same posture
+as the T-182 HideInstructionDialog's (whose own spec lives at its call
+sites' battery).
+
+**The mutation battery (each red at exactly its named pins, every
+restore byte-identical — no MUTATION markers remained; the touched
+files re-ran green after the sweep).**
+
+- M1 the editor entry opens nothing → the actions payload pin + the
+  cell's two open pins ("+" and edit).
+- M2 the dirty gate dropped → exactly the untyped-save pin.
+- M3 the ask skipped (the send rides the click) → the cancel pin + the
+  two confirmed-delete pins.
+- M4 the clear content '' instead of null → the actions clear pin + the
+  two confirmed-delete pins (the fold never leaves custom).
+- M5 the MAIN-034 radio pair restored → the three TEXT-FIELD-ONLY
+  structural pins.
+- M6 the payload's projectId dropped → the actions payload pin + the
+  cell's two open pins (the dialog's mount throw beneath them).
+- M7 (the round-1 P2-1 probe) the clear restores the extend BASE
+  instead of the active main → exactly the renamed extend pin (the
+  discriminating arm: the base deliberately not the main).
+- Recorded skip: an in-place probe of the seed-world inertness (the
+  id seam's early return is the type system's own fact — the same
+  recorded skip class as D-347's M-records).
+
+**Checks (all exit 0, gated on the real status; logs under
+/tmp/opencode/t188-\*.log).** `pnpm lint` (0 errors; 3 warnings — the
+PRISTINE MatrixCell.vue require-default-prop trio, pre-existing). `pnpm
+format:check` (after the prettier pass). `pnpm typecheck`. `pnpm test`
+(2204 passed / 85 files at the clean full run under `--maxWorkers=2`;
+two earlier full runs each hit ONE different single-timeout red under
+machine load 10.9–13.3 — App.spec 5667ms against the 5000ms bound,
+then MatrixGrid.spec 39176ms against the 30000ms bound — both files
+untouched by the diff and verified green standalone (37/37, 76/76),
+the recorded load-artifact class of D-339/D-347; the review's own
+runs reproduced the class, not a T-188 regression; no cargo — the
+diff touches no Rust file).
+
+**REVIEW ROUND 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 3×P2, 6×P3; the reviewer verified the tree clean, HEAD
+exactly one commit above 45b4445, the frozen zones untouched, the
+wire contract and the D-334 ask shape against the sources, re-ran the
+targeted specs and the full suite, and audited the tests — all four
+checks PASS; report /tmp/opencode/reviews/t-188/round-1.md).
+DISPOSITIONS:
+
+- **P2-1 TAKEN** — the extend-delete pin now discriminates: the world
+  assigns a NON-main variant first, extends over it, and asserts the
+  folded `variantId` equals the main AND differs from the base — a
+  base-restoring mutant reddens.
+- **P2-2 TAKEN** — the Escape-close arm pinned (the T-182 mirror):
+  Esc closes the ask, no wire call, the cell stays custom.
+- **P2-3 TAKEN** — the record's test arithmetic corrected (above):
+  2186 → 2202 (+16), the per-file counts re-measured from the tree.
+- **P3-1 TAKEN** — the duplicated comment fragment removed
+  (InstructionEditorDialog.vue's header).
+- **P3-2 TAKEN** — the payload contract's comment re-worded: the
+  no-projectId arm is the DIALOG'S MOUNT-TIME throw (not a save-time
+  actions-module throw).
+- **P3-3 TAKEN** — the shared renderer's header inventory updated
+  (CustomDeleteDialog named; the count made generic).
+- **P3-4 TAKEN** — the edit-icon pin strengthened: the title names
+  the served project and the text inputs are absent (an
+  instruction-mode mutant reddens).
+- **P3-5 TAKEN** — the custom save branch opens with the in-flight
+  entry guard (rule 7's whole-region posture; the button's disabled
+  attribute stays the practical gate).
+- **P3-6 TAKEN (the redundant half)** — the duplicated provider-throw
+  assertion dropped from the walk-contract test; the constant
+  self-check STAYS — the landed D-341 idiom (the same-form skip-list
+  pin the T-196 review accepted), the comment now names the choice.
+  The audit's title nit (the payload pin's "from the served ids"
+  overstatement) taken with it: the test renamed.
+
+The round-1 fix tree re-ran the full checks chain green (the exit
+codes in the amended commit message); the P2-1 world mutation probe
+red at the renamed pin before the fix. Round 2 appends by amend.
+**REVIEW ROUND 2** (the brief's second model opencode-go/hy4-flash-free
+answered "Model unavailable" — retried once, same — so the
+AGENTS.local.md chain fell through to its second fallback,
+zai-coding-plan/glm-5.3#max; ACCEPT — 0×P0, 0×P1, 0×P2, 1×P3; the
+reviewer verified all nine round-1 fixes landed and are correct (the
+P2-1 pin's discrimination checked against the mock's extend-base and
+clear arms; the P2-3 arithmetic re-measured from the tree), re-ran
+the checks, the bulk-family and cell-state specs fresh, and audited
+the tests — all four checks PASS; report
+/tmp/opencode/reviews/t-188/round-2.md). DISPOSITIONS:
+
+- **P3-1 TAKEN** — the custom mode's unsaved-close guard (UI-003)
+  pinned: the mirror test opens the custom editor, types (text
+  dirty), Esc → the guard opens; "Keep editing" preserves the draft;
+  the re-opened guard's "Discard" closes with 'close' and NO wire
+  call (reading 2's close side — the unsaved text never clobbers the
+  stored cell).
+- The reviewer's below-P3 observations (a refused custom send's
+  retry arm; the cell-level "stays custom after a refused clear")
+  recorded for T-357's card, no action here — the retry rides the
+  same code path, and the fold mechanics are the store's own
+  pre-existing battery.
+
+No third round per the house rule; no open findings. (T-188, D-355 —
+the record is closed.)
+
+Review rounds append to this entry and the commit message by amend.
+
 ### D-356 — T-405: the variant popover's scrolled box becomes keyboard-focusable — tabindex on the container, the focused ring rides the grid's inset idiom — 2026-11-30
 
 Problem: the popover's long text scrolls inside the clamped box (D-337

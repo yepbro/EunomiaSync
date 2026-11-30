@@ -1,9 +1,10 @@
 <script lang="ts">
 // The shared confirmation renderer's contract (T-150, UI-010, NFR-021).
 // The architectural review (2026-11-26, M1) ruled ONE component instead
-// of nine nearly identical confirm dialogs (UnsavedChanges, HideInstruction,
+// of nearly identical confirm dialogs (UnsavedChanges, HideInstruction,
 // HeadingDelete, RestoreVariant, VariantDelete, BulkConfirm, ArchiveProject,
-// RestoreProject, RemoveExclusion); this file is that renderer. The nine
+// RestoreProject, RemoveExclusion, and the matrix cell's
+// CustomDeleteDialog since T-188); this file is that renderer. The
 // wrappers stay the call sites with their own dialog contracts (the T-149
 // owner rule keeps every confirm window local to its owner — none of the
 // nine is a useDialogs kind today, so nothing enters AppDialogs); their

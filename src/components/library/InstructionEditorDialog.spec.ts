@@ -498,6 +498,7 @@ describe('InstructionEditorDialog — the custom mode keeps its payload text (MA
     // variant_get read) must stay idle — the flush after mount would
     // otherwise land the main variant's body over the payload text.
     const { wrapper } = await openEditor(undefined, {
+      projectId: mockState().projects[0]!.id,
       mode: 'custom',
       projectName: 'quotameter',
       customText: 'Stored per-project text.',
@@ -757,25 +758,138 @@ describe('InstructionEditorDialog — the save flow (T-192, D-296 reading 1)', (
     expect(storedInstruction(row.id).title).toBe(row.title)
   })
 
-  it('the custom mode keeps the skeleton close semantics — Save closes with "save", no library command', async () => {
-    // MAIN-007's custom save is assignment_set_custom — another
-    // family's card (D-296 reading 2). The two library commands must
-    // never fire from the custom mode.
-    const { wrapper, store, dialog } = await openEditor(undefined, {
+  it('the custom save sends assignment_set_custom — the text lands in the assignment itself, no variant (T-188)', async () => {
+    // MAIN-007's custom save went live (D-355 reading 2): the dirty
+    // text draft rides assignment_set_custom in replace mode — the
+    // wire stores the text in the assignment (no variant reference,
+    // §6.2) and the fold lands the cell's replace label; the two
+    // library commands must never fire from the custom mode.
+    const pid = mockState().projects[0]!.id
+    const { wrapper, store, row, dialog } = await openEditor(undefined, {
+      projectId: pid,
       mode: 'custom',
       projectName: 'quotameter',
-      customText: 'Stored per-project text.',
-      customBaseLabel: 'Fixture — Main',
     })
     const updateSpy = vi.spyOn(store, 'updateInstruction')
     const variantSpy = vi.spyOn(store, 'updateVariant')
+    const real = ipc.commands.assignmentSetCustom.bind(ipc.commands)
+    let wireSettled = false
+    const wireSpy = vi
+      .spyOn(ipc.commands, 'assignmentSetCustom')
+      .mockImplementation(async (projectId, instructionId, content, mode, options) => {
+        try {
+          return await real(projectId, instructionId, content, mode, options)
+        } finally {
+          wireSettled = true
+        }
+      })
 
+    await wrapper.get('textarea').setValue('The per-project text.')
     await buttonByValue(wrapper, 'save')!.trigger('click')
-    await flushPromises()
+    await settleUntil(() => wireSettled && dialog.result !== null)
 
+    expect(wireSpy).toHaveBeenCalledTimes(1)
+    expect(wireSpy.mock.calls[0]?.slice(0, 4)).toEqual([
+      pid,
+      row.id,
+      'The per-project text.',
+      'replace',
+    ])
+    // The fold: the served label IS the stored truth — replace mode,
+    // no variant reference (the §6.2 shape; variantId null).
+    const folded = store.byId.get(row.id)
+    if (folded === undefined || folded.kind !== 'instruction') throw new Error('row left')
+    const label = folded.labels.find((candidate) => candidate.projectId === pid)
+    expect(label).toMatchObject({ variantId: null, mode: 'replace' })
     expect(updateSpy).not.toHaveBeenCalled()
     expect(variantSpy).not.toHaveBeenCalled()
     expect(dialog.result).toBe('save')
+  })
+
+  it('an untyped custom save sends nothing — the dirty gate keeps a stored text intact (D-355 reading 2)', async () => {
+    // The store serves no custom text (no prefill): an untyped draft
+    // IS the stored text's silence, not an erasure — the save closes
+    // with 'save' and touches no wire (an existing cell's stored text
+    // survives the open-and-close).
+    const { wrapper, dialog } = await openEditor(undefined, {
+      projectId: mockState().projects[0]!.id,
+      mode: 'custom',
+      projectName: 'quotameter',
+      customText: 'Stored per-project text.',
+    })
+    const wireSpy = vi.spyOn(ipc.commands, 'assignmentSetCustom')
+
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      'Stored per-project text.',
+    )
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    expect(wireSpy).not.toHaveBeenCalled()
+    expect(dialog.result).toBe('save')
+  })
+
+  it('the custom mode mounts a single text field — the TEXT-FIELD-ONLY shape (MAIN-007, D-355 reading 1)', async () => {
+    // The DOM says what the spec says: one textarea, no name fields,
+    // no variant list, no MAIN-034 radio pair (T-357's) — pinned
+    // without the stylesheet (the panes are v-if, not CSS-hidden).
+    const { wrapper } = await openEditor(undefined, {
+      projectId: mockState().projects[0]!.id,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    expect(wrapper.findAll('textarea')).toHaveLength(1)
+    expect(wrapper.findAll('input[type="text"]')).toHaveLength(0)
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0)
+    expect(wrapper.findAll('.ie-variant-item')).toHaveLength(0)
+  })
+
+  it('a refused custom save surfaces in the error region and keeps the window open (DB-016 rides the custom text)', async () => {
+    // The reserved-marker rule bounds the custom text too (§7.10's
+    // custom arm; the mock's customTextRejection). The envelope names
+    // the `custom_text` field — unfielded at refusalToFieldError
+    // (D-296 reading 3) — so BaseModal's error region shows it and the
+    // window stays open with the draft intact.
+    const { wrapper, dialog } = await openEditor(undefined, {
+      projectId: mockState().projects[0]!.id,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    // The marker rides its OWN line (DB-016's line-equal rule).
+    await wrapper.get('textarea').setValue('First line.\n<!-- EUNOMIASYNC:BEGIN -->')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => wrapper.find('.modal-error').exists())
+
+    expect(dialog.result).toBeNull()
+    expect(wrapper.find('.modal-error').text()).toContain('E_CONTENT_RESERVED')
+    // The draft survives the refusal — the user's fix-in-motion text.
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      'First line.\n<!-- EUNOMIASYNC:BEGIN -->',
+    )
+  })
+
+  it('a custom payload without projectId is a mount-time wiring throw (the earliest observable moment)', async () => {
+    // The save target rides the payload (T-188): a custom opening
+    // without it is the cell's own id-pair guard class — loud at the
+    // mount, never a silent mis-addressed save.
+    const store = useLibraryStore()
+    await store.load()
+    const mounted = store.rows.find(
+      (candidate): candidate is LibraryInstructionRow => candidate.kind === 'instruction',
+    )
+    if (mounted === undefined) throw new Error('world has no instruction row')
+    const dialog = useDialog<
+      AppDialogs['library.editor']['payload'],
+      AppDialogs['library.editor']['result']
+    >()
+    dialog.show({ instructionId: mounted.id, mode: 'custom' })
+    expect(() =>
+      mount(InstructionEditorDialog, {
+        attachTo: document.body,
+        global: { plugins: [i18n] },
+        props: { dialog },
+      }),
+    ).toThrow('the custom mode carries no projectId')
   })
 
   it('Enter in a one-line text field saves (LIB-002); the textarea keeps its newlines', async () => {
@@ -1072,6 +1186,47 @@ describe('InstructionEditorDialog — closing with unsaved changes confirms (UI-
     await guardButton(wrapper, 'discard')!.trigger('click')
     await flushPromises()
     expect(dialog.result).toBe('close')
+  })
+
+  it('the CUSTOM mode confirms the unsaved close the same way (UI-003, the round-2 P3-1 mirror)', async () => {
+    // The guard is mode-agnostic (D-296 reading 2: the sentence is the
+    // editor's own) — this mirror pins it so a mode-conditional mutant
+    // (beforeClose returning true for the custom mode) reddens: a
+    // typed custom draft must never be silently discarded on Esc. The
+    // Discard arm also pins reading 2's close side: no wire call — the
+    // unsaved text never clobbers the stored cell.
+    const pid = mockState().projects[0]!.id
+    const { wrapper, dialog } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const wireSpy = vi.spyOn(ipc.commands, 'assignmentSetCustom')
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    const guard = guardDialog(wrapper)
+    expect(guard).toBeDefined()
+    expect(guard?.open).toBe(true)
+    expect(dialog.result).toBeNull()
+
+    // Keep editing: the editor stays, the draft intact.
+    await guardButton(wrapper, 'keep')!.trigger('click')
+    await flushPromises()
+    expect(dialog.result).toBeNull()
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      'Typed but unsaved.',
+    )
+
+    // Discard (the re-opened guard): the close lands, nothing sent.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    await guardButton(wrapper, 'discard')!.trigger('click')
+    await flushPromises()
+    expect(dialog.result).toBe('close')
+    expect(wireSpy).not.toHaveBeenCalled()
   })
 
   it('a successful save never asks — the drafts re-keyed, the window closes clean', async () => {

@@ -70,10 +70,15 @@ export interface AppDialogs {
    * instruction mode. The instruction row comes from the library
    * store by id (T-193/D-290 reading 1: the store is the variant
    * facts' single owner — the payload's former seed-shaped
-   * instruction copy could not carry the variant writes). */
+   * instruction copy could not carry the variant writes). SINCE
+   * T-188 the custom mode carries the cell's project id too — the
+   * custom Save's `assignment_set_custom` target (the instruction
+   * mode carries none; an absent id under the custom mode is the
+   * dialog's mount-time throw — the earliest observable moment). */
   'library.editor': {
     payload: {
       readonly instructionId: string
+      readonly projectId?: string
       readonly mode?: 'instruction' | 'custom'
       readonly projectName?: string
       readonly customText?: string

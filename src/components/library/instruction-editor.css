@@ -38,58 +38,13 @@
   gap: 14px;
 }
 
+/* The custom mode's one-pane body (the variant list and the name
+   fields are the instruction mode's panes — the template's v-if since
+   T-188, D-355 reading 1; the grid keeps the mock-up's single
+   column). The MAIN-034 mode-radio styles (.ie-mode-*) return with
+   T-357's mode pair — removed here with the block they styled. */
 .ie-body.ie-custom {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.ie-custom .ie-variants,
-.ie-custom .ie-fields {
-  display: none;
-}
-
-/* Custom-instruction mode radios: hidden outside the custom mode */
-.ie-mode-group {
-  display: none;
-  flex-direction: column;
-  gap: 6px;
-  margin-block-end: 2px;
-}
-
-.ie-custom .ie-mode-group {
-  display: flex;
-}
-
-.ie-mode-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  cursor: pointer;
-}
-
-.ie-mode-option input {
-  margin-block-start: 2px;
-}
-
-.ie-mode-text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.ie-mode-text strong {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.ie-mode-hint {
-  font-size: 11.5px;
-  color: var(--ink-muted);
-}
-
-.ie-mode-base {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--ink-muted);
 }
 
 /* Left pane: variant list (LIB-009…016) */

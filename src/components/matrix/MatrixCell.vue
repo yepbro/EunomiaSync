@@ -47,6 +47,15 @@
 // adoption (the checked binding following the fold) is the conversion
 // card's props mapping: the binding reads the assignment prop, which
 // tracks the store only once T-212 maps served facts into it.
+// THE PER-PROJECT CUSTOM FLOW (T-188, MAIN-007, UI-010, D-355): the
+// "+" affordance on every arm and the edit icon on the custom pair
+// open the app-level `library.editor` dialog's custom mode through
+// the ONE MatrixActions object (`openCustomEditor` — the dialog owns
+// its save flow, the custom Send carries the `assignment_set_custom`);
+// the delete icon asks (the cell's own CustomDeleteDialog, the T-182
+// shape) and the confirmed result sends `clearCustomText` — the wire
+// assigns the ACTIVE main back. Live exactly when the cell carries
+// the served id pair; the seed world's buttons stay inert.
 // THE VARIANT PICKER'S SEND (T-174, MAIN-001…005, S4, D-318): the
 // active select's change sends assignment_set through the ONE
 // MatrixActions object — the synthetic main option (value "") sends
@@ -79,13 +88,15 @@
 // absolutely-positioned virtual window) — and takes the OPTIONAL
 // `gridColumn` fact from the grid; without it (the bare-mounted
 // showcases and specs) the cell renders the pre-T-169 static markup.
-import { computed, inject, nextTick, ref, useTemplateRef, type CSSProperties } from 'vue'
+import { computed, inject, nextTick, ref, useTemplateRef, watch, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
+import CustomDeleteDialog, { type CustomDeleteResult } from './CustomDeleteDialog.vue'
 import { FloatingLayerKey, useFloatingLayer, type VariantEntry } from './floating'
 import { PROJ_W, ROW_H } from './grid-metrics'
 import { deriveCellState, cellStateLabel } from './cell-state'
 import { matrixActionsKey } from '../../stores/matrix/actions'
+import { useDialog } from '../ui/useDialog'
 import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
@@ -323,8 +334,9 @@ const toggleInFlight = ref(false)
  * the ACTIVE main) or the main/variant/empty arms (click clears the
  * cell). The custom pair (rows 4/5) is out of the toggle's reach:
  * unchecking would remove the whole assignment row — per-project
- * custom text included — and UI-010 reserves that deletion for a
- * confirmed flow (the custom-editor card's; its action stubs stay).
+ * custom text included — and UI-010 reserves that deletion for the
+ * cell's own confirmed flow below (the CustomDeleteDialog; the
+ * confirmed result sends `clearCustomText`).
  */
 const toggleArmed = computed(
   () =>
@@ -388,6 +400,72 @@ const onAssignClick = (event: Event): void => {
   if (!toggleArmed.value) return
   toggleAssignment()
 }
+
+// --- The custom-text flow (T-188, MAIN-007, UI-010; D-355 reading 3):
+// --- the editor entry and the confirmed deletion, live exactly when
+// --- the cell carries the served id pair (the seed world's three
+// --- buttons stay inert — the T-173 posture). ---
+
+/**
+ * The editor entry ("+" on EVERY arm, the edit icon on the custom
+ * pair — §11.2 line 812 is additive): opens the app-level
+ * `library.editor` dialog's custom mode through the ONE actions
+ * object. Unavailable columns carry no icon cluster at all (the
+ * template's own shape), so no guard rides here beyond the id seam.
+ */
+const openCustomEditor = (): void => {
+  const instructionId = props.instructionId
+  const projectId = props.projectId
+  if (instructionId === undefined || projectId === undefined) return
+  if (actions === undefined) {
+    throw new Error('MatrixCell custom editor outside the matrix actions provider')
+  }
+  actions.cell.openCustomEditor(instructionId, projectId)
+}
+
+/**
+ * The deletion confirmation (UI-010): the cell fragment's own dialog
+ * on the T-149 owner rule — mounted `v-if` at this cell while open;
+ * BaseModal is a native top-layer `<dialog>`, so the cell-fragment
+ * mount point is position-safe (the row's recorded reasoning, T-182).
+ */
+const deleteAsk = useDialog<void, CustomDeleteResult>()
+
+/**
+ * The pair the open ask stands over — the id snapshot taken at ask
+ * time (confirm-what-you-saw: the confirmed send carries exactly the
+ * cell the delete icon named, even if the store folds in between). A
+ * plain variable on purpose — nothing here needs reactivity (the
+ * header's `pendingBulk` posture).
+ */
+let pendingDeleteIds: { instructionId: string; projectId: string } | null = null
+
+/** The delete icon's arm: snapshots the ids and asks. */
+const askDelete = (): void => {
+  const instructionId = props.instructionId
+  const projectId = props.projectId
+  if (instructionId === undefined || projectId === undefined) return
+  if (actions === undefined) {
+    throw new Error('MatrixCell custom delete outside the matrix actions provider')
+  }
+  pendingDeleteIds = { instructionId, projectId }
+  deleteAsk.show()
+}
+
+// The confirmation's answer (the T-149 contract: the owner inspects
+// the typed result after the close). 'delete' sends the snapshot
+// through `clearCustomText` — the wire assigns the ACTIVE main back
+// (MAIN-007); 'cancel'/'close' drop it and clear the arm.
+watch(
+  () => deleteAsk.open,
+  (open) => {
+    if (open) return
+    const ids = pendingDeleteIds
+    pendingDeleteIds = null
+    if (ids === null || deleteAsk.result !== 'delete' || actions === undefined) return
+    void actions.cell.clearCustomText(ids.instructionId, ids.projectId)
+  },
+)
 
 /**
  * The chosen option's wire target (T-174, D-318 readings 2–3): the
@@ -663,6 +741,7 @@ const cellTabindex = computed<number | undefined>(() => {
                 })
               : t('matrix.custom.edit', { instruction: row.name, project: project.name })
           "
+          @click="openCustomEditor"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -676,6 +755,7 @@ const cellTabindex = computed<number | undefined>(() => {
           class="cell-icon cell-icon--delete"
           :title="t('matrix.custom.delete', { instruction: row.name, project: project.name })"
           :aria-label="t('matrix.custom.delete', { instruction: row.name, project: project.name })"
+          @click="askDelete"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -704,13 +784,15 @@ const cellTabindex = computed<number | undefined>(() => {
              "Every cell, assigned or not, also carries it", and
              MAIN-001 repeats it), the two custom arms included (their
              editor entry point — the same per-project editor the edit
-             icon opens): opens the per-project custom editor — the
-             editor card's behavior. -->
+             icon opens): opens the per-project custom editor through
+             the ONE actions object (T-188; live over the served id
+             pair — the seed world stays inert). -->
         <button
           type="button"
           class="cell-icon cell-icon--add"
           :title="t('matrix.custom.add', { instruction: row.name, project: project.name })"
           :aria-label="t('matrix.custom.add', { instruction: row.name, project: project.name })"
+          @click="openCustomEditor"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M11 3h2v8h8v2h-8v8h-2v-8H3v-2h8V3z" />
@@ -723,6 +805,12 @@ const cellTabindex = computed<number | undefined>(() => {
     <span v-if="cell.changed" class="cell-changed-mark">
       {{ t('matrix.cell.changedSuffix') }}
     </span>
+    <!-- The cell's own deletion confirmation (T-188, UI-010): mounted
+         at this cell's fragment while open — the native top-layer
+         `<dialog>` is position-safe here (the row's reasoning, T-182).
+         The confirmed result sends the ask-time snapshot through
+         `clearCustomText` (the watch above). -->
+    <CustomDeleteDialog v-if="deleteAsk.open" :dialog="deleteAsk" />
     <!-- Bare-mount fallback (D-294 reading 3, the script comment): a
          provided cell renders nothing here — the grid's host does. -->
     <MatrixFloatingLayer v-if="bareHost && popoverOpen" />

@@ -348,7 +348,9 @@ const {
  *  1: the chip speaks for the selection the bulk will operate on;
  *  the grid's select-all speaks for the visible window). */
 const selectedCount = computed(() => matrixUi.selectedRowIds.value.size)
-provide(matrixActionsKey, createMatrixActions())
+/** The ONE actions owner (T-153) — carrying the dialogs owner so the
+ *  cell's custom-editor entry (T-188) opens the app-level window. */
+provide(matrixActionsKey, createMatrixActions(dialogs))
 
 /** The tracked projects (the filter options; the columns per seed). */
 const projects = shallowRef<readonly Project[]>([])

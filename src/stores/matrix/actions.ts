@@ -10,9 +10,10 @@
 // in the same change that first calls it — the cell toggle's pair
 // (`assignVariant`/`removeAssignment`) went live with T-173 (D-314),
 // the header bulk pair (`assignAllVisible`/`clearColumn`) with T-184
-// (D-324), and the row hide/restore pair (`hide`/`restore`) with T-182
-// (D-334); the heading delete (`heading.deleteHeading`) with T-196
-// (D-341).
+// (D-324), the row hide/restore pair (`hide`/`restore`) with T-182
+// (D-334), the heading delete (`heading.deleteHeading`) with T-196
+// (D-341), and the cell custom pair (`openCustomEditor`/
+// `clearCustomText`) with T-188 (D-355).
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -30,6 +31,19 @@
 
 import { inject, type InjectionKey } from 'vue'
 import { useLibraryStore } from '../library/store'
+import { useProjectsStore } from '../projects/store'
+import type { Dialogs } from '../../components/ui/useDialogs'
+import type { AppDialogs } from '../../components/ui/app-dialogs'
+
+/**
+ * The dialogs owner the app-level windows open through — the ONE
+ * member the actions need (`open`): App.vue passes its own instance,
+ * and `cell.openCustomEditor` addresses the `library.editor` kind
+ * through it (T-188). Optional so the owner still CREATES bare (the
+ * shape contract's bare-mount posture, the lazy-store idiom): a call
+ * reaching the editor action without one is a wiring bug and throws.
+ */
+type MatrixDialogOpener = Pick<Dialogs<AppDialogs>, 'open'>
 
 /** Which way a column moves (PRJ-019/020: the menu pair and dragging). */
 export type ColumnMoveDirection = 'left' | 'right'
@@ -59,12 +73,33 @@ export interface MatrixCellActions {
    * toggle deliberately refuses those arms. Answers the settled send.
    */
   removeAssignment(instructionId: string, projectId: string): Promise<void>
-  /** Opens the per-project custom editor (MAIN-007/MAIN-034; the
-   * app-level `library.editor` dialog's custom mode). */
+  /**
+   * Opens the per-project custom editor (MAIN-007/MAIN-034; T-188,
+   * D-355 reading 3): the app-level `library.editor` dialog's custom
+   * mode. The payload builds from the ids — the project name from the
+   * projects store (identity by id; a missing column is a loud wiring
+   * bug), no `customText` (the store serves no custom text — the
+   * prefill read is T-357's own task). Live through the dialogs owner
+   * `createMatrixActions` takes (App.vue passes its own); a call
+   * reaching the action without the owner throws — the loudness rule,
+   * never an inert click. The open is fire-and-forget: the dialog
+   * owns its save flow (the custom Send carries the
+   * `assignment_set_custom` itself).
+   */
   openCustomEditor(instructionId: string, projectId: string): void
-  /** Drops the per-project custom text (MAIN-007: the main variant
-   * assignment returns). */
-  clearCustomText(instructionId: string, projectId: string): void
+  /**
+   * Drops the per-project custom text (MAIN-007: the main variant
+   * assignment returns; T-188, D-355 reading 3) — §7.10
+   * `assignment_set_custom` with `content` null (the wire's own
+   * clear arm; it assigns the ACTIVE main inside its own transaction
+   * — not the extend cell's base). The caller is the cell fragment's
+   * confirmed confirmation (the D-334 posture: the caller derives —
+   * and asks — this SENDS, the ids the ask-time snapshot). Answers
+   * the settled send (Promise<void>); a wire refusal never rejects
+   * (the store answers WriteOutcome — the matrix family's quiet
+   * posture, D-314 P2-5; the surface is the recorded follow-up's).
+   */
+  clearCustomText(instructionId: string, projectId: string): Promise<void>
 }
 
 /** The row's actions: the instruction's own surfaces and the bulk entry. */
@@ -190,10 +225,13 @@ function stub(action: string): never {
  * store's `setAssignment` right away (MAIN-011), the header bulk pair
  * (T-184) sends `assignments_bulk` for one column, the row's
  * hide/restore pair (T-182) sends `instruction_hide`/`instruction_restore`
- * through the store's folds; the rest are still
- * unwired shapes whose behavior cards own them (see the module notes).
+ * through the store's folds, the heading's confirmed delete (T-196)
+ * sends `heading_delete`, and the cell's custom pair (T-188) opens the
+ * app-level editor dialog and sends `assignment_set_custom`'s clear
+ * arm; the rest are still unwired shapes whose behavior cards own them
+ * (see the module notes).
  */
-export function createMatrixActions(): MatrixActions {
+export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions {
   return {
     cell: {
       openVariants: () => stub('cell.openVariants'),
@@ -216,8 +254,48 @@ export function createMatrixActions(): MatrixActions {
         useLibraryStore()
           .setAssignment(projectId, instructionId, false, null)
           .then(() => undefined),
-      openCustomEditor: () => stub('cell.openCustomEditor'),
-      clearCustomText: () => stub('cell.clearCustomText'),
+      // The per-project custom editor's entry (T-188, D-355 reading
+      // 3): the app-level `library.editor` dialog in its custom mode,
+      // payload built from the ids at fire time — the project name
+      // from the projects store (a missing column is a wiring bug,
+      // thrown), no `customText` (the store serves no custom text,
+      // D-187; the prefill read is T-357's own task), no base label
+      // (the extend pair is T-357's). The dialogs owner resolves
+      // LAZILY (at fire time): creation stays possible without one —
+      // the shape contract's bare-mount posture — and a call reaching
+      // here without one is a loud wiring bug, never an inert click.
+      // The open is fire-and-forget: the dialog owns its save flow
+      // (the custom Save carries the `assignment_set_custom` itself).
+      openCustomEditor: (instructionId, projectId) => {
+        if (dialogs === undefined) {
+          throw new Error('MatrixActions.cell.openCustomEditor outside the app dialogs provider')
+        }
+        const column = useProjectsStore().byId.get(projectId)
+        if (column === undefined) {
+          throw new Error('MatrixActions.cell.openCustomEditor: no project column has this id')
+        }
+        void dialogs.open('library.editor', {
+          instructionId,
+          projectId,
+          mode: 'custom',
+          projectName: column.name,
+        })
+      },
+      // The custom text's confirmed deletion (T-188, MAIN-007,
+      // D-355 reading 3): assignment_set_custom's clear arm right
+      // away — content null assigns the ACTIVE main back inside the
+      // wire's own transaction (not the extend cell's base). The
+      // confirmation lives at the cell fragment (the D-334 posture:
+      // the caller derives — and asks — this SENDS, the ids the
+      // ask-time snapshot). The store resolves lazily at fire time;
+      // the send answers settled (Promise<void>) and never REJECTS on
+      // a wire refusal (the store answers WriteOutcome — the quiet
+      // posture, D-314 P2-5): a stale pair or the no-active-main
+      // refusal folds nothing and the cell stays as it was.
+      clearCustomText: (instructionId, projectId) =>
+        useLibraryStore()
+          .setAssignmentCustom(projectId, instructionId, null, null)
+          .then(() => undefined),
     },
     row: {
       openEditor: () => stub('row.openEditor'),
