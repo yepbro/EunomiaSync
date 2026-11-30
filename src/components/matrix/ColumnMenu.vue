@@ -2,9 +2,12 @@
 // The column actions menu (T-364, §7.4 bulk operations, MAIN-033): one
 // reusable fixed-position menu opened by a project header's "⋮" button
 // — "Preview file…", "Assign all visible", "Clear column" in the
-// mock-up's order, plus the inert "Move left" / "Move right" items of
-// PRJ-019/020 (docs/spec.md:455; markup only — the move behavior is
-// T-179's; D-212 7(i), corrected 2026-11-26). Markup facts:
+// mock-up's order, plus the "Move left" / "Move right" items of
+// PRJ-019/020 (docs/spec.md:455 — the drag's keyboard alternative;
+// D-212 7(i), corrected 2026-11-26). The items' behavior is live since
+// T-179 (D-366): the ids reach the owning header's onSelect, which
+// routes the move pair to `header.move` (served id only — unfed, the
+// items close the menu and write nothing). Markup facts:
 // docs/prototype/index.html 2806–2815 (#column-menu; the id became the
 // .column-menu class, declarations unchanged). Closes on outside click
 // and Escape, and the "⋮" toggles it (skeleton minimum). Positioning
@@ -65,9 +68,9 @@ const items = computed<readonly { readonly id: ColumnMenuAction; readonly label:
   { id: 'clear', label: t('matrix.menu.clearColumn') },
   // PRJ-019/020 (docs/spec.md:455): the column order also changes
   // through the "Move left / Move right" menu — the keyboard
-  // alternative to dragging. INERT markup in the skeleton: the ids
-  // reach the owner like the three above and nothing writes on them;
-  // the move behavior is T-179's (D-212 7(i), corrected 2026-11-26).
+  // alternative to dragging (T-179, D-366). The ids reach the owner
+  // like the three above; the owning header routes the pair to
+  // `header.move`.
   { id: 'moveLeft', label: t('matrix.menu.moveLeft') },
   { id: 'moveRight', label: t('matrix.menu.moveRight') },
 ])

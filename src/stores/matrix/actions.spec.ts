@@ -79,6 +79,7 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
     'assignAllVisible',
     'clearColumn',
     'move',
+    'moveTo',
     'locate',
     'archive',
   ],
@@ -106,6 +107,8 @@ const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'clearCustomText',
   'locate',
   'archive',
+  'move',
+  'moveTo',
 ])
 
 describe('createMatrixActions (the shape)', () => {
@@ -461,6 +464,137 @@ describe('the wired header D-09 pair (T-177, D-360) sends through the projects s
   })
 })
 
+// ---------------------------------------------------------------------------
+// The header column-order pair's wiring (T-179, D-366 readings 1–3):
+// both surfaces compose the COMPLETE active list through
+// reorderedActiveIds over the projects store's columns — the id list
+// is the store's own (ALG-001 order), the boundary and stale-id arms
+// answer null and send NOTHING — and the send delegates to
+// reorderProjects verbatim. The derivation's own arms are
+// table-tested in ../projects/reorder.spec; these pins bind the
+// actions to the store call (the wiring, never a caller's memory).
+// ---------------------------------------------------------------------------
+
+describe('the wired header column-order pair (T-179, D-366) sends through the projects store', () => {
+  /** A small served world for the order pins: three ACTIVE columns in
+   *  ALG-001 order. The ids come from the REAL mock load — never
+   *  invented (rule 3: the expectations build from the world's own
+   *  facts), the same discipline the derivation pins in
+   *  ../projects/reorder.spec keep with literals. */
+  const MOVE_PROFILE: FixtureProfile = {
+    seed: 23,
+    projects: 3,
+    instructions: 1,
+    headings: 0,
+    assignments: 0,
+    archivedProjects: 0,
+    variantsPerInstruction: 1,
+    exclusions: 0,
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  async function servedIds(): Promise<string[]> {
+    resetMockState(MOVE_PROFILE)
+    const store = useProjectsStore()
+    await store.load()
+    return store.columns.map((column) => column.id)
+  }
+
+  it('move composes over the store columns: left swaps the left neighbor and sends the complete list', async () => {
+    const store = useProjectsStore()
+    const [first, second, third] = await servedIds()
+    const reorder = vi.spyOn(store, 'reorderProjects').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    void actions.header.move(second as string, 'left')
+    expect(reorder).toHaveBeenCalledTimes(1)
+    expect(reorder.mock.calls[0]).toEqual([[second, first, third]])
+  })
+
+  it('move right takes the next slot — the composed list rides verbatim', async () => {
+    const store = useProjectsStore()
+    const [first, second, third] = await servedIds()
+    const reorder = vi.spyOn(store, 'reorderProjects').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    void actions.header.move(second as string, 'right')
+    expect(reorder).toHaveBeenCalledTimes(1)
+    expect(reorder.mock.calls[0]).toEqual([[first, third, second]])
+  })
+
+  it('the boundary arms send nothing — the first column left, the last column right', async () => {
+    const store = useProjectsStore()
+    const [first, , third] = await servedIds()
+    const reorder = vi.spyOn(store, 'reorderProjects')
+    const actions = createMatrixActions()
+    void actions.header.move(first as string, 'left')
+    void actions.header.move(third as string, 'right')
+    expect(reorder).not.toHaveBeenCalled()
+  })
+
+  it('a stale column id sends nothing — the derivation answers null', async () => {
+    const store = useProjectsStore()
+    await servedIds()
+    const reorder = vi.spyOn(store, 'reorderProjects')
+    const actions = createMatrixActions()
+    void actions.header.move('gone', 'left')
+    void actions.header.moveTo('gone', 'p1', 'before')
+    expect(reorder).not.toHaveBeenCalled()
+  })
+
+  it('moveTo composes the placement — before the target inserts at its slot', async () => {
+    const store = useProjectsStore()
+    const [first, second, third] = await servedIds()
+    const reorder = vi.spyOn(store, 'reorderProjects').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    void actions.header.moveTo(first as string, third as string, 'before')
+    expect(reorder).toHaveBeenCalledTimes(1)
+    expect(reorder.mock.calls[0]).toEqual([[second, first, third]])
+  })
+
+  it("moveTo 'after' lands the dragged id in the target's next gap", async () => {
+    const store = useProjectsStore()
+    const [first, second, third] = await servedIds()
+    const reorder = vi.spyOn(store, 'reorderProjects').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    void actions.header.moveTo(first as string, second as string, 'after')
+    expect(reorder).toHaveBeenCalledTimes(1)
+    expect(reorder.mock.calls[0]).toEqual([[second, first, third]])
+  })
+
+  it('a self-placement sends nothing (both sides)', async () => {
+    const store = useProjectsStore()
+    const [first] = await servedIds()
+    const reorder = vi.spyOn(store, 'reorderProjects')
+    const actions = createMatrixActions()
+    void actions.header.moveTo(first as string, first as string, 'before')
+    void actions.header.moveTo(first as string, first as string, 'after')
+    expect(reorder).not.toHaveBeenCalled()
+  })
+
+  it('the pair is fire-and-forget void — a refused write never rejects (the quiet posture)', async () => {
+    const store = useProjectsStore()
+    const [first, second] = await servedIds()
+    const envelope = mockAppError('E_VALIDATION', 'errors.validation')
+    vi.spyOn(store, 'reorderProjects').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    expect(() => actions.header.move(second as string, 'left')).not.toThrow()
+    expect(() => actions.header.moveTo(first as string, second as string, 'before')).not.toThrow()
+  })
+
+  it('the pair sits in the loudness walk skip list — the restored-stub drift pins (the D-341 form)', () => {
+    // The drift pins: a restored move/moveTo stub reddens the wiring
+    // tests above (the spy would not be called); THESE pins name the
+    // walk contract their comment describes — the pair must stay in
+    // the wired set the loudness walk skips, or the walk throws at
+    // them again. (The constant self-check is the landed D-341
+    // idiom.)
+    expect(WIRED_ACTIONS.has('move')).toBe(true)
+    expect(WIRED_ACTIONS.has('moveTo')).toBe(true)
+  })
+})
+
 /** Dummy id arguments satisfying each signature (ids, never names). */
 function idArgs(section: keyof MatrixActions, action: string): unknown[] {
   if (section === 'cell') {
@@ -473,12 +607,16 @@ function idArgs(section: keyof MatrixActions, action: string): unknown[] {
   // ask-time snapshot).
   if (section === 'heading') return ['heading-1']
   // The header section: the bulk pair carries the affected instruction
-  // ids beside the column's project id; the rest are single-id shapes.
+  // ids beside the column's project id; the column-order pair is the
+  // (projectId, direction) / (projectId, targetId, side) shapes; the
+  // rest are single-id shapes.
   return action === 'move'
     ? ['project-1', 'left']
-    : action === 'assignAllVisible' || action === 'clearColumn'
-      ? ['project-1', ['instruction-1', 'instruction-2']]
-      : ['project-1']
+    : action === 'moveTo'
+      ? ['project-1', 'project-2', 'before']
+      : action === 'assignAllVisible' || action === 'clearColumn'
+        ? ['project-1', ['instruction-1', 'instruction-2']]
+        : ['project-1']
 }
 
 // ---------------------------------------------------------------------------

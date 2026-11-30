@@ -771,6 +771,55 @@ advice rows (UI-011); the successful relink's recovery is visible in
 the header without any color-only signal (NFR-020); no step leaves a
 stale error showing once a new attempt starts.
 
+## 13. The column order changes by drag and by the menu, and survives a restart (any OS)
+
+Landed since T-179 (D-366, PRJ-019/020). The unit suite drives the
+REAL mock IPC and cannot reach a real pointer drag, the OS drag
+modality (drag images, Escape cancels, drops outside the window), or
+a real restart — this entry covers exactly those.
+
+Pending: the matrix conversion (T-212) — today the shell renders the
+DEV seed, whose columns carry no ids; the flows are component-tested
+(D-366's record), this entry runs when real columns feed the grid.
+
+**Prepare.** At least three tracked project columns; the app running
+at a window width that renders all of them.
+
+**Do.**
+
+1. Drag the middle column's header onto the LEFT half of the right
+   neighbor: nothing changes (the order is already the asked state —
+   the derived no-op). Drag it onto the RIGHT half instead: the two
+   columns swap, the hovered header shows the tint with the edge line
+   on the dropped side, and the dragged header is dimmed while the
+   drag is live.
+2. Drag the first column onto the last column's RIGHT half: the first
+   column lands at the end, the others keep their relative order.
+   During the drag, scroll the grid: the drop still lands only on a
+   rendered header; releasing over empty space (or pressing Escape)
+   changes nothing and clears the highlight.
+3. Press and move on the "⋮" (or the edit/preview icons): no column
+   drag starts — the icons keep their own gestures.
+4. Open a column's "⋮" menu and press "Move left": the column swaps
+   with its left neighbor and the order re-renders. On the first
+   column "Move left" (and on the last "Move right") does nothing —
+   no send, no error. With a single column both items are no-ops.
+5. Hide a column through the toolbar's project filter and repeat a
+   menu move: the move counts slots in the full project order (the
+   hidden column keeps its slot), not positions among the visible
+   ones.
+6. Restart the app: the order is exactly the one the steps left
+   (PRJ-019/020's AC — kept after a restart).
+7. Start a sync and, while it runs, try a menu move: the region alert
+   answers the typed `E_SYNC_RUNNING` envelope (SYS-005), the order is
+   untouched; after the run ends the move succeeds.
+
+**Pass.** Every step behaves as stated; every committed change lands
+in the columns immediately (the send + reload — the UI never shows an
+intermediate order); no drag leaves a stale highlight; the restart
+keeps the order (the wire's persistence, DB-005's table-wide
+positions).
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

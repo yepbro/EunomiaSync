@@ -15,8 +15,10 @@
 // MatrixFloatingLayer instance (the DEV showcases and the component
 // specs mount headers bare); under the frame's provider the fallback
 // stays dormant and the frame's single host renders the layer. The
-// menu's select actions are the bulk-operations card's (§7.4, T-184 —
-// through the payload's onSelect seam); the skeleton writes nothing.
+// menu's select actions travel through the payload's onSelect seam;
+// the routed ones write (the bulk pair, T-184; the column-order pair,
+// T-179) — "Preview file…" alone keeps the skeleton posture (the
+// preview card's unrouted id).
 // THE COLUMN BULK PAIR (T-184, §7.4/UI-010/MAIN-007, D-324): the two
 // items' flow is HERE — the header is the flow's owner. The served
 // seam is the optional `projectId` prop (the cell's exact posture):
@@ -28,8 +30,20 @@
 // the ONE MatrixActions object — the send's ids are the confirmed
 // snapshot. Custom cells (replace or extend) enter NO arm (MAIN-007);
 // the outcome is fire-and-forget (the family's quiet posture, D-314
-// P2-5). The other menu ids keep the skeleton posture — this flow
-// never routes them at their loud stubs.
+// P2-5). "Preview file…" keeps the skeleton posture — the preview
+// card's unrouted id.
+// THE COLUMN ORDER (T-179, PRJ-019/020, D-366): the "Move left /
+// Move right" menu pair routes to `header.move`, and the header cell
+// itself is the drag source — native HTML5 drag (no dependency),
+// armed exactly when the served id is carried; the ids ride the
+// dataTransfer, the drop target sends `header.moveTo` (the sided
+// placement the actions compose against the store's full active
+// list — the virtualizer's window is never consulted). The feedback
+// classes are DOM-transient (column-drag.ts), the menu pair is the
+// keyboard alternative. A drag whose press started on one of this
+// header's buttons is cancelled at dragstart — the origin is the
+// pointerdown fact (the real browser's dragstart target is the
+// source element, never the pressed button).
 // THE LIVE COLUMN FACTS (T-176, MAIN-028, D-338): the same served seam
 // now feeds the header's DATA — when the store holds the id, the
 // `ProjectColumn` view-model wins for every display fact (name, label,
@@ -82,6 +96,14 @@ import {
   visibleColumnInstructions,
   type ColumnBulkAction,
 } from './column-bulk'
+import {
+  beginColumnDrag,
+  endColumnDrag,
+  hoverColumnDrop,
+  leaveColumnHover,
+  noteColumnPress,
+  takeColumnDrop,
+} from './column-drag'
 import { FloatingLayerKey, useFloatingLayer, type ColumnMenuAction } from './floating'
 import { injectMatrixActions } from '../../stores/matrix/actions'
 import { matrixUiKey } from '../../stores/matrix/ui'
@@ -505,14 +527,68 @@ const menuOpen = computed(
 )
 
 /**
- * This card routes ONLY its two items (D-324's scope line): the other
- * menu ids keep the skeleton's close-on-select-and-write-nothing
- * posture — "Preview file…" is the preview card's, the moves are the
- * reorder card's (PRJ-019/020) — and none may reach their loud stubs
- * through this flow.
+ * This card routes ONLY its items: the two bulk ids (T-184), the
+ * column-order pair (T-179 — the menu is the drag's keyboard
+ * alternative, PRJ-019/020's own sentence). "Preview file…" keeps the
+ * skeleton posture — the preview card's unrouted id, never its loud
+ * stub through this flow.
  */
 const onColumnAction = (action: ColumnMenuAction): void => {
   if (action === 'assign' || action === 'clear') startColumnBulk(action)
+  if (action === 'moveLeft' || action === 'moveRight') {
+    const projectId = props.projectId
+    if (projectId === undefined || actions === undefined) return
+    actions.header.move(projectId, action === 'moveLeft' ? 'left' : 'right')
+  }
+}
+
+// --- The drag arm (T-179, D-366 readings 4–6): native HTML5 drag on
+// --- the header cell, live exactly when the served id is carried —
+// an unfed header is not a source and refuses hover-drops (the demo
+// grid stays inert, the T-184 posture). The mechanics (the payload
+// type, the guards, the DOM-transient classes) live in column-drag.ts
+// — no owned reactive state here (the structural needle), and no
+// index math: the drop passes ids, the actions compose against the
+// store's full active list, so the virtualizer's window is never
+// consulted (a scroll mid-drag cannot corrupt the move).
+
+const onDragStart = (event: DragEvent): void => {
+  const projectId = props.projectId
+  if (projectId === undefined || actions === undefined) return
+  beginColumnDrag(event, projectId)
+}
+
+// The press origin's stash (the round-1 P1 fix): the real browser's
+// dragstart target is the SOURCE element — never the pressed button —
+// so the button origin is only observable here, at pointerdown time
+// (column-drag.ts noteColumnPress; the unguarded note has no behavior
+// unfed — an unfed header cannot reach a dragstart).
+const onPointerDown = (event: PointerEvent): void => {
+  noteColumnPress(event)
+}
+
+const onDragOver = (event: DragEvent): void => {
+  const projectId = props.projectId
+  if (projectId === undefined || actions === undefined) return
+  hoverColumnDrop(event, projectId)
+}
+
+const onDrop = (event: DragEvent): void => {
+  const projectId = props.projectId
+  if (projectId === undefined || actions === undefined) return
+  const dropped = takeColumnDrop(event)
+  if (dropped === null || dropped.id === projectId) return
+  actions.header.moveTo(dropped.id, projectId, dropped.side)
+}
+
+const onDragEnd = (event: DragEvent): void => {
+  if (props.projectId === undefined) return
+  endColumnDrag(event)
+}
+
+const onDragLeave = (event: DragEvent): void => {
+  if (props.projectId === undefined) return
+  leaveColumnHover(event)
 }
 
 const toggleMenu = (): void => {
@@ -552,13 +628,24 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
   <!-- The grid's header cell (T-169): the ARIA-grid twin of the old
        <th> — role=columnheader, aria-colindex only under the grid,
        margin-placed in the header row's flex line by the inline
-       style there. -->
+       style there. The drag bindings (T-179, D-366 reading 4) arm
+       exactly when the served id is carried — unfed, the attribute
+       reads false and the hover guards refuse (the demo grid stays
+       inert); the keyboard alternative is the "⋮" menu's Move pair
+       (PRJ-019/020's own sentence). -->
   <div
     role="columnheader"
     class="c-proj"
+    :draggable="projectId !== undefined"
     :aria-colindex="gridColumn === undefined ? undefined : gridColumn.index + 3"
     :style="gridStyle"
     :title="headerTitle"
+    @dragstart="onDragStart"
+    @dragend="onDragEnd"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+    @pointerdown="onPointerDown"
   >
     <span class="proj-line">
       <span class="proj-color" :style="colorStyle" aria-hidden="true"></span>

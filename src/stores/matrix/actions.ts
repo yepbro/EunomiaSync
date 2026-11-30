@@ -13,8 +13,9 @@
 // (D-324), the row hide/restore pair (`hide`/`restore`) with T-182
 // (D-334), the heading delete (`heading.deleteHeading`) with T-196
 // (D-341), the cell custom pair (`openCustomEditor`/
-// `clearCustomText`) with T-188 (D-355), and the header's D-09 pair
-// (`locate`/`archive`) with T-177 (D-360).
+// `clearCustomText`) with T-188 (D-355), the header's D-09 pair
+// (`locate`/`archive`) with T-177 (D-360), and the header's
+// column-order pair (`move`/`moveTo`) with T-179 (D-366).
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -33,6 +34,7 @@
 import { inject, type InjectionKey } from 'vue'
 import { useLibraryStore } from '../library/store'
 import { useProjectsStore } from '../projects/store'
+import { reorderedActiveIds, type ColumnDropSide } from '../projects/reorder'
 import type { Dialogs } from '../../components/ui/useDialogs'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
 
@@ -193,8 +195,34 @@ export interface MatrixHeaderActions {
    * arm (D-324 reading 5). Answers the settled send.
    */
   clearColumn(projectId: string, instructionIds: readonly string[]): Promise<void>
-  /** Moves the column (PRJ-019/020: `projects_reorder`). */
+  /**
+   * "Move left / Move right" (§7.1 PRJ-019/020's menu pair, the drag's
+   * keyboard alternative; T-179, D-366 readings 1–3): moves the column
+   * one slot over the PROJECTS STORE's active list — the only order
+   * the write addresses (the grid's filtered view is never consulted;
+   * D-366 reading 1). The new complete list derives through
+   * ./reorder `reorderedActiveIds` in ./projects — the boundary arms
+   * (the first column's left, the last column's right, a
+   * single-column list's both) and a stale id answer null, and
+   * NOTHING sends (refusal-inert by derivation). Fire-and-forget
+   * (void): the store answers WriteOutcome, a committed write
+   * reloads, a refusal records the envelope for the region alert —
+   * the quiet posture, D-314 P2-5; no latch (reading 3: the wire is
+   * idempotent, a re-fire composes from the then-current store).
+   */
   move(projectId: string, direction: ColumnMoveDirection): void
+  /**
+   * The drag's placement (PRJ-019/020's dragging arm; T-179, D-366
+   * reading 2 — the conscious widening, the D-324 reading-5 posture):
+   * the column with `projectId` inserts immediately `side` the column
+   * with `targetProjectId` — the pointer half of the target decides
+   * (column-drag.ts computes it; no dead zone on the
+   * immediate-neighbor drop). The same derivation, no-op arms and
+   * quiet posture as `move`; the drop site passes the ids and the
+   * side (the drag carries ids, never indices — D-366 reading 5),
+   * this composes and sends.
+   */
+  moveTo(projectId: string, targetProjectId: string, side: ColumnDropSide): void
   /**
    * "Locate…" — D-09's action for an unavailable project (T-177,
    * D-360 reading 3): picks a new folder (`dialog_pick_folder` — the
@@ -248,10 +276,11 @@ function stub(action: string): never {
  * through the store's folds, the heading's confirmed delete (T-196)
  * sends `heading_delete`, the cell's custom pair (T-188) opens the
  * app-level editor dialog and sends `assignment_set_custom`'s clear
- * arm, and the header's D-09 pair (T-177) runs the Locate flow (pick →
- * `project_relink`) and the confirmed `project_archive` send; the rest
- * are still unwired shapes whose behavior cards own them (see the
- * module notes).
+ * arm, the header's D-09 pair (T-177) runs the Locate flow (pick →
+ * `project_relink`) and the confirmed `project_archive` send, and the
+ * header's column-order pair (T-179) composes the complete active
+ * list and sends `projects_reorder`; the rest are still unwired
+ * shapes whose behavior cards own them (see the module notes).
  */
 export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions {
   return {
@@ -382,7 +411,34 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
         useLibraryStore()
           .assignmentsBulk(instructionIds, [projectId], false, null)
           .then(() => undefined),
-      move: () => stub('header.move'),
+      // The column-order pair (T-179, D-366 readings 1–3): both
+      // surfaces compose the COMPLETE active list through
+      // reorderedActiveIds over the projects store's columns and send
+      // `projects_reorder` — the boundary and stale-id arms answer
+      // null and send nothing. The store resolves lazily at fire
+      // time; a refusal answers WriteOutcome and never rejects (the
+      // quiet posture), a committed write reloads (the read is the
+      // truth — the order lands through the fresh read).
+      move: (projectId, direction) => {
+        const store = useProjectsStore()
+        const ids = reorderedActiveIds(
+          store.columns.map((column) => column.id),
+          projectId,
+          { kind: 'direction', direction },
+        )
+        if (ids === null) return
+        void store.reorderProjects(ids)
+      },
+      moveTo: (projectId, targetProjectId, side) => {
+        const store = useProjectsStore()
+        const ids = reorderedActiveIds(
+          store.columns.map((column) => column.id),
+          projectId,
+          { kind: 'to', targetProjectId, side },
+        )
+        if (ids === null) return
+        void store.reorderProjects(ids)
+      },
       // The D-09 pair (T-177, D-360 readings 3–4): locate is the add
       // flow's mirror at the actions layer — the pick first
       // (`dialog_pick_folder` through the store's seam, nothing sent on

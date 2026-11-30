@@ -633,14 +633,21 @@ describe('the served seam (D-324 reading 4)', () => {
     const store = useLibraryStore()
     const projects = useProjectsStore()
     await Promise.all([store.load(), projects.load()])
-    const spy = vi.spyOn(store, 'assignmentsBulk')
+    const bulk = vi.spyOn(store, 'assignmentsBulk')
+    const reorder = vi.spyOn(ipc.commands, 'projectsReorder')
     const { wrapper } = mountHeader(BulkHarness, undefined)
 
     await clickMenuItem(wrapper, 'Assign all visible')
-    expect(spy).not.toHaveBeenCalled()
+    expect(bulk).not.toHaveBeenCalled()
     expect(wrapper.find('.modal-text').exists()).toBe(false)
     await clickMenuItem(wrapper, 'Clear column')
-    expect(spy).not.toHaveBeenCalled()
+    expect(bulk).not.toHaveBeenCalled()
+    // The column-order pair rides the same seam (T-179): unfed, the
+    // items close the menu and write nothing.
+    await clickMenuItem(wrapper, 'Move left')
+    expect(reorder).not.toHaveBeenCalled()
+    await clickMenuItem(wrapper, 'Move right')
+    expect(reorder).not.toHaveBeenCalled()
     // The menu itself closed — the skeleton posture unchanged.
     expect(wrapper.find('.column-menu').exists()).toBe(false)
   })
@@ -681,6 +688,275 @@ describe('the unrouted menu ids keep the skeleton posture', () => {
     expect(spy).not.toHaveBeenCalled()
     expect(wrapper.find('.column-menu').exists()).toBe(false)
     expect(wrapper.find('.modal-text').exists()).toBe(false)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The column order battery (T-179, PRJ-019/020, D-366): the menu     *
+ * pair is the keyboard alternative, the drag the pointer arm — both  *
+ * over the REAL mock IPC, both composing the COMPLETE active list    *
+ * through the pure derivation (table-tested in projects/reorder).    *
+ * ------------------------------------------------------------------ */
+
+// Three ACTIVE columns — the order pins need at least two, the drag
+// pins three (a middle source, a right target).
+const REORDER_PROFILE: FixtureProfile = {
+  seed: 185,
+  projects: 3,
+  instructions: 1,
+  headings: 0,
+  assignments: 0,
+  archivedProjects: 0,
+  variantsPerInstruction: 1,
+  exclusions: 0,
+}
+
+/** Loads the projects store over the fresh world and answers the
+ *  active ids in wire order — the pins' vocabulary is the world's own
+ *  ids, never invented (rule 3). */
+const stageReorder = async (): Promise<readonly string[]> => {
+  resetMockState(REORDER_PROFILE)
+  const projects = useProjectsStore()
+  await projects.load()
+  return projects.columns.map((column) => column.id)
+}
+
+/** Two served headers side by side (the drag needs a source and a
+ *  target): the App.vue posture — the ONE actions owner and the ONE
+ *  ui owner provided. */
+const DragHarness = defineComponent({
+  components: { ProjectColumnHeader },
+  props: {
+    project: { type: Object, required: true },
+    sourceId: { type: String, default: undefined },
+    targetId: { type: String, default: undefined },
+  },
+  setup() {
+    provide(matrixActionsKey, createMatrixActions())
+    provide(matrixUiKey, useMatrixUi())
+    return {}
+  },
+  template:
+    '<div><ProjectColumnHeader :project="project" :project-id="sourceId" />' +
+    '<ProjectColumnHeader :project="project" :project-id="targetId" /></div>',
+})
+
+const mountDrag = (sourceId: string | undefined, targetId: string | undefined): VueWrapper =>
+  track(
+    mount(DragHarness, {
+      props: { project: project(), sourceId, targetId },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    }),
+  )
+
+/**happy-dom has no layout: a header element's rect is stubbed where a
+ * side pin needs the pointer's half to decide (the D-360 P3-2
+ * readSource posture's geometry twin). */
+const spanRect = (el: Element, left: number, width: number): void => {
+  ;(el as HTMLElement).getBoundingClientRect = () =>
+    ({
+      left,
+      width,
+      top: 0,
+      height: 40,
+      right: left + width,
+      bottom: 40,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect
+}
+
+/** The dataTransfer fake carrying exactly what the drag module reads. */
+const dragTransfer = (types: readonly string[] = ['application/x-eunomia-project-column']) => {
+  const payload = new Map<string, string>()
+  return {
+    types: [...types],
+    effectAllowed: 'all',
+    dropEffect: 'none',
+    setData: (type: string, value: string) => {
+      payload.set(type, value)
+    },
+    getData: (type: string) => payload.get(type) ?? '',
+  }
+}
+
+describe('the menu pair sends projects_reorder over the REAL mock (the keyboard arm)', () => {
+  it('"Move left" on the middle column sends the composed list and the reload reorders the store', async () => {
+    const ids = await stageReorder()
+    const [first, middle, last] = ids
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectsReorder')
+    const { wrapper } = mountHeader(BulkHarness, middle)
+
+    await clickMenuItem(wrapper, 'Move left')
+    // The committed write reloaded the store: the fresh read serves
+    // the new order — saved right away (the AC; the reload is the
+    // truth, never an optimistic splice). The settle drains the
+    // send → reload chain before the wire pins read.
+    await settleUntil(() => projects.columns[0]?.id === middle)
+    expect(wire).toHaveBeenCalledTimes(1)
+    expect(wire.mock.calls[0]?.[0]).toEqual([middle, first, last])
+    expect(projects.columns.map((column) => column.id)).toEqual([middle, first, last])
+    expect(projects.writeError).toBeNull()
+    expect(wrapper.find('.column-menu').exists()).toBe(false)
+  })
+
+  it('"Move right" on the last column sends nothing — the boundary is refusal-inert by derivation', async () => {
+    const ids = await stageReorder()
+    const [, , last] = ids
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectsReorder')
+    const { wrapper } = mountHeader(BulkHarness, last)
+
+    await clickMenuItem(wrapper, 'Move right')
+    await flushPromises()
+    expect(wire).not.toHaveBeenCalled()
+    expect(projects.columns.map((column) => column.id)).toEqual(ids)
+    expect(projects.writeError).toBeNull()
+  })
+
+  it('"Move left" on the first column sends nothing — the other boundary arm', async () => {
+    const ids = await stageReorder()
+    const [first] = ids
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectsReorder')
+    const { wrapper } = mountHeader(BulkHarness, first)
+
+    await clickMenuItem(wrapper, 'Move left')
+    await flushPromises()
+    expect(wire).not.toHaveBeenCalled()
+    expect(projects.columns.map((column) => column.id)).toEqual(ids)
+  })
+})
+
+describe('the drag sends projects_reorder over the REAL mock (the pointer arm)', () => {
+  it('dragstart → dragover (the target) → drop composes the placement; the reload reorders the store', async () => {
+    const ids = await stageReorder()
+    const [first, middle, last] = ids
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectsReorder')
+    const wrapper = mountDrag(middle, last)
+    const headers = wrapper.findAll('.c-proj')
+    expect(headers).toHaveLength(2)
+    // The served seam arms the attribute (the unfed arm pins false).
+    // The property is unimplemented in happy-dom — the attribute is
+    // the pinned fact.
+    expect(headers[0]!.attributes('draggable')).toBe('true')
+
+    const transfer = dragTransfer()
+    await headers[0]!.trigger('dragstart', { dataTransfer: transfer })
+    // The pointer half of the target decides the side: the RIGHT half
+    // of the last column (rect 150..300, midpoint 225) inserts the
+    // middle one AFTER it (the swap the ±1 step would also compose).
+    spanRect(headers[1]!.element, 150, 150)
+    await headers[1]!.trigger('dragover', { dataTransfer: transfer, clientX: 260 })
+    await headers[1]!.trigger('drop', { dataTransfer: transfer, clientX: 260 })
+    await settleUntil(() => projects.columns[2]?.id === middle)
+    expect(wire).toHaveBeenCalledTimes(1)
+    expect(wire.mock.calls[0]?.[0]).toEqual([first, last, middle])
+    expect(projects.columns.map((column) => column.id)).toEqual([first, last, middle])
+    expect(projects.writeError).toBeNull()
+  })
+
+  it('the hover paints the side class; the dragend clears the source and the hover paint', async () => {
+    const ids = await stageReorder()
+    const [, middle, last] = ids
+    const wrapper = mountDrag(middle, last)
+    const headers = wrapper.findAll('.c-proj')
+    const transfer = dragTransfer()
+    await headers[0]!.trigger('dragstart', { dataTransfer: transfer })
+    expect(headers[0]!.classes()).toContain('drag-source')
+    spanRect(headers[1]!.element, 150, 150)
+    await headers[1]!.trigger('dragover', { dataTransfer: transfer, clientX: 40 })
+    expect(headers[1]!.classes()).toContain('drop-before')
+    expect(headers[1]!.classes()).not.toContain('drop-after')
+    await headers[1]!.trigger('dragleave', { dataTransfer: transfer })
+    expect(headers[1]!.classes()).not.toContain('drop-before')
+    await headers[0]!.trigger('dragend', { dataTransfer: transfer })
+    expect(headers[0]!.classes()).not.toContain('drag-source')
+  })
+
+  it('a drop on the target half whose state is already asked sends nothing (the derived no-op)', async () => {
+    const ids = await stageReorder()
+    const [, middle, last] = ids
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectsReorder')
+    const wrapper = mountDrag(middle, last)
+    const headers = wrapper.findAll('.c-proj')
+    const transfer = dragTransfer()
+    await headers[0]!.trigger('dragstart', { dataTransfer: transfer })
+    // The middle column dropped BEFORE the last one is already the
+    // world's order — the derivation answers null, nothing sends.
+    spanRect(headers[1]!.element, 150, 150)
+    await headers[1]!.trigger('dragover', { dataTransfer: transfer, clientX: 40 })
+    await headers[1]!.trigger('drop', { dataTransfer: transfer, clientX: 40 })
+    await flushPromises()
+    expect(wire).not.toHaveBeenCalled()
+    expect(projects.columns.map((column) => column.id)).toEqual(ids)
+    expect(projects.writeError).toBeNull()
+  })
+
+  it('an unfed header is no drag source and refuses hover-drops — the demo world stays inert', async () => {
+    await stageReorder()
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectsReorder')
+    const wrapper = mountDrag(undefined, undefined)
+    const headers = wrapper.findAll('.c-proj')
+    expect(headers).toHaveLength(2)
+    // draggable is bound to the served seam: unfed, the attribute
+    // reads false on both (the property is unimplemented in
+    // happy-dom — the attribute is the pinned fact).
+    expect(headers[0]!.attributes('draggable')).toBe('false')
+    expect(headers[1]!.attributes('draggable')).toBe('false')
+    const transfer = dragTransfer()
+    await headers[0]!.trigger('dragstart', { dataTransfer: transfer })
+    expect(headers[0]!.classes()).not.toContain('drag-source')
+    await headers[1]!.trigger('dragover', { dataTransfer: transfer, clientX: 40 })
+    expect(headers[1]!.classes()).not.toContain('drop-before')
+    expect(headers[1]!.classes()).not.toContain('drop-after')
+    await headers[1]!.trigger('drop', { dataTransfer: transfer })
+    expect(wire).not.toHaveBeenCalled()
+    expect(projects.writeError).toBeNull()
+  })
+
+  it('a FOREIGN drag (the private type absent) never arms a column drop', async () => {
+    const ids = await stageReorder()
+    const [, middle, last] = ids
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectsReorder')
+    const wrapper = mountDrag(middle, last)
+    const headers = wrapper.findAll('.c-proj')
+    const foreign = dragTransfer(['text/plain'])
+    // No arming dragstart — a text selection drags INTO the header.
+    await headers[1]!.trigger('dragover', { dataTransfer: foreign, clientX: 40 })
+    expect(headers[1]!.classes()).not.toContain('drop-before')
+    await headers[1]!.trigger('drop', { dataTransfer: foreign })
+    expect(wire).not.toHaveBeenCalled()
+    expect(projects.columns.map((column) => column.id)).toEqual(ids)
+  })
+
+  it('a drag whose press started on a BUTTON is cancelled — the real event shape (the round-1 P1)', async () => {
+    const [, middle, last] = await stageReorder()
+    const wrapper = mountDrag(middle, last)
+    const headers = wrapper.findAll('.c-proj')
+    const transfer = dragTransfer()
+    // The REAL browser shape: the press lands on the menu button
+    // (the pointerdown bubbles to the header, which stashes the
+    // origin), then the dragstart fires on the SOURCE — the header
+    // div, never the button. The cancelled dragstart must not arm.
+    await headers[0]!.find('.col-menu-btn').trigger('pointerdown')
+    await headers[0]!.trigger('dragstart', { dataTransfer: transfer })
+    expect(headers[0]!.classes()).not.toContain('drag-source')
+    // The positive control, same mount: the press on the header
+    // itself arms the drag (the stash drives the cancel, not the
+    // mount).
+    await headers[1]!.trigger('pointerdown')
+    await headers[1]!.trigger('dragstart', { dataTransfer: transfer })
+    expect(headers[1]!.classes()).toContain('drag-source')
+    await headers[1]!.trigger('dragend', { dataTransfer: transfer })
+    expect(headers[1]!.classes()).not.toContain('drag-source')
   })
 })
 

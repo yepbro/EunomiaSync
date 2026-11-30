@@ -1,7 +1,8 @@
 // The projects store (T-153): the projects state and the Projects-
 // section command calls — `projects_list` and the `state://project-
 // availability` (§7.10, D-09/D-112) and `state://file-changed` (§5.7,
-// SYS-008, T-102/D-137) subscriptions.
+// SYS-008, T-102/D-137) subscriptions, plus the write family's wire
+// relays (T-177's Locate/Archive pair, T-179's `projects_reorder`).
 //
 // The boundary rules (the 2026-11-26 architecture review, binding for
 // T-154…T-156 too):
@@ -348,6 +349,35 @@ export const useProjectsStore = defineStore('projects', () => {
   }
 
   /**
+   * `projects_reorder` (§7.10, T-080 — PRJ-019/020's "saved right
+   * away"; T-179, D-366 reading 3): persists the new column order.
+   * The complete active id list arrives ALREADY COMPOSED (the caller
+   * derives it through ./reorder `reorderedActiveIds` — this relay
+   * pre-composes nothing, the relay pre-validates nothing). The
+   * posture is `archiveProject`'s: a committed write reloads through
+   * `projects_list` (the order lands in the store through the fresh
+   * read, never through an optimistic local splice — the read is the
+   * truth), a refusal records the envelope into `writeError` for the
+   * region alert and answers it quietly, and the previous attempt's
+   * envelope clears at the start. The wire is idempotent (the
+   * replayed-drag rule, src/bindings.ts:821-828), so a re-send
+   * converges; the `E_SYNC_RUNNING` arm (SYS-005) records like any
+   * refusal — the UI's re-send after the run ends is the user's next
+   * ask.
+   */
+  async function reorderProjects(orderedIds: readonly string[]): Promise<WriteOutcome> {
+    writeError.value = null
+    try {
+      await ipc.commands.projectsReorder([...orderedIds])
+    } catch (caught: unknown) {
+      writeError.value = asAppErrorWire(caught)
+      return { ok: false, error: writeError.value }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
    * Subscribes the store to the availability event through the given
    * seam. A second call replaces the previous subscription (the old
    * handle is stopped first — one listener at a time).
@@ -399,6 +429,7 @@ export const useProjectsStore = defineStore('projects', () => {
     pickProjectFolder,
     relinkProject,
     archiveProject,
+    reorderProjects,
     watchAvailability,
     stopAvailabilityWatching,
     watchFileChanges,

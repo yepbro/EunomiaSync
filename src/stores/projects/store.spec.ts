@@ -938,4 +938,56 @@ describe('the write family (T-177, D-360)', () => {
     expect(outcome.error?.params.field).toBe('project_id')
     expect(store.writeError?.code).toBe('E_VALIDATION')
   })
+
+  it('reorderProjects sends the composed list and the reload reorders the columns — saved right away (T-179, D-366 reading 3)', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const rows = activeRowsInOrder()
+    const wire = vi.spyOn(ipc.commands, 'projectsReorder')
+    // The composed answer of ./reorder rides verbatim: the last active
+    // column moves to the front, the rest keep their relative order.
+    const composed = [rows[2]!.id, rows[0]!.id, rows[1]!.id]
+    const outcome = await store.reorderProjects(composed)
+    expect(outcome).toEqual({ ok: true })
+    expect(wire).toHaveBeenCalledTimes(1)
+    expect(wire.mock.calls[0]?.[0]).toEqual(composed)
+    // The committed write reloaded: the store's columns follow the new
+    // order (the read is the truth, never an optimistic splice) and
+    // the region stays empty.
+    expect(store.columns.map((column) => column.id)).toEqual(composed)
+    expect(store.writeError).toBeNull()
+    // The wire row reads back moved (the write-then-read fidelity).
+    expect(activeRowsInOrder().map((row) => row.id)).toEqual(composed)
+  })
+
+  it('reorderProjects refuses the complete-set arm quietly — the envelope records, the order untouched', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const before = store.columns.map((column) => column.id)
+    const outcome = await store.reorderProjects(['no-such-project-id'])
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) throw new Error('the incomplete list must refuse')
+    expect(outcome.error?.code).toBe('E_VALIDATION')
+    expect(outcome.error?.params.field).toBe('ordered_ids')
+    expect(store.writeError?.params.field).toBe('ordered_ids')
+    // The refusal wrote nothing: the store's order (and the wire's) is
+    // exactly what it was.
+    expect(store.columns.map((column) => column.id)).toEqual(before)
+    expect(activeRowsInOrder().map((row) => row.id)).toEqual(before)
+  })
+
+  it("a reorder flow start clears the previous attempt's envelope — the region rule", async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const rows = activeRowsInOrder()
+    // A refusal leaves the envelope recorded...
+    await store.reorderProjects(['no-such-project-id'])
+    expect(store.writeError?.code).toBe('E_VALIDATION')
+    // ...and the next ask clears it: the idempotent re-send (the
+    // current order, the wire's verified no-op) succeeds and leaves
+    // the region EMPTY.
+    const outcome = await store.reorderProjects(rows.map((row) => row.id))
+    expect(outcome).toEqual({ ok: true })
+    expect(store.writeError).toBeNull()
+  })
 })

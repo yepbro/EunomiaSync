@@ -117,6 +117,33 @@
   flex: none;
 }
 
+/* ----- The column drag's transient classes (T-179, PRJ-019/020,
+   D-366 reading 6): DOM-transient facts driven by column-drag.ts's
+   classList bookkeeping — no owned reactive state (the
+   floating-owner.spec structural needle keeps the header source free
+   of ref-like calls). `.drag-source` dims the dragged column while
+   the drag is live (the prototype's row-drag idiom, app.js 435);
+   `.drop-before` / `.drop-after` mark the hovered header with the
+   row-drop tint plus the edge line on the side the drop will insert
+   at (the pointer's half of the target decides — the standard
+   convention). The inset box-shadow paints without shifting the
+   header's two-line layout. A cancelled drag clears all three
+   through the dragend cleanup. --- */
+
+.c-proj.drag-source {
+  opacity: 0.45;
+}
+
+.c-proj.drop-before {
+  background: var(--row-drop);
+  box-shadow: inset 3px 0 0 0 var(--accent-strong);
+}
+
+.c-proj.drop-after {
+  background: var(--row-drop);
+  box-shadow: inset -3px 0 0 0 var(--accent-strong);
+}
+
 /* The column "⋮" rides at the header cell's RIGHT edge (UI-023) by the
    `.proj-line .col-menu-btn { margin-inline-start: auto }` rule that
    ALREADY lives in matrix-popover.css (the T-364 landing, styles.css

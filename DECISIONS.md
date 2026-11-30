@@ -59162,6 +59162,368 @@ flipped back — the pin fails on both spellings; restored byte-clean
 (`cmp` identical), the pin green again. The fixes amended into the
 task's single commit.
 
+### D-366 — T-179: the column order goes live — the drag and the "Move left / Move right" pair both compose the complete active list through ONE pure derivation, send `projects_reorder` through the ONE actions object, and the committed write reloads — the write family's fourth member — 2026-11-30
+
+The card: PRJ-019/020 (docs/spec.md:455) — the project order changes
+by dragging a column and through the "Move left / Move right" menu
+(the keyboard alternative), saved right away. The surfaces: the
+header (the drag arm — the T-177 actions just went live on it), the
+column menu's two items (inert markup since D-212 7(i)'s correction —
+"the move behavior is T-179's"), the actions object's `header.move`
+stub (the T-153 shape), and the projects store (the write family,
+D-360's relink/archive as the sample). The backend is landed
+(T-080; the wire `projectsReorder(orderedIds)`, src/bindings.ts:850,
+and the mock mirrors its whole vocabulary — the complete-set
+validation, the idempotent no-op, the D-093 archived-slot
+composition).
+
+**Verified facts (house rule 2, the installed sources).** The wire's
+`ordered_ids` is the COMPLETE ACTIVE list (src/bindings.ts:800-810 —
+"a list that does not name the active set exactly once each … is the
+typed `E_VALIDATION` refusal"); the send is idempotent (the
+replayed-drag rule, lines 821-828); while a sync runs the command
+refuses `E_SYNC_RUNNING` (lines 839-843). The mock mirrors the
+validation, the idempotent no-op and the D-093 composition
+(src/ipc/mock/commands.ts:1891-1950, the counts-carrying
+`E_VALIDATION` included); the sync gate is NOT modelled — the
+project-write family's own documented mock limit, the arm covered by
+manual-smoke §13 step 7 against the real backend (the round-2 P3-2
+correction: the first draft's "the mock implements all of it"
+overstated). The grid is seed-fed today — the headers
+carry no `projectId` until T-212 — so both surfaces go live exactly
+on the served seam, the T-184 posture (live with the id, inert
+unfed). The prototype has NO column drag (only row drag,
+app.js 352-460) — the drag idiom is this card's design under the
+spec's sentence, not a ported fact.
+
+**Readings (pinned before implementation, rule 1).**
+
+1. **The move space is the store's ACTIVE list; the send is always
+   the complete list derived from it.** `useProjectsStore().columns`
+   (the ALG-001 order) is the only order the write addresses — the
+   grid's `visibleProjects` is the D-14 VIEW filter (a READ-ONLY
+   derivation, never a command — its own comment), keyed by the demo
+   token today; a column hidden from the view keeps its slot in the
+   order space. Both surfaces therefore derive through ONE pure
+   helper, `reorderedActiveIds(order, projectId, move)` over the
+   store's id list (src/stores/projects/reorder.ts, table-tested —
+   the column-bulk.ts posture), and send the answer verbatim: the
+   wire's complete-set contract makes a partial send a refusal.
+2. **One primitive, two surfaces; the drag widens the actions
+   consciously.** The menu pair keeps the pinned T-153 shape
+   `move(projectId, direction)` — a ±1 step over the store list. The
+   drag needs a placement, not a step: `moveTo(projectId,
+targetProjectId, side)` — insert immediately before/after the
+   target — joins the actions in the same change that first calls it
+   (the D-324 reading-5 widening posture; the shape pin edited in the
+   same change). The side is the pointer's half of the target (the
+   standard convention: left half = before, right half = after), so
+   every visible drop gesture does something sensible — no dead zone
+   on the immediate-right-neighbor drop, and a ±1 placement equals
+   the matching step ([A,B,C,D], A dropped before C → [B,A,C,D]; A
+   after C → [B,C,A,D]; B onto C's right half → [A,C,B] = the left
+   step in reverse). The pure derivation `reorderedActiveIds`
+   (src/stores/projects/reorder.ts) answers the new complete list or
+   null (no-op: unknown dragged/target id, equal ids, the boundaries
+   — the first column's left, the last column's right, a
+   single-column list's both) — refusal-INERT by derivation, no wire
+   roundtrip, no error surface (the wire would answer the same
+   no-op; the derivation just skips it) — and is table-tested.
+3. **The reload is the truth; the quiet posture; no latch.** The
+   store gains `reorderProjects(orderedIds)` — the write family's
+   fourth member, `archiveProject`'s twin: the flow start clears
+   `writeError`, the send answers `WriteOutcome`, a committed write
+   reloads through `projects_list` (the order lands in the store
+   through the fresh read, never through an optimistic local splice
+   — D-360 reading 4's rule; "saved right away" is the immediate
+   send + reload), a refusal records the envelope for the ONE region
+   alert and answers quietly (D-314 P2-5). Neither surface latches:
+   the menu closes on click, a drag ends once, and a re-fire
+   composes from the then-current store — the wire's idempotent
+   replay converges it (reading-verified: two fast clicks derive the
+   same target list twice, not a zig-zag).
+4. **The drag is native, ids ride the dataTransfer, no new
+   dependency** (the brief's ban; sortablejs is T-198's territory).
+   `draggable` binds to the served seam — an unfed header is not a
+   drag source and refuses hover-drops (the demo grid stays fully
+   inert). A private MIME type
+   (`application/x-eunomia-project-column`) rides the drag; the
+   hover/drop guards check the type, so an OS file or a text
+   selection never arms a column drop. Self-hover (the source over
+   itself) refuses the drop. A drag whose PRESS started inside a
+   button is cancelled (the corrected mechanism, the round-1 P1):
+   the real browser's `dragstart` carries the drag SOURCE element as
+   its target — never the pressed button — so the origin is only
+   observable at press time; the header stashes the pointerdown fact
+   (`noteColumnPress`), `beginColumnDrag` reads and clears it, and
+   the cancel keeps the button's own gesture.
+5. **The drag is honest under virtualization** (the brief's
+   question). The colVirt window renders only some headers; the drop
+   targets are exactly the RENDERED ones, while the send derives
+   from the FULL store list by ids — a scroll mid-drag re-renders
+   the window, the ids survive it, an unrendered column is simply
+   not a target until scrolled into view, and a drop outside any
+   header is a plain cancel (dragend cleans up). No `gridColumn`
+   index math crosses the window — the virtualizer's geometry is
+   never consulted by the move.
+6. **The drag feedback is DOM-transient — no owned reactive state.**
+   The floating-owner.spec structural needle keeps the header source
+   free of `ref(`/`shallowRef(`/`reactive(`; the markings are
+   classList facts (`.drag-source` on the dragged header,
+   `.drop-before` / `.drop-after` on the hovered one — the edge line
+   on the side the drop will insert at) driven by a small plain
+   module (src/components/matrix/column-drag.ts) holding the
+   one-drag-at-a-time bookkeeping — the browser guarantees one drag,
+   the D-294 module-singleton posture. The side is computed from the
+   pointer against the target's rect at hover AND at drop (the drop
+   wins — the pointer may move after the last hover). The keyboard
+   alternative is the menu pair itself — PRJ-019/020's own sentence
+   (WCAG 2.5.7's alternative, not ARIA drag theater on a
+   `columnheader`).
+7. **The menu routing stays the header's.** `onColumnAction` routes
+   moveLeft/moveRight to `header.move` (served only; unfed the items
+   close the menu and write nothing — the skeleton posture ends);
+   "Preview file…" stays the preview card's unrouted id.
+
+Implementation, tests, the mutation battery, the checks and both
+review rounds append to this entry as they land.
+
+**The implementation** — the files and the sends:
+
+- `src/stores/projects/reorder.ts` (NEW) — `reorderedActiveIds(order,
+projectId, move)` + the `ColumnMove` union (the direction step, the
+  sided placement). The no-op arms: the unknown ids, the boundaries,
+  the self-placement, AND the identity arm (a placement naming the
+  current order — the immediate-right-neighbor "before" drop —
+  answers null; found during the table run, the first version
+  returned the unchanged list and would have spent a wire roundtrip
+  on the wire's own verified no-op).
+- `src/stores/projects/store.ts` — `reorderProjects(orderedIds)`, the
+  write family's fourth member (`archiveProject`'s twin: the flow
+  start clears `writeError`, the relay pre-validates nothing, a
+  committed write reloads through `projects_list`, a refusal records
+  and answers quietly).
+- `src/stores/matrix/actions.ts` — `header.move` goes live (the
+  T-153 stub replaced), `header.moveTo` joins (the conscious
+  widening); both compose through `reorderedActiveIds` over the
+  store's columns and delegate to `reorderProjects` verbatim; the
+  fire-and-forget void, no latch (reading 3).
+- `src/components/matrix/column-drag.ts` (NEW) — the native drag
+  mechanics: the private MIME (`COLUMN_DRAG_TYPE`), the
+  button-start cancel, the side computation (the pointer's half of
+  the target's rect), the DOM-transient classes (`.drag-source`,
+  `.drop-before` / `.drop-after`), the one-drag-at-a-time module
+  bookkeeping, the drop answering `{ id, side }` (the drop moment
+  wins over the last hover).
+- `ProjectColumnHeader.vue` — `draggable` bound to the served seam,
+  the five drag handlers (thin guards + the module calls), the drop
+  sending `header.moveTo(dragged, own, side)`, the menu routing
+  gaining moveLeft/moveRight → `header.move`. No owned reactive
+  state (the structural needle holds).
+- `ColumnMenu.vue` — the items' comment says live (the markup
+  unchanged); `floating.ts` untouched (the `ColumnMenuAction` ids
+  were already there).
+- `matrix-columns.css` — the three transient classes (the `--row-drop`
+  tint + the accent edge line; the inset box-shadow shifts no
+  layout).
+- `docs/manual-smoke.md` — the new §13 (the real-pointer drag, the
+  OS drag modality, the restart persistence, the `E_SYNC_RUNNING`
+  arm; the Pending preamble mirrors §12's T-212 posture).
+
+**The test battery** (the falsifiable oracles, +45 over the
+pre-task base 2283 → 2328 total, 89 files):
+
+`reorder.spec.ts` (NEW, 14): the direction table (left/right swaps,
+the boundary nulls, the single-column nulls); the placement table
+(before/after from both sides, the ±1 equality with the steps — the
+two surfaces agree on neighbors, the whole-list re-rooting); the
+no-op arms (self both sides, unknown dragged/target, the
+identity-naming placement); the immutability and the complete-list
+contract pins.
+
+`column-drag.spec.ts` (NEW, 10): the button-start cancel
+(preventDefault, nothing armed); the arming (payload, effect, the
+source class, the end cleanup); the foreign-type refusal; the
+self-hover refusal; the accepted hover (preventDefault, 'move', the
+side paint, the side flip swapping the classes); the cross-target
+paint move; the descendant-leave keep; the outside-leave un-paint;
+the drop answering id+side (the drop moment wins); the payload-less
+drop null.
+
+`store.spec.ts` (+3): the composed send + the reload reorders
+(the wire row reads back moved — write-then-read fidelity); the
+complete-set refusal records `ordered_ids` and writes nothing; the
+flow-start clears the previous envelope (refuse → the idempotent
+converge leaves the region empty).
+
+`actions.spec.ts` (+9 over the widened pins): the shape pin gains
+`moveTo` (the keys pin fails both ways); the skip list gains the
+pair (the D-341 drift pins); `idArgs` carries the new shapes; the
+wiring pins — left/right compositions over the REAL mock's ids
+(servedIds(): the expectations build from the world's own facts,
+rule 3), the boundary nulls, the stale id, the placements both
+sides, the self, the fire-and-forget void.
+
+`ProjectColumnHeader.spec.ts` (+9, +1 widened): the menu arm
+end-to-end over the REAL mock (the send + the reload re-renders);
+the two boundary menu arms; the drag end-to-end (dragstart →
+dragover → drop, the reload reorders — the geometry stub
+`spanRect` decides the side, happy-dom has no layout); the paint
+battery (the source class, the side class, the leave, the dragend
+cleanup); the already-asked drop (no send); the unfed arm (the
+attribute false, nothing arms, nothing paints, nothing sends —
+widened to pin all four routed menu ids); the foreign drag; the
+button-start cancel.
+
+**The mutation battery M1–M7** (each applied, the named pins red,
+the restore cmp-verified byte-identical against the snapshot; the
+filtered file runs):
+
+- M1 — the identity arm dropped (the unchanged list returned
+  instead of null) → reds exactly its two oracles: the derivation's
+  "placement naming the CURRENT order" pin and the component
+  "already asked" drop pin (the send happens).
+- M2 — the direction boundary guard dropped → reds the actions'
+  boundary pin and the header battery's first-column-left pin; the
+  derivation's own boundary pins stay green — the identity arm is
+  the second line of defense for the same outcome (a boundary step
+  composes the current order), the observable null survives the
+  mutation. The boundary is doubly-derived; the record keeps the
+  explicit guard for the reading's letter.
+- M3 — the self-placement guard dropped → reds the derivation's
+  self pin (the 'after' side composes a different list) and the
+  actions' self pin; the 'before' side is again identity-arm
+  covered.
+- M4 — the side ignored (always 'before') → reds six pins across
+  all three layers (the derivation's after-table, the actions'
+  after pin, the drag end-to-end).
+- M5 — the committed-write reload dropped → reds the store's
+  reload pin and both header end-to-end settles (the UI order never
+  lands).
+- M6 — the directions swapped in the action → reds three actions
+  pins and three header menu arms (the boundary arms red too — the
+  swap moves the boundary to the other edge).
+- M7 — the button-start guard dropped → reds the module's cancel
+  pin and the header's button-start pin. (The round-1 P1 fix moved
+  the guard's mechanism to the press stash; M7 was re-run against
+  the new guard — the new-shape pins redden exactly the same way:
+  the guard dropped, the press on a button arms the drag.)
+
+**Checks** (all exit 0, this worktree, the amended state; the counts
+corrected per the round-2 P3-1 — the first draft of this paragraph
+miscounted):
+`pnpm lint` (the three pre-existing MatrixCell.vue warnings, the file
+untouched), `pnpm format:check`, `pnpm typecheck`, `pnpm test` — 89
+files, 2329 passed (the battery's delta moved +45 → +46: the button
+tests gained the non-button-child arm — the "positive control" is the
+rewritten arming arm, not a new one — and the boundary test kept its
+slot; column-drag.spec's count above, 10, is the pre-round-1 figure,
+11 after).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH
+FIXES — 0×P0, 1×P1, 0×P2, 4×P3; the reviewer verified the single
+commit, the frozen zones clean, re-ran the checks, spot-checked four
+mutations of the battery and verified the P1 against REAL Chromium
+with Playwright; report /tmp/opencode/reviews/t-179/round-1.md).
+DISPOSITIONS:
+
+- **P1 TAKEN** — the button-start drag guard was DEAD in real
+  browsers: `dragstart.target` is the drag SOURCE element (the
+  draggable ancestor), never the pressed button, so
+  `event.target.closest('button')` could never see the button (the
+  reviewer's Chromium measurement; my battery pinned a fabricated
+  event shape that fired dragstart ON the button). Fixed per the
+  reviewer's proposal: the header's `pointerdown` stashes the press
+  origin (`column-drag.ts noteColumnPress` — the only press-time
+  observable), `beginColumnDrag` reads and clears the stash, the
+  cancelled arm keeps the button's gesture; `endColumnDrag` clears
+  for good measure. The battery rewritten to the REAL event shape
+  (pointerdown on the button → dragstart on the header) plus the
+  positive-control arm (a press on the header itself arms) and the
+  non-button-child arm; reading 4 corrected (above); smoke §13
+  step 3's sentence stays — post-fix it is true (the entry is
+  Pending T-212 like §12).
+- **P3-1 TAKEN** — the derivation's boundary pins moved to a
+  3-column list: at 2 columns the identity arm masked the guard
+  (the corrupted guard still composed the current order → null), so
+  the guard itself was falsified only at the actions/header layers;
+  at 3 columns the corrupted guard composes a DIFFERENT list and
+  the derivation pin reddens alone (M2 re-run confirms).
+- **P3-2 RECORDED (no code)** — a no-op move (a boundary, a stale
+  id, a self or an identity-naming placement) after a refused write
+  leaves the previous envelope showing: the derivation's inert arms
+  never reach the store, and the clear lives at the store's flow
+  start (reading 3's letter: "the arms that reach it"). Consistent
+  with the landed T-184 posture — the 0-affected bulk arm likewise
+  does not clear — and honest: the visible error is about the
+  previous attempt, not the inert click. The record states the
+  posture; no behavior change.
+- **P3-3 RECORDED (follow-up)** — the column menu closes without
+  returning focus to the "⋮" trigger: a keyboard user stepping a
+  column several slots re-navigates after every step. The menu's
+  close behavior is the shared floating family's (T-364/T-368, the
+  D-203 posture) — the fix would change every menu consumer
+  (preview/assign/clear included) outside this card's ruling.
+  Follow-up for the orchestrator: the menu's focus-return on close.
+- **P3-4 TAKEN** — the stale "the skeleton writes nothing" sentence
+  beside the now-live move pair reworded (the routed ids write; the
+  preview id alone keeps the skeleton posture).
+
+Round 2 appends by amend.
+
+**The App.spec timeout observation (the load-flake class, the
+orchestrator's ruling 2026-11-30 15:35 PST).** After the round-1
+fixes, three consecutive default-parallelism full runs reddened the
+UNTOUCHED `App.spec.ts` ("the count equals the hidden number…",
+T-181/D-321) at its 5s budget — file duration 44–70s per run — while
+(a) the file standalone passed 39/39, (b) the BASE commit 4d85b43's
+full suite passed 2283/2283 in a temporary worktree inside the same
+window, and (c) the amended suite passed 2329/2329 with
+`--maxWorkers=2` (the house precedent: the suites are not weakened,
+only the worker layout changes — T-183/T-204's recorded posture; the
+window's sibling executors run their own suites concurrently). The
++2 spec files of this card shift the worker packing, and the heavy
+App file loses its timing budget under the window's load. Verdict:
+LOAD, NOT CODE — the file is untouched by the commit, the delta is
+two new spec files, the solo and reduced-parallelism runs are green.
+The recorded class (T-380/T-214; the same catch today by T-416 and
+earlier by T-183/T-204/T-202).
+
+REVIEW ROUND 2 (the brief's second model opencode-go/hy4-flash-free
+answered "Model unavailable" — retried once, same; the transcript
+kept at /tmp/opencode/reviews/t-179/round-2-model-unavailable.log —
+so the fallback chain landed on zai-coding-plan/glm-5.3#max, the
+D-355/D-360 precedent; APPROVE WITH FIXES — 0×P0, 0×P1, 0×P2, 2×P3;
+the reviewer verified the single amended commit fbcc641, the frozen
+zones clean, re-ran the four checks green at the claimed counts
+(89 files / 2329), re-ran App.spec solo (39/39), audited all five
+round-1 dispositions as landed, audited M1–M6 by reading and
+spot-checked M7 LIVE (guard dropped → exactly its two named pins
+red, restore cmp-verified, green after); report
+/tmp/opencode/reviews/t-179/round-2.md, a copy at
+round-2-report.md. NB: round-1.md disappeared from /tmp before the
+round — its findings ride D-366's dispositions, the round-2 reviewer
+worked from them plus the code). DISPOSITIONS:
+
+- **P3-1 TAKEN** — the Checks paragraph's arithmetic corrected
+  (+45 → +46, 2329 passed; the first draft's "+47/2330" was a
+  miscount against the actual run; column-drag.spec's "NEW, 10"
+  marked as the pre-round-1 figure, 11 after).
+- **P3-2 TAKEN** — the Verified-facts paragraph's "the mock
+  implements all of it" scoped honestly: the mock mirrors the
+  validation, the idempotent no-op and the D-093 composition; the
+  E_SYNC_RUNNING gate is NOT modelled (the project-write family's
+  documented mock limit), the arm covered by manual-smoke §13
+  step 7 against the real backend.
+
+No third round per the house rule; no open findings. (T-179, D-366 —
+the record is closed.)
+
+Final checks (all exit 0, this worktree, the amended state):
+`pnpm lint` (the three pre-existing MatrixCell.vue warnings, the file
+untouched), `pnpm format:check`, `pnpm typecheck`, `pnpm test` — 89
+files, 2329 passed (the default-parallelism run).
+
 ### D-367 — T-416: the package.json ↔ src-tauri/tauri.conf.json version pin — the spec's placement at the src root, the both-sides-shipped oracle, and the non-empty-string guard that keeps a doubly-missing version red — 2026-11-30
 
 Problem: the product version is stated twice (package.json and
