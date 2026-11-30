@@ -58057,3 +58057,77 @@ REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
   answer there, and no test pins the corrupt-archived corner. The
   envelope parity the card requires (unknown, or archived AND
   readable) holds exactly.
+
+### D-362 — T-410: the DEV-gallery root-warning screen — both arms of the launch fact over a forced-true fixture, the dev-facing strings are new gallery keys while the banner's copy stays the existing key, and no showcase spec per the neighbors' practice — 2026-11-30
+
+Sources: card T-410 (the D-266 reading 3 follow-up candidate);
+docs/spec.md NFR-023 (spec.md:859); the component and its battery
+(src/components/shell/RootWarningBanner.vue,
+RootWarningBanner.spec.ts — render-iff-true, render-nothing-on-false,
+the live flip; D-266 readings 1 and 3); the mock's fixed
+`running_as_root: false` (src/ipc/mock/commands.ts:2648 — READ ONLY,
+the T-372 freeze); the neighbors' showcase shape
+(FreshDbNoticeShowcase.vue T-221's forced-true fixture,
+StartupErrorShowcase.vue T-220's two-arm pair) and the registry
+(src/dev/screens.ts).
+
+READINGS (rule 1, taken before the code):
+
+1. **The card's "локали переиспользуются существующим ключом
+   баннера" covers the banner's copy, not the showcase's dev-facing
+   strings.** The banner renders `shell.rootWarning.message` itself —
+   the showcase mounts the real component and adds no banner text of
+   its own. The screen's title, hint and the two arm captions are
+   dev-gallery launcher data like every neighbor's (`dev.showcase.*`
+   in src/locales/en/dev.json — the file each showcase family has
+   extended; dev-facing, not a frozen zone, and not the mock). The
+   alternative reading — no new keys, strings inlined in the
+   template — would fork the gallery's established
+   strings-through-i18n pattern (the screens.ts header: dev-facing
+   script strings; the no-raw-ui-text gate) for one screen.
+2. **The false arm carries a caption and keeps the framed stage.**
+   The card's contrast ("баннер есть / баннера нет") must be
+   observable: the false arm renders nothing — the v-if is the
+   contract — and a bare unlabeled empty frame reads as a broken
+   render, not as "the banner is absent". Both stages are framed
+   identically (the FreshDbNoticeShowcase stage), each under its own
+   `running-as-root: true` / `false` caption; the empty second stage
+   IS the second arm's content.
+3. **No spec for the showcase: the neighbors have none, the component
+   battery already pins both arms, and the card forbids duplication.**
+   src/dev/** carries no spec at all — a showcase is a static
+   two-prop mount over a component whose RootWarningBanner.spec.ts
+   pins the flag's both arms and the live flip. The registry needs no
+   pin either: the entry is data, the typecheck gates the import and
+   the Screen shape. "The gallery shows the screen" is verified by a
+   one-shot mounted-gallery smoke run (a temporary spec, removed —
+   not committed, not a battery addition).
+
+Checks (all exit 0, this worktree): `pnpm lint` (the three
+MatrixCell.vue require-default-prop warnings are pre-existing, the
+file untouched), `pnpm format:check`, `pnpm typecheck`, `pnpm test`
+(87 files, 2256 passed). The smoke: the gallery mounted over
+`#screen=shell-root-warning` rendered the `.root-warning` strip with
+role=alert and the NFR-023 literal on the forced-true stage, and
+nothing on the false stage; the temporary spec was removed before
+the battery ran.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
+0×P0, 0×P1, 0×P2, 2×P3; report
+/tmp/opencode/reviews/t-410/round-1.md). DISPOSITIONS:
+
+- _P3-1 TAKEN_ — the false arm's framed stage collapsed to a bare
+  hairline (a zero-height empty div): `.root-warning-showcase-stage`
+  now carries a min-height, so the empty frame reads as an empty row
+  and the two stages are framed identically in the rendered result,
+  not only in the class — reading 2's claim made true of the render.
+  Checks re-run green after the fix, the fix amended into the task's
+  single commit.
+- _P3-2 RECORDED (no code)_ — the D-361 gap is the parallel window's,
+  not this record's: D-numbers are service-issued (task-id-mcp
+  next_id, monotonic, never reused; a hand-written number is
+  forbidden by the numbering rule). At the review's moment the
+  counter's last_issued is 364 — D-360/D-361 belong to the sibling
+  tasks of the same window and ride unmerged branches, so the
+  sequence closes when the window merges; renumbering this record to
+  D-361 would create exactly the collision the rule warns about.

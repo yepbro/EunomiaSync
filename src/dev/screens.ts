@@ -74,6 +74,11 @@ import StartupErrorShowcase from './showcases/StartupErrorShowcase.vue'
    informational strip — a forced-true fixture, the flag is never true
    in the DEV mock world. */
 import FreshDbNoticeShowcase from './showcases/FreshDbNoticeShowcase.vue'
+/* The NFR-023 root-warning banner (T-410): the shell's standing
+   root-launch strip — a forced-true fixture beside a false arm, the
+   mock's flag is fixed false (D-266), so the gallery is the only
+   place the banner is visible without a sudo launch. */
+import RootWarningShowcase from './showcases/RootWarningShowcase.vue'
 /* The ui family (T-150): the shared confirmation renderer's two arms —
    the plain mode and the name-confirmation mode (one showcase each,
    the established pattern). */
@@ -262,6 +267,14 @@ export const screens: readonly Screen[] = [
     id: 'fresh-db-notice',
     title: 'Fresh-database notice (§5.5)',
     component: FreshDbNoticeShowcase,
+  },
+  /* The NFR-023 root-warning banner (T-410): both arms of the launch
+     fact — the forced-true fixture shows the strip, the false arm
+     stages its absence (the mock's flag is fixed false, D-266). */
+  {
+    id: 'shell-root-warning',
+    title: 'Root warning banner (NFR-023)',
+    component: RootWarningShowcase,
   },
   /* The ui family (T-150): the shared confirmation renderer (M1) —
      both arms, the gallery's demo copy over the payload. */
