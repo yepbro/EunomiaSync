@@ -438,10 +438,13 @@ where
     };
 
     // The §9.5 write: stage beside the destination, verify the
-    // settled bytes, replace in one rename — the same operation the
-    // sync pipeline uses (`production_write`), so the export is
-    // atomic and a refused write leaves whatever the destination held
-    // before whole (§9.5 step 7).
+    // settled bytes, replace in one rename — the same pipeline the
+    // sync write uses, through the caller-named entry
+    // (`production_write`; D-364: the dialog's verbatim path is the
+    // authority, so the export keeps the pathname-bound parent while
+    // the sync write's twin is `production_write_anchored`), so the
+    // export is atomic and a refused write leaves whatever the
+    // destination held before whole (§9.5 step 7).
     crate::sync_phase3::production_write(&destination, &bytes)
         .map_err(|error| atomic_write_refusal(&record.id, &destination, &error))?;
     Ok(Some(path_text.to_owned()))

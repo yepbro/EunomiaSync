@@ -530,7 +530,7 @@ fn run_child_role() -> ! {
                                 .expect("the supervisor is waiting for the park");
                             guard
                         });
-                        crate::sync_phase3::production_write(target, contents)
+                        crate::sync_phase3::production_write_anchored(target, contents)
                     },
                 ),
                 abort_clock: SyncRunSeams::production().abort_clock,
@@ -545,7 +545,8 @@ fn run_child_role() -> ! {
                     move |target: &Path,
                           contents: &[u8]|
                           -> Result<WrittenFile, AtomicWriteError> {
-                        let outcome = crate::sync_phase3::production_write(target, contents);
+                        let outcome =
+                            crate::sync_phase3::production_write_anchored(target, contents);
                         if outcome.is_ok() && target == gate {
                             parked_sender
                                 .lock()
@@ -579,7 +580,7 @@ fn run_child_role() -> ! {
                         outcome
                     },
                 ),
-                write: Arc::new(crate::sync_phase3::production_write),
+                write: Arc::new(crate::sync_phase3::production_write_anchored),
                 abort_clock: SyncRunSeams::production().abort_clock,
                 progress_clock: SyncRunSeams::production().progress_clock,
             }

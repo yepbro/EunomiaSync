@@ -311,7 +311,7 @@ fn chain_through_phase3(
     let phase3 = tauri::async_runtime::block_on(sync_phase3::run(
         app.handle(),
         &phase1,
-        sync_phase3::production_write,
+        sync_phase3::production_write_anchored,
         || {
             eunomia_core::marker_clock::MarkerClock::from_instant(
                 fixed_now(),

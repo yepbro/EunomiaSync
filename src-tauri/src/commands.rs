@@ -1390,7 +1390,9 @@ pub(crate) struct SyncRunSeams {
     /// [`backup_target_file`](eunomia_fs::backup::backup_target_file).
     pub(crate) backup: BackupOp,
     /// Phase 3's §9.5 write operation — production
-    /// [`sync_phase3::production_write`].
+    /// [`sync_phase3::production_write_anchored`] (the D-364 anchored
+    /// entry: the preflight-verified target is re-verified at the
+    /// write).
     pub(crate) write: WriteOp,
     /// The ABORT's clock (D-197, the command-level shape of D-185's
     /// semantics): consulted at most once per run, on the abort paths
@@ -1435,7 +1437,7 @@ impl SyncRunSeams {
     pub(crate) fn production() -> Self {
         Self {
             backup: Arc::new(eunomia_fs::backup::backup_target_file),
-            write: Arc::new(crate::sync_phase3::production_write),
+            write: Arc::new(crate::sync_phase3::production_write_anchored),
             abort_clock: Arc::new(Timestamp::now),
             progress_clock: Arc::new(std::time::Instant::now),
         }

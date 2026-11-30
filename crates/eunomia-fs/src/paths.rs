@@ -1193,11 +1193,23 @@ impl TargetPath {
 /// next sync re-resolves and converges — a sync is idempotent, §10);
 /// an absent target can appear as a link (the rename then replaces
 /// that link with a regular file — §9.4's skip semantics tolerate the
-/// flip, and the next sync re-resolves); an intermediate component of
-/// a deeper name can be re-pointed after the parent chain resolved
-/// (the write lands wherever the tree holds at write time; the same
-/// next-sync convergence); a resolved file can vanish
+/// flip, and the next sync re-resolves); a resolved file can vanish
 /// (the write reports its own failure, 9.5 step 7).
+///
+/// The one change that used to escape those honest answers was the
+/// INTERMEDIATE component: a component re-pointed after the parent
+/// chain resolved redirected the whole pathname-resolved write
+/// wherever the tree held it at write time — outside the verified
+/// tree, with the next-sync convergence unable to un-write the
+/// external file. The write phase closes that window itself now
+/// (T-400/D-364): `atomic::write_target_file_anchored` re-walks this
+/// function's answer component by component, no-follow, bound to
+/// open handles — a re-pointed component refuses the write typed
+/// (`E_WRITE_FAILED`, the anchor step), and everything after the
+/// walk rides the handles, so a later swap moves the verified
+/// directory rather than redirecting the write. The convergence
+/// story above stays the honest answer for every OTHER shape of
+/// mid-run change.
 ///
 /// # Errors
 ///
@@ -1381,8 +1393,10 @@ fn resolve_absent(root: &Path, candidate: &Path) -> Result<std::path::PathBuf, T
 /// not a stored identity, so it keeps its byte-faithful resolution
 /// here. The io error is returned raw: every consumer classifies the
 /// refusal by `ErrorKind`/raw code (dangling vs loop vs plain
-/// refusal).
-fn canonicalize_raw(path: &Path) -> Result<std::path::PathBuf, io::Error> {
+/// refusal). `pub(crate)`: `atomic`'s Windows anchor guard runs the
+/// SAME raw canonicalization (the D-364 comparison — one seam, not a
+/// second spelling).
+pub(crate) fn canonicalize_raw(path: &Path) -> Result<std::path::PathBuf, io::Error> {
     dunce::canonicalize(path)
 }
 

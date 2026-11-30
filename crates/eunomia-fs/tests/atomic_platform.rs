@@ -444,4 +444,64 @@ mod windows_rights_and_long_path {
             "the deep folder holds exactly the written file — no staging debris"
         );
     }
+
+    /// D-364's Windows guard must not false-refuse a long project
+    /// (the round-1 P1): dunce keeps the `\\?\` verbatim spelling for
+    /// paths beyond MAX_PATH, so a deep target's resolved form is
+    /// verbatim while the guard's re-canonicalization of its parent
+    /// — under the bound — strips the prefix. The guard compares
+    /// through `dunce::simplified`, so the ANCHORED entry writes and
+    /// re-writes a beyond-MAX_PATH target exactly like the
+    /// caller-named one above. The second write is the regression's
+    /// exact shape: the first creates the file (the creation case's
+    /// resolved spelling), the second targets the EXISTING file
+    /// (canonicalize's verbatim answer) — a byte-comparing guard
+    /// refused exactly there.
+    #[test]
+    fn a_target_beyond_max_path_writes_through_the_anchored_entry_twice() {
+        use eunomia_fs::atomic::write_target_file_anchored;
+
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let deep = deep_verbatim(dir.path(), 7);
+        fs::create_dir_all(&deep).expect("creating the deep fixture folder must work");
+        let target = deep.join("AGENTS.md");
+        let simplified = target
+            .to_string_lossy()
+            .trim_start_matches(VERBATIM_PREFIX)
+            .len();
+        assert!(
+            simplified > 260,
+            "precondition: the fixture must exceed MAX_PATH even simplified, \
+             got {simplified} characters"
+        );
+
+        // The first sync's shape: the file is absent, the resolved
+        // path is the deep join.
+        write_target_file_anchored(&target, b"beyond max path\n", plenty_free())
+            .expect("the anchored entry must create a long-path target");
+        // The second sync's shape: the file EXISTS, so the resolver's
+        // answer is canonicalize's verbatim form — the exact spelling
+        // the byte-comparing guard refused.
+        let verbatim =
+            eunomia_fs::paths::canonicalize(&target).expect("the deep target must canonicalize");
+        assert!(
+            verbatim
+                .as_os_str()
+                .as_encoded_bytes()
+                .starts_with(b"\\\\?\\"),
+            "precondition: the canonical answer must be the verbatim form, got {verbatim:?}"
+        );
+        write_target_file_anchored(&verbatim, b"beyond max path, again\n", plenty_free())
+            .expect("the anchored entry must re-write the existing long-path target");
+
+        assert_eq!(
+            fs::read(&verbatim).expect("reading back the deep target must work"),
+            b"beyond max path, again\n"
+        );
+        assert_eq!(
+            entry_names(&deep),
+            vec!["AGENTS.md".to_owned()],
+            "the deep folder holds exactly the written file — no staging debris"
+        );
+    }
 }

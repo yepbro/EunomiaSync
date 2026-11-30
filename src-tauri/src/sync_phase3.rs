@@ -3,8 +3,13 @@
 //! write rows, DB-024/OUT-020; task T-116): every project phase 1
 //! said `ready` gets its final bytes — the run's ONE creation marker
 //! around the managed text phase 0 built — laid down through
-//! [`eunomia_fs::atomic::write_target_file`]'s seven-step §9.5
-//! pipeline, one project at a time, in `sort_order`.
+//! [`eunomia_fs::atomic::write_target_file_anchored`]'s seven-step
+//! §9.5 pipeline, one project at a time, in `sort_order`. The
+//! anchored entry (T-400/D-364): the `resolved_path` phase 1
+//! verified is re-verified at the write itself — a parent chain
+//! swapped between preflight and the replace refuses typed
+//! (`E_WRITE_FAILED`, the anchor step and the OS code) instead of
+//! following the swap outside the verified tree.
 //!
 //! **The marker is taken once, here** (ALG-032: "the time is taken
 //! once per run, at the start of the write phase, and is the same for
@@ -194,9 +199,9 @@ pub(crate) struct Phase3Outcome {
 /// one short verdict transaction.
 ///
 /// `write` is the §9.5 operation (the D-089/phase-2 seam):
-/// production passes [`production_write`] (which closes over
-/// [`eunomia_fs::atomic::write_target_file`] with the real free-space
-/// probe); the tests inject the typed refusals of §10's write rows.
+/// production passes [`production_write_anchored`] (which closes over
+/// [`eunomia_fs::atomic::write_target_file_anchored`] with the real
+/// free-space probe, the D-364 anchored entry); the tests inject the typed refusals of §10's write rows.
 /// `clock` is the marker's one capture — production passes
 /// [`now_marker_clock`](eunomia_core::marker_clock::now_marker_clock);
 /// tests fix the instant (and an empty `ready` list never captures
@@ -401,10 +406,14 @@ where
     })
 }
 
-/// The production §9.5 operation (the `write` seam's caller-side
-/// half): [`write_target_file`] itself with the real free-space probe
-/// of the target's folder — the D-089 closure shape `atomic`'s docs
-/// prescribe. `pub(crate)`: the `sync_run` command (T-118) passes it.
+/// The production §9.5 operation, the CALLER-NAMED entry (the
+/// `write` seam's caller-side half): [`write_target_file`] itself
+/// with the real free-space probe of the target's folder — the
+/// D-089 closure shape `atomic`'s docs prescribe. The consumer is
+/// the `backup_save` export (T-353/D-233: the dialog's verbatim
+/// spelling IS the resolution, so the path is the authority —
+/// no anchor); the SYNC path's write is [`production_write_anchored`]
+/// below. `pub(crate)`: the `backups.rs` call site passes it.
 pub(crate) fn production_write(
     target: &Path,
     contents: &[u8],
@@ -422,6 +431,29 @@ pub(crate) fn production_write(
         .unwrap_or(target)
         .to_owned();
     eunomia_fs::atomic::write_target_file(target, contents, || {
+        eunomia_fs::free_space::free_bytes(&folder)
+    })
+}
+
+/// The production §9.5 operation for the SYNC write (T-400/D-364):
+/// the ANCHORED entry — [`write_target_file_anchored`] with the same
+/// D-089 free-space closure shape — so the preflight-verified
+/// `resolved_path` the phase carries is re-verified at the write (a
+/// parent chain swapped between preflight and the replace refuses
+/// typed `E_WRITE_FAILED` with the anchor step and the OS code, and
+/// the external replacement is never touched; see `atomic`'s module
+/// docs for the platform map). `pub(crate)`: the `sync_run` command
+/// passes it as the phase's production write seam.
+pub(crate) fn production_write_anchored(
+    target: &Path,
+    contents: &[u8],
+) -> Result<WrittenFile, AtomicWriteError> {
+    let folder = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(target)
+        .to_owned();
+    eunomia_fs::atomic::write_target_file_anchored(target, contents, || {
         eunomia_fs::free_space::free_bytes(&folder)
     })
 }

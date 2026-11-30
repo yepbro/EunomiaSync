@@ -193,7 +193,7 @@ use eunomia_core::marker::{MarkerTime, creation_marker_line};
 use eunomia_core::markers;
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
 use eunomia_core::snapshot::BuildSnapshot;
-use eunomia_fs::atomic::{AtomicWriteError, write_target_file};
+use eunomia_fs::atomic::{AtomicWriteError, write_target_file_anchored};
 use eunomia_fs::backup::{BackupError, BackupTarget, backup_target_file};
 use eunomia_fs::free_space::{FreeSpaceError, check_backup_space, free_bytes};
 use eunomia_fs::paths::{
@@ -1173,7 +1173,7 @@ impl SyncFixture {
                 .parent()
                 .unwrap_or(&ready.resolved)
                 .to_owned();
-            write_target_file(&ready.resolved, &ready.final_bytes, || free_bytes(&folder))
+            write_target_file_anchored(&ready.resolved, &ready.final_bytes, || free_bytes(&folder))
                 .map_err(LoadError::Write)?;
             stats.written += 1;
         }

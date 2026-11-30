@@ -1472,6 +1472,31 @@ assignment. Run sync.
   — and the ask does not re-appear (the confirmed call carried
   `confirm_empty=true`).
 
+**The Windows anchored write over a long project, by hand (T-400/D-364;
+Windows only — the Unix arm's no-follow walk is fully automated, and the
+guard's pure comparison runs on the Linux legs' unit tests; the
+CI Windows leg runs the long-path unit twin of this item, a real user
+tree is the residual).** The anchored entry's Windows protection is the
+canonical-form guard pair; dunce keeps the `\\?\` verbatim spelling for
+paths beyond the 260-character MAX_PATH bound, so a deep project's
+resolved target is verbatim while the guard's re-canonicalization of
+its parent strips the prefix — the guard compares through
+`dunce::simplified` so the spellings cannot false-refuse (D-364's
+round-1 fix). On a real Windows machine: place a project deep enough
+that its target path exceeds 260 characters (a long folder chain under
+the user profile is enough), run sync twice.
+
+- Pass when: both runs write the project (`written` rows, the target
+  file holds the build each time, no `E_WRITE_FAILED` with the anchor
+  step in the message); the second run is the regression's exact shape
+  — the file exists, so the resolved path is canonicalize's verbatim
+  form, the spelling a byte-comparing guard would have refused.
+  Note: the within-run swap itself (the guard pair firing on a real
+  junction planted between a run's phases) has no manual or automated
+  net on Windows — production writes are too fast to swap by hand and
+  the production build has no pause points; the guard's comparison and
+  its wiring are what the unit tests and this item cover.
+
 ### S9. Warning about unsynced changes
 
 Source: spec §8 S9; DB-020…023; MAIN-024…028.

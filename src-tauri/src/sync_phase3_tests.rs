@@ -10,7 +10,7 @@
 //! seven-step §9.5 pipeline answering over a real fixture. The
 //! failure points are injected through the phase's `write` seam (the
 //! D-089/phase-2 pattern): a stateful closure delegates to the REAL
-//! [`sync_phase3::production_write`] until the failing call, then
+//! [`sync_phase3::production_write_anchored`] until the failing call, then
 //! answers with the typed error.
 //!
 //! Pinned behavior:
@@ -320,14 +320,14 @@ fn run_phase3(
     tauri::async_runtime::block_on(sync_phase3::run(
         app.handle(),
         phase1,
-        sync_phase3::production_write,
+        sync_phase3::production_write_anchored,
         fixed_marker_clock,
         fixed_now(),
     ))
 }
 
 /// A stateful injected write operation: delegates to the REAL
-/// [`sync_phase3::production_write`] until the `fail_at`-th call
+/// [`sync_phase3::production_write_anchored`] until the `fail_at`-th call
 /// (1-based), then answers with `error` (the phase-2 injector shape).
 fn injected_write(fail_at: usize, error: eunomia_fs::atomic::AtomicWriteError) -> WriteOp {
     let calls = AtomicUsize::new(0);
@@ -343,7 +343,7 @@ fn injected_write(fail_at: usize, error: eunomia_fs::atomic::AtomicWriteError) -
                 .take()
                 .expect("the injector fails at most once"));
         }
-        sync_phase3::production_write(target, contents)
+        sync_phase3::production_write_anchored(target, contents)
     })
 }
 
@@ -367,7 +367,7 @@ fn counting_write() -> (WriteOp, Arc<AtomicUsize>) {
     let counted = Arc::clone(&calls);
     let operation = move |target: &Path, contents: &[u8]| {
         calls.fetch_add(1, Ordering::Relaxed);
-        sync_phase3::production_write(target, contents)
+        sync_phase3::production_write_anchored(target, contents)
     };
     (Box::new(operation), counted)
 }
@@ -459,7 +459,7 @@ fn the_write_unit_is_announced_on_the_gate_while_it_is_in_flight() {
             .expect("the release lock must not be poisoned")
             .recv()
             .expect("the test must live to release the parked write");
-        sync_phase3::production_write(target, contents)
+        sync_phase3::production_write_anchored(target, contents)
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
@@ -542,7 +542,7 @@ fn ready_projects_are_written_with_the_run_s_one_marker_and_stamped() {
     let outcome = tauri::async_runtime::block_on(sync_phase3::run(
         app.handle(),
         &phase1,
-        sync_phase3::production_write,
+        sync_phase3::production_write_anchored,
         clock,
         fixed_now(),
     ))
@@ -822,6 +822,121 @@ fn a_failed_write_marks_the_row_and_the_run_continues() {
     // §9.4's "the backup stays": both copies are still on disk,
     // byte for byte.
     assert_eq!(every_bak(temp.path()), backups_before, "the backup stays");
+}
+
+/// T-400/D-364's caller-level regression, through the phase's REAL
+/// production seam (`production_write_anchored`, the run's own write
+/// entry): phase 1 resolved and verified the target, phase 2 made the
+/// backup, and THEN the project root was renamed away and replaced by
+/// a symlink to an EXTERNAL directory — the card's exact window
+/// (preflight → replacement). The anchored write must answer a
+/// FAILED row with §10's `E_WRITE_FAILED` (the anchor step's typed
+/// refusal, the OS code riding for the log line), the external file
+/// stays byte-identical — the pathname write this task replaced
+/// would have clobbered it — and the moved original, the backup and
+/// the project's last-sync facts keep their pre-write values.
+#[cfg(unix)]
+#[test]
+fn a_root_swapped_between_phases_fails_the_write_and_the_external_file_untouched() {
+    let (temp, app, repos) = phase3_app();
+    let (project, repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &project, "Be brief.");
+    let target = repo.join("AGENTS.md");
+    fs::write(&target, b"the old content").expect("writing the fixture must work");
+
+    // Phases 1 and 2 are the real ones: preflight resolved the target
+    // (containment over the canonical form) and the backup copy was
+    // made and verified — the world the write is about to act on.
+    let phase1 = preflight_ok(&app);
+    run_phase2(&app, &phase1, temp.path());
+    let backups_before = every_bak(temp.path());
+    assert_eq!(backups_before.len(), 1, "phase 2 made the copy");
+
+    // THE SWAP: the root moves, an external directory with a
+    // same-named file takes its pathname.
+    let external = temp.path().join("external");
+    fs::create_dir(&external).expect("the external fixture must be creatable");
+    fs::write(external.join("AGENTS.md"), b"EXTERNAL DATA")
+        .expect("planting the external file must work");
+    let moved = temp.path().join("repo-1-moved");
+    fs::rename(&repo, &moved).expect("the root must move");
+    std::os::unix::fs::symlink(&external, &repo).expect("planting the replacement must work");
+
+    // Phase 3 through the production seam: the anchored write.
+    let outcome =
+        run_phase3(&app, &phase1).expect("a project's write refusal is a row, never a run error");
+
+    assert_eq!(outcome.results.len(), 1);
+    let WriteOutcome::Failed {
+        code,
+        message,
+        details,
+    } = &outcome.results[0].1
+    else {
+        panic!(
+            "the swapped root must fail the write, got {:?}",
+            outcome.results[0].1
+        );
+    };
+    assert_eq!(*code, ErrorCode::WriteFailed);
+    assert!(
+        message.contains("anchoring the write"),
+        "the typed Display names the anchor step: {message}"
+    );
+    let details = details
+        .as_ref()
+        .expect("the walk's refusal carries details");
+    assert!(
+        details.os_code.is_some(),
+        "the no-follow walk's OS code rides the outcome: {details:?}"
+    );
+
+    // The row: `failed` with the §10 literal and the typed message.
+    let rows = run_rows_of(&app, &phase1.run_id);
+    assert_eq!(rows[0].status, SyncRunProjectStatus::Failed);
+    assert_eq!(rows[0].error_code.as_deref(), Some("E_WRITE_FAILED"));
+    assert!(
+        rows[0]
+            .error_message
+            .as_deref()
+            .is_some_and(|text| text.contains("anchoring the write")),
+        "the row's message is the typed Display: {:?}",
+        rows[0].error_message
+    );
+
+    // THE POINT: the external file is byte-identical, and nothing
+    // landed in the external tree — the pathname write this task
+    // replaced would have replaced this very file.
+    assert_eq!(
+        fs::read(external.join("AGENTS.md")).expect("the external file must be readable"),
+        b"EXTERNAL DATA",
+        "the external file was never touched"
+    );
+    assert_eq!(
+        fs::read_dir(&external)
+            .expect("the external folder must be readable")
+            .count(),
+        1,
+        "no staging debris in the external tree"
+    );
+    // The moved original keeps its bytes, the backup stays, and the
+    // project's last-sync facts keep their pre-write values.
+    assert_eq!(
+        fs::read(moved.join("AGENTS.md")).expect("the moved original must be readable"),
+        b"the old content"
+    );
+    assert_eq!(every_bak(temp.path()), backups_before, "the backup stays");
+    assert_eq!(
+        project_of(&app, &project).last_synced_at,
+        None,
+        "OUT-020: a failed project keeps its previous sync state"
+    );
 }
 
 #[test]

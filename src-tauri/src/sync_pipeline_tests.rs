@@ -2276,7 +2276,7 @@ fn last_sync_times_follow_only_the_written_and_unchanged_statuses() {
                     cleanup: None,
                 }))
             } else {
-                crate::sync_phase3::production_write(target, contents)
+                crate::sync_phase3::production_write_anchored(target, contents)
             }
         },
     );
@@ -2444,7 +2444,7 @@ fn an_aborted_run_stamps_the_abort_clock_and_never_moves_the_last_success() {
     let expected_stamp = abort_instant.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let seams = SyncRunSeams {
         backup: Arc::new(eunomia_fs::backup::backup_target_file),
-        write: Arc::new(crate::sync_phase3::production_write),
+        write: Arc::new(crate::sync_phase3::production_write_anchored),
         abort_clock: Arc::new(move || abort_instant),
         progress_clock: SyncRunSeams::production().progress_clock,
     };
@@ -2593,7 +2593,7 @@ fn a_backup_failure_of_the_second_of_three_files_changes_no_file_sweeps_the_crea
     );
     let seams = SyncRunSeams {
         backup: failing_second,
-        write: Arc::new(crate::sync_phase3::production_write),
+        write: Arc::new(crate::sync_phase3::production_write_anchored),
         abort_clock: SyncRunSeams::production().abort_clock,
         progress_clock: SyncRunSeams::production().progress_clock,
     };
@@ -3080,13 +3080,14 @@ fn a_project_folder_deleted_between_preflight_and_the_write_fails_only_that_proj
     // it (phase 1), phase 2 copied it, and the write then discovers
     // the folder gone — a real ENOENT from the real §9.5 pipeline,
     // classified by the real table. The §10 row that classification
-    // lands on is `E_WRITE_FAILED` (the staging-create refusal on a
-    // deleted parent, the D-099 fold; the Expected cell names no
-    // code, so the observed one is the contract pinned here). The
-    // write seam is the deterministic clock hand: its closure removes
-    // the folder at the write call itself — after phase 2's copy has
-    // committed, before any byte of this project's write moves — and
-    // then calls the production write, which reports the truth.
+    // lands on is `E_WRITE_FAILED` (D-364: the anchored entry's walk
+    // discovers the vanished chain and reports the anchor step's own
+    // typed refusal; the Expected cell names no code, so the observed
+    // one is the contract pinned here). The write seam is the
+    // deterministic clock hand: its closure removes the folder at the
+    // write call itself — after phase 2's copy has committed, before
+    // any byte of this project's write moves — and then calls the
+    // production write, which reports the truth.
     let (world, _library, _events) = three_scheme_world(
         BaseName::AgentsMd,
         BaseName::ClaudeMd,
@@ -3134,7 +3135,7 @@ fn a_project_folder_deleted_between_preflight_and_the_write_fails_only_that_proj
                 fs::remove_dir_all(&vanished_root)
                     .expect("the fixture folder must delete at the seam");
             }
-            crate::sync_phase3::production_write(target, contents)
+            crate::sync_phase3::production_write_anchored(target, contents)
         },
     );
     let seams = SyncRunSeams {
@@ -3166,7 +3167,7 @@ fn a_project_folder_deleted_between_preflight_and_the_write_fails_only_that_proj
     assert_eq!(
         second.projects[1].error_code.as_deref(),
         Some("E_WRITE_FAILED"),
-        "§10: a vanished folder is the staging-create refusal (ENOENT, the D-099 fold)"
+        "§10: a vanished folder is the anchor walk's own refusal (ENOENT, the D-364 fold)"
     );
 
     // The others really were written: their files hold the build.
@@ -3282,7 +3283,7 @@ fn a_locked_target_fails_its_project_with_e_file_locked_and_the_backup_stays() {
                     cleanup: None,
                 }))
             } else {
-                crate::sync_phase3::production_write(target, contents)
+                crate::sync_phase3::production_write_anchored(target, contents)
             }
         },
     );

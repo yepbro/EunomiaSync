@@ -58733,6 +58733,356 @@ fixes' mutants F–G (the gate keyed on os_kind; a second code in the
 table) each red at exactly its named pin, every restore
 cmp-verified. (T-204, D-363 — the record is closed.)
 
+### D-364 — T-400: the sync write anchors its §9.5 pipeline to an open parent-directory handle — the preflight-to-write TOCTOU — 2026-11-30
+
+Source: Kimi backend review, part 2 (eunomia-fs), 2026-11-29 (the
+report file `/tmp/opencode/kimi-backend/report-part2.md` fell to the
+nightly `/tmp` cleanup; the task card carries the finding verbatim).
+
+Problem: phase 1's `resolve_target_path` (paths.rs) checks containment
+on the RESOLVED path and hands the canonical `TargetPath` through
+phase 2 to phase 3; `write_target_file` (atomic.rs) then re-resolves
+the very same path through PATHNAME calls at every step: the staging
+create (`OpenOptions::create_new` on `folder.join(name)`), the mode
+copy (`fs::metadata`), the replace (`fs::rename`), the folder sync
+(`File::open(folder)`) and the verify read (`File::open(target)`).
+Between preflight and the replace, the project root — or any
+intermediate component of a deeper resolved path — can be renamed away
+and replaced by a symlink to an EXTERNAL directory: every pathname
+call then follows the new link, the staging file is created in the
+external tree and the rename replaces the EXTERNAL `AGENTS.md`.
+paths.rs's own TOCTOU docs conceded exactly this ("the write lands
+wherever the tree holds at write time") — and the next-sync
+convergence does not un-write the external file. The app carries the
+preflight result to `sync_phase3::production_write` with no
+re-validation of the tree it named.
+
+Facts (rule 2; verified 2026-11-30 against the installed sources):
+
+- rustix 1.1.6 — already a dependency of eunomia-fs (the `fs` feature,
+  D-089's lineage; zero new crates, zero new features) — exposes the
+  POSIX `*at` family as safe functions: `openat`
+  (src/fs/at.rs:84), `renameat` (at.rs:270), `unlinkat` (at.rs:254),
+  `statat` (the fstatat twin, at.rs:360), `fchmod` (src/fs/fd.rs:124),
+  with `OFlags::NOFOLLOW/DIRECTORY/CREATE/EXCL/WRONLY/RDONLY`,
+  `AtFlags::SYMLINK_NOFOLLOW`, `Mode::from_raw_mode` and
+  `FileType::from_raw_mode(..).is_file()/is_symlink()`
+  (backend/libc/fs/types.rs:113-220, 595).
+- std offers NO dir-handle-relative operation on any platform: the
+  installed 1.99.1 rust-docs index of `std::fs` lists exactly
+  {canonicalize, copy, create_dir(_all), exists, hard_link, metadata,
+  read*, remove*, rename, set_permissions(_nofollow), set_times
+  (_nofollow), soft_link, symlink_metadata, write} — no
+  openat/renameat/unlinkat anywhere (`std/all.html`: zero matches for
+  the family); `os::unix::fs` adds only chown/chroot/mkfifo/symlink
+  and the `*Ext` traits (`OpenOptionsExt`'s `custom_flags`/`mode` feed
+  the OPEN call — no dirfd parameter exists anywhere in std).
+- windows-sys 0.61.2 (the crate's Windows dependency, features exactly
+  `Win32_Storage_FileSystem`, D-095/D-089) does not reach the
+  NT-native dir-handle-relative family: `NtCreateFile`/`NtOpenFile`
+  live under the NOT-enabled `Wdk_Storage_FileSystem` feature
+  (src/Windows/Wdk/Storage/FileSystem/mod.rs:614/644), and the Win32
+  calls the feature set does carry (`CreateFileW`, `MoveFileExW`) take
+  full paths only. Enabling the Wdk feature or FFI-ing ntdll directly
+  is an owner ruling (rule 9) this task does not carry.
+
+Readings (written before the code, rule 1):
+
+1. **The anchor is an OPEN handle of the target's parent directory,
+   and every component down to it is re-verified no-follow.** The
+   resolved path is canonical (D-092: `resolve_target_path` answers a
+   canonical form), so at resolution time every component was a real
+   directory. The anchored entry walks the parent chain component by
+   component from the filesystem root `/` — itself un-renamable, the
+   one pathname open the anchor makes — opening each directory
+   relative to the previous handle with `O_DIRECTORY|O_NOFOLLOW`: a
+   component swapped to a symlink refuses ELOOP, a moved or removed
+   component refuses ENOENT/ENOTDIR, and the final handle is bound to
+   the VERIFIED directory inode. A no-follow walk of a canonical path
+   is exactly "the tree still matches what preflight verified";
+   canonicalize-then-walk was REFUSED (canonicalization follows the
+   new symlink first — the card's "re-canonicalization merely narrows
+   the race", which is the attack succeeding, not a fix).
+2. **One pipeline, two public entries: the anchor policy is how the
+   parent handle is obtained.** `write_target_file` keeps today's
+   contract (the caller's path is the authority: the D-233 dialog
+   export — the dialog IS the resolution, the path is the dialog's
+   verbatim spelling and need not be canonical); its Unix arm opens
+   the parent by one pathname `File::open` (today's follow semantics,
+   bound once) and rides the same fd-relative operations.
+   `write_target_file_anchored` is the preflight-verified entry: the
+   no-follow walk, a typed refusal on any divergence. The D-233 export
+   is untouched (same entry, same behavior for every symlink-free
+   dialog path); the export's mid-write binding IMPROVES (operations
+   bind to the entry-open handle — a swap mid-export can no longer
+   redirect later steps through a fresh pathname resolution).
+   Windows cannot offer the split at the OS level (the facts above):
+   there the anchored entry adds the canonical-form re-verification
+   guards and the pathname entry changes nothing.
+3. **After the anchor is open, the write rides the handle — a later
+   swap MOVES the verified inode, it cannot redirect the write.** The
+   staging create (`openat` `O_CREAT|O_EXCL|O_NOFOLLOW` under the
+   handle), the mode copy (`statat` `AT_SYMLINK_NOFOLLOW` + `fchmod`
+   on the staging handle), the replace (`renameat` with both operands
+   single-component names under the same handle — no path traversal
+   exists in the call), the folder sync (`sync_all` on the handle) and
+   the verify read (`openat` `O_NOFOLLOW` under the handle) are all
+   bound to the verified directory. A root renamed away mid-write
+   lands the file in the MOVED directory (still the verified inode —
+   the external replacement at the old pathname is never touched); a
+   symlink planted at the target NAME is replaced as an entry by the
+   rename (rename semantics, final components are never followed) —
+   §9.4's documented absent-target-flip tolerance, unchanged.
+4. **The Windows arm is honest narrowing, not an emulation.** The
+   anchored entry on Windows runs the parent-chain guard
+   (`dunce::canonicalize(folder) == folder`, both sides canonical by
+   construction — the resolved form is the canonicalizer's own output)
+   at the entry AND immediately before the replace: a swapped chain
+   answers a divergent canonical form and the write refuses typed
+   before the `MoveFileExW`. The residual window
+   [guard, MoveFileExW] is documented in the module docs and here, not
+   papered over; the pathname entry (the export) carries no guard — a
+   dialog path is not canonical and the guard would refuse legitimate
+   spellings (D-233 ruling 4).
+5. **The refusal is a typed step.** `WriteStep::Anchor` —
+   `WriteFailed{step: Anchor, path: folder, source}` → `E_WRITE_FAILED`
+   through the standing `write_code` fold (no new §10 row: the card's
+   "typed refusal" is the step, the path and the OS code — ELOOP or
+   ENOENT — riding the existing wire shape). The step's path fact is
+   the target's folder (the chain the anchor walks); Display reads
+   "while anchoring the write to the target's folder".
+6. **The caller-named Unix arm changes internals only in the safer
+   direction, pinned or documented.** The mode copy reads the entry
+   with `AT_SYMLINK_NOFOLLOW`: a final entry that became a symlink is
+   treated as creation (default mode) — today's `fs::metadata` follow
+   read the POINTED-TO file's mode and wrote it onto the file that
+   replaces the LINK; the new file replacing a link entry carries the
+   platform default, pinned against a same-directory
+   `OpenOptions::create_new` reference (the umask-honest oracle). The
+   verify read's `O_NOFOLLOW` answers a post-rename entry swap with
+   the typed `VerifyMismatch::Unreadable` (ELOOP) instead of reading
+   through the link — never an external read.
+
+Solution: `atomic.rs` gains `write_target_file_anchored` (the public
+verified entry) over the one shared pipeline with a private
+`AnchorPolicy` (how the parent handle is obtained on Unix: the
+no-follow walk `open_verified_parent` vs the pathname
+`File::open`; on Windows the verified policy's two canonicalization
+guards, `#[cfg(any(windows, test))]` so the pure comparison is
+Linux-testable, the D-099 variant precedent). The Unix OS seams all
+become fd-relative through rustix: `create_staging_file` openat (the
+token collision loop and its classification unchanged — `AlreadyExists`
+still retries), `copy_existing_mode` statat+fchmod, `replace_target`
+renameat (the simulated-lock test channel keeps the pathname
+`perform_replace` twin as its eventual success — test-only, the stable
+fixtures make it equivalent), `sync_parent_folder` the handle's own
+`sync_all`, `read_back_digest` openat NOFOLLOW, `remove_staging`
+unlinkat. `WriteStep::Anchor` joins the step enum. Callers:
+`sync_phase3::production_write_anchored` (the new production §9.5 seam,
+the same D-089 free-space closure shape) wired into
+`SyncRunSeams::production` (commands.rs, one line + the seam's doc
+comment); `production_write` itself is unchanged and stays the export's
+entry (backups.rs untouched, D-233's one-spelling intact); the phase-3
+test harness and the eunomia-load benchmark's write phase (its
+`ready.resolved` is the resolved canonical path by construction) switch
+to the anchored entry so they exercise what production runs. paths.rs's
+"Races are honest" section on `resolve_target_path` is re-truthed: the
+mid-race redirect no longer "lands wherever the tree holds" — the sync
+write refuses typed at the anchor (or lands in the moved verified
+inode); atomic.rs's module docs gain the anchor step, the two entries
+and the platform map. No spec change: §9.5's steps are unchanged (a
+`renameat` IS the rename of step 4 relative to the verified folder;
+the refusal surfaces as §10's `E_WRITE_FAILED` write row).
+
+Tests (the card's acceptance pins, plus the contract pins):
+
+- The swap regression, BOTH pause points (atomic.rs, Unix):
+  `a_root_swapped_before_the_anchored_write_is_refused_and_the_external_file_untouched`
+  — the write parks at `WriteEntry` (the phase-2→3 seam, before the
+  anchor), the root is renamed away and replaced by a symlink to an
+  EXTERNAL directory holding a same-named file, the pause releases —
+  pinned: the refusal is `WriteFailed{step: Anchor}` with the walk's
+  OS code riding (the platform's spelling: ENOTDIR 20 on Linux for a
+  symlink under `O_DIRECTORY|O_NOFOLLOW`, an ELOOP spelling where the
+  platform has one), the external file keeps its exact bytes, no
+  debris in the external tree, the moved original untouched.
+  `a_root_swapped_after_staging_lands_in_the_moved_verified_directory`
+  — the same swap inside T-F2's `StagingSettled` window — pinned: the
+  write SUCCEEDS into the MOVED verified directory (the fd binding's
+  success shape), the digest is the FIPS oracle, the external file
+  untouched, no debris anywhere.
+- The phase-3 caller-level regression
+  (`a_root_swapped_between_phases_fails_the_write_and_the_external_file_untouched`,
+  sync_phase3_tests.rs): the real phase 1 (resolve + containment),
+  the real phase 2 (backup), the swap, phase 3 through the production
+  seam (`run_phase3` → `production_write_anchored`) — pinned: the
+  `Failed` outcome carries `E_WRITE_FAILED` with the anchor step's
+  Display and the walk's OS details, the row lands `failed` with the
+  §10 literal, the external file is byte-identical, the moved
+  original, the backup copy and the project's last-sync facts keep
+  their pre-write values (the T-396 `a_climbing_corrupt_cell` shape).
+- The contract pins: the relative-target refusal (typed `Anchor`,
+  InvalidInput, nothing touched, no OS code), the anchored happy path
+  (bytes + FIPS digest + no debris, over the REAL
+  `resolve_target_path` answer), the Windows guard's pure comparison
+  (intact chain Ok; the real swap → the typed InvalidInput
+  divergence; a vanished chain → the OS NotFound — Linux-run, the
+  D-099 variant-precedent ladder), the no-follow mode copy (a final
+  entry that became a symlink takes the create default — compared
+  against a same-folder `OpenOptions::create_new` reference, the
+  umask-honest oracle — never the followed file's mode), and the
+  policy split's own pin (a caller-named write through a symlinked
+  folder still lands — the D-233 export contract a walk-everything
+  mutant would break).
+- Mutation checks (rule 4), red then reverted byte-for-byte: the
+  walk's `O_NOFOLLOW` dropped — the pre-pause regression fails with
+  the write SUCCEEDING through the swapped link (the P0 reproduced
+  verbatim); the `renameat` swapped for a pathname `fs::rename` — the
+  post-staging binding test fails (the rename resolves the swapped
+  pathname); the guard's comparison inverted — the guard test fails.
+
+Verification (all synchronous, `CARGO_BUILD_JOBS=2`, exit codes gated
+on `$?` directly, never a piped tail/grep; `free -h` showed ~10 Gi
+available before each heavy run):
+
+- `cargo fmt --all -- --check` — exit 0 (after `cargo fmt --all`
+  reflowed the new code once).
+- `cargo clippy --workspace --all-targets -- -D warnings` — exit 0.
+- `cargo check -p eunomia-fs --all-targets --target
+x86_64-pc-windows-msvc` — exit 0, zero warnings (the D-099
+  cross-target precedent; the new `#[cfg(unix)]` tests and the
+  `#[cfg(any(windows, test))]` guard compile for the target).
+- The app crate's Windows cross-check is BLOCKED by this machine's
+  environment, not by the diff: `ring`'s build script cannot find
+  `lib.exe` (no MSVC C toolchain installed) — reproduced with
+  `cargo check -p ring --target x86_64-pc-windows-msvc` on the
+  untouched dependency itself; the diff touches no manifest, so the
+  graph (and the failure) is byte-identical on pristine HEAD. The
+  src-tauri changes carry no platform branch of their own (the cfg
+  split lives in eunomia-fs, cross-checked above); CI's Windows leg
+  compiles the app crate.
+- `cargo nextest run --no-fail-fast --test-threads=4` — exit 0
+  (2278/2278; eunomia-fs alone 281/281 including the new battery).
+- `cargo test --doc --workspace` — exit 0 (100 doc-tests; D-195).
+- `pnpm format:check` — exit 0.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, report
+`/tmp/opencode/reviews/t-400/round-1.md`): CHANGES REQUESTED, 2xP1,
+5xP2, 3xP3. The reviewer verified the caller census independently
+(both entries' consumers), re-ran the mutation checks (both red, then
+reverted byte-for-byte with a checksum), the Windows target check, the
+eunomia-fs battery, the phase-3 and pipeline suites, and audited the
+tests. Dispositions:
+
+- P1 (the Windows guard false-refuses long-path projects): TAKEN.
+  `dunce` 1.0.5 keeps the `\\?\` verbatim spelling for paths beyond
+  the 260-character MAX_PATH bound (`is_safe_to_strip_unc`,
+  src/lib.rs:147-181: `path_os_str.len() > 260 &&
+windows_char_len(path_os_str) > 260`), so a deep project's resolved
+  target is verbatim while the guard's re-canonicalization of its
+  parent — under the bound — strips the prefix: the byte comparison
+  refused exactly those projects (first sync writes, every later sync
+  refuses). The guard now compares through `dunce::simplified` on
+  BOTH sides (a pure string transform — the spelling duality
+  normalizes away, the tree-divergence detection unchanged), and
+  `tests/atomic_platform.rs` gains the CI-Windows-leg pin
+  (`a_target_beyond_max_path_writes_through_the_anchored_entry_twice`:
+  the second write is the regression's exact shape — the file EXISTS,
+  so the resolved answer is the verbatim form).
+- P1 (the manual-smoke item was unattainable and walked the tester
+  into the P0): TAKEN. The item's swap happens BETWEEN runs, and the
+  next run's preflight canonicalizes the root THROUGH the junction by
+  design (D-086/D-092: the registered path is the authority) — the
+  row is `skipped` (no `.git` behind the link) or `written` (the
+  junction target became the root), never the anchor's refusal.
+  Replaced with the honest item: a deep (>MAX_PATH) project syncs
+  twice on a real Windows machine (the P1-above regression class),
+  with an explicit note that the within-run swap has no manual or
+  automated net on Windows (production writes are too fast to swap by
+  hand; the production build has no pause points).
+- P2 (the T-F7 pipeline test still pinned the non-production entry,
+  with comments describing the staging-create refusal): TAKEN — the
+  delegate switched to `production_write_anchored` and the comments
+  re-truthed (a vanished folder is the anchor walk's own ENOENT
+  refusal; the row code `E_WRITE_FAILED` is unchanged).
+- P2 (the caller-named mid-write binding claimed but unpinned): TAKEN
+  — `a_caller_named_write_swapped_after_staging_lands_in_the_moved_folder`
+  (the caller-named twin of the anchored post-staging test: the swap
+  in T-F2's window lands the write in the moved folder, the external
+  file untouched).
+- P2 (the walk newly required READ on every ancestor — a capability
+  loss for execute-only chains): TAKEN — Linux opens the INTERMEDIATE
+  components with `O_PATH` (the search-only handle; open(2) honors
+  exactly O_CLOEXEC/O_DIRECTORY/O_NOFOLLOW with O_PATH, and openat
+  accepts an O_PATH dirfd since 2.6.39), so the chain needs no more
+  permission than pathname resolution always did; the FINAL component
+  keeps the readable handle (fsync refuses O_PATH). macOS has no
+  O_PATH — its intermediate opens stay read-only, the documented
+  platform posture. Pinned by
+  `an_anchored_write_descends_through_execute_only_ancestors`
+  (Linux; the 0111 fixture — 0711 would leave the owner's read bit
+  on — with the loud root skip); mutation-checked: the descent flags
+  reverted to read-only redden it (EACCES at the anchor).
+- P2 (doc overclaims: "bound to the inode the preflight verified",
+  "no pathname traversal anywhere"): TAKEN — re-worded to the path
+  -shape truth (the walk proves the path still names a chain of real
+  directories; an inode-identity check it is NOT — preflight records
+  no inode, a same-pathname replacement by a real directory passes,
+  the D-364 residual, unreachable by the card's symlink attack), and
+  the traversal claim scoped to the production steps (the test-only
+  fault hooks stay pathname-based).
+- P3 (the run-level suites still bound the non-production write
+  seam): TAKEN — `sync_pipeline_tests.rs`, `sync_kill_tests.rs` and
+  the direct `ipc_tests.rs` delegations switched to
+  `production_write_anchored` (their targets are the phase's resolved
+  canonical paths and their pause points exist in the anchored entry,
+  so the switch is behavior-neutral coverage-honest); the
+  `SyncRunSeams::production()` seam (commands.rs) was already the
+  anchored one.
+- P3 (the verify-nofollow delta is documented but not deterministically
+  testable): TAKEN as documented — no fault point exists between the
+  rename and the verify read, and adding one is a fault-injection
+  surface change this task does not carry; recorded here as the
+  deliberate gap (a follow-up candidate: a replace→verify pause
+  point would pin it).
+- P3 (the guard test built its expectation with std's
+  `fs::canonicalize`, not the project's canonicalizer): TAKEN —
+  `crate::paths::canonicalize_raw` (rule 3).
+- P3 (the Windows mid-write swap leaves the staging debris in the
+  moved directory — the pathname cleanup cannot reach it): TAKEN —
+  one sentence in the module docs' Windows bullet (the honest
+  narrowing consequence).
+
+Review round 2. The brief's second model (opencode-go/hy4-flash-free)
+answered "Model unavailable" (the round-2 invocation exited 1 with that
+single error line; retried once after a mid-run machine restart killed
+the first fallback invocation — the restart also swept
+`/tmp/opencode/reviews/t-400/`, taking the round-1 report file with it;
+the findings and dispositions above are the durable record), so the
+AGENTS.local.md chain fell through to its next entry:
+zai-coding-plan/glm-5.3#max — a model different from round 1's
+deepseek, as the chain requires (the T-399 precedent). ACCEPT, 0xP0,
+0xP1, 0xP2, 1xP3 (report `/tmp/opencode/reviews/t-400/round-2.md`).
+The reviewer verified all ten round-1 dispositions in the diff (the
+`simplified` normalization's soundness reasoned through — a pure
+string transform over two canonicalizer outputs cannot mask a real
+divergence; the long-path pin's two writes model the production
+spellings), re-ran the NOFOLLOW-drop mutation itself (red: the write
+succeeding through the swapped link, the P0 reproduced verbatim;
+reverted byte-for-byte), re-ran the fmt/clippy/nextest/doc gates and
+the Windows target check (all exit 0), reproduced the app-crate
+Windows blocker on the untouched `ring` dependency (exit 101), and
+audited the tests (zero weakened assertions; every delegation switch
+mechanical). Disposition — P3 (two run-level harnesses,
+`project_build_preview_tests.rs` and `sync_phase4_tests.rs`, still
+passed `production_write` into `sync_phase3::run` — the round-1 P3-7
+class, incompletely applied): TAKEN — both call sites switched to
+`production_write_anchored` (one line each; their targets are phase-1
+resolved canonical paths, the same case the round-1 switches made).
+The cycle is complete: ONE commit, TWO review rounds on two different
+models, every finding dispositioned (round 1: 10 TAKEN; round 2: 1
+TAKEN). (T-400, D-364 — the record is closed.)
+
 ### D-365 — T-415: the mock scanStart's empty-path rejection adopts the real command's SEC-003 sentence — the invented "the scan root must not be empty" retires for the wire-pinned Display form, and the pin carries the full field envelope — 2026-11-30
 
 Sources: card T-415 (the D-273/T-394 mock-cleanup series' flash

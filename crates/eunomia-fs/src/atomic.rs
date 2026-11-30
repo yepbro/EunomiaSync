@@ -1,9 +1,13 @@
 //! Atomic file writes: the seven-step pipeline of spec 9.5.
 //!
-//! One entry point, [`write_target_file`]: it replaces a target file's
-//! content so that a reader (or a crash, OUT-007) only ever sees the
-//! whole old file or the whole new one, never a partial mix. The
-//! pipeline is spec 9.5 verbatim:
+//! Two public entries over the one pipeline: [`write_target_file`]
+//! (the caller's path is the authority itself — the D-233 dialog
+//! export's entry) and [`write_target_file_anchored`] (the
+//! preflight-verified entry — the sync write's, D-364; see "The
+//! anchor" below). Either entry replaces a target file's content so
+//! that a reader (or a crash, OUT-007) only ever sees the whole old
+//! file or the whole new one, never a partial mix. The pipeline is
+//! spec 9.5 verbatim:
 //!
 //! 1. **Resolve the target path** — the CALLER's step (§9.5 step 1,
 //!    `paths::resolve_target_path`, DECISIONS.md D-092): this module
@@ -21,26 +25,32 @@
 //!    `temp_files::tmp_file_name` (the one grammar the stale-file
 //!    sweep matches, D-088) and created with `create_new` — a name
 //!    collision is a typed error under a fresh token, never a
-//!    clobber. The rights of the existing target are copied onto the
-//!    staging file (Unix mode, §9.5 step 2).
+//!    clobber. On Unix the create is `openat` under the anchored
+//!    parent handle with `O_NOFOLLOW` (see "The anchor"); on Windows
+//!    it is the plain pathname `create_new`. The rights of the
+//!    existing target are copied onto the staging file (Unix mode,
+//!    §9.5 step 2).
 //! 3. **Write and settle** — all bytes, then `sync_all`, so the
 //!    verification judges bytes the disk has accepted.
-//! 4. **Replace** — Unix `rename(2)`; Windows `MoveFileExW` with
+//! 4. **Replace** — Unix `renameat(2)` under the anchored parent
+//!    handle (both operands single-component names — the call contains
+//!    no path traversal at all); Windows `MoveFileExW` with
 //!    `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` (§9.5
 //!    step 4). A locked Windows target (sharing violation or access
 //!    denied) is retried after 100, 300 and 900 ms — three retries
 //!    after the initial attempt, then
 //!    [`AtomicWriteError::FileLocked`] (`E_FILE_LOCKED`); any other
 //!    refusal fails immediately.
-//! 5. **Sync the folder entry** — `fsync` on the parent folder, Unix
+//! 5. **Sync the folder entry** — `fsync` on the parent handle, Unix
 //!    only (§9.5 step 5 pins the platform; std cannot open a directory
 //!    on Windows, and `MOVEFILE_WRITE_THROUGH` already flushes the
 //!    rename there).
 //! 6. **Verify** — re-open the target and compare its SHA-256 with the
-//!    digest of the bytes that were handed in (§9.5 step 6). The check
-//!    reads what is ON DISK, not the input buffer: content that
-//!    changed or corrupted after the swap is caught as
-//!    [`AtomicWriteError::VerifyFailed`].
+//!    digest of the bytes that were handed in (§9.5 step 6). On Unix
+//!    the re-open is `openat` under the anchored parent handle with
+//!    `O_NOFOLLOW`. The check reads what is ON DISK, not the input
+//!    buffer: content that changed or corrupted after the swap is
+//!    caught as [`AtomicWriteError::VerifyFailed`].
 //! 7. **Clean up** — on an error at any step the staging file is
 //!    deleted (§9.5 step 7). After a successful replace there is no
 //!    staging file left to delete; for the two post-replace steps
@@ -119,6 +129,69 @@
 //! grammar-conforming name). A collision retries with a fresh token,
 //! at most [`TOKEN_ATTEMPTS`] times, then fails typed.
 //!
+//! # The anchor (D-364)
+//!
+//! The TOCTOU window the sync path used to carry: preflight
+//! (§9.4 phase 1) resolves the target and checks containment, phase 2
+//! runs, and phase 3's write then re-resolves the very same path
+//! through PATHNAME calls — a component renamed away and replaced by
+//! a symlink to an external directory between preflight and the
+//! replace redirected every step into the external tree, and the
+//! rename replaced the external file. The fix binds the pipeline to
+//! an OPEN handle of the target's parent directory:
+//!
+//! - **Unix (the anchored entry):** every component of the canonical
+//!   parent chain is re-opened relative to the previous handle with
+//!   the no-follow directory flags (Linux opens intermediate
+//!   components `O_PATH`, the search-only handle — the chain needs no
+//!   more permission than pathname resolution always did; macOS opens
+//!   them read-only, its documented posture), starting at the
+//!   filesystem root `/` (un-renamable — the one pathname open the
+//!   anchor makes). A canonical path (D-092) walked this way answers
+//!   "the path still names a chain of real directories": a component
+//!   swapped to a symlink refuses ELOOP/ENOTDIR, a moved one
+//!   ENOENT — typed as [`WriteStep::Anchor`] (→ `E_WRITE_FAILED`, the
+//!   OS code riding). The walk is a path-shape check, not an
+//!   inode-identity one (preflight records no inode — a same-pathname
+//!   replacement by a real directory passes; the D-364 residual,
+//!   unreachable by the symlink attack the card names). Once the
+//!   handle is open, every step rides it (`openat` staging,
+//!   `statat`+`fchmod` mode copy, `renameat` replace with
+//!   single-component operands, handle `fsync`, `openat` verify,
+//!   `unlinkat` cleanup): a later swap can MOVE the verified
+//!   directory inode — the write lands in the moved directory — but
+//!   cannot redirect the write anywhere else.
+//! - **Unix (the caller-named entry):** the parent opens by one
+//!   pathname `File::open` (today's follow semantics, bound once),
+//!   and the same fd-relative steps run under it. The dialog export
+//!   (D-233) keeps its contract — the dialog's spelling is the
+//!   authority — while gaining the mid-write binding: a swap after
+//!   the entry can no longer redirect later steps through a fresh
+//!   pathname resolution.
+//! - **Windows:** Win32 (the `windows-sys` feature set the crate
+//!   carries, D-095) has no dir-handle-relative operations — the
+//!   NT-native family (`NtOpenFile` with a root handle) lives outside
+//!   the enabled features, and reaching for it is an owner ruling
+//!   this task does not carry. The anchored entry is therefore
+//!   HONEST NARROWING there, not an emulation: the parent chain's
+//!   canonical form is re-verified at the entry and immediately
+//!   before the replace (`dunce::canonicalize(folder)` compared
+//!   through [`dunce::simplified`] — both sides normalized, so the
+//!   MAX_PATH verbatim/stripped spelling duality cannot false-refuse
+//!   long projects), a divergence refuses typed, and the residual
+//!   window [guard, `MoveFileExW`] is the documented platform fact —
+//!   including its debris consequence: a swap between the guards
+//!   leaves the staging file in the moved verified directory, where
+//!   the pathname cleanup cannot reach it (the sweep keys on the
+//!   registered folder). The caller-named entry carries no guard —
+//!   a dialog path is the dialog's verbatim spelling, not a canonical
+//!   form, and the guard would refuse legitimate spellings (D-233's
+//!   ruling 4).
+//!
+//! rustix (already a dependency, D-089's lineage) supplies the `*at`
+//! family; std offers no dir-handle-relative operation on any
+//! platform (D-364's fact checks).
+//!
 //! # Crash safety and idempotence (OUT-007, ERR-002)
 //!
 //! The invariant is old-or-new: before the rename the target is the
@@ -134,11 +207,24 @@
 //! The pipeline is a sequence of OS calls over a live filesystem; no
 //! snapshot, no pretended atomicity between the steps. The space
 //! verdict is a fact about the moment it was taken; the mode copy
-//! reads the target's metadata at its own instant; the verification
+//! reads the target's entry at its own instant; the verification
 //! re-reads whatever the target holds after the swap — an external
 //! editor writing between the rename and the verification surfaces as
 //! a digest mismatch (`E_VERIFY_FAILED`), which is the honest report
-//! of "the file does not hold what this run wrote".
+//! of "the file does not hold what this run wrote". What the D-364
+//! anchor adds is not a snapshot but a BINDING: the anchored entry
+//! re-verifies every component of the parent chain at its own moment
+//! (no-follow, typed refusal on divergence — see "The anchor"), and
+//! every step after that operates through the open handle, so a
+//! pathname swap between the anchor and the replace moves the
+//! verified inode (the write lands in the moved directory) instead of
+//! redirecting the write. The preflight-to-anchor window is closed by
+//! the walk itself; the post-anchor window cannot redirect a write
+//! anywhere but the verified inode. The caller-named entry keeps the
+//! pathname binding at its head (the dialog's spelling is the
+//! authority) and the handle binding after it — its mid-write swaps
+//! land in the entry-open directory, never a later pathname
+//! resolution.
 //!
 //! # Testing plan
 //!
@@ -159,7 +245,15 @@
 //! the buffer), token collision retry and exhaustion, the missing
 //! folder and degenerate target shapes, the caller-side symlink
 //! resolution keeping the link (T-F6's shape), and the error contract
-//! (Display, source chain, OS codes). The Windows lock retries
+//! (Display, source chain, OS codes). The anchored entry's battery
+//! (D-364): the swap regression through both pause points — the root
+//! swapped for an external symlink between preflight and the write
+//! refuses typed at the anchor with the external file untouched, and
+//! the same swap AFTER staging lands the write in the moved verified
+//! directory (the external file untouched, the success shape of the
+//! binding) — plus the relative-target contract refusal, the anchored
+//! happy path, the Windows guard's pure comparison (Linux-run), and
+//! the no-follow mode copy's default-mode pin. The Windows lock retries
 //! (§9.5 step 4) run at three levels: mechanics tests against the
 //! retry loop itself (injected `ERROR_SHARING_VIOLATION` /
 //! `ERROR_ACCESS_DENIED` refusals and a recording clock pin the
@@ -172,7 +266,7 @@
 //! editor shape, on the CI Windows leg).
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -217,6 +311,16 @@ pub struct WrittenFile {
 /// target's Unix mode onto the staging file, write and `sync_all`,
 /// replace the target in one rename, `fsync` the parent folder (Unix),
 /// then re-read the target and verify its SHA-256.
+///
+/// The CALLER-NAMED entry (D-364): `target`'s path is the authority
+/// itself — the D-233 dialog export's shape, where the OS save dialog
+/// IS the resolution and its verbatim spelling need not be canonical.
+/// The parent directory opens by one pathname `File::open` on Unix
+/// (today's follow semantics, bound once — the §9.5 steps after it
+/// ride the handle), and Windows keeps the plain pathname steps. A
+/// tree the caller VERIFIED earlier (the sync path's preflight) wants
+/// [`write_target_file_anchored`] instead: the re-verification of
+/// every component between preflight and this call.
 ///
 /// `target` is the RESOLVED write path (§9.5 step 1 is the caller's —
 /// `paths::resolve_target_path`, D-092); this module renames over
@@ -267,6 +371,91 @@ pub fn write_target_file<S>(
 where
     S: FnOnce() -> Result<u64, FreeSpaceError>,
 {
+    write_with_anchor(target, contents, free_space, AnchorPolicy::CallerNamed)
+}
+
+/// Atomically replaces `target`'s content through the SAME §9.5
+/// pipeline as [`write_target_file`], bound to the tree the caller
+/// verified — the ANCHORED entry (D-364, the sync write's).
+///
+/// `target` is the path `paths::resolve_target_path` answered at
+/// preflight (§9.4 phase 1): canonical, containment-checked, and —
+/// because phases 2 and 3 take time — possibly stale. This entry
+/// re-verifies it before anything is created:
+///
+/// - Unix: the parent chain is re-opened component by component from
+///   the filesystem root with the no-follow directory flags (see
+///   "The anchor" in the module docs). A component swapped to a
+///   symlink after preflight (the root-renamed-and-replaced attack)
+///   refuses ELOOP/ENOTDIR here —
+///   [`AtomicWriteError::WriteFailed`] with [`WriteStep::Anchor`] and
+///   the OS code riding, nothing touched; a moved or removed
+///   component refuses ENOENT the same way. Every production step
+///   after the walk operates through the open handle
+///   (`openat`/`statat`/`renameat`/`unlinkat` — no pathname
+///   traversal in any of them; the test-only fault hooks stay
+///   pathname-based, `cfg(test)`), so a swap AFTER the anchor can
+///   move the verified directory but never redirect the write: the
+///   file lands in the moved directory, and an external replacement
+///   at the old pathname is never touched.
+/// - Windows: no dir-handle-relative operations exist in the crate's
+///   Win32 surface (the module docs' platform fact), so this entry is
+///   honest narrowing — the parent chain's canonical form is
+///   re-verified at the entry and immediately before the replace
+///   (compared through `dunce::simplified`, so the MAX_PATH
+///   verbatim/stripped spelling duality cannot false-refuse long
+///   projects), a divergence refusing typed. The residual window
+///   between the pre-replace guard and the `MoveFileExW` is the
+///   documented platform limit, not an emulated guarantee.
+///
+/// `target` must be ABSOLUTE (the resolved paths of D-092 are): the
+/// walk starts at the filesystem root, so a relative target is
+/// refused typed before anything is touched.
+///
+/// `free_space` and the error contract are [`write_target_file`]'s
+/// exactly (the anchor adds the `Anchor` step to the `WriteFailed`
+/// family; §10 folds it into `E_WRITE_FAILED` like every other
+/// step).
+pub fn write_target_file_anchored<S>(
+    target: &Path,
+    contents: &[u8],
+    free_space: S,
+) -> Result<WrittenFile, AtomicWriteError>
+where
+    S: FnOnce() -> Result<u64, FreeSpaceError>,
+{
+    write_with_anchor(target, contents, free_space, AnchorPolicy::Verified)
+}
+
+/// How the write obtains the parent-directory handle its §9.5 steps
+/// operate through — the D-364 anchor policy, the ONE axis the two
+/// public entries differ on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnchorPolicy {
+    /// The caller's path names a tree the caller verified (§9.4
+    /// preflight, the sync write): every component of the parent
+    /// chain is re-opened no-follow from the filesystem root, and any
+    /// divergence refuses the write typed. On Windows this is the
+    /// canonical-form guard pair (see the module docs).
+    Verified,
+    /// The caller's path is the authority itself (the D-233 dialog
+    /// export): one pathname open of the parent — today's follow
+    /// semantics, bound once — and the same fd-relative steps under
+    /// it. Windows keeps the plain pathname pipeline.
+    CallerNamed,
+}
+
+/// The one §9.5 pipeline behind both public entries (the anchor
+/// policy is how the parent handle is obtained, nothing else).
+fn write_with_anchor<S>(
+    target: &Path,
+    contents: &[u8],
+    free_space: S,
+    anchor: AnchorPolicy,
+) -> Result<WrittenFile, AtomicWriteError>
+where
+    S: FnOnce() -> Result<u64, FreeSpaceError>,
+{
     // A bare relative name ("AGENTS.md") has no folder to stage in —
     // the resolved targets of D-092 are absolute; refuse the shape
     // instead of staging into the process's working directory.
@@ -281,21 +470,95 @@ where
             cleanup: None,
         }));
     };
-    // The staging name keys on the target's own file name, lossy text
-    // (the D-092 form — `TargetPath::file_name()` for a resolved
-    // target).
+    // The staged target name (the label the §9.5 steps report and the
+    // abort paths carry): the target's file name as lossy text, the
+    // D-092 form (`TargetPath::file_name()` for a resolved target).
     let file_name = target
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
+
+    // The staging-name grammar validates BEFORE anything touches the
+    // filesystem (the anchor and the caller-named parent open
+    // included): a name the sweep could never clean is a fact about
+    // the INPUT, and the module's error contract keeps that refusal
+    // (`NameFailed`: "nothing was created") ahead of every tree
+    // fact. The probe token is grammar-valid and the name checks are
+    // token-independent — the real tokens are the same 8-hex shape,
+    // so the verdict cannot differ.
+    if let Some(name) = file_name.as_deref() {
+        tmp_file_name(name, "00000000")
+            .map_err(|source| AtomicWriteError::NameFailed { source })?;
+    }
+
+    // The anchored entry's shape contract: the walk starts at the
+    // filesystem root, so the target must be absolute (the resolved
+    // targets of D-092 are). Refused before any probe or syscall.
+    if anchor == AnchorPolicy::Verified && !target.is_absolute() {
+        return Err(AtomicWriteError::WriteFailed(WriteFailed {
+            step: WriteStep::Anchor,
+            path: target.to_owned(),
+            source: io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the anchored write requires an absolute target path",
+            ),
+            cleanup: None,
+        }));
+    }
 
     // The seam between the backup phase (§9.4 phase 2) and the write
     // (§9.5), under the fault-injection cfg: the caller's backups
     // are made and nothing of this write has touched the disk yet —
     // an armed pause parks here for the between-phases kill tests
     // (T-F3's shape at single-file granularity, spec 15.1's
-    // "force-killing the process between phases").
+    // "force-killing the process between phases"). The anchor runs
+    // AFTER the pause: a swap parked here is caught by the walk.
     #[cfg(any(test, feature = "fault-injection"))]
     fault_injection::pause_if_armed(fault_injection::PausePoint::WriteEntry);
+
+    // The D-364 anchor: the parent handle every step operates
+    // through. Verified (Unix): the no-follow walk — typed refusal on
+    // any component that diverged from the preflight-verified tree.
+    // Caller-named (Unix): one pathname open, classified on the
+    // staging step (nothing is being verified — the T-F7 missing
+    // folder keeps today's TempCreate shape). Windows has no
+    // fd-relative steps: the verified policy's entry guard runs
+    // here, and the caller-named arm opens nothing at all.
+    #[cfg(unix)]
+    let parent = match anchor {
+        AnchorPolicy::Verified => match open_verified_parent(folder) {
+            Ok(handle) => handle,
+            Err(source) => {
+                return Err(AtomicWriteError::WriteFailed(WriteFailed {
+                    step: WriteStep::Anchor,
+                    path: folder.to_owned(),
+                    source,
+                    cleanup: None,
+                }));
+            }
+        },
+        AnchorPolicy::CallerNamed => match File::open(folder) {
+            Ok(handle) => handle,
+            Err(source) => {
+                return Err(AtomicWriteError::WriteFailed(WriteFailed {
+                    step: WriteStep::TempCreate,
+                    path: folder.to_owned(),
+                    source,
+                    cleanup: None,
+                }));
+            }
+        },
+    };
+    #[cfg(windows)]
+    if anchor == AnchorPolicy::Verified
+        && let Err(source) = canonical_parent_chain_matches(folder)
+    {
+        return Err(AtomicWriteError::WriteFailed(WriteFailed {
+            step: WriteStep::Anchor,
+            path: folder.to_owned(),
+            source,
+            cleanup: None,
+        }));
+    }
 
     // §10's write-time E_DISK_FULL: only the definitive shortage
     // aborts. A failed probe falls through — the write itself reports
@@ -333,17 +596,47 @@ where
 
     // Step 2: stage. `create_new` under the sweep's grammar; a name
     // collision retries under a fresh token, at most TOKEN_ATTEMPTS
-    // times in total.
+    // times in total. Unix opens under the anchored parent handle
+    // (the name is the only path the call carries); Windows keeps the
+    // pathname create.
+    #[cfg(unix)]
+    let (staging_file, staging_name, staging_path) =
+        create_staging_file(&parent, folder, file_name.as_deref(), target)?;
+    #[cfg(windows)]
     let (staging_file, staging_path) = create_staging_file(folder, file_name.as_deref(), target)?;
 
-    // Step 2 (Unix): the existing target's mode rides along — the
-    // replaced file keeps the rights its owner gave it.
+    // The final component the anchored replace and verify address,
+    // as the OS spells it. The staging create's own refusal ("the
+    // target path does not end in a file name") proved the component
+    // exists by succeeding — the reasoned-panic posture over that
+    // proof (D-061).
     #[cfg(unix)]
-    if let Err(failure) = copy_existing_mode(target, &staging_path) {
+    let target_name = target
+        .file_name()
+        .expect("the staging create refused a nameless target");
+
+    // The §9.5 step-7 removal access for every abort path: handle +
+    // in-directory name on Unix, the joined path on Windows.
+    #[cfg(unix)]
+    let staging_removal = StagingRemoval {
+        parent: &parent,
+        name: &staging_name,
+    };
+    #[cfg(windows)]
+    let staging_removal = StagingRemoval {
+        path: &staging_path,
+    };
+
+    // Step 2 (Unix): the existing target's mode rides along — the
+    // replaced file keeps the rights its owner gave it. The stat is
+    // `AT_SYMLINK_NOFOLLOW` under the handle: the entry the rename
+    // will replace is judged as itself.
+    #[cfg(unix)]
+    if let Err(failure) = copy_existing_mode(&parent, target_name, &staging_file, &staging_path) {
         // The stated handle discipline: close before the error-path
         // removal (the removal runs inside `abort`).
         drop(staging_file);
-        return Err(abort(failure, target, &staging_path, required));
+        return Err(abort(failure, target, staging_removal, required));
     }
 
     // Step 3: write every byte, then settle them.
@@ -368,7 +661,7 @@ where
                 cleanup: None,
             },
             target,
-            &staging_path,
+            staging_removal,
             required,
         ));
     }
@@ -387,16 +680,41 @@ where
     // old file intact and the staging file removable; on Windows the
     // arm has already ridden §9.5's lock-retry schedule, so an
     // exhausted lock classifies as E_FILE_LOCKED (abort_replace).
+    // The Windows verified policy re-checks the parent chain here
+    // first — the narrowing guard pair's second half.
+    #[cfg(windows)]
+    if anchor == AnchorPolicy::Verified
+        && let Err(source) = canonical_parent_chain_matches(folder)
+    {
+        return Err(abort(
+            WriteFailed {
+                step: WriteStep::Anchor,
+                path: folder.to_owned(),
+                source,
+                cleanup: None,
+            },
+            target,
+            staging_removal,
+            required,
+        ));
+    }
+    #[cfg(unix)]
+    if let Err(refusal) = replace_target(&parent, &staging_name, target_name, &staging_path, target)
+    {
+        return Err(abort_replace(refusal, target, staging_removal, required));
+    }
+    #[cfg(windows)]
     if let Err(refusal) = replace_target(&staging_path, target) {
-        return Err(abort_replace(refusal, target, &staging_path, required));
+        return Err(abort_replace(refusal, target, staging_removal, required));
     }
 
-    // Step 5 (Unix): make the folder entry itself durable. The rename
-    // already happened, so a failure reports the step with the file
-    // wholly new — and the staging path no longer exists, which the
-    // removal treats as converged.
+    // Step 5 (Unix): make the folder entry itself durable — the
+    // ANCHORED handle's own entry, not a fresh pathname open of the
+    // folder. The rename already happened, so a failure reports the
+    // step with the file wholly new — and the staging path no longer
+    // exists, which the removal treats as converged.
     #[cfg(unix)]
-    if let Err(source) = sync_parent_folder(folder, target) {
+    if let Err(source) = sync_parent_folder(&parent, target) {
         return Err(abort(
             WriteFailed {
                 step: WriteStep::DirSync,
@@ -405,7 +723,7 @@ where
                 cleanup: None,
             },
             target,
-            &staging_path,
+            staging_removal,
             required,
         ));
     }
@@ -413,7 +731,11 @@ where
     // Step 6: verify what the disk holds, not what the buffer held.
     #[cfg(any(test, feature = "fault-injection"))]
     fault_injection::corrupt_target_if_armed(target);
-    match read_back_digest(target) {
+    #[cfg(unix)]
+    let read_back = read_back_digest(&parent, target_name, target);
+    #[cfg(windows)]
+    let read_back = read_back_digest(target);
+    match read_back {
         Ok(actual_sha256_hex) if actual_sha256_hex == expected_sha256_hex => {}
         Ok(actual_sha256_hex) => {
             return Err(AtomicWriteError::VerifyFailed(VerifyFailed {
@@ -438,12 +760,209 @@ where
     })
 }
 
-/// Step 2's staging create: tries up to [`TOKEN_ATTEMPTS`] distinct
-/// tokens under the D-088 grammar, `create_new` every time — an
-/// existing file under a candidate name is a collision (a retried run
-/// racing that run's debris), answered with the next token, never a
-/// clobber. Any other refusal, or an exhausted budget, fails typed
-/// with nothing left behind.
+/// The D-364 anchor, `AnchorPolicy::Verified`'s parent acquisition
+/// (Unix): opens the target's parent directory with every component
+/// of the canonical chain re-verified, no-follow, starting at the
+/// filesystem root `/` — un-renamable and un-replaceable, the one
+/// pathname open the anchor makes. Each component opens relative to
+/// the previous handle with the no-follow directory flags (see the
+/// body for the per-platform descent flags — Linux's intermediate
+/// components open `O_PATH`, the search-only handle, so the chain
+/// needs no more permission than pathname resolution always did),
+/// so a component swapped to a symlink after the preflight
+/// resolution refuses ELOOP/ENOTDIR here, a moved or removed one
+/// refuses ENOENT, and the returned handle is the one every §9.5
+/// step then operates through — the path still names a chain of real
+/// directories, which is exactly what the walk proves (an
+/// inode-identity check it is NOT: preflight records no inode, and a
+/// same-pathname replacement by a real directory passes the walk —
+/// the D-364 residual, unreachable by the card's symlink attack).
+/// A canonical path (D-092) walked this way answers "the tree still
+/// matches what resolution saw"; canonicalize-then-walk was
+/// refused (D-364 reading 1) precisely because the canonicalization
+/// would follow the new symlink first.
+#[cfg(unix)]
+fn open_verified_parent(folder: &Path) -> Result<File, io::Error> {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    // The descent flags for INTERMEDIATE components (everything but
+    // the final one, which the loop's last iteration opens with the
+    // parent flags below — it must stay fsync-able): Linux opens them
+    // `O_PATH`, the search-only handle — the walk descends through
+    // execute-only ancestors exactly as the pathname resolution
+    // always did (no NEW read requirement on the chain; `O_PATH`
+    // honors exactly O_DIRECTORY and O_NOFOLLOW). macOS has no
+    // `O_PATH`: the intermediate opens are read-only directory opens,
+    // and the read-permission requirement that brings is the
+    // documented platform posture (D-364's round-1 addendum).
+    #[cfg(target_os = "linux")]
+    let descent_flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    #[cfg(not(target_os = "linux"))]
+    let descent_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    // The final component — the target's own parent, whose handle the
+    // §9.5 steps and the step-5 fsync ride: a readable directory
+    // handle on every Unix (fsync refuses an O_PATH handle).
+    let parent_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+
+    let mut dir = File::open("/")?;
+    let components: Vec<std::path::Component<'_>> = folder.components().collect();
+    for (index, component) in components.iter().enumerate() {
+        match *component {
+            // The walk starts at the root it just opened.
+            std::path::Component::RootDir => {}
+            std::path::Component::Normal(name) => {
+                let is_final = index + 1 == components.len();
+                let flags = if is_final {
+                    parent_flags
+                } else {
+                    descent_flags
+                };
+                let handle = openat(&dir, name, flags, Mode::empty()).map_err(io::Error::from)?;
+                dir = File::from(handle);
+            }
+            // A canonical path carries no CurDir/ParentDir/Prefix
+            // components; the shape is refused, never resolved.
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the anchored write requires a canonical absolute path",
+                ));
+            }
+        }
+    }
+    Ok(dir)
+}
+
+/// The D-364 anchor, `AnchorPolicy::Verified`'s Windows guard: the
+/// parent chain's canonical form must still equal the handed form —
+/// a divergence can only mean the tree changed between preflight and
+/// now. Run at the entry and immediately before the replace: the
+/// narrowing pair, with the [guard, `MoveFileExW`] residual window
+/// the module docs state. `#[cfg(any(windows, test))]` so the pure
+/// comparison runs on the Linux legs' tests (the D-099 variant
+/// precedent) while production compiles it for its caller only.
+///
+/// Both sides go through [`dunce::simplified`] before the comparison
+/// (a pure string transform, no I/O): dunce keeps the `\\?\` verbatim
+/// spelling for paths beyond the 260-character MAX_PATH bound, so a
+/// LONG project's resolved target is verbatim while its parent —
+/// under the bound — canonicalizes to the stripped spelling; the
+/// un-normalized comparison would false-refuse exactly those
+/// projects (the round-1 review's P1). Normalized, the guard's
+/// question stays what it always was: does the pathname still
+/// resolve to the same tree.
+#[cfg(any(windows, test))]
+fn canonical_parent_chain_matches(folder: &Path) -> Result<(), io::Error> {
+    match crate::paths::canonicalize_raw(folder) {
+        Ok(canonical) if dunce::simplified(&canonical) == dunce::simplified(folder) => Ok(()),
+        // A chain that no longer resolves at all is the same verdict:
+        // the tree the preflight verified is not there.
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the target's folder no longer resolves to the verified path",
+        )),
+        Err(source) => Err(source),
+    }
+}
+
+/// Step 2's staging create (the Unix fd-relative arm): tries up to
+/// [`TOKEN_ATTEMPTS`] distinct tokens under the D-088 grammar, each
+/// opened with `openat` `O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY` under
+/// the anchored parent handle — the name is the only path the call
+/// carries, so a swap of the parent's pathname cannot redirect the
+/// create, and a symlink planted at the token's exact name is refused
+/// by the no-follow open rather than followed. An existing name under
+/// a candidate is a collision (a retried run racing that run's
+/// debris), answered with the next token, never a clobber. Any other
+/// refusal, or an exhausted budget, fails typed with nothing left
+/// behind. The joined path rides along as the LABEL (diagnostics and
+/// the error contract); the access mechanism is handle + name.
+#[cfg(unix)]
+fn create_staging_file(
+    parent: &File,
+    folder: &Path,
+    file_name: Option<&str>,
+    target: &Path,
+) -> Result<(File, std::ffi::OsString, PathBuf), AtomicWriteError> {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    let Some(file_name) = file_name else {
+        return Err(AtomicWriteError::WriteFailed(WriteFailed {
+            step: WriteStep::TempCreate,
+            path: target.to_owned(),
+            source: io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the target path does not end in a file name",
+            ),
+            cleanup: None,
+        }));
+    };
+    let mut last_collision: Option<(PathBuf, io::Error)> = None;
+    for _ in 0..TOKEN_ATTEMPTS {
+        let token = next_token();
+        // The name is the sweep's grammar or nothing: the builder
+        // refuses anything a one-level sweep could not clean (and a
+        // refused name does not depend on the token, so the first
+        // attempt settles it).
+        let name = tmp_file_name(file_name, &token)
+            .map_err(|source| AtomicWriteError::NameFailed { source })?;
+        let path = folder.join(&name);
+        #[cfg(any(test, feature = "fault-injection"))]
+        if let Some(source) =
+            fault_injection::inject_atomic(fault_injection::AtomicStep::TempCreate, target)
+        {
+            return Err(AtomicWriteError::WriteFailed(WriteFailed {
+                step: WriteStep::TempCreate,
+                path,
+                source,
+                cleanup: None,
+            }));
+        }
+        // The create mode is std's own create-default (0o666 before
+        // the umask), so the fd-relative create lands the same rights
+        // the pathname create always did.
+        let attempt = openat(
+            parent,
+            name.as_str(),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW,
+            Mode::from(0o666),
+        );
+        match attempt.map_err(io::Error::from) {
+            Ok(handle) => return Ok((File::from(handle), name.into(), path)),
+            // Somebody holds this token's name — a collision, not a
+            // conflict with the target: try the next token.
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+                last_collision = Some((path, source));
+            }
+            Err(source) => {
+                return Err(AtomicWriteError::WriteFailed(WriteFailed {
+                    step: WriteStep::TempCreate,
+                    path,
+                    source,
+                    cleanup: None,
+                }));
+            }
+        }
+    }
+    // The budget ran out over collisions: the last attempted name and
+    // its OS refusal are the facts. (The expect is an invariant, not
+    // an input check: the loop ran at least once, and only collisions
+    // reach this point.)
+    let (path, source) = last_collision.expect("an exhausted token budget has seen a collision");
+    Err(AtomicWriteError::WriteFailed(WriteFailed {
+        step: WriteStep::TempCreate,
+        path,
+        source,
+        cleanup: None,
+    }))
+}
+
+/// Step 2's staging create (the Windows arm): the plain pathname
+/// `create_new` — Win32 offers no dir-handle-relative open in the
+/// crate's feature set (the module docs' platform fact), so the
+/// anchored entry's Windows discipline is the guard pair around the
+/// pathname steps, not different steps.
+#[cfg(windows)]
 fn create_staging_file(
     folder: &Path,
     file_name: Option<&str>,
@@ -469,7 +988,7 @@ fn create_staging_file(
         // attempt settles it).
         let name = tmp_file_name(file_name, &token)
             .map_err(|source| AtomicWriteError::NameFailed { source })?;
-        let path = folder.join(name);
+        let path = folder.join(&name);
         #[cfg(any(test, feature = "fault-injection"))]
         if let Some(source) =
             fault_injection::inject_atomic(fault_injection::AtomicStep::TempCreate, target)
@@ -481,7 +1000,11 @@ fn create_staging_file(
                 cleanup: None,
             }));
         }
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(file) => return Ok((file, path)),
             // Somebody holds this token's name — a collision, not a
             // conflict with the target: try the next token.
@@ -560,38 +1083,54 @@ fn production_token() -> String {
 }
 
 /// Step 2's Unix mode copy: the replaced file keeps the rights of the
-/// file it replaces (`chmod`, which no umask applies to — the copied
-/// mode lands exactly). A target that does not exist is a first sync's
-/// creation: nothing to copy, the platform default stands (the BKP
-/// specs pin no rights for created targets either). The copy is the
-/// full `& 0o7777` mask, faithfully — with the kernel's own limits,
-/// not the module's: the Linux killpriv policy strips setuid/setgid
-/// from any file at write time (a security guarantee no writer can
-/// bypass — the staging file is written after the chmod), while the
-/// sticky bit and the plain rwx bits ride along.
+/// file it replaces (`fchmod` on the staging handle, which no umask
+/// applies to — the copied mode lands exactly). The entry is read
+/// with `statat` `AT_SYMLINK_NOFOLLOW` under the anchored parent, and
+/// the copy is the full permission mask, faithfully — with the
+/// kernel's own limits, not the module's: the Linux killpriv policy
+/// strips setuid/setgid from any file at write time (a security
+/// guarantee no writer can bypass — the staging file is written after
+/// the chmod), while the sticky bit and the plain rwx bits ride
+/// along.
 #[cfg(unix)]
-fn copy_existing_mode(target: &Path, staging_path: &Path) -> Result<(), WriteFailed> {
-    use std::os::unix::fs::PermissionsExt;
+fn copy_existing_mode(
+    parent: &File,
+    target_name: &std::ffi::OsStr,
+    staging_file: &File,
+    staging_path: &Path,
+) -> Result<(), WriteFailed> {
+    use rustix::fs::{AtFlags, FileType, Mode, fchmod, statat};
 
-    let mode = match fs::metadata(target) {
-        Ok(metadata) => metadata.permissions().mode() & 0o7777,
-        // A vanished or never-existing target: a first sync creates
-        // the file; the default mode is correct (a target that
-        // vanished mid-run is silently recreated from the phase-1
-        // snapshot: rename(2) creates a missing destination — D-242).
-        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
+    // The no-follow stat: the entry the rename will replace is judged
+    // AS ITSELF. A NotFound is the creation posture (D-242's
+    // vanished-target note — rename(2) recreates a missing
+    // destination); a SYMLINK entry is the same posture (D-364
+    // reading 6: the rename replaces the link entry, and the followed
+    // file's mode — or the link's own 0o777 — would widen the
+    // replacement's rights past anything the old entry granted); any
+    // other refusal is the mode copy's own failure.
+    let mode = match statat(parent, target_name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => {
+            if FileType::from_raw_mode(stat.st_mode).is_symlink() {
+                return Ok(());
+            }
+            Mode::from_raw_mode(stat.st_mode)
+        }
+        Err(source) if io::Error::from(source).kind() == io::ErrorKind::NotFound => {
+            return Ok(());
+        }
         Err(source) => {
             return Err(WriteFailed {
                 step: WriteStep::ModeCopy,
                 path: staging_path.to_owned(),
-                source,
+                source: io::Error::from(source),
                 cleanup: None,
             });
         }
     };
     #[cfg(any(test, feature = "fault-injection"))]
     if let Some(source) =
-        fault_injection::inject_atomic(fault_injection::AtomicStep::ModeCopy, target)
+        fault_injection::inject_atomic(fault_injection::AtomicStep::ModeCopy, staging_path)
     {
         return Err(WriteFailed {
             step: WriteStep::ModeCopy,
@@ -600,13 +1139,11 @@ fn copy_existing_mode(target: &Path, staging_path: &Path) -> Result<(), WriteFai
             cleanup: None,
         });
     }
-    fs::set_permissions(staging_path, fs::Permissions::from_mode(mode)).map_err(|source| {
-        WriteFailed {
-            step: WriteStep::ModeCopy,
-            path: staging_path.to_owned(),
-            source,
-            cleanup: None,
-        }
+    fchmod(staging_file, mode).map_err(|source| WriteFailed {
+        step: WriteStep::ModeCopy,
+        path: staging_path.to_owned(),
+        source: io::Error::from(source),
+        cleanup: None,
     })
 }
 
@@ -629,12 +1166,22 @@ enum ReplaceRefusal {
     Locked { source: io::Error, retries: usize },
 }
 
-/// Step 4, the Unix arm: one `rename(2)`, no retries — §10's
-/// `E_FILE_LOCKED` row is pinned to Windows, and rename(2) has no
-/// sharing violations to retry. Whatever the raw code, the refusal is
-/// the plain OS fact.
+/// Step 4, the Unix arm: one `renameat(2)` under the anchored parent
+/// — both operands are single-component names, so the call contains
+/// no path traversal at all and cannot be redirected by a swap of any
+/// pathname — no retries (§10's `E_FILE_LOCKED` row is pinned to
+/// Windows, and rename(2) has no sharing violations to retry).
+/// Whatever the raw code, the refusal is the plain OS fact.
 #[cfg(unix)]
-fn replace_target(staging_path: &Path, target: &Path) -> Result<(), ReplaceRefusal> {
+fn replace_target(
+    parent: &File,
+    staging_name: &std::ffi::OsStr,
+    target_name: &std::ffi::OsStr,
+    _staging_path: &Path,
+    _target: &Path,
+) -> Result<(), ReplaceRefusal> {
+    use rustix::fs::renameat;
+
     #[cfg(any(test, feature = "fault-injection"))]
     if fault_injection::locked_replace_is_armed() {
         // The retry-mechanics test channel: the SAME §9.5 loop the
@@ -643,18 +1190,22 @@ fn replace_target(staging_path: &Path, target: &Path) -> Result<(), ReplaceRefus
         // path (typed refusal, staging cleanup, original intact) runs
         // on the Linux legs — a real sharing violation needs a
         // Windows handle, and T-F8's test owns that on the CI leg.
+        // The channel's eventual success is the pathname twin
+        // `perform_replace` (the fixtures it runs on are stable
+        // trees, where the two spellings answer the same file).
         return replace_with_lock_retries(
-            || fault_injection::simulated_lock_attempt(staging_path, target),
+            || fault_injection::simulated_lock_attempt(_staging_path, _target),
             fault_injection::record_lock_pause,
         );
     }
     #[cfg(any(test, feature = "fault-injection"))]
     if let Some(source) =
-        fault_injection::inject_atomic(fault_injection::AtomicStep::Replace, target)
+        fault_injection::inject_atomic(fault_injection::AtomicStep::Replace, _target)
     {
         return Err(ReplaceRefusal::Os(source));
     }
-    perform_replace(staging_path, target).map_err(ReplaceRefusal::Os)
+    renameat(parent, staging_name, parent, target_name)
+        .map_err(|source| ReplaceRefusal::Os(io::Error::from(source)))
 }
 
 /// Step 4, the Windows arm: §9.5's retry discipline around one raw
@@ -766,13 +1317,18 @@ fn replace_with_lock_retries(
     }
 }
 
-/// One raw §9.5 step-4 attempt, no retries: Unix `rename(2)`, which
-/// replaces atomically. `pub(crate)`: the fault-injection module's
-/// simulated locked replace calls the REAL attempt as its eventual
-/// success (`fault_injection::simulated_lock_attempt`).
-#[cfg(unix)]
+/// The pathname rename twin of the production replace (the Unix
+/// arm): the simulated-lock test channel's eventual success
+/// (`fault_injection::simulated_lock_attempt`), never production —
+/// the pipeline's real §9.5 step-4 call is the fd-bound
+/// [`replace_target`] `renameat` under the anchored parent. The
+/// fixtures the channel runs on are stable trees, so the pathname and
+/// fd-bound spellings answer the same file there. Compiled only
+/// where its caller is (the fault-injection cfg); on Windows
+/// [`perform_replace`] below IS the production replace.
+#[cfg(all(unix, any(test, feature = "fault-injection")))]
 pub(crate) fn perform_replace(staging_path: &Path, target: &Path) -> io::Result<()> {
-    fs::rename(staging_path, target)
+    std::fs::rename(staging_path, target)
 }
 
 /// One raw §9.5 step-4 attempt, no retries — the direct
@@ -842,27 +1398,71 @@ fn wide_path(path: &Path) -> Vec<u16> {
     wide
 }
 
-/// Step 5 (Unix): `fsync` the parent folder so the rename's directory
-/// entry survives a crash in the window after the replace — the
-/// durability §9.5 step 5 pins for Unix. Opening a directory
-/// read-only and `sync_all`-ing it is the portable-on-Unix shape; on
+/// Step 5 (Unix): `fsync` the anchored parent HANDLE so the rename's
+/// directory entry survives a crash in the window after the replace —
+/// the durability §9.5 step 5 pins for Unix. The same handle the
+/// write operated through, not a fresh pathname open of the folder: a
+/// folder renamed away mid-write is still synced (the handle follows
+/// the inode), and no pathname re-resolution happens here. On
 /// Windows std cannot open a directory at all, and the spec pins the
 /// step to Unix (`MOVEFILE_WRITE_THROUGH` carries the intent there).
 #[cfg(unix)]
-fn sync_parent_folder(folder: &Path, _target: &Path) -> io::Result<()> {
+fn sync_parent_folder(parent: &File, _target: &Path) -> io::Result<()> {
     #[cfg(any(test, feature = "fault-injection"))]
     if let Some(source) =
         fault_injection::inject_atomic(fault_injection::AtomicStep::DirSync, _target)
     {
         return Err(source);
     }
-    File::open(folder)?.sync_all()
+    parent.sync_all()
 }
 
-/// Step 6's read side: streams the target back in fixed chunks and
-/// returns the digest of the bytes found on disk. An injected refusal
-/// of the read surfaces as [`VerifyMismatch::Unreadable`] at the call
+/// Step 6's read side (the Unix fd-relative arm): the settled target
+/// is re-opened `openat` `O_NOFOLLOW` under the anchored parent — the
+/// entry the rename just created; an entry swapped to a symlink in
+/// the rename→verify window is refused (ELOOP) rather than read
+/// through — and streamed back in fixed chunks. An injected refusal of
+/// the read surfaces as [`VerifyMismatch::Unreadable`] at the call
 /// site, which owns the §9.5 step it failed.
+#[cfg(unix)]
+fn read_back_digest(
+    parent: &File,
+    target_name: &std::ffi::OsStr,
+    _target: &Path,
+) -> io::Result<String> {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    #[cfg(any(test, feature = "fault-injection"))]
+    if let Some(source) =
+        fault_injection::inject_atomic(fault_injection::AtomicStep::VerifyRead, _target)
+    {
+        return Err(source);
+    }
+    let mut file = File::from(
+        openat(
+            parent,
+            target_name,
+            OFlags::RDONLY | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?,
+    );
+    let mut hasher = Sha256Hex::new();
+    let mut chunk = [0u8; VERIFY_CHUNK_BYTES];
+    loop {
+        let read = file.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&chunk[..read]);
+    }
+    Ok(hasher.finalize_hex())
+}
+
+/// Step 6's read side (the Windows arm): the plain pathname re-open —
+/// no dir-handle-relative open exists in the crate's Win32 surface
+/// (the module docs' platform fact).
+#[cfg(windows)]
 fn read_back_digest(target: &Path) -> io::Result<String> {
     #[cfg(any(test, feature = "fault-injection"))]
     if let Some(source) =
@@ -891,12 +1491,49 @@ fn sha256_hex_of(contents: &[u8]) -> String {
     hasher.finalize_hex()
 }
 
+/// The staging file's removal access (§9.5 step 7): the anchored
+/// parent handle and the in-directory name on Unix, the joined path
+/// on Windows — the platform's own pipeline shape (see the module
+/// docs).
+#[cfg(unix)]
+struct StagingRemoval<'a> {
+    /// The handle the staging file was created under.
+    parent: &'a File,
+    /// The staging file's name inside that directory.
+    name: &'a std::ffi::OsStr,
+}
+
+/// The staging file's removal access, the Windows arm: the joined
+/// path (no dir-handle-relative unlink exists in the crate's Win32
+/// surface).
+#[cfg(windows)]
+struct StagingRemoval<'a> {
+    /// The staging file's path.
+    path: &'a Path,
+}
+
 /// Removes a failed run's staging file (§9.5 step 7): a staging file
 /// that raced away is converged, not a failure; a refused removal is
 /// returned so the caller carries it (the sweep will retry the
-/// leftover under the same grammar, T-F2).
-fn remove_staging(staging_path: &Path) -> Option<io::Error> {
-    match fs::remove_file(staging_path) {
+/// leftover under the same grammar, T-F2). The Unix arm unlinks
+/// through the anchored handle — the cleanup cannot be redirected
+/// anywhere the write itself could not go.
+#[cfg(unix)]
+fn remove_staging(staging: StagingRemoval<'_>) -> Option<io::Error> {
+    use rustix::fs::{AtFlags, unlinkat};
+
+    match unlinkat(staging.parent, staging.name, AtFlags::empty()).map_err(io::Error::from) {
+        Ok(()) => None,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => None,
+        Err(source) => Some(source),
+    }
+}
+
+/// Removes a failed run's staging file, the Windows arm (§9.5 step
+/// 7): the plain pathname removal.
+#[cfg(windows)]
+fn remove_staging(staging: StagingRemoval<'_>) -> Option<io::Error> {
+    match std::fs::remove_file(staging.path) {
         Ok(()) => None,
         Err(source) if source.kind() == io::ErrorKind::NotFound => None,
         Err(source) => Some(source),
@@ -914,10 +1551,10 @@ fn remove_staging(staging_path: &Path) -> Option<io::Error> {
 fn abort(
     failure: WriteFailed,
     target: &Path,
-    staging_path: &Path,
+    staging: StagingRemoval<'_>,
     required: u64,
 ) -> AtomicWriteError {
-    let cleanup = remove_staging(staging_path);
+    let cleanup = remove_staging(staging);
     let WriteFailed {
         step,
         path,
@@ -950,7 +1587,7 @@ fn abort(
 fn abort_replace(
     refusal: ReplaceRefusal,
     target: &Path,
-    staging_path: &Path,
+    staging: StagingRemoval<'_>,
     required: u64,
 ) -> AtomicWriteError {
     match refusal {
@@ -962,12 +1599,12 @@ fn abort_replace(
                 cleanup: None,
             },
             target,
-            staging_path,
+            staging,
             required,
         ),
         #[cfg(any(windows, test, feature = "fault-injection"))]
         ReplaceRefusal::Locked { source, retries } => {
-            let cleanup = remove_staging(staging_path);
+            let cleanup = remove_staging(staging);
             AtomicWriteError::FileLocked(FileLockedFailure {
                 step: WriteStep::Replace,
                 path: target.to_owned(),
@@ -984,6 +1621,15 @@ fn abort_replace(
 /// code, project, path, and OS code").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteStep {
+    /// Binding the write to the verified parent directory (D-364's
+    /// anchor, before §9.5 step 2 begins): the no-follow walk of the
+    /// canonical parent chain (Unix), or the chain's canonical-form
+    /// re-verification (Windows). A component swapped to a symlink
+    /// (ELOOP), a moved or missing one (ENOENT/ENOTDIR), or a
+    /// canonical divergence answers here — nothing was touched.
+    /// Caller-named parent opens ride [`WriteStep::TempCreate`]
+    /// instead: nothing is being verified on that policy.
+    Anchor,
     /// Creating the staging file (§9.5 step 2): a missing folder (the
     /// T-F7 shape), an unwritable one, or an exhausted token budget.
     TempCreate,
@@ -1002,6 +1648,7 @@ pub enum WriteStep {
 impl fmt::Display for WriteStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
+            WriteStep::Anchor => "anchoring the write to the target's folder",
             WriteStep::TempCreate => "creating the staging file",
             WriteStep::ModeCopy => "copying the file mode",
             WriteStep::WriteSync => "writing the staging file",
@@ -2668,5 +3315,561 @@ mod tests {
             )
         );
         assert!(name_failed.source().is_some());
+    }
+
+    // ---- the anchored entry (D-364) --------------------------------------
+
+    /// The pause-machinery wait the anchored swap tests park on (the
+    /// kill-suite integration discipline: long enough for a loaded
+    /// CI leg, short enough to fail loudly on a deadlock).
+    #[cfg(unix)]
+    const ANCHOR_WAIT: Duration = Duration::from_secs(30);
+
+    /// The card's T-400 regression, preflight half: the write parks
+    /// at its entry (the §9.4 phase-2 → §9.5 seam, before the
+    /// anchor), the project root is renamed away and replaced by a
+    /// symlink to an EXTERNAL directory holding a same-named file,
+    /// and the pause releases. The anchored write must refuse TYPED
+    /// at the anchor — the no-follow walk meets the swapped
+    /// component — with the OS code riding for §10's log line, and
+    /// both the external file and the moved original stay exactly as
+    /// they were. The preflight resolution is the REAL one
+    /// (`resolve_target_path`), the exact answer phase 3 carries.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_swapped_before_the_anchored_write_is_refused_and_the_external_file_untouched() {
+        use std::os::unix::fs::symlink;
+        use std::sync::mpsc;
+        use std::thread;
+
+        use crate::fault_injection::{PausePlan, PausePoint, arm_pause};
+        use crate::paths::resolve_target_path;
+
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let root = temp.path().join("repo");
+        fs::create_dir(&root).expect("the fixture root must be creatable");
+        existing(&root, "AGENTS.md", b"the original");
+        let resolved = resolve_target_path(&root, "AGENTS.md").expect("the target must resolve");
+
+        // The external bait, planted for real: a same-named file with
+        // distinct bytes, so any write that lands in it through the
+        // swapped link is exactly observable.
+        let moved = temp.path().join("repo-moved");
+        let external = temp.path().join("external");
+        fs::create_dir(&external).expect("the external fixture must be creatable");
+        fs::write(external.join("AGENTS.md"), b"EXTERNAL DATA")
+            .expect("planting the external file must work");
+
+        // The worker arms the write-entry pause on ITS thread (the
+        // pause is thread-local — the kill-suite discipline) and
+        // hands the control end over.
+        let (control_tx, control_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = {
+            let target = resolved.path().to_owned();
+            thread::spawn(move || {
+                let (_guard, control) = arm_pause(PausePlan {
+                    point: PausePoint::WriteEntry,
+                    skip: 0,
+                });
+                control_tx
+                    .send(control)
+                    .expect("handing the control over must work");
+                let outcome = write_target_file_anchored(&target, b"abc", plenty_free());
+                done_tx
+                    .send(outcome)
+                    .expect("reporting the outcome must work");
+            })
+        };
+        let control = control_rx
+            .recv_timeout(ANCHOR_WAIT)
+            .expect("the worker must arm the pause");
+        assert_eq!(
+            control.wait_for_arrival(ANCHOR_WAIT),
+            Some(PausePoint::WriteEntry),
+            "the write must park before the anchor"
+        );
+
+        // THE SWAP: the root moves away, the external symlink takes
+        // its pathname — the card's exact attack.
+        fs::rename(&root, &moved).expect("the root must move");
+        symlink(&external, &root).expect("planting the replacement must work");
+        control.release();
+        worker.join().expect("the worker must not panic");
+        let err = done_rx
+            .recv_timeout(ANCHOR_WAIT)
+            .expect("the released write must report")
+            .expect_err("the swapped root must refuse the anchored write");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("the anchor refusal must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(
+            failed.step,
+            WriteStep::Anchor,
+            "the refusal is the anchor's own typed step"
+        );
+        // The walk's refusal code is the OS's own spelling of "the
+        // component is not the directory the chain verified": Linux
+        // answers ENOTDIR (20) for a symlink under
+        // `O_DIRECTORY|O_NOFOLLOW`, an ELOOP spelling (40/62) where
+        // the platform has one — the raw code rides for §10's log
+        // line either way, and it is always an OS fact (never None).
+        let os_code = err.os_code();
+        assert!(
+            matches!(os_code, Some(20) | Some(40) | Some(62)),
+            "the no-follow walk met the swapped component: {os_code:?}"
+        );
+        // The external file is untouched — the P0's whole point.
+        assert_eq!(
+            fs::read(external.join("AGENTS.md")).expect("the external file must be readable"),
+            b"EXTERNAL DATA",
+            "the external file was never touched"
+        );
+        assert_eq!(
+            entry_names(&external),
+            ["AGENTS.md"],
+            "no staging debris in the external tree"
+        );
+        // The moved original is untouched too: the write refused
+        // before anything was created.
+        assert_eq!(
+            fs::read(moved.join("AGENTS.md")).expect("the moved original must be readable"),
+            b"the original"
+        );
+        assert_eq!(entry_names(&moved), ["AGENTS.md"]);
+    }
+
+    /// The binding half of the card's regression: the SAME swap after
+    /// the staging file is written (the write parked at T-F2's
+    /// window) cannot redirect the write — the replace is a
+    /// `renameat` under the anchor's open handle, so the write lands
+    /// in the MOVED verified directory (the inode preflight
+    /// verified, wherever it now lives) and the external replacement
+    /// is never touched. The success shape of the fd binding.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_swapped_after_staging_lands_in_the_moved_verified_directory() {
+        use std::os::unix::fs::symlink;
+        use std::sync::mpsc;
+        use std::thread;
+
+        use crate::fault_injection::{PausePlan, PausePoint, arm_pause};
+        use crate::paths::resolve_target_path;
+
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let root = temp.path().join("repo");
+        fs::create_dir(&root).expect("the fixture root must be creatable");
+        existing(&root, "AGENTS.md", b"the original");
+        let resolved = resolve_target_path(&root, "AGENTS.md").expect("the target must resolve");
+
+        let moved = temp.path().join("repo-moved");
+        let external = temp.path().join("external");
+        fs::create_dir(&external).expect("the external fixture must be creatable");
+        fs::write(external.join("AGENTS.md"), b"EXTERNAL DATA")
+            .expect("planting the external file must work");
+
+        // The worker parks AFTER the staging file is written and
+        // settled, BEFORE the rename (T-F2's window) — the anchor is
+        // already open at that point, which is exactly what this
+        // test pins.
+        let (control_tx, control_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = {
+            let target = resolved.path().to_owned();
+            thread::spawn(move || {
+                let (_guard, control) = arm_pause(PausePlan {
+                    point: PausePoint::StagingSettled,
+                    skip: 0,
+                });
+                control_tx
+                    .send(control)
+                    .expect("handing the control over must work");
+                let outcome = write_target_file_anchored(&target, b"abc", plenty_free());
+                done_tx
+                    .send(outcome.expect("the released write must land"))
+                    .expect("reporting the outcome must work");
+            })
+        };
+        let control = control_rx
+            .recv_timeout(ANCHOR_WAIT)
+            .expect("the worker must arm the pause");
+        assert_eq!(
+            control.wait_for_arrival(ANCHOR_WAIT),
+            Some(PausePoint::StagingSettled),
+            "the write must park between the staging and the rename"
+        );
+
+        // THE SWAP, in the parked window.
+        fs::rename(&root, &moved).expect("the root must move");
+        symlink(&external, &root).expect("planting the replacement must work");
+        control.release();
+        worker.join().expect("the worker must not panic");
+        let written = done_rx
+            .recv_timeout(ANCHOR_WAIT)
+            .expect("the released write must report");
+
+        // The write landed in the MOVED verified directory, whole and
+        // verified (the FIPS oracle, not a self-derived digest).
+        assert_eq!(
+            fs::read(moved.join("AGENTS.md")).expect("the moved target must be readable"),
+            b"abc",
+            "the write followed the verified inode, not the pathname"
+        );
+        assert_eq!(
+            entry_names(&moved),
+            ["AGENTS.md"],
+            "no debris in the moved tree"
+        );
+        assert_eq!(written.sha256_hex, ABC_SHA256);
+        assert_eq!(written.size, 3);
+        // The external replacement was never touched.
+        assert_eq!(
+            fs::read(external.join("AGENTS.md")).expect("the external file must be readable"),
+            b"EXTERNAL DATA",
+            "the external file was never touched"
+        );
+        assert_eq!(entry_names(&external), ["AGENTS.md"]);
+    }
+
+    /// The anchored entry's shape contract: the walk starts at the
+    /// filesystem root, so a RELATIVE target (which the caller-named
+    /// entry would happily stage into the working directory's tree)
+    /// is refused typed before any probe or syscall — nothing on
+    /// disk, no OS code.
+    #[test]
+    fn an_anchored_relative_target_is_refused_before_anything_is_touched() {
+        let err = write_target_file_anchored(Path::new("repo/AGENTS.md"), b"abc", plenty_free())
+            .expect_err("a relative target must be refused");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("the shape refusal must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(failed.step, WriteStep::Anchor);
+        assert_eq!(
+            failed.source.kind(),
+            io::ErrorKind::InvalidInput,
+            "the refusal names the shape, not an OS fact"
+        );
+        assert_eq!(err.os_code(), None, "no OS call was made");
+    }
+
+    /// The anchored entry's happy path: the same bytes, the same
+    /// digest (the FIPS oracle), no debris — over the REAL resolution
+    /// (`resolve_target_path`'s canonical answer, the production
+    /// input shape).
+    #[cfg(unix)]
+    #[test]
+    fn an_anchored_write_lands_the_same_bytes_digest_and_no_debris() {
+        use crate::paths::resolve_target_path;
+
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let root = temp.path().join("repo");
+        fs::create_dir(&root).expect("the fixture root must be creatable");
+        existing(&root, "AGENTS.md", b"old");
+
+        let resolved = resolve_target_path(&root, "AGENTS.md").expect("the target must resolve");
+        let written = write_target_file_anchored(resolved.path(), b"abc", plenty_free())
+            .expect("the anchored write must land");
+
+        assert_eq!(
+            fs::read(resolved.path()).expect("the target must be readable"),
+            b"abc"
+        );
+        assert_eq!(written.sha256_hex, ABC_SHA256);
+        assert_eq!(written.size, 3);
+        assert_eq!(entry_names(&root), ["AGENTS.md"]);
+    }
+
+    /// The Windows verified entry's guard comparison, driven on the
+    /// Linux legs (the `#[cfg(any(windows, test))]` precedent of
+    /// D-099's FileLocked variant): an intact chain matches its own
+    /// canonical form; the REAL swap — the folder renamed away and
+    /// its pathname taken by a symlink — makes the canonicalization
+    /// resolve elsewhere and answers the typed divergence; a chain
+    /// that no longer resolves at all carries the OS refusal. The
+    /// comparison itself has no platform branch; the Windows wiring
+    /// of its two call sites is compile-checked for the target
+    /// (the D-099 ladder: mechanics tested platform-neutrally, the
+    /// platform arm cross-checked).
+    #[cfg(unix)]
+    #[test]
+    fn the_windows_anchor_guard_compares_the_canonical_chain() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let verified = temp.path().join("repo");
+        fs::create_dir(&verified).expect("the fixture folder must be creatable");
+        // The handed form: preflight's canonical answer (what the
+        // production guard receives) — built with the project's own
+        // canonicalizer, not std's twin (rule 3).
+        let canonical = crate::paths::canonicalize_raw(&verified)
+            .expect("the fixture folder must canonicalize");
+
+        canonical_parent_chain_matches(&canonical)
+            .expect("an intact chain matches its own canonical form");
+
+        // THE SWAP: the folder moves, an external symlink takes its
+        // pathname — the handed form now canonicalizes elsewhere.
+        let external = temp.path().join("external");
+        fs::create_dir(&external).expect("the external fixture must be creatable");
+        fs::rename(&verified, temp.path().join("repo-moved"))
+            .expect("the fixture folder must move");
+        symlink(&external, &verified).expect("planting the replacement must work");
+        let refusal = canonical_parent_chain_matches(&canonical)
+            .expect_err("a swapped chain must be refused");
+        assert_eq!(
+            refusal.kind(),
+            io::ErrorKind::InvalidInput,
+            "the divergence is a comparison fact, not an OS failure"
+        );
+
+        // The vanished-chain shape (no replacement at all): the OS
+        // refusal rides — the tree the preflight verified is not
+        // there.
+        let missing = canonical.with_file_name("never-there");
+        let refusal =
+            canonical_parent_chain_matches(&missing).expect_err("a missing chain must be refused");
+        assert_eq!(
+            refusal.kind(),
+            io::ErrorKind::NotFound,
+            "the missing chain carries the OS fact"
+        );
+    }
+
+    /// D-364 reading 6, pinned: the mode copy stats the entry
+    /// NO-FOLLOW, so a final entry that became a symlink is the
+    /// creation posture — the replacement (which replaces the LINK
+    /// entry, never the pointed-to file) carries the same rights a
+    /// fresh std create would, compared against a same-folder
+    /// reference created with std's own defaults (the umask-honest
+    /// oracle, never a hard-coded mode), NOT the followed file's
+    /// 0o604.
+    #[cfg(unix)]
+    #[test]
+    fn a_target_entry_that_became_a_symlink_takes_the_platform_default_mode() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        // The pointed-to file, with a mode the platform default is not.
+        existing(dir.path(), "real-target", b"old");
+        fs::set_permissions(
+            dir.path().join("real-target"),
+            fs::Permissions::from_mode(0o604),
+        )
+        .expect("chmod on the fixture must work");
+        symlink("real-target", dir.path().join("AGENTS.md"))
+            .expect("planting the link entry must work");
+        let target = dir.path().join("AGENTS.md");
+
+        write_target_file(&target, b"new", plenty_free())
+            .expect("replacing a link entry must succeed");
+
+        // The link entry was replaced by a regular file; the
+        // pointed-to file keeps its own bytes and mode.
+        assert!(
+            fs::symlink_metadata(&target)
+                .expect("the entry must be statable")
+                .file_type()
+                .is_file(),
+            "the rename replaced the link entry itself"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("real-target")).expect("the pointed-to file must be readable"),
+            b"old",
+            "the pointed-to file was never the write target"
+        );
+        // The replacement's rights are the create default, not the
+        // followed file's 0o604: the same-folder reference built with
+        // std's own `create_new` defaults is the oracle (whatever the
+        // running umask is).
+        let reference = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join("reference"))
+            .expect("creating the reference must work");
+        drop(reference);
+        assert_eq!(
+            mode_of(&target),
+            mode_of(&dir.path().join("reference")),
+            "the replacement carries the create default, not the followed mode"
+        );
+    }
+
+    /// The policy split's own pin (the D-233 export contract): the
+    /// CALLER-NAMED entry's parent opens by pathname — a folder
+    /// reached through a symlink is writable there, exactly as
+    /// before D-364. Only the ANCHORED entry refuses such a chain
+    /// (the swap tests above); a mutant that walks caller-named paths
+    /// dies here.
+    #[cfg(unix)]
+    #[test]
+    fn a_caller_named_write_through_a_symlinked_folder_still_lands() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let real = temp.path().join("real");
+        fs::create_dir(&real).expect("the real fixture must be creatable");
+        symlink("real", temp.path().join("aliased")).expect("planting the alias must work");
+
+        let target = temp.path().join("aliased").join("AGENTS.md");
+        write_target_file(&target, b"abc", plenty_free())
+            .expect("the caller-named write through the alias must land");
+
+        assert_eq!(
+            fs::read(real.join("AGENTS.md")).expect("the write must land in the real folder"),
+            b"abc"
+        );
+    }
+
+    /// D-364 reading 2's claimed IMPROVEMENT, pinned (the round-1
+    /// P2-4): the caller-named entry's operations bind to the parent
+    /// handle opened at entry — a swap between the staging and the
+    /// rename (T-F2's window) cannot redirect the later steps through
+    /// a fresh pathname resolution: the write lands in the MOVED
+    /// directory and the external replacement is never touched. The
+    /// caller-named twin of
+    /// `a_root_swapped_after_staging_lands_in_the_moved_verified_directory`;
+    /// a mutant reverting the caller-named arm's replace to pathname
+    /// operations dies here.
+    #[cfg(unix)]
+    #[test]
+    fn a_caller_named_write_swapped_after_staging_lands_in_the_moved_folder() {
+        use std::os::unix::fs::symlink;
+        use std::sync::mpsc;
+        use std::thread;
+
+        use crate::fault_injection::{PausePlan, PausePoint, arm_pause};
+
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let root = temp.path().join("repo");
+        fs::create_dir(&root).expect("the fixture root must be creatable");
+        existing(&root, "AGENTS.md", b"the original");
+
+        let external = temp.path().join("external");
+        fs::create_dir(&external).expect("the external fixture must be creatable");
+        fs::write(external.join("AGENTS.md"), b"EXTERNAL DATA")
+            .expect("planting the external file must work");
+
+        let (control_tx, control_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = {
+            let target = root.join("AGENTS.md");
+            thread::spawn(move || {
+                let (_guard, control) = arm_pause(PausePlan {
+                    point: PausePoint::StagingSettled,
+                    skip: 0,
+                });
+                control_tx
+                    .send(control)
+                    .expect("handing the control over must work");
+                let outcome = write_target_file(&target, b"abc", plenty_free());
+                done_tx
+                    .send(outcome.expect("the released write must land"))
+                    .expect("reporting the outcome must work");
+            })
+        };
+        let control = control_rx
+            .recv_timeout(ANCHOR_WAIT)
+            .expect("the worker must arm the pause");
+        assert_eq!(
+            control.wait_for_arrival(ANCHOR_WAIT),
+            Some(PausePoint::StagingSettled),
+            "the write must park between the staging and the rename"
+        );
+
+        // THE SWAP, in the parked window.
+        let moved = temp.path().join("repo-moved");
+        fs::rename(&root, &moved).expect("the root must move");
+        symlink(&external, &root).expect("planting the replacement must work");
+        control.release();
+        worker.join().expect("the worker must not panic");
+        done_rx
+            .recv_timeout(ANCHOR_WAIT)
+            .expect("the released write must report");
+
+        // The write landed in the MOVED folder (the handle the entry
+        // opened), and the external replacement was never touched.
+        assert_eq!(
+            fs::read(moved.join("AGENTS.md")).expect("the moved target must be readable"),
+            b"abc",
+            "the caller-named write followed its entry-open handle"
+        );
+        assert_eq!(
+            fs::read(external.join("AGENTS.md")).expect("the external file must be readable"),
+            b"EXTERNAL DATA",
+            "the external file was never touched"
+        );
+        assert_eq!(entry_names(&external), ["AGENTS.md"]);
+    }
+
+    /// The walk's permission posture on Linux (the round-1 P2-5 fix,
+    /// pinned): intermediate components open `O_PATH` — the
+    /// search-only handle — so a chain of EXECUTE-ONLY ancestors (a
+    /// hardened shared layout, 0o711) still reaches the target
+    /// exactly as the pathname resolution always did; no new read
+    /// requirement rides the chain. The final folder keeps its own
+    /// read requirement (the handle is fsync-able). A mutant opening
+    /// the intermediate components read-only dies here (EACCES at
+    /// the anchor).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_anchored_write_descends_through_execute_only_ancestors() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::paths::resolve_target_path;
+
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        // The chain: <temp>/shared (0111) / repo (0755) / AGENTS.md —
+        // the walk must pass THROUGH the execute-only ancestor. 0111,
+        // not 0711: the fixture's owner IS this process, and 0711
+        // would leave the owner's read bit on — the mode that makes
+        // the chain execute-only FOR THE RUNNING USER is 0111.
+        let shared = temp.path().join("shared");
+        let root = shared.join("repo");
+        fs::create_dir_all(&root).expect("the fixture chain must be creatable");
+        existing(&root, "AGENTS.md", b"old");
+        if running_as_root_is_untestable(&root) {
+            eprintln!(
+                "skipping an_anchored_write_descends_through_execute_only_ancestors: \
+                 running as root — mode bits are not enforced, the execute-only \
+                 precondition cannot be set up"
+            );
+            return;
+        }
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o111))
+            .expect("chmod on the ancestor must work");
+        let restored = guard_restore(&shared);
+
+        let resolved = resolve_target_path(&root, "AGENTS.md").expect("the target must resolve");
+        let written = write_target_file_anchored(resolved.path(), b"abc", plenty_free())
+            .expect("the anchored write must descend through the execute-only ancestor");
+
+        assert_eq!(
+            fs::read(resolved.path()).expect("the target must be readable"),
+            b"abc"
+        );
+        assert_eq!(written.sha256_hex, ABC_SHA256);
+        drop(restored);
+    }
+
+    /// Restores the ancestor's mode however the guarded test exits,
+    /// so the TempDir teardown can remove the chain (the
+    /// refused-cleanup fixtures' restore discipline).
+    #[cfg(target_os = "linux")]
+    struct ModeRestore(std::path::PathBuf);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for ModeRestore {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn guard_restore(path: &Path) -> ModeRestore {
+        ModeRestore(path.to_owned())
     }
 }
