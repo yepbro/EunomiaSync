@@ -50171,3 +50171,247 @@ the code changed only in round 1, the second amend is the round-2
 record alone), checks all exit 0 (lint — 0 errors, 13 pre-existing
 warnings, 0 new on the stashed base; format:check; typecheck; vitest
 1708 passed / 68 files), no cargo — the diff touches no Rust file.
+
+### D-327 — T-218: the content cards' last three help articles go full — backups (the manual restore from the copies folder included), history and versions, limits with the §10 error-code table transcribed row by row; the card's «три статьи» maps one-to-one onto the three remaining registry files — 2026-11-29
+
+Problem: `06-backups.md`, `07-history-and-versions.md` and
+`08-limits-and-common-errors.md` stand as the T-214 seed-reduction
+drafts (5, 5 and 8 lines); the card asks for three full articles
+(«Три статьи, включая ручное восстановление файла из папки копий и
+таблицу кодов ошибок из раздела 10»), spec anchors HLP-001…004,
+HLP-005, §7.6, §10. Done, when: the articles lie in the app resources
+and open in the Help window (the T-214/D-306 landing — true already).
+
+The reading (rule 1, recorded BEFORE the writing):
+
+1. **The card's «три статьи» maps one-to-one onto THREE registry
+   files: `06-backups.md`, `07-history-and-versions.md` and
+   `08-limits-and-common-errors.md` — the direct mapping, unlike
+   T-216's two-file reading.** HLP-001's minimum set names "backups",
+   "history" and "limits and common errors" as the sixth, seventh and
+   eighth articles in its own order, exactly these numbered slugs (the
+   order D-306 reading 2 records; the titles' spelling "History and
+   versions" is the frozen prototype's, pinned by articles.spec.ts's
+   MINIMUM_SET). The card names exactly three topics and its named
+   extras fold INSIDE them: «ручное восстановление файла из папки
+   копий» is §10's own user action on the
+   `E_WRITE_FAILED`/`E_VERIFY_FAILED` row — it rides the backups
+   article; the «таблица кодов ошибок из раздела 10» rides the limits
+   article. The brief additionally assigns §7.7's activity-log and
+   §9.8's version material to the history article and §6.5/§6.9/§12.2
+   limit facts to the limits article — the card's anchor list (§7.6,
+   §10) names the primary sections, the outlines below carry every
+   claim's own anchor. T-216 landed 01–02 (D-323), T-217 landed 04–05
+   (D-325); `03-instructions-and-variants.md` is neither card's file
+   (D-325 reading 1's record) and this card does not touch it — this
+   card touches only 06, 07 and 08.
+
+2. **The spec is the content oracle, the register follows the landed
+   01/02/04/05.** Every factual claim traces to a spec section named
+   in the outlines below; no inline spec IDs in the prose (the
+   anchors live in this outline), no invented behavior, no fences
+   (fence parity 0 is pinned by articles.spec.ts), marker literals
+   only as inline code. The bodies' own headings start at `####` (the
+   D-306 convention); the three title lines stay byte-identical
+   (`# Backups`, `# History and versions`,
+   `# Limits and common errors` — the parse contract and the
+   MINIMUM_SET pins ride them). The §10 table is transcribed
+   faithfully row by row — all 19 rows, 22 distinct codes, the
+   user-action column's substance kept; no code invented, none
+   dropped; command names (§7.10's IPC surface) stay out of the prose.
+
+3. **The md-only privilege applies** (owner ruling 2026-11-22): the
+   planned diff is the three articles + this record — test suites NOT
+   run (stated in the commit body and the final report),
+   `pnpm format:check` required, lint and typecheck run (the
+   pre-commit hook demands them; they read no prose), ONE review
+   round. Any non-md file in the diff returns the full discipline,
+   recorded here.
+
+Outlines (each claim's spec anchor):
+
+- `06-backups.md`: what a backup is — the full copy of a target file
+  made before the app writes it; every write is preceded by its
+  backup and no write runs without one; a copy counts as created only
+  after the verification (size and SHA-256 against the source)
+  (BKP-001/002/005/008/010). Where copies live and what names carry —
+  the data directory (§5.5's three OS paths), the
+  `backups/<project id>__<name slug>/` folder per project, the slug
+  up to 40 characters, the copy's name = target file name + UTC time
+  to the millisecond + a short content hash — the name alone shows
+  project, file, time (BKP-001). Retention — up to N copies per
+  project-and-file pair, 10 by default, settable 1–200 in Settings'
+  "Backups" section, zero forbidden (BKP-003/006, §6.5
+  backup.retention, §6.9 backup-limit row); the oldest extras are
+  deleted after the run finishes and only after the new copies passed
+  the check (BKP-003/006); a source identical to the last copy adds
+  no new copy — the record points at the existing one (BKP-010). A
+  backup error stops writing everywhere — nothing is written, this
+  run's copies are discarded, the message names the project, the
+  source path, the backups folder path, the OS code or error type, a
+  cause and a recommendation; fix the cause and rerun (BKP-005/009,
+  `E_BACKUP_FAILED` §10). The project settings' Backups tab — date,
+  file, size, sync run per copy, newest first (BKP-004; the landed
+  page's truncation notice is D-287/D-308 behavior). "Save to a
+  chosen location" — the row action, the tooltip names file and date,
+  an OS save dialog with a suggested `<stem>.backup-<stamp>.<ext>`
+  name, the written file verified against the stored size and hash,
+  refusals `E_VERIFY_FAILED`/`E_WRITE_FAILED`; a plain verified copy
+  — no project status, no backup record, no sync state change; a row
+  whose copy is gone from disk (pruned/missing/discarded) refused
+  with `E_RESTORE_SOURCE_MISSING` naming the record's status
+  (BKP-012). The manual restore path (the card's named extra) — the
+  app never puts a project file back from a copy by itself; the
+  in-app restore (pick a copy, diff, confirm) is a later stage
+  (BKP-007 P1, D-17; §10's "in-app restore is P1"); the user's own
+  path is §10's user action on the
+  `E_WRITE_FAILED`/`E_VERIFY_FAILED` row: open the data directory
+  (§5.5), enter `backups/`, find the project's folder, pick the copy
+  by its name, copy it over the target file by hand; a by-hand
+  restore changes no app records — the next sync treats the file as
+  usual (a backup of the current content first; restored content
+  matching the build is reported Unchanged — D-24; the column header
+  may show "externally modified" until then — SYS-008, the 05
+  article's posture). The closing pointer — the database keeps its
+  own daily `db-backups/` copies for the damaged-database recovery
+  (ERR-001; `E_DB_CORRUPT` §10 — that table lives in the 08 article).
+- `07-history-and-versions.md`: two kinds of history — the Activity
+  window records what happened, versions record what a library item
+  looked like. The Activity window (opened from the toolbar) — what
+  is recorded: projects added/changed/archived/restored, settings
+  changes, instructions and variants created/edited/hidden/restored,
+  assignment changes (a bulk operation is one entry with the number
+  of changes), heading operations, sync runs with per-project
+  results, backup creation, errors; an entry carries time, operation,
+  object, result — file writes carry the project and path
+  (LOG-001…004); the filters — date, project, type, result; the type
+  groups Projects/Library/Assignments/Sync/Backups; the date presets
+  All time/Last 7 days/Today; results as ok/skipped/error chips;
+  newest first; the filters survive reopening (§7.7 UI row);
+  retention — 10,000 entries or 180 days by default, settable in
+  Settings' "History and logs" section, cleanup at startup and daily
+  (LOG-006, §6.5); instruction and file content never goes into the
+  log (§7.7 UI row); the last successful sync time stored per project
+  (LOG-007, shown in the project settings — PRJ-008). Versions — a
+  version is a snapshot taken on a real change; an instruction's
+  snapshot keeps name and state (active or hidden), a variant's keeps
+  name and text; the main-variant flag and the library order are not
+  in snapshots (§7.3's snapshot paragraph); saving without changes
+  adds none (LIB-026/027, D-16, ALG-070); the instruction editor's
+  History panel — the version list (number, time, operation, entity)
+  with the operations create/update/hide/delete/restore/revert, a row
+  discloses its stored snapshot (LIB-026/027, ALG-071; the landed
+  panel is T-195/D-303); restoring a deleted variant — the delete
+  row's "Restore variant" command brings it back; restored rows show
+  it (LIB-027; the landed Restored chip); the limit — up to 200
+  versions per item by default, range 10–1000 in Settings, the oldest
+  trimmed, the latest never deleted (ALG-072, §6.5
+  history.max_revisions); the boundary — comparing versions and
+  rolling an item back to an older version ("Restore this version")
+  are a later stage (LIB-028/029 P1) — distinct from restoring a
+  deleted variant, which is available now. The sync relation — sync
+  runs and their per-project results live in the same Activity log,
+  file-write entries with project and path (LOG-001); versions track
+  the library's instructions and variants (both facts LOG-001's own
+  list; LOG-007 closes the loop).
+- `08-limits-and-common-errors.md`: the intro — every error is
+  written to the log with its code, and a sync run is safe to repeat
+  once the cause is fixed (§10 general rules). The limits at the user
+  level — names and texts: project name 1–100 after trimming
+  (duplicates allowed with a warning), label 1–6 visible characters,
+  description up to 1000 characters, instruction name 1–200 one line
+  (unique among visible instructions, case-insensitive), variant name
+  1–100 (unique within the instruction, case-insensitive; a new
+  variant starts as "Variant N"), heading name 1–200 one line at
+  levels 2–6, variant and per-project custom text up to 262,144
+  characters (the editor's counter), CRLF changed to LF on save,
+  `NUL` rejected in name fields and in texts, a scheme B marker line
+  in text rejected with `E_CONTENT_RESERVED` (§6.9 rows; §10's row;
+  LIB-002's counter; LIB-017…022's Variant N; LIB-030's levels); the
+  configurable numbers: backup copies 1–200 per file (10 default,
+  zero banned), scan depth 1–20 (6 default), versions 10–1000 per
+  item (200 default), log 1000–100000 entries and 7–3650 days
+  (10000/180 default) (§6.5's ranges; §6.9's backup-limit row); the
+  scale — up to 2000 projects and 5000 library items (§12.2). The
+  error-code table — §10's 19 rows transcribed in four columns (code
+  / when it happens / what the app does / what you can do), each row
+  faithful to its spec row: `E_SYNC_RUNNING`; `E_NOT_A_REPO`;
+  `E_PROJECT_UNAVAILABLE`; `E_NO_WRITE_ACCESS`; the `E_TARGET_IS_DIR`
+  / `E_TARGET_BROKEN_LINK` / `E_TARGET_OUTSIDE_ROOT` row;
+  `E_MARKERS_INVALID`; `E_NOT_UTF8`; `E_BACKUP_FAILED`;
+  `E_DISK_FULL`; `E_FILE_LOCKED`; `E_WRITE_FAILED` +
+  `E_VERIFY_FAILED` (the by-hand restore user action, pointing at the
+  backups article); `E_CONTENT_RESERVED`; `E_VALIDATION`;
+  `E_DB_LOCKED`; `E_DB_CORRUPT` (the recovery-mode facts and the
+  confirmation gate); `E_DB_TOO_NEW`; `E_RESTORE_SOURCE_MISSING`;
+  `E_IMPORT_INVALID` (the library import — a later stage);
+  `E_UPDATE_FAILED`. No code invented, none dropped.
+
+The cycle: md-only path — checks are `pnpm format:check` plus the
+hook's lint and typecheck (all exit 0 before the commit); `pnpm test`
+is NOT run (the explicit statement stands in the commit body and the
+final report); ONE commit created before the review; ONE review round
+on `opencode-go/deepseek-v4.1-flash` (fallbacks per AGENTS.local.md)
+auditing claim-tracing (§7.6's backup material — the manual-restore
+path especially — and §10's table transcribed row by row first), the
+title-line contract, the #### convention, the register matching the
+landed 01/02/04/05, and the sibling non-overlap (01–05 untouched).
+The round's findings and dispositions append here by amend.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, synchronous, report
+/tmp/opencode/t-218/review-r1.md): ACCEPT WITH FIXES — 0×P0, 0×P1,
+1×P2, 3×P3. The reviewer verified the one-commit md-only diff shape
+(clean tree, the D-327 tail hunk with D-323/D-325 byte-intact), traced
+the corpus sentence by sentence against the spec (§5.5, §6.5, §6.9,
+§7.3, §7.5/OUT-005/D-24, §7.6, §7.7, §9.4, §9.8, §10, §12.2) and the
+landed surfaces (SettingsBackupsTab.vue, ActivityDialog.vue,
+HistoryDialog.vue, AppToolbar.vue, the en catalogs, backup_name.rs,
+backups.rs/backups_tests.rs), script-diffed the §10 table against the
+spec table (19 rows, 22 distinct codes, no code invented, none
+dropped, the P1 marks kept), and re-ran the checks read-only
+(format:check, lint, typecheck exit 0; articles.spec.ts 8/8; the full
+suite skipped per the md-only ruling). ALL FOUR FINDINGS TAKEN by this
+amend, none declined:
+
+- P2-1 (06:44, high) — the manual-restore aftermath claimed "a backup
+  of the current content is made first" unconditionally and never
+  stated the overwrite in the differing case: D-24 says matching
+  content is not overwritten AND not backed up, §9.4 phase 2 backs up
+  only files that will be written, and the landed 05 article says
+  "gets no backup". Fixed per the reviewer's wording: the differing
+  case backs up the restored content and replaces the file; the
+  matching case (apart from the creation marker line) is not
+  overwritten, is reported "Unchanged", and no backup is made.
+- P3-1 (06:13, high) — the Linux path showed only the
+  `~/.local/share` default; §5.5 gives `$XDG_DATA_HOME/…` with the
+  default in parentheses. Fixed to
+  `$XDG_DATA_HOME/pro.yepbro.eunomiasync` (by default
+  `~/.local/share/pro.yepbro.eunomiasync`).
+- P3-2 (06:3, medium) — "Every write is preceded by its backup"
+  overstated the pipeline: a missing target is created (OUT-005),
+  there is nothing to copy; BKP-005's guarantee covers replacements of
+  existing files (the landed 05 says "backups of the existing target
+  files"). Fixed to "Every replacement is preceded by its backup — the
+  app never overwrites an existing target file without creating a
+  backup first. A missing target file is simply created; there is
+  nothing to copy yet."
+- P3-3 (06:17, high grammar) — "Up to a fixed number of copies is
+  kept" disagreed with its subject; fixed to "A fixed number of copies
+  is kept …".
+
+The traced-and-holds list (verified, not findings): the §10 table row
+by row; the Backups tab's columns, wire order, the null-run dash and
+the truncation notice; the export contract including the
+`<stem>.backup-<stamp>.<ext>` example (checked against backup_name.rs
+and the backups_tests.rs pin); the versions panel's facts and the
+Restored chip; the Activity window's toolbar entry, filters and
+limits; the "Backups" and "History and logs" Settings section names;
+the limits, ranges and counters; the registry contract (the three
+title lines, `####` bodies, zero fences, articles.spec.ts 8/8, the
+table rendering through markdown's ENABLE_TABLES); the register
+matching 01/02/04/05; the sibling and frozen-zone non-overlap; the
+append-only DECISIONS.md tail. Checks re-run after the fixes, exit 0:
+format:check (plus the hook's lint/typecheck on the amend). The diff
+remains md-only; test suites remain NOT run. The cycle is complete on
+the md-only path: ONE commit (amended), ONE review round, every
+finding dispositioned. (T-218, D-327 — the record is closed.)
