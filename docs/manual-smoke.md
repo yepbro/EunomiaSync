@@ -768,6 +768,26 @@ archived branch of step 5, archive one added project first
   path, a pruned/missing/discarded row refuses in the panel,
   cancelling the dialog answers nothing; restore from the UI is not
   built — P1).
+- Overwriting an existing file (a row needs an `ok` copy — the tab
+  fills after a real run): choosing a path whose file already
+  exists — the OS save dialog shows its replace confirmation
+  (Windows' "Confirm Save As"; the dialog is the app's Rust-side
+  plugin call, so the prompt is the OS's own), and once confirmed the
+  export replaces the file's contents at that path: the panel
+  confirms the same path and the file now holds the copy's bytes.
+  The app adds no refusal of its own for an existing destination
+  (D-233 reading 5: the §9.5 write stages beside the destination and
+  renames over exactly what the dialog named); a refusal before that
+  rename — the destination held by another process answers
+  `E_FILE_LOCKED` after §9.5's three retries — leaves the
+  pre-existing file whole (§9.5 step 7).
+- The saved file is byte-identical to the stored copy (BKP-012's AC):
+  hash the file the panel confirmed and the copy behind the saved
+  row — the `.bak` under `<data dir>/backups/<project_id>__<slug>/`
+  (the file name's stamp is UTC, the row's date is local) — and
+  compare: the two digests must match (PowerShell:
+  `Get-FileHash -Algorithm SHA256`, `sha256sum` on Unix), and the
+  size column's display form matches the saved file's length.
 - The color rule: from a clean project list, `r1`–`r4` get
   pairwise-different palette colors (D-29 assigns the least-used
   color; PRJ-010's full criterion is 12 projects in a row — the
