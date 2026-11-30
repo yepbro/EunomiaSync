@@ -1,0 +1,19 @@
+/* The startup-refusal screens' stylesheet (T-220, D-221's family-file
+   rule). A whole-window mode MESSAGE screen (the recovery screen's
+   posture, minus its interactive regions): it owns the vertical flow
+   and centers a readable column — the alert carries its own width
+   measure inside. */
+
+.startup-error {
+  margin: 0 auto;
+  max-width: 60ch;
+  padding: 2rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.startup-error-title {
+  margin: 0;
+  font-size: 1.4rem;
+}

@@ -19,6 +19,32 @@ import App from './App.vue'
 import { i18n } from './i18n'
 
 /**
+ * Every shell this harness mounted that its spec never unmounted. The
+ * unattached mounts (the default) accumulate here for the file's
+ * lifetime: each carries a LIVE §11.3 shortcut layer on the shared
+ * window, so a later combo-firing pin would see its event dispatched
+ * by every stale wrapper against whatever stub is installed. The
+ * shortcut pins call `unmountAllAppShells()` first — the stale
+ * wrappers' unmount hooks tear the layers (and any broadcast-open
+ * modal registrations) down, leaving the pin's own shell as the only
+ * dispatcher (T-220's mutation battery found the need: without this,
+ * the pins went vacuous file-wide).
+ */
+const liveShells: VueWrapper[] = []
+
+/** Unmounts every harness-mounted shell nobody unmounted yet. */
+export function unmountAllAppShells(): void {
+  for (const shell of liveShells.splice(0)) {
+    try {
+      shell.unmount()
+    } catch {
+      // Already unmounted by its own describe's attached-cleanup —
+      // nothing left to tear down.
+    }
+  }
+}
+
+/**
  * The mounted shell, seed rendered, ready to assert on.
  *
  * `attach` (the T-157 flow specs need it): mount INTO document.body —
@@ -40,6 +66,7 @@ export async function mountApp(options: { attach?: boolean } = {}): Promise<VueW
     attachTo: options.attach === true ? document.body : undefined,
     global: { plugins: [i18n, createPinia()] },
   })
+  liveShells.push(wrapper)
   await flushPromises()
   return wrapper
 }

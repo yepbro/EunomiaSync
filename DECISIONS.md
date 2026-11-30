@@ -52229,3 +52229,253 @@ Final state: ONE commit; checks all exit 0 (lint — 0 errors, the
 warnings measured identical on the stashed base; format:check;
 typecheck; vitest 1810 passed / 71 files); no cargo — the diff
 touches no Rust file. The record is closed.
+
+### D-332 — T-220: the other §10 startup refusals surface — the E_DB_TOO_NEW "update the app" and the UPD-004 migration-failure messages render as mode screens over the same conditional shell, the probe's verdict widened to three disjoint arms — 2026-11-29
+
+Problem: spec DB-004 (docs/spec.md:220) — "the app shows a message
+suggesting an app update" for a newer database — and UPD-004
+(docs/spec.md:572) — "says that the previous version must be installed,
+pointing to the `db-backups/pre-migration-*` copy" — have landed
+backends (db.rs `reject_too_new`, the pre-migration copies, the typed
+`DbInitError::app_error`) but no frontend surface of their own: the
+envelopes' producer paragraphs call the screens "the UI's" future work
+(src-tauri/src/lib.rs:877-880). T-219's recovery screen covers the
+third startup refusal shape (E_DB_CORRUPT). Open questions: what
+triggers each arm in a live session; how each renders (mode screen,
+banner, alert); what copy exists; what the mock adds.
+
+Solution, readings taken before implementation (rule 1), each verified
+against the installed sources:
+
+- _The envelopes, from the producers (bindings.ts contract)._ The
+  too-new envelope is `code: "E_DB_TOO_NEW"`, the code's own default
+  `message_key: "errors.db_too_new"`, params `path`,
+  `database_schema_version`, `app_schema_version`, `details: null`
+  (src-tauri/src/db.rs:1453-1471 — `AppError::new(ErrorCode::DbTooNew)`,
+  no override; the catalog line exists since T-013:
+  src/locales/en.json:33, interpolating both versions). The
+  migration-failure envelope is `code: "E_UPDATE_FAILED"` (the §10
+  registry's best carrier — no migration code exists; db.rs:1485-1517
+  records why every alternative code lies harder), overridden
+  `message_key: "errors.update_migration_failed"`, params `path`,
+  `backup_path`, `details: null`; the override's action key
+  `errors.actions.installPreviousVersion` (en.json:69) interpolates
+  `backup_path` — UPD-004's "pointing to the copy" is that action
+  sentence plus the envelope's copyable JSON (the `AppErrorAlert`
+  machinery renders both; the override is the one sanctioned family
+  override, src/components/app-error-actions.ts:80-82).
+- _Trigger — the startup probe's verdict widens to three DISJOINT
+  arms._ In production these two failures still ABORT the launch
+  (lib.rs:877-880 — the D-027/D-028 abort; the §10 effects "end the
+  session"), so the probe arms are the frontend's contract-honest
+  handling of the envelope shapes for when a live session answers so
+  (the mock/dev worlds; the recovery commands' reopens can also answer
+  both — RecoveryError::DbInit passes the typed `app_error()` through,
+  src-tauri/src/recovery.rs:193-200/241-253 — and the recovery screen's
+  own region already renders them generically; unchanged). The probe
+  (the projects store's landed `load()`, D-330 reading 1) decides:
+  `recoveryMode` = `isRecoveryModeEnvelope` (T-219's, untouched);
+  `tooNewMode` = `isDbTooNewEnvelope` (`code === "E_DB_TOO_NEW"` — the
+  code is produced only by the gate, db.rs `reject_too_new`, and has no
+  message family, so the code alone decides);
+  `migrationFailedMode` = `isMigrationFailureEnvelope`
+  (`code === "E_UPDATE_FAILED" && message_key ===
+"errors.update_migration_failed"` — the CODE alone would steal every
+  ordinary update-check/install failure, which arrives in healthy
+  sessions through the About window; the override key decides, exactly
+  the "the diagnostic decides, not the code" posture of
+  `isRecoveryModeEnvelope`, src/ipc/index.ts:94-111). The arms are
+  pairwise disjoint (different codes), at most one flips. Both
+  predicates live in the facade beside the recovery one (D-330's
+  placement, src/ipc/index.ts).
+- _Rendering — mode MESSAGE screens over the same conditional shell._
+  Both worlds leave the app without a usable managed database (the
+  too-new file is never opened, DB-004's own sentence; the
+  migration-failed open left no managed `Db`), so the shell's data
+  surface would render a lie — the T-219 mode-screen posture governs:
+  the screen REPLACES the whole `.app` column. What the screen shows is
+  the spec's message and nothing more: DB-004 says "shows a message",
+  UPD-004 says "says that…" — neither names screen controls (unlike
+  §10's E_DB_CORRUPT row, which names the recovery screen's list and
+  pair), so the screens have no buttons; the §10 actions are external
+  advice rendered by the alert's action row. The one new component
+  `StartupErrorScreen.vue` (src/components/startup/) serves both arms:
+  an h1 (`startup.title`, "Cannot open the database" — true for both)
+  and the envelope through `AppErrorAlert` with the operation context
+  key `startup.context` ("Opening the database at startup failed." —
+  the context-line posture of the recovery screen's region alerts). The
+  new family file `src/locales/en/startup.json` (the per-feature split,
+  D-207 ruling 3), registered in src/i18n/index.ts; NO message copy is
+  added — the §10 sentence texts are the existing `errors.*` catalog
+  lines, keyed and param-interpolated by the landed machinery.
+- _The shared machinery generalizes (the T-219 round-1 fixes' own
+  rationale)._ The §11.3 shortcut gate covers ALL mode screens (the
+  round-1 P2-2 fix: a combo firing on a mode screen must not start a
+  flow nor set window state that pops when the shell returns — the gate
+  now reads the three-way disjunction). The NFR-023 root banner rides
+  every branch, one instance per branch (the landed T-219 shape,
+  extended — the round-1 P2-1 fix's rationale: the warning is a fact of
+  this launch, not of one branch; the migration-failed launch itself
+  creates a file — DB-004's pre-migration `VACUUM INTO` copy,
+  db.rs:298/368 — and every landed banner-position pin keeps its exact
+  DOM).
+- _Mock posture — no new command arms (the D-330 posture)._ The mock
+  store is healthy, the startup probe never refuses on it; the flips
+  are test-driven at the facade seam (the App.spec root-banner stub
+  posture: runtime stubs of the commands object, restored in finally,
+  no module mocks). The envelopes the tests stage are byte-shaped to
+  the producers above (the db path `<data dir>/db/eunomiasync.sqlite3`,
+  data_dirs.rs:109-115; the copy name `pre-migration-v<N>-<stamp>.sqlite3`,
+  src-tauri/src/retention.rs:193).
+- _DEV showcase._ The screens join the gallery (screens.ts +
+  StartupErrorShowcase.vue + dev.json keys) — the parity posture, one
+  showcase rendering both arms over the two envelope fixtures.
+
+Tests, battery, checks and the review rounds append to this entry and
+the commit message by amend. (T-220, D-332)
+
+THE BATTERY (append, pre-commit): +10 over the stash-measured base
+(1877/75 at 3543e76 → 1887/76, both runs green) —
+`src/components/startup/StartupErrorScreen.spec.ts` NEW (5 pins, the
+component's contract over the producers' wire forms: the heading plus
+the operation context line; the too-new title interpolating both schema
+versions through the message_key text; the too-new §10 action row =
+the update-the-app advice; the migration title and the override action
+row interpolating `backup_path` — UPD-004's pointer sentence verbatim;
+the where row = the database path on both arms) and `src/App.spec.ts`
++5 over the facade seam (the T-219 stub posture, no module mocks): the
+too-new probe replaces the shell with the message screen (the title
+sentence and the §10 action pinned), the migration probe likewise (the
+backup_path interpolated in the action row), a plain E_UPDATE_FAILED
+keeps the shell (the override key decides, not the code), the §11.3
+combos stay dead on the message screens, the root banner rides the
+message screen (banner first, `.startup-error` its sibling — the
+landed T-219 DOM shape).
+
+MUTATION BATTERY M1–M7, each red at its named oracle, every restore
+cmp-verified from the pristine snapshots (cp-from-pristine): M1 the
+too-new arm dropped (`tooNew.value` always null) → the too-new screen
+pin (plus the two other pins that stage the same envelope — the
+shortcuts and banner pins — the honest asymmetry: three pins ride the
+one arm; the migration pins stayed green, proving the arms disjoint);
+M2 the migration arm dropped → the migration screen pin alone (only
+that pin stages its envelope); M3 the predicate's override-key guard
+dropped (code-only) → the plain-E_UPDATE_FAILED-keeps-shell pin; M4
+the shortcut gate narrowed back to `recoveryMode` → the message-screens
+shortcuts pin — AFTER A REPAIR (recorded honestly, see below); M5 the
+banner instance dropped from the too-new branch → the banner pin; M6
+the context line dropped from the screen → the component spec's
+heading+context pin (its context assertion); M7 the heading dropped →
+the same component pin (its heading assertion — one pin carrying both
+facts, the red assertion lines differ).
+
+THE M4 REPAIR (the battery's real finding): the first M4 run stayed
+GREEN — both file-level shortcut pins (mine and T-219's landed twin)
+were VACUOUS in full-file runs. Root cause, verified with throwaway
+probes (deleted after): T-214's F1 pin dispatches `keydown` on the
+WINDOW — an ungated row, so EVERY live layer answers it and opens a
+Help window; the file's earlier wrappers (the seed pins, the D-14
+battery, T-181) are unattached and never unmounted, so their layers
+and windows live forever — BaseModal's module registry then reads
+"a dialog is open" for the rest of the file and the layer's own dialog
+gate suppresses every gated combo before App's gate is consulted (the
+pins passed vacuously; BaseModal's own unmount cleanup is sound —
+probed directly: an open-dialog unmount deregisters). The repair is
+harness-level, not production: `src/mount-app.ts` (the test-support
+file) now tracks every wrapper it creates and exports
+`unmountAllAppShells()` — the two shortcut pins call it first, killing
+the stale layers; each pin then asserts `useAnyDialogOpen()` is false
+(a load-bearing hermeticity check: if the poison ever disappears, the
+assertion says the staging is moot). T-219's pin gains the same two
+lines — a repair, not a loosening: its oracle returns to a REAL
+dispatch world (justification tied to this task: the battery exposed
+the vacuity; the audit rule demands the record). The M4 retry reddens
+exactly the named pin; T-219's twin stays green under M4 because its
+recovery-world envelope still arms the narrowed gate — both pins'
+oracles verified live.
+
+CHECKS, all exit 0 on the final tree, gated on the real exit codes:
+`pnpm lint` (0 errors), `pnpm format:check` (one prettier reflow of
+the new comment lines applied first), `pnpm typecheck`,
+`pnpm test` 1887 passed / 76 files. One full-suite run mid-cycle hit
+the known-slow-suite timeout class (the T-181 toggle pin, 5 s, under
+parallel-executor load; the same file 31/31 in isolation) — re-run,
+the recorded flake class, not a regression. No cargo — the diff
+touches no Rust file. Docs re-trued (rule 11): ARCHITECTURE.md's
+components tree (the startup family joins; twelve folders, the count
+re-counted honestly at 60) and its App.vue line; i18n/index.ts's
+family list; App.vue's header comment. DEV showcase: the screens join
+the gallery (screens.ts + StartupErrorShowcase.vue + the dev.json
+keys), both arms over the producers' fixtures.
+
+Review round 1 appends to this entry and the commit message by amend.
+(T-220, D-332)
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — 0×P0, 0×P1,
+0×P2, 5×P3; the reviewer verified the scope — clean tree, exactly one
+commit above the base, no Rust in the diff at its review point,
+DECISIONS.md a single append-only hunk — re-ran the checks read-only
+(1887/76, typecheck, eslint, no cargo) and re-verified M4's
+falsifiability path in the sources; report
+/tmp/opencode/t-220/review-r1.md). The test audit: all four checks
+PASS (real coverage incl. both arms' wire members and the
+discriminator boundary; match to the task; no useless tests; no check
+evasion — the T-219 pin staging judged a strengthening repair).
+DISPOSITIONS: P3-1 TAKEN — the mount-path seed guard still read
+`recoveryMode` while every other consumer moved to the wide gate; the
+fix (`startupModeActive.value` + the comment) lands; deliberately
+UNPINNABLE at the DOM level (the seed's effect is invisible behind the
+replacing screen — the reviewer's own proposal says a comment is
+enough), recorded with the R1-M1 experiment: reverting the fix reddens
+nothing, the suite stays green — the honest no-oracle note. P3-2
+DECLINED with cause — the production unreachability of both arms is
+KNOWN and RECORDED (D-332's trigger reading; the launch aborts, the
+live process answers NoDatabase only); the card's AC is expressly the
+component test of both messages, met; the reviewer flags the
+user-visible-delivery gap for the orchestrator — REPORTED AS A
+FOLLOW-UP CANDIDATE (a backend change serving the screens instead of
+the abort, or presenting before it). P3-3 TAKEN — the harness teardown
+closes the class file-wide: a file-level `afterEach` in App.spec
+(registered first, runs last — after every describe-local cleanup)
+calls `unmountAllAppShells()`; the per-pin staging and its
+load-bearing assert stay (self-verifying). THE FIX'S TEETH, mutation
+R1-M2: neutering `unmountAllAppShells` (a bare `return`) reddens BOTH
+shortcut pins at exactly the "the staged gate must be clean" asserts —
+the poison class returns and the hermeticity checks catch it. P3-4
+TAKEN — the stale clause in src-tauri/src/lib.rs's producer comment
+("their screens are the future update task's") re-trued: the screens
+landed but stay unreachable while the abort stands. A COMMENT-ONLY
+Rust edit — the diff now touches a Rust file, so the Rust check chain
+fires: `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` exit 0 (the
+AGENTS rule; the memory check ran first, 28 Gi total). No mutation
+(docs reflow, the T-219 comment-only precedent). P3-5 DECLINED with
+cause — the i18n typo gate's `context-key` blind spot is real (the
+catalog-coverage suite scans `t('…')` literals only) but the fix is a
+change to the SHARED i18n gate machinery (i18n.spec.ts's scan), beyond
+this card's scope; this commit's own key IS asserted by the component
+spec; RecoveryScreen's landed context keys ride the same gap and would
+join under the extended scan — REPORTED AS A FOLLOW-UP CANDIDATE for
+the i18n machinery's owner. Checks re-run all exit 0 on the fix tree:
+lint (0 errors), format:check, typecheck, pnpm test 1887 passed / 76
+files, CARGO_BUILD_JOBS=2 cargo test --doc --workspace exit 0. Review
+round 2 appends to this entry and the commit message by amend.
+(T-220, D-332)
+
+REVIEW ROUND 2 (the next different model,
+opencode-go/hy4-flash-free, ACCEPT — 0×P0, 0×P1, 0×P2, 0×P3, NO
+findings; the reviewer verified the scope — clean tree, exactly one
+commit above the base, the single Rust file COMMENT-ONLY verified from
+the diff hunk, no frozen zone touched — re-ran the checks read-only
+(lint 0 errors/17 tolerated warnings, format:check, typecheck,
+1887/76, no timeout) and verified EVERY round-1 fix present AND
+correct against the sources (the wide gate's three consumers
+grep-verified; the file-level afterEach's LIFO order; the lib.rs
+clause gone), confirmed the predicates' pairwise disjointness and the
+migration key guard's necessity against errors.rs's generic carrier,
+and re-raised neither declined item (no new evidence); report
+/tmp/opencode/t-220/review-r2.md). The test audit: all four checks
+PASS. The cycle is complete: ONE commit, TWO review rounds on two
+different models, every finding dispositioned (round 1: 2 TAKEN, 2
+DECLINED with cause + follow-up candidates, 1 TAKEN unpinnable with
+the recorded experiment; round 2: zero findings). (T-220, D-332 — the
+record is closed.)

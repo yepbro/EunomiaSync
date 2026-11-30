@@ -6,14 +6,18 @@
 // panel is visible at every window size (MAIN-025; T-148's absorbed
 // criterion).
 //
-// The shell is CONDITIONAL since T-219: the §10 recovery mode (the
-// E_DB_CORRUPT corrupt startup) replaces the whole column with the
-// recovery screen. The startup probe is the projects store's landed
-// load() — its refusal naming the recorded no-database envelope
-// (isRecoveryModeEnvelope, the facade) is the mode's verdict, sound
-// because D-049 leaves a live process only for the corrupt startup and
-// leaves it database-less; the screen's `recovered` emit re-probes and
-// a healthy probe brings the shell back (D-330 readings 1-2 and 6).
+// The shell is CONDITIONAL since T-219: the §10 startup refusals
+// replace the whole column with their screens. THREE refusals, three
+// disjoint probe verdicts: the recovery envelope (the E_DB_CORRUPT
+// corrupt startup, T-219) mounts the interactive recovery screen; the
+// other two (T-220 — the E_DB_TOO_NEW too-new gate and the UPD-004
+// migration failure) mount the startup message screens, the spec's
+// own "shows a message" posture. The startup probe is the projects
+// store's landed load() — its refusal naming one of the three
+// recorded envelopes (the facade predicates) is the mode's verdict;
+// the recovery screen's `recovered` emit re-probes and a healthy
+// probe brings the shell back (D-330 readings 1-2 and 6; D-332's
+// readings).
 //
 // No bulk IPC here: the skeleton phase renders the matrix's data on
 // the seed (src/dev/seed), which reaches the shell ONLY through the
@@ -91,15 +95,30 @@
 // backends is the facade task's recorded line (the D-112 follow-up;
 // D-295 reading 2) — the window runs and settles on the answer's
 // terminal counters until then.
-import { defineAsyncComponent, onMounted, provide, ref, shallowRef, useTemplateRef } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  onMounted,
+  provide,
+  ref,
+  shallowRef,
+  useTemplateRef,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
-import { ipc, isRecoveryModeEnvelope } from './ipc'
+import {
+  ipc,
+  isDbTooNewEnvelope,
+  isMigrationFailureEnvelope,
+  isRecoveryModeEnvelope,
+  type AppErrorWire,
+} from './ipc'
 import AppToolbar from './components/shell/AppToolbar.vue'
 import MatrixFrame from './components/shell/MatrixFrame.vue'
 import RootWarningBanner from './components/shell/RootWarningBanner.vue'
 import SyncPanel from './components/shell/SyncPanel.vue'
 import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
+import StartupErrorScreen from './components/startup/StartupErrorScreen.vue'
 import AppErrorAlert from './components/AppErrorAlert.vue'
 import ConfirmDialog from './components/ui/ConfirmDialog.vue'
 import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue'
@@ -230,28 +249,36 @@ const openCreateInstruction = (): void => createDialog.show(undefined)
 const settingsDialog = useDialog<void, AppSettingsResult>()
 const openSettings = (): void => settingsDialog.show(undefined)
 
-// The §10 recovery mode (T-219): true while the startup probe's
-// refusal named the recorded no-database envelope — a live session
-// with NO managed database is exactly the E_DB_CORRUPT recovery state
-// (D-049: the corrupt startup is the only init failure that leaves the
-// process alive, database-less). While true, the recovery screen
-// replaces this whole shell — and the §11.3 layer below gates every
-// row off (the round-1 P2-2 fix: a combo firing on the mode screen
-// must not start a flow — the folder picker would open from a mode
-// that has no projects — nor set a window state that would pop the
-// moment the shell returns).
+// The §10 startup-refusal modes (T-219 the recovery, T-220 the
+// message pair): the startup probe's verdict, three DISJOINT arms —
+// the envelopes' codes/keys cannot co-occur (D-332's trigger
+// reading). While any arm holds, its screen replaces this whole
+// shell — and the §11.3 layer below gates every row off (the
+// T-219 round-1 P2-2 fix generalized: a combo firing on a mode
+// screen must not start a flow — the folder picker would open from
+// a mode that has no projects — nor set a window state that would
+// pop the moment the shell returns).
 const recoveryMode = ref(false)
+/** The too-new envelope, when the probe's refusal named the gate. */
+const tooNew = ref<AppErrorWire | null>(null)
+/** The migration-failure envelope, when the refusal named the override key. */
+const migrationFailed = ref<AppErrorWire | null>(null)
+/** True while ANY startup-refusal screen replaces the shell. */
+const startupModeActive = computed(
+  () => recoveryMode.value || tooNew.value !== null || migrationFailed.value !== null,
+)
 
 // The §11.3 dispatch (T-151): the layer owns the gate; this component
-// passes only the seams. Every seam is gated by the recovery mode
-// above — the mode screen has no shortcut surface (the round-1 P2-2
-// fix). The toolbar's template ref serves the search seam (the input's
-// focus is the toolbar's own expose).
+// passes only the seams. Every seam is gated by the startup-refusal
+// modes above — a mode screen has no shortcut surface (the T-219
+// round-1 P2-2 fix, generalized to all three arms). The toolbar's
+// template ref serves the search seam (the input's focus is the
+// toolbar's own expose).
 const toolbar = useTemplateRef<InstanceType<typeof AppToolbar>>('toolbar')
 const shellAction =
   (action: () => void): (() => void) =>
   (): void => {
-    if (recoveryMode.value) return
+    if (startupModeActive.value) return
     action()
   }
 useShortcuts({
@@ -305,18 +332,28 @@ const runningAsRoot = ref(false)
 const dataDir = ref('')
 
 // The projects store (T-153): its landed load() is the startup probe's
-// read — `projects_list(null)`, a database-backed read whose
-// recovery-mode refusal is the recorded envelope (D-330 reading 1).
-// The healthy answer folds into the store's columns (the store's own
-// semantics); the matrix's real-data rendering stays the conversion
-// card's.
+// read — `projects_list(null)`, a database-backed read whose refusal
+// is the verdict the three facade predicates classify (the recovery
+// envelope, D-330 reading 1; the too-new gate and the migration
+// override key, D-332). The healthy answer folds into the store's
+// columns (the store's own semantics); the matrix's real-data
+// rendering stays the conversion card's.
 const projectsStore = useProjectsStore()
 
-/** The startup/recovery probe: loads the store, reads the verdict. */
-async function checkRecoveryMode(): Promise<void> {
+/**
+ * The startup probe (T-219 the recovery verdict, T-220 the message
+ * pair): loads the store, reads the refusal into the three disjoint
+ * mode arms. The two message arms keep the envelope — the screen
+ * renders it (the recovery screen needs none: §10's row lists its own
+ * facts). Any OTHER refusal (a busy lock, a wiring bug) keeps the
+ * shell — the D-266 posture.
+ */
+async function checkStartupMode(): Promise<void> {
   await projectsStore.load()
   const error = projectsStore.loadError
   recoveryMode.value = error !== null && isRecoveryModeEnvelope(error)
+  tooNew.value = error !== null && isDbTooNewEnvelope(error) ? error : null
+  migrationFailed.value = error !== null && isMigrationFailureEnvelope(error) ? error : null
 }
 
 /** The DEV seed's one load (the DEV-only data the skeleton renders). */
@@ -344,12 +381,15 @@ onMounted(async () => {
   } catch {
     // Hidden stays the honest state: no fact, no warning.
   }
-  // The recovery probe (T-219): the shell's first database-backed
-  // read. The verdict flips the whole shell; the probe's own failure
-  // posture (a busy lock, a wiring bug) is not the mode — the shell
-  // stays (the D-266 posture).
-  await checkRecoveryMode()
-  if (recoveryMode.value) return
+  // The startup probe (T-219/T-220): the shell's first
+  // database-backed read. The verdict flips the whole shell; the
+  // probe's own failure posture (a busy lock, a wiring bug) is not a
+  // mode — the shell stays (the D-266 posture).
+  await checkStartupMode()
+  // The wide gate (the round-1 review P3-1): every mode arm skips the
+  // seed — a message-screen verdict must not load DEV data behind a
+  // screen that replaces the shell, exactly like the recovery one.
+  if (startupModeActive.value) return
   await loadSeed()
 })
 
@@ -362,8 +402,8 @@ onMounted(async () => {
  * outranks the resolved promise.
  */
 async function onRecovered(): Promise<void> {
-  await checkRecoveryMode()
-  if (recoveryMode.value) return
+  await checkStartupMode()
+  if (startupModeActive.value) return
   await loadSeed()
 }
 
@@ -373,6 +413,15 @@ const SELECTED_ROWS = 0
 </script>
 
 <template>
+  <!-- NFR-023 (T-168, the T-219 round-1 P2-1 fix carried to every
+       branch by T-220): the Linux root warning rides EVERY branch —
+       the warning is a fact of this launch, not of one template
+       branch: the recovery screen itself creates files (the
+       pre-recovery preserve, the fresh database) and the
+       migration-failed launch writes DB-004's pre-migration copy. One
+       instance per branch (the landed T-219 shape, extended); the
+       backend's app_info flag carries the platform gate (D-266), the
+       banner renders nothing while the flag is false. -->
   <!-- The §10 recovery mode (T-219): a corrupt startup's screen
        REPLACES the shell (the mode-screen reading, D-330 reading 2) —
        not a dialog; the §10 row names no exit but the recovery
@@ -380,13 +429,31 @@ const SELECTED_ROWS = 0
        mount's app_info read (answers in recovery mode too) and its
        `recovered` emit re-probes: a healthy probe brings this shell
        back. The probe's own refusal drives the flip — see
-       checkRecoveryMode above. The NFR-023 banner rides BOTH branches
-       (the round-1 P2-1 fix): the mode screen itself creates files
-       (the pre-recovery preserve, the fresh database), so the root
-       warning is a fact of this launch, not of one template branch. -->
+       checkStartupMode above. -->
   <template v-if="recoveryMode">
     <RootWarningBanner :running-as-root="runningAsRoot" />
     <RecoveryScreen :data-dir="dataDir" @recovered="onRecovered()" />
+  </template>
+
+  <!-- The other §10 startup refusals (T-220, DB-004 + UPD-004): the
+       MESSAGE screens replace the shell the same way — both worlds
+       leave no usable managed database (the too-new file is never
+       opened, DB-004's own sentence; the migration-failed open left
+       none managed), so the shell's data surface would render a lie.
+       The screen IS the spec's message, rendered through the verdict's
+       envelope (the message_key machinery): the §10 action row carries
+       the advice — DB-004's "update the app", UPD-004's
+       install-the-previous-version with the pre-migration copy's path
+       interpolated. Neither row names screen controls — no exit, no
+       buttons (the E_DB_CORRUPT row is the only one that names them);
+       the actions are external advice. -->
+  <template v-else-if="tooNew !== null">
+    <RootWarningBanner :running-as-root="runningAsRoot" />
+    <StartupErrorScreen :error="tooNew" />
+  </template>
+  <template v-else-if="migrationFailed !== null">
+    <RootWarningBanner :running-as-root="runningAsRoot" />
+    <StartupErrorScreen :error="migrationFailed" />
   </template>
 
   <div v-else class="app">

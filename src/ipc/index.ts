@@ -109,3 +109,37 @@ export function asAppErrorWire(value: unknown): AppErrorWire | null {
 export function isRecoveryModeEnvelope(error: AppErrorWire): boolean {
   return error.code === 'E_DB_LOCKED' && error.details?.os_kind === 'NoDatabase'
 }
+
+/**
+ * Is this rejection the §10 `E_DB_TOO_NEW` verdict — the startup
+ * gate's typed envelope (db.rs `reject_too_new` → `DbInitError::TooNew`
+ * → `app_error`: params `path`, `database_schema_version`,
+ * `app_schema_version`, the code's own default message key)? The code
+ * is produced only by the gate and carries no message family, so the
+ * code alone decides. DB-004's own sentence names the answer: "the app
+ * shows a message suggesting an app update" — App.vue's startup probe
+ * renders that message screen on this verdict (T-220).
+ */
+export function isDbTooNewEnvelope(error: AppErrorWire): boolean {
+  return error.code === 'E_DB_TOO_NEW'
+}
+
+/**
+ * Is this rejection the UPD-004 migration-failure verdict — the
+ * rolled-back migration's typed envelope (`DbInitError::Migration`
+ * with its pre-migration copy: `E_UPDATE_FAILED` carrying the
+ * deliberate `errors.update_migration_failed` key, db.rs's
+ * `app_error`)? The CODE alone decides nothing: `E_UPDATE_FAILED` is
+ * the §10 registry's generic carrier and a plain one (the About
+ * window's failed check/install) arrives in healthy sessions — the
+ * override key is the verdict's discriminator, the same "the
+ * diagnostic decides, not the code" posture as
+ * `isRecoveryModeEnvelope` above. UPD-004's sentence names the answer:
+ * the previous version must be installed, pointing to the
+ * `db-backups/pre-migration-*` copy — the action override interpolates
+ * the copy's path (`errors.actions.installPreviousVersion`,
+ * app-error-actions.ts's one sanctioned family override).
+ */
+export function isMigrationFailureEnvelope(error: AppErrorWire): boolean {
+  return error.code === 'E_UPDATE_FAILED' && error.message_key === 'errors.update_migration_failed'
+}

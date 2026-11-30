@@ -876,8 +876,13 @@ pub fn run() {
             // anonymous-abort treatment — the panic `Display` is its
             // report (D-043). These failures still ABORT the launch
             // (D-027/D-028): their §10 effects ("Update the app",
-            // "install the previous version") end the session, and
-            // their screens are the future update task's.
+            // "install the previous version") end the session. The
+            // frontend message screens landed (T-220/D-332) but stay
+            // unreachable while this abort stands — the live session
+            // never mounts in these states; a future backend change
+            // (serving the screens instead of the abort) lands them.
+            // (Round-1 review P3-4: the stale "future update task's"
+            // clause re-trued.)
             //
             // A database damaged enough to fail `PRAGMA quick_check`
             // (spec §6.3, §10 `E_DB_CORRUPT`, T-F11's damaged-DB

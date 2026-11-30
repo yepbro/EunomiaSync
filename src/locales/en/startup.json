@@ -1,0 +1,6 @@
+{
+  "startup": {
+    "title": "Cannot open the database",
+    "context": "Opening the database at startup failed."
+  }
+}

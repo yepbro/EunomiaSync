@@ -1,8 +1,21 @@
 import { describe, expect, it, afterEach, vi } from 'vitest'
-import { mountApp } from './mount-app'
+import { mountApp, unmountAllAppShells } from './mount-app'
 import { ipc } from './ipc'
 import { mockState, resetMockState } from './ipc/mock/state'
+import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
 import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
+
+// The file-level shell teardown (the round-1 review P3-3): every
+// wrapper mountApp creates is per-test, so nothing may outlive its
+// test — the stale wrappers carried live §11.3 layers (and
+// broadcast-open windows) into later pins and made the shortcut pins
+// vacuous file-wide (the T-220 battery's finding, DECISIONS.md
+// D-332). Registered FIRST so it runs LAST (vitest runs afterEach
+// hooks LIFO) — after any describe-local attached-cleanup, this
+// unmounts whatever that describe left behind.
+afterEach(() => {
+  unmountAllAppShells()
+})
 
 // The shell contract (T-363): the main window renders the root warning
 // banner (T-168), the toolbar, the matrix frame and the sync panel.
@@ -849,8 +862,17 @@ describe('App — the §10 recovery mode replaces the shell (T-219)', () => {
       return null
     })
     try {
+      // The stale wrappers from this file's earlier pins carry live
+      // shortcut layers that would answer the fired combos against
+      // this pin's stub — kill them first (the T-220 battery's
+      // finding); the mount-app doc explains the leak.
+      unmountAllAppShells()
       const shell = await mountApp()
       expect(shell.find('.recovery').exists()).toBe(true)
+      // The staged world must be genuinely clean: no broadcast-open
+      // modal in any registry (the T-214 F1 poison class) — the
+      // assertion makes the staging load-bearing.
+      expect(useAnyDialogOpen().value, 'the staged gate must be clean').toBe(false)
       // The gated rows: Add project (Ctrl/Cmd+Shift+N — the layer's
       // own normalization is tested there; the raw event here), New
       // instruction (Ctrl/Cmd+N) and Settings (Ctrl/Cmd+,).
@@ -876,6 +898,195 @@ describe('App — the §10 recovery mode replaces the shell (T-219)', () => {
     } finally {
       ipc.commands.projectsList = real
       ipc.commands.dialogPickFolder = realPick
+    }
+  })
+})
+
+// The other §10 startup refusals (T-220): the too-new gate (E_DB_TOO_NEW)
+// and the migration failure (E_UPDATE_FAILED carrying the deliberate
+// errors.update_migration_failed key) are the D-332 message screens —
+// they REPLACE the shell like the recovery screen does (both worlds
+// leave no usable managed database), and the screens render the
+// verdict's envelope through the landed message_key machinery. The
+// refusals are synthesized at the facade seam (the T-219 posture: no
+// module mocks, each original restored in finally). The fixtures are
+// the producers' own wire forms (db.rs DbInitError::app_error), the
+// oracles the catalog's §10 sentences and the wire values.
+describe('App — the other §10 startup refusals (T-220)', () => {
+  /** The too-new gate's typed envelope (db.rs TooNew → app_error). */
+  const tooNewEnvelope = {
+    code: 'E_DB_TOO_NEW',
+    message_key: 'errors.db_too_new',
+    params: {
+      path: '/home/dev/.local/share/eunomiasync/db/eunomiasync.sqlite3',
+      database_schema_version: '7',
+      app_schema_version: '6',
+    },
+    details: null,
+  }
+
+  /** The migration failure's typed envelope (db.rs Migration → app_error). */
+  const migrationEnvelope = {
+    code: 'E_UPDATE_FAILED',
+    message_key: 'errors.update_migration_failed',
+    params: {
+      path: '/home/dev/.local/share/eunomiasync/db/eunomiasync.sqlite3',
+      backup_path:
+        '/home/dev/.local/share/eunomiasync/db-backups/pre-migration-v7-20261129T101500Z.sqlite3',
+    },
+    details: null,
+  }
+
+  it('renders the too-new message screen instead of the shell on the E_DB_TOO_NEW probe', async () => {
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw tooNewEnvelope
+    }
+    try {
+      const shell = await mountApp()
+      // The message screen mounts; the shell's three regions (and the
+      // flows' region) do not — the screen REPLACES the shell.
+      expect(shell.find('.startup-error').exists()).toBe(true)
+      expect(shell.find('header.toolbar').exists()).toBe(false)
+      expect(shell.find('main.matrix-wrap').exists()).toBe(false)
+      expect(shell.find('footer.syncbar').exists()).toBe(false)
+      // DB-004's sentence, both schema versions interpolated, and the
+      // §10 action row's update-the-app advice (the E_DB_TOO_NEW
+      // group's catalog line).
+      const alert = shell.find('.app-error')
+      expect(alert.find('.title').text()).toBe(
+        '⚠ The database uses schema 7, but this app supports only 6',
+      )
+      const values = alert.findAll('.facts dd').map((dd) => dd.text())
+      expect(values[values.length - 1]).toBe('Update the app to a newer version.')
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('renders the migration message screen with the pre-migration copy path on the UPD-004 probe', async () => {
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw migrationEnvelope
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.startup-error').exists()).toBe(true)
+      expect(shell.find('header.toolbar').exists()).toBe(false)
+      // UPD-004's sentence and the "pointing to the copy" fact: the
+      // override action row interpolates backup_path verbatim.
+      const alert = shell.find('.app-error')
+      expect(alert.find('.title').text()).toBe(
+        '⚠ A database migration failed and was rolled back; the app did not change the database',
+      )
+      const values = alert.findAll('.facts dd').map((dd) => dd.text())
+      expect(values[values.length - 1]).toBe(
+        `Install the previous app version, or update to a fixed release. The pre-migration copy of the database is at ${migrationEnvelope.params.backup_path}.`,
+      )
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('a plain E_UPDATE_FAILED refusal keeps the shell — the override key decides, not the code', async () => {
+    // E_UPDATE_FAILED is the §10 registry's generic carrier: the About
+    // window's failed check/install answers the same code with its own
+    // key in a HEALTHY session. Only the deliberate
+    // errors.update_migration_failed key is the startup verdict (the
+    // facade predicate's diagnostic-decides posture).
+    const real = ipc.commands.projectsList
+    ipc.commands.projectsList = async () => {
+      throw {
+        code: 'E_UPDATE_FAILED',
+        message_key: 'errors.update_failed',
+        params: {},
+        details: null,
+      }
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.startup-error').exists()).toBe(false)
+      expect(shell.find('header.toolbar').exists()).toBe(true)
+      expect(shell.find('main.matrix-wrap').exists()).toBe(true)
+    } finally {
+      ipc.commands.projectsList = real
+    }
+  })
+
+  it('the §11.3 shortcuts stay dead on the message screens', async () => {
+    // The gate generalized (the T-219 round-1 P2-2 fix): on a message
+    // screen a combo must neither start a flow (the folder picker
+    // would open from a mode with no projects) nor set a window state
+    // that would pop if the shell ever returned.
+    const real = ipc.commands.projectsList
+    const realPick = ipc.commands.dialogPickFolder
+    let pickCalls = 0
+    ipc.commands.projectsList = async () => {
+      throw tooNewEnvelope
+    }
+    ipc.commands.dialogPickFolder = vi.fn(async () => {
+      pickCalls += 1
+      return null
+    })
+    try {
+      // The stale wrappers from this file's earlier pins carry live
+      // shortcut layers that would answer the fired combos against
+      // this pin's stub — kill them first (the T-220 battery's
+      // finding; the mount-app doc explains the leak). The staged
+      // world must be genuinely clean: no broadcast-open modal in any
+      // registry (the T-214 F1 poison class dies with its wrapper) —
+      // the assertion makes the staging load-bearing.
+      unmountAllAppShells()
+      const shell = await mountApp()
+      expect(shell.find('.startup-error').exists()).toBe(true)
+      expect(useAnyDialogOpen().value, 'the staged gate must be clean').toBe(false)
+      const fire = (key: string): void => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            ctrlKey: true,
+            shiftKey: key === 'N',
+            bubbles: true,
+          }),
+        )
+      }
+      fire('N')
+      fire('n')
+      fire(',')
+      await flushPromises()
+      expect(pickCalls).toBe(0)
+      expect(shell.find('dialog[open]').exists()).toBe(false)
+    } finally {
+      ipc.commands.projectsList = real
+      ipc.commands.dialogPickFolder = realPick
+    }
+  })
+
+  it('renders the root warning above the message screen too (NFR-023)', async () => {
+    // The banner rides every branch (the T-219 round-1 P2-1 fix's
+    // rationale): the migration-failed launch itself writes DB-004's
+    // pre-migration copy — the root fact is this launch's, not one
+    // branch's. One instance above the chain; the banner is the
+    // standing first row on the message screens too.
+    const realInfo = ipc.commands.appInfo
+    const realList = ipc.commands.projectsList
+    ipc.commands.appInfo = async () => {
+      return { ...(await realInfo()), running_as_root: true }
+    }
+    ipc.commands.projectsList = async () => {
+      throw tooNewEnvelope
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.startup-error').exists()).toBe(true)
+      const banner = shell.find('.root-warning')
+      expect(banner.exists()).toBe(true)
+      expect(banner.text()).toMatch(/owned by root/)
+      const after = banner.element.nextElementSibling
+      expect(after?.classList.contains('startup-error')).toBe(true)
+    } finally {
+      ipc.commands.appInfo = realInfo
+      ipc.commands.projectsList = realList
     }
   })
 })

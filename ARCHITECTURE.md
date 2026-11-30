@@ -131,8 +131,8 @@ src/                      # Frontend
   styles/                  # Shared CSS primitives only (base, buttons, form, modal, motion);
                            # family stylesheets live next to their components (D-221) (working)
   components/              # UI components, one folder per family (working)
-    about/ activity/ help/ library/ matrix/ projects/ recovery/ settings/ shell/ sync/ ui/
-                           # eleven family folders, 59 components; every dialog wraps
+    about/ activity/ help/ library/ matrix/ projects/ recovery/ settings/ shell/ startup/ sync/ ui/
+                           # twelve family folders, 60 components; every dialog wraps
                            # ui/BaseModal.vue — contract: the owner's Dialog<Payload, Result>
                            # object via the required `dialog` prop, the close event carries
                            # the form's result, beforeClose guards Esc (T-149)
@@ -144,9 +144,11 @@ src/                      # Frontend
                            # screens.ts (the screen registry), DevGallery.vue + showcases/.
                            # Components take props; only App.vue imports seed VALUES,
                            # behind the DEV guard (working)
-  App.vue                  # Root view: the §10 recovery screen replaces the shell while the
-                           # startup probe answers the no-database envelope (T-219); otherwise
-                           # root warning, toolbar + matrix frame + sync panel (working)
+  App.vue                  # Root view: the §10 startup-refusal screens replace the shell while the
+                           # startup probe answers one of the three recorded envelopes — the
+                           # no-database recovery screen (T-219) or the too-new/migration message
+                           # screens (T-220); otherwise root warning, toolbar + matrix frame +
+                           # sync panel (working)
   stores/                  # Pinia stores                     (planned)
 ```
 

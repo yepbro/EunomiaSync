@@ -66,6 +66,10 @@ import HelpRestShowcase from './showcases/HelpRestShowcase.vue'
 import HelpQueryShowcase from './showcases/HelpQueryShowcase.vue'
 import AboutShowcase from './showcases/AboutShowcase.vue'
 import RecoveryShowcase from './showcases/RecoveryShowcase.vue'
+/* The other §10 startup refusals (T-220): the message screens the
+   shell mounts on the too-new gate and the migration failure — one
+   showcase, both arms over the producers' envelope fixtures. */
+import StartupErrorShowcase from './showcases/StartupErrorShowcase.vue'
 /* The ui family (T-150): the shared confirmation renderer's two arms —
    the plain mode and the name-confirmation mode (one showcase each,
    the established pattern). */
@@ -234,6 +238,14 @@ export const screens: readonly Screen[] = [
     id: 'recovery',
     title: 'Recovery screen (§10 E_DB_CORRUPT)',
     component: RecoveryShowcase,
+  },
+  /* The other §10 startup refusals (T-220): the message screens over
+     the too-new gate and the migration failure — one entry, both
+     arms. */
+  {
+    id: 'startup-errors',
+    title: 'Startup refusals (§10 E_DB_TOO_NEW, UPD-004)',
+    component: StartupErrorShowcase,
   },
   /* The ui family (T-150): the shared confirmation renderer (M1) —
      both arms, the gallery's demo copy over the payload. */
