@@ -68,6 +68,15 @@ const props = defineProps<{
   readonly columns: readonly GridColumn[]
   /** This row's cells keyed by project name (the seed matrix's row). */
   readonly rowAssignments: Readonly<Record<string, Assignment>>
+  /**
+   * The grid's roving-focus identity (T-175, D-329 reading 2): the
+   * ONE focused cell as { row, column } name tokens, passed by the
+   * grid to EVERY row it renders. Absent on bare mounts (the specs,
+   * the DEV showcases) — the cells then get no focus fact at all (no
+   * tabindex attribute, the pre-T-175 markup). Present, each cell of
+   * this row learns true (this row + this column) or false.
+   */
+  readonly focusCell?: { readonly row: string; readonly column: string }
 }>()
 
 const { t } = useI18n()
@@ -126,6 +135,19 @@ const hasFacts = computed(
  */
 const dotStyle = (color: string): CSSProperties | undefined =>
   isProjectColor(color) ? { '--c': `var(--proj-${color})` } : undefined
+
+/**
+ * The roving-focus fact for ONE of this row's cells (D-329 reading 2):
+ * true when the grid's focused identity names this row and that
+ * column; false for the row's other cells. Undefined on bare mounts
+ * (no focus fact at all) — the undefined-vs-false split is what keeps
+ * the bare cell's DOM attribute-free.
+ */
+const cellFocus = (columnName: string): boolean | undefined => {
+  const focus = props.focusCell
+  if (focus === undefined) return undefined
+  return focus.row === props.row.name && focus.column === columnName
+}
 </script>
 
 <template>
@@ -218,5 +240,6 @@ const dotStyle = (color: string): CSSProperties | undefined =>
     :project="column.project"
     :assignment="rowAssignments[column.project.name]"
     :grid-column="{ index: column.index, x: column.x }"
+    :grid-focus="cellFocus(column.project.name)"
   />
 </template>

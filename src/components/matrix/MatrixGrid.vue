@@ -77,17 +77,53 @@
 // scope="row"`), project cells role=gridcell (was `td`), the header
 // cells role=columnheader (was `th scope="col"`); a heading row's
 // fill cell spans all columns with aria-colspan. The row height is
-// MAIN-010's 28 px floor, rendered exactly (grid-metrics). Arrow-key
-// scrolling rides the focusable scroller (native arrow scrolling of
-// a focused scroll container); the roving-focus cell navigation is
-// the matrix interaction card's — recorded as a follow-up in
-// DECISIONS.md.
+// MAIN-010's 28 px floor, rendered exactly (grid-metrics).
+//
+// KEYBOARD (T-175, §11.3, MAIN-010, D-329): the grid is the
+// navigation's owner. The roving tabindex rides the CELL ROOTS —
+// exactly one assignment cell carries tabindex=0 (the focused one,
+// resolved to the first navigable cell whenever the identity is
+// unset or filtered away), the rest −1 — while the region keeps its
+// own tabindex=0 (the ARIA pattern's focusable grid; a Tab outside
+// the windows still reaches it). ONE delegated keydown claims the
+// four arrows, only from the region, a cell root or the cell's
+// assign checkbox: Up/Down walk the visible instruction rows in the
+// same navigable column, Left/Right walk the navigable columns in
+// the same row (a column whose derived cell state is unavailable is
+// SKIPPED — the row-8 law read through deriveCellState, never
+// re-derived), heading and filtered rows are skipped by
+// construction, and an edge press is consumed without wrapping.
+// Each move scrolls both virtualizers to the focused cell
+// (scrollToIndex, align auto — an in-window item writes the current
+// offset, no event storm; an out-of-window item lands the window —
+// MAIN-010), and a post-flush watcher on [focus, rowWindow,
+// colWindow] lands/restores DOM focus on the focused cell's element
+// once it materializes (a scroll re-render, a virtualization remount)
+// — focus-only, never yanking a deliberate focus outside the grid.
+// Shift+↑/↓ is the row-range gesture: the anchor (grid-local) is set
+// lazily at the pre-move focus row, reset by any checkbox click
+// inside the grid, and the exact span between the anchor and the
+// focus row is written WHOLESALE into the ui owner's selectedRowIds
+// (§7.4's set — the T-183 bulk card's consumer). Plain arrows and
+// Shift+←/→ never touch the selection. Escape-from-select is the
+// CELL's arm (MatrixCell, D-329 reading 8); Enter/Space remain the
+// landed cell rules (T-172/D-314); the select's and the buttons'
+// keys stay native (D-318 reading 1).
 //
 // The UI-012 empty states, the D-14 search slice and the persistent
 // live region moved here verbatim from MatrixFrame (T-152/D-14/
 // D-259): the grid owns the region's contents now, the shell the
 // region itself.
-import { computed, provide, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  ref,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVirtualizer, type VirtualItem } from '@tanstack/vue-virtual'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
@@ -95,6 +131,7 @@ import MatrixHeadingRow from './MatrixHeadingRow.vue'
 import MatrixInstructionRow from './MatrixInstructionRow.vue'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
 import { createFloatingLayer, FloatingLayerKey } from './floating'
+import { deriveCellState } from './cell-state'
 import {
   FALLBACK_COLS,
   FALLBACK_ROWS,
@@ -308,6 +345,14 @@ const colVirt = useVirtualizer(
     // The sticky pinned pair occupies the left strip of every row, so
     // column 0 lives at content x = PINNED_W (the file comment).
     scrollMargin: PINNED_W,
+    // The strip is also the scroll padding (the round-1 P1-1 fix,
+    // T-175/D-329): a 'start'-aligned focus jump must land its column
+    // RIGHT of the sticky pair — without the padding the write puts
+    // the column at viewport x 0, under the strip (occluded while
+    // rendered). The padding touches only the alignment math
+    // (getOffsetForIndex/getOffsetForAlignment — verified in the
+    // installed virtual-core), never the window.
+    scrollPaddingStart: PINNED_W,
   })),
 )
 
@@ -419,6 +464,327 @@ const rowClass = (row: LibraryRow): Record<string, boolean> => ({
 const gridWidth = computed(() => totalWidth(visibleProjects.value.length))
 const gridHeight = computed(() => totalHeight(visibleRows.value.length))
 
+// --- KEYBOARD (T-175, §11.3, MAIN-010, D-329): the roving tabindex
+// --- over the cell roots, the arrow walk, the row range and the
+// --- scroll-to-focus. The focus identity and the range anchor are
+// --- GRID-LOCAL state (D-329 reading 1): their truth is the DOM and
+// --- nothing outside the grid consumes them — the RANGE itself is
+// --- the owner's existing selectedRowIds (§7.4), written wholesale.
+
+/** The roving focus's identity: the row and column NAME tokens (the
+ *  serving layer's own identity — ui.ts's identity note). */
+const focusedCell = ref<{ readonly row: string; readonly column: string } | null>(null)
+
+/** The Shift+↑/↓ range anchor: the anchor ROW's name; null = unset. */
+const anchorRow = ref<string | null>(null)
+
+/**
+ * The visible instruction rows with their position in the walk — the
+ * navigation domain's row axis. Heading and filtered-out rows are
+ * skipped BY CONSTRUCTION (they never enter the list; §11.3's skip
+ * laws need no per-cell work).
+ */
+const instructionRows = computed<
+  readonly { readonly row: LibraryInstruction; readonly at: number }[]
+>(() => {
+  const list: { row: LibraryInstruction; at: number }[] = []
+  visibleRows.value.forEach((row, at) => {
+    if (row.kind === 'instruction') list.push({ row, at })
+  })
+  return list
+})
+
+/**
+ * The columns whose cells can take the focus: the visible projects
+ * MINUS the unavailable ones — the row-8 fact read through the ONE
+ * cell-state derivation (D-329 reading 3; the R4 rule: the state
+ * comes from CellState, never re-derived). The unavailable flag is
+ * inherently column-level (the derivation computes it from the
+ * project input alone), so one derive call per column is the exact
+ * composition — and the walk itself needs no per-cell derivation:
+ * every (instruction row × navigable column) pair is navigable.
+ */
+const navigableColumns = computed<readonly { readonly project: Project; readonly at: number }[]>(
+  () => {
+    const list: { project: Project; at: number }[] = []
+    visibleProjects.value.forEach((project, at) => {
+      const probe = deriveCellState(
+        { state: 'none', dirty: false },
+        { text: '', variants: [] },
+        project,
+      )
+      if (!probe.unavailable) list.push({ project, at })
+    })
+    return list
+  },
+)
+
+/**
+ * The roving focus resolved (D-329 reading 2): the explicit identity
+ * while it still names a navigable cell, otherwise the FIRST
+ * navigable cell — §11.3's "exactly one cell has tabindex=0" holds at
+ * every render, bare mount included (the demo's recovery law: a
+ * focus filtered away falls back to the first cell).
+ */
+const resolvedFocus = computed<{ readonly row: string; readonly column: string } | null>(() => {
+  const rows = instructionRows.value
+  const columns = navigableColumns.value
+  if (rows.length === 0 || columns.length === 0) return null
+  const explicit = focusedCell.value
+  if (
+    explicit !== null &&
+    rows.some((entry) => entry.row.name === explicit.row) &&
+    columns.some((entry) => entry.project.name === explicit.column)
+  ) {
+    return explicit
+  }
+  return { row: rows[0]!.row.name, column: columns[0]!.project.name }
+})
+
+/**
+ * The focus fact the rows receive (D-329 reading 2): the resolved
+ * identity, or a token matching nothing when NO cell is navigable —
+ * every rendered cell then carries tabindex −1 (the §11.3 "the rest
+ * −1"; the demo's initGridNavigation law). Bare mounts never see the
+ * prop at all: no tabindex attribute renders.
+ */
+const focusFact = computed<{ readonly row: string; readonly column: string }>(() => {
+  const resolved = resolvedFocus.value
+  return resolved ?? { row: '', column: '' }
+})
+
+/**
+ * The Shift+↑/↓ range (§11.3, D-329 reading 4): the EXACT span of
+ * instruction rows between the anchor and the moved-to row, wholesale
+ * into the owner's selectedRowIds (a NEW Set — the owner's
+ * replacement rule, never a mutation). The anchor resolves lazily:
+ * unset or filtered away — the pre-move focus row (the demo's law).
+ */
+const extendRangeSelection = (
+  rows: readonly { readonly row: LibraryInstruction; readonly at: number }[],
+  fromRow: number,
+  toRow: number,
+): void => {
+  let anchor = anchorRow.value
+  if (anchor === null || !rows.some((entry) => entry.row.name === anchor)) {
+    anchor = rows[fromRow]!.row.name
+    anchorRow.value = anchor
+  }
+  const anchorIndex = rows.findIndex((entry) => entry.row.name === anchor)
+  const from = Math.min(anchorIndex, toRow)
+  const to = Math.max(anchorIndex, toRow)
+  const range: string[] = []
+  for (let i = from; i <= to; i += 1) range.push(rows[i]!.row.name)
+  ui.selectedRowIds.value = new Set(range)
+}
+
+/**
+ * Moves the roving focus one step; NEVER wraps (§11.3 — an edge press
+ * is consumed and the focus stays). `extend` (Shift+↑/↓ only) grows
+ * the owner's row range from the anchor — resolved BEFORE the move
+ * (the demo's law: the anchor is the pre-move focus row). The
+ * scroll-to-focus rides the virtualizers (MAIN-010, D-329 reading 5):
+ * scrollToIndex align auto — an already-visible item writes the
+ * current offset (no event storm, verified in the installed
+ * virtual-core); an out-of-window item lands the window. Skipped in
+ * the unmeasured fallback world (no window to land — the file
+ * comment).
+ */
+const moveFocus = (stepRow: number, stepColumn: number, extend: boolean): void => {
+  const rows = instructionRows.value
+  const columns = navigableColumns.value
+  const focus = resolvedFocus.value
+  if (rows.length === 0 || columns.length === 0 || focus === null) return
+  const fromRow = rows.findIndex((entry) => entry.row.name === focus.row)
+  const fromColumn = columns.findIndex((entry) => entry.project.name === focus.column)
+  if (fromRow < 0 || fromColumn < 0) return
+  const toRow = fromRow + stepRow
+  const toColumn = fromColumn + stepColumn
+  if (toRow < 0 || toRow >= rows.length) return
+  if (toColumn < 0 || toColumn >= columns.length) return
+  if (extend) extendRangeSelection(rows, fromRow, toRow)
+  focusedCell.value = { row: rows[toRow]!.row.name, column: columns[toColumn]!.project.name }
+  if ((rowVirt.value.scrollRect?.height ?? 0) > 0) {
+    rowVirt.value.scrollToIndex(rows[toRow]!.at, { align: 'auto' })
+  }
+  if ((colVirt.value.scrollRect?.width ?? 0) > 0) {
+    colVirt.value.scrollToIndex(columns[toColumn]!.at, { align: 'auto' })
+  }
+}
+
+/**
+ * THE ARROWS (§11.3; D-329 reading 7): ONE delegated handler on the
+ * scroller, claimed ONLY when the keydown target is the region
+ * itself, a cell root, or the cell's assign checkbox — the select's
+ * arrows stay native (D-318 reading 1: never claimed, never
+ * suppressed), the buttons' keys stay native, and Enter/Space remain
+ * the CELL's landed rules (the cell's own handler has had its chance
+ * when the event arrives here). No auto-repeat guard: a held arrow
+ * walks multiple cells — correct navigation, unlike Space where a
+ * held key must stay one write (D-314). preventDefault consumes the
+ * press — the region's native arrow scroll is superseded by the
+ * scroll-to-focus.
+ */
+const onGridKeydown = (event: KeyboardEvent): void => {
+  const key = event.key
+  if (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'ArrowLeft' && key !== 'ArrowRight') {
+    return
+  }
+  const target = event.target
+  if (!(target instanceof HTMLElement)) return
+  const cellEl = target.closest('.c-cell')
+  const claimed =
+    target === event.currentTarget ||
+    (cellEl !== null && (target === cellEl || target.classList.contains('assign')))
+  if (!claimed) return
+  event.preventDefault()
+  switch (key) {
+    case 'ArrowUp':
+      moveFocus(-1, 0, event.shiftKey)
+      break
+    case 'ArrowDown':
+      moveFocus(1, 0, event.shiftKey)
+      break
+    case 'ArrowLeft':
+      moveFocus(0, -1, false)
+      break
+    case 'ArrowRight':
+      moveFocus(0, 1, false)
+      break
+  }
+}
+
+/**
+ * Focus ADOPTION + the REGION TAKEOVER (D-329 reading 7, the round-1
+ * P2-3 fix): focusing any part of a CELL — its root or the checkbox
+ * inside it — makes that cell the roving one (the demo's focusin
+ * law; clicking a checkbox focuses the checkbox, and its CELL becomes
+ * the roving cell). Focus landing on the REGION itself — a plain Tab
+ * into the grid — FORWARDS to the roving cell (the demo's
+ * `matrixWrap` focusin), so the first Tab stops at a cell, never at
+ * the scroll container; a pointer-initiated region focus skips the
+ * takeover (the pointerdown guard above — a blank-space click must
+ * not steal focus mid-gesture). The identity reads back through the
+ * grid's own rendered aria indices — exact by construction (NFR-022:
+ * the grid renders them; the body rows start at aria-rowindex 2, the
+ * project cells at aria-colindex 3). Focus on any non-cell element
+ * adopts nothing.
+ */
+const onGridFocusin = (event: FocusEvent): void => {
+  const target = event.target
+  if (!(target instanceof Element)) return
+  if (target === scroller.value) {
+    // The region takeover: keyboard focus forwards to the roving
+    // cell; pointer focus does not steal (the demo's guard).
+    if (Date.now() - pointerDownAt < 150) return
+    void landFocusOnCell()
+    return
+  }
+  const cellEl = target.closest('.c-cell')
+  const rowEl = cellEl?.closest('[role="row"]')
+  if (cellEl === null || rowEl === undefined || rowEl === null) return
+  const rowIndex = rowEl.getAttribute('aria-rowindex')
+  const colIndex = cellEl.getAttribute('aria-colindex')
+  if (rowIndex === null || colIndex === null) return
+  const row = visibleRows.value[Number(rowIndex) - 2]
+  const column = visibleProjects.value[Number(colIndex) - 3]
+  if (row === undefined || row.kind !== 'instruction' || column === undefined) return
+  const next = { row: row.name, column: column.name }
+  const current = focusedCell.value
+  if (current === null || current.row !== next.row || current.column !== next.column) {
+    focusedCell.value = next
+  }
+}
+
+/**
+ * ANY checkbox click RE-ANCHORS at the clicked row (the demo's exact
+ * law, app.js ~1470: `gridAnchorRow = e.target.closest('tr')` — the
+ * round-1 P3-1 correction; a reset-to-null would lazily re-anchor at
+ * the pre-move FOCUS row, which diverges whenever the clicked row is
+ * not the focused one). §11.3's own sentence "a checkbox click resets
+ * the anchor" holds — the anchor is reset, TO the clicked row — and
+ * the checkbox's synthesized click carries a keyboard Space into the
+ * same listener. The header's select-all checkbox names neither class
+ * and re-anchors nothing.
+ */
+const onGridClick = (event: MouseEvent): void => {
+  const target = event.target
+  if (!(target instanceof Element) || target.closest('.assign, .row-sel') === null) return
+  const rowEl = target.closest('[role="row"]')
+  const rowIndex = rowEl === null ? null : rowEl.getAttribute('aria-rowindex')
+  const row = rowIndex === null ? undefined : visibleRows.value[Number(rowIndex) - 2]
+  anchorRow.value = row !== undefined && row.kind === 'instruction' ? row.name : null
+}
+
+/**
+ * Lands DOM focus on the focused cell's element when it materializes
+ * (D-329 reading 6): the identity is re-read AFTER nextTick — the
+ * body may have been queued by an older trigger and resume after a
+ * newer identity write, and focusing the STALE capture yanks focus
+ * to the old cell, whose focusin adoption clobbers the fresh identity
+ * right back (the race the battery caught). The re-read and the focus
+ * land in one synchronous block, so any newer write wins its own run.
+ * A descendant of the focused cell holding focus wins (the checkbox
+ * after Escape-to-checkbox, the select after Enter); a focus sitting
+ * deliberately OUTSIDE this grid is never yanked (the search field).
+ * Restoration is FOCUS-ONLY — this code never scrolls (the UA's own
+ * focus-scroll side effect is the browser's, and happy-dom does not
+ * reproduce it).
+ */
+const landFocusOnCell = async (): Promise<void> => {
+  await nextTick()
+  const scrollerEl = scroller.value
+  if (scrollerEl === null || !scrollerEl.isConnected) return
+  const focus = resolvedFocus.value
+  if (focus === null) return
+  const active = document.activeElement
+  if (active !== null && active !== document.body && !scrollerEl.contains(active)) return
+  const rowEntry = instructionRows.value.find((entry) => entry.row.name === focus.row)
+  const columnIndex = visibleProjects.value.findIndex((project) => project.name === focus.column)
+  if (rowEntry === undefined || columnIndex < 0) return
+  const cellEl = scrollerEl.querySelector(
+    `[role="row"][aria-rowindex="${rowEntry.at + 2}"] .c-cell[aria-colindex="${columnIndex + 3}"]`,
+  )
+  if (!(cellEl instanceof HTMLElement) || !cellEl.isConnected) return
+  if (active !== null && cellEl.contains(active)) return
+  cellEl.focus()
+}
+
+/**
+ * The pointerdown stamp for the region takeover's guard (the demo's
+ * law, app.js 1347–1358): a pointer-initiated region focus — a click
+ * on the blank scroll space — must not steal focus mid-gesture, so a
+ * focusin within 150 ms of any pointerdown skips the takeover. The
+ * listener is document-level capture (a pointerdown anywhere precedes
+ * the focus it causes) and tears down with the grid.
+ */
+let pointerDownAt = 0
+const stampPointerDown = (): void => {
+  pointerDownAt = Date.now()
+}
+
+onMounted(() => document.addEventListener('pointerdown', stampPointerDown, true))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', stampPointerDown, true))
+
+/**
+ * The RESTORATION watcher (D-329 reading 6, the round-1 P2-1 fix):
+ * gated on the EXPLICIT identity — `focusedCell` is set only by the
+ * adoption or an arrow, both of which require real grid focus — so a
+ * window change with nothing focused (the first measurement on
+ * mount, a data arrival, a resize) never grabs focus. The wheel-
+ * scroll remount case keeps its recorded posture: when the identity
+ * is set and the element was recreated, the same logical cell is
+ * re-focused (focus-only, never a scroll).
+ */
+watch(
+  [focusedCell, rowsWindow, colWindow],
+  () => {
+    if (focusedCell.value === null) return
+    void landFocusOnCell()
+  },
+  { flush: 'post' },
+)
+
 /**
  * Which UI-012 empty state the region shows, in precedence order:
  * without projects the onboarding state wins (a matrix without
@@ -467,12 +833,11 @@ const liveMessage = computed(() => {
 
 <template>
   <!-- The grid itself is the scroll region and the WAI-ARIA focus
-       target (the pattern's focusable grid; arrows scroll the focused
-       container natively). aria-rowcount/aria-colcount state the FULL
-       logical table — the searched slice + the header row, the
-       project columns + the pinned pair — while the DOM holds only
-       the windows; aria-rowindex/aria-colindex on the rendered rows
-       and cells carry the explicit positions (NFR-022). -->
+       target (the pattern's focusable grid). The keyboard lives here
+       (T-175/D-329): the delegated arrows claim only the four keys,
+       only from the region, a cell root or the cell's assign checkbox;
+       focusin adopts the cell under any focused descendant; any
+       checkbox click resets the range anchor. -->
   <div
     ref="scroller"
     role="grid"
@@ -481,6 +846,9 @@ const liveMessage = computed(() => {
     :aria-label="t('shell.matrix.caption')"
     :aria-rowcount="visibleRows.length + 1"
     :aria-colcount="visibleProjects.length + 2"
+    @keydown="onGridKeydown"
+    @focusin="onGridFocusin"
+    @click="onGridClick"
   >
     <!-- The pinned header row (MAIN-010): the rowgroup is sticky at
          the top of the scroller; its corner cells are sticky at the
@@ -555,6 +923,7 @@ const liveMessage = computed(() => {
           :row="entry.row"
           :columns="colWindow"
           :row-assignments="assignments[entry.row.name]"
+          :focus-cell="focusFact"
         />
       </div>
     </div>

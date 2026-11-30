@@ -51845,3 +51845,387 @@ cycle is complete: ONE commit (both rounds' fixes folded in by
 amend), two review rounds on two different models, every finding
 dispositioned (round 1: 3 TAKEN; round 2: 1 TAKEN), no open
 findings.
+
+### D-329 — T-175: the matrix's keyboard navigation goes live — the roving tabindex over the cell roots, the four arrows with the skip rules and no wrap, Shift+↑/↓ writing the owner's row range, the scroll-to-focus through the virtualizers, and the Escape-from-select return — 2026-11-29
+
+(Readings recorded before implementation, rule 1; the mutation
+battery and the two review rounds' dispositions close the entry.)
+
+Problem: the grid's cells carry no tabindex and the grid's keydown
+surface is Enter/Space only (T-172/D-314) — the matrix cannot be
+worked from the keyboard alone, while §11.3 assigns arrows to grid
+navigation, Shift+↑/↓ to row-range selection and Escape-from-select
+to a checkbox return. The card's AC: component tests of navigation at
+the edges and under scroll. Two recorded obligations ride the card:
+the Escape rule (implemented nowhere — T-174/D-318 round-1 P3-5) and
+the roving tabindex, whose design is this card's per the spec.
+
+Sources: card T-175; spec §11.3 (the keyboard table + the roving
+paragraph — the card's literal oracle), MAIN-010 (the arrow
+navigation + the virtualization clause: scroll to keep the focus
+visible), NFR-019/022 (role=grid, aria-rowindex/colindex, focus
+always visible), UI-001 (the "N rows selected" chip — the range's
+consumer), §7.4 (the row selection the bulk operations consume);
+DECISIONS.md D-311 (the cell-state module and the Enter rule),
+D-314/D-318 (the Space and picker precedents; the Escape follow-up),
+D-316/D-321 (the walks the navigation traverses), the R4 ruling
+(the state from CellState, never re-derived); the frozen demo
+(app.js 1289–1470 — the roving mechanics, the skip laws, the anchor
+reset, the Escape return); DECISIONS.md D-294 (the scroller's
+floating-layer contract), D-305/D-307 (the row family's facts
+posture); virtual-core 3.19.13 (scrollToIndex/getOffsetForIndex,
+verified in the installed sources), happy-dom 21.0.4 (scroll writes
+fire no scroll event — Element.js's scroll() sets scrollOffset
+without dispatching; scrollIntoView is a no-op — the test harness's
+manual-dispatch pattern).
+
+1. **The focus state's home: grid-local.** The roving identity
+   (`focusedCell: { row, column } | null` — the serving layer's
+   identity tokens, the demo's names today, ui.ts's identity note)
+   and the range anchor (`anchorRow: string | null`) live as LOCAL
+   state in MatrixGrid.vue, deliberately NOT in the ui owner: the
+   owner's members are each consumed by a surface OUTSIDE the grid
+   (the toolbar, the caret, App), while §11.3's focus is a roving
+   TABINDEX whose truth is the DOM (document.activeElement) — the
+   ref is only the tabindex-placement fact for re-renders and
+   recoveries, and nothing outside the grid consumes it. The RANGE
+   selection, by contrast, IS cross-surface state and is written into
+   the owner's EXISTING `selectedRowIds` member (§7.4's set; T-183's
+   bulk card renders/consumes it) — the owner gains no new member;
+   wholesale replacement (a new Set), never a mutation (the owner's
+   own rule).
+
+2. **The roving tabindex lands on the CELL ROOTS** — the spec's own
+   sentence ("a roving tabindex over the assignment cells"), and
+   D-311 reading 3's anticipation ("the handler lives on the cell's
+   root gridcell element (the roving tabindex is the keyboard
+   card's)"). The grid region keeps its `tabindex="0"` (the ARIA
+   pattern's focusable grid, pinned by MatrixGrid.spec/MatrixFrame.spec).
+   MatrixCell gains an OPTIONAL `gridFocus?: boolean` fact — the
+   T-171 optional-facts posture, WITH the round-1 P2-2 correction:
+   the prop rides `withDefaults(…, { gridFocus: undefined })`,
+   because Vue's resolvePropValue casts an ABSENT Boolean prop to
+   `false` (`isAbsent && !hasDefault → false`, verified in the
+   installed runtime-core) and would have rendered `tabindex="-1"`
+   on every bare mount — the explicit `default: undefined`
+   short-circuits the cast, so absent stays absent: no tabindex
+   attribute renders (the pre-T-175 DOM byte-identical); present, it
+   renders 0 on the focused cell and −1 on the rest. The inner
+   controls keep their native tabbability untouched (the demo's
+   frozen posture: only the roving element is managed; the select
+   stays reachable — Enter focuses it, T-172).
+
+3. **The navigation domain and the skip laws.** The domain is the
+   visible INSTRUCTION rows × the visible project columns — heading
+   rows and filtered-out rows are skipped BY CONSTRUCTION (the walks
+   already exclude them; headings render no cells). A cell is
+   navigable exactly when its derived state is not `unavailable`
+   (§11.3 "arrow keys skip … disabled columns"), read through
+   `deriveCellState` — the R4 law composed, never re-derived: the
+   skip predicate is the cell's own row-8 fact, so a future change of
+   the unavailable law moves the navigation with it. The fact is
+   inherently COLUMN-LEVEL (the derivation computes it from the
+   project input alone), so the derivation runs ONCE PER COLUMN
+   (`navigableColumns`); the per-keypress walk then moves over the
+   cached lists with no further derives (the round-1 P3-4 wording
+   correction). Arrows NEVER wrap (§11.3): a press at an edge is
+   consumed (preventDefault — the region's native arrow scroll is
+   superseded) and focus stays.
+
+4. **Shift+↑/↓ is the row-range gesture; Shift+←/→ are plain
+   arrows.** §11.3's prose narrows the table's generic "Shift +
+   arrows" to "Shift+↑/↓ selects a range of rows from the anchor",
+   and the only consumer (UI-001's "N rows selected" chip +
+   "Assign to projects…", T-183's bulk) is row-scoped. The anchor:
+   set on the FIRST Shift+↑/↓ when unset, at the pre-move focus row;
+   ANY checkbox click inside the grid RE-ANCHORS at the CLICKED row
+   (the demo's exact law — app.js ~1470 — the round-1 P3-1
+   correction of the first draft's reset-to-null reading: §11.3's
+   "a checkbox click resets the anchor" holds, reset TO the clicked
+   row); an anchor filtered away re-anchors lazily at the current
+   focus row (the demo's recovery). The range: the EXACT span of
+   instruction rows between the anchor and the new focus row
+   (inclusive), written WHOLESALE to `ui.selectedRowIds`. Plain
+   arrows and Shift+←/→ never touch the selection.
+
+5. **Scroll-to-focus rides the virtualizers, not scrollIntoView.**
+   The focused cell may live OUTSIDE the rendered window — there is
+   no element to scrollIntoView — so the move calls
+   `scrollToIndex(index, { align: 'auto' })` on both virtualizers
+   (MAIN-010: the focus jump scrolls the virtual window so the focus
+   stays visible). Verified in the installed virtual-core 3.19.13:
+   `getOffsetForIndex` with align 'auto' returns the CURRENT offset
+   for an already-visible item, so an in-window move writes the same
+   offset — no scroll event, no event storm; an out-of-window item
+   aligns start/end and the write lands the window.
+
+6. **Focus restoration is the window's post-flush fact, gated on the
+   explicit identity.** The `.focus()` never fights the re-render: a
+   watcher on `[focusedCell, rowsWindow, colWindow]` (flush post)
+   focuses the focused cell's element when it materializes — the
+   arrow handler sets the identity and writes the scroll, the scroll
+   event moves the window, the watcher re-runs and focuses the new
+   element. The same watcher RESTORES focus after a virtualization
+   remount drops it: restoration is FOCUS-ONLY — this code never
+   scrolls (the UA's own focus-scroll side effect on the focus call
+   is the browser's, and happy-dom does not reproduce it — the
+   round-1 P3-2/P3-4 wording correction; the row axis's align-'end'
+   write lands up to headerH below the viewport and the UA's
+   focus-scroll heals it, the recorded reliance) — and the watcher is
+   GATED on the explicit identity (round-1 P2-1): `focusedCell` is
+   set only by the adoption or an arrow, both requiring real grid
+   focus, so a window change with nothing focused (the first
+   measurement on mount, a data arrival) grabs nothing. It skips
+   whenever activeElement is any element outside the grid (a
+   deliberate focus elsewhere — the search field — is never yanked).
+   happy-dom writes programmatic scrolls without firing the event,
+   so the tests dispatch it (the scrollGrid harness pattern) and the
+   same watcher guarantees the focus lands after the materialization.
+
+7. **The key claims compose with the landed rules — one handler per
+   surface, no fork.** The grid claims ONLY the four arrows, and
+   only when the keydown target is the scroller itself, a cell root,
+   or the cell's `.assign` checkbox (the demo's guard shape moved to
+   the roving cell): the select's arrows stay native (D-318 reading
+   1: never claimed, never suppressed), the icon buttons' keys stay
+   native, Enter/Space remain the CELL's landed rules (T-172/D-314)
+   untouched — the cell handler runs first on the inner event, the
+   grid's delegated handler sees only what survived it. Auto-repeat
+   is NOT guarded on arrows (a held arrow walks multiple cells —
+   correct navigation, unlike Space where a held key must stay one
+   write). Focus ADOPTION: a focusin listener on the
+   scroller (focusin bubbles — no capture-focus listener needed, the
+   round-1 P3-4 wording correction) — focusing any part of a cell
+   (its root or the checkbox) adopts that cell as the roving one
+   (the demo's focusin law; clicking a checkbox makes its cell the
+   roving cell). SINCE THE ROUND-1 P2-3 FIX the region itself
+   forwards: focus landing on the scroller takes over to the roving
+   cell (the demo's `matrixWrap` law — a plain Tab lands on a CELL,
+   never on the scroll container), skipped for a pointer-initiated
+   focus (the demo's 150 ms pointerdown guard). The
+   identity↔element map rides the grid's own rendered aria indices
+   (aria-rowindex/colindex are exact by construction — NFR-022).
+   The identity survives a filter round-trip by this same law
+   (round-1 P3-3's recording): the demo's recovery is lazy-at-use
+   and so is the grid's — at render time; a cleared search resumes
+   the pre-search focus in both.
+
+8. **Escape-from-select returns focus to the cell's checkbox** (§11.3
+   — the recorded obligation, T-174/D-318 round-1 P3-5). MatrixCell's
+   ONE keydown handler gains the Escape arm: claimed ONLY when the
+   target is the cell's variant select (a focused disabled select is
+   unreachable, so the custom arms cannot trip it); the handler
+   focuses the assign checkbox and does NOT preventDefault (the
+   demo's law — the native Esc closes an open picker; the window-Esc
+   is another surface's). Escape at the cell root, the checkbox or
+   any button falls through untouched.
+
+9. **i18n: no new keys.** Navigation adds no visible copy — the
+   focus ring is visual (NFR-019's posture, UI-021's "focus is
+   always visible" rides the css), and the range/anchor rules name
+   no string.
+
+Tests: MatrixGrid.spec.ts (NEW keyboard describe — the AC's oracles:
+the roving mount state (exactly one tabindex=0, the first navigable
+cell); the four directions composing; the two EDGE pins (the arrow
+that would leave the grid does not — focus and tabindex unchanged,
+no wrap, no crash); the heading-row skip; the unavailable-column skip
+(skipped, not stopped, and never focused); the search/hidden-gate
+skip (the walks' composition); the Shift+↑/↓ range battery (the
+owner's set grows/shrinks to the exact span, plain arrows never touch
+it, the anchor reset by a checkbox click, the vanished-anchor
+recovery); the SCROLL-TO-FOCUS pins (a far row/column jump scrolls
+the window so the focused cell is rendered inside it with
+activeElement on it — MAIN-010; an in-window move writes no scroll);
+the composition pins (Enter opens the picker on the FOCUSED cell;
+the region's arrows claimed only from the sanctioned targets; the
+select's arrows untouched; the focus adoption from the checkbox);
+the fallback-world no-crash pin (no navigable cell → no tabindex=0,
+arrows inert). MatrixCell.spec.ts (NEW Escape describe — the select
+Escape focuses the checkbox; the negatives: Escape at the cell root
+and at the checkbox falls through, the cell's handler still returns
+early on every arrow key). Mutations: recorded below after the
+battery runs; review rounds append here by amend.
+
+**The mutation battery** (every mutant red at exactly its named
+oracles, then restored byte-identical — cmp against the pristine
+snapshot + sha256, cp-from-pristine, never git checkout --; the
+battery ran on the final post-format tree, the snapshots taken before
+it, and the post-battery tree cmp-identical to the tree the green
+checks chain measured — 12/12):
+
+- M1 — the roving fallback dropped (resolvedFocus returns null when
+  the identity is unset): the roving-mount pin (no tabindex=0
+  anywhere).
+- M2 — the row clamp dropped (the no-wrap guard removed): the
+  four-arrows walk (the edge press reaches rows[-1]).
+- M3 — the unavailable-column filter dropped (navigableColumns loses
+  the deriveCellState probe): the unavailable-skip pin (the walk
+  lands on the disabled column).
+- M4 — the range write emptied (selectedRowIds gets an empty Set):
+  the Shift-range battery.
+- M5 — the anchor reset dropped (the click listener writes nothing):
+  the checkbox-resets-the-anchor pin (the stale kb-1 anchor spans
+  kb-1..kb-4 instead of kb-3..kb-4).
+- M6 — the lazy anchor dropped (the anchor re-set on EVERY Shift
+  press): the same range battery (the grown span collapses to the
+  two walked rows).
+- M7 — the Escape arm dropped from MatrixCell: the cell's Escape
+  describe AND the grid's Enter-composition Escape leg.
+- M8 — both scrollToIndex writes gated off: the far-row jump AND the
+  far-column jump (scrollTop/scrollLeft stay 0).
+- M9 — the arrow claim guard widened to everything: the Enter test's
+  select-arrows pin (the select's ArrowDown claimed — the D-318
+  posture broken).
+- M10 — the focus adoption dropped (onGridFocusin returns early):
+  the checkbox-focus-adopts pin.
+- M11 — the restoration watcher body dropped (return before the
+  re-read): the in-window focus-landing pin (activeElement stays on
+  the region).
+- M12 — the cell's tabindex binding dropped: the roving-mount pin
+  AND the no-navigable-world's "the rest −1" assertions.
+
+**Review round 1** — model `opencode-go/deepseek-v4.1-flash`, the
+report at /tmp/opencode/t-175/review-r1.md, on commit ccfb24c. Verdict:
+P0 none; P1 1; P2 3; P3 4; the four test-audit checks pass (real
+coverage good with named gaps; every test ties to the card; no useless
+tests; no check evasion — the diff adds tests only). Dispositions:
+
+- **P1-1 (TAKEN — the round's one significant bug): a LEFTWARD
+  column jump lands its column under the sticky pinned strip.** The
+  column virtualizer's align-'start' write put the column's content x
+  verbatim into scrollLeft, so its viewport x was 0 — occluded by the
+  PINNED_W strip while rendered (the AC's oracle walked right only,
+  where 'end' alignment keeps the target visible — the reviewer's
+  reproduction). Fix: `scrollPaddingStart: PINNED_W` on the column
+  virtualizer — verified in the installed virtual-core: the paddings
+  touch only getOffsetForIndex/getOffsetForAlignment, never the range
+  calculation, so the rendered window is unchanged. New pin: a
+  leftward jump test (right ×12, left ×8) whose oracle is the
+  grid-metrics geometry (`colX(c) − scrollLeft ≥ PINNED_W`, the right
+  edge inside the viewport, the exact padded write), never the
+  implementation's own read-back. Mutation MV1 reddens it.
+- **P2-1 (TAKEN): the restoration watcher grabbed focus on
+  mount/measure — the matrix took focus on app load.** The watcher's
+  window sources fire on the first measurement with activeElement on
+  body, and the body arm treated that as "focus was lost". Fix: the
+  watcher is GATED on the explicit identity — `focusedCell` is set
+  only by the adoption or an arrow, both of which require real grid
+  focus — so a window change with nothing focused grabs nothing; the
+  wheel-scroll remount posture (identity set, element recreated → the
+  same logical cell re-focused, focus-only) stands as recorded. New
+  pin: the mount test asserts activeElement stays body after
+  mount+measure. Mutation MV2 reddens it. (The reviewer's
+  focusout-flag alternative declined: element removal under
+  virtualization does not reliably fire focusout — the identity gate
+  is deterministic.)
+- **P2-2 (TAKEN): the Boolean prop cast broke the bare-mount
+  contract.** Vue's resolvePropValue casts an ABSENT Boolean prop to
+  false (`isAbsent && !hasDefault → false`, verified in the installed
+  runtime-core), so `gridFocus === undefined` was dead on bare mounts
+  and every bare cell rendered tabindex="-1" — the "no attribute /
+  pre-T-175 DOM byte-identical" claim false. Fix:
+  `withDefaults(defineProps<…>(), { gridFocus: undefined })` — the
+  hasDefault branch short-circuits the cast, absence stays absence.
+  New pin: the bare-mount cell renders NO tabindex attribute.
+  Mutation MV3 reddens it (a plain defineProps revert; the first
+  mutant tried, an empty defaults object, was a PARSE error and
+  proves nothing — recorded).
+- **P2-3 (TAKEN — the code, not the doc): manual-smoke §10's Tab
+  steps describe the demo's region→cell takeover the code lacked.**
+  The spec is silent; the frozen demo (app.js 1347–1358) forwards a
+  region focusin to the roving cell behind a pointerdown guard, and
+  the ARIA grid pattern expects it — the takeover is implemented:
+  focus landing on the REGION forwards to the roving cell
+  (landFocusOnCell, no identity gate — a first-Tab user has not
+  arrowed yet), while a pointer-initiated region focus skips the
+  takeover (the demo's 150 ms pointerdown guard, a document-level
+  capture listener torn down with the grid). New pins: the takeover
+  test (focusedRegion now asserts the forwarded state) and the
+  guard test (pointerdown → the region keeps focus; the reading-7
+  region claim still navigates). Mutation MV4 reddens the takeover
+  pin.
+- **P3-1 (TAKEN): the anchor semantics deviated from the demo's
+  exact law.** A reset-to-null re-anchors at the pre-move FOCUS row,
+  which diverges from the demo's `anchor = clicked row` whenever the
+  clicked row is not the focused one (a .row-sel click performs no
+  adoption). Fix: the click resolves the clicked row through the
+  rendered aria indices and RE-ANCHORS at it (§11.3's "resets the
+  anchor" holds — reset, TO the clicked row). The anchor test's
+  expectations updated (the span is kb-2..kb-4). Mutation MV5
+  reddens it.
+- **P3-2 (DECLINED — recorded): the row align-'end' write lands the
+  row up to headerH below the viewport, healed by the UA's focus-
+  scroll side effect.** The geometry claim verified (the body rows'
+  headerH skew makes 'start' exact and 'end' headerH-deep); the
+  visible outcome is correct in a real browser and OVERSCAN_ROWS
+  leaves slack. The proposed preventScroll+offset fix needs a
+  measured header height (the header sizes itself by content — no
+  constant exists) and adds a scroll pipeline for a correction the
+  UA already makes. D-329 reading 6 re-trued: the CODE never scrolls
+  in restoration; the UA's focus-scroll side effect is the
+  browser's (and happy-dom does not reproduce it — the tests' oracle
+  is the rendered window, not pixel visibility).
+- **P3-3 (DECLINED — recorded): the stale identity survives a
+  filter round-trip.** The reviewer's premise needs a correction the
+  record now makes: the demo's recovery is LAZY-AT-USE (its gridCell
+  variable keeps a stale row between presses; moveGridFocus
+  re-resolves when the row is gone) — this grid's resolvedFocus is
+  the same lazy recovery at render time, and a cleared search
+  resumes the pre-search focus in BOTH. Cursor restoration recorded
+  as the deliberate reading.
+- **P3-4 (TAKEN — record corrections): reading 6's "restoration
+  never scrolls" re-trued (the UA focus-scroll side effect, see
+  P3-2); reading 7's "capture focus listener + focusin" re-trued
+  (the code registers only focusin — sufficient, focusin bubbles);
+  reading 3's per-visited-cell derivation sentence re-trued (the
+  derivation runs once per column in navigableColumns; the walk uses
+  the cached lists).
+
+Post-round-1 state: the checks chain re-run green (lint exit 0 — 0
+errors, the same warnings as the stashed base; format:check,
+typecheck; vitest 1809 passed / 71 files, +3 over ccfb24c: the
+leftward pin, the takeover/guard pair replacing the region test, the
+bare-mount pin). Mutations MV1–MV5 each red at exactly its named
+oracle, restored byte-identical (cmp, cp-from-pristine).
+
+**Review round 2** — model `opencode-go/hy4-flash-free`, the report
+at /tmp/opencode/t-175/review-r2.md, on commit 66cb2aa. Verdict: no
+P0/P1/P2 — "the commit is acceptable as-is"; three P3
+documentation/coverage nits, all TAKEN. The round re-verified every
+round-1 fix against the installed sources (the paddings never touch
+the range calculation; the hasDefault branch skips the Boolean cast;
+the adoption/watcher loop closed; the click read-back exact) and did
+not repeat the declined P3-2/P3-3 without new evidence. The four
+test-audit checks pass. Dispositions:
+
+- **R2-P3-1 (TAKEN — the doc): manual-smoke §10's Tab-order claim
+  was false.** The focused cell's inner controls stay natively
+  tabbable (reading 2 keeps the demo's frozen posture), so a Tab
+  from the cell lands on its own checkbox, not outside the grid; and
+  once the takeover forwards, the region is not a reachable second
+  stop. Step 1 reworded to the real flow (the reviewer's proposed
+  alternative — forcing the inner controls to tabindex −1 — declined:
+  it changes the frozen T-172/D-318 composition and needs an owner
+  ruling). No code change.
+- **R2-P3-2 (TAKEN — the doc): step 4's visible-selection promise
+  was self-contradictory.** No component renders `selectedRowIds`
+  until T-183 wires the row checkboxes and the toolbar chip (the
+  manual-smoke S6 section's own Pending line). Step 4 now states the
+  write plainly and marks the visible half Pending T-183. No code
+  change.
+- **R2-P3-3 (TAKEN — the pin): the single-cell boundary (1×1) had no
+  explicit navigation pin.** New test: one instruction row × one
+  available column — all four arrows consumed (preventDefault), the
+  roving cell unchanged, no crash, the selection untouched.
+  Mutation MV6 (the row clamp dropped) reddens it.
+
+Post-round-2 state: the checks chain re-run green (lint exit 0;
+format:check; typecheck; vitest 1810 passed / 71 files, +1 over the
+round-1 state: the single-cell pin). The commit count stays exactly
+ONE (both rounds' fixes and records amended in).
+
+Final state: ONE commit; checks all exit 0 (lint — 0 errors, the
+warnings measured identical on the stashed base; format:check;
+typecheck; vitest 1810 passed / 71 files); no cargo — the diff
+touches no Rust file. The record is closed.

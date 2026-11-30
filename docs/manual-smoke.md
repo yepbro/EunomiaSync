@@ -564,6 +564,53 @@ stranded at a stale position (MAIN-032's clamp), at most one layer is
 visible at any moment (review H2), and focus lands in each freshly
 opened menu (the demo's app.js ~1115 fact).
 
+## 10. The matrix's keyboard navigation on a real OS (any OS)
+
+Source: §11.3 (the keyboard table + the roving paragraph), MAIN-010's
+arrow-navigation and virtualization clauses, UI-021's "focus is always
+visible", and the unit suite's limits — the specs dispatch synthetic
+keydowns and stub the scroll extents (happy-dom has no layout and
+hardcodes scrollHeight to 0), so a real keyboard, a real focus ring
+and a real scroll-to-focus composition stay manual.
+
+**Prepare.** The app with a library large enough to scroll (the DEV
+seed or a scanned library), at least two project columns, one
+unavailable project, and one hidden instruction (Show hidden off).
+
+**Do.**
+
+1. Tab into the matrix: the region forwards keyboard focus to the
+   roving cell — exactly one cell shows the focus ring, the first
+   instruction row's first available column. Tab again lands on that
+   cell's own controls (the checkbox, then the select or the icons —
+   the demo keeps them natively tabbable); tabbing PAST them walks
+   the other cells' controls; the grid is left after the last
+   control of the last rendered row. Arrows work from the cell; a
+   click on blank scroll space focuses nothing and never steals the
+   ring (the pointerdown guard).
+2. Arrow across and down: the ring moves cell by cell; a heading row,
+   a hidden row and an unavailable column's cells never hold the ring
+   (the walk skips them); at any grid edge the press does nothing —
+   the ring never wraps.
+3. Hold an arrow: the ring walks continuously (no auto-repeat guard
+   on arrows), and when the ring crosses the window's edge the grid
+   scrolls just enough to keep the focused cell visible (MAIN-010).
+4. Shift+Down over a few rows: the keyboard range writes the owner's
+   row selection (`selectedRowIds`) — Pending the T-183 wiring, no
+   visible row checkbox or toolbar chip reflects it yet, so today the
+   range is observable only through the component battery; a plain
+   arrow keeps the selection; clicking any checkbox re-anchors the
+   next range at the clicked row.
+5. Enter on an assigned cell opens the variant picker; Escape returns
+   the focus to the cell's checkbox (the ring stays on the same
+   cell); Space on the checkbox toggles the assignment.
+6. While a cell's select is focused, Arrow keys work the select's
+   native list — the grid never steals them.
+
+**Pass.** Every step behaves as stated; the focus ring is visible at
+every step (UI-021); the grid is never left with two ringed cells or
+none.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

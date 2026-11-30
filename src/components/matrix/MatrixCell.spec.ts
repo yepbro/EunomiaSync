@@ -1415,3 +1415,55 @@ describe('the variant picker sends the choice (T-174, over the REAL mock)', () =
     expect(store.cellFor(ids.instructionId, ids.projectId)).toEqual({ state: 'none' })
   })
 })
+
+describe('Escape returns focus to the checkbox (§11.3, T-175/D-329 reading 8)', () => {
+  it('a bare mount renders no tabindex attribute (the boolean-cast guard, round-1 P2-2)', () => {
+    const wrapper = mountCell(NONE)
+    // The gridFocus prop is Boolean-typed; Vue's resolvePropValue
+    // would cast an ABSENT prop to false — which would render
+    // tabindex="-1" on every bare-mounted cell (the showcases, the
+    // T-172 battery) and break the pre-T-175 DOM contract. The
+    // explicit `default: undefined` short-circuits the cast (verified
+    // in the installed runtime-core), so absence stays absence.
+    expect(rootOf(wrapper).attributes('tabindex')).toBeUndefined()
+  })
+
+  it('Escape at the variant select focuses the assign checkbox', () => {
+    const wrapper = mountCell(SPANISH)
+    const select = selectOf(wrapper)
+    if (select === null) throw new Error('the Spanish cell renders an active select')
+    select.focus()
+    expect(document.activeElement).toBe(select)
+
+    pressKey(select, 'Escape')
+    expect(document.activeElement).toBe(checkboxOf(wrapper))
+  })
+
+  it('Escape at the cell root and at the checkbox falls through untouched', () => {
+    const wrapper = mountCell(MAIN)
+    const checkbox = checkboxOf(wrapper)
+    checkbox.focus()
+    expect(document.activeElement).toBe(checkbox)
+    const root = rootOf(wrapper).element as HTMLElement
+
+    // The checkbox: not a variant select — the arm never trips.
+    const atCheckbox = pressKey(checkbox, 'Escape')
+    expect(document.activeElement).toBe(checkbox)
+    expect(atCheckbox.defaultPrevented).toBe(false)
+    // The cell root: the same fall-through (the window-Esc is another
+    // surface's; the select's picker Escape is the only claim).
+    pressKey(root, 'Escape')
+    expect(document.activeElement).toBe(checkbox)
+  })
+
+  it('the cell handler still returns early on every arrow key (no claim, no default)', () => {
+    const wrapper = mountCell(MAIN)
+    const root = rootOf(wrapper).element as HTMLElement
+    const select = selectOf(wrapper)
+    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+      const event = pressKey(root, key)
+      expect(event.defaultPrevented).toBe(false)
+    }
+    expect(document.activeElement).not.toBe(select)
+  })
+})

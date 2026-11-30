@@ -24,7 +24,7 @@ import { nextTick } from 'vue'
 // pattern). At runtime vitest runs in Node, so the import resolves.
 import { readFileSync } from 'node:fs'
 import MatrixGrid from './MatrixGrid.vue'
-import { CHECK_W, NAME_W, PINNED_W, PROJ_W } from './grid-metrics'
+import { CHECK_W, NAME_W, PINNED_W, PROJ_W, colX, totalHeight, totalWidth } from './grid-metrics'
 import { i18n } from '../../i18n'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
@@ -1659,5 +1659,614 @@ describe('MatrixGrid: the Show hidden gate (T-181/D-321, LIB-005…007)', () => 
     const mainCssRelative = '../../assets/main.css'
     const mainCss = readFileSync(new URL(mainCssRelative, import.meta.url), 'utf8')
     expect(mainCss).toMatch(/@import '\.\.\/components\/matrix\/matrix-states\.css';/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The keyboard battery (T-175, §11.3, MAIN-010, D-329). The AC's
+// oracles: navigation AT THE EDGES (the arrow that would leave the
+// grid does not — the focus and the roving tabindex stay, the press
+// is consumed, no wrap) and UNDER SCROLL (a far-row or far-column
+// jump lands the virtual window so the focused cell stays rendered
+// with document.activeElement on it). Plus the skip laws (headings
+// and filtered rows by construction, unavailable columns through the
+// derived row-8 fact — skipped, never stopped), the Shift+↑/↓ range
+// over the owner's selectedRowIds with the demo's anchor law, and
+// the composition with the landed cell rules: Enter opens the picker
+// on the FOCUSED cell, the select's arrows stay native, Escape
+// returns to the checkbox, the region's arrows navigate after a
+// plain Tab into the grid. Every press is a REAL cancelable keydown
+// at document.activeElement — the tests focus the region first (the
+// Tab-into-grid flow); the scroll loops dispatch the scroll event
+// after each press, the event happy-dom skips on a programmatic
+// scroll write and the exact one the browser fires.
+// ---------------------------------------------------------------------------
+
+const kbRows: readonly LibraryRow[] = [
+  { kind: 'heading', name: 'KbA', depth: 0 },
+  { kind: 'instruction', name: 'kb-1', depth: 1, text: 'One.', hidden: false, variants: [] },
+  { kind: 'instruction', name: 'kb-2', depth: 1, text: 'Two.', hidden: false, variants: [] },
+  { kind: 'heading', name: 'KbB', depth: 0 },
+  { kind: 'instruction', name: 'kb-3', depth: 1, text: 'Three.', hidden: false, variants: [] },
+  { kind: 'instruction', name: 'kb-4', depth: 1, text: 'Four.', hidden: false, variants: [] },
+]
+
+const kbTrio = [project('p0'), project('p1'), project('p2')]
+
+/** The row-8 world's column: the derived unavailable fact (D-311). */
+const unavailable = (name: string): Project => ({ ...project(name), status: 'unavailable' })
+
+/** Dispatches a REAL cancelable keydown at the focused element. */
+const pressKey = (key: string, shift = false): KeyboardEvent => {
+  const target = document.activeElement ?? document.body
+  const event = new KeyboardEvent('keydown', {
+    key,
+    bubbles: true,
+    cancelable: true,
+    shiftKey: shift,
+  })
+  target.dispatchEvent(event)
+  return event
+}
+
+/** The focus watcher's post-flush window (its own nextTick included). */
+const settleKeys = async (): Promise<void> => {
+  await nextTick()
+  await nextTick()
+  await nextTick()
+}
+
+/** The grid region, focused — the Tab-into-grid flow every press ride
+ *  starts from. The region takeover (the demo's law, D-329 reading 7)
+ *  forwards keyboard focus to the roving cell, so after the settle the
+ *  FOCUSED CELL holds focus — the same state a real Tab user lands
+ *  in. */
+const focusedRegion = async (wrapper: VueWrapper): Promise<void> => {
+  const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+  scroller.focus()
+  await settleKeys()
+  expect(document.activeElement).toBe(roving(wrapper).el)
+}
+
+/**
+ * The ONE roving cell (§11.3: exactly one tabindex=0), read as the
+ * pair of the grid's own rendered aria indices.
+ */
+const roving = (wrapper: VueWrapper): { row: string; col: string; el: Element } => {
+  const cells = wrapper.findAll('.c-cell[tabindex="0"]')
+  expect(cells).toHaveLength(1)
+  const cell = cells[0]!
+  return {
+    col: cell.attributes('aria-colindex') ?? '',
+    row: cell.element.closest('[role="row"]')?.getAttribute('aria-rowindex') ?? '',
+    el: cell.element,
+  }
+}
+
+describe('MatrixGrid: the keyboard navigation (§11.3, MAIN-010, T-175)', () => {
+  it('the roving tabindex at mount: exactly one 0 — the first navigable cell — the rest −1', async () => {
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    // kb-1's row is the first instruction row (aria 3; the heading
+    // row is aria 2), the first column is aria 3 (the pinned pair).
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+    const cells = wrapper.findAll('.c-cell')
+    expect(cells).toHaveLength(3 * 4) // three columns × four instruction rows
+    for (const cell of cells) {
+      const value = cell.attributes('tabindex')
+      expect(value === '0' || value === '-1').toBe(true)
+    }
+    // Headings carry no cells at all.
+    expect(wrapper.findAll('.row-heading .c-cell')).toHaveLength(0)
+    // The mount-time measurement moves the window — and the
+    // restoration watcher is gated on the explicit identity (the
+    // round-1 P2-1 fix): a bare mount with nothing focused grabs
+    // nothing (the matrix never takes focus on app load).
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('the four arrows walk; the edge presses are consumed without wrapping', async () => {
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    await focusedRegion(wrapper)
+    // Right to the last column.
+    for (const expected of ['4', '5']) {
+      expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+      await settleKeys()
+      expect(roving(wrapper)).toMatchObject({ row: '3', col: expected })
+    }
+    // The right edge: consumed, no wrap.
+    expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '5' })
+    // Down twice crosses the second heading row (aria 5 has no cells).
+    expect(pressKey('ArrowDown').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '4', col: '5' })
+    expect(pressKey('ArrowDown').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '6', col: '5' })
+    // Down to the last row; the bottom edge stays.
+    expect(pressKey('ArrowDown').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '7', col: '5' })
+    expect(pressKey('ArrowDown').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '7', col: '5' })
+    // Up twice back across the heading; the top edge stays.
+    expect(pressKey('ArrowUp').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '6', col: '5' })
+    expect(pressKey('ArrowUp').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '4', col: '5' })
+    expect(pressKey('ArrowUp').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '5' })
+    expect(pressKey('ArrowUp').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '5' })
+    // Left to the first column; the left edge stays.
+    expect(pressKey('ArrowLeft').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '4' })
+    expect(pressKey('ArrowLeft').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+    expect(pressKey('ArrowLeft').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+  })
+
+  it('an unavailable column is skipped — not stopped — and never focused', async () => {
+    const trio = [project('p0'), unavailable('p1'), project('p2')]
+    const wrapper = mountGrid({
+      projects: trio,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, trio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    await focusedRegion(wrapper)
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+    // Right walks p0 → p2, the unavailable middle never holds the
+    // roving tabindex (the row-8 cells stay inert).
+    expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '5' })
+    expect(wrapper.find('.c-cell[aria-colindex="4"][tabindex="0"]').exists()).toBe(false)
+    // And the edge beyond p2 clamps.
+    expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '5' })
+    // Left skips the unavailable middle again.
+    expect(pressKey('ArrowLeft').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+  })
+
+  it('the walks compose: a hidden row (gate off) and search-filtered rows are skipped', async () => {
+    const rows: readonly LibraryRow[] = kbRows.map((row) =>
+      row.kind === 'instruction' && row.name === 'kb-2' ? { ...row, hidden: true } : row,
+    )
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows,
+      assignments: assignmentsFor(rows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    await focusedRegion(wrapper)
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+    // Show hidden off: kb-2 is concealed — Down lands on kb-3 directly.
+    expect(pressKey('ArrowDown').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '5', col: '3' })
+    // A search keeps only kb-4 (plus its owner heading): the walk's
+    // instruction list is one row — Down clamps on it, and the
+    // filtered-away focus identity re-anchors at the first cell.
+    ui!.searchQuery.value = 'kb-4'
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+    expect(pressKey('ArrowDown').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+  })
+
+  it('Shift+Down/Up grows and shrinks the owner row range; plain arrows never touch it', async () => {
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    await focusedRegion(wrapper)
+    const selected = (): string[] => [...(ui!.selectedRowIds.value ?? [])].sort()
+    expect(selected()).toEqual([])
+
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '4', col: '3' })
+    expect(selected()).toEqual(['kb-1', 'kb-2'])
+
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    expect(selected()).toEqual(['kb-1', 'kb-2', 'kb-3'])
+    expect(roving(wrapper)).toMatchObject({ row: '6', col: '3' })
+
+    pressKey('ArrowUp', true)
+    await settleKeys()
+    expect(selected()).toEqual(['kb-1', 'kb-2'])
+    pressKey('ArrowUp', true)
+    await settleKeys()
+    expect(selected()).toEqual(['kb-1'])
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' })
+
+    // Plain arrows: the focus moves, the selection never changes.
+    pressKey('ArrowDown')
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '4', col: '3' })
+    expect(selected()).toEqual(['kb-1'])
+    // Shift+Left/Right are plain arrows (the prose narrows the range
+    // gesture to ↑/↓): the focus walks, the selection stays.
+    pressKey('ArrowRight', true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '4', col: '4' })
+    expect(selected()).toEqual(['kb-1'])
+    pressKey('ArrowRight', true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '4', col: '5' })
+    expect(selected()).toEqual(['kb-1'])
+  })
+
+  it('a checkbox click re-anchors at the clicked row; the next Shift+arrow spans from it', async () => {
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    await focusedRegion(wrapper)
+    const selected = (): string[] => [...(ui!.selectedRowIds.value ?? [])].sort()
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    expect(selected()).toEqual(['kb-1', 'kb-2', 'kb-3'])
+    // Any checkbox click RE-ANCHORS at the clicked row (the demo's
+    // exact law — the round-1 P3-1 correction; the real click bubbles
+    // — a keyboard Space rides the synthesized click).
+    const kb2cell = wrapper
+      .findAll('.c-cell')
+      .find(
+        (cell) =>
+          cell.attributes('aria-colindex') === '3' &&
+          cell.element.closest('[role="row"]')?.getAttribute('aria-rowindex') === '4',
+      )
+    expect(kb2cell).toBeDefined()
+    kb2cell!
+      .find('input.assign')
+      .element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
+    await settleKeys()
+    // Shift+Down from kb-3: the anchor is the CLICKED row (kb-2), not
+    // the stale kb-1 and not the focus row — the span is kb-2..kb-4.
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '7', col: '3' })
+    expect(selected()).toEqual(['kb-2', 'kb-3', 'kb-4'])
+  })
+
+  it(
+    'a far-row jump scrolls the window so the focused cell stays visible (MAIN-010)',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await focusedRegion(wrapper)
+      expect(roving(wrapper)).toMatchObject({ row: '3', col: '3' }) // i0
+      // happy-dom reports NO layout at all — scrollHeight is the
+      // constant 0 (Element.js), so the virtualizer's max-scroll clamp
+      // would turn every focus-scroll write into 0. The harness stubs
+      // the two remaining scroll extents the way it stubs the client
+      // sizes; the writes then ride the REAL pipeline: scrollToIndex →
+      // the element write → the dispatched scroll event → the window
+      // moves → the focus lands on the materialized cell.
+      const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+      Object.defineProperty(scroller, 'scrollHeight', {
+        value: totalHeight(L_ROWS.length) + 800,
+        configurable: true,
+      })
+      Object.defineProperty(scroller, 'scrollWidth', {
+        value: totalWidth(L_PROJECTS.length),
+        configurable: true,
+      })
+      // Thirty Downs: i30 lives at visibleRows 34 (aria 36) — far
+      // past the ~28-row window. Each press re-dispatches the scroll
+      // at the written offset: the event happy-dom skips and the
+      // browser fires, and the one the window's re-render rides.
+      for (let i = 0; i < 30; i += 1) {
+        expect(pressKey('ArrowDown').defaultPrevented).toBe(true)
+        await settleKeys()
+        await scrollGrid(wrapper, scroller.scrollTop)
+      }
+      expect(scroller.scrollTop).toBeGreaterThan(0)
+      const focus = roving(wrapper)
+      expect(focus).toMatchObject({ row: '36', col: '3' })
+      expect(document.activeElement).toBe(focus.el)
+      // The focused cell is IN the rendered window (its row is a real
+      // body row, not a stale identity).
+      expect(renderedRowIndexes(wrapper)).toContain(36)
+    },
+  )
+
+  it(
+    'an in-window move writes no scroll and lands focus on the new cell',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await focusedRegion(wrapper)
+      pressKey('ArrowDown')
+      await settleKeys()
+      const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+      expect(scroller.scrollTop).toBe(0)
+      expect(scroller.scrollLeft).toBe(0)
+      const focus = roving(wrapper)
+      expect(focus).toMatchObject({ row: '4', col: '3' })
+      expect(document.activeElement).toBe(focus.el)
+    },
+  )
+
+  it(
+    'a far-column jump scrolls horizontally the same way (MAIN-010)',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await focusedRegion(wrapper)
+      // The same happy-dom scroll-extent stub as the row test (the
+      // horizontal virtualizer clamps against scrollWidth − clientWidth).
+      const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+      Object.defineProperty(scroller, 'scrollHeight', {
+        value: totalHeight(L_ROWS.length) + 800,
+        configurable: true,
+      })
+      Object.defineProperty(scroller, 'scrollWidth', {
+        value: totalWidth(L_PROJECTS.length),
+        configurable: true,
+      })
+      for (let i = 0; i < 12; i += 1) {
+        expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+        await settleKeys()
+        await scrollGrid(wrapper, 0, scroller.scrollLeft)
+      }
+      expect(scroller.scrollLeft).toBeGreaterThan(0)
+      const focus = roving(wrapper)
+      expect(focus).toMatchObject({ col: '15' }) // column 12 → aria 15
+      expect(document.activeElement).toBe(focus.el)
+    },
+  )
+
+  it(
+    'a leftward column jump lands its column right of the pinned strip (round-1 P1-1)',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await focusedRegion(wrapper)
+      const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+      Object.defineProperty(scroller, 'scrollHeight', {
+        value: totalHeight(L_ROWS.length) + 800,
+        configurable: true,
+      })
+      Object.defineProperty(scroller, 'scrollWidth', {
+        value: totalWidth(L_PROJECTS.length),
+        configurable: true,
+      })
+      // Walk right past the window edge, then LEFT until the target's
+      // start crosses the viewport's left edge: the column
+      // virtualizer's scrollPaddingStart (PINNED_W — the round-1 P1-1
+      // fix) must land the focused column right of the sticky pair.
+      // Without the padding the 'start' alignment writes the column's
+      // content x verbatim — viewport x 0, under the strip (occluded
+      // while rendered). The oracle is the grid-metrics geometry,
+      // never the implementation's own read-back: colX(c) − scrollLeft
+      // ≥ PINNED_W and the column's right edge inside the viewport.
+      for (let i = 0; i < 12; i += 1) {
+        pressKey('ArrowRight')
+        await settleKeys()
+        await scrollGrid(wrapper, 0, scroller.scrollLeft)
+      }
+      for (let i = 0; i < 8; i += 1) {
+        pressKey('ArrowLeft')
+        await settleKeys()
+        await scrollGrid(wrapper, 0, scroller.scrollLeft)
+      }
+      const focus = roving(wrapper)
+      const col = Number(focus.col) - 3 // the visible-list index
+      expect(col).toBe(4)
+      const contentX = colX(col)
+      expect(scroller.scrollLeft).toBe(contentX - PINNED_W)
+      expect(contentX - scroller.scrollLeft).toBeGreaterThanOrEqual(PINNED_W)
+      expect(contentX + PROJ_W - scroller.scrollLeft).toBeLessThanOrEqual(1280)
+    },
+  )
+
+  it(
+    'Enter opens the picker on the FOCUSED cell; the select keeps its own keys (T-172/D-318)',
+    { timeout: 30_000 },
+    async () => {
+      const wrapper = mountGrid({
+        projects: L_PROJECTS,
+        rows: L_ROWS,
+        assignments: L_ASSIGNMENTS,
+      })
+      await measureGrid(wrapper, 1280, 800)
+      await focusedRegion(wrapper)
+      // Five Rights walk to column 5 — lCellAssigned(0, 5) is true, so
+      // the focused cell is a variant cell with an active select (the
+      // Enter arm's world); the walk stays in-window.
+      for (let i = 0; i < 5; i += 1) {
+        expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+        await settleKeys()
+      }
+      const focus = roving(wrapper)
+      expect(focus).toMatchObject({ row: '3', col: '8' })
+      expect(document.activeElement).toBe(focus.el)
+      const enter = pressKey('Enter')
+      await settleKeys()
+      expect(enter.defaultPrevented).toBe(true)
+      const select = focus.el.querySelector('select.variant-select')
+      expect(select).not.toBeNull()
+      expect(document.activeElement).toBe(select)
+      // The focused select's arrows stay native (D-318 reading 1: never
+      // claimed by the cell, never claimed by the grid).
+      const arrow = pressKey('ArrowDown')
+      expect(arrow.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(select)
+      // Escape from the select returns focus to the cell's checkbox —
+      // the grid does not eat it.
+      pressKey('Escape')
+      await settleKeys()
+      const checkbox = focus.el.querySelector('input.assign')
+      expect(checkbox).not.toBeNull()
+      expect(document.activeElement).toBe(checkbox)
+    },
+  )
+
+  it('a Tab into the region forwards to the roving cell (the takeover); a pointer press does not steal', async () => {
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    // THE TAKEOVER (the demo's law, the round-1 P2-3 fix): keyboard
+    // focus into the region forwards to the roving cell — focusedRegion
+    // itself pins the forwarded state; the presses then ride the cell.
+    await focusedRegion(wrapper)
+    // Space at the cell root in the seed world stays unarmed
+    // (T-172/D-314: no served ids — no claim, no default).
+    const space = pressKey(' ')
+    await settleKeys()
+    expect(space.defaultPrevented).toBe(false)
+    expect(ui!.selectedRowIds.value?.size ?? 0).toBe(0)
+    // The Space left the roving cell where the takeover put it.
+    expect(document.activeElement).toBe(roving(wrapper).el)
+  })
+
+  it('a pointer-initiated region focus skips the takeover; the region claim still navigates', async () => {
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+    // A pointerdown immediately before the focus (a blank-space
+    // click): the takeover must NOT steal focus mid-gesture (the
+    // demo's pointerdown guard).
+    scroller.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }))
+    scroller.focus()
+    await settleKeys()
+    expect(document.activeElement).toBe(scroller)
+    // The region-claim fallback (reading 7) still navigates from the
+    // region itself.
+    const arrow = pressKey('ArrowRight')
+    await settleKeys()
+    expect(arrow.defaultPrevented).toBe(true)
+    expect(roving(wrapper)).toMatchObject({ row: '3', col: '4' })
+    expect(document.activeElement).toBe(roving(wrapper).el)
+  })
+
+  it('a checkbox focus adopts its cell as the roving one (the focusin law)', async () => {
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    const kb2cell = wrapper
+      .findAll('.c-cell')
+      .find(
+        (cell) =>
+          cell.attributes('aria-colindex') === '4' &&
+          cell.element.closest('[role="row"]')?.getAttribute('aria-rowindex') === '4',
+      )
+    expect(kb2cell).toBeDefined()
+    const checkbox = kb2cell!.find('input.assign').element as HTMLElement
+    checkbox.focus()
+    await settleKeys()
+    expect(roving(wrapper)).toMatchObject({ row: '4', col: '4' })
+  })
+
+  it('a single-cell world (1×1): every arrow is consumed, the roving stays, no crash', async () => {
+    const rows: readonly LibraryRow[] = [
+      { kind: 'instruction', name: 'only', depth: 1, text: 'One.', hidden: false, variants: [] },
+    ]
+    const soloProject = [project('p0')]
+    const wrapper = mountGrid({
+      projects: soloProject,
+      rows,
+      assignments: assignmentsFor(rows, soloProject),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    await focusedRegion(wrapper)
+    expect(roving(wrapper)).toMatchObject({ row: '2', col: '3' })
+    // Both axes clamp at the only cell (the round-2 P3-3 boundary):
+    // every press is consumed, nothing wraps, nothing crashes.
+    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+      expect(pressKey(key).defaultPrevented).toBe(true)
+      await settleKeys()
+      expect(roving(wrapper)).toMatchObject({ row: '2', col: '3' })
+    }
+    expect(ui!.selectedRowIds.value?.size ?? 0).toBe(0)
+  })
+
+  it('a world with no navigable cell: no tabindex=0 anywhere, arrows inert, no crash', async () => {
+    const dead = [unavailable('p0'), unavailable('p1')]
+    const wrapper = mountGrid({
+      projects: dead,
+      rows: kbRows,
+      assignments: assignmentsFor(kbRows, dead),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    expect(wrapper.findAll('.c-cell[tabindex="0"]')).toHaveLength(0)
+    // Every rendered cell still carries the rest −1 (§11.3).
+    for (const cell of wrapper.findAll('.c-cell')) {
+      expect(cell.attributes('tabindex')).toBe('-1')
+    }
+    // The region focus with NO navigable cell: the takeover has
+    // nothing to forward to — the region keeps the focus.
+    const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+    scroller.focus()
+    await settleKeys()
+    expect(document.activeElement).toBe(scroller)
+    expect(pressKey('ArrowDown').defaultPrevented).toBe(true)
+    await settleKeys()
+    expect(document.activeElement).toBe(scroller)
+    expect(wrapper.findAll('.c-cell[tabindex="0"]')).toHaveLength(0)
   })
 })

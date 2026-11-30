@@ -89,34 +89,46 @@ import { matrixActionsKey } from '../../stores/matrix/actions'
 import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
-const props = defineProps<{
-  /** The instruction row: its variants and main text feed the select
-   *  and the popover. */
-  readonly row: LibraryInstruction
-  /** The column's project. */
-  readonly project: Project
-  /** This cell's assignment (the seed matrix's cell). */
-  readonly assignment: Assignment
-  /**
-   * The served ids (T-173, D-314 reading 3 — the T-171 optional-facts
-   * posture): the pair the toggle addresses the wire by (ids, never
-   * names). Absent until the matrix conversion feeds them (T-212 —
-   * the grid is seed-fed today), so the seed demo's checkbox keeps
-   * its native visual flip; with them the assign checkbox and the
-   * cell's own Space send the toggle through MatrixActions. BOTH ids
-   * ride together — a half pair inside a provider throws at mount.
-   */
-  readonly instructionId?: string
-  readonly projectId?: string
-  /**
-   * The column's grid fact (T-169): the ABSOLUTE column index (for
-   * aria-colindex; 0-based, the grid adds the two pinned columns) and
-   * the content x of the column's left edge. Present for every
-   * grid-rendered cell; absent on bare mounts — the cell then renders
-   * unpositioned, exactly the pre-T-169 markup.
-   */
-  readonly gridColumn?: { readonly index: number; readonly x: number }
-}>()
+const props = withDefaults(
+  defineProps<{
+    /** The instruction row: its variants and main text feed the select
+     *  and the popover. */
+    readonly row: LibraryInstruction
+    /** The column's project. */
+    readonly project: Project
+    /** This cell's assignment (the seed matrix's cell). */
+    readonly assignment: Assignment
+    /**
+     * The served ids (T-173, D-314 reading 3 — the T-171 optional-facts
+     * posture): the pair the toggle addresses the wire by (ids, never
+     * names). Absent until the matrix conversion feeds them (T-212 —
+     * the grid is seed-fed today), so the seed demo's checkbox keeps
+     * its native visual flip; with them the assign checkbox and the
+     * cell's own Space send the toggle through MatrixActions. BOTH ids
+     * ride together — a half pair inside a provider throws at mount.
+     */
+    readonly instructionId?: string
+    readonly projectId?: string
+    /**
+     * The column's grid fact (T-169): the ABSOLUTE column index (for
+     * aria-colindex; 0-based, the grid adds the two pinned columns) and
+     * the content x of the column's left edge. Present for every
+     * grid-rendered cell; absent on bare mounts — the cell then renders
+     * unpositioned, exactly the pre-T-169 markup.
+     */
+    readonly gridColumn?: { readonly index: number; readonly x: number }
+    /**
+     * The grid's roving-focus fact (T-175, D-329 reading 2): true — this
+     * cell is the grid's ONE roving cell (§11.3: exactly one assignment
+     * cell carries tabindex=0); false — a rest cell (tabindex −1).
+     * Absent on bare mounts (the T-172 battery, the DEV showcases): no
+     * tabindex attribute renders at all — the pre-T-175 markup. The
+     * grid decides; the cell never manages focus on its own.
+     */
+    readonly gridFocus?: boolean
+  }>(),
+  { gridFocus: undefined },
+)
 
 const { t } = useI18n()
 
@@ -437,14 +449,31 @@ const onVariantChange = (event: Event): void => {
  * cell claims it from ITSELF only — the assign checkbox's own Space
  * keeps its native activation (the synthesized click carries the
  * toggle through `onAssignClick` exactly once), a button's or the
- * select's Space keeps its native behavior. The roving-focus grid is
- * the keyboard card's (T-175): the frozen demo rides the roving
- * tabindex over the CHECKBOXES, whose native activation is the toggle
- * path there — this cell-root rule serves a cell-focused grid only if
- * the keyboard card chooses one (the card brief's mandated posture;
- * auto-repeat guarded so a held Space stays one write).
+ * select's Space keeps its native behavior. SINCE T-175 (D-329
+ * reading 2) the roving tabindex rides these CELL ROOTS — the
+ * cell-root Space rule is the armed world's toggle path exactly as
+ * D-314 landed it (auto-repeat guarded so a held Space stays one
+ * write); the arrows are the grid's (the delegated scroller handler,
+ * D-329 reading 7) and Escape has its own arm above.
  */
 const onCellKeydown = (event: KeyboardEvent): void => {
+  // ESCAPE (§11.3 "Escape from an open variant select returns focus to
+  // the cell's checkbox"; T-175/D-329 reading 8 — the recorded
+  // obligation this card owns): claimed ONLY from the cell's variant
+  // select — focus moves to the assign checkbox, no preventDefault
+  // (the demo's law: the native Esc closes an open picker; the
+  // window-Esc is another surface's). A focused disabled select is
+  // unreachable, so the custom arms cannot trip the arm; Escape at
+  // the cell root, the checkbox or a button falls through untouched.
+  if (event.key === 'Escape') {
+    const target = event.target
+    const cellEl = event.currentTarget
+    if (!(target instanceof HTMLElement) || !(cellEl instanceof HTMLElement)) return
+    if (!target.classList.contains('variant-select')) return
+    const checkbox = cellEl.querySelector('.assign')
+    if (checkbox instanceof HTMLElement) checkbox.focus()
+    return
+  }
   if (event.key !== 'Enter' && event.key !== ' ') return
   const target = event.target
   const cellEl = event.currentTarget
@@ -493,6 +522,19 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
     blockSize: `${ROW_H}px`,
   }
 })
+
+/**
+ * The roving tabindex (T-175, D-329 reading 2): the grid rides the
+ * CELL ROOTS — §11.3's "exactly one cell has tabindex=0, the rest
+ * −1" — so the fact renders as this root's tabindex. Undefined on
+ * bare mounts (no grid fact): the attribute stays absent, the
+ * pre-T-175 markup byte-identical (the T-171 optional-facts
+ * posture).
+ */
+const cellTabindex = computed<number | undefined>(() => {
+  if (props.gridFocus === undefined) return undefined
+  return props.gridFocus ? 0 : -1
+})
 </script>
 
 <template>
@@ -504,6 +546,7 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
     class="c-cell"
     :class="{ 'cell-changed': cell.changed }"
     :aria-colindex="gridColumn === undefined ? undefined : gridColumn.index + 3"
+    :tabindex="cellTabindex"
     :style="gridStyle"
     :title="cell.changed ? t('matrix.cell.changedTitle') : undefined"
     @keydown="onCellKeydown"
