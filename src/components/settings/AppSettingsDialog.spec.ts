@@ -1,4 +1,4 @@
-// The app Settings window's pins (T-206/T-207, DEF-001…005, §6.5):
+// The app Settings window's pins (T-206/T-207/T-208, DEF-001…005, §6.5):
 // the acceptance's oracle — a changed default applies WITHOUT a
 // restart (the save → the store's fresh-map install → the wire map,
 // the store and a second consumer all carry the new value while the
@@ -13,6 +13,13 @@
 // independence, the typed-local-value posture (an invalid draft never
 // reaches the store), and the excluded-names list's add/Enter/remove
 // arms with the empty/duplicate rejections.
+// T-208 adds the live Logs arms: the three §6.5 limits through the
+// same machinery (the versions-per-entity limit 10–1000 — DEF-001…004,
+// the log entries 1000–100000 and the log days 7–3650 — LOG-006's own
+// ranges), the per-field error independence across the family, the
+// no-dial posture for invalid drafts, and the log group's
+// draft-composition pin (a fold during flight composes from the
+// draft; the follow-up save carries only the true delta).
 //
 // The oracles are the REAL mock backend world (every save drives the
 // real `settings_set` unless the pin's arm needs a canned answer), the
@@ -115,7 +122,7 @@ const storedValue = (key: string): string => {
 }
 
 /** The live sections by body position: Defaults(0), Backups(1),
- * Scanning(2) — Logs and Updates follow as the T-208/T-209 skeleton. */
+ * Scanning(2), Logs(3) — Updates follows as the T-209 skeleton. */
 const sectionAt = (wrapper: VueWrapper, index: number) => {
   const section = wrapper.findAll('.set-body > .ps-section')[index]
   if (section === undefined) throw new Error(`no section rendered at ${index}`)
@@ -124,10 +131,19 @@ const sectionAt = (wrapper: VueWrapper, index: number) => {
 
 const backupsSection = (wrapper: VueWrapper) => sectionAt(wrapper, 1)
 const scanningSection = (wrapper: VueWrapper) => sectionAt(wrapper, 2)
+const logsSection = (wrapper: VueWrapper) => sectionAt(wrapper, 3)
 
 const retentionInput = (wrapper: VueWrapper) => backupsSection(wrapper).get('input.set-number')
 const depthInput = (wrapper: VueWrapper) => scanningSection(wrapper).get('input.set-number')
 const addRow = (wrapper: VueWrapper) => scanningSection(wrapper).get('.set-excl-add')
+
+/** The Logs section's three number inputs, in DOM order: the
+ * revisions limit, the log entries, the log days. */
+const logsInputs = (wrapper: VueWrapper) => logsSection(wrapper).findAll('input.set-number')
+const revisionsInput = (wrapper: VueWrapper) =>
+  logsInputs(wrapper)[0] as DOMWrapper<HTMLInputElement>
+const entriesInput = (wrapper: VueWrapper) => logsInputs(wrapper)[1] as DOMWrapper<HTMLInputElement>
+const daysInput = (wrapper: VueWrapper) => logsInputs(wrapper)[2] as DOMWrapper<HTMLInputElement>
 
 /** The error lines currently SHOWING (the persistent regions toggle
  * the hidden attribute away — the loading-line posture). */
@@ -156,11 +172,16 @@ describe('the opening load (DEF-001: the window syncs on open)', () => {
     expect((schemeRadio(wrapper, 'A').element as HTMLInputElement).checked).toBe(true)
     expect((schemeRadio(wrapper, 'B').element as HTMLInputElement).checked).toBe(false)
     expect((baseFileSelect(wrapper).element as HTMLSelectElement).value).toBe('AGENTS.md')
-    // The skeleton sections render the STORE's numbers, not the seed's
-    // demo ones (the re-plug reading): retention, then scan depth.
+    // The live sections render the STORE's numbers, not the seed's
+    // demo ones (the re-plug reading); T-208's Logs section joined
+    // them — retention, depth, then the revisions/entries/days
+    // limits in DOM order (the Updates skeleton has no number input).
     const numbers = wrapper.findAll('input.set-number')
     expect((numbers[0]?.element as HTMLInputElement).value).toBe('10')
     expect((numbers[1]?.element as HTMLInputElement).value).toBe('6')
+    expect((numbers[2]?.element as HTMLInputElement).value).toBe('200')
+    expect((numbers[3]?.element as HTMLInputElement).value).toBe('10000')
+    expect((numbers[4]?.element as HTMLInputElement).value).toBe('180')
     // DEF-001's status line: the window says the settings apply
     // immediately (there is no Save button to look for).
     expect(wrapper.get('.set-status').text()).toContain('applied immediately')
@@ -767,6 +788,230 @@ describe('the §6.5 number fields go live (T-207: the M4 field through the windo
     expect(enter.defaultPrevented).toBe(true)
     expect(dialog.open).toBe(true)
     expect(storedValue('backup.retention')).toBe('10')
+  })
+})
+
+describe('the §6.5 logs limits go live (T-208: the M4 field through the window)', () => {
+  it("the version limit's boundaries: 9 refused (the wire keeps 200), 10 and 1000 apply, 1001 refused", async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+
+    // 9 — below the §6.5 range: the field's own error, NO dial, the
+    // wire and the store keep 200 (DEF-001: the previous value stays
+    // until it is fixed).
+    await revisionsInput(wrapper).setValue('9')
+    await flushPromises()
+    const errors = visibleErrors(logsSection(wrapper))
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.text()).toBe('Versions per entity: an integer from 10 to 1000 (§6.5).')
+    expect(update).not.toHaveBeenCalled()
+    expect(storedValue('history.max_revisions')).toBe('200')
+    expect(useSettingsStore().values?.history.maxRevisions).toBe(200)
+
+    // 10 — the minimum applies (one canonical key delta).
+    await revisionsInput(wrapper).setValue('10')
+    await flushPromises()
+    expect(visibleErrors(logsSection(wrapper))).toHaveLength(0)
+    expect(storedValue('history.max_revisions')).toBe('10')
+    expect(update.mock.calls[0]?.[0]).toEqual([{ key: 'history.max_revisions', value: '10' }])
+
+    // 1000 — the maximum applies.
+    await revisionsInput(wrapper).setValue('1000')
+    await flushPromises()
+    expect(visibleErrors(logsSection(wrapper))).toHaveLength(0)
+    expect(storedValue('history.max_revisions')).toBe('1000')
+
+    // 1001 — above the range: refused again, the wire keeps 1000.
+    await revisionsInput(wrapper).setValue('1001')
+    await flushPromises()
+    expect(visibleErrors(logsSection(wrapper))).toHaveLength(1)
+    expect(storedValue('history.max_revisions')).toBe('1000')
+    expect(useSettingsStore().values?.history.maxRevisions).toBe(1000)
+  })
+
+  it("the log entries' boundaries: 999 refused (the wire keeps 10000), 1000 and 100000 apply, 100001 refused", async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+
+    // 999 — below LOG-006's §6.5 range: the error, no dial, the wire
+    // keeps the default 10000.
+    await entriesInput(wrapper).setValue('999')
+    await flushPromises()
+    const errors = visibleErrors(logsSection(wrapper))
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.text()).toBe('Log entries kept: an integer from 1000 to 100000 (§6.5).')
+    expect(update).not.toHaveBeenCalled()
+    expect(storedValue('log.max_entries')).toBe('10000')
+
+    // 1000 — the minimum applies.
+    await entriesInput(wrapper).setValue('1000')
+    await flushPromises()
+    expect(visibleErrors(logsSection(wrapper))).toHaveLength(0)
+    expect(storedValue('log.max_entries')).toBe('1000')
+
+    // 100000 — the maximum applies (one canonical key delta).
+    await entriesInput(wrapper).setValue('100000')
+    await flushPromises()
+    expect(visibleErrors(logsSection(wrapper))).toHaveLength(0)
+    expect(storedValue('log.max_entries')).toBe('100000')
+    expect(update.mock.calls[1]?.[0]).toEqual([{ key: 'log.max_entries', value: '100000' }])
+
+    // 100001 — above the range: refused, the wire keeps 100000.
+    await entriesInput(wrapper).setValue('100001')
+    await flushPromises()
+    expect(visibleErrors(logsSection(wrapper))).toHaveLength(1)
+    expect(storedValue('log.max_entries')).toBe('100000')
+    expect(useSettingsStore().values?.log.maxEntries).toBe(100000)
+  })
+
+  it("the log days' boundaries: 6 refused (the wire keeps 180), 7 and 3650 apply — and an entries edit preserves the drafted days", async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+
+    // 6 — below LOG-006's §6.5 range: the error, no dial, the wire
+    // keeps the default 180.
+    await daysInput(wrapper).setValue('6')
+    await flushPromises()
+    const errors = visibleErrors(logsSection(wrapper))
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.text()).toBe('Days kept in the log: an integer from 7 to 3650 (§6.5).')
+    expect(update).not.toHaveBeenCalled()
+    expect(storedValue('log.max_days')).toBe('180')
+
+    // 7 — the minimum applies; the sibling entries member is untouched.
+    await daysInput(wrapper).setValue('7')
+    await flushPromises()
+    expect(visibleErrors(logsSection(wrapper))).toHaveLength(0)
+    expect(storedValue('log.max_days')).toBe('7')
+    expect(storedValue('log.max_entries')).toBe('10000')
+
+    // 3650 — the maximum applies.
+    await daysInput(wrapper).setValue('3650')
+    await flushPromises()
+    expect(storedValue('log.max_days')).toBe('3650')
+
+    // The sibling-preservation arm: an entries edit composes the WHOLE
+    // log pair from the draft — the drafted days ride along.
+    await entriesInput(wrapper).setValue('50000')
+    await flushPromises()
+    expect(storedValue('log.max_entries')).toBe('50000')
+    expect(storedValue('log.max_days')).toBe('3650')
+
+    // 3651 — above the range: refused, the wire keeps 3650.
+    await daysInput(wrapper).setValue('3651')
+    await flushPromises()
+    expect(visibleErrors(logsSection(wrapper))).toHaveLength(1)
+    expect(storedValue('log.max_days')).toBe('3650')
+    expect(useSettingsStore().values?.log.maxDays).toBe(3650)
+  })
+
+  it("each field's error state is its own: the revisions' invalid draft never dims the entries; a new field's error never dims a T-207 field", async () => {
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    // The revisions go invalid; the entries apply cleanly in the same
+    // window (one save, one error — the revisions').
+    await revisionsInput(wrapper).setValue('9')
+    await entriesInput(wrapper).setValue('50000')
+    await flushPromises()
+    expect(visibleErrors(wrapper)).toHaveLength(1)
+    expect(visibleErrors(wrapper)[0]?.text()).toContain('Versions per entity')
+    expect(storedValue('log.max_entries')).toBe('50000')
+    expect(storedValue('history.max_revisions')).toBe('200')
+
+    // The inverse: the days go invalid, the revisions apply — and the
+    // T-207 retention field's error/apply behavior is untouched by a
+    // T-208 field's state (the independence is per-FIELD, not
+    // per-section).
+    await daysInput(wrapper).setValue('6')
+    await revisionsInput(wrapper).setValue('500')
+    await retentionInput(wrapper).setValue('0')
+    await flushPromises()
+    expect(visibleErrors(wrapper)).toHaveLength(2)
+    // The DOM order is the sections' body order: Backups (1) before
+    // Logs (3) — both stand at once.
+    expect(visibleErrors(wrapper)[0]?.text()).toContain('Backups kept per file')
+    expect(visibleErrors(wrapper)[1]?.text()).toContain('Days kept in the log')
+    expect(storedValue('history.max_revisions')).toBe('500')
+    expect(storedValue('log.max_days')).toBe('180')
+    expect(storedValue('log.max_entries')).toBe('50000')
+    expect(storedValue('backup.retention')).toBe('10')
+  })
+
+  it('an invalid logs draft does not reach the store — no dial, and the input keeps the typed text', async () => {
+    const { wrapper } = mountWindow()
+    const store = useSettingsStore()
+    await flushPromises()
+    const update = vi.spyOn(ipc.commands, 'settingsSet')
+
+    // Three invalid drafts in a row (below the range, non-integer,
+    // empty): none dials, the wire keeps 200.
+    await revisionsInput(wrapper).setValue('9')
+    await revisionsInput(wrapper).setValue('5.5')
+    await revisionsInput(wrapper).setValue('')
+    await flushPromises()
+
+    expect(update).not.toHaveBeenCalled()
+    expect(storedValue('history.max_revisions')).toBe('200')
+    expect(store.values?.history.maxRevisions).toBe(200)
+    // The draft is local (M4): the input keeps the typed text — the
+    // control shows the intent.
+    expect((revisionsInput(wrapper).element as HTMLInputElement).value).toBe('')
+
+    // The valid value applies — exactly one change, canonical text.
+    await revisionsInput(wrapper).setValue('500')
+    await flushPromises()
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0]?.[0]).toEqual([{ key: 'history.max_revisions', value: '500' }])
+  })
+
+  it('a fold during a gated flight composes from the log draft: the follow-up save carries only the days delta and the wire keeps the applied entries', async () => {
+    const real = ipc.commands.settingsSet
+    const calls: SettingChange[][] = []
+    let release!: () => void
+    let firstCall = true
+    ipc.commands.settingsSet = (changes) => {
+      calls.push(changes)
+      if (firstCall) {
+        firstCall = false
+        // The real command RUNS (the mock commits the entries change);
+        // only the ANSWER is held back — the honest in-flight call.
+        const answer = real(changes)
+        return new Promise<SettingItem[]>((resolve) => {
+          release = () => void answer.then(resolve)
+        })
+      }
+      return real(changes)
+    }
+    try {
+      const { wrapper } = mountWindow()
+      await flushPromises()
+
+      // The entries change dials the gated save; the days change folds
+      // during the flight.
+      await entriesInput(wrapper).setValue('50000')
+      await flushPromises()
+      await daysInput(wrapper).setValue('30')
+      expect(calls).toHaveLength(1)
+
+      // The flight settles: the follow-up save diffs against the
+      // freshly installed map — ONLY the days delta travels, and the
+      // applied entries survive (the fold composed from the DRAFT,
+      // never from the mid-flight map that did not know 50000).
+      release()
+      await flushPromises()
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toEqual([{ key: 'log.max_days', value: '30' }])
+      expect(storedValue('log.max_entries')).toBe('50000')
+      expect(storedValue('log.max_days')).toBe('30')
+      expect(useSettingsStore().values?.log.maxEntries).toBe(50000)
+      expect(wrapper.find('.app-error').exists()).toBe(false)
+    } finally {
+      ipc.commands.settingsSet = real
+    }
   })
 })
 

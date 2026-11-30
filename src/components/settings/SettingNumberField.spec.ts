@@ -1,4 +1,4 @@
-// The shared Settings number field's pins (T-207, DEF-001…004; the
+// The shared Settings number field's pins (T-207/T-208, DEF-001…004; the
 // 2026-11-26 architecture review's M4 ruling): the §6.5 boundary
 // battery over the REAL range table — the backup limit 1–200 and the
 // scan depth 1–20, the minimum and the maximum APPLY (1/200, 1/20),
@@ -7,7 +7,10 @@
 // the visible label + the range ends), the per-field independence of
 // the error state, and the typed-local-value posture: an invalid
 // draft stays in the input, emits nothing, and the stored value keeps
-// its place until a valid integer applies.
+// its place until a valid integer applies. T-208 adds the three Logs
+// ranges their section brought live (the revisions 10–1000, the log
+// entries 1000–100000, the log days 7–3650) — the battery now covers
+// all five §6.5 number fields.
 //
 // The oracles are the component's rendered DOM and the model value
 // the host receives — the range table itself is the range source the
@@ -101,9 +104,32 @@ describe.each([
     label: 'Maximum folder depth',
     range: settingNumberRanges.scanDepth,
   },
+  {
+    name: 'historyRevisions (T-208, DEF-001…004)',
+    label: 'Versions per entity',
+    range: settingNumberRanges.historyRevisions,
+  },
+  {
+    name: 'logEntries (T-208, LOG-006)',
+    label: 'Log entries kept',
+    range: settingNumberRanges.logEntries,
+  },
+  {
+    name: 'logDays (T-208, LOG-006)',
+    label: 'Days kept in the log',
+    range: settingNumberRanges.logDays,
+  },
 ])('the §6.5 boundary battery — $name', ({ label, range }) => {
+  // The per-row seed: a value INSIDE this row's range and distinct
+  // from all four typed values (min, max, and both neighbours), so
+  // every arm is falsifiable against an in-range sentinel — the
+  // "refused" arms prove the stored value STAYS (the DEF-001
+  // previous-value arm), not merely that an out-of-range constant
+  // survived.
+  const seed = Math.round((range.min + range.max) / 2)
+
   it(`accepts the minimum ${range.min} and applies it`, async () => {
-    const model = ref(10)
+    const model = ref(seed)
     const wrapper = mountField(model, label, range)
     await input(wrapper).setValue(String(range.min))
     expect(model.value).toBe(range.min)
@@ -111,7 +137,7 @@ describe.each([
   })
 
   it(`accepts the maximum ${range.max} and applies it`, async () => {
-    const model = ref(10)
+    const model = ref(seed)
     const wrapper = mountField(model, label, range)
     await input(wrapper).setValue(String(range.max))
     expect(model.value).toBe(range.max)
@@ -119,11 +145,11 @@ describe.each([
   })
 
   it(`refuses ${range.min - 1}: the error shows, nothing applies`, async () => {
-    const model = ref(10)
+    const model = ref(seed)
     const wrapper = mountField(model, label, range)
     await input(wrapper).setValue(String(range.min - 1))
 
-    expect(model.value).toBe(10)
+    expect(model.value).toBe(seed)
     const errors = visibleError(wrapper)
     expect(errors).toHaveLength(1)
     // The composed sentence: the visible label and the range ends (an
@@ -133,11 +159,11 @@ describe.each([
   })
 
   it(`refuses ${range.max + 1}: the error shows, nothing applies`, async () => {
-    const model = ref(10)
+    const model = ref(seed)
     const wrapper = mountField(model, label, range)
     await input(wrapper).setValue(String(range.max + 1))
 
-    expect(model.value).toBe(10)
+    expect(model.value).toBe(seed)
     expect(visibleError(wrapper)).toHaveLength(1)
     expect(input(wrapper).attributes('aria-invalid')).toBe('true')
   })

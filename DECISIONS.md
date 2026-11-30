@@ -51008,3 +51008,238 @@ re-verified, no skip/only/todo).
 Final state: ONE commit (round 1's and round 2's fixes and all records
 folded in by amend), the checks as above, no third round per the house
 rule, no open findings. (T-212, D-326 — the record is closed.)
+
+### D-328 — T-208: the Settings "History and logs" section goes live — the three §6.5 limits adopt the ONE M4 number field, the history scalar and the log group join the window's ONE serialized ask, and the three skeleton error keys retire — 2026-11-29
+
+Problem: the window's History-and-logs section was the T-367
+skeleton re-plugged inert (D-317 reading 5) — three static number
+inputs fed the store's settled values with the clean error state
+(`:*-error="null"`; the range-error arm was this card's), rendering
+the three per-field error keys. The card's M4 adoption: the shared
+`SettingNumberField.vue` (T-207/D-322) serves the versions-per-entity
+limit (DEF-001…004's own range), the log-entries limit and the
+log-days limit (LOG-006's own ranges); the AC's oracle is component
+tests of the VALUE BOUNDARIES.
+
+Verified facts (house rule 2): the §6.5 table (docs/spec.md:388–389)
+carries `history.max_revisions` 10–1000 (default 200),
+`log.max_entries` 1000–100000 (default 10000), `log.max_days`
+7–3650 (default 180) — identical to the store's `settingNumberRanges`
+table (src/stores/settings/types.ts:75–77), the one range source
+(D-284); LOG-006 (docs/spec.md:559) pins the log limits as settings
+readings, which is exactly what these fields edit. The M4 field's
+contract (label, range, hint, `defineModel<number>`; the local raw
+text draft; the per-field error; the composed
+`settings.error.numberRange`; Enter `.prevent`) covers all three
+fields with NO widening — the component is byte-identical to T-207's
+(the one-component ruling: no second copy).
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- **TWO new fold targets, per the D-322 per-group shape.**
+  `historyDraft: number | null` — the history group is a
+  single-member group, so its draft is the SCALAR (the backupDraft
+  posture), not a one-key object; `logDraft: Settings['log'] | null`
+  — the two-member log group drafts as the whole object (the
+  scanDraft posture). The section emits whole groups:
+  `commitRevisions(number)` for history, `commitLog({maxEntries,
+maxDays})` for log — and the LOG COMPOSITION READS THE SECTION'S
+  PROP (the draft), never `store.values`: a fold that reads the
+  store's map mid-flight reverts the sibling member the in-flight
+  save is carrying (the D-304 async-twin hazard; D-322's M9 record —
+  this card's M5 reproduces it through the window's prop seam).
+  Both drafts join the ONE serialized `ask()` loop (folds into the
+  same `pendingFold` convergence; the compose adds
+  `history: { maxRevisions: historyDraft }` and
+  `log: logDraft.value`; the null-guard and the `seeded` gate grow
+  the two new members).
+- **The three per-field error keys RETIRE** (`settings.error.
+historyRevisions/logEntries/logDays`, settings.json:37–39 on the
+  base): their only consumer was the skeleton section this card
+  reworks (grep-verified — no other reference in src/), and the
+  composed `error.numberRange` sentence ({label}/{min}/{max} over
+  the VISIBLE label) covers the range-error wording for every M4
+  field. This is the recorded T-207 handoff ("the three Logs keys
+  STAY — SettingsLogsSection renders them until T-208 adopts the
+  shared field") executed; the labels and hints stay (the field
+  takes them as props, translated by the section).
+- **The ranges ride the props from the one table.** The section
+  takes THREE range props (`revisionsRange`, `logEntriesRange`,
+  `logDaysRange` — the entries and days ranges differ, so one range
+  prop per field), served from the window's `settingNumberRanges`
+  import; the wire re-validates on write (the backend's
+  `SettingValue::from_json`) and the frontend does not duplicate the
+  write-path checks (D-284's recorded posture).
+- **The DOM posture is preserved.** The section keeps the
+  `.ps-grid.ps-grid-3` layout; the M4 field's root IS the
+  `.ps-field` div the skeleton's hand-written fields used, so the
+  rendered structure (label → input → hint → hidden error line)
+  stays the mock-up's. No CSS touched.
+
+Tests: +18 over the base (the base 885af24 runs 1778/71, measured
+with a full `git stash` run; my tree runs 1796/71 — the delta is
+12 parametric field rows + 6 window pins):
+
+- `src/components/settings/SettingNumberField.spec.ts` +12: the
+  §6.5 boundary battery's `describe.each` grows the three Logs rows
+  (historyRevisions 10–1000, logEntries 1000–100000, logDays
+  7–3650) — the battery now covers all five §6.5 number fields
+  (min and max APPLY, min−1 and max+1 REFUSE with the composed
+  sentence spelled as an independent literal, aria-invalid
+  flipping).
+- `src/components/settings/AppSettingsDialog.spec.ts` +6 over the
+  REAL mock IPC: the version limit's boundaries (9 refused — the
+  composed sentence 'Versions per entity: an integer from 10 to
+  1000 (§6.5).', no dial, the wire and the store keep 200; 10 and
+  1000 apply with the one-key canonical delta; 1001 refused), the
+  log entries' boundaries (999/1000/100000/100001 over the default
+  10000), the log days' boundaries (6/7/3650/3651 over the default 180) with the sibling-preservation arm (an entries edit composes
+  the whole pair from the draft — the drafted days ride along), the
+  per-field independence pin (the revisions' invalid draft never
+  dims the entries' valid apply; then the days' invalid draft beside
+  a revisions apply AND a retention invalid draft — two errors
+  standing at once across sections, the T-208/T-207 boundary
+  included; the DOM order is the sections' body order), the
+  invalid-draft-no-dial pin (9/5.5/'' — no `settings_set` call, the
+  wire keeps 200, the input keeps the typed text; then 500 applies
+  as the one canonical change), and the log-group gated-flight
+  composition pin (the entries apply dials a held save; the days
+  change folds during the flight; the follow-up save carries ONLY
+  the `log.max_days` delta and the wire keeps the applied entries —
+  the draft-composition proof). The settled-read pin grew the three
+  new inputs (five number inputs total: 10/6/200/10000/180).
+
+Mutation battery M1–M6 (M2 and M2b are the two symmetric halves of
+one mutation family) — each red at its named oracles on the pristine
+tree (snapshots taken after the last accepted edit; `cmp` +
+`sha256sum -c` verified after every restore; cp-from-pristine, never
+`git checkout --`):
+
+- (M1) the revisions fold swallows the emission (the model's set
+  returns undefined) → exactly 3 red: the version-limit pin, the
+  independence pin (its revisions arm), the no-dial pin (its valid
+  half).
+- (M2) the days composition hardcodes the sibling
+  (`maxEntries: 10000` literal instead of the draft spread) →
+  exactly the gated-flight pin (the follow-up save re-sends the
+  stale entries — the delta assertion breaks).
+- (M2b) the symmetric entries-side hardcode
+  (`maxDays: 180` literal) → exactly the days pin (its
+  sibling-preservation arm — the entries edit reverts the drafted
+  days).
+- (M3) `ask()` composes `log: values.log` (the store's map) instead
+  of the draft → 4 red: the entries pin, the days pin, the
+  independence pin, the gated-flight pin (every log apply never
+  reaches the wire — the diff stays empty); the revisions pins stay
+  green.
+- (M4) the historyDraft/logDraft seeds dropped → 32/33 red (the
+  `seeded` gate never opens — no sections render at all; the one
+  survivor is the close-contract pin, which needs no rendered
+  sections; the D-317 M6 shape).
+- (M5) the template feeds the section from `store.values.log`
+  instead of `logDraft` → exactly the gated-flight pin (the fold
+  composes from the UNINSTALLED mid-flight map: the follow-up save
+  re-sends the stale entries and reverts the applied 50000).
+- (M6) the entries field wired with the days range (the prop
+  mix-up) → 4 red: the entries pin (999 applies, 100000 refuses —
+  the wrong range validates), the days pin (its entries arm), the
+  independence pin, the gated-flight pin.
+
+Checks, final tree, all exit 0, gated on the real exit codes: lint
+(0 errors; 14 warnings — all the tolerated one-component-per-file
+harness class in other tasks' files, measured identical on the base
+tree; none in the files this card touches), format:check (one
+prettier reflow of the new spec block after the first check flagged
+it), typecheck, test (1796 passed, 71 files; the base 1778/71,
+delta +18). No cargo — the diff touches no Rust file. Docs trued in
+the same change (rule 11): the DEV showcase's header comment and the
+`dev.showcase.settingsHint` string (Defaults/Backups/Scanning/Logs
+live; Updates stays skeleton until T-209); the window's and the
+section's header comments re-written for the live posture; the
+T-367-skeleton sentence about Logs' inert fields deleted. Catalog
+edits (all in `settings.json`, this card's family catalog): retired
+`error.historyRevisions`, `error.logEntries`, `error.logDays` — no
+keys added (the composed `error.numberRange` already serves all
+three fields). Readings and this battery in DECISIONS.md (T-208,
+D-328). Review rounds append to D-328 and the commit message by
+amend.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — 0×P0,
+0×P1, 0×P2, 3×P3; the reviewer verified the M4 one-component ruling
+(`git diff 885af24..HEAD -- src/components/settings/
+SettingNumberField.vue` empty; the only `type="number"` input in
+src/ is the shared field's), the retired keys (no `t('settings.error
+.historyRevisions'|...)` anywhere; the composed numberRange's params
+match the field's composition), the ranges (spec.md:388–389 ≡
+types.ts:75–77 ≡ mappers.ts:164–166, the window serving props from
+the one table), the serialized ask (one `store.save` call; the log
+compose reads the section's prop, never `store.values`), re-ran the
+settings suites (60/60) + typecheck + eslint + prettier exit 0, and
+replayed five falsifiability probes on a throwaway copy (M3/M2b/M5
+exactly the recorded sets; a broken min arm and a wrong table max
+each reddening the named pins); report /tmp/opencode/t-208/review-r1.md).
+The test audit passed all four checks. Dispositions (all TAKEN):
+
+- **P3-1 TAKEN (comment-only)** — the `seeded` doc comment still
+  said "the loading line hides on the first fold target that exists"
+  (the T-206/207 half-truth; the computed requires ALL five drafts
+  and the line binds `:hidden="seeded || store.loadFailed"`). FIX:
+  the comment re-trued ("hides once ALL five fold targets exist").
+  No source change → no mutation applies (the D-315 comment-only
+  precedent).
+- **P3-2 TAKEN (comment-only)** — the settled-read pin's comment
+  still said "the skeleton section renders the STORE's numbers"; the
+  five asserted inputs belong to the LIVE Backups/Scanning/Logs
+  sections. FIX: the comment re-worded; the assertions untouched.
+- **P3-3 TAKEN** — the parametric battery seeded `ref(10)` for every
+  row; for `logEntries` (min 1000) that seed is OUTSIDE the range,
+  so the refuse arms asserted against an out-of-range sentinel and
+  the initial in-range render was never exercised (harmless today —
+  no mount-time validation — but an ambiguous oracle if one were
+  added). FIX: the per-row seed is now
+  `Math.round((range.min + range.max) / 2)` — inside the range and
+  distinct from all four typed values for every row (1–200→101,
+  1–20→11, 10–1000→505, 1000–100000→50500, 7–3650→1829), the refuse
+  arms assert `model.value` stays at the seed (the DEF-001
+  previous-value arm against an in-range sentinel). An intermediate
+  `ref(range.min)` seed was REJECTED: typing min over a min seed is
+  the useModel swallow's no-change arm — the "min applies" pin could
+  not fail (the P2-2 tautology disease, D-322's record). The fixed
+  tree's mutation R1-M1 (the field's min arm broken: `<` → `<=`)
+  reddens exactly the five min-apply arms — one per row, the three
+  new Logs rows included (typing min → refused → the model stays at
+  the seed ≠ min); the max and refuse arms stay green.
+
+Review round 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 1×P3; the reviewer ran the settings
+suites and the checks green, verified the M4 one-component ruling,
+the retired keys' liveness, the one-table ranges, the round-1 fixes
+present and correct (P3-3's seed arithmetic confirmed for all five
+ranges — 101/11/505/50500/1829, in-range and distinct from every
+typed arm), the +18 delta exact, the test audit's four checks PASS,
+and did not re-raise any round-1 finding; report
+/tmp/opencode/t-208/review-r2.md). The single finding:
+
+- **P3-1 TAKEN as the recorded reading (confidence low, the
+  reviewer's own "not a defect today")** — the two new fold targets
+  are deliberately asymmetric: `logDraft` is the whole object (a
+  future log member rides along), `historyDraft` the scalar, and
+  `ask()` reconstructs the history group as
+  `{ maxRevisions: historyDraft.value }`; if the schema ever grew a
+  second `history` member, every window save would compose the group
+  without it and `toChanges` would write its removal. The posture is
+  the RECORDED reading 1 (the single-member group drafts as the
+  scalar — the backupDraft posture, T-207's accepted shape), and the
+  reviewer's proposed spread (`{ ...values.history, maxRevisions }`)
+  is DECLINED with cause: composing any group member from the
+  STORE'S MAP is the D-304 async-twin hazard itself — a fold that
+  lands mid-flight would spread the un-installed map and revert the
+  sibling the in-flight save is carrying (this card's M5/M3
+  reproduce the shape). The honest future move when the schema grows
+  is the whole-object draft (the logDraft posture: seed
+  `{ ...store.values.history }` at mount, install the whole group),
+  not a mid-flight spread — recorded here as the future card's
+  shape; no code change today (`Settings['history']` has exactly one
+  member, so the hazard is unreachable), and a mutation cannot apply
+  to a no-change disposition (the D-322 round-2 message-only
+  precedent).

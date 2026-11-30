@@ -45,18 +45,19 @@ export type AppSettingsResult = 'close'
 // - THE DRAFTS (the fold targets, one per EDITABLE group): seeded
 //   once per opening from the opening read's answer — the defaults
 //   group (T-206), the Backups retention scalar and the Scanning
-//   group (T-207) — then each section folds its emissions into its
-//   draft (the M4 field holds the typed text locally and emits only
-//   valid values; the Scanning section folds whole scan groups). The
-//   drafts exist because consecutive control changes across an
-//   in-flight save must not lose changes (the D-304 same-tick
-//   caveat's async twin): the fold lands synchronously, each commit
-//   saves the WHOLE drafted map. ONE serialized loop serves all
-//   three groups — a per-section loop would race two `settings_set`
-//   writes, which the serialization exists to prevent. The number
-//   fields' §6.5 ranges come from the imported `settingNumberRanges`
-//   table — never the DEV seed (the T-212 boundary; D-284's recorded
-//   purpose for the range table).
+//   group (T-207), the history scalar and the log group (T-208) —
+//   then each section folds its emissions into its draft (the M4
+//   field holds the typed text locally and emits only valid values;
+//   the Scanning section folds whole scan groups, the Logs section
+//   whole log pairs). The drafts exist because consecutive control
+//   changes across an in-flight save must not lose changes (the
+//   D-304 same-tick caveat's async twin): the fold lands
+//   synchronously, each commit saves the WHOLE drafted map. ONE
+//   serialized loop serves all five groups — a per-section loop
+//   would race two `settings_set` writes, which the serialization
+//   exists to prevent. The number fields' §6.5 ranges come from the
+//   imported `settingNumberRanges` table — never the DEV seed (the
+//   T-212 boundary; D-284's recorded purpose for the range table).
 //
 // - APPLY-ON-CHANGE, SERIALIZED: one save in flight for the WHOLE
 //   window; a fold during flight marks a pending convergence, and
@@ -77,10 +78,9 @@ export type AppSettingsResult = 'close'
 //   truth, see the opening load above), and this window never calls
 //   hide() programmatically (no stale-tail hazard).
 //
-// - THE OTHER SECTIONS stay the T-367 skeleton (T-208/T-209's cards)
-//   with their value props re-plugged from the store's settled
-//   values — Logs' number fields keep the clean error state (null):
-//   their range-error arm is T-208's card.
+// - THE UPDATES SECTION stays the T-367 skeleton (T-209's card): its
+//   checkbox keeps the store's settled value inertly (the D-317
+//   re-plug posture — the field is display-only until that card).
 //
 // DEF-005 needs no code: the UI provides no path from the defaults
 // section that mutates existing projects — the section's writes go
@@ -142,6 +142,8 @@ onMounted(async () => {
       maxDepth: store.values.scan.maxDepth,
       excludeNames: [...store.values.scan.excludeNames],
     }
+    historyDraft.value = store.values.history.maxRevisions
+    logDraft.value = { ...store.values.log }
   }
 })
 
@@ -179,10 +181,29 @@ const backupDraft = ref<number | null>(null)
  */
 const scanDraft = ref<Settings['scan'] | null>(null)
 
-/** Whether every draft has seeded (the loading line hides on the
- * first fold target that exists; the sections render on all three). */
+/**
+ * The History fold target: the drafted revisions limit (T-208) — the
+ * single-member history group's scalar (the backupDraft posture).
+ */
+const historyDraft = ref<number | null>(null)
+
+/**
+ * The Log fold target: the drafted log group (T-208) — the entries
+ * and days limits fold here synchronously, so consecutive edits
+ * across an in-flight save never compose from a stale map (the same
+ * D-304 async-twin hazard the scan draft guards).
+ */
+const logDraft = ref<Settings['log'] | null>(null)
+
+/** Whether every draft has seeded (the loading line hides once ALL
+ * five fold targets exist; the sections render on all five). */
 const seeded = computed(
-  () => defaultsDraft.value !== null && backupDraft.value !== null && scanDraft.value !== null,
+  () =>
+    defaultsDraft.value !== null &&
+    backupDraft.value !== null &&
+    scanDraft.value !== null &&
+    historyDraft.value !== null &&
+    logDraft.value !== null,
 )
 
 /**
@@ -220,7 +241,9 @@ async function ask(): Promise<void> {
         values === null ||
         defaultsDraft.value === null ||
         backupDraft.value === null ||
-        scanDraft.value === null
+        scanDraft.value === null ||
+        historyDraft.value === null ||
+        logDraft.value === null
       ) {
         return
       }
@@ -229,6 +252,8 @@ async function ask(): Promise<void> {
         default: defaultsDraft.value,
         backup: { retention: backupDraft.value },
         scan: scanDraft.value,
+        history: { maxRevisions: historyDraft.value },
+        log: logDraft.value,
       }
       // The convergence skip: the store's own diff walk — an empty
       // diff is a no-op ask (a fold that converged back onto the
@@ -258,6 +283,18 @@ async function commitBackup(retention: number): Promise<void> {
 /** Folds the Scanning section's group into its draft and asks. */
 async function commitScan(next: Settings['scan']): Promise<void> {
   scanDraft.value = next
+  await ask()
+}
+
+/** Folds the Logs section's revisions limit into its draft and asks. */
+async function commitHistory(maxRevisions: number): Promise<void> {
+  historyDraft.value = maxRevisions
+  await ask()
+}
+
+/** Folds the Logs section's log group into its draft and asks. */
+async function commitLog(next: Settings['log']): Promise<void> {
+  logDraft.value = next
   await ask()
 }
 
@@ -301,6 +338,8 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<AppSettingsRes
             defaultsDraft !== null &&
             backupDraft !== null &&
             scanDraft !== null &&
+            historyDraft !== null &&
+            logDraft !== null &&
             store.values !== null
           "
         >
@@ -316,15 +355,13 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<AppSettingsRes
             @commit="commitScan"
           />
           <SettingsLogsSection
-            :revisions="store.values.history.maxRevisions"
+            :revisions="historyDraft"
             :revisions-range="settingNumberRanges.historyRevisions"
-            :revisions-error="null"
-            :log-entries="store.values.log.maxEntries"
+            :log="logDraft"
             :log-entries-range="settingNumberRanges.logEntries"
-            :log-entries-error="null"
-            :log-days="store.values.log.maxDays"
             :log-days-range="settingNumberRanges.logDays"
-            :log-days-error="null"
+            @commit-revisions="commitHistory"
+            @commit-log="commitLog"
           />
           <SettingsUpdatesSection :check-on-start="store.values.update.checkOnStart" />
         </template>

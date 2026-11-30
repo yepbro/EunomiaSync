@@ -2,10 +2,9 @@
 // DEV showcase (T-206): the REAL app Settings window in the gallery —
 // mounted the way App.vue mounts it (the shell-local owner, the void
 // payload). The window reads the settings store, so the gallery shows
-// the §6.5 map over the mock IPC, the Defaults/Backups/Scanning
-// sections apply their changes live (T-206/T-207), and the
-// Logs/Updates sections stay the skeleton until their cards
-// (T-208/T-209).
+// the §6.5 map over the mock IPC, the Defaults/Backups/Scanning/Logs
+// sections apply their changes live (T-206/T-207/T-208), and the
+// Updates section stays the skeleton until its card (T-209).
 import { useI18n } from 'vue-i18n'
 import AppSettingsDialog from '../../components/settings/AppSettingsDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
