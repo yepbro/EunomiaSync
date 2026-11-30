@@ -9,10 +9,12 @@
 //!
 //! under the data directory (§5.5). This module builds those strings
 //! — and the one layout-string → OS-path transformation below
-//! ([`backup_os_path`]). That helper is still pure: no file is read,
-//! written or even stat'ed here (core does no I/O, DECISIONS.md
-//! D-006/D-017) — `eunomia-fs` does the BKP-005/BKP-010 copying and
-//! checking.
+//! ([`backup_os_path`]). That helper is still pure — no file is
+//! read, written or even stat'ed here (core does no I/O,
+//! DECISIONS.md D-006/D-017) — but no longer total: it refuses a
+//! layout whose pieces are not plain names with a typed error
+//! before any caller can touch a file (D-349) — `eunomia-fs` does
+//! the BKP-005/BKP-010 copying and checking.
 //!
 //! # SEC-006: what a backup path is allowed to be built from
 //!
@@ -120,7 +122,8 @@
 //! RELATIVE layout with `/` separators, a spec string — not an OS
 //! path value; the OS path exists only through [`backup_os_path`],
 //! the one component-wise join under a data directory (the D-236
-//! ruling: an on-disk path is the OS's own spelling), and the
+//! ruling: an on-disk path is the OS's own spelling) whose gate
+//! refuses escape-bearing layouts before the join (D-349), and the
 //! callers own the SEC-007 rights and every file effect.
 //!
 //! # Examples
@@ -156,7 +159,7 @@
 //! );
 //! ```
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use thiserror::Error;
 
@@ -220,14 +223,17 @@ pub struct BackupTime {
 /// A backup name input this module refuses (spec §7.6/§13; the
 /// rulings of DECISIONS.md D-080).
 ///
-/// One variant per gate — the project ID that is not path-safe and
-/// the SHA-256 that is not the 64-character lowercase hex form.
-/// These are data conditions, not broken invariants: the ID crosses
+/// One variant per gate — the project ID that is not path-safe, the
+/// SHA-256 that is not the 64-character lowercase hex form, the
+/// stored cell that does not spell the §5.5 layout (the
+/// export-name grammar), and the layout whose pieces are not plain
+/// names (the path-safety gate of [`backup_os_path`], D-349). These
+/// are data conditions, not broken invariants: the ID crosses
 /// from an opaque TEXT column (D-042: core never validates the
-/// UUIDv7 form) and the digest from a hashing step, so this module
-/// checks them at the only boundary they have. The command layer
-/// maps them to §8 codes in a later task (D-062's precedent: no
-/// `AppError` in core).
+/// UUIDv7 form), the digest from a hashing step, and the stored
+/// layout from the database, so this module checks them at the only
+/// boundary they have. The command layer maps them to §8 codes in a
+/// later task (D-062's precedent: no `AppError` in core).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BackupNameError {
     /// The project ID is empty, or carries a character outside
@@ -257,6 +263,19 @@ pub enum BackupNameError {
         "backup path {value:?} is not a backup copy name (backups/<dir>/<file>.<stamp>.<hash8>.bak)"
     )]
     NotABackupLayout {
+        /// The offending path string.
+        value: String,
+    },
+    /// The stored layout carries a component the OS's path resolution
+    /// could read as a parent step, a root, a drive/UNC prefix, or a
+    /// platform separator — the layout→OS conversion
+    /// ([`backup_os_path`]) refuses it instead of building a path
+    /// that resolves outside the data directory's tree (D-349).
+    #[error(
+        "backup path {value:?} is not path-safe (a component is a parent step, a root, \
+         a prefix, or a platform separator)"
+    )]
+    UnsafeLayout {
         /// The offending path string.
         value: String,
     },
@@ -658,26 +677,78 @@ pub fn export_suggested_name(backup_path: &str) -> Result<String, BackupNameErro
 /// spellings a corrupt or hand-edited cell can carry) replaces
 /// everything but the base's prefix — so a parsed piece could aim
 /// the caller's `remove_file`/read OUTSIDE the data directory (the
-/// round-1 review's P0; the retention deletion guard additionally
-/// refuses such pieces at its own surface). Raw appends cannot
-/// re-root: every byte lands inside `data_dir`'s tree.
+/// D-264 round-1 review's P0; the retention deletion guard
+/// additionally refuses such pieces at its own surface). Raw appends
+/// cannot RE-ROOT the base — but they cannot stop a `..` piece from
+/// WALKING the joined path up and out of the data directory once the
+/// OS resolves it, the one escape the raw-append design left open
+/// (the Kimi review's P0, D-349). The gate below closes it: the
+/// layout's pieces are validated BEFORE one byte is appended, and
+/// the guarantee is COMPONENT-BASED — no accepted layout carries a
+/// piece std's parser reads as a parent step, a root, a prefix, or
+/// a separator, so no `..`/`\`/root/prefix byte ever reaches the
+/// append loop. It is deliberately NOT an emulation of the OS's own
+/// full path normalization (see the boundary note below).
 ///
-/// The transformation is total and pure: no component is validated
-/// here and no file is touched — the layout grammar's gates stay at
-/// the callers, where they already sit (the builders' SEC-006
-/// charsets, the retention deletion guard, the export's
-/// `export_suggested_name` validation). For the builders' relative
-/// layouts on Unix the result is byte-identical to the old one-shot
-/// join (`/` is native there; the literal-oracle test pins it); a
-/// layout with a LEADING `/` — never a builder output, the one
-/// corrupt-cell shape with no pre-join gate except the retention's —
-/// is deliberately NEUTRALIZED by the raw append (it stays inside
-/// the data directory where the old join re-rooted to it): the one
-/// conscious corrupt-cell change, safer in the safe direction,
-/// recorded in D-264. The `#[cfg(windows)]` unit test pins the
+/// The gate refuses a layout whose pieces are not plain names: a
+/// `..` piece (the parent step), a leading `/` (the root marker), a
+/// piece that parses as more than one component or as a root or
+/// drive prefix (std's own piece parser —
+/// `Path::new(piece).components()` must be exactly one `Normal`
+/// component; the drive-RELATIVE spelling `C:victim.bak` is caught
+/// on the platform that parses it and stays a legal Unix filename
+/// on the other, where it cannot escape the raw appends), and a
+/// piece containing `\` (a separator on Windows, refused on BOTH
+/// platforms — the house platform-independent rule the retention
+/// piece gate and the export grammar already spell; this is why the
+/// `\`-bearing root/UNC spellings are refused everywhere, never
+/// "legal filenames" anywhere). The
+/// working odd shapes stay accepted: a mid-path `.` and empty pieces
+/// (doubled separators) resolve to the same in-tree file (D-264's
+/// behavior-preservation posture, pinned by the retention piece-gate
+/// test). For the builders' relative layouts on Unix the result is
+/// byte-identical to the old one-shot join (`/` is native there; the
+/// literal-oracle test pins it). A layout with a LEADING `/` — never
+/// a builder output — is now the typed refusal: D-264's raw append
+/// had neutralized it inside the data directory, and this task's fix
+/// (D-349) supersedes that posture with the refusal, the stricter of
+/// the two safe directions. The `#[cfg(windows)]` unit test pins the
 /// native spelling itself, and its teeth are the Windows CI legs
 /// (D-236's stated boundary: on Unix the two forms agree byte for
 /// byte, which is exactly why Linux never saw the bug).
+///
+/// The stated boundary (the round-1 review's P2, narrowed here to
+/// what the gate proves): Windows' own path normalization goes
+/// FURTHER than std's component parser — it strips trailing periods
+/// and spaces from a path's FINAL component (a `.. ` piece trims to
+/// `..`, addressing the data directory's parent) and redirects the
+/// legacy device names (`NUL`, `CON`, …) out of the file namespace.
+/// Those shapes pass this gate (std reads `.. ` as one `Normal`
+/// component, and `NUL.bak` is a plain piece even to the retention
+/// guard), but they are not builder output and they carry no FILE
+/// target: the parent is a directory (`is_file` answers false, the
+/// dedup probe drops the digest, `remove_file` fails), a device
+/// name addresses no arbitrary file, and a trailing dot or space on
+/// the final piece cannot coexist with the `.bak` suffix the export
+/// grammar and the retention guard both require — so the gated
+/// sites never accept one. The component-based guarantee above is
+/// the helper's whole claim; an OS-normalization emulation would be
+/// a second, platform-gated grammar this module does not own.
+///
+/// The transformation is pure (no file is read, written or even
+/// stat'ed — D-006/D-017) but no longer total: the layout grammar's
+/// gates stay at the callers where they already sit (the builders'
+/// SEC-006 charsets, the retention deletion guard, the export's
+/// `export_suggested_name` validation), and this helper's own gate is
+/// the layer UNDER them all — the one a caller cannot forget, because
+/// it refuses before the join instead of trusting the caller's gate.
+///
+/// # Errors
+///
+/// [`BackupNameError::UnsafeLayout`] when the layout carries a
+/// component the OS's path resolution could read as a parent step, a
+/// root, a drive/UNC prefix, or a platform separator — refused before
+/// any path is built.
 ///
 /// # Examples
 ///
@@ -689,7 +760,8 @@ pub fn export_suggested_name(backup_path: &str) -> Result<String, BackupNameErro
 ///     Path::new("/data"),
 ///     "backups/0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d__my-project/\
 ///      AGENTS.md.20261119T103000123Z.d2a2446b.bak",
-/// );
+/// )
+/// .unwrap();
 /// // The layout's three components under the data directory, one
 /// // piece each:
 /// assert_eq!(path.strip_prefix("/data").unwrap().components().count(), 3);
@@ -697,9 +769,57 @@ pub fn export_suggested_name(backup_path: &str) -> Result<String, BackupNameErro
 ///     path.file_name().unwrap(),
 ///     "AGENTS.md.20261119T103000123Z.d2a2446b.bak",
 /// );
+/// // A layout whose components would walk out of the tree is the
+/// // typed refusal, never a path:
+/// assert!(
+///     backup_os_path(Path::new("/data"), "backups/../../escape.bak").is_err()
+/// );
 /// ```
-#[must_use]
-pub fn backup_os_path(data_dir: &Path, backup_path: &str) -> PathBuf {
+pub fn backup_os_path(data_dir: &Path, backup_path: &str) -> Result<PathBuf, BackupNameError> {
+    // The gate (D-349), one refusal for the whole class: the layout
+    // must not carry the root marker, and every '/'-piece must be
+    // one plain name. Checked BEFORE any byte is appended, so no
+    // caller can reach a file operation with a path that resolves
+    // outside the data directory's tree — the phase-2 dedup probe
+    // has no pre-join grammar gate of its own (D-264's census), and
+    // it is the site a corrupt cell used to reach unvalidated.
+    let refuse = || BackupNameError::UnsafeLayout {
+        value: backup_path.to_owned(),
+    };
+    // A leading '/' is the root component: the raw append would
+    // neutralize it inside the tree (D-264's posture), but the gate
+    // refuses it outright (D-349's ruling — the stricter safe
+    // direction).
+    if backup_path.starts_with('/') {
+        return Err(refuse());
+    }
+    for piece in backup_path.split('/') {
+        // The working odd shapes (D-264's behavior preservation): a
+        // mid-path `.` and an empty piece (a doubled separator)
+        // resolve to the same in-tree file, and the retention
+        // piece-gate test pins those cells pruned with in-tree
+        // targets.
+        if piece.is_empty() || piece == "." {
+            continue;
+        }
+        // `\` is a separator on Windows and smuggles components
+        // there (`..\victim.bak`); refused on BOTH platforms — the
+        // house platform-independent rule (the retention piece gate
+        // and the export grammar spell it too).
+        if piece.contains('\\') {
+            return Err(refuse());
+        }
+        // One plain name, read by std's own parser (the platform
+        // facts stay behind its gate, rule 3): a first component
+        // that is not `Normal` — a `..` piece walks up out of the
+        // tree, a root or a drive/UNC prefix (`C:victim.bak`) is an
+        // address, not a name — or a second component (a
+        // multi-component piece) is the refusal.
+        let mut parsed = Path::new(piece).components();
+        if !matches!(parsed.next(), Some(Component::Normal(_))) || parsed.next().is_some() {
+            return Err(refuse());
+        }
+    }
     // Raw appends only: `OsString::push` copies bytes without ever
     // parsing them, so no piece can re-root the base the way a
     // `PathBuf::push` of the piece would (std: an absolute piece
@@ -715,7 +835,7 @@ pub fn backup_os_path(data_dir: &Path, backup_path: &str) -> PathBuf {
         os_path.push(std::path::MAIN_SEPARATOR_STR);
         os_path.push(piece);
     }
-    PathBuf::from(os_path)
+    Ok(PathBuf::from(os_path))
 }
 
 /// The §5.5 layout's root component — the first piece of every path
@@ -1767,7 +1887,8 @@ mod tests {
         // native on Unix, so this pins the T-393 migration's
         // behavior preservation. The oracle is the spec literal,
         // never the implementation's own composition.
-        let path = backup_os_path(Path::new("/data"), &canonical_layout());
+        let path = backup_os_path(Path::new("/data"), &canonical_layout())
+            .expect("the builder's own layout passes the gate");
         assert_eq!(
             path.to_str().unwrap(),
             "/data/backups/0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d__my-project/\
@@ -1783,7 +1904,8 @@ mod tests {
         // survive into the string form (the one-shot join's exact
         // defect; this test's teeth are the Windows CI legs, since
         // on Unix the two forms agree byte for byte).
-        let path = backup_os_path(Path::new(r"C:\data"), &canonical_layout());
+        let path = backup_os_path(Path::new(r"C:\data"), &canonical_layout())
+            .expect("the builder's own layout passes the gate");
         let text = path.to_str().unwrap();
         assert!(
             !text.contains('/'),
@@ -1793,31 +1915,136 @@ mod tests {
     }
 
     #[test]
-    fn the_raw_appends_cannot_re_root_even_a_hostile_layout() {
-        // The round-1 review's P0, pinned at the helper itself: the
-        // pieces are appended RAW (`OsString::push` never parses),
-        // so even a layout a caller failed to gate cannot lift the
-        // path out of the data directory. A parsed push of these
-        // pieces WOULD: an absolute piece replaces the base, a rooted
-        // or prefixed piece replaces everything but the base's prefix
-        // (on Windows: `\victim.bak`, `C:\victim.bak`,
-        // `\\server\share\victim.bak`) — the first arm of this battery
-        // reddened the old `PathBuf::push` implementation on Unix
-        // already (push("/etc/…") re-roots there too), the rest are
-        // the Windows spellings whose teeth are the Windows CI legs.
-        let data_dir = Path::new("/data");
-        for layout in [
+    fn a_layout_that_would_escape_the_data_dir_is_the_typed_refusal() {
+        // D-349's P0, pinned at the helper itself: a `..` piece
+        // walks the joined path up OUT of the data directory once
+        // the OS resolves it — the one escape the raw-append design
+        // (D-264) left open, because raw appends cannot re-ROOT but
+        // cannot stop a parent step either. The gate refuses the
+        // whole class before one byte is appended, and every arm
+        // here is refused on BOTH platforms (the Windows-only
+        // prefix spellings get their own cfg(windows) pin below —
+        // on Unix a `C:victim.bak` piece is a legal filename that
+        // cannot escape):
+        // - the parent step, in every position — a leading piece
+        //   (`../victim.bak`, the shape an attacker tries first),
+        //   mid-layout, and the trailing piece;
+        // - the leading root marker;
+        // - the backslash-bearing spellings — `\` is a separator
+        //   only on Windows, but the rule is platform-independent
+        //   (the retention piece gate and the export grammar spell
+        //   it cross-platform already).
+        for hostile in [
+            "../victim.bak",
+            "..",
+            "backups/../../victim.bak",
+            "backups/..",
+            "backups/../dir/victim.bak",
             "/etc/victim.bak",
             "backups/C:\\victim.bak",
             "backups/\\victim.bak",
             "backups/\\\\server\\share\\victim.bak",
+            "backups/..\\victim.bak",
+            "backups/dir\\victim.bak",
         ] {
-            let path = backup_os_path(data_dir, layout);
-            assert!(
-                path.starts_with(data_dir),
-                "the layout {layout:?} re-rooted the path to {path:?}"
+            assert_eq!(
+                backup_os_path(Path::new("/data"), hostile),
+                Err(BackupNameError::UnsafeLayout {
+                    value: hostile.to_owned()
+                }),
+                "the hostile layout {hostile:?} was not the typed refusal"
             );
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_drive_relative_piece_is_the_typed_refusal() {
+        // The one refusal class Unix cannot see: `C:victim.bak` is
+        // a legal Unix filename (a Normal component that cannot
+        // escape the raw appends), but on Windows std parses the
+        // piece's own start as a drive prefix — an address, not a
+        // name. This pin's teeth are the Windows CI legs, the
+        // D-236/D-264 boundary posture for platform facts.
+        assert_eq!(
+            backup_os_path(Path::new(r"C:\data"), "backups/C:victim.bak"),
+            Err(BackupNameError::UnsafeLayout {
+                value: "backups/C:victim.bak".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn a_drive_relative_piece_stays_a_legal_unix_filename() {
+        // The Unix half of the same boundary (the windows pin's
+        // counterpart, the round-2 review's P3): `C:victim.bak` is
+        // one plain `Normal` component to Unix's parser — accepted,
+        // raw-appended, in-tree (the drive prefix is parsed only on
+        // Windows). Pinned so a future cross-platform "hardening"
+        // over colons cannot silently change the retention site's
+        // answer for such cells — each side of a platform boundary
+        // carries its own tripwire (the D-236/D-264 posture).
+        let path = backup_os_path(Path::new("/data"), "backups/C:victim.bak")
+            .expect("a drive-relative piece is a plain Unix name");
+        assert!(
+            path.starts_with("/data"),
+            "the drive-relative piece left the data dir: {path:?}"
+        );
+    }
+
+    #[test]
+    fn the_working_odd_shapes_stay_accepted_in_tree() {
+        // D-264's behavior preservation, carried into the gate: a
+        // mid-path `.` and doubled separators resolve to the same
+        // in-tree file the old one-shot join addressed, and the
+        // retention piece-gate test pins those cells PRUNED with
+        // in-tree targets — so the gate must keep accepting them
+        // (D-349's reading). The empty layout stays accepted too:
+        // degenerate, not escape-bearing, and every caller's
+        // observable answer is unchanged (a not-a-file probe, the
+        // same bytes the total helper produced).
+        for odd in ["backups//dir/file.bak", "backups/./file.bak", ""] {
+            let path = backup_os_path(Path::new("/data"), odd)
+                .unwrap_or_else(|error| panic!("the odd shape {odd:?} was refused: {error}"));
+            assert!(
+                path.starts_with("/data"),
+                "the odd shape {odd:?} left the data dir: {path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_unsafe_layout_refusal_names_the_shape_it_wants() {
+        // The Display line the command layer logs at the boundary.
+        let error = BackupNameError::UnsafeLayout {
+            value: "backups/../../escape.bak".to_owned(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "backup path \"backups/../../escape.bak\" is not path-safe (a component is \
+             a parent step, a root, a prefix, or a platform separator)"
+        );
+    }
+
+    #[test]
+    fn a_multimegabyte_hostile_cell_is_the_typed_refusal() {
+        // Rule 6: the cell is untrusted database TEXT, and the gate
+        // walks it once — `split('/')`, then one `contains` and one
+        // std piece-parse per piece, no allocation before the
+        // refusal's own value. The maximal-work shape is a climb
+        // whose parent step sits at the very END of a multi-megabyte
+        // run of plain pieces: every byte of the cell is read before
+        // the refusal fires (the `library_validators` large-input
+        // test's shape, 131_073-unit input and up).
+        let cell = format!("{}..", "a/".repeat(1_048_576));
+        assert_eq!(
+            backup_os_path(Path::new("/data"), &cell),
+            Err(BackupNameError::UnsafeLayout {
+                value: cell.clone()
+            }),
+            "the multimegabyte climb was not the typed refusal"
+        );
     }
 
     #[test]
@@ -1830,7 +2057,8 @@ mod tests {
         // composition).
         let layout = canonical_layout();
         let data_dir = Path::new("/data");
-        let path = backup_os_path(data_dir, &layout);
+        let path =
+            backup_os_path(data_dir, &layout).expect("the builder's own layout passes the gate");
         let relative = path
             .strip_prefix(data_dir)
             .expect("the OS path starts at the data directory");

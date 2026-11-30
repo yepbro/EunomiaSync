@@ -846,6 +846,122 @@ fn a_source_matching_the_last_copy_dedups_into_the_existing_record() {
     );
 }
 
+#[test]
+fn a_climbing_corrupt_cell_neither_probes_outside_nor_false_dedups() {
+    // D-349's caller-level regression, through the phase's real
+    // entry: the dedup probe is the one layout→OS site with no
+    // pre-join grammar gate (D-264's census), so a tampered
+    // `backup_path` cell — "backups/../../…" — reached the OS as a
+    // path resolving OUTSIDE the data directory: an `is_file` probe
+    // at an arbitrary location, and a digest match against the
+    // escaped file answered `Deduplicated`, suppressing the
+    // mandatory backup before phase 3's write (the data-loss half
+    // of the P0). The escape is planted for REAL: a file with the
+    // source's exact bytes sits exactly where the unvalidated join
+    // resolves — one level above the data directory, inside the
+    // temp root — and the seeded record's digest matches it, the
+    // exact bait a false dedup would take. The helper's typed
+    // refusal makes the probe answer "not a dedup target": the
+    // digest is dropped and the copy is made for real, inside the
+    // data directory's own tree.
+    let (temp, app, repos) = phase2_app();
+    let (project, repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &project, "Be brief.");
+    let target = repo.join("AGENTS.md");
+    fs::write(&target, b"abc").expect("writing the fixture must work");
+    let resolved =
+        eunomia_fs::paths::canonicalize(&target).expect("the fixture target must canonicalize");
+    let source_path = resolved
+        .to_str()
+        .expect("the canonical path is UTF-8")
+        .to_owned();
+
+    // The data directory is its own subfolder of the temp root, so
+    // the climb lands one level above it — outside the data
+    // directory, inside the temp root, never in the OS's shared
+    // temporary areas. The `backups` tree inside it exists BEFORE
+    // the run, the way a real data root with backup history does:
+    // the kernel resolves the climb component by component, so a
+    // missing `backups` folder would ENOENT the probe before it
+    // ever reached the planted file (the falsifiability lesson of
+    // this test's first draft — the mutation run caught it).
+    let data_dir = temp.path().join("data");
+    fs::create_dir_all(data_dir.join("backups"))
+        .expect("the data directory's backups root must be creatable");
+    let corrupt_cell = "backups/../../escaped.bak";
+    fs::write(temp.path().join("escaped.bak"), b"abc")
+        .expect("planting the escaped file must work");
+    seed_earlier_record(&app, &project, &source_path, corrupt_cell);
+
+    let phase1 = preflight_ok(&app);
+    let outcome = run_phase2(&app, &phase1, &data_dir).expect("phase 2 must succeed");
+
+    // No false dedup: the outcome is a REAL creation...
+    let BackupFact::Created(copy) = &outcome.backups[0].1 else {
+        panic!(
+            "the climbing cell must not dedup, got {:?}",
+            outcome.backups[0].1
+        );
+    };
+    // ...and the probe outside the tree never paid off: the data
+    // directory's tree holds exactly the fresh builder-spelled copy
+    // — the planted file is not in it, and no path the phase built
+    // addresses anything outside the tree.
+    assert_eq!(
+        every_copy(&data_dir),
+        vec![copy.path.clone()],
+        "the fresh copy is the tree's only copy"
+    );
+    // The planted file outside the data directory is untouched.
+    assert_eq!(
+        fs::read(temp.path().join("escaped.bak")).expect("the planted file must stay readable"),
+        b"abc",
+        "nothing outside the data directory was touched"
+    );
+    // The run's record documents the FRESH copy, not the corrupt
+    // cell — the climb is history, not the pair's answer.
+    let records = records_of(&app, &phase1.run_id);
+    assert_eq!(records.len(), 1, "exactly the fresh copy's record");
+    assert_eq!(records[0].backup_path, copy.relative_path);
+    // And the pair's checked copy after the run is the fresh one
+    // (the newer `ok` row wins the lookup), never the planted
+    // escape.
+    let still_checked = tauri::async_runtime::block_on(database_of(&app).run({
+        let project = project.clone();
+        let source_path = source_path.clone();
+        move |tx| {
+            eunomia_store::backup_records::last_checked(tx, &project, &source_path).map_err(
+                |error| {
+                    let mut app_error = AppError::new(ErrorCode::DbLocked);
+                    app_error.details = Some(ErrorDetails {
+                        os_code: None,
+                        os_kind: Some("LookupRecord".to_owned()),
+                        os_message: Some(error.to_string()),
+                    });
+                    app_error
+                },
+            )
+        }
+    }))
+    .expect("the dedup lookup must work");
+    assert_eq!(
+        still_checked.map(|checked| (checked.sha256_hex, checked.backup_path)),
+        Some((ABC_DIGEST.to_owned(), copy.relative_path.clone())),
+        "the corrupt cell is no longer the pair's answer"
+    );
+    // The target is untouched.
+    assert_eq!(
+        fs::read(&target).expect("reading the target back must work"),
+        b"abc"
+    );
+}
+
 // ---- the abort path (§9.4 phase 2 step 2) -----------------------------
 
 /// Seeds the pair's earlier checked-copy RECORD through the store's

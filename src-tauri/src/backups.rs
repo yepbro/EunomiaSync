@@ -381,13 +381,20 @@ where
     let suggested = export_suggested_name(&record.backup_path).map_err(backup_name_to_app_error)?;
 
     // The copy's file, spelled by the shared helper (component by
-    // component — the OS's own spelling, D-236). A path that cannot
+    // component — the OS's own spelling, D-236). The helper's gate
+    // folds into the same corrupt-cell refusal one line above: a
+    // layout that would resolve outside the data directory is the
+    // typed refusal, never a path to read (D-349) — a belt under
+    // the grammar gate, which already refuses every escape shape a
+    // stored cell can spell (the grammar's three components bar
+    // `..`, separators and the root outright). A path that cannot
     // be read at all — gone, or refused by the OS — is the
     // source-missing refusal with the OS facts attached (§10's row:
     // the export is refused, the record keeps its stored status;
     // `ok` is the honest cell while §10's future detection owns
     // flipping it).
-    let copy_path = backup_os_path(&data_dir, &record.backup_path);
+    let copy_path =
+        backup_os_path(&data_dir, &record.backup_path).map_err(backup_name_to_app_error)?;
     let bytes = std::fs::read(&copy_path)
         .map_err(|source| source_read_refusal(&copy_path, &source, record.status))?;
 

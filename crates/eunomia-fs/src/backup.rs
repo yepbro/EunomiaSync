@@ -321,7 +321,10 @@ pub struct BackupTarget<'a> {
 /// # Errors
 ///
 /// - [`BackupError::NameFailed`]: the builders refused an input (the
-///   project-ID gate or the digest shape) — nothing was created.
+///   project-ID gate or the digest shape), or the layout→OS join
+///   refused the built layout's pieces (D-349's gate — unreachable
+///   for a builder output, a belt under the builders) — nothing was
+///   created.
 /// - [`BackupError::FolderCreateFailed`]: the `backups` root or the
 ///   project folder could not be created (a missing data directory
 ///   included).
@@ -376,8 +379,13 @@ pub fn backup_target_file(target: &BackupTarget<'_>) -> Result<BackupOutcome, Ba
     // the journal's `Details::File` carries as "the copy's on-disk
     // path" (D-119/D-223), and the builders guarantee every
     // component of the layout is a single path-safe name (the ID
-    // gate, the slug's `[a-z0-9-]`, the enum file name).
-    let copy_path = backup_os_path(data_dir, &relative_path);
+    // gate, the slug's `[a-z0-9-]`, the enum file name), so the
+    // helper's own gate (D-349: the parent/root/prefix/separator
+    // refusal) is a belt under the builders here — mapped to the
+    // same `NameFailed` class the builders' own refusal takes, never
+    // a path that could leave the data directory.
+    let copy_path = backup_os_path(data_dir, &relative_path)
+        .map_err(|source| BackupError::NameFailed { source })?;
     ensure_backup_folders(data_dir, &copy_path)?;
 
     // Pass 2: the copy — fresh file, settled bytes; a partial write

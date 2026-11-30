@@ -56057,6 +56057,215 @@ full suite, 2124 green). Disposition: P3-1 TAKEN (this paragraph's
 falsification record now names the pins instead of raw counts and
 states the exact drain placement). No code or test change.
 
+### D-349 — T-396: `backup_os_path` refuses parent/root/prefix/separator layouts with a typed error — the `..` path-escape P0 — 2026-11-30
+
+Source: Kimi backend review, part 1 (eunomia-core), 2026-11-29 (the
+report file `/tmp/opencode/kimi-backend/report-part1.md` fell to the
+nightly `/tmp` cleanup; the task card carries the finding verbatim).
+The P0: `backup_os_path` (D-264) blocks absolute-path substitution
+through raw appends, but a `..` component walks the joined path UP and
+out of the data directory once the OS resolves it — the helper's own
+doc claim "every byte lands inside `data_dir`'s tree" was false with
+`..` in a piece. The unvalidated cell reached the phase-2 dedup probe
+(`src-tauri/src/sync_phase2.rs`, the one site D-264 recorded as having
+no pre-join grammar gate): an `is_file` probe outside the tree, and a
+digest match against the escaped file would answer `Deduplicated` —
+the mandatory backup before phase 3's write silently suppressed (data
+loss).
+
+Readings (written before the code, rule 1):
+
+- **The caller set is the card's "all callers", not the brief's three
+  src-tauri expressions.** Grep at the taking (2026-11-30) finds FIVE
+  production call expressions in four files — the D-264 census: the
+  `BackupCopy` constructor (`crates/eunomia-fs/src/backup.rs`), the
+  phase-2 dedup probe (`src-tauri/src/sync_phase2.rs`, two call
+  expressions), the retention prune target
+  (`crates/eunomia-store/src/backup_retention.rs`) and the export's
+  copy read (`src-tauri/src/backups.rs`). The two crates sites sit
+  outside the brief's zone enumeration but inside NO parallel task's
+  frozen zone (T-183/T-178: `src/**`; T-397: `snapshot.rs`,
+  `build_snapshot.rs`), a `Result`-returning helper cannot leave them
+  uncompilable, and the card's own fix text says "apply validation in
+  all callers" — all five are updated.
+- **The gate refuses four classes, allows the working odd shapes.**
+  Refused: a `..` piece (parent); a leading `/` (root); a piece that
+  is not ONE plain name when parsed (`Path::new(piece).components()`
+  must be a single `Normal` — this is std's own parser, so the
+  Windows drive-RELATIVE spelling is caught on Windows and stays a
+  legal Unix filename there, unable to escape the raw appends, while
+  the `\`-bearing root/UNC spellings are refused EVERYWHERE by the
+  separator class below: platform facts behind std's gate, rule 3);
+  a piece containing `\` (the platform-separator
+  class, refused CROSS-PLATFORM — the house platform-independent rule
+  the retention piece gate and the export grammar already spell). Kept
+  accepted: a mid-path `.` and empty pieces (doubled separators) —
+  D-264's behavior-preservation posture, pinned by the retention
+  piece-gate test (those cells prune with in-tree targets); refusing
+  them would change retention behavior. The empty layout string also
+  stays accepted (degenerate; every caller's observable answer is the
+  same as the old total helper's — a not-a-file probe and no escape).
+- **The leading-`/` corrupt-cell posture is superseded from
+  neutralization to refusal.** D-264's raw append kept a leading-`/`
+  layout inside the data directory; this card's fix text names root in
+  the refusal set, so the helper now refuses it with the typed error —
+  the same safe direction, one step stricter, and behavior-neutral at
+  every site in practice: retention and the export refused those cells
+  before the helper, and the probe's in-tree neutralization is exactly
+  the shape that must never answer `is_file` again.
+- **One typed variant, `BackupNameError::UnsafeLayout { value }`**
+  (the enum's house shape — a data condition carrying the offending
+  cell for Rust-side diagnostics; the command layer's envelope stays
+  class-only, SEC-008/§10, and no per-rule variants: no caller matches
+  per rule — see the next bullet). `#[must_use]` drops off the
+  function: the house pattern puts it on total functions only
+  (`project_slug`), never on the Result-returning ones
+  (`export_suggested_name`); `Result` is must-use already.
+- **The callers' Err semantics, site by site.** The phase-2 probe
+  folds `Err` into "no file": the digest is dropped, the fs operation
+  makes a fresh copy — a corrupt cell can no longer suppress the
+  mandatory backup (the data-loss half of the P0; and every
+  parent/root/prefix/separator spelling the finding named is now the
+  typed refusal before the probe, answering its "arbitrary existence
+  check" half — component-based, with the Windows normalization
+  boundary stated in the helper's docs and below in the round-1
+  disposition). The export maps it through the existing
+  class-only corrupt-cell envelope — unreachable in practice, a belt
+  under the grammar gate one line above (every escape shape fails
+  `export_suggested_name`'s §5.5 grammar first). The constructor folds
+  it into `BackupError::NameFailed` — unreachable, a belt under the
+  builders (their output is grammar-clean by construction). The
+  retention prune target maps it to `PathRejected::Escape` —
+  unreachable, a belt under the deletion guard, which refuses every
+  escape shape at its own surface before the join.
+
+Tests (the fix's own and the caller-level regression the card
+requires):
+
+- Unit (`backup_name.rs`): the refusal battery
+  `a_layout_that_would_escape_the_data_dir_is_the_typed_refusal`
+  (`..` in every position, the leading root, the `\`-bearing
+  Windows spellings — every arm platform-independent, each pinned to
+  the exact `UnsafeLayout` variant with the cell verbatim); the
+  `#[cfg(windows)]` `a_drive_relative_piece_is_the_typed_refusal`
+  (the one class Unix cannot see — `C:victim.bak` is a legal Unix
+  filename; teeth on the Windows CI legs, D-236's boundary posture);
+  `the_working_odd_shapes_stay_accepted_in_tree` (D-264's preserved
+  shapes: mid-path `.`, doubled separators, the empty layout);
+  `the_unsafe_layout_refusal_names_the_shape_it_wants` (the Display
+  line); the three pre-existing OS-path tests grew their `expect`s.
+  The doc test grew the refusal arm.
+- Caller-level regression (the card's "through a REAL caller"):
+  `sync_phase2_tests::a_climbing_corrupt_cell_neither_probes_outside_
+nor_false_dedups` — the phase's real entry over a real repo, a real
+  `ok` record whose cell is `backups/../../escaped.bak` with the
+  source's own digest, and the escape target planted for REAL one
+  level above the data directory (inside the temp root) with the
+  source's exact bytes. Pinned: the outcome is `Created` (no false
+  dedup), the tree's only copy is the fresh builder-spelled one, the
+  planted file is untouched, the run's record and the pair's
+  `last_checked` answer point at the fresh copy. **The
+  falsifiability lesson of the first draft (rule 4 earning its
+  keep):** the draft passed even with the gate mutated away, because
+  the kernel resolves a path component by component — a probe at
+  `data/backups/../../x.bak` ENOENTs while `data/backups` does not
+  exist, and the phase creates that tree only during the copy. The
+  fixed test creates `data/backups` before the run, the way a data
+  root with backup history looks — and the mutation then reddens it
+  with the false dedup reproduced verbatim.
+- **Mutation runs (each verified red, then reverted byte-for-byte):**
+  (M1) the helper's gate deleted — the caller regression fails with
+  `the climbing cell must not dedup, got Deduplicated { …
+backup_path: "backups/../../escaped.bak" }` and the unit battery
+  fails; (M2) the odd-shape allowance removed (`.`/empty pieces
+  reach the piece parse, which refuses them) —
+  `the_working_odd_shapes_stay_accepted_in_tree` fails. The
+  pre-existing suites stayed green throughout: the retention
+  piece-gate test (the gate accepts exactly what the guard accepts),
+  the export's corrupt-cell tests, the constructor's, the backups
+  structural-unity pin (call counts unchanged: constructor 1, probe
+  2, prune target 1, export 1).
+
+Checks (exit-code gated, CARGO_BUILD_JOBS=2): `cargo fmt --all --
+--check` exit 0 (after one `cargo fmt --all` pass over the new
+code); `cargo clippy --workspace --all-targets -- -D warnings` exit
+0 (one round: the retention site's `Ok(..?)` collapsed per
+`needless_question_mark`); `cargo nextest run --no-fail-fast
+--test-threads=4` exit 0 — 2256/2256, five slow, no flake;
+`cargo test --doc --workspace` exit 0 (88 + 12 doc tests, D-195);
+`pnpm format:check` exit 0 (DECISIONS.md touched). The FINAL chain
+(after both review amends) re-ran green with the same gates: fmt
+exit 0, clippy exit 0, nextest 2258/2258 exit 0, doc-tests exit 0,
+prettier exit 0 — with one recorded occurrence of the KNOWN updater
+flake (`updater_tests::a_cancel_latched_before_task_attachment_
+aborts_the_task`) on the first full post-amend run: red under the
+full parallel load, green in the immediate solo rerun and green on
+the full rerun — the D-122/D-339-documented flake family with its
+own INBOX card, zero connection to this diff (the updater was not
+touched).
+
+Review round 1 (deepseek-v4.1-flash, report
+`/tmp/opencode/reviews/t-396/round-1.md`): **ACCEPT WITH FIXES —
+0xP0, 0xP1, 1xP2, 3xP3**, all fixed by the amend. The reviewer
+verified the caller census independently (no missed caller, no
+unsafe `Err` semantics), traced the bypass shapes (NUL, percent,
+Unicode lookalikes, empty, trailing separator — all in-tree or
+syscall-refused), audited the tests against the four mandatory
+checks, and confirmed the caller regression's falsifiability
+reasoning including the `data/backups` pre-creation. Dispositions:
+**P2 TAKEN** (the helper's containment prose overreached Windows'
+own normalization and the "stay legal filenames on the other" clause
+was falsified by the gate's own UNC arm — the docs now state the
+component-based guarantee and a boundary paragraph: trailing
+dot/space on a final component and the legacy device names pass
+std's parser but carry no file target, cannot coexist with the
+`.bak` suffix the export grammar and the retention guard require,
+and an OS-normalization emulation is a platform-gated grammar this
+module does not own; the "probe becomes unreachable" phrasing in
+this entry's readings was narrowed the same way); **P3-1 TAKEN**
+(the `BackupNameError` header enumerated only the two old gates —
+now all four); **P3-2 TAKEN** ("`..` in every position" was
+overstated — the battery gained the first-position arms
+`"../victim.bak"` and `".."`); **P3-3 TAKEN** (rule 6's large-input
+test —
+`a_multimegabyte_hostile_cell_is_the_typed_refusal`, the maximal-
+work shape: the parent step at the end of a 2 MiB run of plain
+pieces, every byte walked before the refusal). The reviewer's
+optional hardening (a `cfg(windows)` refusal of trailing dot/space
+pieces) was deliberately NOT taken: the shapes carry no file target,
+the teeth would be Windows-CI-only, and a new refusal class is the
+owner's call, not a review amend's.
+
+Review round 2 (hy4-flash-free was unavailable — the AGENTS.local.md
+chain fell through to `zai-coding-plan/glm-5.3#max`, a different
+model from round 1 as the cycle requires; report
+`/tmp/opencode/reviews/t-396/round-2.md`): **ACCEPT WITH FIXES —
+0xP0, 0xP1, 0xP2, 3xP3**, all fixed by the second amend. The
+reviewer diffed the pre-amend object against the amended HEAD (only
+`DECISIONS.md` and `backup_name.rs` moved), re-verified the caller
+census and every `Err` semantics by grep, re-derived the
+component-model containment on both platforms, and checked the
+round-1 boundary paragraph's platform facts against three external
+sources (Forshaw's Win32→NT guide, Microsoft's path-normalization
+notes, the CPython trailing-dot analysis) — including the
+middle-component rules the paragraph deliberately does not enumerate
+(a non-finding the reviewer recorded: every STATED claim is true,
+and the unstated middle-component strip can only shorten an in-tree
+name). Dispositions: **P3-1 TAKEN** (this entry's readings kept the
+round-1 P2's false "drive/UNC … stay legal filenames on Unix" clause
+— narrowed to the drive-RELATIVE spelling, with the root/UNC
+spellings named as refused everywhere by the separator class);
+**P3-2 TAKEN** (the phase-2 probe site's comment carried the
+pre-narrowing "no longer probe an arbitrary path" absolutism —
+scoped to std's component model with the Win32 boundary pointed at
+the helper's docs); **P3-3 TAKEN** (the Unix half of the
+drive-relative boundary claim had no pin —
+`a_drive_relative_piece_stays_a_legal_unix_filename`,
+`#[cfg(not(windows))]`, the windows pin's counterpart, so a future
+cross-platform colon "hardening" cannot silently change the
+retention site's answer for such cells). The review phase ends here
+(two rounds, two models, per the cycle).
+
 ### D-350 — T-397: the DB-012 variant check indexed per instruction — the O(A×V) snapshot validation made linear, pinned by a tripwire — 2026-11-30
 
 Source: Kimi backend review, part 1 (eunomia-core), 2026-11-29 (the P1

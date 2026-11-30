@@ -310,13 +310,16 @@ fn mark_pruned(conn: &Connection, record_id: &str) -> Result<bool, StorageError>
 /// remove: `data_dir` joined with the cell through the shared
 /// layout→OS helper (`eunomia_core::backup_name::backup_os_path` —
 /// raw appends, one native separator per piece, the OS's own
-/// spelling), once the cell passes the deletion guard (the module
-/// docs) — relative, rooted at the `backups` component, no `..`
-/// component, `.bak` name, and every `/`-piece one plain name (the
-/// piece gate: a prefix is parsed by std only at a path's start, so
-/// a piece like `C:\victim.bak` rides the whole-cell walk as a
-/// `Normal` component and a parsed join would re-root the deletion
-/// outside the backups tree — refused instead, never a target).
+/// spelling, and its own gate refusing parent/root/prefix/separator
+/// pieces, D-349), once the cell passes the deletion guard (the
+/// module docs) — relative, rooted at the `backups` component, no
+/// `..` component, `.bak` name, and every `/`-piece one plain name
+/// (the piece gate: a prefix is parsed by std only at a path's
+/// start, so a piece like `C:\victim.bak` rides the whole-cell walk
+/// as a `Normal` component and a parsed join would re-root the
+/// deletion outside the backups tree — refused instead, never a
+/// target). The helper's gate refuses the same class again
+/// independently — the belt under the guard's belt.
 /// Mid-path `.` segments need no rule of their own: `Path::
 /// components` normalizes them away, so the joined target is the
 /// same file as without them and stays under the backups root.
@@ -408,8 +411,12 @@ fn resolve_prune_target(data_dir: &Path, backup_path: &str) -> Result<PathBuf, P
     // replaces the base — std's documented `push` contract, the
     // round-1 review's P0). The piece gate above refused every shape
     // a platform's parser could re-read as a separator, a root or a
-    // prefix before the helper ever saw it.
-    Ok(backup_os_path(data_dir, backup_path))
+    // prefix before the helper ever saw it, and the helper's OWN
+    // gate (D-349) refuses the same class again — this `map_err` is
+    // the belt under the guard: a cell that somehow slipped it is
+    // the typed `Escape` refusal, never a target outside the
+    // backups tree.
+    backup_os_path(data_dir, backup_path).map_err(|_| PathRejected::Escape)
 }
 
 /// What one prunable record's prune came to (the report half of

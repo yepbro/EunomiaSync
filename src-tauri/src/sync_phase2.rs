@@ -676,11 +676,20 @@ where
         // fresh copy (the module docs' no-forced-write ruling). The
         // probe walks the shared layout→OS helper — the stored cell
         // is a §5.5 layout string, and the on-disk spelling is the
-        // helper's contract, never this module's own join.
-        let dedup_input = fact
-            .last_checked
-            .as_ref()
-            .filter(|checked| backup_os_path(data_dir, &checked.backup_path).is_file());
+        // helper's contract, never this module's own join. The
+        // helper's gate is the layer this site was missing (D-264's
+        // census: no pre-join grammar gate of its own): a corrupt
+        // cell that would resolve OUTSIDE the data directory in
+        // std's component model is the typed refusal, which here
+        // counts as "no file" — the
+        // digest is dropped and the mandatory copy is made (D-349:
+        // in that model a tampered `backup_path` can no longer probe
+        // outside the tree or false-dedup the write's restore point
+        // away; the Windows normalization boundary is the helper's
+        // own docs, stated there).
+        let dedup_input = fact.last_checked.as_ref().filter(|checked| {
+            backup_os_path(data_dir, &checked.backup_path).is_ok_and(|path| path.is_file())
+        });
         let outcome = backup(&BackupTarget {
             source: &fact.source,
             data_dir,
@@ -716,7 +725,12 @@ where
                 // and copy for real.
                 let checked =
                     dedup_input.expect("a dedup outcome implies the digest the lookup supplied");
-                if backup_os_path(data_dir, &checked.backup_path).is_file() {
+                // The same gate as the pre-call probe above: the
+                // helper's typed refusal counts as "no file" (a
+                // corrupt cell cannot re-enter here — the pre-call
+                // filter already dropped it — and a refused layout
+                // re-copies rather than dedups, the safe direction).
+                if backup_os_path(data_dir, &checked.backup_path).is_ok_and(|path| path.is_file()) {
                     // The dedup fact for the outcome: the existing
                     // copy's path (the lookup named it — the outcome
                     // is the run's report of WHERE the pair's backup
