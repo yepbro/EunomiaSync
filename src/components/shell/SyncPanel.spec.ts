@@ -18,7 +18,11 @@
 //    in the one slot (§9.4 phase 4 step 4; D-339 reading 1's XOR).
 // 2. THE RUN (MAIN-030, §9.4 phase 4): the button is disabled while
 //    a run is live and re-enables on every exit (the optimistic flip
-//    is the store's; the panel's pin is the wiring), a completed run
+//    is the store's; the panel's pin is the wiring), and the
+//    acceptance pin is the CLICK-THROUGH (T-201, D-351): a second
+//    start attempted through the live-disabled button — the user
+//    gesture, not merely the property — delivers no second `sync_run`
+//    command; a completed run
 //    re-derives the counter through the refresh read (the dirty set
 //    follows the world without the events facade — D-339 reading 5;
 //    the mock's after-sync pass clears the rows' flags, the read is
@@ -413,6 +417,66 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
     }
   })
 
+  it('a second start from the UI is not possible: the disabled button delivers no second run (MAIN-030)', async () => {
+    // The card's acceptance test (T-201), read as a click-through
+    // (D-351 reading 1): the disabled-PROPERTY pin has existed since
+    // T-199 (the held-run test above) — this one attempts the second
+    // start THROUGH the user gesture and counts commands. Both
+    // harness layers mirror the browser's gesture semantics (D-351
+    // reading 3, sources cited there): trigger() skips a disabled
+    // element and happy-dom's dispatchEvent refuses a click on one —
+    // the attempt below is the real gesture's shape, not a bypass.
+    // The count is the acceptance WORDING over the same rendered gate
+    // the disabled pin below reads: a gate-dropping mutant reddens at
+    // that pin first, at the count only without it (D-351's testing
+    // paragraph; round-1 P3-3).
+    stageWritable()
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.syncRun
+    let calls = 0
+    ipc.commands.syncRun = () => {
+      calls += 1
+      return held
+    }
+    try {
+      const wrapper = await mountPanel()
+      const button = runButtonOf(wrapper)
+      // The first start: THE one command the UI may send.
+      await button.trigger('click')
+      expect(calls).toBe(1)
+      expect((button.element as HTMLButtonElement).disabled).toBe(true)
+
+      // The second start from the UI: the gesture has no target — no
+      // second command leaves, whatever the number of attempts.
+      await button.trigger('click')
+      await button.trigger('click')
+      expect(calls).toBe(1)
+
+      // The live run stands untouched: the region is up (the
+      // optimistic flip's world — no progress facts ride the held
+      // answer, the events facade is still the D-112 follow-up).
+      expect(wrapper.find('.sync-progress').attributes('hidden')).toBeUndefined()
+
+      // Releasing completes THE one run: the button frees on the
+      // reconciliation and the stamp folds in — a second, hidden run
+      // would have raced both folds.
+      const summary = wireSummaryFor({ run_id: 'run-second', verdict: 'success' })
+      mockState().lastSyncSuccessAt = summary.finished_at
+      mockState().lastSyncRun = { summary, errorCode: null }
+      release({ outcome: 'completed', summary })
+      await flushPromises()
+      expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      expect(wrapper.find('.sync-last strong').text()).toBe(
+        formatDateTime(summary.finished_at as string),
+      )
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
   it('a completed run re-derives the counter — the pill follows the world (reading 5)', async () => {
     stageWritable()
     stageDirty(2)
@@ -699,21 +763,30 @@ describe('SyncPanel: the Unsynced changes dialog (T-200, MAIN-026)', () => {
       release = resolve
     })
     const real = ipc.commands.syncRun
-    ipc.commands.syncRun = () => held
+    let calls = 0
+    ipc.commands.syncRun = () => {
+      calls += 1
+      return held
+    }
     try {
       const wrapper = await mountPanel()
       // A live run (the panel's own start, held): the optimistic flag
       // is up, the panel button disabled.
       await runButtonOf(wrapper).trigger('click')
+      expect(calls).toBe(1)
       expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(true)
 
       // The pill still opens (reading 3: the spec's unconditional
       // sentence — the demo's mid-run gate is declined).
       await wrapper.find('.sync-counter').trigger('click')
       expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(true)
-      // MAIN-030 from the dialog: no second start.
+      // MAIN-030 from the dialog: no second start. The acceptance
+      // twin of the button's click-through (D-351 reading 1): the
+      // disabled dialog button delivers nothing — still one command.
       const dialogRun = wrapper.find('.modal-actions button[type="button"].btn-primary')
       expect((dialogRun.element as HTMLButtonElement).disabled).toBe(true)
+      await dialogRun.trigger('click')
+      expect(calls).toBe(1)
 
       // The run ends: the flag frees and the dialog's button follows.
       const heldSummary = wireSummaryFor({ run_id: 'run-dialog', verdict: 'success' })

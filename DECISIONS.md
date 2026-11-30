@@ -55755,3 +55755,158 @@ asserted now. The mutation was re-run on the recalibrated fixture:
 the pin failed (nextest exit 100, 232.9 s — the full
 100,000 × 100,000 comparisons in a debug build), and passed again
 after restoring the fix (validation 515.9 ms).
+
+### D-351 — T-201: the second-start guard is already landed — the card's delta is the click-through acceptance test, the button's disabled gate stays the only panel-level guard, and no store predicate is added (the D-339 refusal line stands) — 2026-11-30
+
+Sources: card T-201; docs/spec.md MAIN-024…027/030/031's acceptance
+column ("A second start while running is not possible") and its
+"During a sync, the button is disabled … a live 'k of N' region"
+sentence, UI-022, SYS-003/SYS-004; D-339 (T-199's landed panel),
+D-257 (the reduce-motion stylesheet contract); the T-155 store and
+its spec battery; the installed harness sources (rule 2 citations
+below).
+
+READINGS (rule 1):
+
+1. **The card's behavior is landed; the delta is the acceptance
+   test, read as a click-through.** Every behavior the brief names
+   is already in place: the button is disabled while a run is live
+   (`:disabled="sync.isRunning"`, SyncPanel.vue — T-199), the
+   animation runs and drops under reduce motion (the T-363
+   stylesheets, pinned by the T-147/D-257 motion battery riding in
+   SyncPanel.spec.ts), the "k of N" text renders from
+   `sync.progress` facts (T-199, plus the held-run test's
+   seam-subscribed "2 of 8" pin — D-339's round-1 P3-4), and the
+   store (T-155) folds progress, flips `isRunning` optimistically at
+   `run()` and reconciles on every exit (the store.spec battery
+   covers the E_SYNC_RUNNING posture). The done-when — "a component
+   test: a second start from the UI is impossible" — read as a
+   disabled-PROPERTY pin would be vacuous: that pin has existed
+   since T-199 (the held-run test asserts `disabled === true`
+   mid-flight). The non-vacuous reading, and the one this card
+   lands: the test ATTEMPTS the second start through the UI gesture
+   (a click on the live-disabled button) and pins that no second
+   `sync_run` command leaves the panel.
+2. **No store predicate and no App.vue change — the D-339 line
+   stands.** The special rule asks the second-start guard to live at
+   the SyncPanel/store level (the disabled button / a store
+   predicate). The disabled button IS the SyncPanel-level guard, and
+   D-339 reading 4 already ruled the full enforcement line: "the
+   disabled button, the store's optimistic-flag posture, and the
+   backend's flag, and the refusal TELLS the user why nothing
+   started". A store-entry predicate that silently ignores a second
+   `run()` would REGRESS that ruling — the §11.3 shortcut's mid-run
+   attempt is supposed to land as the E_SYNC_RUNNING refusal that
+   informs the user (pinned by the held-run + shortcut test,
+   SyncPanel.spec.ts, and the store.spec E_SYNC_RUNNING battery).
+   App.vue's `runSync` shellAction is untouched (the frozen zone is
+   never entered).
+3. **The gesture-shaped attempt is honest, not a bypass (rule 2
+   citations).** The test models the user gesture with the harness's
+   own click path, verified against the installed sources: @vue/
+   test-utils 2.6.0's `trigger()` skips a disabled element outright
+   (`isDisabled()` guard before `dispatchEvent`,
+   vue-test-utils.cjs.js:5173, the disabled-tag list at :5054-5063 —
+   the call returns `nextTick()` without dispatching), and happy-dom
+   independently refuses a click MouseEvent on a disabled button in
+   `HTMLButtonElement.dispatchEvent` (HTMLButtonElement.js:331-337 —
+   the `eventPhase === none` direct-dispatch arm returns false
+   before listeners run). Two layers, both mirroring the browser's
+   user-gesture semantics: a click on the live-disabled button
+   reaches no handler. The pin therefore exercises exactly the
+   surface a real user has.
+
+Solution: SyncPanel.spec.ts only — the run battery gains the
+acceptance test (a held `sync_run` counts calls; the first click
+starts THE run; the disabled button is clicked again twice — the
+gesture shape — and the count stays 1; the live region stands;
+releasing completes the one run and frees the button), and the
+mid-run dialog test gains the same click-through on the dialog's
+"Run sync" button (MAIN-026's second start surface — its
+`runDisabled` already folds `sync.isRunning`, UnsyncedChangesDialog
+.vue:201) with the count pin. The spec file's header battery note
+re-trues (rule 11). No production file changes: SyncPanel.vue, the
+store, the dialog, the stylesheets and the locales are byte-identical
+— the card's behavior was T-199's deliverable, and re-editing it
+would be the duplication the brief forbids.
+
+Testing (rule 4, each new pin falsified by mutation on the final
+tree, restored cmp-verified from /tmp/opencode/t-201/pristine):
+
+- **The acceptance click-through** (the run battery's new test): a
+  held `sync_run` counted by calls; the first click starts THE run
+  (calls 1, the disabled property set by the synchronous optimistic
+  flip); the disabled button is clicked twice more and the count
+  stays 1; the live region stands; releasing completes the one run
+  (the button frees, the stamp folds in). M-A (`:disabled="sync.
+isRunning"` dropped from SyncPanel.vue's button) reddens exactly
+  it plus the four pre-existing pins that read the gate (5 red in
+  the file) — restored, green again.
+- **The dialog-surface twin**: the mid-run dialog test (T-200's —
+  d89fc11 introduced it, rule-11 provenance per the round-1 P3-1)
+  now counts calls too — the disabled dialog button is clicked and
+  the count stays 1. M-B (the `|| sync.isRunning` arm dropped from
+  UnsyncedChangesDialog.vue's `runDisabled`) reddens exactly it (1
+  red in the file, the disabled pin failing first — the
+  click-through pin sits behind it) — restored, green again.
+
+The two click-through counts pin the acceptance WORDING over the
+same rendered gate the property pins read: since trigger() skips a
+disabled element, a mutant reddens at the property pin first, and
+the count fails only with that pin removed (the round-1 reviewer's
+independent M-A′/M-B′ replays: the acceptance test reddens at the
+count with calls 3, the dialog twin with calls 2 — the counters are
+independently falsifiable, not tautologies; recorded per its P3-3).
+
+Checks on the final tree, all exit 0 (gated on the real status):
+pnpm lint (0 errors; 3 warnings, MatrixCell.vue's pre-existing
+baseline — T-183's frozen file, untouched here), pnpm
+format:check, pnpm typecheck, pnpm test — 2125 passed / 82 files
+(twice green on this tree). Two intermediate full-suite runs
+reddened on the RECORDED load-flake class (T-380's precedent,
+re-recorded by T-214): a 5-second timeout on a heavy test under
+the parallel window's own load — once MatrixGrid.spec's leftward
+column-jump test, twice App.spec's hidden-toggle test (5121 ms
+against a 5000 ms budget) — each green in its own file's rerun
+(MatrixGrid 69/69, App.spec 36/36), both files byte-untouched by
+this task, and the machine's load measured 9.8–13.7 on 8 cores
+with the t-183 vitest (138% CPU) and the t-396 rustc (105% CPU)
+live at the time. No cargo — no Rust file touched (D-195's chain
+not due). Review rounds append below.
+
+Review round 1. opencode-go/deepseek-v4.1-flash, ACCEPT — 0xP0, 0xP1,
+0xP2, 3xP3 (report /tmp/opencode/reviews/t-201/round-1.md; the
+reviewer verified the scope — one commit, clean tree, frozen zones
+clean, production files byte-untouched — re-checked the rule-2
+harness citations against the installed sources, replayed both
+mutations in a throw-away copy plus the pin-removed twins M-A′/M-B′
+proving the counters independently falsifiable, and audited the
+tests — all four checks PASS). Dispositions — all three TAKEN, all
+landed in this amend: P3-1 the D-351 dialog-test provenance
+"(T-199's)" corrected to "(T-200's)" (d89fc11 introduced it, the
+git log -S fact; rule 11); P3-2 the tag-list span corrected to
+":5054-5063" (BUTTON at :5055, INPUT at :5063); P3-3 TAKEN (the
+count-is-the-acceptance-wording note added to the D-351 testing
+paragraph and both tests' comments — no code change, per the
+finding's own "worth a comment" shape). Review round 2 appends
+below.
+
+Review round 2. The brief's second model (opencode-go/hy4-flash-free)
+answered "Model unavailable" (retried once, same), so the
+AGENTS.local.md chain fell through to its next entry:
+zai-coding-plan/glm-5.3#max — ACCEPT, 0xP0, 0xP1, 0xP2, 0xP3 (report
+/tmp/opencode/reviews/t-201/round-2.md). The reviewer verified all
+three round-1 fixes landed and factually correct (the git log -S
+provenance, the measured 5054-5063 span, the three note sites),
+re-checked the rule-2 harness citations as exact, replayed all four
+mutations in a throw-away copy (M-A 5 red; M-A′ red at the count,
+calls 3; M-B 1 red; M-B′ red at the count, calls 2 — all matching
+D-351's records, the counters independently falsifiable; noted the
+count oracle is browser-truth, so harness drift would redden rather
+than pass vacuously), confirmed the UI-022 battery untouched and the
+seam pin pre-existing through the store's public accessor, and
+audited the tests — all four checks PASS. Frozen zones clean, one
+commit, clean tree. No findings, no amend delta beyond this record
+(the cycle is complete: ONE commit, TWO review rounds on two
+different models, every finding dispositioned — round 1: 3 TAKEN;
+round 2: none). (T-201, D-351 — the record is closed.)
