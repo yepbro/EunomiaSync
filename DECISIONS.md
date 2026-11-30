@@ -58348,3 +58348,82 @@ REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
   tasks of the same window and ride unmerged branches, so the
   sequence closes when the window merges; renumbering this record to
   D-361 would create exactly the collision the rule warns about.
+
+### D-365 — T-415: the mock scanStart's empty-path rejection adopts the real command's SEC-003 sentence — the invented "the scan root must not be empty" retires for the wire-pinned Display form, and the pin carries the full field envelope — 2026-11-30
+
+Sources: card T-415 (the D-273/T-394 mock-cleanup series' flash
+follow-up); the real command's gate (src-tauri/src/scan.rs:770 —
+`scan_start_with`'s step 2 calls `session_paths::validate_ui_path`);
+the rejection path for an empty/whitespace path
+(src-tauri/src/session_paths.rs:186-190 — canonicalization of a path
+that names nothing fails, and the failure is answered as "not
+allowlisted"; src-tauri/src/session_paths.rs:280-291 — a non-UTF-8
+source with no U+FFFD in the spelling falls to `rejected_ui_path`);
+the reason sentence itself (src-tauri/src/session_paths.rs:257-263);
+the shared field-rejection builder (src-tauri/src/commands.rs:2386-
+2392 — `E_VALIDATION` with `params` `field`/`value`/`reason`, the
+sent value echoed back); the Rust wire pin of the exact params shape
+(src-tauri/src/ipc_tests.rs:5027-5036); the mock's arm and its pin
+(src/ipc/mock/commands.ts:3020-3027,
+src/ipc/mock/commands.spec.ts:3541-3559; the committed ranges).
+
+FACT (rule 2, verified in the sources before the edit): the real
+`scan_start` DOES carry a reason sentence for the empty path —
+`must be a registered project or a folder picked in the dialog this
+session (SEC-003)` (session_paths.rs:261, the `rejected_field` call's
+third argument), delivered as `params.reason` beside `params.field`
+and the `params.value` echo of the sent path (commands.rs:2388-2390),
+and pinned at the wire level by ipc_tests.rs:5029-5034. An
+empty or whitespace-only path reaches that sentence: it cannot
+canonicalize (it names no folder), the failure is neither NotUtf8 nor
+a lossy U+FFFD spelling, so `rejected_unresolvable_ui_path`'s else
+arm answers `rejected_ui_path` — the same SEC-003 sentence the
+foreign-path case answers (session_paths.rs:186-190, 280-291).
+
+RULING (recorded before the edit, the card's option 2, its option 4
+not applicable): the mock's invented reason is replaced VERBATIM with
+the real sentence; the mock keeps the `value` echo (the real envelope
+carries it). The class-only removal branch is ruled out — the reason
+sentence exists in production code and is asserted by the Rust suite.
+The sentence was already the mock's established form at the other
+two `validate_ui_path` consumers (src/ipc/mock/commands.ts:1970 —
+`projectAddManual`, :2195 — `projectRelink`, the T-394 sweep's
+products): `scanStart` was the series' last deviant, and this task
+brings it in line with its own siblings.
+
+Checks (all exit 0, this worktree): `pnpm lint` (the three
+MatrixCell.vue require-default-prop warnings are pre-existing, the
+file untouched), `pnpm format:check`, `pnpm typecheck`, `pnpm test`
+(87 files, 2256 passed). Mutation (falsifiability, rule 4): the
+mock's reason flipped back to the invented sentence — the strengthened
+pin FAILS (vitest targeted run exit 1, the diff shows the invented
+vs the real sentence); the file restored byte-clean (`cmp` identical
+against the pre-mutation copy), the pin green again. Grep oracle:
+`the scan root must not be empty` over `src/` — zero matches.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
+0×P0, 0×P1, 0×P2, 3×P3; report
+/tmp/opencode/reviews/t-415/round-1.md). DISPOSITIONS:
+
+- _P3-1 TAKEN_ — the pin now asserts `message_key: 'errors.validation'`
+  beside `code`, the full envelope its relink twin asserts
+  (commands.spec.ts:814's shape) and the Rust wire pin checks
+  (ipc_tests.rs:5022-5026); a key drift alone now reddens the pin.
+  (The mock errors.ts header's "assert code and params" note predates
+  the series' own sibling precedent — the stricter pin is the congruent
+  choice.)
+- _P3-2 TAKEN_ — the pin drives BOTH empty-path spellings, `''` and
+  `'   '`, with the `value` echo asserted per input: the card's own
+  "empty path" case is now exercised, and a condition rewrite that
+  keeps only one arm can no longer slip through green.
+- _P3-3 TAKEN_ — the record's self-citation now carries the committed
+  ranges (commands.ts:3020-3027, commands.spec.ts:3541-3559) instead
+  of the pre-edit coordinates.
+
+Checks re-run green after the three fixes (all exit 0): `pnpm lint`
+(the same three pre-existing MatrixCell.vue warnings), `pnpm
+format:check`, `pnpm typecheck`, `pnpm test` (87 files, 2256 passed).
+The mutation re-verified against the final pin: the invented sentence
+flipped back — the pin fails on both spellings; restored byte-clean
+(`cmp` identical), the pin green again. The fixes amended into the
+task's single commit.

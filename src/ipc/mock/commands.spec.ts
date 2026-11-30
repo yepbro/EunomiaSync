@@ -3538,11 +3538,24 @@ describe('scanStart / scanCancel', () => {
     await expect(commands.scanCancel()).resolves.toBeNull()
   })
 
-  it('rejects an empty path with the E_VALIDATION field envelope', async () => {
-    await expect(commands.scanStart('   ')).rejects.toMatchObject({
-      code: 'E_VALIDATION',
-      params: { field: 'path' },
-    })
+  it('rejects an empty path with the real SEC-003 field envelope', async () => {
+    // The sentence is the real command's Display form (T-415, D-365):
+    // validate_ui_path's SEC-003 rejection names the field, echoes the
+    // sent value and carries the reason verbatim — the envelope the
+    // Rust wire pin asserts (src-tauri/src/ipc_tests.rs). The empty
+    // string and the whitespace spelling are one and the same refusal.
+    for (const sent of ['', '   ']) {
+      await expect(commands.scanStart(sent)).rejects.toMatchObject({
+        code: 'E_VALIDATION',
+        message_key: 'errors.validation',
+        params: {
+          field: 'path',
+          value: sent,
+          reason:
+            'must be a registered project or a folder picked in the dialog this session (SEC-003)',
+        },
+      })
+    }
   })
 })
 

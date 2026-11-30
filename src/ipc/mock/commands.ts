@@ -3006,7 +3006,8 @@ export const mockCommands: IpcCommands = {
    * `E_SYNC_RUNNING` (the slot guard's mock twin). NOT modelled, like
    * `project_add_manual`'s list: the SEC-003 gate on the ROOT (paths
    * are trusted) — only the empty path is rejected, with the real
-   * command's `E_VALIDATION` field envelope.
+   * command's `E_VALIDATION` field envelope: the `value` echo of the
+   * sent path and the SEC-003 reason sentence verbatim (T-415).
    */
   async scanStart(path: string): Promise<ScanRunOutcomeWire> {
     // The live-scan guard precedes input validation, mirroring the
@@ -3020,7 +3021,8 @@ export const mockCommands: IpcCommands = {
       return rejectWith('E_VALIDATION', 'errors.validation', {
         field: 'path',
         value: path,
-        reason: 'the scan root must not be empty',
+        reason:
+          'must be a registered project or a folder picked in the dialog this session (SEC-003)',
       })
     }
     state.scanning = true
