@@ -58812,6 +58812,117 @@ flipped back — the pin fails on both spellings; restored byte-clean
 (`cmp` identical), the pin green again. The fixes amended into the
 task's single commit.
 
+### D-367 — T-416: the package.json ↔ src-tauri/tauri.conf.json version pin — the spec's placement at the src root, the both-sides-shipped oracle, and the non-empty-string guard that keeps a doubly-missing version red — 2026-11-30
+
+Problem: the product version is stated twice (package.json and
+src-tauri/tauri.conf.json) with a manual link, so a drift is invisible
+until a release reads the wrong one (card T-416, the T-394/D-273
+series' follow-up; the number's third statement — the Cargo workspace
+manifest's `version` — already has its tauri.conf.json edge pinned by
+the Rust suite's `the_crate_version_matches_the_bundled_app_config`,
+so this task covers the remaining edge). Before coding, two readings
+needed a ruling: where a spec pinning two repo-root manifests lives,
+when the house layout ("the spec sits next to the artifact it tests")
+cannot apply because neither manifest is under `src/` while vitest
+only collects `src/**/*.spec.ts` (vite.config.ts `test.include`); and
+what the pin asserts, so it cannot silently stop matching.
+
+RULING (recorded before the edit; the card's placement sentence
+resolves to the nearest house slot):
+
+1. **The spec is `src/version-pin.spec.ts`, at the src root.** No
+   `src/` subdirectory owns the two repo manifests, vitest's include
+   forces a `src/` location, and the src root is the layout's slot for
+   tree-scope artifacts (App.spec.ts's precedent — the top module's
+   spec sits at the root, not in a subdir). A top-level vitest test
+   directory does not exist in the house layout (`e2e/` is
+   Playwright's and vitest would not collect a spec there anyway).
+   The name follows the card's suggestion and the kebab-case
+   neighbors (no-raw-ui-text.spec.ts, project-palette.spec.ts).
+2. **The oracle is the equality requirement itself** — neither
+   manifest "mirrors" the other; both files are asserted as shipped,
+   read from disk with node:fs (the theme.spec.ts /
+   project-palette.spec.ts pattern, the readSource variable
+   indirection that escapes vite's `new URL('<literal>',
+import.meta.url)` static asset rewrite — MatrixGrid.spec.ts's
+   documented trap). A drift in EITHER file reddens the pin.
+3. **The pin guards its own subject: each side's `version` must be a
+   non-empty string before the equality is asserted.** Without the
+   guard, BOTH manifests losing the field pins green on
+   `undefined === undefined` — the no-raw-ui-text.spec.ts lesson ("a
+   rule that silently stops matching is a gate that no longer
+   exists"). The guard's failure message names the offending manifest.
+4. **The drift message carries both forms** via vitest's
+   `expect(actual, message)` second argument (the useShortcuts.spec.ts
+   / RootWarningBanner.spec.ts pattern): a red run names
+   package.json's and tauri.conf.json's versions side by side.
+5. **Non-goal respected:** the version source is not unified — the
+   `tauri.conf.json` `"version": "../package.json"` referral stays the
+   owner's separate decision; the pin watches the duplication as it
+   is.
+
+Falsifiability plan (rule 4, run before the commit): mutate ONE
+manifest's version (temporary, never committed) — the pin is red with
+both forms in the message; separately delete a `version` field — red
+on the guard; each restore byte-clean (`cmp` against a pre-mutation
+copy).
+
+Checks (all exit 0, this worktree): `pnpm lint`, `pnpm format:check`,
+`pnpm typecheck`, `pnpm test` (88 files, 2299 passed). Mutation
+(falsifiability, rule 4; both mutations temporary, never committed):
+(a) tauri.conf.json's version raised to 0.1.1 — the pin FAILS with
+both forms in the message ("package.json says 0.1.0, src-tauri/
+tauri.conf.json says 0.1.1"); (b) package.json's `version` field
+deleted — the guard FAILS naming the manifest ("package.json carries
+no version field — the pin has nothing to compare"), closing the
+`undefined === undefined` hole. Each restore byte-clean (`cmp`
+identical against the pre-mutation copies), the pin green again after
+both.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
+0×P0, 0×P1, 1×P2, 4×P3; report
+/tmp/opencode/reviews/t-416/round-1.md; the reviewer independently
+re-ran both mutations with byte-clean restores, probed vite 8.3.8's
+assetImportMetaUrl plugin to confirm the variable indirection is
+load-bearing, and reproduced the full chain — 88 files, 2299 passed).
+DISPOSITIONS (all TAKEN, amended into the task's single commit):
+
+- _P2-1 TAKEN_ — the spec header's `node:fs` rationale no longer
+  parrots the CSS specs' "vitest's default css handling stubs CSS
+  imports" (false for JSON — `resolveJsonModule` is on and the
+  pipeline accepts JSON imports): it now states the real reason, the
+  assertion must see the shipped bytes, not a bundler-transformed
+  import (rule 11).
+- _P3-1 TAKEN_ — the header and this record's Problem paragraph now
+  name the version's third statement (the Cargo workspace manifest)
+  and the Rust suite's pin of its tauri.conf.json edge, so a future
+  bump reads all three declarations from one place.
+- _P3-2 TAKEN_ — `readVersion` derives the message's manifest name
+  from the path (one literal, not two that can drift and make a
+  failure name the wrong manifest).
+- _P3-3 TAKEN_ — the drift message no longer presumes the bump
+  direction ("raise one onto the other" → "align the two manifests").
+- _P3-4 TAKEN_ — this ruling's sentence no longer claims no
+  top-level test directory exists (`e2e/` is Playwright's); the real
+  ground — vitest would not collect a spec outside `src/` — is stated
+  instead.
+
+Checks re-run green after the five fixes (all exit 0): `pnpm lint`,
+`pnpm format:check`, `pnpm typecheck`, `pnpm test`; the drift mutation
+re-verified against the amended message ("align the two manifests" in
+the red output), restored byte-clean (`cmp` identical). The `pnpm
+test` leg needed the T-183/T-204 load-flake procedure: two default-
+worker full runs while the window's parallel sessions pushed the load
+to 11-15 on 8 cores failed ONLY on foreign timing-sensitive tests
+(App.spec.ts's T-181 toggle at its 5s cap, MatrixGrid's scroll-window
+test) — each passes solo, and the two full runs before the fixes were
+2299/2299 green with this spec present, so the spec is not the cause.
+The final green run (--maxWorkers=2, the precedent's mitigation, at a
+quiescent machine) passed 88 files / 2299 tests with no timeouts, so
+no solo verification was needed at that stage. The round-1 report
+file named above was lost in the 2026-11-30 host reboot between the
+pause and the resume; this record carries the round's substance.
+
 ### D-368 — T-406: the dead `payload.backups` field drops from the 'projects.settings' dialog contract — D-308 reading 8's recorded follow-up closes, the contract re-pins through its `satisfies` + `useDialogs` typing, and the forced-seam comments true up — 2026-11-30
 
 Sources: card T-406 (the owner's triage narrowed the follow-up to the
