@@ -18,8 +18,8 @@
 // right edge at every label width (UI-023, the css fact source-pinned
 // — happy-dom has no layout), and the served seam renders the
 // projects store's live column (the store's Intl stamp, the raw
-// instant's day-month sub-line, the never-synced note, the live-wins
-// rule, the stale-id fallback).
+// instant's short date-time sub-line, the never-synced note, the
+// live-wins rule, the stale-id fallback).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -27,7 +27,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, nextTick, provide } from 'vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import { i18n } from '../../i18n'
-import { formatDateTime, formatDayMonth } from '../../date'
+import { formatDateTime, formatDayMonthTime } from '../../date'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
@@ -836,12 +836,12 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     expect(wrapper.get('.proj-label').text()).toBe(world.label)
   })
 
-  it('a clean served column shows the Intl day-month form of the raw instant', async () => {
+  it('a clean served column shows the Intl short date-time form of the raw instant (MAIN-028, T-404)', async () => {
     const world = await stageProject((row) => {
       row.lastSyncedAt = SYNCED_AT
     })
     const { wrapper } = mountHeader(BulkHarness, world.id)
-    expect(subLine(wrapper)).toBe(formatDayMonth(SYNCED_AT))
+    expect(subLine(wrapper)).toBe(formatDayMonthTime(SYNCED_AT))
   })
 
   it('a served column that never synced renders "no sync yet" and the never-synced tooltip (OUT-020)', async () => {
@@ -945,7 +945,7 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     })
     const projects = useProjectsStore()
     const { wrapper } = mountHeader(BulkHarness, world.id)
-    expect(subLine(wrapper)).toBe(formatDayMonth(SYNCED_AT))
+    expect(subLine(wrapper)).toBe(formatDayMonthTime(SYNCED_AT))
     // The D-112 fold lands post-mount: the computed chain (byId → view →
     // sub-line) must re-render, not snapshot.
     projects.applyAvailability({
@@ -962,7 +962,7 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     })
     const projects = useProjectsStore()
     const { wrapper } = mountHeader(BulkHarness, world.id)
-    expect(subLine(wrapper)).toBe(formatDayMonth(SYNCED_AT))
+    expect(subLine(wrapper)).toBe(formatDayMonthTime(SYNCED_AT))
     // The watch delivery lands post-mount (T-102's event through the
     // store's fold): the warning triangle with its own text.
     projects.applyFileChange({
@@ -985,7 +985,7 @@ describe('the served column facts (T-176, D-338): the header renders the store',
       changes: [{ project_id: world.id, external_changed: false, file_deleted: false }],
     })
     await nextTick()
-    expect(subLine(wrapper)).toBe(formatDayMonth(SYNCED_AT))
+    expect(subLine(wrapper)).toBe(formatDayMonthTime(SYNCED_AT))
     expect(wrapper.find('.proj-sub svg').exists()).toBe(false)
   })
 

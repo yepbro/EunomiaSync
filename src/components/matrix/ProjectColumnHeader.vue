@@ -37,8 +37,9 @@
 // renders unchanged (the demo world, and the D-324 lookup-miss
 // posture). The tooltip's stamp is the store's Intl display form (the
 // mapper's formatDateTime — the boundary rule: only src/date formats);
-// a clean served column's sub-line is src/date's Intl day-month form
-// of the raw instant, and a never-synced one renders the fixed "no
+// a clean served column's sub-line is src/date's short date-time form
+// of the raw instant (day-month-time, MAIN-028's example shape), and a
+// never-synced one renders the fixed "no
 // sync yet" note (no fabricated date). The dirty dot carries the fixed
 // unsynced-changes tooltip. The "⋮" is pinned to the cell's right edge
 // by css (UI-023) — the same spot in every column regardless of the
@@ -67,7 +68,7 @@ import { matrixUiKey } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import { useDialog } from '../ui/useDialog'
-import { formatDayMonth } from '../../date'
+import { formatDayMonthTime } from '../../date'
 import { isProjectColor } from '../../lib/project-colors'
 import type { Project, ProjectColumn, ProjectStatus } from '../../stores/projects/types'
 
@@ -291,20 +292,21 @@ watch(
 
 /**
  * The clean column's short last-sync sub-line (MAIN-028). SERVED WORLD
- * (D-338 readings 3 and 5): the Intl day-month form of the RAW instant
- * through src/date (`formatDayMonth` — the only short form the module
- * carries; the spec example's time half is the recorded follow-up for
- * the src/date owner), and before the first sync the fixed "no sync
- * yet" note — no fabricated date. SEED WORLD: the mock-up's
- * shortening of the demo's long display stamp ("19 Nov, 09:14" — the
- * demo format fact, pinned by the battery).
+ * (D-338 reading 5; the reading-3 follow-up landed by T-404): the Intl
+ * short date-time form of the RAW instant through src/date
+ * (`formatDayMonthTime` — day, month and the clock time, MAIN-028's
+ * "19 Nov, 09:14" example shape; the year and the zone stay out — the
+ * tooltip carries the full UI-020 stamp), and before the first sync the
+ * fixed "no sync yet" note — no fabricated date. SEED WORLD: the
+ * mock-up's shortening of the demo's long display stamp ("19 Nov, 09:14"
+ * — the demo format fact, pinned by the battery).
  */
 const cleanSubLine = computed<string>(() => {
   const col = servedColumn.value
   if (col !== undefined) {
     return col.lastSyncedAt === null
       ? t('matrix.header.subNeverSynced')
-      : formatDayMonth(col.lastSyncedAt)
+      : formatDayMonthTime(col.lastSyncedAt)
   }
   const match = /^(\d{1,2} [A-Za-z]{3}) \d{4}, (\d{2}:\d{2})/.exec(props.project.syncedAt)
   return match === null ? props.project.syncedAt : `${match[1]}, ${match[2]}`

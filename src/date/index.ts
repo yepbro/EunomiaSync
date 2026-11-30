@@ -149,6 +149,25 @@ export function formatDayMonth(date: DateInput, options: FormatDateOptions = {})
 }
 
 /**
+ * Formats the day, the month and the clock time — the short time-bearing
+ * form (T-404, MAIN-028: a clean project column's sub-line shows the
+ * short time of its last sync, "19 Nov, 09:14" in the mock-up; the Intl
+ * system-locale rendering is `Nov 17, 2:03 PM` in `en`, `17. 11. 14:03`
+ * in `cs`). The D-338 reading-3 follow-up: the time half the header
+ * could not render while src/date was frozen. No year (the ambiguity of
+ * old syncs is the tooltip's full UI-020 stamp to resolve), no zone and
+ * no seconds — a short visible fact, the zone-ful form stays in the
+ * tooltip. The optional `timeZone` decides WHICH day and WHICH hour are
+ * shown, exactly like `formatDate`/`formatDayMonth`.
+ */
+export function formatDayMonthTime(date: DateInput, options: FormatDateOptions = {}): string {
+  const instant = toDate(date)
+  const { locale, timeZone } = options
+  if (timeZone !== undefined) assertUsableTimeZone(timeZone)
+  return formatterFor('day-month-time', locale, timeZone).format(instant)
+}
+
+/**
  * Formats a date-time as local wall time with the zone offset — the
  * offset in force at that instant in that zone (DST included), always
  * rendered (UI-020/MAIN-027/PRJ-021), e.g. `Nov 17, 2026, 2:03:22 PM
@@ -231,7 +250,7 @@ const FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>()
 const FORMATTER_CACHE_CAP = 64
 
 function formatterFor(
-  shape: 'date' | 'date-time' | 'day-month',
+  shape: 'date' | 'date-time' | 'day-month' | 'day-month-time',
   locale: LocaleInput | undefined,
   timeZone: string | undefined,
 ): Intl.DateTimeFormat {
@@ -248,7 +267,18 @@ function formatterFor(
             // `dateStyle` has no day-month-only style that stays
             // locale-consistent.
             new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone })
-          : new Intl.DateTimeFormat(locale, { ...DATE_TIME_COMPONENTS, timeZone })
+          : shape === 'day-month-time'
+            ? // The short time-bearing shape (T-404, MAIN-028): the
+              // day-month components plus the clock time — the same
+              // explicit-components reason as `day-month`.
+              new Intl.DateTimeFormat(locale, {
+                day: 'numeric',
+                month: 'short',
+                hour: 'numeric',
+                minute: '2-digit',
+                timeZone,
+              })
+            : new Intl.DateTimeFormat(locale, { ...DATE_TIME_COMPONENTS, timeZone })
     if (FORMATTER_CACHE.size >= FORMATTER_CACHE_CAP) FORMATTER_CACHE.clear()
     FORMATTER_CACHE.set(key, formatter)
   }

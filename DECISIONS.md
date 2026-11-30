@@ -56496,3 +56496,108 @@ commit, clean tree. No findings, no amend delta beyond this record
 (the cycle is complete: ONE commit, TWO review rounds on two
 different models, every finding dispositioned — round 1: 3 TAKEN;
 round 2: none). (T-201, D-351 — the record is closed.)
+
+### D-353 — T-404: the short date-time form lands in src/date and the served clean column's sub-line shows the time half — the MAIN-028 example shape restored, D-338's reading-3 follow-up closed — 2026-11-30
+
+The card: the triage of D-338's recorded follow-up (reading 3: "the
+example's time half is a recorded follow-up for the src/date owner"),
+accepted by the owner as T-404, variant (а) — the header renders the
+new formatter, not a header-side re-format (the boundary rule
+"whatever renders it, only src/date formats" preserved).
+
+**Verified facts (house rule 2).** src/date carries no time-bearing
+short form (index.ts read in full: the 'date', 'date-time' and
+'day-month' shapes only); the served clean sub-line renders
+`formatDayMonth` (ProjectColumnHeader.vue `cleanSubLine`, the D-338
+reading-3 posture); the four pins asserting that form sit at
+ProjectColumnHeader.spec.ts 844/948/965/988 — the last two inside ONE
+test (the file-changed fold's before/after), so the pin LINES are four
+but the failing TESTS are three; the card's Intl component set (day
+numeric, month short, hour numeric, minute 2-digit) renders
+"Nov 17, 2:03 PM" in en/Prague and "17. 11. 14:03" in cs-CZ — both
+verified against Node 22's ICU before any pin was written (rule 2),
+the cs form all-numeric like `formatDayMonth`'s (stable across ICU
+versions).
+
+**Reading.** The card's requirement is fully specified (the owner's
+variant (а), the exact component list, the exclusion of year, zone and
+seconds) — no ambiguity open, no pre-code ruling beyond the card
+itself (rule 1: the ruling exists, it is the card). The optional zone
+still decides WHICH day and WHICH hour are shown (`formatDayMonth`'s
+documented posture, extended to the hour); the tooltip keeps the full
+UI-020 stamp (the mapper's `syncedAt` untouched), the year's
+ambiguity for old syncs is the tooltip's to resolve — the card's own
+boundary lines, adopted verbatim.
+
+**Implementation.** `formatDayMonthTime` exported next to
+`formatDayMonth` — the same input shape, options, validation path
+(`toDate` + `assertUsableTimeZone`) and the shared formatter cache
+through a new 'day-month-time' shape in `formatterFor` (no new cache
+machinery; the existing (shape, locale, zone) key covers the new
+form); the header's served arm swaps the call, the seed world
+untouched (the mock-up's literal "19 Nov, 09:14" shortening — the
+pinned D-338 demo-format fact — stays the seed's).
+
+**Tests.** src/date/index.spec.ts grows a `formatDayMonthTime`
+battery by the `formatDayMonth` pattern (+6 tests): the en shape pin,
+the zone deciding BOTH the day and the hour (23:30Z → "Nov 17,
+6:30 PM" in New York vs "Nov 18, 8:30 AM" in Tokyo), the cs locale
+form, the no-year/no-zone/no-seconds negatives (falsifiable
+independently of the exact-equality shape pin), the system-zone
+default equivalence, and the typed-error pair (unparseable date,
+unusable zone); ProjectColumnHeader.spec.ts re-pins the four served
+clean sub-line pins on `formatDayMonthTime(SYNCED_AT)` (equality pins,
+runner-independent — both sides compute in the same runner) and
+re-titles the shape pin (count-neutral: the header battery holds 37).
+
+**Mutation M1** (the form swap: the served arm back to `formatDayMonth`
+with BOTH imports present, so the red is the pins', not a mount
+crash): reds exactly the three tests carrying the four pins — the
+shape pin, the availability-fold pin, and the file-changed fold test
+(its first assertion kills it; the after-sync re-pin at the test's
+tail reds with it). A first, dishonest swap (the import left behind)
+reds five served mounts at render — discarded as a bad mutation, this
+honest swap is the record's. Restores sha256-verified byte-identical.
+
+**Checks (all exit 0, the t-404 worktree).** pnpm lint (0 errors; 3
+pre-existing warnings in MatrixCell.vue — not this card's file), pnpm
+format:check (after one `prettier --write` pass on index.spec.ts — a
+too-long Asia/Tokyo expectation line), pnpm typecheck, pnpm test
+(2131 passed / 82 files — the card's +6 in the date suite; the header
+battery count-neutral at 37). No cargo — no Rust file touched.
+Review round 1 appends below.
+
+**Review round 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 1×P2, 2×P3; the reviewer verified the idiom
+identity of the new formatter against `formatDayMonth`'s body, the
+shared cache keying, the component set, every Intl expectation on
+Node 22.23.5/ICU 78.3, the seed arm and the tooltip path byte-identical,
+the equality-pin shape of all four re-pins, and audited the tests —
+all four checks PASS; report
+/tmp/opencode/reviews/t-404/round-1.md). Dispositions — ALL THREE
+TAKEN:
+
+- P2-1 TAKEN — the entry's "+7 tests" was an arithmetic slip (the
+  invalid-date and invalid-zone arms live in ONE test): the battery
+  adds exactly six, reconciled two ways (the diff's six `it(` blocks,
+  28 → 34 in the file; the suite totals 2125 + 6 = 2131, the parent's
+  own recorded base DECISIONS.md:55864). Both spots corrected above.
+- P3-1 TAKEN — "reding" → "failing" (the typo above).
+- P3-2 TAKEN with the broadened assertions — the no-zone negative
+  keyed on `GMT` alone, and `'long'`/`'generic'` zone spellings
+  ("Central European Standard Time") trip none of the three original
+  assertions, so the "falsifiable independently" claim overstated the
+  test's reach (the exact-equality shape pin catches every spelling —
+  no shipped-behavior bug). The negative now pins `/\b\d{4}\b/`
+  (year), `/GMT|CET|CEST|\bTime\b/` (the union covering all six Intl
+  zone-name styles for Prague) and the unchanged `:03:22` seconds
+  probe; the comment states the coverage honestly (count-neutral, the
+  battery holds six).
+
+**Checks re-run all exit 0 on the fix tree** (the t-404 worktree):
+pnpm lint, pnpm format:check, pnpm typecheck, pnpm test (2131 passed
+/ 82 files — the count holds: the round-1 fix changed assertions, no
+test added or removed). No cargo — no Rust file touched. The cycle is
+complete: ONE commit, ONE review round (the card's flash discipline),
+every finding dispositioned (three TAKEN), no open findings. (T-404,
+D-353 — the record is closed.)

@@ -4,6 +4,7 @@ import {
   formatDate,
   formatDateTime,
   formatDayMonth,
+  formatDayMonthTime,
   offsetTimeZoneIdentifier,
   systemTimeZone,
 } from './index'
@@ -195,6 +196,58 @@ describe('formatDayMonth', () => {
 
   it('rejects an unusable zone with the typed error (the shared validation path)', () => {
     expect(() => formatDayMonth(T, { timeZone: 'Not/AZone' })).toThrowError(DateFormatError)
+  })
+})
+
+describe('formatDayMonthTime', () => {
+  it('renders the day, the month and the clock time — the clean column sub-line (T-404, MAIN-028)', () => {
+    // 13:03:22Z is 14:03 in Prague (CET): "Nov 17, 2:03 PM" — the spec
+    // example's "19 Nov, 09:14" shape in the Intl system-locale form.
+    expect(formatDayMonthTime(T, { locale: 'en', timeZone: 'Europe/Prague' })).toBe(
+      'Nov 17, 2:03 PM',
+    )
+  })
+
+  it('rolls the calendar day AND the clock hour to the zone, exactly like formatDayMonth', () => {
+    // 23:30Z is 6:30 PM Nov 17 in New York but 8:30 AM Nov 18 in Tokyo —
+    // no year is rendered, but WHICH day and WHICH hour are still the
+    // zone's decision.
+    expect(
+      formatDayMonthTime('2026-11-17T23:30:00Z', { locale: 'en', timeZone: 'America/New_York' }),
+    ).toBe('Nov 17, 6:30 PM')
+    expect(
+      formatDayMonthTime('2026-11-17T23:30:00Z', { locale: 'en', timeZone: 'Asia/Tokyo' }),
+    ).toBe('Nov 18, 8:30 AM')
+  })
+
+  it('formats per the explicit locale', () => {
+    // All-numeric and therefore stable across ICU versions (the
+    // formatDayMonth locale test's rationale).
+    expect(formatDayMonthTime(T, { locale: 'cs-CZ', timeZone: 'Europe/Prague' })).toBe(
+      '17. 11. 14:03',
+    )
+  })
+
+  it('carries no year, no zone and no seconds — the tooltip holds the full UI-020 stamp', () => {
+    // Falsifiable independently of the shape pin above: a year, a zone
+    // name or offset in ANY Intl spelling (GMT±hh:mm, an abbreviation,
+    // a long name), or a seconds component in the option set changes
+    // the string (round-1 P3-2: 'GMT' alone misses the long/generic
+    // zone spellings).
+    const rendered = formatDayMonthTime(T, { locale: 'en', timeZone: 'Europe/Prague' })
+    expect(rendered).not.toMatch(/\b\d{4}\b/)
+    expect(rendered).not.toMatch(/GMT|CET|CEST|\bTime\b/)
+    expect(rendered).not.toContain(':03:22')
+  })
+
+  it('defaults to the system zone when no zone is given', () => {
+    // Same runner-independent equivalence as the other defaults.
+    expect(formatDayMonthTime(T)).toBe(formatDayMonthTime(T, { timeZone: systemTimeZone() }))
+  })
+
+  it('rejects an unparseable date and an unusable zone with the typed error', () => {
+    expect(() => formatDayMonthTime('yesterday')).toThrowError(DateFormatError)
+    expect(() => formatDayMonthTime(T, { timeZone: 'Not/AZone' })).toThrowError(DateFormatError)
   })
 })
 
