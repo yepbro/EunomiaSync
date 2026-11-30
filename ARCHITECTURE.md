@@ -132,9 +132,9 @@ src/                      # Frontend
                            # family stylesheets live next to their components (D-221) (working)
   components/              # UI components, one folder per family (working)
     about/ activity/ help/ library/ matrix/ projects/ recovery/ settings/ shell/ startup/ sync/ ui/
-                           # twelve family folders, 62 components (T-220's startup
-                           # family, T-210's Diagnostics section, T-221's fresh-DB
-                           # notice); every dialog wraps
+                           # twelve family folders, 63 components (T-220 startup,
+                           # T-210 Diagnostics, T-221 fresh-DB, T-182 hide dialog;
+                           # every dialog wraps
                            # ui/BaseModal.vue — contract: the owner's Dialog<Payload, Result>
                            # object via the required `dialog` prop, the close event carries
                            # the form's result, beforeClose guards Esc (T-149)

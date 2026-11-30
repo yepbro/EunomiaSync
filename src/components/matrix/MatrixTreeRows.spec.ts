@@ -40,19 +40,26 @@
 //      parity pattern), the served count fact winning over the seed's
 //      variants.length, and the whole facts group absent on the seed
 //      rows (byte-compatible demo — D-307 reading 1).
-import { afterEach, describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 // @ts-expect-error node builtins are not part of the src tsconfig
 // project (it declares no node types; the project-palette.spec
 // pattern). At runtime vitest runs in Node, so the import resolves.
 import { readFileSync } from 'node:fs'
+import { defineComponent, nextTick, provide } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import MatrixHeadingRow from './MatrixHeadingRow.vue'
 import MatrixInstructionRow from './MatrixInstructionRow.vue'
 import MatrixGrid from './MatrixGrid.vue'
 import MatrixCell from './MatrixCell.vue'
 import { i18n } from '../../i18n'
 import { formatDateTime } from '../../date'
+import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
+import { useLibraryStore } from '../../stores/library/store'
+import { ipc } from '../../ipc'
+import { mockState, resetMockState, type MockLibraryRow } from '../../ipc/mock/state'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
@@ -203,6 +210,10 @@ const readSource = (relative: string): string =>
 
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  // A spy on the facade restores (vitest's per-test hygiene — the
+  // D-272 trap rule); the eye battery's wire spies must not leak
+  // their call records into the next test.
+  vi.restoreAllMocks()
 })
 
 // ---------------------------------------------------------------------------
@@ -682,3 +693,360 @@ describe('MatrixTreeRows: the facts layout and the grid flow (T-171)', () => {
     ])
   })
 })
+
+// ---------------------------------------------------------------------------
+// The eye's hide/restore flow (T-182, MAIN-012…014, LIB-005…007,
+// UI-010, D-334) — the card's AC: a component test of the
+// CONFIRMATION (the hide asks; the confirm sends `instruction_hide`
+// with exactly the row's id; the cancel sends nothing) and the
+// COMMAND CALLS (the restore sends `instruction_restore` directly,
+// the row fold lands, the seed world stays inert). Over the REAL
+// mock IPC: the actions owner is the app's own createMatrixActions,
+// the store is the real Pinia store over the mock world, and the
+// spies only observe (every spy calls through — the D-272 trap rule).
+// ---------------------------------------------------------------------------
+
+/** A small world: two projects, two instructions, no assignments —
+ *  every test states what it needs beyond that. */
+const EYE_PROFILE: FixtureProfile = {
+  seed: 22,
+  projects: 2,
+  instructions: 2,
+  headings: 1,
+  assignments: 0,
+  archivedProjects: 0,
+  variantsPerInstruction: 1,
+  exclusions: 0,
+}
+
+/** The world's first instruction row (the mock's own). */
+function eyeInstruction(): Extract<MockLibraryRow, { kind: 'instruction' }> {
+  const row = mockState().library.find((item) => item.kind === 'instruction')
+  if (row === undefined || row.kind !== 'instruction') {
+    throw new Error('the eye world has no instruction row')
+  }
+  return row
+}
+
+/** The test's pinia — per test (the toggle describe's posture); the
+ *  same instance the harness's actions resolve at fire time. */
+let eyePinia: ReturnType<typeof createPinia>
+
+/**
+ * The actions provider harness (the MatrixCell ToggleHarness
+ * posture): the ONE actions owner created exactly like App.vue does,
+ * the row mounted inside its scope.
+ */
+const EyeHarness = defineComponent({
+  components: { MatrixInstructionRow },
+  props: {
+    row: { type: Object, required: true },
+    columns: { type: Array, required: true },
+    rowAssignments: { type: Object, required: true },
+  },
+  setup() {
+    provide(matrixActionsKey, createMatrixActions())
+    return {}
+  },
+  template:
+    '<div><MatrixInstructionRow :row="row" :columns="columns" ' +
+    ':row-assignments="rowAssignments" /></div>',
+})
+
+/** The prototype's own glyph bytes (docs/prototype/app.js ICONS.hide /
+ *  ICONS.eye, verbatim — the flip's two halves; the posture tests pin
+ *  the rendered `d` attributes against these exact strings). */
+const HIDE_GLYPH_PATH =
+  'M12 6.5c2.76 0 5 2.24 5 5 0 .51-.1 1-.24 1.46l3.06 3.06c1.39-1.23 2.49-2.77 3.18-4.53C21.27 7.11 17 4 12 4c-1.27 0-2.49.2-3.64.57l2.17 2.17c.47-.14.96-.24 1.47-.24zM2.71 3.16c-.39.39-.39 1.02 0 1.41l1.97 1.97C3.06 7.83 1.77 9.53 1 11.5 2.73 15.89 7 19 12 19c1.52 0 2.97-.3 4.31-.82l2.72 2.72c.39.39 1.02.39 1.41 0 .39-.39.39-1.02 0-1.41L4.13 3.16c-.39-.39-1.03-.39-1.42 0zM12 16.5c-2.76 0-5-2.24-5-5 0-.77.18-1.5.49-2.14l1.57 1.57c-.03.18-.06.37-.06.57 0 1.66 1.34 3 3 3 .2 0 .38-.03.57-.07L14.14 16c-.65.32-1.37.5-2.14.5zm2.97-5.33c-.15-1.4-1.25-2.49-2.64-2.64l2.64 2.64z'
+const EYE_GLYPH_PATH =
+  'M12 4C7 4 2.73 7.11 1 11.5 2.73 15.89 7 19 12 19s9.27-3.11 11-7.5C21.27 7.11 17 4 12 4zm0 12.5c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z'
+
+/** The served row fixture: the tree facts plus the id seam (the seed
+ *  shape gains the served identity — the T-212 world in miniature). */
+const servedRow = (id: string, hidden: boolean): MatrixInstructionTree => ({
+  ...instructionAt(1),
+  id,
+  hidden,
+})
+
+const mountEyeRow = (row: MatrixInstructionTree): VueWrapper => {
+  const projects = [project('p0'), project('p1')]
+  const wrapper = mount(EyeHarness, {
+    props: {
+      row,
+      columns: projects.map((column, index) => ({
+        project: column,
+        index,
+        x: 340 + index * 150,
+      })),
+      rowAssignments: assignmentsFor([row as unknown as LibraryRow], projects)[row.name] ?? {},
+    },
+    global: { plugins: [eyePinia, i18n] },
+    attachTo: document.body,
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+/** Drain the send to ground — a REAL-TIME poll (the round-1 P2-1
+ *  fix): VTU's flushPromises is one setImmediate turn, while the
+ *  mock's revision record awaits `crypto.subtle.digest` (an external
+ *  task) that can land after fifty cheap turns under load — the
+ *  observed flake. vi.waitFor polls in wall-clock time (the App.spec
+ *  precedent), so the digest always has its window. */
+async function settleEye(predicate: () => boolean): Promise<void> {
+  try {
+    await vi.waitFor(
+      () => {
+        expect(predicate()).toBe(true)
+      },
+      { timeout: 1000, interval: 10 },
+    )
+  } catch {
+    throw new Error('the eye send did not settle within the drain bound')
+  }
+}
+
+describe('the row eye asks, then sends (T-182, over the REAL mock)', () => {
+  beforeEach(() => {
+    eyePinia = createPinia()
+    setActivePinia(eyePinia)
+    resetMockState(EYE_PROFILE)
+  })
+
+  it('a visible row carries the ask posture: the eye-off button names the hide', () => {
+    const row = servedRow(eyeInstruction().id, false)
+    const wrapper = mountEyeRow(row)
+    const eye = wrapper.get('button.hide-btn')
+    expect(eye.attributes('aria-label')).toBe(`Hide instruction: ${row.name}`)
+    // The glyph flip is part of MAIN-012's behavior (the demo's
+    // refreshRowHiddenState): the visible row carries the prototype's
+    // ICONS.hide path bytes — the restore posture's own pin below
+    // carries the ICONS.eye bytes (the flip asserted on BOTH arms).
+    expect(eye.get('svg path').attributes('d')).toBe(HIDE_GLYPH_PATH)
+  })
+
+  it('a hidden row carries the restore posture: the eye button names the restore', () => {
+    const row = servedRow(eyeInstruction().id, true)
+    const wrapper = mountEyeRow(row)
+    const eye = wrapper.get('button.hide-btn')
+    expect(eye.attributes('aria-label')).toBe(`Restore instruction: ${row.name}`)
+    // The flip's other half: the hidden row renders the prototype's
+    // ICONS.eye bytes (docs/prototype/app.js ICONS, verbatim).
+    expect(eye.get('svg path').attributes('d')).toBe(EYE_GLYPH_PATH)
+  })
+
+  it('the hide click opens the confirmation with MAIN-012 copy — and sends nothing yet', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'instructionHide')
+    const wrapper = mountEyeRow(servedRow(eyeInstruction().id, false))
+
+    wrapper.get('button.hide-btn').trigger('click')
+    await nextTick()
+
+    // The window stands (the row-owned dialog, mounted v-if): the
+    // title and MAIN-012's three facts.
+    expect(wrapper.find('h2').text()).toBe('Hide instruction')
+    const line = wrapper.find('.modal-text').text()
+    expect(line).toContain('excluded from built files')
+    expect(line).toContain('Assignments are kept')
+    expect(line).toContain('after the next sync')
+    // UI-010's plain arm: the actions are Hide (primary) and Cancel —
+    // no typed-name gate on this dialog.
+    expect(wrapper.get('button[value="confirm"]').text()).toBe('Hide')
+    expect(wrapper.get('button[value="cancel"]').text()).toBe('Cancel')
+    // The ask is not the send.
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('the confirmed ask sends instruction_hide with EXACTLY the row id — the fold lands', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const id = eyeInstruction().id
+    const spy = vi.spyOn(ipc.commands, 'instructionHide')
+    const wrapper = mountEyeRow(servedRow(id, false))
+
+    wrapper.get('button.hide-btn').trigger('click')
+    await nextTick()
+    ;(wrapper.get('button[value="confirm"]').element as HTMLButtonElement).click()
+    await settleEye(() => storeInstructionOf(store, id).state === 'hidden')
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([id])
+    // The store fold: the row is hidden, the served count moved +1.
+    expect(storeInstructionOf(store, id).state).toBe('hidden')
+    expect(store.hiddenCount).toBe(1)
+    // The window closed behind the send.
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('the cancel sends nothing — the row and the count stand', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const id = eyeInstruction().id
+    const spy = vi.spyOn(ipc.commands, 'instructionHide')
+    const wrapper = mountEyeRow(servedRow(id, false))
+
+    wrapper.get('button.hide-btn').trigger('click')
+    await nextTick()
+    ;(wrapper.get('button[value="cancel"]').element as HTMLButtonElement).click()
+    await nextTick()
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(storeInstructionOf(store, id).state).toBe('active')
+    expect(store.hiddenCount).toBe(0)
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('the Escape close sends nothing either (the canonical close arm)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'instructionHide')
+    const wrapper = mountEyeRow(servedRow(eyeInstruction().id, false))
+
+    wrapper.get('button.hide-btn').trigger('click')
+    await nextTick()
+    const target = document.activeElement ?? document.body
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(store.hiddenCount).toBe(0)
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('the restore arm sends instruction_restore DIRECTLY — no dialog ever mounts', async () => {
+    const store = useLibraryStore()
+    // The stated world: the row stands hidden (the §5.7 posture).
+    const row = eyeInstruction()
+    row.state = 'hidden'
+    await store.load()
+    const id = row.id
+    const spy = vi.spyOn(ipc.commands, 'instructionRestore')
+    const wrapper = mountEyeRow(servedRow(id, true))
+
+    wrapper.get('button.hide-btn').trigger('click')
+    await settleEye(() => storeInstructionOf(store, id).state === 'active')
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([id])
+    // MAIN-013's own sentence: restore asks nothing. No dialog
+    // element ever stood — the fold already landed.
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.find('h2').exists()).toBe(false)
+    // The row left the hidden set; the served count followed.
+    expect(storeInstructionOf(store, id).state).toBe('active')
+    expect(store.hiddenCount).toBe(0)
+  })
+
+  it('the seed world (no served id) stays inert in both postures', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const hideSpy = vi.spyOn(ipc.commands, 'instructionHide')
+    const restoreSpy = vi.spyOn(ipc.commands, 'instructionRestore')
+    const visible = mountEyeRow({ ...instructionAt(1), hidden: false })
+    const hidden = mountEyeRow({ ...instructionAt(1), hidden: true })
+
+    visible.get('button.hide-btn').trigger('click')
+    await nextTick()
+    hidden.get('button.hide-btn').trigger('click')
+    await nextTick()
+
+    // No send, no ask — the demo world renders the button, the
+    // click writes nothing (the unfed-seam posture, D-334).
+    expect(hideSpy).not.toHaveBeenCalled()
+    expect(restoreSpy).not.toHaveBeenCalled()
+    expect(visible.find('h2').exists()).toBe(false)
+    expect(store.hiddenCount).toBe(0)
+  })
+
+  it('a carried id without the actions provider is a mount-time wiring error (the T-173 loudness)', () => {
+    expect(() =>
+      mount(MatrixInstructionRow, {
+        props: {
+          row: servedRow('some-served-id', false),
+          columns: [{ project: project('p0'), index: 0, x: 340 }],
+          rowAssignments: {},
+        },
+        global: { plugins: [i18n] },
+      }),
+    ).toThrow(/matrix actions provider/)
+  })
+
+  it('the restore-into-taken-name refusal folds nothing and stays quiet (the recorded posture)', async () => {
+    const store = useLibraryStore()
+    // The stated world: the row hidden, a visible NOCASE twin took
+    // its name while it stood hidden (§7.10's refusal arm).
+    const row = eyeInstruction()
+    row.state = 'hidden'
+    mockState().library.push({
+      ...row,
+      id: 'eye-twin-1',
+      title: row.title.toUpperCase(),
+      state: 'active',
+      position: 99,
+      variants: row.variants.map((variant) => ({ ...variant })),
+    })
+    await store.load()
+    const id = row.id
+    const spy = vi.spyOn(ipc.commands, 'instructionRestore')
+    const before = JSON.stringify(store.rows)
+    const wrapper = mountEyeRow(servedRow(id, true))
+
+    wrapper.get('button.hide-btn').trigger('click')
+    // The send is fire-and-forget; drain the microtask chain (the
+    // click → the actions → the wire → the refused outcome) to ground.
+    await flushPromises()
+
+    // The quiet posture (D-314 P2-5): the envelope came back, the
+    // tree is untouched (the row stays hidden), no error region was
+    // invented into the row, and the ask window never opened.
+    expect(spy).toHaveBeenCalledTimes(1)
+    const hiddenAfter = store.byId.get(id)
+    expect(hiddenAfter?.kind === 'instruction' && hiddenAfter.state).toBe('hidden')
+    expect(JSON.stringify(store.rows)).toBe(before)
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(store.hiddenCount).toBe(1)
+  })
+
+  it('the served hidden row flows through the frozen grid with its restore eye (the T-181 composition)', async () => {
+    // The grid passes the served row through unmodified (the
+    // structural shapes); the hidden gate (T-181) shows it with its
+    // marking behind the toggle, and the eye inside carries the
+    // RESTORE posture — the marking and the affordance land on the
+    // same row. Both providers present (a served id without the
+    // actions provider is the wiring error pinned above).
+    const row = servedRow('grid-served-id', true)
+    // The gate's own posture: the toggle ON is what reveals hidden
+    // rows (the owner's member, flipped before the mount).
+    const ui = useMatrixUi()
+    ui.showHidden.value = true
+    const wrapper = mount(MatrixGrid, {
+      global: {
+        plugins: [i18n],
+        provide: { [matrixUiKey]: ui, [matrixActionsKey]: createMatrixActions() },
+      },
+      props: {
+        projects: [project('p0')],
+        rows: [row as unknown as LibraryRow],
+        assignments: { [row.name]: { p0: { state: 'none', dirty: false } } },
+      },
+    })
+    mounted.push(wrapper)
+    await wrapper.vm.$nextTick()
+    const gridRow = wrapper.get('.grid-body .row-hidden')
+    expect(gridRow.get('button.hide-btn').attributes('aria-label')).toBe(
+      `Restore instruction: ${row.name}`,
+    )
+    // The T-181 marking rides the same row (the dashed chip).
+    expect(gridRow.get('.hidden-chip').text()).toBe('hidden')
+  })
+})
+
+/** The tree row's instruction view, narrowed (the spec's own cast). */
+function storeInstructionOf(store: ReturnType<typeof useLibraryStore>, id: string) {
+  const row = store.byId.get(id)
+  if (row === undefined || row.kind !== 'instruction') throw new Error('row left the tree')
+  return row
+}

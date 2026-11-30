@@ -1,12 +1,13 @@
 // The library and assignments store (T-154; the variant commands
 // joined in T-193, the editor's save commands in T-192, the delete in
 // T-194, the History panel's reads and the restore in T-195, the
-// create command in T-185): the library tree, its inline variants and
-// labels, and the command calls — `library_get`, `assignment_set`,
-// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
-// `variant_set_main`, `variant_delete`, `instruction_update`,
-// `variant_update`, `instruction_create`, `revisions_list`,
-// `revision_get`, `variant_restore` (§7.10).
+// create command in T-185, the row's hide/restore in T-182): the
+// library tree, its inline variants and labels, and the command calls
+// — `library_get`, `assignment_set`, `assignment_set_custom`,
+// `assignments_bulk`, `variant_create`, `variant_set_main`,
+// `variant_delete`, `instruction_update`, `variant_update`,
+// `instruction_create`, `instruction_hide`, `instruction_restore`,
+// `revisions_list`, `revision_get`, `variant_restore` (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -388,13 +389,20 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
-   * Folds an `instruction_update` answer row into the tree (the
-   * rename's `library_get` row form, D-283): the row replaces its old
-   * self AT ITS POSITION (the wire order is the §7.3 position order;
-   * the answer carries no position, the tree holds the order) with
-   * every inline fact re-derived through the one served-tree mapping —
-   * the trimmed title, the variants, the labels. An id the tree does
-   * not hold cannot be placed — false, and the caller reloads (the
+   * Folds an id command's answer row into the tree (the `library_get`
+   * row form, D-283 — one shape for all three id commands: the
+   * rename's T-192 fold, the hide and the restore's T-182 folds): the
+   * row replaces its old self AT ITS POSITION (the wire order is the
+   * §7.3 position order; the answer carries no position, the tree
+   * holds the order) with every inline fact re-derived through the
+   * one served-tree mapping — the trimmed title, the state, the
+   * variants, the labels. The row's state flip moves the SERVED
+   * hidden count by exactly the flip (D-334's count fold): +1 hide,
+   * −1 restore, 0 on a no-op record (the wire answers the unchanged
+   * row) and on the state-preserving rename — the record's own delta,
+   * never a client recount of the row list (D-321's law); the next
+   * read re-trues the number like every fold. An id the tree does not
+   * hold cannot be placed — false, and the caller reloads (the
    * stale-tree case's defensive shape, the create folds' posture).
    */
   function foldInstructionRow(
@@ -403,6 +411,12 @@ export const useLibraryStore = defineStore('library', () => {
     const index = rows.value.findIndex((row) => row.id === record.id)
     if (index === -1) return false
     supersedeInFlightReads()
+    const previous = rows.value[index]
+    if (previous.kind === 'instruction') {
+      const wasHidden = previous.state === 'hidden'
+      const nowHidden = record.state === 'hidden'
+      if (wasHidden !== nowHidden) hiddenCount.value += nowHidden ? 1 : -1
+    }
     const next = [...rows.value]
     // The answer row is the instruction entry itself (no `kind` — the
     // tree item union carries the discriminator); one tagged spread
@@ -640,6 +654,54 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
+   * `instruction_hide` (§7.10, LIB-005/DB-013, D-188; the row's hide
+   * send, T-182/D-334): the answered row (the `library_get` form in
+   * its NEW `hidden` state — the REAL contract, bindings.ts:237,
+   * T-379/D-283's ruling) folds into the tree at its position through
+   * `foldInstructionRow`, whose state fold moves the served hidden
+   * count by +1. The command's verified no-op (a repeated hide,
+   * D-188: nothing written, nothing restamped) answers the unchanged
+   * row — folding it is harmless and keeps one shape for both arms
+   * (the `updateInstruction` posture). A refusal — an unknown id, a
+   * heading id (the typed `E_VALIDATION` naming `id`) — returns the
+   * envelope to the caller and touches nothing.
+   */
+  async function hideInstruction(id: string): Promise<WriteOutcome> {
+    let record: Awaited<ReturnType<typeof ipc.commands.instructionHide>>
+    try {
+      record = await ipc.commands.instructionHide(id)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    if (!foldInstructionRow(record)) await load()
+    return { ok: true }
+  }
+
+  /**
+   * `instruction_restore` (§7.10, LIB-005…007/012, D-188; the row's
+   * direct restore send — MAIN-013's own sentence names no
+   * confirmation, D-334's reading): the answered row (the
+   * `library_get` form back in `active`, labels riding again) folds
+   * through `foldInstructionRow` — the served hidden count moves by
+   * −1. The verified no-op folds harmlessly (the hide's posture); the
+   * refusals return the envelope and touch nothing: the
+   * restore-into-taken-name arm (§7.10 — a visible NOCASE twin took
+   * the name while the row was hidden; the typed `E_VALIDATION`
+   * naming `name`, class-only — the stored title never travels,
+   * SEC-008) and the unknown id (naming `id`).
+   */
+  async function restoreInstruction(id: string): Promise<WriteOutcome> {
+    let record: Awaited<ReturnType<typeof ipc.commands.instructionRestore>>
+    try {
+      record = await ipc.commands.instructionRestore(id)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    if (!foldInstructionRow(record)) await load()
+    return { ok: true }
+  }
+
+  /**
    * `variant_update` (§7.10, T-088; the editor's Save, T-192): the
    * patch semantics are the caller's dirty gates — a `null` field is
    * never sent, so an unchanged field is never re-validated. The
@@ -831,6 +893,8 @@ export const useLibraryStore = defineStore('library', () => {
     setVariantMain,
     deleteVariant,
     updateInstruction,
+    hideInstruction,
+    restoreInstruction,
     updateVariant,
     createInstruction,
     loadRevisions,

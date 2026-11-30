@@ -1116,6 +1116,296 @@ describe('useLibraryStore.updateInstruction (T-192)', () => {
   })
 })
 
+describe('useLibraryStore.hideInstruction / restoreInstruction (T-182)', () => {
+  it('the hide folds the answered row at its position — state hidden, facts kept, the served count +1', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    const index = store.rows.findIndex((row) => row.id === instruction.id)
+    const before = storeInstruction(store, instruction.id)
+    const variants = JSON.stringify(before.variants)
+    // The stated world gains one real assignment (the review r1 P3-3
+    // fix: the DB-013 keep must be EXERCISED, not vacuous — the
+    // default PROFILE seeds none): the label rides the hidden row.
+    const project = activeProjectsInOrder()[0]
+    mockState().assignments.push({
+      projectId: project.id,
+      instructionId: instruction.id,
+      target: { kind: 'variant', value: instruction.variants[0]?.id ?? '' },
+      createdAt: '2026-11-28T10:00:00.000Z',
+      updatedAt: '2026-11-28T10:00:00.000Z',
+    })
+    await store.load()
+    expect(storeInstruction(store, instruction.id).labels).toHaveLength(1)
+    // The stated base: the default world serves no hidden rows
+    // (the generator's every-13th rule needs 13 instructions).
+    expect(store.hiddenCount).toBe(0)
+
+    const outcome = await store.hideInstruction(instruction.id)
+
+    expect(outcome).toEqual({ ok: true })
+    const rows = store.rows
+    expect(rows.findIndex((row) => row.id === instruction.id)).toBe(index)
+    const after = storeInstruction(store, instruction.id)
+    expect(after.state).toBe('hidden')
+    // DB-013's keep: the variants AND the assignment label ride the
+    // hidden row (a fold that dropped labels cannot pass this).
+    expect(after.title).toBe(before.title)
+    expect(JSON.stringify(after.variants)).toBe(variants)
+    expect(after.labels).toHaveLength(1)
+    expect(after.labels[0]?.projectId).toBe(project.id)
+    // The count fold (D-334): the record's own flip moves the SERVED
+    // number — +1 — never a client recount of the rows.
+    expect(store.hiddenCount).toBe(1)
+  })
+
+  it('the restore folds the row back — state active, labels riding, the served count −1', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    // The stated world: the row stands hidden (the §5.7 posture —
+    // the test owns the facts) WITH one real assignment (the r1 P3-3
+    // fix — the riding label must be exercised), so the store serves
+    // it hidden and labeled.
+    const instruction = someInstruction()
+    instruction.state = 'hidden'
+    const project = activeProjectsInOrder()[0]
+    mockState().assignments.push({
+      projectId: project.id,
+      instructionId: instruction.id,
+      target: { kind: 'variant', value: instruction.variants[0]?.id ?? '' },
+      createdAt: '2026-11-28T10:00:00.000Z',
+      updatedAt: '2026-11-28T10:00:00.000Z',
+    })
+    await store.load()
+    const before = storeInstruction(store, instruction.id)
+    expect(before.state).toBe('hidden')
+    expect(before.labels).toHaveLength(1)
+    expect(store.hiddenCount).toBe(1)
+
+    const outcome = await store.restoreInstruction(instruction.id)
+
+    expect(outcome).toEqual({ ok: true })
+    const after = storeInstruction(store, instruction.id)
+    expect(after.state).toBe('active')
+    // DB-013's keep rides the restore too: the label comes back with
+    // the row (a fold that dropped it cannot pass this).
+    expect(after.labels).toHaveLength(1)
+    expect(after.labels[0]?.projectId).toBe(project.id)
+    expect(store.hiddenCount).toBe(0)
+  })
+
+  it('the shared fold keeps the count on the state-preserving arm — renaming a HIDDEN row (review r1 P3-4)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    instruction.state = 'hidden'
+    await store.load()
+    expect(store.hiddenCount).toBe(1)
+
+    const outcome = await store.updateInstruction(instruction.id, '  Renamed while hidden  ')
+
+    expect(outcome).toEqual({ ok: true })
+    const after = storeInstruction(store, instruction.id)
+    expect(after.title).toBe('Renamed while hidden')
+    expect(after.state).toBe('hidden')
+    // The count fold's ±0 arm: the shared fold's flip derivation
+    // moves the served number by 0 when the state does not change.
+    expect(store.hiddenCount).toBe(1)
+  })
+
+  it('the verified no-op (a repeated hide) writes nothing — the answer never restamps, the count stands', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    expect(await store.hideInstruction(instruction.id)).toEqual({ ok: true })
+    const hidden = storeInstruction(store, instruction.id)
+    const wireStamp = mockState().library.find((row) => row.id === instruction.id)?.updatedAt
+    const treeBytes = JSON.stringify(hidden)
+    const count = store.hiddenCount
+
+    const outcome = await store.hideInstruction(instruction.id)
+
+    // The no-op arm answers ok and folds harmlessly — the tree
+    // converges to the same bytes, the served count moves by 0.
+    expect(outcome).toEqual({ ok: true })
+    expect(JSON.stringify(storeInstruction(store, instruction.id))).toBe(treeBytes)
+    expect(store.hiddenCount).toBe(count)
+    // "Nothing written" made observable through the mock's own law:
+    // a real transition restamps `updated_at`; the no-op does not.
+    expect(mockState().library.find((row) => row.id === instruction.id)?.updatedAt).toBe(wireStamp)
+  })
+
+  it('the restore-into-taken-name refusal names the field, carries no stored title, touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    // The stated world: the row stands hidden; a visible NOCASE twin
+    // took its name while it was hidden (§7.10's refusal arm).
+    const hidden = someInstruction()
+    hidden.state = 'hidden'
+    const rows = mockState().library
+    const twin: MockLibraryRow = {
+      ...hidden,
+      id: 'twin-row-1',
+      title: hidden.title.toUpperCase(),
+      state: 'active',
+      position: (rows[rows.length - 1]?.position ?? 0) + 1,
+      // The variant list must not alias the hidden row's (a spread is
+      // shallow; the rows are otherwise independent).
+      variants: hidden.variants.map((variant) => ({ ...variant })),
+    }
+    mockState().library.push(twin)
+    await store.load()
+    const treeBytes = JSON.stringify(store.rows)
+    const count = store.hiddenCount
+    expect(storeInstruction(store, hidden.id).state).toBe('hidden')
+    expect(store.hiddenCount).toBe(1)
+
+    const outcome = await store.restoreInstruction(hidden.id)
+
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? null : outcome.error
+    expect(error?.code).toBe('E_VALIDATION')
+    expect(error?.params['field']).toBe('name')
+    // SEC-008: the stored title never travels — the envelope names
+    // the field class, the refused row's own name is absent.
+    expect(JSON.stringify(error?.params)).not.toContain(hidden.title)
+    // The quiet posture (D-314 P2-5): the row stays hidden, the
+    // count stands.
+    expect(storeInstruction(store, hidden.id).state).toBe('hidden')
+    expect(store.hiddenCount).toBe(count)
+    expect(JSON.stringify(store.rows)).toBe(treeBytes)
+  })
+
+  it('an unknown id refuses naming id and touches nothing', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const treeBytes = JSON.stringify(store.rows)
+
+    const outcome = await store.hideInstruction('no-such-row')
+
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? null : outcome.error
+    expect(error?.code).toBe('E_VALIDATION')
+    expect(error?.params['field']).toBe('id')
+    expect(JSON.stringify(store.rows)).toBe(treeBytes)
+  })
+
+  it('a fold that cannot place the answer falls back to the gated reload — the read is the truth', async () => {
+    const real = ipc.commands.instructionHide
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    // Capture a REAL answer, then re-id it: the fold will find no
+    // such row in the tree. The captured call really hid the row;
+    // the world goes back to active before the reload can happen.
+    const captured = await real(instruction.id)
+    instruction.state = 'active'
+    instruction.updatedAt = captured.updated_at
+    const misfiled = { ...captured, id: 'row-the-tree-does-not-hold' }
+    const reloadSpy = vi.spyOn(ipc.commands, 'libraryGet')
+    vi.spyOn(ipc.commands, 'instructionHide').mockResolvedValue(misfiled)
+
+    const outcome = await store.hideInstruction(instruction.id)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+    // The reload re-served the world — the row stands active, the
+    // count is the re-read's number.
+    expect(storeInstruction(store, instruction.id).state).toBe('active')
+    expect(store.hiddenCount).toBe(0)
+  })
+
+  it('the fold lands WITHOUT a re-read — the answer row is the one truth (the D-283 atomic-fold law)', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+    // The no-re-read pin: the fold consumes the command's own answer;
+    // a reload-outright posture would re-read the tree here (the
+    // read-is-the-truth fallback is for the UNFOLDABLE fold only —
+    // the pin above).
+    const reloadSpy = vi.spyOn(ipc.commands, 'libraryGet')
+
+    const outcome = await store.hideInstruction(instruction.id)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(reloadSpy).not.toHaveBeenCalled()
+    expect(storeInstruction(store, instruction.id).state).toBe('hidden')
+    expect(store.hiddenCount).toBe(1)
+  })
+
+  it('the count fold applies the record delta to the SERVED number — never a recount (the D-321 law at the fold)', async () => {
+    // The stated world: the served count disagrees with any client
+    // recount of the tree — the canned answer states 5 hidden
+    // instructions while its served tree holds one ACTIVE row. A fold
+    // that recounted the rows would answer 1 after the hide; the law
+    // keeps the served 5 + the record's own +1. The whole world is
+    // the canned answer (the mock's row store stays out of it).
+    const canned = cannedInstructionAnswer('Only row')
+    canned.hidden_count = 5
+    vi.spyOn(ipc.commands, 'libraryGet').mockResolvedValue(canned)
+    const store = useLibraryStore()
+    await store.load()
+    expect(store.hiddenCount).toBe(5)
+    const item = canned.tree[0]
+    if (item.kind !== 'instruction') throw new Error('the canned tree holds no instruction')
+    const bare: Awaited<ReturnType<typeof ipc.commands.instructionHide>> = {
+      id: item.id,
+      title: item.title,
+      state: 'hidden',
+      variant_count: item.variant_count,
+      created_at: item.created_at,
+      updated_at: item.updated_at,
+      variants: item.variants,
+      project_labels: item.project_labels,
+    }
+    vi.spyOn(ipc.commands, 'instructionHide').mockResolvedValue(bare)
+
+    await store.hideInstruction(item.id)
+
+    expect(storeInstruction(store, item.id).state).toBe('hidden')
+    // 5 (the served number) + 1 (the record's own flip) — a recount
+    // of the folded tree would have answered 1 here.
+    expect(store.hiddenCount).toBe(6)
+  })
+
+  it('a committed hide is newer than an in-flight read — the fold survives', async () => {
+    // The generation pin's hide twin (the D-272 trap): a read holding
+    // a pre-write snapshot must not bury the hide when it settles
+    // last. The stale payload is a REAL pre-write answer captured
+    // before the spy.
+    const real = ipc.commands.libraryGet
+    const store = useLibraryStore()
+    await store.load()
+    const instruction = someInstruction()
+
+    const preWrite = await real(true)
+    let releasePreWrite!: (value: LibraryGetResultWire) => void
+    const gate = new Promise<LibraryGetResultWire>((resolve) => {
+      releasePreWrite = resolve
+    })
+    let gated = true
+    vi.spyOn(ipc.commands, 'libraryGet').mockImplementation((includeHidden) => {
+      if (gated) {
+        gated = false
+        return gate
+      }
+      return real(includeHidden)
+    })
+
+    const inFlight = store.load() // holds the pre-write picture
+    const outcome = await store.hideInstruction(instruction.id)
+    expect(outcome).toEqual({ ok: true })
+    expect(storeInstruction(store, instruction.id).state).toBe('hidden')
+
+    releasePreWrite(preWrite)
+    await inFlight
+
+    // The stale install skipped: the hidden state still stands.
+    expect(storeInstruction(store, instruction.id).state).toBe('hidden')
+    expect(store.hiddenCount).toBe(1)
+  })
+})
+
 describe('useLibraryStore.updateVariant (T-192)', () => {
   it('the name fold lands, and the isEmpty flag re-trues from the wire verdict (D-290 obligation)', async () => {
     // D-290 reading 7's forward obligation: the record serves no flag,

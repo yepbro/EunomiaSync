@@ -33,7 +33,9 @@
       "createdFull": "Created {date}",
       "changedFull": "Changed {date}",
       "levelSkipped": "Section skips a level",
-      "levelSkippedFrom": "Section skips a level — arrives from level {from}"
+      "levelSkippedFrom": "Section skips a level — arrives from level {from}",
+      "hideInstruction": "Hide instruction: {name}",
+      "restoreInstruction": "Restore instruction: {name}"
     },
     "cell": {
       "name": "{instruction} — {project}: {state}",
@@ -81,6 +83,12 @@
     "columnBulk": {
       "confirmAssign": "no changes | the main variant will be assigned in one assignment | the main variant will be assigned in {count} assignments",
       "confirmClear": "no changes | one assignment will be cleared | {count} assignments will be cleared"
+    },
+    "hideConfirm": {
+      "title": "Hide instruction",
+      "message": "The instruction will be excluded from built files. Assignments are kept; files change only after the next sync.",
+      "confirm": "Hide",
+      "cancel": "Cancel"
     }
   }
 }

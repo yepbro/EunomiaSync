@@ -3,16 +3,16 @@
 // MAIN-015…023, LIB-005…007): the mock-up's instruction-row markup
 // (docs/prototype/index.html, e.g. 401–488 for a plain row, 1101–1121
 // for a hidden one, 1375–1391 for an empty instruction) as a component
-// — the row-selection checkbox, the name cell (edit pencil, empty
-// mark, variant chip, hidden chip) and one MatrixCell per project
-// column. The hide/restore eye button is MAIN-012's behavior card's —
-// the demo injects it with JS; the skeleton renders the static markup.
-// SINCE T-169 (the virtualized grid) the row renders its CELLS — a
-// fragment of `div` ARIA-grid twins of the old `td`/`th`; the grid's
-// row element owns the positioned row box, the row-level classes
-// (row-hidden) and the aria-rowindex, so this component receives the
-// project COLUMN WINDOW (only the visible columns, each with its
-// absolute index and content x) instead of the whole project list.
+// — the row-selection checkbox, the name cell (edit pencil, hide/
+// restore eye, empty mark, variant chip, hidden chip) and one
+// MatrixCell per project column; the eye's flow is the SINCE T-182
+// paragraph below. SINCE T-169 (the virtualized grid) the row renders
+// its CELLS — a fragment of `div` ARIA-grid twins of the old `td`/`th`;
+// the grid's row element owns the positioned row box, the row-level
+// classes (row-hidden) and the aria-rowindex, so this component
+// receives the project COLUMN WINDOW (only the visible columns, each
+// with its absolute index and content x) instead of the whole project
+// list.
 // SINCE T-170 the row's facts are the structural MatrixInstructionTree
 // (tree.ts): the depth ceiling is lifted to the domain's full range —
 // the indent is the owning heading's depth + 1 (ALG-021) whatever the
@@ -35,9 +35,32 @@
 // The `row-hidden` styling keys on the row's own flag the grid puts
 // on the row element. CONTAINER-AGNOSTIC: props in, one row's cells
 // out — the script never touches the DOM order.
-import { computed, type CSSProperties } from 'vue'
+// SINCE T-182 (MAIN-012…014, LIB-005…007, UI-010, D-334) the row
+// carries the hide/restore eye button — the demo's own slot, .name-wrap
+// immediately after the edit pencil (docs/prototype/app.js
+// initHideButtons) — and its flow: a visible row's eye asks through the
+// shared renderer behind HideInstructionDialog (the row is the flow's
+// owner, the T-149 rule as T-184 applied it to the header; the window
+// mounts v-if at the fragment, BaseModal's top layer makes the
+// position safe), the confirmed result sends instruction_hide through
+// the ONE MatrixActions object; a hidden row's eye sends
+// instruction_restore DIRECTLY (MAIN-013's own sentence: "without
+// confirmation"). The sends are live exactly when the row carries the
+// served id (the T-171 facts posture — the seed rows omit it and the
+// button renders inert); a carried id without the actions provider is
+// a mount-time wiring error (the inject throws — the T-173 loudness).
+// The outcome is fire-and-forget (the family's quiet posture, D-314
+// P2-5): a wire refusal — the restore-into-taken-name arm, a stale id —
+// leaves the row and the count untouched, the surface is the recorded
+// follow-up's. The confirmed id snapshots at ask time
+// (confirm-what-you-saw — the header's pendingBulk posture).
+import { computed, type CSSProperties, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixCell from './MatrixCell.vue'
+import HideInstructionDialog from './HideInstructionDialog.vue'
+import type { HideInstructionResult } from './HideInstructionDialog.vue'
+import { injectMatrixActions } from '../../stores/matrix/actions'
+import { useDialog } from '../ui/useDialog'
 import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 import { isProjectColor } from '../../lib/project-colors'
@@ -148,6 +171,62 @@ const cellFocus = (columnName: string): boolean | undefined => {
   if (focus === undefined) return undefined
   return focus.row === props.row.name && focus.column === columnName
 }
+
+// --- The hide/restore flow (T-182, D-334): live exactly when the row
+// --- carries the served id; the wiring loudness mirrors the cell's
+// --- (a carried id without a provider is a mount-time error).
+const rowActions = props.row.id === undefined ? undefined : injectMatrixActions()
+
+/**
+ * The flow's confirmation dialog (the T-149 owner rule — the row is
+ * the component the flow starts from): mounted `v-if` at this row's
+ * fragment while open. BaseModal is a native top-layer `<dialog>`, so
+ * the row-fragment mount point is position-safe (the header's
+ * recorded reasoning, T-184).
+ */
+const hideAsk = useDialog<void, HideInstructionResult>()
+
+/**
+ * The arm the open ask stands over — the row id snapshot taken at
+ * ask time (confirm-what-you-saw: the confirmed send carries exactly
+ * the row the eye named, even if the store folds in between). A plain
+ * variable on purpose — nothing here needs reactivity (the header's
+ * `pendingBulk` posture).
+ */
+let pendingHideId: string | null = null
+
+/**
+ * The eye's arm (MAIN-012…013): a visible row asks (the send only
+ * follows the confirmed result, the watch below); a hidden row sends
+ * `instruction_restore` DIRECTLY — MAIN-013's own sentence ("Restore
+ * is the same button, without confirmation"), UI-010's confirmed list
+ * names hiding only. Unfed (the seed world: no id) the button stays
+ * inert — the demo's native posture, the click writes nothing.
+ */
+const onEyeClick = (): void => {
+  const id = props.row.id
+  if (id === undefined || rowActions === undefined) return
+  if (props.row.hidden) {
+    void rowActions.row.restore(id)
+    return
+  }
+  pendingHideId = id
+  hideAsk.show()
+}
+
+// The confirmation's answer (the T-149 contract: the owner inspects
+// the typed result after the close). 'hide' sends the snapshot;
+// 'cancel'/'close' drop it and clear the arm.
+watch(
+  () => hideAsk.open,
+  (open) => {
+    if (open) return
+    const id = pendingHideId
+    pendingHideId = null
+    if (id === null || hideAsk.result !== 'hide' || rowActions === undefined) return
+    void rowActions.row.hide(id)
+  },
+)
 </script>
 
 <template>
@@ -171,6 +250,35 @@ const cellFocus = (columnName: string): boolean | undefined => {
         class="edit-btn"
         :aria-label="t('matrix.row.editInstruction', { name: row.name })"
       ></button>
+      <!-- The hide/restore eye (T-182, MAIN-012…014): the demo's own
+           slot — immediately after the edit pencil — with the glyph
+           and the name flipping on the row's hidden fact (the demo's
+           refreshRowHiddenState): eye-off + "Hide instruction: X" on
+           a visible row (the click ASKS through HideInstructionDialog,
+           UI-010), eye + "Restore instruction: X" on a hidden one
+           (the click sends directly — MAIN-013). Inert without the
+           served id (the seed world; the unfed-seam posture). -->
+      <button
+        type="button"
+        class="hide-btn"
+        :aria-label="
+          row.hidden
+            ? t('matrix.row.restoreInstruction', { name: row.name })
+            : t('matrix.row.hideInstruction', { name: row.name })
+        "
+        @click="onEyeClick"
+      >
+        <svg v-if="row.hidden" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 4C7 4 2.73 7.11 1 11.5 2.73 15.89 7 19 12 19s9.27-3.11 11-7.5C21.27 7.11 17 4 12 4zm0 12.5c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"
+          />
+        </svg>
+        <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 6.5c2.76 0 5 2.24 5 5 0 .51-.1 1-.24 1.46l3.06 3.06c1.39-1.23 2.49-2.77 3.18-4.53C21.27 7.11 17 4 12 4c-1.27 0-2.49.2-3.64.57l2.17 2.17c.47-.14.96-.24 1.47-.24zM2.71 3.16c-.39.39-.39 1.02 0 1.41l1.97 1.97C3.06 7.83 1.77 9.53 1 11.5 2.73 15.89 7 19 12 19c1.52 0 2.97-.3 4.31-.82l2.72 2.72c.39.39 1.02.39 1.41 0 .39-.39.39-1.02 0-1.41L4.13 3.16c-.39-.39-1.03-.39-1.42 0zM12 16.5c-2.76 0-5-2.24-5-5 0-.77.18-1.5.49-2.14l1.57 1.57c-.03.18-.06.37-.06.57 0 1.66 1.34 3 3 3 .2 0 .38-.03.57-.07L14.14 16c-.65.32-1.37.5-2.14.5zm2.97-5.33c-.15-1.4-1.25-2.49-2.64-2.64l2.64 2.64z"
+          />
+        </svg>
+      </button>
       <span v-if="row.text === null" class="empty-mark" aria-hidden="true"></span>
       <span class="name" :class="{ 'name-empty': row.text === null }">{{ row.name }}</span>
       <span v-if="row.text === null" class="visually-hidden">{{ t('matrix.row.emptyMark') }}</span>
@@ -242,4 +350,9 @@ const cellFocus = (columnName: string): boolean | undefined => {
     :grid-column="{ index: column.index, x: column.x }"
     :grid-focus="cellFocus(column.project.name)"
   />
+  <!-- The row's hide confirmation (T-182, UI-010): the flow's own
+       dialog state, mounted while open (the T-149 owner rule; the
+       header's exact posture). BaseModal is a native top-layer
+       <dialog> — the row-fragment mount point is position-safe. -->
+  <HideInstructionDialog v-if="hideAsk.open" :dialog="hideAsk" />
 </template>

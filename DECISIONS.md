@@ -53130,3 +53130,327 @@ the checks chain re-runs exit 0 as the closing record. The cycle is
 complete: ONE commit, TWO review rounds on two different models,
 every finding dispositioned (round 1: 1 TAKEN, 3 DECLINED with cause;
 round 2: zero findings). (T-221, D-335 — the record is closed.)
+
+### D-334 — T-182: the matrix row's hide and restore go live — the eye button beside the edit pencil asks through the shared renderer on the hide arm, restores direct on the other, and the store's id-command fold keeps the served hidden count in step — 2026-11-29
+
+Problem: MAIN-012…014/LIB-005…007/LIB-012/UI-010's behavior half was
+unreached: the row fragment renders the hidden marking (T-181's chip
+and dimmed name) but carries no hide affordance — `MatrixRowActions.
+hide`/`restore` are loud shape stubs (src/stores/matrix/actions.ts),
+the store answers neither `instruction_hide` nor `instruction_restore`
+(D-277's write family stopped at the editor's commands), and the
+T-328 backend (D-188) is landed and callable. The card's done-when: a
+component test of the confirmation and the command calls. Dependencies
+all landed on the base: the row over `CellState` (T-172/T-173/T-174),
+the hidden surface (T-181/D-321 — the revealed rows render their
+marking behind the owner's `showHidden`), the row seams (T-175/D-329 —
+`focusCell`, the roving cell), the column bulk pair (T-184/D-324 —
+the header's own confirm dialog, the caller-derives/action-sends
+shape), the shared confirmation renderer (T-150/D-276), the store
+(T-154/D-277).
+
+Solution: the eye button joins the row fragment's name cell — the
+demo's own slot, `docs/prototype/app.js` initHideButtons
+(`wrap.querySelector('.edit-btn')?.after(btn)`) — with the glyph and
+the accessible name flipping on the row's `hidden` fact (the demo's
+`refreshRowHiddenState`: eye-off + "Hide instruction: X" on a visible
+row, eye + "Restore instruction: X" on a hidden one; the glyphs are
+the prototype's ICONS.hide/eye paths, styles.css 545–569 is the landed
+`.hide-btn` css). The hide arm opens the row-owned confirmation — a
+thin `HideInstructionDialog.vue` wrapper composing MAIN-012's copy
+onto the shared ConfirmDialog renderer (the ArchiveProjectDialog
+adaptation, D-276's adoption map; no typed-name gate — UI-010's
+typing arm is the archive's alone) — and only the confirmed result
+sends; the restore arm sends directly (no dialog exists for it). The
+sends ride the ONE actions object (`row.hide`/`row.restore` become
+the `assignmentVariant`-shaped sends, the stubs die in the change
+that first calls them — the module's own recorded rule), and the
+store's two new actions fold the answered rows.
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- _The brief's "обе отвечают unit" is stale on this base; the REAL
+  contract is the row answer, and the fold follows it._ House rule 2
+  (verify, never assume; the card's own closing sentence "работать по
+  реальному контракту bindings.ts"): src/bindings.ts:237/247 answer
+  `LibraryInstructionEntry_Serialize` for BOTH commands — T-379's
+  ruling (D-283) retired D-188's unit answers for exactly these three
+  id commands and D-283's recorded intent is "the UI must be able to
+  fold the updated row atomically out of the command's answer instead
+  of mutating and then re-reading (the 'mutation → reread' race
+  disappears)". The store's `updateInstruction` already folds its row
+  through `foldInstructionRow` (store.ts:400–413) — the two new
+  actions reuse that ONE fold, no fork and no reload on the happy
+  path; the unfoldable fold (the tree lost the row id) falls back to
+  the gated reload — the folds' defensive shape, the read is the
+  truth (D-303's posture), and the no-op record (the wire answers the
+  unchanged row) folds harmlessly, the `updateInstruction` no-op
+  posture verbatim (store.ts:622–640).
+- _The served hidden count moves with the fold, by the record's own
+  delta — this is not the banned recount._ D-321's law bans deriving
+  the number by COUNTING the row list client-side; a fold that leaves
+  the served number stale until some unrelated reload would make the
+  toolbar chip lie after every hide. The fold reads the tree row's
+  PREVIOUS state and the answered record's state — the row's own
+  flip, one of +1/−1/0 — and applies it to the served number; the
+  next read re-trues it like every fold (a fold is newer than any
+  in-flight snapshot — the generation bump supersedes). The no-op
+  record derives 0 exactly, so the ±0 convergence is pinned, not
+  assumed. The delta lives inside `foldInstructionRow`, so the
+  rename's fold rides the same code (its state never flips — delta 0
+  by the same derivation, one shape for the three id commands, D-283's
+  one-row-type law).
+- _The confirmation's owner is the row component; the window mounts
+  `v-if` at the row fragment._ The T-149 owner rule as T-184 applied
+  it: the component the flow starts from owns its confirm window
+  (ProjectColumnHeader.vue:413 — "mounted `v-if` at this header's
+  root", "BaseModal is a native top-layer `<dialog>`, so the
+  grid-header mount point is position-safe"). The row is virtualized,
+  but the modal blocks interaction while it stands and the domain has
+  a single writer (the D-277 no-events reasoning), so no out-of-band
+  write can unmount the asking row mid-ask — the same accepted hazard
+  class as the sticky header's (T-184). The confirmed ids snapshot at
+  ask time (confirm-what-you-saw — the header's `pendingBulk`
+  posture): the eye's row id is captured when the dialog opens, the
+  watch sends exactly it.
+- _The restore is DIRECT — the spec's own sentence, not a reading
+  gap._ MAIN-013 (docs/spec.md:496): "Restore is the same button,
+  without confirmation, when 'Show hidden' is on". UI-010's confirmed
+  list names HIDING an instruction, not restoring one; the demo agrees
+  (app.js hideDialog arm: the hidden row's click returns before the
+  dialog). So the eye on a hidden row sends `instruction_restore`
+  immediately; no dialog component exists on that arm. The restore's
+  UI-010 absence is recorded here because the card brief asks the
+  question explicitly.
+- _The refusals stay quiet — the recorded family posture, honestly
+  pinned, no region invented._ The matrix family's write-refusal
+  surface is D-314 P2-5's quiet posture with the surface follow-up
+  recorded (the errors family's owner card). Both commands' refusals —
+  the restore-into-taken-name arm (§7.10: the typed `E_VALIDATION`
+  naming `name`, class-only: the stored title never travels, SEC-008
+  — the mock's restore arm carries no `value` param for exactly this
+  reason, src/ipc/mock/commands.ts:2934–2939) and the unknown/stale
+  id arm (naming `id`) — return the envelope to the caller and touch
+  nothing; the row drops it fire-and-forget (`void`, the
+  `runBulk`/cell-toggle shape), the UI stays unchanged (a refused
+  restore leaves the row hidden with its chip; the count untouched).
+  The AC's batteries pin the envelope, the untouched state and the
+  silent UI at the store and component levels.
+- _The id seam is the T-171 optional-facts posture._ `MatrixInstructionTree`
+  gains `readonly id?: string` (tree.ts): the served rows carry it
+  verbatim (structural subtyping — `LibraryInstructionRow` is
+  assignable), the seed rows omit it and the button renders but stays
+  inert (the T-173/T-184 unfed-seam posture: the demo world renders
+  byte-compatible markup, the send never fires). The wiring loudness
+  mirrors the cell's: an id carried without the actions provider is a
+  mount-time wiring error (the inject throws), bare mounts without
+  ids never reach it. T-212 (the conversion card) feeds the served
+  rows and the button goes live in the real app; until then the
+  battery drives it through the REAL mock IPC with a served-id
+  fixture — the T-173 toggle battery's exact shape.
+- _i18n:_ the keys ride the family catalog (src/locales/en/matrix.json,
+  the D-207 per-feature split): `matrix.row.hideInstruction` /
+  `matrix.row.restoreInstruction` (the accessible names, the demo's
+  wording) and `matrix.hideConfirm.title/message/confirm/cancel`
+  (MAIN-012's three facts: excluded from built files, assignments
+  kept, files change only after the next sync — the demo's
+  #hide-dialog copy, docs/prototype/index.html:2748–2761). Every UI
+  string keyed (`eunomia/no-raw-ui-text`).
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)
+
+Tests: +21 over the stash-measured base (the pristine base's own full
+run answered 1909 total; the card's FINAL tree answers 1930 passed /
+75 files — the delta is exactly the card's +21: store.spec +10 (59 →
+69; nine card tests plus the round-1 P3-4 hidden-rename arm), the row
+spec +11 (27 → 38); the numbers first written here (1929, +20, store
+59 → 68) were the PRE-ROUND-1 snapshot, kept honest by the review
+record below; the base measure itself
+carried two artifacts, recorded honestly: the untracked new .vue file
+survives a tracked-only stash, so its t() literals reddened the i18n
+coverage pin against the stashed catalog — an artifact of the
+measurement, not of the base — and one App.spec timeout, the
+known-slow-suite flake class, re-run green inside the final full run).
+store.spec +9 at this paragraph's snapshot (59 → 68; the final tree
+carries 69 — the round-1 P3-4 arm): the hide folds the answered row at its
+position (state hidden, title/variants/labels kept verbatim, the
+served count +1); the restore folds the row back (state active, the
+labels riding — DB-013's keep on both arms, the served count −1); the
+verified no-op writes nothing (the mock's own restamp law made
+observable — the second hide's answer never moves `updated_at` — and
+the count stands at ±0); the restore-into-taken-name refusal (the
+typed `E_VALIDATION` naming the field, the envelope carrying NO
+stored title — SEC-008's class-only rule asserted against the whole
+params record — the tree and the count untouched); the unknown-id
+refusal naming `id`; the unfoldable fold falling back to the gated
+reload (a misfiled answer re-reads, the read is the truth); the
+D-283 no-re-read fold law (the placed fold consumes the command's own
+answer — `libraryGet` spy never called); the D-321 no-recount law at
+the fold (a canned answer stating hidden_count 5 over a one-active-row
+tree: the fold answers 5+1=6, a recount of the folded tree would
+answer 1); the generation pin's hide twin (a pre-write read settling
+last must not bury the fold — the stale install skips, state and
+count stand). MatrixTreeRows.spec +11 (27 → 38), the row eye's own
+describe over the REAL mock IPC (the real `createMatrixActions` under
+the harness, the real Pinia store over the mock world, spies that
+only observe — the D-272 rule): the two postures' accessible names
+(hide-off on a visible row, restore on a hidden row — the flip by the
+row's own fact); the hide click opens the row-owned window with
+MAIN-012's three facts and sends NOTHING yet; the confirmed ask sends
+`instruction_hide` with EXACTLY the row id (the calls[0] equality
+pin), the fold lands (state hidden, count 1), the window closes
+behind the send; the cancel sends nothing (row and count stand); the
+Escape close sends nothing (the canonical close arm); the restore arm
+sends `instruction_restore` DIRECTLY with exactly the row id — no
+dialog element ever mounts (MAIN-013's own sentence); the seed world
+(no served id) stays inert in BOTH postures (no send, no window); a
+carried id without the actions provider is a mount-time wiring error
+(the T-173 loudness); the quiet refusal through the row (the envelope
+returns, the tree is untouched, the row stays hidden with its count,
+no dialog, no error region invented — the D-314 P2-5 posture pinned
+honestly); the grid composition (the served hidden row flows through
+the frozen MatrixGrid behind the T-181 toggle with the restore-posture
+eye and the dashed chip on the SAME row — the marking and the
+affordance composed). The file's afterEach gained
+`vi.restoreAllMocks()` (the wire spies' per-test hygiene — the
+D-272 rule; the file had no spies before this card). actions.spec:
+no test bodies changed — the loudness pin's `WIRED_ACTIONS` skip set
+gains `hide`/`restore` (the set is the pin's own designed extension
+point: "the actions whose behavior cards landed … the loudness pin
+skips them"; the stub-throw expectation for a now-wired send is
+obsolete, and the pair's real behavior is pinned by the batteries
+above — no check evasion: nothing deleted, skipped or loosened, the
+skip list extended exactly as T-173's/T-184's landings extended it).
+
+Mutation battery M1–M9, each red at exactly its named oracle(s),
+every restore cmp-verified byte-identical from the pristine snapshots
+(cp-from-pristine + sha256sum -c all OK after the battery):
+M1 the ask skipped (the hide arm sends directly) → the copy pin, the
+confirmed-send pin, the cancel pin and the Escape pin all red (4);
+M2 the send's id wrong (a stale constant) → the exact-id pin red (1;
+the snapshot-vs-reread posture is verified by inspection — in a
+single-writer domain the re-read id equals the snapshot, the same
+placement posture D-283 recorded for its one-transaction oracle);
+M3 the restore confirmation invented (the hidden arm opens the ask) →
+the restore-direct pin and the refusal-arm pin red (2 — the two
+restore-arm tests); M4 the count fold dropped → the seven count-riding
+pins red (5 store + 2 component; the no-op pin correctly survives —
+±0 is indistinguishable there); M5 the reload outright (a gated
+reload after every hide) → the no-re-read law pin red plus the
+single-reload shape pin (the mutation double-reads) and the canned pin
+(the re-read rides the mocked answer) — 3; M6 the refusal swallowed
+(`ok: true`) → the refusal outcome pin red (1); M7 the seed inertness
+dropped (always-inject + the name fallback) → 17 reds: the named
+inert pin plus every bare-mount describe the contract's mount-time
+rule kills (the always-inject is the wiring error the T-173 loudness
+exists to catch); M8 the label flip dropped → the two restore-label
+pins red (2); M9 the recount invented at the delta site → the canned
+law pin red plus 5 count pins (the recount at the delta site reads
+the pre-fold tree — every red a count pin).
+
+Checks (all gated on the real exit codes, logs in
+/tmp/opencode/t-182/): pnpm lint — exit 0 (0 errors; 22 warnings, all
+pre-existing — present on the stashed base, none introduced by this
+diff; the wording corrected per review r1 P3-5: three are
+vue/require-default-prop in MatrixCell.vue, three sit in
+actions.spec.ts — a card file — so no per-file cleanliness claim
+holds); pnpm format:check — exit
+0 (two files prettier-reflowed first); pnpm typecheck — exit 0; pnpm
+test — exit 0, 1929 passed / 75 files (the pre-round-1 chain; the fix
+tree's re-run is the round-1 record's 1930). No cargo — the diff
+touches no
+Rust file. Docs trued in the same change (rule 11): the row
+fragment's header comment (the eye is no longer "MAIN-012's behavior
+card's" — the card landed); tree.ts's id-fact doc; actions.ts's
+module note and the creator's doc (the row pair live); the store
+header's command list; ARCHITECTURE.md's components count (59 → 60 —
+re-counted: 60 in the family folders, AppErrorAlert still the only
+one outside). i18n: six keys in src/locales/en/matrix.json only
+(`matrix.row.hideInstruction`, `matrix.row.restoreInstruction`,
+`matrix.hideConfirm.title/message/confirm/cancel` — the demo's
+#hide-dialog copy verbatim for the message).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 5×P3; the reviewer verified the tree clean and
+exactly one commit above the base, re-read the wire contracts against
+bindings.ts and the mock, verified the prototype glyph bytes, re-ran
+the checks read-only — two suite timeouts re-ran green in isolation,
+the recorded flake class; report
+/tmp/opencode/t-182/review-r1.md). DISPOSITIONS — all six TAKEN:
+
+- P2-1 TAKEN — the eye-send drain was turn-counted (VTU's
+  flushPromises is one setImmediate turn) while the mock's revision
+  record awaits `crypto.subtle.digest` — an external task that can
+  land after fifty cheap turns under load; the card's own observed
+  single flake was exactly this race. settleEye is now a wall-clock
+  poll (vi.waitFor, timeout 1000, interval 10 — the App.spec
+  precedent); R1-M1 reddens it (a broken send trips the drain bound
+  at ~1 s real time).
+- P3-1 TAKEN — the row fragment's header still carried the stale
+  "future card" sentence (the SINCE T-182 paragraph had been appended
+  beside it, not substituted): the sentence is replaced and the eye
+  folded into the name-cell enumeration (comment-only, rule 11).
+- P3-2 TAKEN — the glyph flip was unpinned while the comment claimed
+  otherwise: both posture pins now assert the rendered `d` attributes
+  against the prototype's ICONS.hide/ICONS.eye bytes verbatim (the
+  constants extracted from docs/prototype/app.js programmatically);
+  R1-M2 (both branches rendering the hide glyph) reddens exactly the
+  hidden-row pin.
+- P3-3 TAKEN — the labels-kept assertions were vacuous (the default
+  PROFILE seeds no assignments): both tests stage a real assignment
+  and pin the label's survival (hide) and return (restore) by length
+  and projectId; R1-M3 (the fold dropping `project_labels`) reddens
+  exactly the two label pins.
+- P3-4 TAKEN — the shared fold's state-preserving arm was unpinned:
+  a new updateInstruction arm renames a HIDDEN row and pins the title
+  changed, the state still hidden, the count ±0; R1-M4 (the flip
+  guard dropped) reddens it plus the no-op pin.
+- P3-5 TAKEN — the lint record's wording: the 22 warnings are all
+  pre-existing (present on the stashed base, none introduced), but
+  they are not all "the harness class" (three vue/require-default-prop
+  in MatrixCell.vue) and actions.spec.ts — a card file — carries
+  three, so the per-file-cleanliness clause was false; both records
+  (this entry and the commit message) corrected.
+  The round-1 fix battery R1-M1…M4 each red at exactly its named
+  oracle(s), every restore cmp-verified from the refreshed pristine
+  snapshots (store.ts needed no round-1 code fix — its hash is
+  unchanged from the pre-fix snapshot). Checks re-run all exit 0 on the
+  fix tree: pnpm lint (0 errors; the same 22 pre-existing warnings),
+  pnpm format:check, pnpm typecheck, pnpm test 1930 passed / 75 files
+  (+1 — the P3-4 arm). Review round 2 appends to D-334 and the commit
+  message by amend.
+
+Review round 2 (the next different model,
+opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2,
+2×P3; the reviewer verified the scope — clean tree, exactly one
+commit above the base, no frozen-zone file touched, DECISIONS.md a
+single append-only hunk — re-ran the checks read-only (1930/75 green,
+no flake recurrence), verified EVERY round-1 fix landed and correct
+including the glyph constants' byte-identity against
+docs/prototype/app.js and the refusal arm's digest-free drain, and
+audited the tests PASS on all four checks; report
+/tmp/opencode/t-182/review-r2.md). DISPOSITIONS — both findings
+TAKEN, both comment/record-only:
+
+- P3-1 TAKEN — two tree.ts field docs made claims that do not hold:
+  the `hidden` doc said "the fragment renders nothing from it" (it
+  renders the dashed chip and the eye's posture from it — the doc now
+  names both consumers), and the new `id?` doc claimed "structural
+  subtyping — the store's `LibraryInstructionRow` is assignable"
+  (it is not: the served view-model has no `name`/`text`/`depth` —
+  the doc now says the T-212 conversion mapping carries the id over
+  verbatim). Rule 11, comment-only.
+- P3-2 TAKEN — the record's Tests paragraph quoted the pre-round-1
+  counts (1929/+20, store 59→68) beside the round-1 record's 1930:
+  the paragraph now states the FINAL tree (1930 passed / 75 files,
+  +21: store.spec +10 59→69, the row spec +11) and names the earlier
+  figures as the pre-round-1 snapshot; the Checks line marks its run
+  as the pre-round-1 chain.
+  No code change landed in round 2 — the final tree is byte-identical
+  to the reviewed commit except these comment/record corrections; the
+  checks chain re-ran exit 0 after them (lint 0 errors / the same 22
+  pre-existing warnings, format:check, typecheck, vitest 1930 / 75).
+  The cycle is complete: ONE commit, TWO review rounds on two different
+  models, every finding dispositioned (round 1: six TAKEN; round 2:
+  two TAKEN), no open findings. (T-182, D-334 — the record is closed.)

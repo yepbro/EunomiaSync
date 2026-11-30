@@ -77,7 +77,8 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
 }
 
 /** The actions whose behavior cards landed (T-173's toggle pair, D-314;
- *  T-184's column bulk pair, D-324) — live sends, no longer stubs; the
+ *  T-184's column bulk pair, D-324; T-182's row hide/restore pair,
+ *  D-334) — live sends, no longer stubs; the
  *  loudness pin skips them. Action names are unique across sections
  *  (the SECTIONS listing above), so the flat set is the skip list. */
 const WIRED_ACTIONS: ReadonlySet<string> = new Set([
@@ -85,6 +86,8 @@ const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'removeAssignment',
   'assignAllVisible',
   'clearColumn',
+  'hide',
+  'restore',
 ])
 
 describe('createMatrixActions (the shape)', () => {

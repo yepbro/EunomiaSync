@@ -10,7 +10,8 @@
 // in the same change that first calls it — the cell toggle's pair
 // (`assignVariant`/`removeAssignment`) went live with T-173 (D-314),
 // the header bulk pair (`assignAllVisible`/`clearColumn`) with T-184
-// (D-324).
+// (D-324), and the row hide/restore pair (`hide`/`restore`) with T-182
+// (D-334).
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -70,10 +71,25 @@ export interface MatrixRowActions {
   /** Opens the instruction editor (§7.3 LIB-002; the `library.editor`
    * dialog's instruction mode). */
   openEditor(instructionId: string): void
-  /** Conceals the instruction (LIB-005…007; §7.10 `instruction_hide`). */
-  hide(instructionId: string): void
-  /** Brings a concealed instruction back (§7.10 `instruction_restore`). */
-  restore(instructionId: string): void
+  /**
+   * Conceals the instruction (LIB-005…007; §7.10 `instruction_hide`;
+   * T-182/D-334). The CONFIRMATION lives at the row fragment (the
+   * flow's owner — the T-184 posture: the caller derives and asks,
+   * this SENDS); the confirmed result lands here. Answers the settled
+   * send (Promise<void>); a wire refusal never rejects (the store
+   * answers WriteOutcome — the matrix family's quiet posture, D-314
+   * P2-5; the surface is the recorded follow-up's).
+   */
+  hide(instructionId: string): Promise<void>
+  /**
+   * Brings a concealed instruction back (§7.10 `instruction_restore`;
+   * T-182/D-334) — DIRECT, no confirmation (MAIN-013's own sentence;
+   * the dialog exists on the hide arm alone). Answers the settled
+   * send (Promise<void>); the restore-into-taken-name refusal (§7.10,
+   * the typed `E_VALIDATION` naming `name`) never rejects — the row
+   * stays hidden, the quiet posture.
+   */
+  restore(instructionId: string): Promise<void>
   /** Opens "Assign to projects…" for the row (§7.4, scenario S6). */
   assignToProjects(instructionId: string): void
 }
@@ -145,7 +161,10 @@ function stub(action: string): never {
 /**
  * Creates the actions owner — App.vue's job, exactly once. Every method
  * is live or throws: the main-variant toggle's pair (T-173) sends the
- * store's `setAssignment` right away (MAIN-011), the rest are still
+ * store's `setAssignment` right away (MAIN-011), the header bulk pair
+ * (T-184) sends `assignments_bulk` for one column, the row's
+ * hide/restore pair (T-182) sends `instruction_hide`/`instruction_restore`
+ * through the store's folds; the rest are still
  * unwired shapes whose behavior cards own them (see the module notes).
  */
 export function createMatrixActions(): MatrixActions {
@@ -176,8 +195,28 @@ export function createMatrixActions(): MatrixActions {
     },
     row: {
       openEditor: () => stub('row.openEditor'),
-      hide: () => stub('row.hide'),
-      restore: () => stub('row.restore'),
+      // The row's hide/restore sends (T-182, D-334): instruction_hide
+      // and instruction_restore right away — the CONFIRMATION lives at
+      // the row fragment (the flow's owner; the T-184 header posture:
+      // the caller derives — and asks — this SENDS). The store
+      // resolves lazily at fire time: creation stays possible outside
+      // a Pinia scope (the shape contract's bare-mount posture). The
+      // sends answer settled (Promise<void>) so a caller can latch its
+      // reads; neither REJECTS on a wire refusal (the store answers
+      // WriteOutcome) — the family's quiet posture (D-314 P2-5, the
+      // refusal surface is the recorded follow-up's; the
+      // restore-into-taken-name arm folds nothing and leaves the row
+      // hidden). The restore is DIRECT by the spec's own sentence
+      // (MAIN-013: "without confirmation") — the dialog exists on the
+      // hide arm alone.
+      hide: (instructionId) =>
+        useLibraryStore()
+          .hideInstruction(instructionId)
+          .then(() => undefined),
+      restore: (instructionId) =>
+        useLibraryStore()
+          .restoreInstruction(instructionId)
+          .then(() => undefined),
       assignToProjects: () => stub('row.assignToProjects'),
     },
     header: {

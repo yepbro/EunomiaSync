@@ -114,6 +114,20 @@ export type MatrixProjectChip = {
  */
 export type MatrixInstructionTree = {
   readonly kind: 'instruction'
+  /**
+   * The served row's identity (T-182, D-334 — the T-171 optional-facts
+   * posture): the DB-002 row id the hide/restore sends address
+   * (§7.10 `instruction_hide`/`instruction_restore`; the id, never the
+   * display name — the R3 identity rule). The T-212 conversion mapping
+   * carries the store's `LibraryInstructionRow` id over verbatim (the
+   * row shapes are NOT directly assignable — the served view-model has
+   * no `name`/`text`/`depth` — the mapping supplies them); the seed
+   * rows omit the fact, and the row's eye button then renders but
+   * stays inert (the T-173 unfed-seam posture: the demo world's markup
+   * unchanged, no send ever fires). The matrix conversion card (T-212)
+   * feeds the served rows and the button goes live in the real app.
+   */
+  readonly id?: string
   /** The instruction's main name. */
   readonly name: string
   /** The tree indent depth: the owning heading's depth + 1 (ALG-021's
@@ -124,8 +138,9 @@ export type MatrixInstructionTree = {
   readonly depth: number
   /** `null` — the empty instruction (MAIN-009): no text written yet. */
   readonly text: string | null
-  /** LIB-005…007's hidden flag (the grid puts the row-hidden class
-   *  on the row element; the fragment renders nothing from it). */
+  /** LIB-005…007's hidden flag: the grid puts the row-hidden class on
+   *  the row element (the dimmed name), and the fragment reads it for
+   *  the dashed chip and the eye's hide/restore posture (T-182). */
   readonly hidden: boolean
   /** The seed's ALTERNATIVE variants — the count chip's seed-world
    *  fallback (`variants.length`; the main variant is implicit in the
