@@ -636,6 +636,83 @@ unavailable project, and one hidden instruction (Show hidden off).
 every step (UI-021); the grid is never left with two ringed cells or
 none.
 
+## 11. The root-warning banner on a real root launch (Linux)
+
+Source: spec §12.1 NFR-023 (P0): "Linux: running as root shows a
+warning, because the created files will be owned by root.";
+DECISIONS.md D-266 (T-168 planted the behavior: the backend's
+`app_info.running_as_root` flag — the Linux-only effective-uid read,
+`geteuid` — drives the `role="alert"` banner the shell mounts above
+the toolbar; reading 4 splits the announcement into the best-effort
+insertion half and the guaranteed standing region; round 1's F2
+handed the real-root half to this checklist). No automation covers
+the run: the DEV-mock's `appInfo` arm serves a fixed
+`running_as_root: false` (D-266 reading 3) and the component
+batteries drive prop fixtures, so a real uid-0 launch in the real
+webview — the flag's read, the strip's placement, the announcement —
+stays manual.
+
+**Prepare.** A Linux machine with a graphical session and a screen
+reader. A release build of the app (`pnpm tauri build`, run from the
+repo root — the workspace's target directory is the repo root's
+`target/`, so the binary is `target/release/eunomia-sync`). A plain
+`sudo` resets the environment, and which GUI variables survive is a
+sudoers detail — on the project's dev machine (Wayland) the
+`WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR` pair does not survive, so carry
+the session's display environment over explicitly, omitting variables
+the session does not set (an X11-only session needs only the
+`DISPLAY`/`XAUTHORITY` pair). Run the command below from the repo
+root:
+
+```sh
+sudo --preserve-env=XDG_RUNTIME_DIR,WAYLAND_DISPLAY,DISPLAY,XAUTHORITY \
+    target/release/eunomia-sync
+```
+
+Prefer the explicit list over `sudo -E`: a full-environment carry-over
+could hand the root launch the user's own `XDG_DATA_HOME` and point it
+at the user's data directory — the ownership mix-up NFR-023 warns
+about. The root launch resolves its own data directory under root's
+home — `/root/.local/share/pro.yepbro.eunomiasync/` (sudo's default
+`env_reset` gives the command root's home) — and never touches the
+user's one. Start the screen reader before the launch.
+
+**Do.**
+
+1. Launch the release binary as root with the preserved environment
+   (the command above). If the window does not open under root,
+   record how the launch failed — that failure is the finding, and
+   the item is not passed.
+2. Look at the top of the shell, above the toolbar.
+3. With the screen reader running, read the strip: listen for the
+   launch announcement first, then navigate to the top of the shell
+   and have the strip spoken.
+4. Quit, and relaunch the same binary as the ordinary user (no
+   `sudo`); read the same region again.
+
+**Pass when.**
+
+- The root launch renders the warning strip above the toolbar, and
+  its text carries NFR-023's two substantive phrases — "running as
+  root" and "owned by root" (the catalog message reads "EunomiaSync
+  is running as root — created files will be owned by root.").
+- The warning is available to the screen reader: the strip is
+  announced at launch (the `role="alert"` insertion — the best-effort
+  half, D-266 reading 4), or, when the assistive technology treats a
+  first-paint insertion as initial content, its text is spoken when
+  navigated to — the standing region in the accessibility tree and
+  reading order is the guaranteed half. The decorative glyph is not
+  part of what is spoken (it is aria-hidden).
+- The plain-user launch shows no warning strip above the toolbar (a
+  first plain launch may still show the fresh-database notice there —
+  a different strip, not the warning).
+
+**Restore.** Quit the root instance; remove the root-owned data
+directory it created — `sudo rm -rf
+/root/.local/share/pro.yepbro.eunomiasync/`, the folder whose
+ownership is exactly what the warning names — if the machine should
+stay clean. The user's own data directory is untouched.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for
