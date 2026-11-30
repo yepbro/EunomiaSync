@@ -4,8 +4,8 @@
 // 3669–3695) on the T-149 dialog contract — BaseModal (size lg, the
 // `.excluded-dialog` class hooking the section's auto height) driven
 // by the owner's Dialog object (the app-level registry's
-// 'projects.excluded' kind: the settings link opens it — T-209, not
-// landed; the DEV gallery is the live surface until then).
+// 'projects.excluded' kind: the settings link opens it — T-209's
+// wiring; the DEV gallery drove it until then).
 //
 // The list is the window's OWN fact (D-310 reading 1, the D-308 tab
 // posture): the window reads `exclusions_list` on mount — one fetch

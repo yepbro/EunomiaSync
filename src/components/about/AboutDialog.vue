@@ -188,8 +188,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
       <!-- The update card (T-211, UPD-001…003): the check button, the
            startup-verdict at-rest state, the result card and the
            confirm-gated install; its flow envelopes lift into this
-           window's BaseModal error region. -->
-      <AboutUpdateCard @error="error = $event" />
+           window's BaseModal error region. The T-209 opening intent
+           rides the payload (`startCheck`): the window forwards it as
+           the card's scripted immediate click — UPD-001's "the
+           same-named button in Settings opens About and starts the
+           check"; the bare opening stays at rest. -->
+      <AboutUpdateCard
+        :auto-check="props.dialog.payload?.startCheck === true"
+        @error="error = $event"
+      />
 
       <div class="modal-actions">
         <button value="close" class="btn btn-ghost">{{ t('about.close') }}</button>

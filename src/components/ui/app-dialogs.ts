@@ -24,8 +24,8 @@
 // archived kind still carries the skeleton's seed stand-in until its
 // backend gap closes; the excluded kind went void with T-167 — the
 // window reads its own `exclusions_list`, D-310 reading 1; the about
-// kind went void with T-212 — the window reads its own `app_info`,
-// D-326 reading 1).
+// kind carries only the T-209 opening intent — the window reads its
+// own `app_info`, D-326 reading 1).
 import { inject, type Component, type InjectionKey } from 'vue'
 import AboutDialog from '../about/AboutDialog.vue'
 import InstructionEditorDialog from '../library/InstructionEditorDialog.vue'
@@ -54,10 +54,15 @@ export interface AppDialogs {
   }
   /** "About" — the settings section's link (UPD-005, REL-004). The
    * window is self-contained since T-212 (D-326 reading 1): it reads
-   * its own `app_info` on mount, so the opening carries no data (the
-   * ExcludedPathsDialog/ActivityDialog void-payload posture). */
+   * its own `app_info` on mount, so the opening carries no FACTS (the
+   * ExcludedPathsDialog/ActivityDialog posture). The ONE opening
+   * member is the intent, not data (T-209): `startCheck` asks the
+   * update card to run the check on open — UPD-001's "Check for
+   * updates" button in Settings opens About and starts the check; the
+   * bare "About…" opening carries no member (the card's standard
+   * mount read renders the startup verdict at rest). */
   'help.about': {
-    payload: void
+    payload: { readonly startCheck?: boolean }
     result: 'close'
   }
   /** "Instruction editor" — the "+" cell's custom mode (MAIN-007,

@@ -45,19 +45,20 @@ export type AppSettingsResult = 'close'
 // - THE DRAFTS (the fold targets, one per EDITABLE group): seeded
 //   once per opening from the opening read's answer — the defaults
 //   group (T-206), the Backups retention scalar and the Scanning
-//   group (T-207), the history scalar and the log group (T-208) —
-//   then each section folds its emissions into its draft (the M4
-//   field holds the typed text locally and emits only valid values;
-//   the Scanning section folds whole scan groups, the Logs section
-//   whole log pairs). The drafts exist because consecutive control
-//   changes across an in-flight save must not lose changes (the
-//   D-304 same-tick caveat's async twin): the fold lands
+//   group (T-207), the history scalar and the log group (T-208), and
+//   the update flag scalar (T-209; the single-member group's scalar
+//   posture) — then each section folds its emissions into its draft
+//   (the M4 field holds the typed text locally and emits only valid
+//   values; the Scanning section folds whole scan groups, the Logs
+//   section whole log pairs). The drafts exist because consecutive
+//   control changes across an in-flight save must not lose changes
+//   (the D-304 same-tick caveat's async twin): the fold lands
 //   synchronously, each commit saves the WHOLE drafted map. ONE
-//   serialized loop serves all five groups — a per-section loop
-//   would race two `settings_set` writes, which the serialization
-//   exists to prevent. The number fields' §6.5 ranges come from the
-//   imported `settingNumberRanges` table — never the DEV seed (the
-//   T-212 boundary; D-284's recorded purpose for the range table).
+//   serialized loop serves every group — a per-section loop would
+//   race two `settings_set` writes, which the serialization exists to
+//   prevent. The number fields' §6.5 ranges come from the imported
+//   `settingNumberRanges` table — never the DEV seed (the T-212
+//   boundary; D-284's recorded purpose for the range table).
 //
 // - APPLY-ON-CHANGE, SERIALIZED: one save in flight for the WHOLE
 //   window; a fold during flight marks a pending convergence, and
@@ -78,9 +79,21 @@ export type AppSettingsResult = 'close'
 //   truth, see the opening load above), and this window never calls
 //   hide() programmatically (no stale-tail hazard).
 //
-// - THE UPDATES SECTION stays the T-367 skeleton (T-209's card): its
-//   checkbox keeps the store's settled value inertly (the D-317
-//   re-plug posture — the field is display-only until that card).
+// - THE UPDATES SECTION is live (T-209): the check-at-startup flag
+//   folds into the update draft and rides the ONE ask (§6.5
+//   `update.check_on_start`); the section's openings are the window's
+//   — "Check for updates" opens the About window and starts the check
+//   (UPD-001: the payload's `startCheck` intent; the T-211 follow-up
+//   absorbed), "About…" opens it bare (UPD-005 — the window's one
+//   production opener), "Excluded paths…" opens the D-10 exclusions
+//   window (D-310's recorded deferral: the wiring lands here, the
+//   window is self-contained since T-167). "Archived projects…" stays
+//   inert: its window's payload is the DEV seed stand-in (a
+//   production opening would feed seed rows — the backend gap; the
+//   recorded follow-up). The openings go through the app-level owner
+//   (useAppDialogs — the T-149 registry; the About window STACKS on
+//   top per BaseModal's native order, the Settings window stays
+//   mounted underneath and About's close returns to it).
 //
 // DEF-005 needs no code: the UI provides no path from the defaults
 // section that mutates existing projects — the section's writes go
@@ -90,6 +103,7 @@ import { computed, onMounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
+import { useAppDialogs } from '../ui/app-dialogs'
 import type { AppErrorWire } from '../../ipc'
 import { useSettingsStore } from '../../stores/settings/store'
 import { toChanges } from '../../stores/settings/mappers'
@@ -110,6 +124,12 @@ const { t } = useI18n()
 const titleId = useId()
 
 const store = useSettingsStore()
+
+/** The app-level dialog owner (the T-149 registry): the Updates
+ * section's openings dial it (the About/Excluded windows). A mount
+ * outside the provider scope is a wiring bug — the injection throws
+ * (the loud posture). */
+const appDialogs = useAppDialogs()
 
 /**
  * The opening load (the ActivityDialog posture): a fresh read per
@@ -144,6 +164,7 @@ onMounted(async () => {
     }
     historyDraft.value = store.values.history.maxRevisions
     logDraft.value = { ...store.values.log }
+    updateDraft.value = store.values.update.checkOnStart
   }
 })
 
@@ -195,15 +216,24 @@ const historyDraft = ref<number | null>(null)
  */
 const logDraft = ref<Settings['log'] | null>(null)
 
+/**
+ * The Updates fold target: the drafted check-at-startup flag (T-209)
+ * — the single-member update group's scalar (the historyDraft
+ * posture). The section renders the draft and emits the toggled
+ * boolean; the emission folds here and rides the ONE ask.
+ */
+const updateDraft = ref<boolean | null>(null)
+
 /** Whether every draft has seeded (the loading line hides once ALL
- * five fold targets exist; the sections render on all five). */
+ * six fold targets exist; the sections render on all six). */
 const seeded = computed(
   () =>
     defaultsDraft.value !== null &&
     backupDraft.value !== null &&
     scanDraft.value !== null &&
     historyDraft.value !== null &&
-    logDraft.value !== null,
+    logDraft.value !== null &&
+    updateDraft.value !== null,
 )
 
 /**
@@ -243,7 +273,8 @@ async function ask(): Promise<void> {
         backupDraft.value === null ||
         scanDraft.value === null ||
         historyDraft.value === null ||
-        logDraft.value === null
+        logDraft.value === null ||
+        updateDraft.value === null
       ) {
         return
       }
@@ -254,6 +285,7 @@ async function ask(): Promise<void> {
         scan: scanDraft.value,
         history: { maxRevisions: historyDraft.value },
         log: logDraft.value,
+        update: { checkOnStart: updateDraft.value },
       }
       // The convergence skip: the store's own diff walk — an empty
       // diff is a no-op ask (a fold that converged back onto the
@@ -298,6 +330,33 @@ async function commitLog(next: Settings['log']): Promise<void> {
   await ask()
 }
 
+/** Folds the Updates section's flag into its draft and asks. */
+async function commitUpdate(checkOnStart: boolean): Promise<void> {
+  updateDraft.value = checkOnStart
+  await ask()
+}
+
+/** Opens the About window bare (UPD-005 — the section's "About…").
+ * The window stacks on top (BaseModal's native order); this window
+ * stays mounted underneath and About's close returns to it. */
+function openAbout(): void {
+  void appDialogs.open('help.about', {})
+}
+
+/** Opens the About window AND starts the check (UPD-001 — the
+ * section's "Check for updates"): the payload's `startCheck` intent
+ * is the update card's scripted immediate click. */
+function openAboutCheck(): void {
+  void appDialogs.open('help.about', { startCheck: true })
+}
+
+/** Opens the Excluded paths window (D-10 — the section's "Excluded
+ * paths…"): the window is self-contained (the void payload, D-310
+ * reading 1). */
+function openExcluded(): void {
+  void appDialogs.open('projects.excluded', undefined)
+}
+
 /** The error region's one envelope: a save refusal, else the opening
  * read's failure. With a cached map both can coexist (a refused edit
  * over a failed reopen read) — the save refusal wins, it is the
@@ -340,6 +399,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<AppSettingsRes
             scanDraft !== null &&
             historyDraft !== null &&
             logDraft !== null &&
+            updateDraft !== null &&
             store.values !== null
           "
         >
@@ -363,7 +423,13 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<AppSettingsRes
             @commit-revisions="commitHistory"
             @commit-log="commitLog"
           />
-          <SettingsUpdatesSection :check-on-start="store.values.update.checkOnStart" />
+          <SettingsUpdatesSection
+            :check-on-start="updateDraft"
+            @commit="commitUpdate"
+            @open-about="openAbout"
+            @open-about-check="openAboutCheck"
+            @open-excluded="openExcluded"
+          />
         </template>
       </div>
 

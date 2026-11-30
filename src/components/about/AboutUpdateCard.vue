@@ -80,6 +80,14 @@ export function resetSessionInstallFact(): void {
 // The generation counter guards the two reads that can overlap (the
 // mount read and an early button click share it): only the newest
 // intent's answer may land, the ExcludedPathsDialog posture (D-310).
+//
+// The T-209 opening intent (`autoCheck` — the payload's `startCheck`
+// member the Settings button passes) is the SCRIPTED IMMEDIATE CLICK:
+// the card runs its own check flow at mount, beside the standard
+// startup read. That is exactly the overlap the generation counter
+// already names ("the dialog opens, the user clicks immediately") —
+// no new flow: the check's arms, its guards and the close-cancel seam
+// are the button flow's, the newest intent's answer lands.
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { asAppErrorWire, ipc, type AppErrorWire } from '../../ipc'
@@ -95,6 +103,20 @@ import type { ConfirmPayload, ConfirmResult } from '../ui/ConfirmDialog.vue'
 import { useDialog } from '../ui/useDialog'
 
 const emit = defineEmits<{ error: [error: AppErrorWire | null] }>()
+
+const props = defineProps<{
+  /**
+   * The T-209 opening intent: the About window was opened with the
+   * check to run at once (the Settings "Check for updates" button —
+   * the payload's `startCheck` member). The card runs its own check
+   * flow at mount, beside the standard startup read: the scripted
+   * immediate click, the generation counter's documented overlap —
+   * the newest intent's answer lands. The bare opening (the "About…"
+   * button) leaves it false: the at-rest state renders the startup
+   * verdict, nothing dials.
+   */
+  readonly autoCheck?: boolean
+}>()
 
 const { t } = useI18n()
 
@@ -229,13 +251,28 @@ async function readStartup(): Promise<void> {
   const mine = ++readGeneration
   try {
     const status = await ipc.commands.updateStartupStatus()
-    if (mine !== readGeneration) return
+    // The VALUE lands regardless of the generation (review round 1
+    // P2-1): the rendering hierarchy (`shown`) gives the check flow
+    // priority over the at-rest verdict, so a late startup answer
+    // cannot bury a newer intent's result — it can only restore the
+    // at-rest line after a fold. The T-209 opening intent discards
+    // nothing: the scripted immediate click keeps the settled-verdict
+    // knowledge a settled read gives the button flow (the failure arm
+    // renders the verdict, the close seam's knowledge survives the
+    // auto check; without this, the synchronous generation bump of
+    // the scripted click would discard the read's answer forever).
     startup.value = status
     // The `failed` literal is a SUCCESSFUL wire answer carrying the §10
     // envelope the startup path logged (spec §7.10's updater notes):
     // the card lifts it into the region — the at-rest line stays
     // ("Last check: never"), the story renders where errors render.
-    if (status.status === 'failed') emit('error', status.error)
+    // THE ENVELOPE ARM STAYS GENERATION-GATED (the round-2 P2-1
+    // correction): a stale startup failure must not lift its envelope
+    // over a newer intent's state — the region's latest-wins rule
+    // (D-319); the value arm above is deliberately ungated.
+    if (mine === readGeneration && status.status === 'failed') {
+      emit('error', status.error)
+    }
   } catch (caught: unknown) {
     if (mine !== readGeneration) return
     // No verdict arrived: the at-rest line stays ("Last check: never"),
@@ -408,6 +445,11 @@ onMounted(() => {
   // carry the story; the backend gate stays the authority.
   void sync.load()
   void readStartup()
+  // The T-209 opening intent: the scripted immediate click — the
+  // card's own check flow starts at mount (see the prop's note). The
+  // generation counter hands the mount read's answer to the newer
+  // intent exactly as for a user click in the same tick.
+  if (props.autoCheck) void checkNow()
 })
 
 // The close-calls-cancel seam (UPD-001, D-254): About's close tears the

@@ -49,14 +49,19 @@ const mounted: VueWrapper[] = []
 
 /** Mounts the About window open over a FRESH Pinia (the card reads the
  * sync store; a test may pass its own warmed store). The opening is
- * bare since T-212 (D-326 reading 1): the window reads its own
- * `app_info` — the card reads none of the window's facts. */
-const mountWindow = (pinia: ReturnType<typeof createPinia> = createPinia()): VueWrapper => {
+ * bare by default (D-326 reading 1: the window reads its own
+ * `app_info`; the card reads none of the window's facts); `startCheck`
+ * stages the T-209 opening intent — the payload's `startCheck` member,
+ * the window's forwarding of it is part of the pin. */
+const mountWindow = (
+  pinia: ReturnType<typeof createPinia> = createPinia(),
+  startCheck = false,
+): VueWrapper => {
   const dialog = useDialog<
     AppDialogs['help.about']['payload'],
     AppDialogs['help.about']['result']
   >()
-  dialog.show()
+  dialog.show(startCheck ? { startCheck: true } : {})
   const wrapper = mount(AboutDialog, {
     props: { dialog },
     global: { plugins: [i18n, pinia] },
@@ -271,6 +276,71 @@ describe('AboutUpdateCard check flow (UPD-001: the button re-asks the feed)', ()
     mockState().updateCheckFails = false
     click(wrapper, '.about-update > button')
     await settleUntil(() => !errorRegionOf(wrapper).exists())
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+  })
+})
+
+describe('AboutUpdateCard: the T-209 opening intent (the scripted immediate click)', () => {
+  it('mounting with the startCheck intent dials update_check once and lands the verdict — no click', async () => {
+    setMockUpdateCheckVerdict(AVAILABLE)
+    const checkSpy = vi.spyOn(ipc.commands, 'updateCheck')
+    const wrapper = mountWindow(createPinia(), true)
+    // The intent is the payload's member — the window forwards it and
+    // the card runs its OWN check flow at mount (the generation
+    // counter's documented overlap): the driven verdict lands as the
+    // checked state, the available render, without any click.
+    await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
+    expect(checkSpy).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.about-chip-update').text()).toBe('Update available: 0.2.0')
+  })
+
+  it('the bare mount dials no check — the at-rest read only', async () => {
+    const checkSpy = vi.spyOn(ipc.commands, 'updateCheck')
+    const wrapper = mountWindow()
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    expect(checkSpy).not.toHaveBeenCalled()
+  })
+
+  it('a failed check under the startCheck intent keeps the settled verdict at rest — the scripted click behaves like the settled button flow', async () => {
+    // The round-1 P2-1: the value arm of the startup read lands
+    // regardless of the generation, so the fold after the failed auto
+    // check renders the VERDICT (the mock's settled up-to-date), not
+    // the "Last check: never" of an unknown world — the same contract
+    // the button flow pins for a click after a settled read.
+    mockState().updateCheckFails = true
+    const wrapper = mountWindow(createPinia(), true)
+    await settleUntil(() => errorRegionOf(wrapper).exists())
+    expect(liveAreaOf(wrapper)).toContain('You are on the latest version (0.1.0).')
+    expect(errorRegionOf(wrapper).text()).toContain('The update check or installation failed')
+    // Non-blocking: the button stays live (work continues, §10).
+    expect(checkButtonOf(wrapper).disabled).toBe(false)
+  })
+
+  it('closing after the startCheck flow settles dials no update_cancel — the card knows its check settled', async () => {
+    // The round-1 P2-1's second half: with the value arm landing, the
+    // settled auto check leaves the card real knowledge (the verdict
+    // is in, no startup check is live) — the close seam must not pay
+    // the unknown arm's idempotent no-op on every autoCheck close.
+    const cancelSpy = vi.spyOn(ipc.commands, 'updateCancel')
+    const wrapper = mountWindow(createPinia(), true)
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    wrapper.unmount()
+    expect(cancelSpy).not.toHaveBeenCalled()
+  })
+
+  it('a stale startup FAILED verdict does not lift its envelope over a newer check intent', async () => {
+    // The round-2 P2-1: the failed literal's ENVELOPE arm stays
+    // generation-gated (the region's latest-wins rule) while the value
+    // arm lands ungated — a startup failure read that settles after
+    // the scripted (or same-tick manual) check began must not render
+    // beside the fresh verdict. The unstaged check settles the mock's
+    // up-to-date fact: the area folds from "Last check: never" (the
+    // failed startup at rest) to the verdict, and the region stays
+    // clean — the stale failure story never renders.
+    stageStartup('failed')
+    const wrapper = mountWindow(createPinia(), true)
+    await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
+    expect(liveAreaOf(wrapper)).toContain('You are on the latest version (0.1.0).')
     expect(errorRegionOf(wrapper).exists()).toBe(false)
   })
 })
@@ -601,7 +671,7 @@ describe('AboutUpdateCard edges (the review round 1 audit)', () => {
       AppDialogs['help.about']['payload'],
       AppDialogs['help.about']['result']
     >()
-    dialog.show()
+    dialog.show({})
     const wrapper = mount(AboutDialog, {
       props: { dialog },
       global: {

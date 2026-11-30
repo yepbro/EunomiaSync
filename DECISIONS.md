@@ -51571,3 +51571,277 @@ warnings), format:check, typecheck, pnpm test 1812 passed / 72 files
 cycle is complete: ONE commit, TWO review rounds on two different
 models, every finding dispositioned. (T-219, D-330 — the record is
 closed.)
+
+### D-331 — T-209: the Settings "Updates and About" section goes live — the §6.5 check-at-startup flag joins the window's ONE serialized ask, and the section's openings dial the real app-level registry (About bare, About with the check, the D-10 exclusions window) through the payload's startCheck intent — 2026-11-29
+
+Problem: the window's Updates section was the T-367 skeleton
+re-plugged inert (D-317 reading 5 — the display-only checkbox and the
+four dead link buttons), and the About window's T-211 card had no
+opening seam (D-319's recorded follow-up: "the same-named button in
+Settings that opens About and starts the check is still inert"; the
+card's out-of-scope note rode the executor report as the follow-up
+card this task absorbs). The card's AC: a component test that
+`update_check` is CALLED, and the Settings button that opens About
+and starts the check.
+
+Verified facts (rule 2, the installed sources): `updateCheck()`
+answers `{ outcome: 'completed'; result } | { outcome: 'cancelled' }`
+(src/bindings.ts:1454, 5212–5235 — D-254's contract); the §6.5 row
+`update.check_on_start | boolean | true` (docs/spec.md:391) parses
+through the store's boolValue validator (mappers.ts:168), maps into
+`Settings.update.checkOnStart` (mappers.ts:260) and diffs onto the
+`update.check_on_start` wire key (mappers.ts:330–331); the mock
+validates the key (commands.ts:241 boolValue) with the fixture
+default 'true' (fixtures/settings.ts:24); UPD-001/002's sentence is
+the behavioral truth (docs/spec.md:570 — "the same-named button in
+Settings opens About and starts the check"), DEF-001…004 names the
+section's link buttons (docs/spec.md:461); nothing in the app opened
+'help.about' (grep: the DEV showcase and the specs only).
+
+Readings chosen before implementation (rule 1):
+
+1. **The startCheck seam = the 'help.about' payload.** The registry
+   payload is the ONLY opener channel the app-level owner gives
+   (App.vue renders `<component :is :dialog>` — no second prop can
+   travel through useDialogs), so the contract widens `void` →
+   `{ readonly startCheck?: boolean }` (an optional member — the bare
+   opening stays payload-honest). AboutDialog forwards it as the
+   card's `autoCheck` prop; the card treats it as the SCRIPTED
+   IMMEDIATE CLICK — its own check flow runs at mount beside the
+   standard startup read, which is exactly the overlap the D-319
+   generation counter already names ("the dialog opens, the user
+   clicks immediately"): no new flow, the check's arms, guards and
+   the close-cancel seam are the button flow's, the newest intent's
+   answer lands. A second AboutDialog prop was declined (the registry
+   cannot serve it); module-scope intent state was declined (a
+   second channel beside the typed payload — the payload IS the
+   contract).
+2. **The flag's draft posture: the scalar.** `updateDraft: boolean |
+null` — the single-member update group drafts as the scalar (the
+   D-328 historyDraft posture); the section renders the draft and
+   emits `commit(boolean)` on change; the emission folds into the
+   ONE serialized ask (the compose grows `update: { checkOnStart:
+updateDraft }`, the null-guard and the `seeded` gate grow the
+   member, the template's v-if grows). The compose reads the DRAFT,
+   never `store.values` (the D-304 async-twin hazard; D-328's M5
+   record) — recorded with the honesty note below: for a boolean
+   whose saves converge, the compose hazard's red set is the gated-
+   flight pin (M3), not a binding-source pin (M6 found the binding
+   unobservable).
+3. **The openings: three live, one recorded-inert.** "Check for
+   updates" → `open('help.about', { startCheck: true })` (UPD-001's
+   sentence; the absorbed T-211 follow-up). "About…" →
+   `open('help.about', {})` (UPD-005's entry — the registry's
+   recorded owner "the settings section's link"; without the wiring
+   the window has NO production opener). "Excluded paths…" →
+   `open('projects.excluded', undefined)` (D-310's recorded
+   deferral: "the settings link buttons are T-209's; the wiring lands
+   there" — the window is live and void-payload since T-167). The
+   openings are the WINDOW's (the skeleton's recorded posture — the
+   section only emits; the handlers dial `useAppDialogs()` and the
+   window stacks on top per BaseModal's native top-layer order, the
+   Settings window stays mounted underneath). **"Archived projects…"
+   stays the mock-up's inert control**: its window's payload is the
+   DEV seed stand-in (app-dialogs.ts — "the archived kind still
+   carries the skeleton's seed stand-in until its backend gap
+   closes"), and a Settings opening would have to feed seed rows in
+   production — a lie; the wiring waits for the archived-list backend
+   card. Recorded as the orchestrator follow-up (the D-10 entry's
+   blocked half; the excluded half is DONE here).
+4. **The flag's live effect, honestly scoped.** The frontend's
+   faces: the §6.5 write lands (the AC's arm — one canonical delta,
+   both boolean members) and About's 'disabled' startup literal
+   renders the settings-off posture (UPD-001's "if turned on in
+   settings" — the gating itself is the backend's session tail, no
+   Rust in this card). The pinned composition: the real flag write +
+   `setMockStartupUpdateStatus('disabled')` → the unchecked checkbox
+   beside About's settings-off line (two faces of one fact in one
+   scene; the mock's startup-status posture, commands.ts:3520–3535).
+
+Tests: +12 over the stash-measured base 457b6df (1855/74 — the D-328
+record's 71-file count predates the T-211/T-212/T-218 merges composed
+into the branch point; the honest base is the stash run), tree
+1867/74 — zero new files:
+
+- `AboutUpdateCard.spec.ts` +5: the opening-intent describe — the
+  mount with the payload's `startCheck` dials `update_check` ONCE and
+  lands the driven verdict as the checked state without any click
+  (the window's forwarding is part of the pin), and the bare mount
+  dials no check (the at-rest read only); the round-1 fix grows two
+  more (a failed check under the intent keeps the settled verdict at
+  rest — the scripted click behaves like the settled button flow;
+  the settled autoCheck close dials NO `update_cancel`), and the
+  round-2 fix grows the fifth: a stale startup FAILED verdict does
+  not lift its envelope over a newer check intent (the failed
+  literal's envelope arm generation-gated; the area folds from the
+  failed startup's "never" to the fresh verdict, the region clean).
+- `AppSettingsDialog.spec.ts` +7 over the REAL mock IPC: the flag's
+  write arms (OFF writes the one-key canonical delta — wire map,
+  store, checkbox; ON writes it back — the §6.5 boolean's two
+  members), the flag fold during a gated flight (the follow-up save
+  carries ONLY the `update.check_on_start` delta; the wire keeps the
+  applied retention), and the openings through the REAL app-level
+  registry (the spec's RegistryHarness — the App.vue posture: the
+  ONE owner provided, the open stack rendered below the window, so
+  the openings' windows mount FOR REAL): the AC's end-to-end oracle
+  (the Check button → the About window mounted → `update_check`
+  called once, the settled verdict rendered; the Settings window
+  stays mounted underneath), the bare About… (at-rest render, NO
+  check dialed), Excluded paths… (the D-10 window mounts, no About,
+  no check), Archived projects… inert (the stack stays empty — the
+  recorded reading, pinned), and the flag-OFF + 'disabled' composed
+  scene. The settled-read pin grew the checkbox (the stored true).
+
+Mutation battery (each planted on the pristine snapshot, run, and
+restored byte-for-byte — `cmp` + `sha256sum -c` verified after every
+restore; cp-from-pristine, never `git checkout --`). Scope note (the
+round-1 correction): the per-mutation runs below were measured per
+suite, and the honest per-mutation totals are the FULL-REPLAY counts
+(both suites) — the reviewer's scratch replay caught M5's
+suite-scoped miscount (below).
+
+- (M1) the seed feeds the constant `false` instead of the stored
+  flag → 8 red: the settled-read pin, both flag pins, AND the five
+  save-dialing pins (the phantom seeded delta rides every compose —
+  the honest broad set: a wrong seed feeds every save, not only the
+  flag's).
+- (M2) `commitUpdate` swallows the emission (the fold never lands)
+  → exactly 2 red: the flag-arms pin, the gated-flight pin.
+- (M3) the compose reads `values.update` (the store's map) instead
+  of the draft → exactly 2 red: the flag-arms pin (no delta — the
+  empty-diff skip), the gated-flight pin (the fold lost).
+- (M4) the Check button's open drops the intent (bare payload) →
+  exactly 1 red: the AC's oracle (the settle renders the at-rest
+  line — up-to-date — and the spy pin reddens).
+- (M5) the card ignores `autoCheck` (the mount arm dropped) →
+  exactly 2 red (the full-replay count — the round-1 P3-1
+  correction; my first record said 1 from a card-suite-only run):
+  the card-level intent pin (the drain-bound throw — the at-rest
+  never reaches the driven available render) AND the end-to-end AC
+  pin (the Settings click's window dials nothing).
+- (M6) the checkbox fed from `store.values` instead of the draft →
+  GREEN — recorded as the battery's self-catch. The precise
+  mechanism (the round-1 audit's wording): a parent re-render DOES
+  fire when `updateDraft` flips (the sections' v-if chain reads it),
+  but the child's `check-on-start` prop value is unchanged under the
+  mutant binding (the store's map mid-flight still carries the old
+  boolean, and after each settled save the installed store value
+  equals the user's DOM state), so Vue skips the prop patch and the
+  browser's `checked` — the user's set — survives; a refusal's
+  re-render likewise compares true→true and patches nothing. Hence
+  the boolean's binding source is UNOBSERVABLE at settled points and
+  the "mid-flight visible posture" assertion this mutation was
+  planted against was VACUOUS (it held under both worlds) and was
+  REMOVED from the gated-flight pin (the test audit's
+  no-useless-assertion rule); the compose hazard the posture gesture
+  gestured at is M3's oracle — the SAVED delta — which is the
+  observable that matters.
+- (M7) the bare About… open inverted (it carries `startCheck:
+true`) → exactly 2 red: the bare-open pin, the disabled-compose
+  pin (the bare scene dials a check).
+- (R1-M1, the review round 1 fix's own mutation) the fix's INVERSE
+  planted (the startup read's value arm gated again — the pre-fix
+  shape) → exactly 2 red: the two round-1 pins (the failed-autoCheck
+  at-rest pin — "Last check: never" instead of the settled verdict —
+  and the settled-autoCheck-close pin — the needless cancel back).
+- (R2-M1, the review round 2 fix's own mutation) the round-2 gate
+  dropped (the failed-literal envelope emit ungated again — the
+  round-1 fix's actual shape) → exactly 1 red: the round-2 pin (the
+  stale failure envelope renders beside the fresh verdict); the two
+  round-1 pins and the bare-open failed-at-rest pin stay green (35
+  passed alongside).
+
+Checks (all exit 0, the real exit codes, logs in /tmp/opencode/t-209/):
+`pnpm lint` (0 errors; 19 warnings — the tolerated harness class;
+two are this card's RegistryHarness adding the second harness
+component to AppSettingsDialog.spec.ts, the ProjectColumnHeader
+BulkHarness idiom), `pnpm format:check` (prettier reflows of the new
+blocks), `pnpm typecheck`, `pnpm test` (1867/74 — re-run green after
+each round's fix). No cargo — the diff touches no Rust file.
+
+Docs re-trued in the same change (rule 11): the section's and the
+window's header comments (the live posture, the openings, the
+archived-inert reading), app-dialogs.ts's contract comments (the
+about kind's intent member), ExcludedPathsDialog.vue's opener note
+("T-209, not landed" → wired), the Settings DEV showcase's comment
+and dev.showcase.settingsHint (every section live; the openings drive
+the real registry windows), and manual-smoke §8 step 1 (the
+Settings-entry sentence: the bare open, the stacked check-at-open,
+closing About returns to Settings — the real-WebView half).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 2×P3; all three findings TAKEN, the dispositions
+below; report /tmp/opencode/t-209/review-r1.md; the reviewer re-ran
+the suites and replayed the mutation battery on a scratch copy).
+The amended commit's review paragraph carries the same. Dispositions:
+
+- **P2-1 (the autoCheck mount arm discards the startup verdict it
+  just read) TAKEN.** The reviewer reproduced both consequences: the
+  `checkNow()` bump runs synchronously in the same tick as the mount
+  read, so the read's answer was ALWAYS discarded (`mine !==
+readGeneration`) — (a) after a FAILED auto check the at-rest line
+  rendered "Last check: never" where the button flow's own pinned
+  contract (the click after a settled read) renders the verdict, and
+  (b) `startup` stayed null forever, turning the close seam's
+  unknown arm permanent (every autoCheck close paid the idempotent
+  no-op). THE FIX (the reviewer's option 1, narrowed): the startup
+  read's VALUE arm lands regardless of the generation — the
+  rendering hierarchy (`shown`) gives the check flow priority, so a
+  late answer cannot bury a newer intent's verdict, it only restores
+  the at-rest line after a fold; the ENVELOPE arms stay
+  generation-gated (the region's latest-wins rule, D-319). The
+  reviewer's option 2 (skip the read when autoCheck) was declined
+  with cause: it fixes (b) by trading for a worse corner — the card
+  would lose the knowledge of a live STARTUP check entirely (the
+  bare open's read reports `checking` and arms the close cancel; the
+  skipped read leaves an orphan startup check surviving an
+  autoCheck-opened About's close), and it leaves (a) as a permanent
+  divergence. Two pins carry the fix (the failed-intent at-rest
+  render + the settled close's no-cancel), mutation-verified by
+  R1-M1 (the fix's inverse reddens exactly the two).
+- **P3-1 (the M5 record said 1 red; the honest full-replay count is 2) TAKEN** — corrected above with the scope note: my per-mutation
+  runs were suite-scoped (the card suite for M5), the reviewer's
+  scratch replay ran both suites and caught the end-to-end AC pin's
+  second reddening. The record now states the full-replay totals.
+- **P3-2 (the record's closing paragraph was a self-referential
+  placeholder while the commit message already claimed both rounds
+  dispositioned) TAKEN** — this paragraph is the real disposition
+  text (the D-328 pattern); the amend's message carries the round-1
+  verdict and defers the round-2 sentence until round 2 exists. The
+  battery preamble's scope note and the M6 bullet's mechanism
+  wording (the parent re-render fires; the child's prop compares
+  value→value unchanged and Vue skips the patch) fold the reviewer's
+  precision corrections.
+
+Review round 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0,
+0×P1, 1×P2, 0×P3; report /tmp/opencode/t-209/review-r2.md; the
+reviewer re-ran the chain read-only with real exit codes — lint
+0 errors/19 warnings, format, typecheck, 1866/74 — and verified the
+wiring facts against the installed sources rather than the record).
+The single finding **TAKEN**: **P2-1 — the round-1 fix removed the
+generation guard WHOLESALE, un-gating not only the intended VALUE arm
+but also the `failed` literal's envelope emit** — the record and the
+message claimed "the envelope arms stay generation-gated" while only
+the catch arm was; a staged `failed` startup status landing after the
+scripted (or same-tick manual) check began lifted the stale failure
+envelope into About's shared region beside the fresh, successful
+verdict (`checkNow` clears the error at the flight's START, not on
+completion) — exactly the late-answer-buries-a-newer-intent outcome
+the counter exists to prevent, arriving through the region instead of
+`shown`. THE FIX: the envelope arm gated (`mine === readGeneration &&`),
+the value arm deliberately ungated — the record's own stated split,
+now true in the code. The reviewer's alternative (rule the ungated
+emit desired and re-truth the record) declined: the ungated emit is
+the burying hazard itself. The pin (the stale FAILED startup + the
+intent + the settled check → the verdict renders, the region clean)
+carries the fix, mutation-verified by R2-M1 (the gate dropped reddens
+exactly it; the two round-1 pins and the bare-open failed-at-rest pin
+stay green — 35 passed alongside). The test audit's four checks PASS
+per the reviewer; the round-1 declines were explicitly not re-raised
+(the skip-the-read alternative, the M5 count, the placeholder
+paragraph — no new contrary evidence), and the M6 self-catch
+reasoning audited sound. No third round per the house rule. The
+cycle is complete: ONE commit (both rounds' fixes folded in by
+amend), two review rounds on two different models, every finding
+dispositioned (round 1: 3 TAKEN; round 2: 1 TAKEN), no open
+findings.

@@ -466,7 +466,11 @@ previous installed build available for the restore step.
 
 **Do.**
 
-1. Check for updates in About. Choose "Download and install", then
+1. Check for updates in About — open it from the Settings window: the
+   "About…" link opens it bare (the at-rest line stands), "Check for
+   updates" opens it WITH the check running at once, stacked over the
+   open Settings window (the native top layer; closing About returns
+   to Settings — T-209's wiring). Choose "Download and install", then
    decline the confirmation. Re-open About and check again.
 2. Start a sync that remains active. The About card's install button
    rests (disabled — UPD-003's UI half) with the hint naming the sync;

@@ -48,7 +48,7 @@ const mountWindow = (): VueWrapper => {
     AppDialogs['help.about']['payload'],
     AppDialogs['help.about']['result']
   >()
-  dialog.show()
+  dialog.show({})
   const wrapper = mount(AboutDialog, {
     props: { dialog },
     global: { plugins: [i18n, createPinia()] },
@@ -196,7 +196,7 @@ describe('AboutDialog facts (T-212, UPD-005/REL-004 over the real mock IPC)', ()
       AppDialogs['help.about']['payload'],
       AppDialogs['help.about']['result']
     >()
-    dialog.show()
+    dialog.show({})
     const wrapper = mount(AboutDialog, {
       props: { dialog },
       global: { plugins: [i18n, createPinia()] },

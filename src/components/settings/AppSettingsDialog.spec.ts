@@ -20,6 +20,15 @@
 // no-dial posture for invalid drafts, and the log group's
 // draft-composition pin (a fold during flight composes from the
 // draft; the follow-up save carries only the true delta).
+// T-209 adds the live Updates arms: the check-at-startup flag rides
+// the ONE serialized ask (the §6.5 boolean's both directions, the
+// fold-during-flight composition), and the section's openings dial
+// the REAL app-level registry through a harness that renders the open
+// stack (the App.vue posture) — the AC's oracle is the end-to-end
+// click → the About window mounted → `update_check` called (the real
+// mock IPC), with the bare "About…" and "Excluded paths…" openings
+// carrying no check and "Archived projects…" staying inert (the
+// recorded seed-stand-in reading).
 //
 // The oracles are the REAL mock backend world (every save drives the
 // real `settings_set` unless the pin's arm needs a canned answer), the
@@ -30,14 +39,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, provide } from 'vue'
 import AppSettingsDialog from './AppSettingsDialog.vue'
 import type { AppSettingsResult } from './AppSettingsDialog.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
+import { useDialogs, type Dialogs } from '../ui/useDialogs'
+import { appDialogComponents, appDialogsKey, type AppDialogs } from '../ui/app-dialogs'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
 import { mockAppError } from '../../ipc/mock/errors'
-import { mockState, resetMockState } from '../../ipc/mock/state'
+import { mockState, resetMockState, setMockStartupUpdateStatus } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { DEFAULT_SETTINGS } from '../../ipc/fixtures/settings'
 import type { SettingChange, SettingItem } from '../../ipc/contract'
@@ -76,6 +87,36 @@ let pinia: ReturnType<typeof createPinia>
 
 type SettingsDialog = Dialog<void, AppSettingsResult>
 
+/**
+ * The registry harness (the App.vue posture, T-209): the ONE app-level
+ * owner provided for the window (the Updates section's openings dial
+ * it through `useAppDialogs`), the Settings window mounted inside it,
+ * and the OPEN STACK rendered below the window — App.vue's `<component
+ * :is>` loop — so an opening's window mounts FOR REAL and the AC's
+ * oracle is the end-to-end composition (the click → the About window
+ * mounted → the check flow ran). The owner is exposed for the
+ * stack-level assertions (the inert-opening pin reads it directly).
+ */
+const RegistryHarness = defineComponent({
+  props: {
+    dialog: { type: Object, required: true },
+  },
+  setup(harnessProps, { expose }) {
+    const dialogs = useDialogs<AppDialogs>(appDialogComponents)
+    provide(appDialogsKey, dialogs)
+    expose({ dialogs })
+    return () => [
+      // The single deliberate cast (the toResult posture): the object
+      // mountWindow constructs IS the window's dialog state — the
+      // runtime props declaration cannot carry the generic's shape.
+      h(AppSettingsDialog, { dialog: harnessProps.dialog as SettingsDialog }),
+      ...dialogs.current.value.map((entry) =>
+        h(entry.component, { dialog: entry.dialog, key: entry.uid }),
+      ),
+    ]
+  },
+})
+
 /** A real click (the house idiom for dialog buttons: the native
  * activation is what drives a method="dialog" submit). */
 const click = (wrapper: VueWrapper, selector: string): void => {
@@ -84,16 +125,24 @@ const click = (wrapper: VueWrapper, selector: string): void => {
   el.click()
 }
 
-const mountWindow = (): { wrapper: VueWrapper; dialog: SettingsDialog } => {
+const mountWindow = (): {
+  wrapper: VueWrapper
+  dialog: SettingsDialog
+  dialogs: Dialogs<AppDialogs>
+} => {
   const dialog = useDialog<void, AppSettingsResult>()
   dialog.show(undefined)
-  const wrapper = mount(AppSettingsDialog, {
+  const wrapper = mount(RegistryHarness, {
     props: { dialog },
     global: { plugins: [i18n, pinia] },
     attachTo: document.body,
   })
   mounted.push(wrapper)
-  return { wrapper, dialog }
+  // The harness exposes the registry owner it provides (the stack
+  // assertions read it — the open kinds, the inert-openings pin).
+  const dialogs = (wrapper.vm as unknown as { dialogs?: Dialogs<AppDialogs> }).dialogs
+  if (dialogs === undefined) throw new Error('the harness did not expose the dialog owner')
+  return { wrapper, dialog, dialogs }
 }
 
 const mountProbe = (): VueWrapper => {
@@ -122,7 +171,7 @@ const storedValue = (key: string): string => {
 }
 
 /** The live sections by body position: Defaults(0), Backups(1),
- * Scanning(2), Logs(3) — Updates follows as the T-209 skeleton. */
+ * Scanning(2), Logs(3), Updates(4). */
 const sectionAt = (wrapper: VueWrapper, index: number) => {
   const section = wrapper.findAll('.set-body > .ps-section')[index]
   if (section === undefined) throw new Error(`no section rendered at ${index}`)
@@ -132,6 +181,7 @@ const sectionAt = (wrapper: VueWrapper, index: number) => {
 const backupsSection = (wrapper: VueWrapper) => sectionAt(wrapper, 1)
 const scanningSection = (wrapper: VueWrapper) => sectionAt(wrapper, 2)
 const logsSection = (wrapper: VueWrapper) => sectionAt(wrapper, 3)
+const updatesSection = (wrapper: VueWrapper) => sectionAt(wrapper, 4)
 
 const retentionInput = (wrapper: VueWrapper) => backupsSection(wrapper).get('input.set-number')
 const depthInput = (wrapper: VueWrapper) => scanningSection(wrapper).get('input.set-number')
@@ -145,10 +195,44 @@ const revisionsInput = (wrapper: VueWrapper) =>
 const entriesInput = (wrapper: VueWrapper) => logsInputs(wrapper)[1] as DOMWrapper<HTMLInputElement>
 const daysInput = (wrapper: VueWrapper) => logsInputs(wrapper)[2] as DOMWrapper<HTMLInputElement>
 
+/** The Updates section's checkbox (the §6.5 flag) and its four link
+ * buttons by catalog label (the D-311 lesson: the checked PROPERTY,
+ * never the :checked pseudo). */
+const updatesFlag = (wrapper: VueWrapper): DOMWrapper<HTMLInputElement> =>
+  updatesSection(wrapper).get('input[type="checkbox"]') as DOMWrapper<HTMLInputElement>
+const updatesButton = (wrapper: VueWrapper, label: string): HTMLButtonElement => {
+  const button = updatesSection(wrapper)
+    .findAll('button')
+    .find((candidate) => candidate.text() === label)
+  if (button === undefined) throw new Error(`no "${label}" button in the Updates section`)
+  return button.element as HTMLButtonElement
+}
+
 /** The error lines currently SHOWING (the persistent regions toggle
  * the hidden attribute away — the loading-line posture). */
 const visibleErrors = (scope: VueWrapper | ReturnType<typeof sectionAt>) =>
   scope.findAll('.ps-error').filter((p) => p.attributes('hidden') === undefined)
+
+/** The About window among the open stack dialogs (by its title — the
+ * confirm's h2 and the excluded window's differ). */
+const aboutOf = (wrapper: VueWrapper): DOMWrapper<Element> => {
+  const about = wrapper.findAll('dialog').find((node) => node.find('h2').text() === 'About')
+  if (about === undefined) throw new Error('the About window is not open')
+  return about
+}
+
+/** The excluded-paths window among the open stack dialogs. */
+const excludedOf = (wrapper: VueWrapper): DOMWrapper<Element> => {
+  const excluded = wrapper
+    .findAll('dialog')
+    .find((node) => node.find('h2').text() === 'Excluded paths')
+  if (excluded === undefined) throw new Error('the Excluded paths window is not open')
+  return excluded
+}
+
+/** The update card's live area inside the mounted About window. */
+const aboutLiveArea = (wrapper: VueWrapper): string =>
+  aboutOf(wrapper).find('.about-check-result').text()
 
 beforeEach(() => {
   resetMockState(PROFILE)
@@ -175,13 +259,16 @@ describe('the opening load (DEF-001: the window syncs on open)', () => {
     // The live sections render the STORE's numbers, not the seed's
     // demo ones (the re-plug reading); T-208's Logs section joined
     // them — retention, depth, then the revisions/entries/days
-    // limits in DOM order (the Updates skeleton has no number input).
+    // limits in DOM order (the Updates section carries the §6.5 flag
+    // instead of a number input). The flag renders the stored value
+    // (the fixture's true) — the T-209 draft's fresh-read seed.
     const numbers = wrapper.findAll('input.set-number')
     expect((numbers[0]?.element as HTMLInputElement).value).toBe('10')
     expect((numbers[1]?.element as HTMLInputElement).value).toBe('6')
     expect((numbers[2]?.element as HTMLInputElement).value).toBe('200')
     expect((numbers[3]?.element as HTMLInputElement).value).toBe('10000')
     expect((numbers[4]?.element as HTMLInputElement).value).toBe('180')
+    expect(updatesFlag(wrapper).element.checked).toBe(true)
     // DEF-001's status line: the window says the settings apply
     // immediately (there is no Save button to look for).
     expect(wrapper.get('.set-status').text()).toContain('applied immediately')
@@ -1190,3 +1277,170 @@ describe("the excluded folder names (DEF-004's editable list, D-05)", () => {
     }
   })
 })
+
+describe('the Updates section goes live (T-209: the §6.5 flag and the openings)', () => {
+  it('the check-at-startup flag applies live: OFF writes the one-key delta, ON writes it back', async () => {
+    const saveSpy = vi.spyOn(ipc.commands, 'settingsSet')
+    const { wrapper } = mountWindow()
+    await flushPromises()
+    expect(updatesFlag(wrapper).element.checked).toBe(true)
+
+    // OFF: the §6.5 boolean's canonical wire text, one delta.
+    await updatesFlag(wrapper).setValue(false)
+    await flushPromises()
+    expect(saveSpy.mock.calls[0]?.[0]).toEqual([{ key: 'update.check_on_start', value: 'false' }])
+    expect(storedValue('update.check_on_start')).toBe('false')
+    expect(useSettingsStore().values?.update.checkOnStart).toBe(false)
+    expect(updatesFlag(wrapper).element.checked).toBe(false)
+
+    // ON: the vocabulary's other member, the same one-key shape.
+    await updatesFlag(wrapper).setValue(true)
+    await flushPromises()
+    expect(saveSpy.mock.calls[1]?.[0]).toEqual([{ key: 'update.check_on_start', value: 'true' }])
+    expect(storedValue('update.check_on_start')).toBe('true')
+    expect(useSettingsStore().values?.update.checkOnStart).toBe(true)
+    expect(updatesFlag(wrapper).element.checked).toBe(true)
+    expect(wrapper.find('.app-error').exists()).toBe(false)
+  })
+
+  it('a flag fold during a gated flight composes from the drafts: the follow-up save carries only the flag delta and the wire keeps the applied retention', async () => {
+    const real = ipc.commands.settingsSet
+    const calls: SettingChange[][] = []
+    let release!: () => void
+    let firstCall = true
+    ipc.commands.settingsSet = (changes) => {
+      calls.push(changes)
+      if (firstCall) {
+        firstCall = false
+        // The real command RUNS (the mock commits the retention);
+        // only the ANSWER is held back — the honest in-flight call.
+        const answer = real(changes)
+        return new Promise<SettingItem[]>((resolve) => {
+          release = () => void answer.then(resolve)
+        })
+      }
+      return real(changes)
+    }
+    try {
+      const { wrapper } = mountWindow()
+      await flushPromises()
+
+      // The retention change dials the gated save; the flag folds
+      // during the flight.
+      await retentionInput(wrapper).setValue('50')
+      await flushPromises()
+      await updatesFlag(wrapper).setValue(false)
+      expect(calls).toHaveLength(1)
+
+      // The flight settles: the follow-up save diffs against the
+      // freshly installed map — ONLY the flag delta travels, and the
+      // applied retention survives.
+      release()
+      await flushPromises()
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toEqual([{ key: 'update.check_on_start', value: 'false' }])
+      expect(storedValue('backup.retention')).toBe('50')
+      expect(storedValue('update.check_on_start')).toBe('false')
+      expect(useSettingsStore().values?.update.checkOnStart).toBe(false)
+      expect(wrapper.find('.app-error').exists()).toBe(false)
+    } finally {
+      ipc.commands.settingsSet = real
+    }
+  })
+
+  it('Check for updates opens the About window and starts the check — the mounted window dials update_check over the real mock (UPD-001)', async () => {
+    const checkSpy = vi.spyOn(ipc.commands, 'updateCheck')
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    // The AC's oracle end-to-end: the section's button dials the
+    // registry, the harness mounts the REAL About window, and the
+    // opening intent starts the card's check flow — the mock's settled
+    // verdict lands as the checked state (no click in the About
+    // window itself).
+    updatesButton(wrapper, 'Check for updates').click()
+    await flushPromises()
+    await settleUntil(() => aboutLiveArea(wrapper).includes('latest version'))
+    expect(checkSpy).toHaveBeenCalledTimes(1)
+    // The About window is the REAL registry window, stacked over the
+    // Settings window (which stays mounted underneath).
+    expect(aboutOf(wrapper).find('h2').text()).toBe('About')
+    expect(wrapper.find('.set-body').exists()).toBe(true)
+    expect(wrapper.find('.app-error').exists()).toBe(false)
+  })
+
+  it('the bare About… open renders the at-rest state and dials no check', async () => {
+    const checkSpy = vi.spyOn(ipc.commands, 'updateCheck')
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    updatesButton(wrapper, 'About…').click()
+    await flushPromises()
+    // The at-rest state is the startup verdict (the mock's settled
+    // default) — no check dialed by the bare opening.
+    await settleUntil(() => aboutLiveArea(wrapper).includes('latest version'))
+    expect(checkSpy).not.toHaveBeenCalled()
+    expect(aboutOf(wrapper).find('h2').text()).toBe('About')
+  })
+
+  it('Excluded paths… opens the D-10 window and dials no check (the recorded deferral)', async () => {
+    const checkSpy = vi.spyOn(ipc.commands, 'updateCheck')
+    const { wrapper, dialogs } = mountWindow()
+    await flushPromises()
+
+    updatesButton(wrapper, 'Excluded paths…').click()
+    await flushPromises()
+    // The real excluded-paths window mounts (self-contained — its own
+    // exclusions_list read; the empty profile shows the empty line).
+    expect(excludedOf(wrapper).find('h2').text()).toBe('Excluded paths')
+    expect(wrapper.find('.about-check-result').exists()).toBe(false)
+    expect(checkSpy).not.toHaveBeenCalled()
+    expect(dialogs.current.value.some((entry) => entry.kind === 'help.about')).toBe(false)
+  })
+
+  it('Archived projects… stays inert: the stack stays empty (the recorded seed-stand-in reading)', async () => {
+    const { wrapper, dialogs } = mountWindow()
+    await flushPromises()
+
+    updatesButton(wrapper, 'Archived projects…').click()
+    await flushPromises()
+    // No window opens: the archived kind's payload is the DEV seed
+    // stand-in (the backend gap), so the Settings opening waits for
+    // the archived-list card — the recorded reading, pinned.
+    expect(dialogs.current.value).toHaveLength(0)
+    expect(wrapper.findAll('dialog')).toHaveLength(1) // the Settings window alone
+  })
+
+  it("the flag OFF composes with About's disabled literal: the unchecked checkbox beside the settings-off line", async () => {
+    // The mock's startup-status posture: the 'disabled' literal IS the
+    // flag-off verdict (the backend's session tail gates on the same
+    // §6.5 key; the card renders the verdict it is handed, UPD-001).
+    setMockStartupUpdateStatus({ status: 'disabled' })
+    const checkSpy = vi.spyOn(ipc.commands, 'updateCheck')
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    // The real §6.5 write first, then the bare opening: the two faces
+    // of one fact in one scene — the Settings checkbox unchecked, the
+    // About card's settings-off line.
+    await updatesFlag(wrapper).setValue(false)
+    await flushPromises()
+    updatesButton(wrapper, 'About…').click()
+    await flushPromises()
+    await settleUntil(() => aboutLiveArea(wrapper).includes('turned off'))
+    expect(updatesFlag(wrapper).element.checked).toBe(false)
+    expect(checkSpy).not.toHaveBeenCalled()
+  })
+})
+
+/** Drains the macrotask queue until the predicate holds (the house
+ * settle idiom, the About card spec's shape): a settled answer IS the
+ * flow's state. */
+async function settleUntil(predicate: () => boolean): Promise<void> {
+  for (let round = 0; round < 100; round += 1) {
+    await flushPromises()
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  throw new Error('the window did not settle within the drain bound')
+}

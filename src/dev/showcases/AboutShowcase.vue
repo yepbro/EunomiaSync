@@ -17,7 +17,7 @@ defineOptions({ inheritAttrs: false })
 const { t } = useI18n()
 
 const dialog = useDialog<AppDialogs['help.about']['payload'], AppDialogs['help.about']['result']>()
-dialog.show()
+dialog.show({})
 </script>
 
 <template>
