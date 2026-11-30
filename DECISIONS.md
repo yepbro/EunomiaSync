@@ -55250,3 +55250,134 @@ rule's actual mechanism, not its documentation's.
   served-id props (pre-existing, unrelated). Records older than
   this entry saying "the same 22 pre-existing warnings" describe
   their own runs — the constant they refer to no longer exists.
+
+### D-345 — The stash incident of the T-176/T-196 window: the true root cause (the repository-wide stash stack), the correction of D-338's attribution, and the labelled-stash protocol for parallel worktrees — 2026-11-30
+
+**Why this entry exists.** D-338 (T-176) records the loss of that card's
+uncommitted work on 2026-11-30 as "T-196's session operating in t-176, not
+its own tree". The owner asked for the incident to be studied from the
+session logs before any rule was written; the study showed the attribution
+is wrong and the cause is structural. This entry replaces the cause stated
+in D-338's "Process incident and recovery" paragraph; D-338's recovery steps
+remain accurate and are not disputed, and its text is left as written
+(entries are append-only).
+
+**What happened (PST, 2026-11-30; from the sessions' command logs).** Three
+executor sessions of the window ran "stash, run the tests, pop" cycles to
+measure the pristine base; no brief had asked for it. T-199 ran two clean
+cycles (00:02; 00:13:19–00:16:47). T-196's first cycle (push 00:17:14, pop
+00:20:22) was clean too — T-176's push came seconds after its pop:
+
+- 00:20:25 — T-176: `git stash push -u -m "t-176-wip"` (890a5be);
+- 00:20:38 — T-196: `git stash push -u -m t196-wip2` (958ceb1): the stack
+  is `{0}` = t196-wip2, `{1}` = t-176-wip;
+- 00:23:40 — T-176: `git stash pop` (no index) applies t196-wip2 — 13
+  foreign files plus an untracked spec — into the t-176 tree;
+- 00:23:47 — T-196: `git stash pop` (no index) applies t-176-wip — six
+  files — into the t-196 tree; the stack is empty.
+
+Both pops exited 0: each tree was clean and on the same base (d8d3dbd), so
+the foreign entry applied without a conflict. Each side then recovered
+from its own unreachable stash commit (T-176 from 890a5be, T-196 from
+958ceb1) — the objects survived only because nothing had pruned them.
+
+**What did NOT happen (from the sessions' command logs).** No session ran
+a write command in another session's worktree. T-196 executed every git
+command with `workdir=/home/brooks/worktrees/EunomiaSync/t-196` (171 shell
+calls with that workdir; the six without it were reads of skill files and
+review reports); its first commands naming `t-176` were three read-only
+calls at 01:33, after the orchestrator's correction. T-176 ran 119 of its
+120 shell calls in its own worktree. The foreign files reached the t-176
+tree through T-176's own `git stash pop`; D-338's "no reflog entry — a
+direct write" describes exactly what a pop does to a working tree.
+
+**Root cause (git 2.53.0; each claim re-checked in a scratch repository).**
+
+- `refs/stash` lives in the common git directory and is shared by every
+  worktree; `HEAD` is per-worktree. Any push from any worktree shifts every
+  index, and `pop`, `drop` and `apply` without an argument address
+  `stash@{0}`.
+- The swap is silent: both pops exit 0 when the trees are clean on one
+  base.
+- `stash^{/<label>}` is the generic revision operator ("the youngest
+  matching commit which is reachable from the `<rev>`", gitrevisions): the
+  older entries are not ancestors of the top one, so only the top entry is
+  ever found; with a matching ordinary commit in history it resolves to
+  that commit and `apply` fails with "is not a stash-like commit".
+- `git stash push` on a clean tree prints "No local changes to save" and
+  exits 0; the following `pop` then takes whatever sits on top of the
+  stack — no concurrency needed (the session logs' T-131 hit this path on
+  2026-11-27 and was saved only by an empty stack).
+- With `pop` a post-check of the index is blind in the common case (the
+  stack returns to its previous view); with `apply` the same check fires.
+- `git checkout -- . && git clean -fd` does not undo an applied foreign
+  entry (staged additions survive); `git reset --hard && git clean -fd`
+  does, and is safe only because the tree was clean before the apply.
+- `git stash apply <sha>` accepts any stash-like commit and never changes
+  the stack; `pop` and `drop` by SHA refuse ("is not a stash reference").
+- `apply` (like `pop`) restores the working tree but not the index.
+
+**Scale.** In the week of 2026-11-23…30 the local session database
+(OpenCode's, outside the repository) holds 40 "push, run the tests, pop"
+cycles issued as single shell commands across 24 executor sessions of this
+repository; 31 of the window's 572 shell calls ran in the main checkout
+because a subagent inherits the orchestrator's directory (all 31 were
+reads).
+
+**Owner's ruling (2026-11-30).** The stash stays; the discipline changes.
+A ban on stash with replacements, harness permission rules and per-task
+clones were put forward and declined.
+
+1. In a worktree an executor only adds and reads: a push carries a unique
+   label `<branch>/<purpose>-<number>`; taking an entry is an `apply` found
+   by that label, with a post-check of the entry's index.
+2. Nothing is removed in a worktree. The main session removes the entries
+   of finished tasks after the window is closed, re-resolving the index
+   before every drop and verifying the SHA git reports.
+3. `git stash pop`, `git stash drop`, `git stash clear` and
+   `git stash apply` without an argument are forbidden in any session.
+4. The commands are git aliases in the owner's `~/.gitconfig`: `spush`
+   (exit 3 — the entry did not appear exactly once), `sapply` (1 — apply
+   failed; 2 — a foreign push shifted the stack, undo the tree and retry;
+   3 — label absent or ambiguous), `sdrop` (3 — absent or ambiguous; 4 — a
+   race at the drop, the entry restored) and `sdroptask <branch>` (all the
+   task's entries).
+
+The authoritative text is the owner's global guides
+(`~/.agents/agent-guides/git-worktree.md`, section "Stash in parallel
+worktrees", and `work-cycle.md`), both outside the repository; the rules
+above are restated here so this record stands on its own. `AGENTS.md` is
+not changed by the owner's choice.
+
+**Verification of the protocol.** A scratch-repository scenario with two
+to four worktrees: 35 checks pass, and each of eight mutations of the
+protocol (pop instead of apply; no uniqueness check; no post-check;
+upfront-index cleanup; no SHA check; an unchecked push; an unanchored
+label match; `git stash clear`) fails at least one check. The aliases were
+tested verbatim from a temporary gitconfig (21 checks) and once more
+against the installed one (12 checks). The scripts were scratch artifacts
+and are not committed; the swap itself reproduces in four commands:
+
+    git stash push -u -m "A"    # worktree A, with an uncommitted change
+    git stash push -u -m "B"    # worktree B, with an uncommitted change, before A's pop
+    git stash pop               # worktree A: B's entry lands in A's tree
+    git stash pop               # worktree B: A's entry lands in B's tree
+
+**Lesson for the record (rule 2).** A foreign change in a tree is not
+evidence that a foreign session wrote into it: read `git stash list` and
+the reflog first, then the other session's command log, and only then
+name a root cause. An executor's diagnosis is not relayed to another
+session as a fact until it is verified.
+
+**Review round 1.** opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0xP0, 0xP1, 0xP2, 2xP3 (report /tmp/opencode/t-403/review-r1.md; md-only —
+the suites were not run, per the exception). The reviewer verified every
+checkable claim (both stash SHAs with their times and payloads, the shared
+base d8d3dbd, the verbatim D-338 quotes, the four aliases and the named
+exit codes, the guide section, the repo-global refs/stash, the gitrevisions
+quote), the Cyrillic-free entry and commit message, the append-only
+discipline, the provenance markers and the style. Dispositions: P3-1 TAKEN
+(provenance wording, no facts changed — the "What did NOT happen." lead
+now names the sessions' command logs as the source, the T-131 bullet
+included); P3-2 TAKEN (formatting — the rule-3 code span kept on one
+source line and the over-long Scale line rewrapped).
