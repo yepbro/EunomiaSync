@@ -58,7 +58,7 @@ import RemoveExclusionShowcase from './showcases/RemoveExclusionShowcase.vue'
    and About — the data windows ride one showcase each (the registry
    stays seed-free, D-212; the parameterized-showcase pattern of the
    projects family). */
-import SyncResultShowcase from './showcases/SyncResultShowcase.vue'
+import SyncSummaryShowcase from './showcases/SyncSummaryShowcase.vue'
 import SyncPendingShowcase from './showcases/SyncPendingShowcase.vue'
 import SettingsShowcase from './showcases/SettingsShowcase.vue'
 import ActivityShowcase from './showcases/ActivityShowcase.vue'
@@ -213,12 +213,15 @@ export const screens: readonly Screen[] = [
     title: 'Remove exclusion confirmation (UI-010)',
     component: RemoveExclusionShowcase,
   },
-  /* The service screens (T-367): the sync summary's two views, the
-     settings, the activity, the help's two states and About. */
+  /* The service screens (T-367; live over the stores since T-203,
+     D-357): the sync summary, the "Unsynced changes" window (the
+     mock-up's pending view, live as UnsyncedChangesDialog since
+     T-200), the settings, the activity, the help's two states and
+     About. */
   {
     id: 'sync-summary',
     title: 'Sync summary (MAIN-024…031, OUT-009)',
-    component: SyncResultShowcase,
+    component: SyncSummaryShowcase,
   },
   {
     id: 'sync-pending',

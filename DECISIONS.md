@@ -57449,6 +57449,308 @@ No cargo — no Rust file touched. The cycle is complete: ONE commit
 discipline), every finding dispositioned (three TAKEN, one RECORDED
 as follow-ups for the board). (T-405, D-356 — the record is closed.)
 
+### D-357 — T-203: the sync summary window goes live — the self-contained reader of `sync_last_result`'s fold, the verdict's own §6.2 word as the badge, the run row's counted cells as the chips, the §10 action as the what-to-do hint, and the columns join with the archived fallback — 2026-11-30
+
+Sources: card T-203; docs/spec.md OUT-009 (spec.md:513, the AC "Each
+project in the summary has exactly one status"), MAIN-024…031
+(spec.md:498, the badge + chips + E_* hint sentence), UI-002
+(spec.md:794), UI-011 (spec.md:841), §7.10 `sync_last_result` /
+`sync_status` (spec.md:702's neighborhood, the D-217 landing);
+src/stores/sync/store.ts (the `lastRun` fold — installed by `run()`'s
+own answer and by `load()`'s `sync_last_result` read, installLastResult);
+the T-367 skeleton (SyncSummaryDialog.vue, the seed-payload contract);
+D-334's self-contained posture (UnsyncedChangesDialog T-200, the
+conversion idiom), D-303 reading 1 (the payload narrows to identity;
+the seed module dies with its last consumer), D-352 reading 3 (the
+names join through the projects store's columns); the mock's
+`syncLastResult`/`syncRun` (src/ipc/mock/commands.ts 3419/3140 — READ
+ONLY this task, T-407's freeze).
+
+READINGS (rule 1, taken before the code):
+
+1. **The window is self-contained; the payload goes void; the pending
+   view retires.** The skeleton's payload carried the seed's rendered
+   rows (`{ view, rows, pendingRows }`); the real window reads the
+   sync store's `lastRun` — the SAME fold that serves it after a run
+   (`run()` installs the answer directly) and on a cold open
+   (`load()`'s `sync_last_result` read; the D-217 completed arm), the
+   UnsyncedChangesDialog T-200 posture (D-334). The mock-up's one
+   dialog carries two views; the pending view's live home exists since
+   T-200 (UnsyncedChangesDialog over the store's dirty rows), so this
+   window keeps only the summary view. The seed's demo rows
+   (`src/dev/seed/sync.ts`) die with their last consumer (the
+   showcase), the D-303 dying-module rule; the seed barrel records the
+   death. The gallery's pending entry re-points to the live
+   UnsyncedChangesDialog (the same mock-up view, now over the real
+   mock world — the ExcludedShowcase T-167 posture).
+2. **The badge renders the verdict's own §6.2 word — all five
+   literals, not the card's two.** MAIN-024 names "success" or
+   "partial", but `lastRun.verdict` is the store's `SyncVerdict`
+   (`failed`/`aborted`/`interrupted` reach it through the cold-start
+   reader over a crash-recovered or stopped attempt — D-217's own
+   sentences) and a failed run badge-read as "partial" would lie. The
+   outcome/wording tables type `satisfies Record<SyncVerdict,
+CatalogKey>` (the card's typed-tables requirement) and the catalog
+   gains the three missing words and notes. The tint classes follow
+   the existing chips' tones (success accent, partial warning, failed
+   danger, aborted warning, interrupted muted ink).
+3. **The chips read the run row's counted cells; `not_started` rows
+   render in the table, in no chip.** The counters are
+   `SyncRunCounts` — "exactly the run row's per-status cells" (the
+   store type's own doc; MAIN-024's chips) — never a client recount
+   of the rows. A stopped run's undecided rows carry the §6.2
+   `not_started` literal (the mock's abortedSummaryOf; the wire doc);
+   they render their own status word in the table and count into
+   `total` only.
+4. **The reason is the wire's class-only `error_message`; an absent
+   reason renders an em-dash.** OUT-009's own words: "with reasons for
+   skips and errors" — the wire serves `error_message` on exactly the
+   skipped/failed rows (SEC-008 class-only). No fabricated copy for
+   the good rows (the store's "no field is fabricated" rule): the
+   cell renders "—" (the mock-up's column stays, the approved look).
+5. **The what-to-do hint is the §10 user action, not new copy.** The
+   E_* code renders as the chip; the hint renders through
+   `errorActionKey(code, '')` (src/components/app-error-actions.ts —
+   the UI-011 action column already catalogued as `errors.actions.*`,
+   exhaustive over the closed `ErrorCode` union by its own
+   `satisfies`). Per-project rows carry no `message_key`, so the
+   family-override consult is structurally inert here ('' matches
+   nothing). The wire's `error_code` is a plain string: the mapper
+   narrows it against the closed union (`toErrorCode`, the
+   VERDICTS/OUTCOMES posture — an unknown literal throws, never
+   renders as silent garbage), and the completeness of the runtime
+   list is compile-pinned (`satisfies Record<ErrorCode, true>`). A
+   code on a written/unchanged/not_started row is a contract lie and
+   throws (the toProgressView posture).
+6. **The names join the projects store's columns by id; the archived
+   row renders a fallback label, never vanishes.** D-352 reading 3's
+   join direction; the DIFFERENCE is recorded: the confirm list may
+   drop an unknown id (the gate re-derives at run time), but the
+   summary is a historical record and OUT-009's AC counts every
+   project — a row whose id the active-only columns miss (archived
+   after the run, the dominant and practically only cause) renders
+   with the honest fallback label `sync.projectArchived` ("Archived
+   project", the D-303 fallback posture) — while a STOOD-DOWN join
+   (the projects read failed, the store's `joinFailed`) knows nothing
+   about any id and renders the neutral `sync.projectUnknown`
+   ("Unknown project"), so no active project is ever mislabelled
+   archived (the round-1 P2-2 split; the keys renamed from this
+   reading's original single `sync.unknownProject`). Rows key by
+   `projectId` (§6.9 names are legally non-unique — the T-200 round-1
+   P2 rule; the skeleton's key-by-name was a latent bug this rewrite
+   removes).
+7. **`targetFile` renders the wire's `target_path` verbatim; null
+   renders an em-dash.** The UnsyncedChangesDialog posture (the
+   preview's `target_path` renders raw); the phase-1 spelling is the
+   wire's own contract (§9.4 phase 1 step 2). The seed's
+   `~`-display forms die with the seed.
+8. **The mapper owns the fold; the store stays untouched.**
+   `toSummaryDisplayRows(rows, columns, fallbackName)` lands in
+   src/stores/sync/mappers.ts (pure, table-tested — the boundary
+   rule); `SyncSummaryRow` reshapes to the production display row
+   (id-keyed, `ErrorCode`-narrowed code, no fabricated fields) and
+   the four-literal `SyncStatus` dies with its last consumer (the
+   skeleton; `SyncProjectOutcome` is the production enum). The
+   component renders no localized word outside the catalog tables.
+9. **Cold-open reads once; the opener's facts stay fresher.** On
+   mount the window runs `load()` only when `!sync.loaded` (a cold
+   gallery/opening needs the world; a post-run opening's store facts
+   are the run's own answer — a second read could only add latency
+   and generation churn). A load failure with nothing to render
+   presents the envelope through BaseModal's error region (the
+   UnsyncedChangesDialog posture — with a modal open the panel's
+   strip is inert); `noRuns` renders the honest `sync.summaryEmpty`
+   note ("No sync has run yet.").
+10. **The showcase stages a real run through the mock, then cleans
+    its flags** (the HistoryShowcase T-195 posture, guard-once): row
+    one stays writable (written), row two is taken unavailable
+    (skipped, E_PROJECT_UNAVAILABLE) — the partial badge with a coded
+    skip row — and a THIRD active row (the larger fixture worlds;
+    the default Set S gallery world has two) refuses the write step
+    for the failed arm; the flags restore after the run so the shared
+    gallery world stays healthy for the other screens (the summary
+    keeps the outcome; `lastSyncRun` is the stage-once guard). The
+    pending showcase's staging re-dirties rows on mount (absolute
+    flags, idempotent). [Re-trued in place at round 2 (the round-1
+    P3-2 wording lived only in the appended disposition): the first
+    cut of this reading — one row `writeFails`, one `available:
+false` — described the three-row worlds and answered `failed`
+    over Set S; the landed showcase matches THIS text.]
+
+TEST PLAN (rule 4 — every pin falsifiable, oracles independent):
+mappers.spec extends with `toSummaryDisplayRows`'s table (the join's
+order/names, the fallback arm, the narrowing throw, the contract-throw
+on a coded good row, null passthroughs); SyncSummaryTable.spec (new)
+pins the AC ("each project exactly in one status" — tallies over a
+four-status world, duplicate names staying distinct rows), the code +
+§10-hint pairing (the oracle derives the expected hint from
+app-error-actions' own table, not from the component), the em-dash
+arms, the five status words; SyncSummaryDialog.spec (new, the
+UnsyncedChangesDialog.spec harness idiom over the REAL mock IPC) pins
+the badge + note per verdict (success over a clean run, partial over
+a staged run, failed over an all-fail staging, aborted +
+`not_started` rows over a cancelled run), the chips equal the run's
+counted cells, the AC over the whole window, the cold-start
+`sync_last_result` read rendering the stored attempt, `noRuns` → the
+empty note, the failed-load envelope in the window's error region,
+and the archived-fallback row. Mutations red at each named pin, then
+byte-identical restores.
+
+FOLLOW-UPS (for the board, not this commit): (a) the post-run opening
+— MAIN-024's "When it finishes, a summary opens" needs the run
+entry's owner (SyncPanel's `run()` outcome arm) to `show()` the
+window; SyncPanel.vue is outside this card's file zone, so the wiring
+is its own follow-up; (b) the run row's `details` cell (the §9.4
+empty-run message, the abort lines) has no renderer in this window —
+MAIN-024 names badge/chips/rows only; a renderer card decides the
+placement.
+
+**REVIEW ROUND 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 4×P2, 4×P3; the reviewer verified the scope —
+one commit, clean tree, the frozen zones untouched, the store
+additive-untouched — and audited the tests: coverage/match/no-evasion
+PASS, falsifiability FAIL for one item; report
+/tmp/opencode/reviews/t-203/round-1.md). DISPOSITIONS — landed in
+this amend:
+
+- P2-1 TAKEN — the "No sync has run yet." note (and the error region)
+  painted before the window's own cold mount read settled
+  (`flushPromises` in the harness hid it; the gallery is visibly
+  exposed). Both computeds now gate on the store's settled fact
+  (`loaded`); while unsettled neither claims (the
+  UnsyncedChangesDialog empty-state posture). New pin: a deferred
+  `syncLastResult` asserts neither the note nor an alert in flight,
+  then the summary after; R1-M15 reddens exactly it.
+- P2-2 TAKEN — the archived fallback fired on a STOOD-DOWN join too
+  (a failed projects read leaves empty columns while the summary
+  installs): every active project rendered "Archived project" — a
+  lie. The fallback label is now honest per the join's state:
+  `joinFailed` → the neutral "Unknown project"
+  (`sync.projectUnknown`, new key); a settled read keeps "Archived
+  project" (`sync.projectArchived`, renamed from unknownProject).
+  New pin: a stubbed failing `projectsList` under a stored summary
+  renders every row "Unknown project"; R1-M16 reddens exactly it.
+- P2-3 TAKEN — the run-level §10 code and the §9.4 details cell
+  (the cold-start read's own members, D-217) rendered nowhere: a
+  coded aborted/failed/interrupted attempt showed its badge with no
+  code, reason or what-to-do — UI-011's gap at the run level. The
+  subtitle now gains a run-note line when either member is present:
+  the code chip narrowed through `toErrorCode` + the §10 hint via
+  `errorActionKey`, the details text verbatim (machine-written
+  class-only lines, SEC-008 kept). Follow-up (b) below is thereby
+  ABSORBED for `details` (it renders now; the placement card is
+  moot); the follow-up list keeps the opening wiring as (a). New
+  pin: a stubbed coded aborted read renders chip + hint + details;
+  R1-M17 reddens exactly it.
+- P2-4 DECLINED WITH EVIDENCE, test re-trued — the reviewer's own
+  proposed fixes are provably vacuous against the installed Vue
+  3.5.45 renderer: probed with a key-by-name mutant, a same-key
+  reorder patches by index (correct content either way) and emits NO
+  duplicate-key warning — the T-200 round-1 P2 finding, re-probed
+  here. A warning assertion or reorder pin could never fail
+  (rule 4). The test is renamed to what it pins (the content twin:
+  same-named projects render distinct rows with their own data) and
+  the probe evidence lives in its comment; the id-key choice stays
+  the review-enforced structural rule. The twin's own named behavior
+  is verified by mutation: R1-M18 (same-named rows collapsed) reddens
+  exactly it.
+- P3-1 TAKEN — the `interrupted` badge gains its runtime pin (the
+  mock cannot produce a crash-recovered verdict; the read is stubbed
+  with the wire's completed arm — the same seam the failed-load pin
+  uses). Green with M17's mutant: the badge word is pinned
+  independently of the run-note line.
+- P3-2 TAKEN — reading 10 above was written before the code and
+  described a failed row the two-active-row Set S gallery world
+  cannot produce; this amendment re-trues it: the staged run keeps
+  row one writable (written) and takes row two unavailable (skipped,
+  E_PROJECT_UNAVAILABLE) — partial with a coded skip row — and only a
+  third active row (the larger fixture worlds) refuses the write for
+  the failed arm. The verify run caught the first cut answering
+  `failed` over Set S before the commit; the landed showcase already
+  matches this text.
+- P3-3 RECORDED (no code — the files are frozen, correctly not
+  edited): the header comments of UnsyncedChangesDialog.vue and
+  UnsyncedChangesList.vue still say "SyncSummaryDialog pending view
+  renders the same component" — the view retired with this task.
+  Board follow-up (c): a doc-touching card on those files fixes the
+  two comments (rule 11 vs rule 10 resolved by tracking, not
+  editing).
+- P3-4 TAKEN — the dead `.ss-result[hidden]` rule (the view is
+  `v-if` now, never `hidden`) removed with its comment.
+
+FOLLOW-UPS for the board (updating the list in reading 10's
+neighborhood): (a) the post-run opening — MAIN-024's "When it
+finishes, a summary opens" needs the run entry's owner (SyncPanel's
+`run()` outcome arm) to `show()` the window (SyncPanel.vue is outside
+this card's file zone); (b) ABSORBED by round-1 P2-3 — the details
+cell renders in the window; (c) the two stale pending-view comments
+in the frozen files above.
+
+Checks re-run all exit 0 on the fix tree: pnpm lint (0 errors; the
+same 3 pre-existing MatrixCell warnings), pnpm format:check, pnpm
+typecheck, pnpm test (the round's fixes + new pins; the runner's
+--test-timeout raised to absorb the parallel windows' machine
+contention, no committed test changed). The round's fix battery
+R1-M15…M18 each red at exactly its named pin, every restore
+cmp-verified. (T-203, D-357 — round 1 recorded.)
+
+**REVIEW ROUND 2** (the chain fell through: opencode-go/hy4-flash-free
+answered "Model unavailable"; per the local review-model chain the
+round ran on zai-coding-plan/glm-5.3#max — ACCEPT, 0×P0, 0×P1, 0×P2,
+5×P3; the reviewer diffed the amend delta against the surviving
+round-1 commit object, re-ran the three touched specs green and the
+i18n coverage, read the installed Vue 3.5.45 runtime-core source to
+judge the P2-4 decline, and audited the tests — all four checks PASS;
+report /tmp/opencode/reviews/t-203/round-2.md). All six round-1
+dispositions CONFIRMED — the P2-4 decline judged SOUND on the merits
+(the keyed warning lives only in the keyed middle-diff; a same-key
+reorder is consumed by the prefix/suffix boundary syncs patching in
+place by index, so round 1's proposed pins are vacuous; the id-key
+structural rule verified in the code). DISPOSITIONS — landed in this
+amend:
+
+- P3-1 TAKEN — reading 6 cited the catalog key the round-1 P2-2
+  rename killed (`sync.unknownProject`); re-trued in place above to
+  the two-key split (`sync.projectArchived` on a settled read,
+  `sync.projectUnknown` on a stood-down join) with the rename noted
+  in the text.
+- P3-2 TAKEN — reading 10 was NOT re-trued by round 1 (the correction
+  lived only in the appended disposition while the readings section
+  kept describing a failed row the Set S world cannot produce — the
+  byte-identical check proved it); now edited in place to the landed
+  showcase's wording, with a bracketed provenance note (no silent
+  history rewrite: the edit and its reason are this paragraph).
+- P3-3 TAKEN — the run-note's single-member arms pinned: a
+  code-without-details stub renders the chip + hint and no details
+  span; a details-without-code stub renders the line alone (the two
+  real wire shapes: the coded abort carries no details line, the
+  D-25 gate-stop's details carry no code). R2-M3 (the v-if `||`
+  flipped to `&&`) and R2-M4 (the inner details guard dropped) each
+  redden exactly this pin.
+- P3-4 TAKEN (the mapper arm) — a run-level code beside a `success`
+  verdict is a contract lie (the wire doc, §7.10's own sentence) and
+  now throws in `toRunSummary` — the row-level family's posture at
+  the run level; the honest arms pinned (null on success, a code on
+  non-success). R2-M1 (the guard dropped) reddens exactly it.
+- P3-5 TAKEN — a repeated project id in one run's rows would break
+  OUT-009's one-row-per-project AC and duplicate the render keys;
+  unreachable through the backend (the sync_run_projects primary
+  key) and guarded anyway (the D-277 posture — a schema lie never
+  renders as garbage): `toSummaryDisplayRows` throws on a seen id.
+  R2-M2 (the guard dropped) reddens exactly it.
+
+The round's fix battery R2-M1…M4 each red at exactly its named pin,
+every restore cmp-verified. Checks re-run all exit 0 on the final
+tree: pnpm lint, pnpm format:check, pnpm typecheck, pnpm test (the
+runner's --test-timeout raised to absorb the parallel windows'
+machine contention; no committed test changed). The cycle is
+complete: ONE commit, TWO review rounds on two different models
+(deepseek-v4.1-flash, then glm-5.3#max after the chain's second model
+answered unavailable), every finding dispositioned (round 1: 4×P2 +
+4×P3 — 3 TAKEN, 1 declined with probe evidence, 1 re-trued, 1
+recorded follow-up, 1 removed; round 2: 5×P3 — all TAKEN), no open
+findings. (T-203, D-357 — the record is closed.)
+
 ### D-358 — T-398: class-only diagnostics for core's public error enums — SnapshotError, ProjectFieldError and BackupNameError stop carrying rejected values — 2026-11-30
 
 Problem: the Kimi backend review, part 1 (eunomia-core), 2026-11-29

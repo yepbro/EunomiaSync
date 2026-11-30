@@ -335,11 +335,15 @@ the composition this item walks: a REAL held-open target inside a
 REAL app run — the app's own watch service, progress and finish
 included.
 
-Pending: the summary modal — spec §16 M3/M5, the same dependency S7
-names (the backend the item drives is landed and pinned). The sync
-panel itself landed with T-199 — the Run sync button and the
-progress region — so only the run's summary window keeps the item
-waiting beside S7.
+Pending: the post-run opening of the summary window — spec §16 M3/M5,
+the same dependency S7 names (the backend the item drives is landed
+and pinned; the window itself landed with T-203/D-357 — the component
+reads the run's own answer and the cold `sync_last_result` read, its
+component batteries pin the badge, the counted cells and the E_* + hint
+rows). The sync panel landed with T-199 — the Run sync button and the
+progress region — and nothing opens the summary after a completed run
+yet (the run entry's owner is the opener; the wiring is the recorded
+follow-up), so the run still keeps this item waiting beside S7.
 
 **Prepare.** Two throwaway scheme-A repos (the scenario section's
 common preparation), each added as a project and synced once, so both
@@ -1212,15 +1216,19 @@ reused). One more instruction unassigned anywhere.
 Source: spec §8 S7; §9.4; §7.5 OUT-006…020; ALG-031…033; D-24; §10
 (the `E_*` table).
 
-Pending: the summary modal and the per-column state icons — spec §16
-M3/M5. (The backend `sync_run`, the phase modules, the
-`sync://progress` event (T-119) and `sync_cancel` (T-120) are
-registered. The sync panel itself landed with T-199 — the Run sync
+Pending: the post-run opening of the summary window and the per-column
+state icons — spec §16 M3/M5. (The backend `sync_run`, the phase
+modules, the `sync://progress` event (T-119) and `sync_cancel` (T-120)
+are registered. The sync panel itself landed with T-199 — the Run sync
 button, the progress region, the last-sync stamp and the counter
-pill over the sync store — but any Cancel control that would call
-`sync_cancel` mid-run is not (MAIN-024's row names none), and the
-run's "k of N" text waits for the events facade (the D-112
-follow-up): the region shows the animation alone.)
+pill over the sync store; the summary window's component landed with
+T-203/D-357 over the run's answer and the cold `sync_last_result`
+read. But nothing opens the summary after a completed run yet (the
+run entry's owner is the opener — the recorded follow-up), any
+Cancel control that would call `sync_cancel` mid-run is not landed
+(MAIN-024's row names none), and the run's "k of N" text waits for
+the events facade (the D-112 follow-up): the region shows the
+animation alone.)
 
 The manual check a Cancel control gains when one lands
 (T-337/D-234): cancel a run mid-flight (before the backups) and open
@@ -1386,10 +1394,14 @@ Source: spec §8 S10; §7.5 OUT-006/019; §7.6 BKP-005/009/010; §9.4
 phase 2; §15.2 T-F1; §10 `E_BACKUP_FAILED`.
 
 Pending: the summary's detailed-error presentation — spec §16 M5. (The
-phase-2 abort semantics are landed backend and pinned by the run-level
-T-F1 test in `sync_pipeline_tests.rs` over the injected copy seam,
-T-127; the mechanics below are real-OS — an actually refused folder,
-the production retrier, the log line.)
+summary window's component landed with T-203/D-357 — skip and error
+rows carry their `E_*` code and the §10 what-to-do hint, and the
+post-run opening wiring is the recorded follow-up — while the
+run-level presentation below is the §16 M5 item. The phase-2 abort
+semantics are landed backend and pinned by the run-level T-F1 test in
+`sync_pipeline_tests.rs` over the injected copy seam, T-127; the
+mechanics below are real-OS — an actually refused folder, the
+production retrier, the log line.)
 
 **Prepare.** Three scheme-A projects sharing one assigned instruction.
 Sync once — it creates the target files, and phase 2 backs up existing

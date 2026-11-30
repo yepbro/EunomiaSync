@@ -15,14 +15,17 @@
 import { describe, expect, it } from 'vitest'
 import type { DirtyEventWire, SyncProgressEventWire, SyncRunSummaryWire } from '../../ipc/contract'
 import type { ProjectColumn } from '../projects/types'
+import type { SyncRunProjectRow } from './types'
 import {
   foldDirtyEvent,
   toDirtyRows,
+  toErrorCode,
   toLastSuccess,
   toProgressView,
   toProjectOutcome,
   toRunStatus,
   toRunSummary,
+  toSummaryDisplayRows,
   toVerdict,
 } from './mappers'
 
@@ -156,6 +159,21 @@ describe('toRunSummary', () => {
     const view = toRunSummary(wireSummary({ verdict: 'aborted' }), 'E_BACKUP_FAILED')
     expect(view.verdict).toBe('aborted')
     expect(view.errorCode).toBe('E_BACKUP_FAILED')
+  })
+
+  it('throws when a success verdict carries a run-level code — a wire lie (round-2 P3-4)', () => {
+    // The run-level code is the non-success attempt's member (the wire
+    // doc, §7.10): beside a `success` verdict it is contract
+    // corruption — the row-level family's throw posture at the run
+    // level.
+    expect(() => toRunSummary(wireSummary({ verdict: 'success' }), 'E_BACKUP_FAILED')).toThrow(
+      /run-level code on a success verdict/,
+    )
+    // The honest arms stay: null on success, a code on a non-success.
+    expect(toRunSummary(wireSummary({ verdict: 'success' }), null).errorCode).toBeNull()
+    expect(toRunSummary(wireSummary({ verdict: 'partial' }), 'E_BACKUP_FAILED').errorCode).toBe(
+      'E_BACKUP_FAILED',
+    )
   })
 
   it('keeps every per-project row even when the verdict is a stop', () => {
@@ -389,5 +407,198 @@ describe('toDirtyRows (MAIN-026, the cross-store join)', () => {
   it('carries the display name the dialog renders, nothing more', () => {
     const rows = toDirtyRows([column('c1', 'frontend')], new Set(['c1']))
     expect(rows[0]).toEqual({ id: 'c1', name: 'frontend' })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// toErrorCode / toSummaryDisplayRows — the summary window's fold
+// (T-203, D-357)
+// ---------------------------------------------------------------------------
+
+describe('toErrorCode (the closed §10 vocabulary)', () => {
+  it('maps codes from every corner of the §10 table, and only those', () => {
+    expect(toErrorCode('E_SYNC_RUNNING')).toBe('E_SYNC_RUNNING')
+    expect(toErrorCode('E_PROJECT_UNAVAILABLE')).toBe('E_PROJECT_UNAVAILABLE')
+    expect(toErrorCode('E_WRITE_FAILED')).toBe('E_WRITE_FAILED')
+    expect(toErrorCode('E_RESTORE_SOURCE_MISSING')).toBe('E_RESTORE_SOURCE_MISSING')
+  })
+
+  it('throws on a literal outside the vocabulary — a contract bug', () => {
+    expect(() => toErrorCode('E_SOMETHING_ELSE')).toThrow(/unknown error code/)
+  })
+})
+
+describe('toSummaryDisplayRows (OUT-009, the summary table fold)', () => {
+  /** Column stand-ins: the join reads id and name alone. */
+  function column(id: string, name: string): ProjectColumn {
+    return {
+      id,
+      name,
+      label: 'XX',
+      color: '#000000',
+      status: 'ok',
+      unavailableReason: null,
+      dirty: false,
+      externalChanged: false,
+      fileDeleted: false,
+      unwatchedReason: null,
+      lastSyncedAt: null,
+      syncedAt: null,
+    }
+  }
+
+  /** A store run row with the optional members stated. */
+  function runRow(
+    overrides: Partial<SyncRunProjectRow> & Pick<SyncRunProjectRow, 'projectId' | 'status'>,
+  ): SyncRunProjectRow {
+    return {
+      targetPath: `/repos/${overrides.projectId}/AGENTS.md`,
+      errorCode: null,
+      errorMessage: null,
+      ...overrides,
+    }
+  }
+
+  it('joins the columns by id, keeping the run rows wire order', () => {
+    const rows = toSummaryDisplayRows(
+      [
+        runRow({ projectId: 'c2', status: 'written' }),
+        runRow({ projectId: 'c1', status: 'unchanged' }),
+      ],
+      [column('c1', 'alpha'), column('c2', 'zeta')],
+      'Archived project',
+    )
+    expect(rows.map((row) => row.projectId)).toEqual(['c2', 'c1'])
+    expect(rows.map((row) => row.project)).toEqual(['zeta', 'alpha'])
+  })
+
+  it('renders the archived row with the fallback label — it never vanishes (OUT-009 counts every project)', () => {
+    const rows = toSummaryDisplayRows(
+      [runRow({ projectId: 'gone', status: 'written' })],
+      [column('c1', 'alpha')],
+      'Archived project',
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0].projectId).toBe('gone')
+    expect(rows[0].project).toBe('Archived project')
+  })
+
+  it('carries the refusal facts verbatim on the coded rows, narrowed to the closed union', () => {
+    const rows = toSummaryDisplayRows(
+      [
+        runRow({
+          projectId: 'c1',
+          status: 'skipped',
+          targetPath: '/repos/gone/AGENTS.md',
+          errorCode: 'E_PROJECT_UNAVAILABLE',
+          errorMessage: 'folder unavailable',
+        }),
+        runRow({
+          projectId: 'c2',
+          status: 'failed',
+          errorCode: 'E_WRITE_FAILED',
+          errorMessage: null,
+        }),
+      ],
+      [column('c1', 'alpha'), column('c2', 'zeta')],
+      'Archived project',
+    )
+    expect(rows[0]).toEqual({
+      projectId: 'c1',
+      status: 'skipped',
+      project: 'alpha',
+      targetFile: '/repos/gone/AGENTS.md',
+      reason: 'folder unavailable',
+      code: 'E_PROJECT_UNAVAILABLE',
+    })
+    // A null message crosses as null — the cell renders the em-dash;
+    // the failed row's narrowed code is the union's coded arm.
+    expect(rows[1]).toEqual({
+      projectId: 'c2',
+      status: 'failed',
+      project: 'zeta',
+      targetFile: '/repos/c2/AGENTS.md',
+      reason: null,
+      code: 'E_WRITE_FAILED',
+    })
+  })
+
+  it('carries a null target path on a not_started row (the undecided rest of a stop)', () => {
+    const rows = toSummaryDisplayRows(
+      [runRow({ projectId: 'c1', status: 'not_started', targetPath: null })],
+      [column('c1', 'alpha')],
+      'Archived project',
+    )
+    expect(rows[0].status).toBe('not_started')
+    expect(rows[0].targetFile).toBeNull()
+    expect(rows[0].reason).toBeNull()
+  })
+
+  it('throws when a skipped/failed row lacks its code — a wire lie', () => {
+    expect(() =>
+      toSummaryDisplayRows(
+        [runRow({ projectId: 'c1', status: 'failed', errorCode: null })],
+        [column('c1', 'alpha')],
+        'Archived project',
+      ),
+    ).toThrow(/failed without its error code/)
+  })
+
+  it('throws when an undecided row carries refusal facts — a wire lie', () => {
+    expect(() =>
+      toSummaryDisplayRows(
+        [runRow({ projectId: 'c1', status: 'written', errorCode: 'E_WRITE_FAILED' })],
+        [column('c1', 'alpha')],
+        'Archived project',
+      ),
+    ).toThrow(/written with refusal facts/)
+    expect(() =>
+      toSummaryDisplayRows(
+        [runRow({ projectId: 'c1', status: 'not_started', errorMessage: 'class-only line' })],
+        [column('c1', 'alpha')],
+        'Archived project',
+      ),
+    ).toThrow(/not_started with refusal facts/)
+  })
+
+  it('throws through an unknown code literal — never renders garbage', () => {
+    expect(() =>
+      toSummaryDisplayRows(
+        [runRow({ projectId: 'c1', status: 'skipped', errorCode: 'E_SOMETHING_ELSE' })],
+        [column('c1', 'alpha')],
+        'Archived project',
+      ),
+    ).toThrow(/unknown error code/)
+  })
+
+  it('throws when the run rows repeat a project id — the schema lie never renders (round-2 P3-5)', () => {
+    // sync_run_projects' PRIMARY KEY (sync_run_id, project_id) makes
+    // the arm unreachable through the backend; the mapper guards it
+    // anyway (the D-277 posture): a repeat would break OUT-009's
+    // one-row-per-project AC and duplicate the render keys.
+    expect(() =>
+      toSummaryDisplayRows(
+        [
+          runRow({ projectId: 'c1', status: 'written' }),
+          runRow({ projectId: 'c1', status: 'failed', errorCode: 'E_WRITE_FAILED' }),
+        ],
+        [column('c1', 'alpha')],
+        'Archived project',
+      ),
+    ).toThrow(/repeat a project id/)
+  })
+
+  it('keeps same-named projects distinct rows — the join is by id alone', () => {
+    const rows = toSummaryDisplayRows(
+      [
+        runRow({ projectId: 'id-a', status: 'written' }),
+        runRow({ projectId: 'id-b', status: 'failed', errorCode: 'E_WRITE_FAILED' }),
+      ],
+      [column('id-a', 'twin'), column('id-b', 'twin')],
+      'Archived project',
+    )
+    expect(rows).toHaveLength(2)
+    expect(rows.every((row) => row.project === 'twin')).toBe(true)
+    expect(rows.map((row) => row.projectId)).toEqual(['id-a', 'id-b'])
   })
 })

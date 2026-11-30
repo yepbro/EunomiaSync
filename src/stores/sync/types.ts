@@ -2,23 +2,22 @@
 // boundary of the 2026-11-26 architecture review, per the T-153/T-154
 // precedents).
 //
-// The `SyncStatus`/`SyncSummaryRow`/`SyncPendingRow` family below moved
-// here VERBATIM from src/dev/seed/types.ts: these are the types the
-// components read, and production code must not depend on the DEV seed
-// for them — the seed now imports them FROM this module (the dependency
-// is inverted: dev depends on production, never the reverse). The shapes
-// are unchanged on purpose: the import flips are line-only, and every
-// field the components read (SyncSummaryDialog's counters and status
-// badges, UnsyncedChangesList's two-column row) stays exactly as the
-// seed carried it.
+// The family below began as the seed demo's shapes moved here VERBATIM
+// (T-155); the boundary has since matured along its cards: the pending
+// row keeps the seed's shape (UnsyncedChangesList's two columns), while
+// the summary row is the live window's PRODUCTION display row since
+// T-203 (D-357) — id-keyed, joined in ./mappers `toSummaryDisplayRows`
+// from the store's run rows and the projects columns, its code narrowed
+// to the closed §10 union. The dependency direction is unchanged: dev
+// seed → production types, never the reverse.
 //
-// NAME NOTE (deliberate, recorded in DECISIONS.md): the seed family's
-// `SyncStatus` is the per-project ROW status enum of the summary demo
-// (four literals — the seed's rows never carry `not_started`); the wire's
-// `sync_status` ANSWER type is a different thing with the same name. The
-// verbatim rule wins (import-line-only flips must typecheck), so both
-// exist: this module's `SyncStatus` serves the components, and the wire
-// answer arrives as `SyncStatusWire` (src/ipc/contract's re-export).
+// NAME NOTE (historical, kept for the record): the seed family once
+// carried a four-literal `SyncStatus` row enum beside the wire's
+// `sync_status` ANSWER type of the same name; the row enum died with
+// the skeleton that read it (T-203, D-357) — the production row-status
+// enum is `SyncProjectOutcome` below (five §6.2 literals, `not_started`
+// included), and the wire answer remains `SyncStatusWire` (src/ipc/
+// contract's re-export).
 //
 // The OTHER half of the boundary is the store's view-models (the shapes
 // src/stores/sync/store.ts serves, mapped from the wire by
@@ -30,38 +29,41 @@
 // per-project preview reads — the recorded follow-up); the summary rows
 // DO carry the wire's `target_path` (`sync_last_result` serves it).
 
+import type { ErrorCode } from '../../ipc'
 import type { SyncPhaseWire } from '../../ipc/contract'
 
 /* ------------------------------------------------------------------ *
- * The family moved verbatim from the seed (T-367's demo shapes; the
- * seed re-exports them — components import from here).
+ * The components' row shapes.
  * ------------------------------------------------------------------ */
 
-/** The §6.2 sync_run_projects status enum (the summary's four groups). */
-export type SyncStatus = 'written' | 'unchanged' | 'skipped' | 'failed'
-
 /**
- * One per-project row of the sync run summary (OUT-009, UI-011). A
- * discriminated union on `status`: only the skipped and failed rows
- * carry the `E_*` code and the what-to-do hint (UI-011's what-to-do
- * answer). `targetFile` is the row's rendered display path (the demo
- * targetPathOf's output — "~"-prefixed, like the projects' syncedAt
- * stamps).
+ * One per-project row of the sync run summary — the display row the
+ * summary table renders (OUT-009, UI-011; D-357). Identity is the
+ * project row id (`projectId`: §6.9 names are legally non-unique, the
+ * render keys on the id). A discriminated union on `status`: only the
+ * skipped and failed rows carry the `E_*` code (narrowed to the closed
+ * §10 union); the what-to-do hint derives from the code in the
+ * component (`errorActionKey` — the §10 user action, UI-011's
+ * what-to-do answer). `targetFile` is the wire's `target_path`
+ * verbatim (§9.4 phase 1 step 2's spelling; null when the run served
+ * none); `reason` is the wire's class-only `error_message` (null on
+ * the rows OUT-009 gives no reason — the cell renders an em-dash).
  */
 export type SyncSummaryRow =
   | {
-      readonly status: 'written' | 'unchanged'
+      readonly projectId: string
+      readonly status: 'written' | 'unchanged' | 'not_started'
       readonly project: string
-      readonly targetFile: string
-      readonly reason: string
+      readonly targetFile: string | null
+      readonly reason: string | null
     }
   | {
+      readonly projectId: string
       readonly status: 'skipped' | 'failed'
       readonly project: string
-      readonly targetFile: string
-      readonly reason: string
-      readonly code: string
-      readonly hint: string
+      readonly targetFile: string | null
+      readonly reason: string | null
+      readonly code: ErrorCode
     }
 
 /**

@@ -34,10 +34,19 @@ export * from './assignments'
    strings had no renderer left. The exclusions left with T-167: the
    window reads its own `exclusions_list` (D-310 reading 1), and the
    confirm's showcase names a literal demo path. */
+/* The sync summary/pending demo rows left with T-203: the summary
+   window is live over the sync store's `lastRun` (the run's own answer
+   and the `sync_last_result` fold — D-357 reading 1), and the pending
+   view's live window is UnsyncedChangesDialog since T-200 — the
+   gallery's entries stage the real mock world (the HistoryShowcase
+   posture), so the static rows had no renderer left. The row TYPES
+   live in stores/sync/types (the seed re-export left with them —
+   nothing in the seed reads the shapes anymore). */
 export * from './archived'
 export * from './file-preview'
-/* The service screens' additions (T-367): the sync summary and pending
-   rows. (The activity log's seed left with T-213: the live window
+/* The service screens' additions (T-367): the sync summary's demo rows
+   left with T-203 (see the note above — the windows are live over the
+   stores). (The activity log's seed left with T-213: the live window
    serves the mock fixtures; the help corpus's typed blocks left with
    T-214 — the articles are app-resources Markdown in
    src/components/help/articles/, D-306 reading 2. The About facts
@@ -48,4 +57,3 @@ export * from './file-preview'
    static pair (the last-sync stamp string and the derived dirty
    count) left with T-199: the panel is live over the sync store's
    own facts (D-339), not the seed's display strings. */
-export * from './sync'

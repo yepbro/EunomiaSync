@@ -4,12 +4,21 @@
     "pendingTitle": "Unsynced changes",
     "outcome": {
       "success": "success",
-      "partial": "partial"
+      "partial": "partial",
+      "failed": "failed",
+      "aborted": "aborted",
+      "interrupted": "interrupted"
     },
     "outcomeNote": {
       "success": "Every active project was written or left unchanged.",
-      "partial": "Last attempt: partial — skips and failures do not stop the run (D-09, §9.4)."
+      "partial": "Last attempt: partial — skips and failures do not stop the run (D-09, §9.4).",
+      "failed": "No project was written or left unchanged — each project's reason is in the table.",
+      "aborted": "The run was stopped before it finished; each project keeps its recorded outcome.",
+      "interrupted": "The app exited during the run and the attempt was recovered — run the sync again to finish it."
     },
+    "summaryEmpty": "No sync has run yet.",
+    "projectArchived": "Archived project",
+    "projectUnknown": "Unknown project",
     "countersLabel": "Run counters",
     "countWritten": "Written",
     "countUnchanged": "Unchanged",
@@ -25,7 +34,8 @@
       "written": "written",
       "unchanged": "unchanged",
       "skipped": "skipped",
-      "failed": "failed"
+      "failed": "failed",
+      "notStarted": "not started"
     },
     "pendingSubtitle": "Projects whose current assignments differ from the last sync.",
     "pendingEmpty": "Everything is synced.",

@@ -1,45 +1,48 @@
 <script lang="ts">
-// The dialog's contract types (T-149): the payload the owner's
-// show() carries and the form's submit value + the canonical 'close'.
-import type { SyncPendingRow, SyncSummaryRow } from '../../stores/sync/types'
-
-export type SyncSummaryPayload = {
-  /** Which view renders: the run summary or the pending list. */
-  readonly view: 'summary' | 'pending'
-  /** The run's per-project rows (the summary view's data). */
-  readonly rows: readonly SyncSummaryRow[]
-  /** The dirty projects with their target files (the pending view). */
-  readonly pendingRows: readonly SyncPendingRow[]
-}
+// The dialog's contract types (T-149): the window is self-contained
+// (the void payload — it reads the sync store's `lastRun`, the fold of
+// the run's own answer and of the `sync_last_result` read) and closes
+// with the canonical 'close'.
+export type SyncSummaryPayload = void
 export type SyncSummaryResult = 'close'
 </script>
 
 <script setup lang="ts">
-// The sync summary dialog (T-367, MAIN-024…031, OUT-009): the
-// mock-up's #sync-summary-dialog (docs/prototype/index.html 3283–3367)
-// on the T-149 dialog contract — BaseModal (size lg, the
-// `.sync-summary-dialog` class hooking the footer's hidden-button
-// rule) driven by the owner's Dialog object. The reference's one
-// dialog carries TWO views, toggled by the demo's JS through the
-// `hidden` attributes of #ss-result/#ss-pending; here the view is a
-// payload field ('summary' | 'pending') — showing one over the other
-// is the sync card's behavior, both render at rest from the gallery.
-// Everything visible is derived from the payload: the outcome badge
-// and the four counter chips are computed from the rows
-// (runOutcomeOf's rule — any skip or failure makes the run partial),
-// one row per project with path, reason and the E_* code + what-to-do
-// hint of the skipped/failed rows (UI-011). The status words, counter
-// labels and outcome note are the catalog's (closed vocabularies);
-// the reasons, codes and hints are seed data. No behavior: no run, no
-// close-driven run start — the "Run sync" button is the mock-up's
-// inert control, hidden in the summary view and disabled on an empty
-// pending list (the demo's renderPendingList facts).
-import { computed, useId } from 'vue'
+// The live sync summary window (T-203, OUT-009, MAIN-024…031, UI-002,
+// UI-011; D-357): the mock-up's #sync-summary-dialog RESULT view
+// (docs/prototype/index.html 3289–3329) made live over the sync store —
+// the D-334 self-contained posture (UnsyncedChangesDialog T-200, the
+// conversion idiom). Everything visible derives from `sync.lastRun`:
+// the outcome badge renders the verdict's own §6.2 word with its short
+// explanation (all five verdicts — a cold-start read over a
+// crash-recovered or stopped attempt must not mislabel itself
+// "partial"), the four counter chips are the run row's counted cells
+// (`SyncRunCounts`, never a client recount), and the table is the
+// SyncSummaryTable child over the mapper's joined rows
+// (`toSummaryDisplayRows` — the projects columns' names by id, the
+// archived row's honest fallback, the E_* code + §10 hint per
+// skipped/failed row). The mock-up's one dialog carries two views; the
+// pending view lives in UnsyncedChangesDialog since T-200, so this
+// window keeps only the summary.
+//
+// The reads (reading 9): the window performs ONE cold-only load on
+// mount (`!sync.loaded` — a cold opening needs the world; a post-run
+// opening's store facts are the run's own answer). `noRuns` renders
+// the honest "no sync has run yet" note; a load failure with nothing
+// to render presents its envelope through BaseModal's error region
+// (with a modal open the panel's strip is inert — the UnsyncedChanges
+// posture) and never shows the note over it (a claim nobody served).
+// No behavior: no run, no re-read — the run entry is the panel's.
+import { computed, onMounted, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
-import UnsyncedChangesList from './UnsyncedChangesList.vue'
-import type { SyncStatus } from '../../stores/sync/types'
+import SyncSummaryTable from './SyncSummaryTable.vue'
+import { errorActionKey } from '../app-error-actions'
+import { useSyncStore } from '../../stores/sync/store'
+import { useProjectsStore } from '../../stores/projects/store'
+import { toErrorCode, toSummaryDisplayRows } from '../../stores/sync/mappers'
+import type { SyncVerdict } from '../../stores/sync/types'
 import type { CatalogKey } from '../../i18n'
 
 const props = defineProps<{
@@ -49,79 +52,94 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
+const sync = useSyncStore()
+const projects = useProjectsStore()
+
 const titleId = useId()
 
-/** The window's payload (the dialog is mounted only while open). */
-const payload = computed((): SyncSummaryPayload => {
-  const value = props.dialog.payload
-  if (value === null) throw new Error('SyncSummaryDialog mounted while not open')
-  return value
+/** The cold-only load (reading 9): one read when the store is cold. */
+onMounted(() => {
+  if (!sync.loaded) void sync.load()
 })
 
-/** The rows carrying a code + hint (the union's coded arm). */
-type SyncCodedRow = Extract<SyncSummaryRow, { code: string }>
+/** The last attempt's summary (null before any terminal run). */
+const run = computed(() => sync.lastRun)
 
-const hasCode = (row: SyncSummaryRow): row is SyncCodedRow =>
-  row.status === 'skipped' || row.status === 'failed'
-
-/** The four counter chips' values (the demo's n() helper as computeds). */
-const counts = computed(() => {
-  const n = (status: SyncStatus): number =>
-    payload.value.rows.filter((row) => row.status === status).length
-  return {
-    written: n('written'),
-    unchanged: n('unchanged'),
-    skipped: n('skipped'),
-    failed: n('failed'),
-  }
+/**
+ * The joined display rows (reading 6, round-1 P2-2): the run's rows in
+ * the wire's order, the columns' names joined by id. The fallback label
+ * is honest per the join's STATE: on a settled read the only miss is a
+ * project archived after the run ("Archived project"); on a stood-down
+ * join (the projects read failed — the store's `joinFailed`) NOTHING is
+ * known about any id, so every row takes the neutral "Unknown project"
+ * and none is mislabelled archived.
+ */
+const rows = computed(() => {
+  if (run.value === null) return []
+  const fallback = t(sync.joinFailed ? 'sync.projectUnknown' : 'sync.projectArchived')
+  return toSummaryDisplayRows(run.value.rows, projects.columns, fallback)
 })
 
-/** The close event's raw result mapped onto the typed union. */
-const onClose = (raw: string): void => props.dialog.hide(toResult<SyncSummaryResult>(raw))
-
-/** The run's final status (§9.4 phase 4, the demo's runOutcomeOf):
- * success when every project was written or left unchanged, partial
- * otherwise. */
-const outcome = computed(() =>
-  payload.value.rows.some((row) => row.status === 'skipped' || row.status === 'failed')
-    ? 'partial'
-    : 'success',
-)
-
-/** The outcome badge's wording key (the closed §6.2 sync_runs enum). */
+/** The outcome badge's wording key (the closed §6.2 verdict enum). */
 const outcomeKey = {
   success: 'sync.outcome.success',
   partial: 'sync.outcome.partial',
-} satisfies Record<'success' | 'partial', CatalogKey>
+  failed: 'sync.outcome.failed',
+  aborted: 'sync.outcome.aborted',
+  interrupted: 'sync.outcome.interrupted',
+} satisfies Record<SyncVerdict, CatalogKey>
 
-/** The outcome badge's tint class. */
-const outcomeClass: Record<'success' | 'partial', string> = {
-  success: 'ss-run-badge--success',
-  partial: 'ss-run-badge--partial',
-}
-
-/** The outcome's short explanation (the demo's ssRunNote copy). */
+/** The outcome's short explanation, per verdict (reading 2). */
 const outcomeNoteKey = {
   success: 'sync.outcomeNote.success',
   partial: 'sync.outcomeNote.partial',
-} satisfies Record<'success' | 'partial', CatalogKey>
+  failed: 'sync.outcomeNote.failed',
+  aborted: 'sync.outcomeNote.aborted',
+  interrupted: 'sync.outcomeNote.interrupted',
+} satisfies Record<SyncVerdict, CatalogKey>
 
-/** The status badge's wording key (the closed §6.2 status enum, not
- * seed data). */
-const statusKey = {
-  written: 'sync.status.written',
-  unchanged: 'sync.status.unchanged',
-  skipped: 'sync.status.skipped',
-  failed: 'sync.status.failed',
-} satisfies Record<SyncStatus, CatalogKey>
-
-/** The status badge's tint class per status. */
-const statusClass: Record<SyncStatus, string> = {
-  written: 'ss-st--written',
-  unchanged: 'ss-st--unchanged',
-  skipped: 'ss-st--skipped',
-  failed: 'ss-st--failed',
+/** The outcome badge's tint class. */
+const outcomeClass: Record<SyncVerdict, string> = {
+  success: 'ss-run-badge--success',
+  partial: 'ss-run-badge--partial',
+  failed: 'ss-run-badge--failed',
+  aborted: 'ss-run-badge--aborted',
+  interrupted: 'ss-run-badge--interrupted',
 }
+
+/**
+ * The run-level §10 facts (round-1 P2-3): the cold-start read adds the
+ * run row's own code on a non-success attempt (UI-011's code + what-
+ * to-do for the run-level error) and the §9.4 details line (the
+ * empty-run message, the stop's own line). Narrowed through the same
+ * closed union the rows narrow through; null renders neither.
+ */
+const runCode = computed(() =>
+  run.value?.errorCode === null || run.value === null ? null : toErrorCode(run.value.errorCode),
+)
+
+/**
+ * The honest-empty gates (reading 9, round-1 P2-1): nothing claims
+ * before the store's own read settles — the cold mount load is in
+ * flight between the mount and `loaded`, and a note or an alert painted
+ * there would be a claim nobody served yet (the UnsyncedChangesDialog
+ * empty-state posture). The note only when the store settled on no run
+ * and no standing failure; the error region only for a settled failure
+ * with nothing to render.
+ */
+const showEmpty = computed(() => sync.loaded && run.value === null && !sync.loadFailed)
+
+/**
+ * The window's §7.10 envelope from a settled failed load while nothing
+ * renders (null → no alert — the non-envelope failure renders no fake
+ * alert, the store's recorded posture).
+ */
+const error = computed(() =>
+  sync.loaded && run.value === null && sync.loadFailed ? sync.loadError : null,
+)
+
+/** The close event's raw result mapped onto the typed union. */
+const onClose = (raw: string): void => props.dialog.hide(toResult<SyncSummaryResult>(raw))
 </script>
 
 <template>
@@ -130,102 +148,58 @@ const statusClass: Record<SyncStatus, string> = {
     size="lg"
     class="sync-summary-dialog"
     :labelled-by="titleId"
+    :error="error"
     @close="onClose"
   >
     <form method="dialog">
-      <h2 v-if="payload.view === 'summary'" :id="titleId">{{ t('sync.summaryTitle') }}</h2>
-      <h2 v-else :id="titleId">{{ t('sync.pendingTitle') }}</h2>
+      <h2 :id="titleId">{{ t('sync.summaryTitle') }}</h2>
 
-      <!-- Result view: outcome + per-project table -->
-      <div v-if="payload.view === 'summary'" class="ss-result">
+      <!-- The last attempt: outcome badge + counters + the table. -->
+      <div v-if="run !== null" class="ss-result">
         <p class="modal-text ss-subtitle">
-          <span class="chip ss-run-badge" :class="outcomeClass[outcome]">
-            {{ t(outcomeKey[outcome]) }}
+          <span class="chip ss-run-badge" :class="outcomeClass[run.verdict]">
+            {{ t(outcomeKey[run.verdict]) }}
           </span>
-          <span>{{ t(outcomeNoteKey[outcome]) }}</span>
+          <span>{{ t(outcomeNoteKey[run.verdict]) }}</span>
+        </p>
+        <!-- The run-level §10 code + what-to-do hint (UI-011) and the
+             §9.4 details line: the cold-start read's own members
+             (round-1 P2-3). -->
+        <p v-if="runCode !== null || run.details !== null" class="modal-text ss-run-note">
+          <span v-if="runCode !== null" class="ss-code-row">
+            <span class="chip ss-code">{{ runCode }}</span>
+            <span class="ss-hint">{{ t(errorActionKey(runCode, '')) }}</span>
+          </span>
+          <span v-if="run.details !== null" class="ss-details">{{ run.details }}</span>
         </p>
 
         <div class="ss-counters" role="group" :aria-label="t('sync.countersLabel')">
           <span class="chip ss-count ss-count--written">
             {{ t('sync.countWritten') }}
-            <strong>{{ counts.written }}</strong>
+            <strong>{{ run.counts.written }}</strong>
           </span>
           <span class="chip ss-count ss-count--unchanged">
             {{ t('sync.countUnchanged') }}
-            <strong>{{ counts.unchanged }}</strong>
+            <strong>{{ run.counts.unchanged }}</strong>
           </span>
           <span class="chip ss-count ss-count--skipped">
             {{ t('sync.countSkipped') }}
-            <strong>{{ counts.skipped }}</strong>
+            <strong>{{ run.counts.skipped }}</strong>
           </span>
           <span class="chip ss-count ss-count--failed">
             {{ t('sync.countFailed') }}
-            <strong>{{ counts.failed }}</strong>
+            <strong>{{ run.counts.failed }}</strong>
           </span>
         </div>
 
-        <div class="ss-body">
-          <table class="ss-table">
-            <caption class="visually-hidden">
-              {{
-                t('sync.summaryCaption')
-              }}
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col" class="ss-col-proj">{{ t('sync.colProject') }}</th>
-                <th scope="col">{{ t('sync.colTargetFile') }}</th>
-                <th scope="col" class="ss-col-status">{{ t('sync.colStatus') }}</th>
-                <th scope="col">{{ t('sync.colReason') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in payload.rows" :key="row.project">
-                <td class="ss-proj">{{ row.project }}</td>
-                <td class="ss-file">
-                  <code>{{ row.targetFile }}</code>
-                </td>
-                <td class="ss-st-cell">
-                  <span class="chip ss-st" :class="statusClass[row.status]">
-                    {{ t(statusKey[row.status]) }}
-                  </span>
-                </td>
-                <td class="ss-reason">
-                  <span class="ss-reason-text">{{ row.reason }}</span>
-                  <!-- Skip and failure rows carry their E_* code and the
-                       what-to-do hint (UI-011). -->
-                  <span v-if="hasCode(row)" class="ss-code-row">
-                    <span class="chip ss-code">{{ row.code }}</span>
-                    <span class="ss-hint">{{ row.hint }}</span>
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <SyncSummaryTable :rows="rows" />
       </div>
 
-      <!-- Pending view: projects with unsynced changes (MAIN-026) -->
-      <div v-else class="ss-pending">
-        <p class="modal-text">{{ t('sync.pendingSubtitle') }}</p>
-        <UnsyncedChangesList :rows="payload.pendingRows" />
-        <p class="ps-hint">{{ t('sync.pendingHint') }}</p>
-      </div>
+      <!-- The honest pre-first-run arm (reading 9). -->
+      <p v-else-if="showEmpty" class="modal-text hist-empty">{{ t('sync.summaryEmpty') }}</p>
 
       <div class="modal-actions">
         <button value="close" class="btn btn-ghost">{{ t('sync.close') }}</button>
-        <!-- The pending view's convenience start (MAIN-026); hidden in
-             the summary view, disabled on an empty list — the demo's
-             renderPendingList facts. Starting the run is a behavior
-             card's. -->
-        <button
-          type="button"
-          class="btn btn-primary"
-          :hidden="payload.view === 'summary'"
-          :disabled="payload.pendingRows.length === 0"
-        >
-          {{ t('sync.runSync') }}
-        </button>
       </div>
     </form>
   </BaseModal>

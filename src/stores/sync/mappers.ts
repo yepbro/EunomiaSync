@@ -24,6 +24,7 @@
 // the event's `project_id` — never a display name (the D-112 posture).
 
 import { formatDateTime, type FormatDateOptions } from '../../date'
+import type { ErrorCode } from '../../ipc'
 import type {
   DirtyEventWire,
   ProjectDirtyChangeWire,
@@ -39,6 +40,7 @@ import type {
   SyncRunCounts,
   SyncRunProjectRow,
   SyncRunSummaryView,
+  SyncSummaryRow,
   SyncStatusView,
   SyncVerdict,
 } from './types'
@@ -77,6 +79,110 @@ export function toProjectOutcome(raw: string): SyncProjectOutcome {
 }
 
 /**
+ * The §10 error codes, in the wire union's order (the closed
+ * vocabulary). The table is the runtime list AND the completeness pin:
+ * `satisfies Record<ErrorCode, true>` fails `vue-tsc` on a code the
+ * union gains without joining here, and on a typo'd key alike (a
+ * typo'd key is no member of the union).
+ */
+const ERROR_CODE_PRESENT = {
+  E_SYNC_RUNNING: true,
+  E_NOT_A_REPO: true,
+  E_PROJECT_UNAVAILABLE: true,
+  E_NO_WRITE_ACCESS: true,
+  E_TARGET_IS_DIR: true,
+  E_TARGET_BROKEN_LINK: true,
+  E_TARGET_OUTSIDE_ROOT: true,
+  E_MARKERS_INVALID: true,
+  E_NOT_UTF8: true,
+  E_BACKUP_FAILED: true,
+  E_DISK_FULL: true,
+  E_FILE_LOCKED: true,
+  E_WRITE_FAILED: true,
+  E_VERIFY_FAILED: true,
+  E_CONTENT_RESERVED: true,
+  E_VALIDATION: true,
+  E_DB_LOCKED: true,
+  E_DB_CORRUPT: true,
+  E_DB_TOO_NEW: true,
+  E_RESTORE_SOURCE_MISSING: true,
+  E_UPDATE_FAILED: true,
+} as const satisfies Record<ErrorCode, true>
+
+/** The §10 codes as a runtime list (the keys of the table above). */
+const ERROR_CODES = Object.keys(ERROR_CODE_PRESENT) as ErrorCode[]
+
+/**
+ * Narrows the wire's plain-string §10 code into the closed vocabulary;
+ * an unknown literal throws (the verdict rule above — a vocabulary
+ * word, not user content, so naming it stays inside the SEC-008 class
+ * rule).
+ */
+export function toErrorCode(raw: string): ErrorCode {
+  const code = ERROR_CODES.find((candidate) => candidate === raw)
+  if (code === undefined) throw new Error(`unknown error code: ${raw}`)
+  return code
+}
+
+/**
+ * Joins the last run's per-project rows with the projects store's
+ * columns into the summary table's display rows (OUT-009, MAIN-024;
+ * T-203/D-357): one row per run row, in the run's own order (the
+ * wire's `sort_order`), with the column's display name joined by id.
+ *
+ * - An id the columns do not hold (a project archived after the run —
+ *   the columns serve active rows only) renders the given
+ *   `fallbackName` label and NEVER vanishes: the summary is a
+ *   historical record and OUT-009's AC counts every project exactly
+ *   once (the D-352 join direction with the recorded difference — the
+ *   confirm list may drop an unknown id, this table may not).
+ * - The refusal facts cross as the wire serves them: the code narrows
+ *   through `toErrorCode`, the class-only message rides verbatim, and
+ *   both stay `null` on the written/unchanged/not_started rows. A
+ *   refusal fact on a row whose status names no refusal is a contract
+ *   lie and throws (the `toProgressView` posture); so is a
+ *   skipped/failed row without its code.
+ */
+export function toSummaryDisplayRows(
+  rows: readonly SyncRunProjectRow[],
+  columns: readonly ProjectColumn[],
+  fallbackName: string,
+): readonly SyncSummaryRow[] {
+  const names = new Map(columns.map((column) => [column.id, column.name]))
+  // The summary keys its rows by the project id; a repeated id in one
+  // run's rows would break OUT-009's one-row-per-project AC and
+  // duplicate the render keys — the sync_run_projects primary key
+  // (sync_run_id, project_id) makes the arm unreachable through the
+  // real backend, and the mapper throws on it anyway (the D-277
+  // vocabulary posture: a schema lie never renders as garbage;
+  // round-2 P3-5).
+  const seen = new Set<string>()
+  return rows.map((row) => {
+    if (seen.has(row.projectId)) {
+      throw new Error(`sync run rows repeat a project id`)
+    }
+    seen.add(row.projectId)
+    const project = names.get(row.projectId) ?? fallbackName
+    const base = {
+      projectId: row.projectId,
+      project,
+      targetFile: row.targetPath,
+      reason: row.errorMessage,
+    }
+    if (row.status === 'skipped' || row.status === 'failed') {
+      if (row.errorCode === null) {
+        throw new Error(`sync run row is ${row.status} without its error code`)
+      }
+      return { ...base, status: row.status, code: toErrorCode(row.errorCode) }
+    }
+    if (row.errorCode !== null || row.errorMessage !== null) {
+      throw new Error(`sync run row is ${row.status} with refusal facts`)
+    }
+    return { ...base, status: row.status }
+  })
+}
+
+/**
  * Maps one finished run's wire summary to the view-model. `runErrorCode`
  * is the RUN-level §10 code the cold-start read adds (`sync_last_result`'s
  * completed arm); a summary installed from the run's own answer passes
@@ -89,6 +195,14 @@ export function toRunSummary(
   wire: SyncRunSummaryWire,
   runErrorCode: string | null,
 ): SyncRunSummaryView {
+  const verdict = toVerdict(wire.verdict)
+  // The run-level code is the cold-start read's member for a
+  // non-success attempt (the wire doc, §7.10's own sentence): a code
+  // beside a `success` verdict is a contract lie and throws (round-2
+  // P3-4 — the row-level family's posture at the run level).
+  if (verdict === 'success' && runErrorCode !== null) {
+    throw new Error('sync run summary carries a run-level code on a success verdict')
+  }
   const rows: SyncRunProjectRow[] = wire.projects.map((entry) => ({
     projectId: entry.project_id,
     status: toProjectOutcome(entry.status),
@@ -105,7 +219,7 @@ export function toRunSummary(
   }
   return {
     runId: wire.run_id,
-    verdict: toVerdict(wire.verdict),
+    verdict,
     startedAt: wire.started_at,
     finishedAt: wire.finished_at ?? null,
     counts,

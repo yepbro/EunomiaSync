@@ -39,9 +39,12 @@ export type {
   Variant,
 } from '../../stores/library/types'
 
-/* The sync family's addition (T-155): the summary/pending row shapes
-   and the four-status row enum the summary dialog badges with. */
-export type { SyncPendingRow, SyncStatus, SyncSummaryRow } from '../../stores/sync/types'
+/* The sync family's re-export left with T-203: the seed's own demo
+   rows died with them (the summary window is live over the sync
+   store's `lastRun`, D-357 reading 1), and the components import the
+   row shapes from stores/sync/types directly (the four-literal
+   `SyncStatus` row enum died with the skeleton that read it — the
+   production enum is `SyncProjectOutcome`). */
 
 /* The settings family's addition (T-156): the §6.5 typed settings
    object, the Settings window's number-field identity and its §6.5
