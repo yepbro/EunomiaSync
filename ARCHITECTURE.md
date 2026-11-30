@@ -98,6 +98,7 @@ src-tauri/
   src/project_build_preview.rs # project_build_preview command: MAIN-033's read — the next sync's managed text, marker excluded (working)
   src/project_relink.rs    # project_relink command: D-09 Locate path transition + project.changed journal + mutation-seam watch refresh (working)
   src/project_restore.rs   # project_restore command: §6.4 row transition back + reason-agnostic exclusion removal + mutation-seam watch refresh (working)
+  src/project_target_path.rs # project_target_path command: T-407's light read — the target path alone, one row lookup, no text built (working)
   src/project_update.rs    # project_update command: PRJ-008/PRJ-012 patch + project.changed journal + mutation-seam watch refresh (working)
   src/recovery.rs          # Recovery-screen file mechanics       (working)
   src/revisions.rs         # revisions_list / revision_get: History reads (working)
@@ -293,6 +294,16 @@ Rust commands are registered through `tauri-specta`:
    managed block only; no SYS-005 gate, no journal, and an id naming
    no active project (unknown, or archived) is the `project_update`
    `E_VALIDATION` refusal — the Projects module's
+   `project_target_path` (T-407,
+   `src-tauri/src/project_target_path.rs`): the LIGHT read behind the
+   "Unsynced changes" dialog's per-row target file — the §9.4
+   phase-1-step-2 path alone (the ONE join spelling
+   `project_build_preview` answers its field with), one
+   `projects::get` row lookup per call in one `Db::run`
+   transaction, no §9.1 snapshot and no §9.2/§9.3 text built; no
+   SYS-005 gate, no journal, and an id naming no active project
+   (unknown, or archived) is the preview's refusal shape — the
+   Projects module's
    `project_restore` (T-109, `src-tauri/src/project_restore.rs`,
    DECISIONS.md D-205): the §6.4 restore — one id-addressed
    `Db::run` transaction returning the row to `active` (its

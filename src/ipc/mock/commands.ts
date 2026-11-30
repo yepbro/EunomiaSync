@@ -2076,6 +2076,35 @@ export const mockCommands: IpcCommands = {
   },
 
   /**
+   * `project_target_path` (§7.10, T-407): the light read that answers
+   * ONLY where the project's target file lives — the same
+   * `target_path` string the preview answer carries, through the ONE
+   * mock join (`mockTargetPath`, the D-149 one-spelling law mock
+   * edition). No text is built here: the "Unsynced changes" dialog
+   * fetches one path per dirty row, and building the full preview
+   * per row was exactly the weight the card retires. The
+   * unknown-or-archived arm is the preview's refusal shape
+   * (E_VALIDATION naming `project_id`, the id echoed bounded); a
+   * read journals nothing and never touches the `E_SYNC_RUNNING`
+   * gate (no flag state exists here — the real command has none
+   * either: §7.10 says "a read, no SYS-005 gate").
+   */
+  async projectTargetPath(projectId) {
+    const state = mockState()
+    const row = state.projects.find((row) => row.id === projectId && row.state === 'active')
+    if (!row) {
+      // The preview arm's own key and D-115's cap: the real refusal
+      // echoes the caller's id bounded.
+      return rejectWith('E_VALIDATION', 'errors.validation', {
+        field: 'project_id',
+        value: boundedEcho(projectId),
+        reason: 'no active project has this id',
+      })
+    }
+    return { target_path: mockTargetPath(row) }
+  },
+
+  /**
    * `project_restore` (§7.10 Projects module, T-109/D-205): id-addressed —
    * a stale id is the typed `E_VALIDATION` refusal naming the field, with
    * nothing changed; a hit flips the row back to `active` (readable

@@ -53,6 +53,7 @@ describe('the mock command surface', () => {
       'projectGet',
       'projectRelink',
       'projectRestore',
+      'projectTargetPath',
       'projectUpdate',
       'projectsList',
       'projectsReorder',

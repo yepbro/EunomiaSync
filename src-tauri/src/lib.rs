@@ -288,6 +288,16 @@ pub(crate) mod project_relink;
 // the watched set. The SYS-005 gate first.
 pub(crate) mod project_restore;
 
+// The Projects module's `project_target_path` command (spec §7.10,
+// T-407): the LIGHT read behind the "Unsynced changes" dialog's
+// per-row target file — the §9.4 phase-1-step-2 path alone (the ONE
+// join spelling `project_build_preview` answers its field with), one
+// `projects::get` row lookup per call in one `Db::run` transaction,
+// no §9.1 snapshot and no §9.2/§9.3 text built. No SYS-005, no
+// journal, no write; an id naming no active project (unknown, or
+// archived) is the preview's refusal shape.
+pub(crate) mod project_target_path;
+
 // The Projects module's `project_update` command (spec §7.10, T-106
 // and T-107; PRJ-008/009/011/021, PRJ-012, §6.9, §7.5, SYS-005,
 // SYS-007, LOG-001…004; the contracts are D-201 and D-204): one
@@ -376,7 +386,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // marker excluded), the Projects
         // module's `project_relink` (T-110, D-208), the Projects
         // module's `project_restore` (T-109, D-205), the Projects
-        // module's `project_update` (T-106, D-201), the Projects
+        // module's `project_target_path` (T-407 — the "Unsynced
+        // changes" dialog's light per-row read: the §9.4 phase-1-step-2
+        // target path through the one join spelling, no text built),
+        // the Projects module's `project_update` (T-106, D-201), the Projects
         // module's `project_get` (T-382, D-293 — the PRJ-008 modal's
         // per-entity prefill read, the `variant_get` house pattern,
         // the archived row answered as stored), the Projects
@@ -427,6 +440,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::project_get::<tauri::Wry>,
             project_relink::project_relink::<tauri::Wry>,
             project_restore::project_restore::<tauri::Wry>,
+            project_target_path::project_target_path::<tauri::Wry>,
             project_update::project_update::<tauri::Wry>,
             commands::projects_list::<tauri::Wry>,
             commands::projects_reorder::<tauri::Wry>,
@@ -1348,6 +1362,9 @@ mod project_relink_tests;
 
 #[cfg(test)]
 mod project_restore_tests;
+
+#[cfg(test)]
+mod project_target_path_tests;
 
 #[cfg(test)]
 mod project_update_tests;

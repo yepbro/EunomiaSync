@@ -298,8 +298,10 @@ fn snapshot_item(
 }
 
 /// The store's scheme vocabulary → core's (the same three §6.2
-/// `projects.scheme` CHECK literals).
-fn snapshot_scheme(scheme: Scheme) -> CoreScheme {
+/// `projects.scheme` CHECK literals). `pub`: the path-only read
+/// `project_target_path` (T-407) maps the row it looked up with
+/// the same mapping instead of a second copy of it.
+pub fn snapshot_scheme(scheme: Scheme) -> CoreScheme {
     match scheme {
         Scheme::A => CoreScheme::A,
         Scheme::B => CoreScheme::B,
@@ -308,8 +310,10 @@ fn snapshot_scheme(scheme: Scheme) -> CoreScheme {
 }
 
 /// The store's base-name vocabulary → core's (`AGENTS.md` /
-/// `CLAUDE.md`).
-fn snapshot_base_name(base_name: BaseName) -> CoreBaseName {
+/// `CLAUDE.md`). `pub`: the path-only read `project_target_path`
+/// (T-407) maps the row it looked up with the same mapping instead
+/// of a second copy of it.
+pub fn snapshot_base_name(base_name: BaseName) -> CoreBaseName {
     match base_name {
         BaseName::AgentsMd => CoreBaseName::AgentsMd,
         BaseName::ClaudeMd => CoreBaseName::ClaudeMd,

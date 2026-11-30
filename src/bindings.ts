@@ -627,6 +627,25 @@ export const commands = {
 	 */
 	projectRestore: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("project_restore", { projectId }, options),
 	/**
+	 *  Answers where the project's target file lives (spec §7.10
+	 *  `project_target_path`, T-407): the §9.4 phase 1 step 2 path — the
+	 *  one join spelling — and nothing else. No §9.2/§9.3 text is built.
+	 * 
+	 *  A read: no SYS-005 gate (the `project_build_preview`/`sync_status`
+	 *  posture), no journal, no write of any kind. The one refusal
+	 *  besides the executor's own is the preview's envelope: an id no
+	 *  ACTIVE project answers — unknown, or archived — is the typed
+	 *  `E_VALIDATION` envelope naming `project_id` with the caller's id
+	 *  echoed bounded (D-115's cap), and nothing is looked up further.
+	 *  Recovery mode answers the honest `NoDatabase` fallback.
+	 * 
+	 *  Failures reach the log with their §10 code
+	 *  ([`logging::project_target_path_failed`]); a successful read is
+	 *  never journaled and logs nothing (reading is not an event — the
+	 *  `activity_list` rationale).
+	 */
+	projectTargetPath: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<TargetPath>("project_target_path", { projectId }, options),
+	/**
 	 *  Updates the editable fields of the project with this id (PRJ-008:
 	 *  name, label, color, description; PRJ-012: the scheme, the file
 	 *  name and the two extra-file options) with §6.9 validation, in one
@@ -5193,6 +5212,24 @@ export type SyncStatus_Serialize = {
 	 *  projects-table row count cannot reach `i32::MAX`).
 	 */
 	dirty_projects: number,
+};
+
+/**
+ *  The `project_target_path` answer (§7.10): where the project's
+ *  target file lives — the same string
+ *  [`crate::project_build_preview::BuildPreview`]'s `target_path`
+ *  field carries, answered without building the content.
+ */
+export type TargetPath = {
+	/**
+	 *  The target file's path — §9.4 phase 1 step 2's spelling: the
+	 *  stored (canonical) project root joined with the scheme's file
+	 *  name, BEFORE any symlink resolution (the command is a read; it
+	 *  never touches the filesystem). UTF-8 TEXT by construction —
+	 *  the stored path was validated at its write boundary and the
+	 *  file name is one of four static ASCII literals.
+	 */
+	target_path: string,
 };
 
 /**

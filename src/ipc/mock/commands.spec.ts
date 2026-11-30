@@ -1166,6 +1166,72 @@ plus more',
   })
 })
 
+describe('projectTargetPath (T-407)', () => {
+  /** The first ACTIVE project row in `sort_order` — the mock store's
+   * own rows are the seed. */
+  const activeRow = (): MockProjectRow => {
+    const first = mockState()
+      .projects.filter((row) => row.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)[0]
+    if (!first) throw new Error('an active project must exist')
+    return first
+  }
+
+  it('answers the same target path the preview answers, building no text', async () => {
+    // The card's identity claim: the light command's answer is the
+    // preview answer's `target_path` field — byte for byte, the ONE
+    // mock join behind both (mockTargetPath). A read journals
+    // nothing.
+    const state = mockState()
+    const row = activeRow()
+    const journalBefore = state.activity.length
+
+    const answer = await commands.projectTargetPath(row.id)
+    const preview = await commands.projectBuildPreview(row.id)
+    expect(answer.target_path).toBe(preview.target_path)
+    expect(answer.target_path).toBe(`${row.path}/${row.baseName}`)
+    expect(state.activity).toHaveLength(journalBefore)
+  })
+
+  it('answers the scheme-C <STEM>.project.md spelling through the one join', async () => {
+    // The conversion pin (the D-149 join's mock edition): a mutant
+    // second join that skips the scheme-C conversion reddens here —
+    // against the preview answer, the contract the dialog's row
+    // renders.
+    const row = activeRow()
+    row.scheme = 'C'
+    row.baseName = 'CLAUDE.md'
+
+    const answer = await commands.projectTargetPath(row.id)
+    const preview = await commands.projectBuildPreview(row.id)
+    expect(answer.target_path).toBe(`${row.path}/CLAUDE.project.md`)
+    expect(answer.target_path).toBe(preview.target_path)
+  })
+
+  it('refuses an archived or unknown id with the preview envelope, journaling nothing', async () => {
+    const state = mockState()
+    const archived = state.projects.find((row) => row.state === 'archived')
+    if (!archived) throw new Error('the fixture world must hold an archived project')
+    const journalBefore = state.activity.length
+    for (const id of [archived.id, 'no-such-project']) {
+      await expect(commands.projectTargetPath(id)).rejects.toMatchObject({
+        code: 'E_VALIDATION',
+        params: {
+          field: 'project_id',
+          value: id,
+          reason: 'no active project has this id',
+        },
+      })
+    }
+    // D-115's cap, the bounded echo.
+    const longId = 'z'.repeat(70)
+    await expect(commands.projectTargetPath(longId)).rejects.toMatchObject({
+      params: { value: `${'z'.repeat(64)} (+6 more code points)` },
+    })
+    expect(state.activity).toHaveLength(journalBefore)
+  })
+})
+
 describe('projectRestore', () => {
   it('restores an archived row, removes the exclusion, and journals it', async () => {
     // T-109/D-205's happy path over the mock store: the row flips

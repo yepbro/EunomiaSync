@@ -23,28 +23,30 @@ export type UnsyncedChangesResult = 'close'
 // The rows (readings 1, 5, 7): the store's `dirtyRows` — the same
 // fact the counter pill counts (MAIN-024/026 lockstep by
 // construction) — joined with the row's target file, fetched through
-// one `project_build_preview(id)` read per dirty project while the
-// window is open (`projects_list` serves no path/scheme — the
-// recorded gap; the read is a pure §7.10 read, safe during a run).
-// The store's `state://dirty` seam re-derives the rows; the watcher
-// below fetches the newly admitted ids, so an open window follows the
-// live set. A row renders only when its file fact landed — no
-// placeholder vocabulary, the list converges to the dirty count.
+// one `project_target_path(id)` read per dirty project while the
+// window is open (T-407's light path read; `projects_list` serves no
+// path/scheme — the recorded gap; the read is a pure §7.10 read,
+// safe during a run). The store's `state://dirty` seam re-derives
+// the rows; the watcher below fetches the newly admitted ids, so an
+// open window follows the live set. A row renders only when its file
+// fact landed — no placeholder vocabulary, the list converges to the
+// dirty count.
 //
 // The read's two exits (reading 6, narrowed by the round-1 P1): the
 // typed `E_VALIDATION` naming `project_id` is the benign arm — an id
 // no ACTIVE project answers (the verdicts prune archived rows; a row
 // archived between the fold and the fetch), and that row simply
 // yields nothing, the next read reconciling. EVERY OTHER rejection is
-// a real failure — recovery mode's NoDatabase fallback, the snapshot
-// read's DB envelopes (E_DB_LOCKED/CORRUPT/DISK_FULL), a non-UTF-8
-// path — and must not launder into an "Everything is synced." claim
-// nobody served: the list renders nothing (honest absence, the D-339
-// reading-3 posture) and the envelope presents in the window's own
-// error region (UI-011 — with a modal open, the panel's strip is
-// inert, so BaseModal's `error` region is the surface). A rejection
-// that is not a §7.10 envelope (a wiring bug) hides the list and
-// renders no alert — the store's recorded posture.
+// a real failure — recovery mode's NoDatabase fallback, the store
+// read's classified envelopes (the SQLite classes, the
+// corrupt-vocabulary fallback), a non-UTF-8 path — and must not
+// launder into an "Everything is synced." claim nobody served: the
+// list renders nothing (honest absence, the D-339 reading-3 posture)
+// and the envelope presents in the window's own error region (UI-011
+// — with a modal open, the panel's strip is inert, so BaseModal's
+// `error` region is the surface). A rejection that is not a §7.10
+// envelope (a wiring bug) hides the list and renders no alert — the
+// store's recorded posture.
 //
 // The gates key on the DIRTY SET, never on the fetched rows alone:
 // the list shows while any row can render honestly, the empty state
@@ -52,7 +54,7 @@ export type UnsyncedChangesResult = 'close'
 // fetched or benignly dropped — and none renders (so a held or
 // failing read can never flash the empty state; the round-1 P3-2);
 // and the "Run sync" button's empty arm reads the dirty set too
-// (the run's own preflight re-does everything, so a failed preview
+// (the run's own preflight re-does everything, so a failed path
 // read never blocks the start).
 //
 // The footer (readings 2–4): the "Run sync" renders always, disabled
@@ -129,7 +131,9 @@ watch(
 )
 
 /**
- * One preview read. The answer's `target_path` lands in the map (a
+ * One path read (T-407's `project_target_path` — the light read the
+ * dialog's row needs; the full preview build per row was the weight
+ * the card retired). The answer's `target_path` lands in the map (a
  * Vue-reactive Map — the rows re-compute); the benign refusal adds
  * the id to the drops; anything else sets the failure facts. A double
  * arrival (the mount burst and the watcher meeting on the same id) is
@@ -139,7 +143,7 @@ async function fetchTargetFile(id: string): Promise<void> {
   if (targetFiles.value.has(id) || fetching.has(id)) return
   fetching.add(id)
   try {
-    const answer = await ipc.commands.projectBuildPreview(id)
+    const answer = await ipc.commands.projectTargetPath(id)
     targetFiles.value.set(id, answer.target_path)
   } catch (caught: unknown) {
     const envelope = asAppErrorWire(caught)
@@ -195,7 +199,7 @@ const showList = computed(
 /**
  * The footer button's gate (the round-1 P1 fix): nothing DIRTY
  * (reading 2 — the dirty set is the fact, not the fetched rows) or a
- * live run (reading 3). A failed preview read never blocks the
+ * live run (reading 3). A failed path read never blocks the
  * start: the run's own preflight re-does the work.
  */
 const runDisabled = computed(() => sync.dirtyRows.length === 0 || sync.isRunning)

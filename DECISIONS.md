@@ -57176,3 +57176,151 @@ No cargo — no Rust file touched. The cycle is complete: ONE commit
 (amended with the round's fixes), ONE review round (the card's flash
 discipline), every finding dispositioned (three TAKEN, one RECORDED
 as follow-ups for the board). (T-405, D-356 — the record is closed.)
+
+### D-359 — T-407: the light `project_target_path` read — the "Unsynced changes" dialog's per-row target file retires the per-row preview builds — 2026-11-30
+
+Sources: card T-407 (the T-200 follow-up accepted as variant (б) of its
+card — the source is D-342's round-1 P3-3: one full §9.2/§9.3 build
+per dirty project just to read a path); docs/spec.md §7.10 (the
+Projects row and this entry's command-note sentence), §9.4 phase 1
+step 2; D-149's one-spelling law (the join), D-240 (the
+`project_build_preview` landing this command mirrors), D-115 (the
+bounded echo), SEC-008 (the logging facade); the D-342 dialog (the
+consumer this card translates).
+
+Readings chosen (rule 1, before any code):
+
+1. **The lookup is the row alone — `projects::get`, NOT the §9.1
+   snapshot.** The card names the work "one lookup of (root, scheme,
+   base_name) in one transaction" and bans the text build; the
+   snapshot route (`build_snapshot::read`, the preview's own shape)
+   would drag the whole library world — items, assignments, variants
+   — into a path-only read, defeating the card's purpose. The active
+   -only gate is then the row's own `state` checked in the same
+   transaction: the store's by-id reader serves archived rows too,
+   and the card pins the envelope (unknown AND archived → the
+   preview's `E_VALIDATION` naming `project_id`), so the filter
+   answers the two arms the preview's active-list lookup answers,
+   with the same class-only reason.
+2. **The store→core vocabulary mapping is `build_snapshot`'s own,
+   widened — not a second copy.** The join must stay
+   `root.join(target_file_name(scheme, base_name))` (the D-149
+   spelling), whose `Scheme`/`BaseName` are core's; the row carries
+   the store's enums. `snapshot_scheme`/`snapshot_base_name` (the
+   private, already-documented store→core mapping) went `pub` — the
+   D-240 precedent (`target_path_text` widened for exactly this
+   reuse shape), cross-crate this time (src-tauri is another crate,
+   so `pub(crate)` does not reach it). No third mapping exists.
+3. **Logging edge from the first day** (the card's own order): one
+   `logging::project_target_path_failed` — the
+   `project_build_preview_failed` shape — covers every failure path
+   (the refusal fired inside the transaction, the honest `NoDatabase`
+   fallback, the classified store errors, the `TargetPathNotUtf8`
+   broken-invariant arm), with its own pin test; the `project_get`
+   gap (T-382's) is not repeated.
+
+Landing: `src-tauri/src/project_target_path.rs` (the command, the
+`TargetPath { target_path }` DTO — the same string the preview
+answer's field carries — and the impl split the family way),
+`logging::project_target_path_failed` (+ the pin
+`the_project_target_path_failure_line_carries_the_code_and_payload`),
+`lib.rs` (the module doc, the command-list comment entry, the
+registration between `project_restore` and `project_update`, the test
+mod), `build_snapshot.rs`'s two mappers widened (`pub`), `src/
+bindings.ts` regenerated through the export pin (red → rewritten
++37 lines → green, D-034), the mock mirror (`mockCommands.
+projectTargetPath` reusing `mockTargetPath` — the one join, mock
+edition; the refusal the preview arm's shape), `mode.spec.ts`'s
+surface list, the dialog translated
+(`UnsyncedChangesDialog.vue` fetches `projectTargetPath` and renders
+`answer.target_path`; the benign-arm predicate carries over verbatim
+— the new command's only refusal IS that envelope; the header
+comments re-trued, rule 11), its spec's gates re-spied onto the new
+command, ARCHITECTURE.md (the module-table row + the IPC-section
+entry, the T-358 landing's own doc set), and spec.md §7.10 (the
+Projects row + the command-note sentence in the neighbors' style).
+
+Tests (the falsifiable half): the Rust battery
+(`project_target_path_tests.rs`, mock-IPC, 6): the scheme-A answer IS
+the §9.4 phase-1-step-2 spelling (with the no-journal and no-write
+pins around the call), the scheme-C `<STEM>.project.md` pin (the
+join's one-spelling oracle), the refusal trio (archived, unknown, the
+70-character bounded echo — the preview envelope verbatim), the
+held-sync read (no SYS-005), the honest `NoDatabase` answer, and the
+registration pin (exactly once). The mock battery (3): the answer's
+byte-identity with `projectBuildPreview`'s `target_path` (the
+one-spelling law's live cross-command oracle), the scheme-C
+conversion through the one join, and the refusal trio with the
+journal untouched. The dialog battery (+1): one `projectTargetPath`
+call per dirty row — a mutant reverting the fetch to the old command
+never touches the spy and reddens — with the answered path rendered.
+
+Mutation battery (rule 4; each mutant restored byte-identical,
+cmp-verified): M1 the join swapped to `base_name` under every scheme
+→ the scheme-C Rust pin red; M2 the state check dropped → the
+refusal test red (the archived arm); M3 the refusal field mislabeled
+`id` → the refusal test red; FM1 a second join in the mock (inline
+`path/baseName`) → the mock scheme-C test AND the dialog's
+scheme-C test red; FM2 the dialog's fetch reverted to
+`projectBuildPreview` → the new one-call pin red (5 spec failures —
+the spy pins plus the gates whose harness patches the new command).
+
+Checks all exit 0 on the final tree: `CARGO_BUILD_JOBS=2 cargo fmt
+--all -- --check`; `cargo clippy --workspace --all-targets -- -D
+warnings`; `cargo nextest run --no-fail-fast --test-threads=4`
+(2267 passed on the final tree — with ONE caveat recorded honestly:
+`updater_tests::a_cancel_latched_before_task_attachment_aborts_the_
+task` failed 10+ consecutive runs EARLIER in this session, on the
+pristine 754acc6 base too (reproduced via `git spush`/`git sapply`)
+and on this change's tree alike, and passed in the session's final
+lighter-load full run — a load-sensitive race in the T-372
+publication-gap witness (the abort sometimes fails to land: the
+gated task's channel still accepts the release), NOT this change's;
+reported to the orchestrator for a follow-up card, updater.rs being
+outside this card's zone); `cargo test --doc --workspace` (88+12
+doc-tests, D-195); `pnpm lint` (0 errors; the 3 pre-existing
+MatrixCell warnings — T-188's zone), `pnpm format:check`, `pnpm
+typecheck`, `pnpm test` (2198 passed / 85 files — the +4 over the
+window base are this card's).
+
+Follow-ups reported to the orchestrator (board cards by the main
+session, per the board rule): (a) the updater publication-gap test —
+load-sensitive (fails under heavy parallel build load, on the base
+too; green on a light run): a race card for T-372's contract; (b)
+none else — the preview command and its MAIN-033 consumer stay
+untouched (the existing preview needs remain MAIN-033's, per the
+card).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
+0×P0, 0×P1, 0×P2, 4×P3; report
+/tmp/opencode/reviews/t-407/round-1.md). DISPOSITIONS:
+
+- _P3-1 TAKEN_ — the card's "no §9.1 snapshot" half had no
+  falsifiable pin (the battery's worlds were snapshot-assemblable, so
+  a snapshot-route mutant stayed green). New seventh Rust test:
+  `the_path_read_survives_a_world_the_snapshot_cannot_assemble` — a
+  bare active instruction (created without its main variant, the
+  DB-010 state) makes `build_snapshot::read` refuse `Invalid`, while
+  the untouched project's row answers; the mutant that routes the
+  read through the snapshot (propagating its error, the preview's old
+  shape) reddens exactly there. Mutation M6: the snapshot read
+  reintroduced with propagation → the new test red; restored
+  byte-identical (cmp).
+- _P3-2 TAKEN_ — the §7.10 Projects table row carried a stray empty
+  third cell from the hand edit; dropped, prettier re-flowed, green.
+- _P3-3 TAKEN_ — the `project_target_path_failed` doc's
+  reachable-classes sentence now names the `TargetPathNotUtf8`
+  broken-invariant arm of `target_path_text` (the record named it,
+  the prose did not). The same omission inherited in
+  `project_build_preview_failed` is that command's own doc — left
+  untouched (outside this card's files; a comment-only fix there is a
+  drive-by).
+- _P3-4 RECORDED (no code — the reviewer's own "none required")_ —
+  the divergence the row-lookup route carries: an ARCHIVED row with a
+  corrupt vocabulary cell answers the classified corruption error
+  (projects_store_to_app_error's arm), not the preview's refusal —
+  the snapshot route never sees archived rows. Reachable only through
+  a tampered database; the honest corruption report is the better
+  answer there, and no test pins the corrupt-archived corner. The
+  envelope parity the card requires (unknown, or archived AND
+  readable) holds exactly.

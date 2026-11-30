@@ -14,8 +14,12 @@
 //    `state://dirty` set — a diff folded into the store's public
 //    `watchDirty` seam (no mock source exists yet, the D-112 facade
 //    line; the store.spec hand-rolled-bus idiom) renders and drops
-//    rows in the open window; a refused preview read is the benign
-//    race and drops exactly its row (D-342 reading 6).
+//    rows in the open window; a refused path read (T-407's
+//    `project_target_path` — the light command the rows are fetched
+//    through since the preview build per row was retired) is the
+//    benign race and drops exactly its row (D-342 reading 6); one
+//    call of the new command serves one dirty row (the map and the
+//    in-flight set guard), and the path it answers renders verbatim.
 // 2. THE EMPTY STATE (MAIN-026): "Everything is synced." with the
 //    "Run sync" button shown (disabled — the mock-up's
 //    renderPendingList fact, reading 2); the empty state does NOT
@@ -141,9 +145,37 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
     )
   })
 
+  it('one projectTargetPath call serves one dirty row, and its answer renders (T-407)', async () => {
+    // The card's triage: one opening used to fire N FULL preview
+    // builds (§9.2/§9.3, the heaviest §7.10 reads) for one target
+    // path per row; the light command answers N paths with N row
+    // lookups. The pins: every dirty row is fetched through THE NEW
+    // command exactly once (a mutant reverting the fetch to
+    // `projectBuildPreview` never touches this spy — `called` stays
+    // empty — and the re-entry guard keeps repeats at one), and the
+    // path that call answered is what the row renders.
+    stageDirty(2)
+    const world = activeRows().slice(0, 2)
+    const called: string[] = []
+    const real = ipc.commands.projectTargetPath
+    ipc.commands.projectTargetPath = (projectId: string) => {
+      called.push(projectId)
+      return real(projectId)
+    }
+    try {
+      const { wrapper } = await mountDialog()
+      expect([...called].sort()).toEqual(world.map((row) => row.id).sort())
+      expect(renderedRows(wrapper)).toEqual(
+        world.map((row) => ({ project: row.name, file: `${row.path}/AGENTS.md` })),
+      )
+    } finally {
+      ipc.commands.projectTargetPath = real
+    }
+  })
+
   it('a scheme C row names <STEM>.project.md — the §9.4 literal, guarded through the served contract', async () => {
-    // The conversion itself lives in the preview command's contract
-    // (the backend computes the target path; the mock is its
+    // The conversion itself lives in the target-path command's
+    // contract (the backend computes the target path; the mock is its
     // stand-in) — the component renders the served `target_path`
     // verbatim (the round-1 P3-1 naming). The pin guards the
     // contract end to end: a backend that stopped converting goes
@@ -181,14 +213,14 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
     store.stopDirtyWatching()
   })
 
-  it('a refused preview read drops exactly its row (the benign race, reading 6)', async () => {
+  it('a refused path read drops exactly its row (the benign race, reading 6)', async () => {
     stageDirty(2)
     const refused = activeRows()[0].id
-    const real = ipc.commands.projectBuildPreview
+    const real = ipc.commands.projectTargetPath
     // The BENIGN arm exactly: the typed refusal naming `project_id` —
     // the narrowing the round-1 P1 fix introduced (anything else is a
     // real failure, see the non-benign pin below).
-    ipc.commands.projectBuildPreview = (projectId: string) =>
+    ipc.commands.projectTargetPath = (projectId: string) =>
       projectId === refused
         ? Promise.reject(mockAppError('E_VALIDATION', 'errors.validation', { field: 'project_id' }))
         : real(projectId)
@@ -199,17 +231,17 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
         { project: world[1].name, file: `${world[1].path}/AGENTS.md` },
       ])
     } finally {
-      ipc.commands.projectBuildPreview = real
+      ipc.commands.projectTargetPath = real
     }
   })
 
   it('an all-benign opening renders the empty state, never a blank window (round-2 P2-1)', async () => {
     stageDirty(1)
-    const real = ipc.commands.projectBuildPreview
+    const real = ipc.commands.projectTargetPath
     // The ONLY read takes the benign arm: the drop must REACH the
     // gates (a reactive write — the round-2 P2-1 staleness: a plain
     // Set add never invalidated them, leaving the window blank).
-    ipc.commands.projectBuildPreview = () =>
+    ipc.commands.projectTargetPath = () =>
       Promise.reject(mockAppError('E_VALIDATION', 'errors.validation', { field: 'project_id' }))
     try {
       const { wrapper } = await mountDialog()
@@ -221,20 +253,21 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
       const runButton = wrapper.find('.modal-actions button[type="button"].btn-primary')
       expect((runButton.element as HTMLButtonElement).disabled).toBe(false)
     } finally {
-      ipc.commands.projectBuildPreview = real
+      ipc.commands.projectTargetPath = real
     }
   })
 
   it('a NON-benign read failure presents its envelope and never claims "Everything is synced." (round-1 P1)', async () => {
     stageDirty(1)
-    const real = ipc.commands.projectBuildPreview
+    const real = ipc.commands.projectTargetPath
     // A real failure arm of the command — the recovery-mode/DB-error
     // family (the Rust sources: the NoDatabase fallback, the
-    // snapshot's build_snapshot_to_app_error) — must not launder into
+    // by-id read's `projects_store_to_app_error` classes, the
+    // non-UTF-8 path) — must not launder into
     // an empty list: the window hides the list and presents the
     // envelope in its own error region (with a modal open the panel's
     // strip is inert).
-    ipc.commands.projectBuildPreview = () =>
+    ipc.commands.projectTargetPath = () =>
       Promise.reject(mockAppError('E_DB_LOCKED', 'errors.db_locked'))
     try {
       const { wrapper } = await mountDialog()
@@ -248,7 +281,7 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
       const runButton = wrapper.find('.modal-actions button[type="button"].btn-primary')
       expect((runButton.element as HTMLButtonElement).disabled).toBe(false)
     } finally {
-      ipc.commands.projectBuildPreview = real
+      ipc.commands.projectTargetPath = real
     }
   })
 
@@ -263,8 +296,8 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    const real = ipc.commands.projectBuildPreview
-    ipc.commands.projectBuildPreview = (projectId: string) =>
+    const real = ipc.commands.projectTargetPath
+    ipc.commands.projectTargetPath = (projectId: string) =>
       projectId === world[0].id ? gate.then(() => real(projectId)) : real(projectId)
     try {
       const { wrapper, store } = await mountDialog()
@@ -286,7 +319,7 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
       expect(wrapper.find('.hist-empty').attributes('hidden')).toBeDefined()
       store.stopDirtyWatching()
     } finally {
-      ipc.commands.projectBuildPreview = real
+      ipc.commands.projectTargetPath = real
     }
   })
 
@@ -365,9 +398,9 @@ describe('UnsyncedChangesDialog empty state (MAIN-026)', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    const real = ipc.commands.projectBuildPreview
+    const real = ipc.commands.projectTargetPath
     const only = activeRows()[0].id
-    ipc.commands.projectBuildPreview = () => gate.then(() => real(only))
+    ipc.commands.projectTargetPath = () => gate.then(() => real(only))
     try {
       const { wrapper } = await mountDialog()
       // The read is held: no row, and NO "Everything is synced." — a
@@ -383,7 +416,7 @@ describe('UnsyncedChangesDialog empty state (MAIN-026)', () => {
       ])
       expect(wrapper.find('.hist-empty').attributes('hidden')).toBeDefined()
     } finally {
-      ipc.commands.projectBuildPreview = real
+      ipc.commands.projectTargetPath = real
     }
   })
 })
