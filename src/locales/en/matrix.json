@@ -57,7 +57,8 @@
       "showTexts": "Show variant texts — {instruction}",
       "mainVariantLabel": "Main (main variant)",
       "assignedBadge": "assigned",
-      "emptyNote": "Empty variant — outputs no text (D-13)"
+      "emptyNote": "Empty variant — outputs no text (D-13)",
+      "textUnavailable": "The text is not available — the variant may have been removed."
     },
     "custom": {
       "add": "Create a custom instruction — {instruction} — {project}",

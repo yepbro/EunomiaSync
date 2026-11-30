@@ -29,7 +29,7 @@ import { useProjectsStore } from '../../stores/projects/store'
 import { ipc } from '../../ipc'
 import { mockState, resetMockState, type MockLibraryRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
-import type { Assignment, LibraryInstruction } from '../../stores/library/types'
+import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
 import type { Project, ProjectStatus } from '../../stores/projects/types'
 
 const instruction: LibraryInstruction = {
@@ -187,6 +187,7 @@ describe('every state is distinguishable without color (NFR-020, the AC)', () =>
     expect(wrapper.find('.cell-icon--edit').exists()).toBe(true)
     expect(wrapper.find('.cell-icon--delete').exists()).toBe(true)
     expect(wrapper.find('.cell-icon--add').exists()).toBe(true)
+    expect(wrapper.find('.cell-icon--eye').exists()).toBe(false)
   })
 
   it('row 6 — empty variant: checked, the dashed-border select with the name', () => {
@@ -1465,5 +1466,159 @@ describe('Escape returns focus to the checkbox (§11.3, T-175/D-329 reading 8)',
       expect(event.defaultPrevented).toBe(false)
     }
     expect(document.activeElement).not.toBe(select)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The eye's own surface and the popover payload's ids (T-355, MAIN-032).
+// The eye toggle is the card's own sentence ("глаз-переключатель"); the
+// id seam is the payload widening the popover's variant_get fetch
+// addresses — the cell derives the ids structurally (the `'id' in v`
+// narrowing for the alternatives, the optional `mainVariantId` row fact
+// for the main), and the fetch itself lives in the mounted popover
+// (T-355's reading; over the REAL mock IPC here, end to end).
+// ---------------------------------------------------------------------------
+
+/** The served ids the popover's fetch addresses (the toggleWorld
+ *  posture): the first instruction's active main and alternative. */
+function popoverWorld(): { mainId: string; altId: string; altName: string } {
+  const state = mockState()
+  const row = state.library.find(
+    (item): item is MockLibraryRow & { kind: 'instruction' } => item.kind === 'instruction',
+  )
+  if (!row) throw new Error('world has no instruction row')
+  const main = row.variants.find((variant) => variant.isMain && variant.state === 'active')
+  if (!main) throw new Error('world instruction has no active main')
+  const alt = row.variants.find((variant) => !variant.isMain && variant.state === 'active')
+  if (!alt) throw new Error('world instruction has no active alternative')
+  return { mainId: main.id, altId: alt.id, altName: alt.name }
+}
+
+/** Stage a variant's stored content (the VariantPopover.spec posture:
+ *  the in-memory mock state mutates directly, the REAL commands run
+ *  over it). */
+function stageVariantContent(id: string, content: string): void {
+  const state = mockState()
+  for (const item of state.library) {
+    if (item.kind !== 'instruction') continue
+    const variant = item.variants.find((candidate) => candidate.id === id)
+    if (variant !== undefined) {
+      variant.content = content
+      return
+    }
+  }
+  throw new Error(`staging missed the variant ${id}`)
+}
+
+describe('the eye toggles the popover and the payload carries the fetch ids (T-355)', () => {
+  beforeEach(() => {
+    resetMockState(TOGGLE_PROFILE)
+  })
+
+  it('click opens, the second click closes — aria-expanded follows (the toggle)', async () => {
+    const wrapper = mountCell(MAIN)
+    const eye = wrapper.find('.cell-icon--eye')
+    await eye.trigger('click')
+    expect(wrapper.find('.variants-popover').exists()).toBe(true)
+    expect(wrapper.find('.cell-icon--eye').attributes('aria-expanded')).toBe('true')
+    await wrapper.find('.cell-icon--eye').trigger('click')
+    expect(wrapper.find('.variants-popover').exists()).toBe(false)
+    expect(wrapper.find('.cell-icon--eye').attributes('aria-expanded')).toBe('false')
+  })
+
+  it('a variant entry carries its served id — the popover fetches it (the payload seam)', async () => {
+    const world = popoverWorld()
+    stageVariantContent(world.altId, 'The fetched body.')
+    const real = ipc.commands.variantGet.bind(ipc.commands)
+    const spy = vi
+      .spyOn(ipc.commands, 'variantGet')
+      .mockImplementation((id, options) => real(id, options))
+    // The row carries the id structurally (the served rows' shape —
+    // the seed rows carry none): a typed variable defeats the excess
+    // property check without a cast.
+    const staged: Variant & { readonly id: string } = {
+      name: world.altName,
+      text: '',
+      id: world.altId,
+    }
+    const row: LibraryInstruction = { ...instruction, variants: [staged] }
+    const wrapper = mountCell({ state: 'variant', variant: world.altName, dirty: false }, 'ok', row)
+    await wrapper.find('.cell-icon--eye').trigger('click')
+    await settleUntil(() => spy.mock.calls.length >= 1)
+    await flushPromises()
+    expect(spy).toHaveBeenCalledWith(world.altId)
+    // The fetched text renders in the cell's own host — in the
+    // ALTERNATIVE's item (the main entry keeps its snapshot line; the
+    // seed row carries no mainVariantId).
+    const altItem = wrapper
+      .findAll('.vp-item')
+      .find((node) => node.find('.vp-name').text() === world.altName)
+    expect(altItem?.find('.vp-text').text()).toBe('The fetched body.')
+  })
+
+  it('the main entry carries the row mainVariantId fact when the row supplies it', async () => {
+    const world = popoverWorld()
+    const real = ipc.commands.variantGet.bind(ipc.commands)
+    const spy = vi
+      .spyOn(ipc.commands, 'variantGet')
+      .mockImplementation((id, options) => real(id, options))
+    // The optional main fact rides the row object (extra properties
+    // flow through a variable); the seed rows omit it.
+    const row = { ...instruction, mainVariantId: world.mainId }
+    const wrapper = mountCell(MAIN, 'ok', row)
+    await wrapper.find('.cell-icon--eye').trigger('click')
+    await settleUntil(() => spy.mock.calls.length >= 1)
+    expect(spy).toHaveBeenCalledWith(world.mainId)
+  })
+
+  it('the main-assigned cell badges the main entry first, the alternatives after (MAIN-032, the cell seam)', async () => {
+    // The cell SEAM's own construction order and badge derivation —
+    // the popover renders the array it is given; this pin is about
+    // what the cell hands it (the main synthesized first and badged
+    // by the assignment, the alternatives unbadged after it).
+    const wrapper = mountCell(MAIN)
+    await wrapper.find('.cell-icon--eye').trigger('click')
+    const items = wrapper.findAll('.variants-popover .vp-item')
+    expect(items).toHaveLength(3)
+    expect(items[0]?.find('.vp-name').text()).toBe('Main (main variant)')
+    expect(items[0]?.find('.vp-current').text()).toBe('assigned')
+    expect(items[1]?.find('.vp-name').text()).toBe('Spanish')
+    expect(items[1]?.find('.vp-current').exists()).toBe(false)
+    expect(items[2]?.find('.vp-name').text()).toBe('Silent')
+    expect(items[2]?.find('.vp-current').exists()).toBe(false)
+  })
+
+  it('a live cell whose row lost the popover ids is a mapping bug — loud at the eye, the box stays closed (the T-174 loudness contract)', async () => {
+    // The seed row carries no variant ids: the popover's snapshot
+    // fallback would render empty texts and false D-13 notes for
+    // facts the wire never served (D-187) — the T-174 loudness
+    // posture applies at the eye click instead of going inert.
+    const errors: unknown[] = []
+    const wrapper = track(
+      mount(ToggleHarness, {
+        props: {
+          row: instruction,
+          project: project(),
+          assignment: SPANISH,
+          instructionId: 'i-live',
+          projectId: 'p-live',
+        },
+        global: {
+          plugins: [createPinia(), i18n],
+          config: {
+            errorHandler: (err: unknown) => {
+              errors.push(err)
+            },
+          },
+        },
+        attachTo: document.body,
+      }),
+    )
+    await wrapper.find('.cell-icon--eye').trigger('click')
+    expect(errors).toHaveLength(1)
+    expect(String(errors[0])).toContain('popover entries')
+    // The layer never opened: the state is untouched.
+    expect(wrapper.find('.variants-popover').exists()).toBe(false)
+    expect(wrapper.find('.cell-icon--eye').attributes('aria-expanded')).toBe('false')
   })
 })

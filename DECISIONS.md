@@ -53603,3 +53603,291 @@ the step's log reduced to its framing, the exit line, and a ≤200 KB
 tail; the D-256 windows flake class is unchanged and stays
 rerun-first. Not tied to a board task — the CI-fix service-commit
 exception (the emergency path outside the task windows).
+
+### D-337 — T-355: the variant popover's texts go live — the mounted box fetches every id-bearing entry through `variant_get` at open, the payload carries the fetch identity, and the D-13 marking rides the wire's flag — 2026-11-29
+
+Problem: MAIN-032's popover (the T-364 skeleton through the T-368
+owner) rendered the seed snapshot's texts only. The card: the texts
+arrive through `variant_get` by id at open (D-187 — `library_get`
+serves no content; D-198 — the landed contract), the assigned badge
+and the D-13 empty marking must follow the wire, the long text renders
+in full with the box clamped and scrollable, and the eye stays off the
+custom arms.
+
+Sources: the card; MAIN-032 (docs/spec.md:500, the re-trued
+close-policy sentence), §7.4, §7.10, §11.2; D-294 (reading 7's
+contract and its addendum — the follow policies), D-198, D-187,
+D-13 (the spec's decision table, docs/spec.md:87), D-311/D-314/D-318
+(the cell's arms and send), D-308 reading 1 / D-310 reading 1 (the
+window-own-fetch postures), D-310's round-1 correction (the token
+idiom is mandatory); bindings.ts:1164–1199 (`variantGet`), the mock
+arm (src/ipc/mock/commands.ts:3891–3916), floating.ts
+(CLOSE_POLICIES — the implementation truth the card composes with).
+
+Readings (rule 1; each open to more than one reading on the card):
+
+1. **The load resolves in the MOUNTED layer, not in every opening
+   cell, and never re-opens.** D-294 reading 7 names the load "in the
+   host ... where the layer renders" and leaves the re-open mechanics
+   ("the box's internal scroll position then resets") as this card's
+   UX call. Chosen: the fetch lives in VariantPopover at its MOUNT —
+   which IS "at open", the owner's seq key remounting the box per
+   open, so every opening is a fresh read (the D-308 reading 1 /
+   D-310 reading 1 posture: the window fetches its own facts, no
+   store slice). The opening cell only widens the payload with the
+   identity through open(); MatrixFloatingLayer.vue stays untouched
+   (its landed comment — payloads flow through open(), not through
+   the host file — stays true). D-294's anticipated re-open mechanics
+   (a load landing after open() re-opens, resetting the box's scroll)
+   are DECLINED with cause: the remount would reset the scroll
+   position exactly in the AC's core scenario (a long text being read
+   while sibling answers land), and the per-open remount already
+   gives every open a fresh fetch — the answers patch the mounted box
+   in place. floating.ts's module comment re-trued accordingly.
+2. **The fan-out is ALL variants at once.** One parallel
+   `Promise.allSettled` cycle per open, each answer patching its own
+   key as it lands. Lazy per-scroll fetching has no honest gain at
+   one row's variant count and adds scroll machinery the spec does
+   not ask for.
+3. **The long-content clamp** is the landed css
+   (matrix-popover.css: `max-block-size: min(72vh, 560px)` +
+   `overflow-y: auto` on `.variants-popover`); the text itself is
+   never truncated client-side (the D-198 full `content` renders
+   verbatim). The card's addition: a reactive SETTLE TICK — the
+   position computed reads it, the fetch cycle bumps it when the
+   fan-out settles, so the box (grown from pending names to full
+   texts) re-clamps once instead of overflowing the viewport bottom
+   until the next scroll/resize. Re-trues the landed VariantPopover
+   comment ("re-clamps on the next scroll/resize" → the re-clamp
+   happens AT the settle; D-294 reading 7's posture kept for
+   anchor-only changes).
+4. **The eye's arms are the landed `activeSelect` shape** (the
+   main/variant/empty arms; rows 4/5 keep edit/delete; row 1 has no
+   select; row 8 has no icon cluster at all) — the card's sentence
+   confirmed it; the explicit no-eye oracle landed for row 4 in
+   T-172's battery and was STRENGTHENED for row 5 (the extend arm had
+   no absence pin).
+5. **A failed read marks its entry only.** The note is a fixed
+   catalog sentence (`matrix.popover.textUnavailable`, new key) —
+   the rejection's payload never renders (house rule 8), the id
+   travels in the console diagnostic only (an identifier, not stored
+   text), and the console stays loud in BOTH arms (an envelope
+   refusal and an off-contract rejection alike — the note states the
+   fact of the unavailability, which is true in both). A box-level
+   §7.10 alert was rejected: the popover is a transient read-only
+   surface over OTHER entries' content, and one stale id must not
+   block the healthy entries. A PENDING read renders neither text nor
+   the D-13 note — an empty text would claim "outputs no text" before
+   the wire has spoken (the D-310 loaded-fact posture).
+6. **The snapshot posture holds.** The entries are the snapshot taken
+   at open (D-294): the badge reflects the assignment at open; an
+   assignment change while open neither re-opens nor re-badges (the
+   AC demands no live updates; re-opening on every fold would fight
+   the select flow).
+7. **The identity seam is structural, and the served rows are NOT
+   drop-in assignable.** `VariantEntry` gains the optional `variantId`
+   (absent = the seed world: the snapshot text/isEmpty render as
+   provided, no fetch, byte-identical). The cell derives the
+   alternatives' ids through the same `'id' in v` narrowing the T-174
+   send uses (no new prop) and the main's through the optional
+   `mainVariantId` row fact (in-narrowing; seed rows omit it).
+   tree.ts is NOT widened — the row-facts module belongs to the
+   adoption card. THE FACTS THE FIRST DRAFT OF THIS READING GOT
+   WRONG (the round-1 review's P3-2, corrected): the served
+   `LibraryVariantRow` (id/name/isMain/isEmpty) carries NO `text`, so
+   it is NOT structurally assignable to the seed `Variant` — a served
+   row only type-checks into today's cell through
+   MatrixInstructionRow.vue's `row as LibraryInstruction` cast; and
+   the served active list INCLUDES the main (the mapper's own
+   fixture), while the cell treats `row.variants` as the ALTERNATIVES
+   and synthesizes the main separately. The adoption mapping's
+   obligations are therefore load-bearing, stated here for its
+   record: (a) EXCLUDE the main from `variants` — a pass-through
+   would list the main twice, both entries fetching the same id;
+   (b) SUPPLY `mainVariantId` — without it the synthesized main falls
+   to the snapshot arm and, the wire serving no main text (D-187),
+   would render an empty text and a false D-13 note for a main that
+   may well have text; (c) with `mainVariantId` supplied the
+   placeholders are superseded by the popover's own fetch (the
+   pending arm claims nothing meanwhile). And SINCE THE ROUND-1
+   REVIEW'S P3-4: a LIVE cell (the served id pair present) does not
+   degrade silently — deriving the entries THROWS at the eye click
+   when the main lacks `mainVariantId` or an alternative lacks its
+   id (the T-174 loudness contract: a live cell whose row lost the
+   served identity is a mapping bug of the T-212 projection, loud at
+   the earliest observable moment, the layer never opening). The
+   seed world (no ids) is the demo's own shape and stays silent.
+
+Tests (VariantPopover.spec.ts NEW, 10, over the REAL mock IPC;
+MatrixCell.spec.ts +3): the wire oracle (one `variant_get` per entry
+id, the answers rendering verbatim, the badge on the assigned entry,
+main first); the AC's 2999-character text rendering IN FULL (exact
+string, length 2999) with the clamp css source-pinned (`.vp-text`
+full text + `max-block-size`/`overflow-y` + the main.css import, the
+readFileSync pin pattern — the real scrolling gesture stays
+manual-smoke §9 step 3); a pending read claiming nothing then the
+D-13 note riding the wire's `is_empty` (a whitespace-only staged
+body answering empty through the mock's own oracle); a failed read
+(the REAL unknown-id E_VALIDATION) marking its entry with the muted
+note, the sibling untouched, the console loud; the seed world (no
+ids) fetching nothing and rendering its snapshot; Escape and outside
+click closing; the settle-tick re-clamp (a GATED fetch: the
+mount-time position flushes first, the box size stubs larger, the
+settle is the only remaining dependency — the position flips to the
+clamped '8px'); the stale-answer token guard (the same row reopened
+for another cell after an edit: A's read gated with the pre-edit
+answer, B's fresh read lands, THEN the stale answer releases — B's
+box keeps the fresh body); the eye toggle (click opens, the second
+click closes, aria-expanded follows); the payload seam end to end
+(a row whose variant carries a served id → the eye opens → the fetch
+rides → the fetched body renders in the cell's own host) and the
+main's `mainVariantId` fact. +13 over the base (`03c2b5d` — 1957
+tests / 78 files total; the stash-measured run caught one App.spec
+timeout in the known-slow class under parallel-executor load, the
+same file green in isolation, the count from the reviewer's clean
+re-run) → 1970 passing / 79 files. (The first landing's full-suite
+run reported 1968 — an undercount anomaly of the same loaded run;
+the round-1 reviewer's re-run and this tree's later runs both
+measure 1970, the corrected number.) Both runs exit-code gated.
+
+Mutation battery (each red at its named oracle(s), then restored
+byte-identical — cmp against the pre-battery pristine copies):
+
+- M1 the fetch fan-out dropped → 7 red (every fetch-dependent pin:
+  the wire oracle, the 2999 pin, pending/D-13, failed read, the
+  stale pin, both payload-seam pins); the seed-world, close, toggle
+  and css pins stayed green.
+- M2 the demo's 600-character truncation → exactly the 2999 pin.
+- M3 the badge branch dropped → exactly the wire-oracle pin.
+- M4 the D-13 branch dropped → the D-13 pin + the seed-world pin
+  (both D-13 oracles).
+- M5 the main-first order reversed → exactly the wire-oracle pin
+  (order + badge indexes).
+- M6 the token guards dropped, state per-instance → SURVIVES,
+  recorded: with per-instance state the instance boundary carries the
+  guarantee and the guards' removal is unobservable (the honest
+  no-oracle note, the D-294 round-1 P3-1 disposition shape).
+- M6'' the fetched-state REF hoisted to module state, guards kept →
+  3 red (the 2999, pending/D-13 and failed-read pins, through
+  cross-test map pollution) while the stale pin stays GREEN — the
+  unmount bump cancels the stale write: the guards' observable value
+  in a shared world. (The first M6'' attempt — replacing the setup
+  line with a module-named local — was a BROKEN mutant: the new
+  binding stayed per-instance and nothing shared; caught when the
+  pin stayed green and re-done with the ref itself hoisted.)
+- M6''' shared state AND guards dropped (the full refactor mutant)
+  → 4 red including exactly the named stale-answer pin.
+- M7 the failed-read note dropped → exactly the failed-read pin.
+- M8 the cell's id derivation dropped → exactly the two payload-seam
+  pins.
+- M9 the settle tick dropped → exactly the re-clamp pin — only after
+  the pin itself was repaired (the first version read its baseline
+  before the box-ref flush, so the first recompute — not the tick —
+  drove the change and the mutant survived; the gated-fetch rewrite
+  makes the tick the only dependency that can move the box).
+- M10 the eye's v-if widened to the custom arms → exactly the two
+  no-eye pins (row 4 and row 5).
+
+Checks, all exit-code gated on the real status: pnpm lint (0 errors;
+22 warnings measured IDENTICAL on the stashed base — the
+one-component-per-file and require-default-prop classes in landed
+files, none added), pnpm format:check (after the prettier reflows of
+the new files), pnpm typecheck, pnpm test (1968 passed / 79 files
+reported by that loaded first run — the undercount anomaly recorded
+above; the clean count 1970, per the round-1 correction; one
+mid-cycle MatrixGrid keyboard timeout under parallel-executor
+load, green in isolation — the recorded flake class). No cargo — the
+diff touches no Rust file. Docs re-trued (rule 11): floating.ts's
+module comment (the landed load location), VariantPopover.vue's
+comments (the own-reads posture, the settle re-clamp), MatrixCell.vue's
+popoverEntries comment (the fetch is the popover's own). The DEV
+showcase hint checked and still true (the showcase entries carry no
+ids — no fetch); manual-smoke §9's close/follow steps unchanged (the
+owner's behaviors). Dead `pendingCount` state removed pre-commit
+(written but never read — the pending arm renders nothing by
+design). Review rounds append to D-337 and the commit message by
+amend.
+
+**Review round 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 0×P2, 5×P3; the reviewer verified the H2
+boundary byte-identical on the owner files, the no-store rule, the
+i18n gate, reproduced the guard matrix (M6/M6''/M6''' exactly as
+recorded) and the settle-tick ordering with its own probe, re-ran
+the checks on a copy (1970/79, typecheck, eslint, prettier), and
+audited the tests — all four checks PASS; report
+/tmp/opencode/t-355/review-r1.md). Dispositions:
+
+- P3-1 TAKEN — the cell SEAM's badge and order had no oracle: two
+  named mutants (`current: false` on the main entry; the entries
+  reversed) survived the whole suite. The cell-seam pin lands (a
+  main-assigned cell's popover: items[0] the main label badged
+  "assigned", the alternatives after, unbadged). R1-M1 (the badge
+  mutant) and R1-M2 (the reversed entries) each redden exactly it.
+- P3-2 TAKEN (the record corrected, reading 7 re-trued above) — the
+  "served rows satisfy it by structural subtyping" sentence was
+  wrong (LibraryVariantRow carries no text; the row type-checks only
+  through the row component's cast) and the pass-through reading
+  hid two mapping obligations (exclude the main; supply
+  mainVariantId). Stated as load-bearing for the adoption card's
+  record.
+- P3-3 TAKEN (the record corrected above) — the recorded 1968 was
+  an undercount anomaly of a loaded run; the reviewer's clean re-run
+  and this tree's runs measure 1970/79 (base 1957/78), the corrected
+  number now in the entry and the commit message.
+- P3-4 TAKEN with the throw form — a live cell deriving id-less
+  entries degraded silently against the T-174 loudness contract;
+  the derivation now throws at the eye click (the main without
+  `mainVariantId`, an alternative without its id), the layer never
+  opening. The loudness pin lands (the T-174 error-handler shape:
+  one error naming the popover entries, the box stays closed,
+  aria-expanded false). R1-M3 (both throws dropped) reddens exactly
+  it.
+- P3-5 TAKEN in the note form — the AC's manual-scroll half was
+  unperformable today (the demo library has no long variant text and
+  the seed-fed matrix fetches nothing); manual-smoke §9's Prepare
+  now says so (stage a long text for the run; the DOM half pinned by
+  the component battery meanwhile). The seed-churn alternative
+  declined: demo-data churn across the showcase batteries for one
+  smoke step is the wrong trade.
+
+Fix battery R1-M1…R1-M3 each red at exactly its named pin, restores
+cmp-verified. Checks re-run all exit 0 on the fix tree: pnpm lint
+(0 errors; the same tolerated warning set), pnpm format:check, pnpm
+typecheck, pnpm test (1972 passed / 79 files). No cargo — no Rust
+file touched. Round 2 appends below.
+
+**Review round 2** (the next different model,
+opencode-go/hy4-flash-free, ACCEPT — 0×P0, 0×P1, 0×P2, 2×P3,
+documentation hygiene only; the reviewer verified the scope — clean
+tree, exactly one commit above the base — confirmed ALL five
+round-1 fixes present and correct against the sources (the cell-seam
+pin, the reading-7 re-truing checked against LibraryVariantRow/
+toTreeRow, the corrected counts, the live-cell throw with its lazy
+read-only-at-togglePopover blast radius, the manual-smoke note),
+reproduced R1-M1/M2/M3 exactly on a throwaway copy, verified the H2
+boundary, the no-store rule, the guard matrix's soundness with the
+fixes in, and the throw's blast radius empty except the loudness
+pin, re-ran the checks read-only (1972/79, lint 0 errors,
+format/typecheck 0), and audited the tests — all four checks PASS;
+report /tmp/opencode/t-355/review-r2.md). Dispositions — both
+TAKEN, both doc-only:
+
+- P3-1 TAKEN (rule 11) — floating.ts's followTrigger comment still
+  carried the superseded posture ("T-355's async text load re-clamps
+  on the next scroll"); re-worded to the landed truth (the settle
+  tick re-clamps AT the settle; the follow path remains the
+  anchor-move re-clamp and the catch-all for other size changes).
+  The owner's behavior byte-identical — the doc-reflow precedent
+  (D-330's comment-only Rust fix): no mutation, the code pins
+  untouched.
+- P3-2 TAKEN — the Checks paragraph's "1968" was the same loaded-run
+  undercount the Tests paragraph already corrects; qualified in
+  place ("reported by that loaded first run — the undercount
+  anomaly recorded above; the clean count 1970").
+
+Checks re-run all exit 0 on the final tree: pnpm lint (0 errors; the
+same tolerated warning set), pnpm format:check, pnpm typecheck, pnpm
+test (1972 passed / 79 files). No cargo — no Rust file touched. The
+cycle is complete: ONE commit, TWO review rounds on two different
+models, every finding dispositioned (round 1: 5 TAKEN; round 2: 2
+TAKEN), no open findings. (T-355, D-337 — the record is closed.)

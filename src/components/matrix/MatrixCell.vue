@@ -220,24 +220,62 @@ const selectLabel = computed(() => t('matrix.cell.assignedText', { instruction: 
 
 /**
  * The popover's entries (MAIN-032): every variant of the row, the main
- * variant first, with its FULL text (library.ts is the text source —
- * the real app fetches per-variant through `variant_get`), the
- * assigned one marked, empty ones noted.
+ * variant first, with the identity the popover's own variant_get
+ * fetch addresses (T-355 — the fetch resolves in the mounted popover,
+ * not here; D-187: no wire content rides the tree). The ids derive
+ * structurally when the row carries them — the alternatives through
+ * the same `'id' in v` narrowing the T-174 send uses (no new prop;
+ * the seed's demo rows carry none and keep their snapshot texts),
+ * the main through the optional `mainVariantId` row fact the served
+ * mapping supplies (in-narrowing; absent in the seed world — the
+ * seed's main text is the row's own fact). The snapshot texts and
+ * emptiness flags ride along as the popover's pre-fetch placeholders.
+ *
+ * A LIVE cell (the served id pair present) demands the ids outright —
+ * the T-174 loudness contract (`servedVariantId` below): a live cell
+ * whose row lost the served identity is a mapping bug (the T-212
+ * projection), and the id-less snapshot fallback would render a box
+ * of empty texts and false D-13 notes for facts the wire never served
+ * (D-187) — it throws at the eye click instead of going inert. The
+ * seed world (no ids) is the demo's own shape and fetches nothing.
  */
-const popoverEntries = computed<readonly VariantEntry[]>(() => [
-  {
-    name: t('matrix.popover.mainVariantLabel'),
-    text: props.row.text ?? '',
-    isEmpty: props.row.text === null,
-    current: selectedName.value === null,
-  },
-  ...props.row.variants.map((v: Variant) => ({
-    name: v.name,
-    text: v.text,
-    isEmpty: v.text === '',
-    current: selectedName.value === v.name,
-  })),
-])
+const popoverEntries = computed<readonly VariantEntry[]>(() => {
+  const live = props.instructionId !== undefined && props.projectId !== undefined
+  const mainId =
+    'mainVariantId' in props.row && typeof props.row.mainVariantId === 'string'
+      ? props.row.mainVariantId
+      : undefined
+  if (live && mainId === undefined) {
+    throw new Error(
+      'MatrixCell popover entries: the live cell’s row carries no served mainVariantId',
+    )
+  }
+  const entries: readonly VariantEntry[] = props.row.variants.map((v: Variant) => {
+    const id = 'id' in v && typeof v.id === 'string' ? v.id : undefined
+    if (live && id === undefined) {
+      throw new Error(
+        'MatrixCell popover entries: the live cell’s row carries a variant without the served id',
+      )
+    }
+    return {
+      name: v.name,
+      text: v.text,
+      isEmpty: v.text === '',
+      current: selectedName.value === v.name,
+      variantId: id,
+    }
+  })
+  return [
+    {
+      name: t('matrix.popover.mainVariantLabel'),
+      text: props.row.text ?? '',
+      isEmpty: props.row.text === null,
+      current: selectedName.value === null,
+      variantId: mainId,
+    },
+    ...entries,
+  ]
+})
 
 // --- The popover rides the ONE floating-layer owner (T-368): the
 // --- cell holds no layer state — the eye toggles through the owner. ---

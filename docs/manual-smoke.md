@@ -536,7 +536,11 @@ gesture and real focus movement stay manual.
 
 **Prepare.** The app with a library of a few instructions and at least
 one project column; one cell whose row carries a variant with a very
-long text.
+long text. (The demo library's texts are short, and until the served
+rows reach the matrix — the adoption mapping — no app flow stages a
+long one; stage a long variant text in the seed or data for this run.
+The DOM half — the full 2999-character text present and the clamp
+css — is pinned by the component battery meanwhile.)
 
 **Do.**
 

@@ -19,15 +19,14 @@
  * shared owner (bare-mounted showcases and specs). Cells and headers
  * only call open()/close() through the injected api and hold no layer
  * state (D-294). THE CONTRACT THE PARALLEL CARDS BUILD ON:
- *   - T-355 loads the variant texts in the HOST: the payload's
- *     entries are the seed-derived snapshot today (the seed carries
- *     no variant ids — the wire ones arrive with the wire-data cards),
- *     and that card widens the popover payload with the identity its
- *     variant_get fetch needs, resolving the load where the layer
- *     renders instead of in every opening cell; a load that lands
- *     after open() re-opens (the state replace remounts the box with
- *     a fresh anchor — the box's own scroll position then resets,
- *     that card's UX call);
+ *   - T-355 (landed) resolves the variant texts where the layer
+ *     renders: the opening cell only widens the payload with the
+ *     identity (VariantEntry.variantId) through open(); the MOUNTED
+ *     popover fetches every id-bearing entry itself at its mount —
+ *     which IS at open, the seq key remounting the box per open
+ *     (D-294 reading 7's anticipated re-open mechanics declined in
+ *     T-355's own record: the remount would reset the box's internal
+ *     scroll position mid-read; the texts patch in place instead);
  *   - T-184 owns the menu items and passes onSelect in the payload;
  *   - T-187 adds the tooltip RENDERER to the host — the 'tooltip'
  *     kind and its MAIN-006 close policies are declared here already
@@ -155,12 +154,30 @@ export function anchorOf(trigger: Element): Anchor {
 export type VariantEntry = {
   /** The variant's display name (the main is named "Main", LIB-002). */
   readonly name: string
-  /** The variant's full text ('' when empty). */
+  /**
+   * The variant's text. For an id-bearing entry this is the SNAPSHOT
+   * taken at open — usually '' until the popover's own variant_get
+   * answers land (the wire serves no content, D-187); the rendered
+   * text is the answer's `content`, never this field. For an id-less
+   * entry (the seed world) it IS the rendered text.
+   */
   readonly text: string
-  /** An empty variant outputs no text (LIB-014/D-13). */
+  /**
+   * An empty variant outputs no text (LIB-014/D-13). For an id-bearing
+   * entry this is the snapshot's placeholder — the rendered verdict is
+   * the answer's `is_empty` (ALG-002's oracle), never a client-side
+   * re-derivation from content.
+   */
   readonly isEmpty: boolean
   /** The variant currently assigned in the calling cell. */
   readonly current: boolean
+  /**
+   * The variant's row id (DB-002) — the identity `variant_get`
+   * addresses (D-198). Absent on the seed world's entries: the
+   * snapshot's text/isEmpty render as provided, no fetch. Present:
+   * the mounted popover fetches this entry at its mount (T-355).
+   */
+  readonly variantId?: string
 }
 
 /** The menu actions, the ids the owning header receives on select. */
@@ -288,10 +305,14 @@ export function createFloatingLayer(): FloatingLayerApi {
    * The state replaces on every follow even when the anchor is
    * unchanged — deliberately (the round-1 review's P3-5 was declined
    * on this): the replace is what re-runs the box's position computed,
-   * so a box-size change with a stationary trigger (T-355's async
-   * text load) re-clamps on the next scroll, per the recorded
-   * contract; the per-event cost is one shallow clone and two layout
-   * reads, and rAF coalescing is T-169's scroll-performance territory.
+   * so any box-size change with a stationary trigger re-clamps on the
+   * next scroll/resize. T-355's async text load is no longer that
+   * case: the popover's settle tick (D-337 reading 3) re-clamps the
+   * box AT the settle, so the grown box does not hang below the
+   * viewport until a scroll; this path remains the anchor-move
+   * re-clamp and the catch-all for other size changes. The per-event
+   * cost is one shallow clone and two layout reads, and rAF
+   * coalescing is T-169's scroll-performance territory.
    */
   const followTrigger = (): void => {
     const s = state.value
