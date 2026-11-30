@@ -620,7 +620,11 @@ describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)'
       const docstringRow = hiddenRows.find((row) => row.text().includes('Docstring format'))!
       expect(docstringRow.findAll('input.assign:checked')).toHaveLength(1)
       expect((docstringRow.get('select.variant-select').element as HTMLSelectElement).value).toBe(
-        'main',
+        // '' — T-174/D-318's empty-string sentinel for the synthetic
+        // Main option (a variant may legally be named "main"); the pin
+        // was written against the pre-T-174 'main' sentinel and
+        // reddened only after the rebase joined the two cards.
+        '',
       )
       // The chip's number is the TOTAL, unchanged by the reveal (the
       // served count is scope-independent — not "the number now shown").
