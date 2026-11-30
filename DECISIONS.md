@@ -54568,3 +54568,40 @@ round-2 precedence arm). The cycle is complete: ONE commit, TWO
 review rounds on two different models, every finding dispositioned
 (round 1: 6 TAKEN; round 2: 3 TAKEN), no open findings. (T-199,
 D-339 — the record is closed.)
+
+### D-343 — the lint baseline drops the spec-harness warnings: `vue/one-component-per-file` is disabled for `**/*.spec.ts` — 2026-11-30
+
+Sources: eslint.config.js (the new scoped block beside the `.d.ts`
+one); the installed eslint-plugin-vue 10.12.1
+(`dist/rules/one-component-per-file.js`, `dist/utils/index.js` —
+`executeOnVueComponent`/`getVueObjectType`), read to state the
+rule's actual mechanism, not its documentation's.
+
+- The problem: `pnpm lint` carried 22 `vue/one-component-per-file`
+  warnings across seven `*.spec.ts` files — the "same 22
+  pre-existing warnings" D-339's check runs kept naming. The rule
+  counts every "component object" per file (a `defineComponent({...})`
+  call whose callee is imported from vue among them) and, once a
+  file holds more than one, warns at EACH of them on `Program:exit`
+  — it has no notion of a test harness. The counted objects in the
+  specs are exactly that: harnesses mounting a real component inside
+  an actions provider with store-projected props (`ToggleHarness`,
+  `LiveHarness`, `PickerHarness` in MatrixCell.spec.ts and their
+  twins in the other six files).
+- Why the harnesses cannot avoid the rule by construction: a live
+  harness needs a real `setup()` hosting `computed` projections of
+  the store — test-utils' `global.provide` accepts static values
+  only, and a provider without a component instance does not exist.
+  Splitting harnesses one-per-file would satisfy the letter of the
+  rule while smearing test scaffolding across imports for zero
+  production gain.
+- The ruling: the rule's convention governs SHIPPED components; a
+  test harness is not one. eslint.config.js grows a scoped block —
+  `files: ['**/*.spec.ts']` turning `vue/one-component-per-file`
+  off, with a comment naming the posture — so all spec files are
+  exempt while every production `.vue`/`.ts` file stays covered.
+- The new baseline: lint exits 0 with 3 warnings, all
+  `vue/require-default-prop` on MatrixCell.vue's optional
+  served-id props (pre-existing, unrelated). Records older than
+  this entry saying "the same 22 pre-existing warnings" describe
+  their own runs — the constant they refer to no longer exists.

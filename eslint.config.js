@@ -68,6 +68,16 @@ export default tseslint.config(
     },
   },
   {
+    // Test harnesses are not shipped components: a spec may hold several
+    // defineComponent harnesses (an actions provider plus store-projected
+    // props, which global.provide cannot express), so the
+    // one-component-per-file production convention does not govern specs.
+    files: ['**/*.spec.ts'],
+    rules: {
+      'vue/one-component-per-file': 'off',
+    },
+  },
+  {
     // UI-020: templates carry no user-visible raw text — vue-i18n keys only.
     files: ['**/*.vue'],
     name: 'eunomia/i18n',
