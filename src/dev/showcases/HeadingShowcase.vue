@@ -1,7 +1,11 @@
 <script setup lang="ts">
-// DEV showcase (T-365): the add/rename section dialog (MAIN-015…023,
-// LIB-030/031), prefilled with a seed heading's name — the rename
-// flow's fact (the pencil opens it prefilled).
+// DEV showcase (T-365's skeleton → T-196's payload): the add/rename
+// section dialog (MAIN-015…023, LIB-030/031) over the rename arm's
+// discriminated payload — the field prefilled with a seed heading's
+// name (the pencil flow's fact). The send is the dialog's own (the
+// CreateInstructionDialog posture, T-196/D-341): a gallery save
+// meets the mock's unknown-id refusal naming `id`, which maps to the
+// window's UI-011 region — no state is touched.
 import { useI18n } from 'vue-i18n'
 import HeadingDialog from '../../components/library/HeadingDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
@@ -12,7 +16,7 @@ defineOptions({ inheritAttrs: false })
 const { t } = useI18n()
 
 const dialog = useDialog<HeadingPayload, HeadingResult>()
-dialog.show({ initialName: 'Code comments' })
+dialog.show({ mode: 'rename', headingId: 'dev-showcase-heading', initialName: 'Code comments' })
 </script>
 
 <template>

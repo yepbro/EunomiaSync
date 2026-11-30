@@ -54569,6 +54569,325 @@ review rounds on two different models, every finding dispositioned
 (round 1: 6 TAKEN; round 2: 3 TAKEN), no open findings. (T-199,
 D-339 — the record is closed.)
 
+### D-341 — T-196: the library heading lifecycle goes live — add (header "+" root, row "+" child), rename, confirmed delete, and the LIB-037 disabled trash — 2026-11-29
+
+Problem: LIB-030/031/033/037 and MAIN-015…023's behavior half is
+unreached: the T-365 skeletons render the dialogs (HeadingDialog /
+HeadingDeleteDialog, "no behavior — the heading flow card's"), the
+grid's header "+" button has no click handler, the heading row
+carries no action buttons, and the store answers none of
+`heading_create` / `heading_update` / `heading_delete` (the backend
+and its mock stand landed: T-330/D-191's commands, T-360/D-231's
+LIB-037 refusal — whose mock mirror is the recorded D-231 follow-up,
+still open, owned by the ipc layer). The card's done-when: a
+component test of the delete confirmation; the trash disabled on a
+non-empty root and enabled on an empty and a nested one; a disabled
+trash click never opens the dialog.
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+1. **The send seams follow the two landed family postures.** The
+   add/rename dialog is its own controller and sends through the
+   library store — the CreateInstructionDialog posture (T-185/D-309:
+   the library dialog owns the send, maps refusals to its field or
+   the UI-011 region, keeps the window open on a refusal). Its
+   payload becomes a discriminated union (add carries `level` +
+   `parentId` + the optional `parentName` for the demo's
+   "Add sub-section under X" title; rename carries `headingId` +
+   `initialName`) — the T-149 contract's payload half, the result
+   union unchanged. The delete confirmation stays presentational
+   with its void payload (the DEV gallery's `library-heading-delete`
+   registers it directly against a void dialog — screens.ts's
+   contract this card keeps) and the ROW sends on the confirmed
+   result through the ONE MatrixActions object — the D-334 recorded
+   rule: a `heading.deleteHeading` method goes live in the change
+   that first calls it (the lazy store resolve, the quiet outcome,
+   D-314 P2-5's posture). The row's own add-child and rename arms
+   open the row-owned HeadingDialog with the row's facts snapshotted
+   at ask time; the dialog sends. The header "+" flow is live
+   unconditionally — no id seam exists for the root arm (`parent`
+   null, level 2), and the landed reality is T-185's: library sends
+   are live while the matrix's visual adoption of the served tree is
+   T-212's (the same lag every landed library flow lives with).
+2. **The LIB-037 membership oracle is the ALG-060 section over the
+   grid's own ordered row list — the prototype's
+   sectionEndAfter/sectionHasContent twin** (docs/prototype/app.js
+   356–374): the rows after the heading up to (not including) the
+   next heading of depth ≤ its own; ANY row in that range counts —
+   an instruction or a nested heading, hidden or collapsed included:
+   the walk reads geometry alone, never a row state and never a
+   visibility filter (D-231 reading 3's backend twin). It computes
+   over `props.rows` (the full list — NOT the D-14/D-321-filtered
+   visible window), once per list change (a Vue computed; every
+   membership mutation — create, drag, section add/delete — replaces
+   the array and re-runs it, the spec's refresh-by-every-mutation
+   clause), and lands in tree.ts as a pure helper returning the set
+   of heading rows whose section holds an item (identity within one
+   rows array — the caller renders the same objects it walked). The
+   disable = the row is a root (level 2) AND the set holds it;
+   nested headings and empty roots stay enabled.
+3. **The row's level facts derive through tree.ts's own mapping** —
+   `headingLevel(depth) = depth + 2` (no new level fact; the served
+   `level` arrives at T-212 as `depth = level − 2`). The child send's
+   level is `level + 1`; the demo's `min(6, …)` clamp is dead code
+   under the level-6 disable (a clickable "+" implies level ≤ 5) and
+   is not reproduced. Level 6 disables the "+" with the demo's
+   explanation string (title AND aria-label — the demo's parity).
+4. **The tree's identity seam is the optional-facts posture**
+   (T-171/D-334): `MatrixHeadingTree` gains `id?` — the DB-002 row id
+   the flows address. Served rows carry it verbatim (the T-212
+   mapping's obligation, recorded load-bearing — the served
+   `LibraryHeadingRow` is not directly assignable, the mapping
+   supplies name and depth); the seed rows omit it and the row's
+   three flows stay INERT — the buttons render (the disable STATES
+   are id-independent rendering facts and render in the demo world),
+   a click writes nothing and opens nothing. A carried id without
+   the actions provider is a mount-time wiring error (the T-173
+   loudness, the D-334 shape). THE DELETE GUARD (examined, then
+   rejected in the battery — see the record below): the demo's
+   `if (btn.disabled) return` stale-click re-check is unobservable
+   dead code here — the user's seat cannot click a disabled control
+   (the browser blocks the UA activation path), and happy-dom
+   swallows BOTH `trigger()` and a forced `dispatchEvent` on a
+   disabled element (probed with the guard mutant, which survived
+   both forms), so no test can drive the guard without reaching
+   past the component's interface. Real browsers DO deliver a
+   programmatic `dispatchEvent` to a disabled button's listeners —
+   only `click()`/the UA path is blocked (the round-1 review's
+   Chrome probe corrected the first wording) — but no app path
+   dispatches on a disabled button, so the disabled attribute alone
+   owns the "a disabled trash's click never opens the dialog"
+   guarantee and the attribute is the testable mechanism.
+5. **The store's three actions follow the family's answer shapes**
+   (D-283's ruling: `heading_create`/`heading_update` answer the
+   heading record, `heading_delete` answers nothing).
+   `createHeading` → the GATED RELOAD outright, no fold: the record
+   serves no LIB-032 skip facts and a fold would fabricate them
+   client-side — the D-303 reading 6 posture, createInstruction's
+   twin. `renameHeading` → folds the answered record's stored
+   (trimmed) title into the row AT ITS POSITION; the rename arm
+   mutates the title alone, so the row's level and served skip facts
+   ride through untouched; an id the tree does not hold → the gated
+   reload (the folds' defensive shape); the verified no-op (the same
+   name, D-188) answers the unchanged record and folds harmlessly.
+   `deleteHeading` → answers nothing → the gated reload outright
+   (the assignmentsBulk precedent). All three answer `WriteOutcome`;
+   a refusal touches no state (the family posture).
+6. **i18n: every new string lands in src/locales/en/library.json** —
+   matrix.json is the parallel card T-176's file (this window's
+   frozen-zone note); the heading row reads its own family's catalog
+   (the library tree's row). The strings are the prototype's own:
+   the button tooltips/labels (add-under, rename, remove; the
+   level-6 explanation; the LIB-037 reason), the parent-context
+   dialog title, and the demo's single validation message.
+7. **The dialog's validation is §6.9's heading-name rule client-side:
+   trimmed 1–200 characters, one line, no NUL, one catalog message**
+   (the demo's single string — LIB-030's "1–200 name validation";
+   LIB-002's live-inline sentence names the EDITOR's fields, not
+   this dialog), checked at save the way the demo checks it. The
+   backend stays the authority: a wire refusal naming `name` maps to
+   the same inline field error, anything else ('level', 'parent',
+   'id') lands in the BaseModal error region (UI-011) — the
+   CreateInstructionDialog mapping posture. The saving latch rests
+   the fields and the buttons and holds Esc (rule 7's one guarded
+   region, the CreateInstructionDialog shape).
+
+Readings 1–7 recorded before implementation; the entry grows the
+implementation, test and mutation record below.
+
+Implementation: `tree.ts` gains the optional `MatrixHeadingTree.id?`
+and `headingSectionsWithItems` (the open-stack membership walk —
+nested ranges nest, one linear pass, identity-keyed set);
+`MatrixHeadingRow.vue` renders the demo's three `.hbtn` buttons
+(the prototype's ICONS.add/edit/delete paths verbatim, title AND
+aria-label the same string — the demo's parity), the row-owned
+HeadingDialog (one window, the payload's arm) and HeadingDeleteDialog
+(void payload, the ask-time id snapshot), the flows live exactly when
+the id is carried; `MatrixGrid.vue` (the library column only — the
+project-column headers untouched) opens the header "+" flow (the
+grid-owned HeadingDialog over the root payload) and passes
+`section-has-items` from the walk over `props.rows`;
+`HeadingDialog.vue` becomes the send-owning controller (the
+discriminated payload, the §6.9 gate, the refusal mapping, the
+saving latch, the Enter-in-field save); `HeadingDeleteDialog.vue`
+keeps the void payload (the DEV gallery's direct registration
+contract), its pending-behavior comment trued;
+`store.ts` gains `createHeading`/`renameHeading`/`deleteHeading`
+with `foldRenamedHeading` (reading 5); `actions.ts` gains
+`MatrixHeadingActions.deleteHeading` (the stub dies in the change
+that first calls it; the shape contract in actions.spec.ts grows
+consciously — the SECTIONS/WIRED_ACTIONS contract listing, the file's
+own designed extension point); i18n keys in library.json only
+(`library.heading.titleAddUnder`/`errName`,
+`library.headingActions.*`); `HeadingShowcase.vue` states the
+rename arm's payload (the gallery save meets the mock's unknown-id
+refusal in the UI-011 region — no state touched). The app-facing
+sends stay unfed until T-212 serves the tree (the recorded adoption
+state — the flows are proven fed-side by the component battery over
+the REAL mock).
+
+Tests (+47 over the stash-measured base 2004 → 2051 passed / 81
+files — the FINAL tree, updated in place per the round-2 P3-1; the
+pre-round-1 snapshot was +46 / 2050; the base run measured 2003
+green + one load-flake that did not reproduce on the re-run — the
+D-334 recorded parallel-executor class): HeadingDialog.spec.ts NEW
+(16: the three titles; the §6.9
+gate's reachable invalid drafts — empty, whitespace-only,
+201-characters; the error-clears-on-edit arm; the root and child
+sends over the REAL mock with the placement oracles; the no-field
+refusal keeping the window over the UI-011 region; cancel, Enter;
+the rename send with the fold landing; the D-188 no-op; the wire
+refusal naming `name` mapping inline). A newline draft is
+deliberately untested: the DOM sanitizes `input[type="text"]`
+(happy-dom models the browser), so no user path reaches the
+verdict's one-line arm — the check stays as the demo's defense,
+testing it would pin internals. MatrixTreeRows.spec.ts +21: the
+buttons' order and the prototype glyph bytes; the "+" titles and the
+level-6 disable; the trash titles (the delete, the LIB-037 reason);
+the nested-enabled arm; the seed world inert; the LIB-037
+membership battery over the grid (empty root / instruction / HIDDEN
+item / bare nested heading / the nested-vs-empty geometry triple /
+the create-fill-delete-empties flip — the AC / the stale-click
+never-opens pin); the delete flow over the REAL mock (the ask with
+the exact UI-010 line and the danger/Cancel arms; the confirm
+sending EXACTLY the ask-time id across a mid-ask prop swap — the
+confirm-what-you-saw pin; cancel; Escape; the loudness mount); the
+add-child and pencil flows over the REAL mock; the header "+"
+(root arm, table-end placement). store.spec.ts +9 (the root and
+child create placements through the gated reload; the level
+refusal; the rename fold at position with the no-re-read law (the
+libraryGet spy never called); the D-188 no-op; the unfoldable-fold
+reload; the unknown-id refusal; the delete reload with LIB-033's
+items-stay fact; the canned LIB-037 refusal shape — the mock layer
+does not yet mirror it (the D-231 follow-up, the ipc layer's file),
+the REAL backend's typed envelope canned). actions.spec.ts +2 (the
+deleteHeading wiring — the id rides as-is; the explicit skip-list
+membership pin, WIRED_ACTIONS.has('deleteHeading') — the
+round-1 P3-4 replacement of the duplicate no-longer-throws form).
+
+Mutation battery (each mutant applied, the named pin run, restored
+cmp-verified from the pristine copies): M2 (the LIB-037 root clause
+dropped) → the nested-enabled pin red; M3 (the membership clause
+dropped) → the empty-root pin red; M4 (the walk skips hidden
+instructions) → the hidden-blocks pin red; M5 (the level-6
+threshold `>=` → `>`) → the level-6 pin red; M6 (the child level
+sends `level` not `level + 1`) → the add-child send pin red; M7
+(the delete send re-reads `props.heading.id` instead of the
+snapshot) → the ask-time-id pin red; M8 (the dialog's §6.9 gate
+dropped) → the three inline-refusal pins red; M9 (createHeading's
+reload skipped) → the two create-placement pins red; M10 (the fold
+drops the record's title) → the rename-fold pin red; M11 (the
+header "+" sends level 3) → the header send pin red. M1 (the
+demo's `if (btn.disabled) return` guard dropped) SURVIVED every
+probe — trigger() AND a forced dispatchEvent on the disabled button
+never reach the handler under happy-dom. THE PLATFORM CLAIM
+CORRECTED (the round-1 review's Chrome probe): real browsers DO
+deliver a programmatic dispatchEvent to a disabled control's
+listeners — only the UA activation path (`click()`/a user click) is
+blocked, which no app path exercises — so the first wording
+("exactly as in the browser") was wrong and is withdrawn; the
+production decision stands. The guard re-tested a fact no reachable
+path violates, and no test could drive it without reaching past the
+component's interface. The guard was REMOVED with
+cause (the disabled attribute owns the stale-click guarantee; the
+pin drives the user's seat and passes on the final tree; reading 4
+records the rejection), and the M1 slot retires with this record —
+the honest alternative (a mutant that ships) was not taken.
+
+Checks all exit 0 on the pre-review tree: pnpm lint (0 errors; 24
+warnings, all the vue/one-component-per-file harness class — ONE
+new, the HeadingHarness in MatrixTreeRows.spec.ts, the EyeHarness
+precedent; the rest pre-existing), pnpm format:check, pnpm
+typecheck, pnpm test (2050 passed / 81 files). No cargo — the diff
+touches no Rust file.
+
+**Review round 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 3×P2, 6×P3; the reviewer re-ran the suite
+(2050/81), typecheck, the four task specs, ran a headless-Chrome
+probe of the disabled-button dispatch semantics, and audited the
+tests; report /tmp/opencode/t-196/review-r1.md; run from THIS tree
+against THIS commit — the report names ba4f8a25 as HEAD and the
+clean one-commit range, so the round is valid post-incident).
+Dispositions — ALL TAKEN:
+
+- P2-1 TAKEN — the manual-smoke §S3a hunk was indeed lost to the
+  stash incident (the edit had landed on the foreign-content tree
+  and died with the checkout back to HEAD): the intended text
+  re-applied before the amend (the landed surfaces execute; the
+  drag and level surfaces stay marked PENDING).
+- P2-2 TAKEN (the record corrected) — the "happy-dom exactly as the
+  browser" platform claim was wrong: the reviewer's Chrome probe
+  shows a programmatic dispatchEvent DOES reach a disabled button's
+  listeners (only the UA activation path is blocked). The three
+  sentences (D-341's reading 4 and battery record, the
+  onDeleteClick doc, the stale-click pin's comment) reworded to the
+  verified truth; the production decision (no JS guard) stands.
+- P2-3 TAKEN — the rename-fold test's skip-facts claim had no
+  fixture or assertions: the world now seeds h-1 level 2 then h-2
+  level 4 (a legal skip — the mock's gap walk serves the pair) and
+  the fold's output pins levelSkipped=true and fromLevel=2 riding
+  through. R1-M1 (the fold resetting the pair) reddens exactly it.
+- P3-1 TAKEN — the file header's "the click handler carries the
+  demo's stale-state guard" sentence (contradicting the rejected
+  guard) replaced with the disabled-attribute posture.
+- P3-2 TAKEN — the seed-inert test's delete arm mounted with a
+  disabled trash (sectionHasItems true), so the id-guard was
+  unexercised: the disable STATE stays pinned on the first mount,
+  and a fresh mount over an empty section drives the now-ENABLED
+  id-less delete arm. R1-M2 (the id-guard dropped) reddens it.
+- P3-3 TAKEN — the stale-click AC pin's grid rows were id-less seed
+  rows whose inertia would mask a dropped disable: the stronger arm
+  adds the same click over a SERVED row (id present, section
+  holding items) where the disabled attribute is the only barrier.
+- P3-4 TAKEN in the reviewer's second form — the duplicate
+  "no longer throws" test replaced by the explicit skip-list
+  membership pin (WIRED_ACTIONS.has('deleteHeading')), the drift
+  its comment described.
+- P3-5 TAKEN — the rename arm now SELECTS the prefilled name at
+  mount (the demo's openHeadingDialog focus+select parity);
+  R1-M4 (the select dropped) reddens the selection pin.
+- P3-6 TAKEN — the latch pin lands: a held-open wire promise, the
+  second Save in flight sends once, the region reads disabled, the
+  release closes the window once. Battery note recorded honestly:
+  the latch's early-return and the :disabled bindings are mutually
+  redundant belts — R1-M3 (the latch alone dropped) SURVIVED
+  (the disabled button swallows the second click), R1-M3' (both
+  belts dropped) reddens the pin; the region's one-send behavior is
+  what the pin owns.
+
+Fix battery R1-M1…M4 (and the R1-M3' double-belt form) each red at
+exactly its named pin, restores cmp-verified from pristine copies.
+Checks re-run all exit 0 after the fixes: pnpm lint (0 errors; the
+same 24 harness-class warnings), pnpm format:check, pnpm typecheck,
+pnpm test (2051 passed / 81 files — +1, the latch pin). No cargo —
+no Rust file touched. Review round 2 appends below.
+
+**Review round 2** (the next different model, opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0, 0×P1, 1×P2, 1×P3, confidence HIGH; the reviewer verified the scope — the commit's OWN diff vs HEAD^, 15 files +2556/−92, all frozen-zone files untouched, the DECISIONS hunk append-only; confirmed ALL nine round-1 dispositions present and correct against the sources with file:line; re-verified the contracts, the walk, the snapshot, the i18n gate and the a11y parity; probed the installed happy-dom read-only on the input-value sanitization claim ('a\nb\rc' → 'abc' — true); checks NOT re-run, read-only except the report; test audit: coverage PASS WITH FINDINGS — the grid-refresh AC pinned at the prop seam until T-212, the NUL arm untested, the 201-char arm programmatic-only, all recorded and defensible; match PASS, no-useless PASS, no-evasion PASS; report /tmp/opencode/t-196/review-r2.md). Dispositions — both TAKEN:
+
+- P2-1 TAKEN (rule 11) — §S3a claimed the row flows and
+  "create/rename appear immediately" executable while the app feeds
+  id-less seed rows (the row buttons inert) and the grid never
+  re-feeds from the store (T-212's adoption) — the doc contradicted
+  this record's own honest unfed-seam sentence. The section
+  re-trued: the header "+" dialog's §6.9 gate and the LIB-037
+  disable STATES are the executable surface (the create's visual
+  half explicitly T-212-pending); the row flows, the delete
+  confirmation, the restart reread and the
+  "appear immediately" bullets marked PENDING (fed-side), the
+  component batteries named as their proof.
+- P3-1 TAKEN (the in-place form) — the Tests paragraph quoted the
+  pre-round-1 snapshot (+46/2050) and the replaced
+  no-longer-throws test name; updated to the final +47/2051 and
+  the explicit skip-list membership pin, the earlier figures named
+  as the snapshot.
+
+No code change in round 2 — the final tree differs from the
+reviewed commit only by the §S3a re-truing and this record's
+corrections (docs/record-only). The cycle is complete: ONE commit,
+TWO review rounds on two different models, every finding
+dispositioned (round 1: 9 TAKEN; round 2: 2 TAKEN), no open
+findings. (T-196, D-341 — the record is closed.)
+
 ### D-343 — the lint baseline drops the spec-harness warnings: `vue/one-component-per-file` is disabled for `**/*.spec.ts` — 2026-11-30
 
 Sources: eslint.config.js (the new scoped block beside the `.d.ts`

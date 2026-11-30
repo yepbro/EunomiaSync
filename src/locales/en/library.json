@@ -115,9 +115,11 @@
     },
     "heading": {
       "titleAdd": "Add section",
+      "titleAddUnder": "Add sub-section under {name}",
       "titleRename": "Rename section",
       "nameLabel": "Section name",
       "hint": "Name: 1–200 characters, one line (§6.9).",
+      "errName": "Name is required — 1–200 characters, one line (§6.9).",
       "cancel": "Cancel",
       "save": "Save"
     },
@@ -126,6 +128,12 @@
       "text": "The section's instructions stay in place and become part of the previous section.",
       "cancel": "Cancel",
       "delete": "Delete"
+    },
+    "headingActions": {
+      "rename": "Rename section {name}",
+      "remove": "Delete section {name}",
+      "removeBlocked": "A top-level section with content cannot be deleted — there is no previous section to move the items to",
+      "addAtLimit": "Headings go up to level 6 — a deeper sub-section cannot be added (LIB-030)"
     }
   }
 }

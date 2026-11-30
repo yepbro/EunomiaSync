@@ -897,10 +897,20 @@ Source: spec §7.3 LIB-030…034; §7.4 MAIN-015…023; §6.2/6.4;
 ALG-060…062; DB-005/DB-011; §7.10 `heading_create`,
 `heading_update`, `heading_delete`, `items_move`.
 
-Pending: the library heading tools, drag-and-drop interactions and
-confirmation dialog — spec §16 M2/M3. Their backend commands are
-registered (T-330); the checks below become executable when those UI
-surfaces land.
+Pending since T-196 (the heading lifecycle landed): the
+drag-and-drop interactions and the level surfaces — "Change level"
+and "Shift branch level ±1" have no UI yet (LIB-032's manual
+commands, spec §16 M2/M3) — AND the row-fed flows until the matrix
+conversion serves the tree: the app feeds the grid the DEV seed's
+id-less rows, so the row "+"/pencil/trash render with their disable
+STATES but their flows stay inert, and a header-"+" create is
+written to the store without the matrix showing it (the adoption
+card T-212 connects the store to the grid). The row flows and the
+delete confirmation are proven fed-side by the component batteries
+(HeadingDialog.spec.ts, MatrixTreeRows.spec.ts, store.spec.ts —
+over the REAL mock IPC). Executable today: the header "+" opens the
+add dialog with the §6.9 gate (validation, refusals — observable in
+the window), and the LIB-037 disable STATES render per membership.
 
 **Prepare.** One project added, never synced. Build this library order:
 `## A`, instruction A1, `### B`, instruction B1, `## C`, instruction
@@ -909,30 +919,50 @@ should not exist yet).
 
 **Do.**
 
-1. Use the header "+" to add a root `##` and B's "+" to add a child.
-   Rename a heading. Try an empty/201-character name and levels 1/7.
-2. Change B's level, then use "Shift branch level +1" and "-1" to
-   restore it. Try shifting an H2 down or an H6-containing branch up.
-3. Delete B and confirm the dialog. Its instructions must remain.
+1. Use the header "+" to open "Add section": an empty or a
+   201-character name is refused inline before any send; a valid
+   name sends and closes — the created row lands in the store and
+   appears in the matrix when T-212 serves the tree (PENDING the
+   visual half). The row "+" (the "Add sub-section under …" title),
+   the pencil rename and the trash delete — PENDING (fed-side; the
+   batteries own them). On a level-6 heading the "+" is disabled
+   with the LIB-030 explanation — the STATE renders today.
+2. Check the trash STATES: the empty root enabled; the root holding
+   A1 (or only the nested B, hidden rows included) disabled with the
+   reason tooltip; B and every nested heading enabled. A click on
+   the disabled trash opens nothing. The delete CONFIRMATION flow —
+   PENDING (fed-side).
+3. Delete B and confirm the dialog ("The section's instructions stay
+   in place and become part of the previous section.") — PENDING
+   (fed-side).
 4. Drag A1 onto C1 (right after it), then onto heading A (the end of
    A's section). Drag A's whole branch onto C (its last child), then
-   onto the library header (the first root at level 2).
-5. Try dropping A's branch onto A or B itself. Try a drop whose
-   automatic alignment would move a heading past H6.
-6. Restart the app and reread the library.
+   onto the library header (the first root at level 2) — PENDING
+   (the drag card).
+5. Try the level surfaces: change B's level, "Shift branch level ±1",
+   an H2 down, an H6-containing branch up — PENDING (the level
+   card).
+6. Restart the app and reread the library — PENDING for the heading
+   writes (the T-212 adoption).
 
 **Pass when.**
 
-- Create/rename/level changes appear immediately; invalid names and
-  levels are refused with `E_VALIDATION` and nothing is half-saved.
-- A branch shift moves every heading in the branch by one and no
-  instruction; a refused shift changes neither levels nor order.
-- B is physically gone, B1 keeps its relative order among the
-  instructions, and all positions are dense from 1 with no gaps.
+- The header "+" dialog refuses invalid names inline (1–200, one
+  line) and sends nothing; a valid save closes the window with the
+  send landed in the store (the grid's visual adoption is T-212's).
+- The trash is disabled exactly on a non-empty root (level 2 with
+  any item — instructions, nested headings, hidden included) with
+  the reason as the tooltip and the accessible name; every other
+  heading's trash is enabled; a disabled click opens nothing.
+- Create/rename/delete appear immediately, B is physically gone, B1
+  keeps its relative order among the instructions, positions dense
+  from 1 with no gaps — PENDING (fed-side; the batteries pin the
+  sends, the folds/reloads and the placements over the REAL mock).
 - Instruction drops implement "after the row" and "at the section
   end"; branch drops keep nested order and align levels to target + 1
   or root level 2. Self/descendant drops and a level past H6 are
-  `E_VALIDATION` with the library unchanged.
+  `E_VALIDATION` with the library unchanged (PENDING — the drag
+  card).
 - The moved order and levels survive restart. Activity contains the
   heading/instruction journal entries; heading history contains no
   revisions. No project file changed before "Run sync".

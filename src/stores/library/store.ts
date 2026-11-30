@@ -1,13 +1,15 @@
 // The library and assignments store (T-154; the variant commands
 // joined in T-193, the editor's save commands in T-192, the delete in
 // T-194, the History panel's reads and the restore in T-195, the
-// create command in T-185, the row's hide/restore in T-182): the
-// library tree, its inline variants and labels, and the command calls
-// — `library_get`, `assignment_set`, `assignment_set_custom`,
-// `assignments_bulk`, `variant_create`, `variant_set_main`,
-// `variant_delete`, `instruction_update`, `variant_update`,
-// `instruction_create`, `instruction_hide`, `instruction_restore`,
-// `revisions_list`, `revision_get`, `variant_restore` (§7.10).
+// create command in T-185, the row's hide/restore in T-182, the
+// heading trio in T-196): the library tree, its inline variants and
+// labels, and the command calls — `library_get`, `assignment_set`,
+// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
+// `variant_set_main`, `variant_delete`, `instruction_update`,
+// `variant_update`, `instruction_create`, `instruction_hide`,
+// `instruction_restore`, `heading_create`, `heading_update`,
+// `heading_delete`, `revisions_list`, `revision_get`, `variant_restore`
+// (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -69,6 +71,7 @@ import type {
   AssignmentRecordWire,
   BulkAssignmentResultWire,
   CustomTextModeWire,
+  HeadingRecordWire,
   LibraryGetResultWire,
   VariantRecordWire,
   VariantSource,
@@ -807,6 +810,106 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
+   * Folds a `heading_update` record's served fact into the tree
+   * (T-196, D-341 reading 5 — the rename arm's fold): the record's
+   * stored (trimmed) title replaces the row's title AT ITS POSITION
+   * (the wire order is the §7.3 position order; the answer carries no
+   * position, the tree holds the order — the `foldInstructionRow`
+   * posture). The rename arm mutates the title alone, so the row's
+   * level and its served LIB-032 skip facts ride through untouched —
+   * a fold that re-derived or dropped them would corrupt the row's
+   * rendering facts (the D-199 wire-served pair, never recomputed).
+   * A heading id the tree does not hold cannot be placed — false, and
+   * the caller reloads (the stale-tree case's defensive shape, the
+   * create folds' posture).
+   */
+  function foldRenamedHeading(record: HeadingRecordWire): boolean {
+    const index = rows.value.findIndex((row) => row.id === record.id)
+    if (index === -1) return false
+    const previous = rows.value[index]
+    if (previous === undefined || previous.kind !== 'heading') return false
+    supersedeInFlightReads()
+    const next = [...rows.value]
+    next[index] = { ...previous, title: record.title }
+    rows.value = next
+    return true
+  }
+
+  /**
+   * `heading_create` (§7.10, LIB-030/031; the heading dialog's save,
+   * T-196/D-341 reading 5): creates the heading — a root (`parent`
+   * null) appends at the table end, a child appends at the end of the
+   * parent's ALG-060 branch. The record answers the heading as
+   * stored, but the state update is the GATED RELOAD outright, no
+   * fold: the record serves no LIB-032 skip facts (`level_skipped`/
+   * `from_level` are the read-side gap report's, D-199) and a fold
+   * would have to fabricate them client-side — the D-303 reading 6
+   * posture, `createInstruction`'s twin (the reload's own generation
+   * bump supersedes any in-flight read). A refusal — the §6.9 name
+   * rule, a level outside 2–6, a parent that names no heading row —
+   * returns the envelope to the caller (the calling dialog maps it)
+   * and touches nothing.
+   */
+  async function createHeading(
+    name: string,
+    level: number,
+    parent: string | null,
+  ): Promise<WriteOutcome> {
+    try {
+      await ipc.commands.headingCreate(name, level, parent)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
+   * `heading_update`'s rename arm (§7.10, LIB-030/031; the heading
+   * dialog's rename save, T-196/D-341 reading 5): the answered record
+   * folds into the tree through `foldRenamedHeading` — the stored
+   * (trimmed) title at the row's position, the level and skip facts
+   * untouched (D-283's family ruling: `heading_update` answers its
+   * own record). The command's verified no-op (the same name after
+   * trimming, D-188) answers the unchanged record — folding it is
+   * harmless and keeps one shape for both arms. A refusal (the §6.9
+   * name rule, an unknown id) returns the envelope to the caller and
+   * touches nothing.
+   */
+  async function renameHeading(id: string, name: string): Promise<WriteOutcome> {
+    let record: HeadingRecordWire
+    try {
+      record = await ipc.commands.headingUpdate(id, { mode: 'rename', value: name })
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    if (!foldRenamedHeading(record)) await load()
+    return { ok: true }
+  }
+
+  /**
+   * `heading_delete` (§7.10, LIB-033; the confirmed delete, T-196):
+   * physically deletes the heading — the section's instructions stay
+   * in place and become part of the previous section (§6.4; a root's
+   * non-empty section is the LIB-037 refusal on the wire, the
+   * disabled button's defensive surface, T-360/D-231). The command
+   * answers nothing, so the state update is the GATED RELOAD outright
+   * (the `assignmentsBulk` precedent); the reload's own generation
+   * bump supersedes any in-flight read. A refusal — the LIB-037
+   * non-empty root, an unknown id — returns the envelope to the
+   * caller and touches nothing.
+   */
+  async function deleteHeading(id: string): Promise<WriteOutcome> {
+    try {
+      await ipc.commands.headingDelete(id)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
    * `revisions_list` (§7.10, the History panel's list, T-195/D-303
    * reading 2): the instruction's versions plus every variant's —
    * including soft-deleted variants — newest first, mapped to the
@@ -897,6 +1000,9 @@ export const useLibraryStore = defineStore('library', () => {
     restoreInstruction,
     updateVariant,
     createInstruction,
+    createHeading,
+    renameHeading,
+    deleteHeading,
     loadRevisions,
     loadRevision,
     restoreVariant,

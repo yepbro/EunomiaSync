@@ -142,10 +142,14 @@ const mounted: VueWrapper[] = []
 // injects nothing and mounts bare.
 const uiProvided = (): Record<symbol, unknown> => ({ [matrixUiKey]: useMatrixUi() })
 
-const mountHeading = (heading: MatrixHeadingTree, columnCount = 3): VueWrapper => {
+const mountHeading = (
+  heading: MatrixHeadingTree,
+  columnCount = 3,
+  sectionHasItems = false,
+): VueWrapper => {
   const wrapper = mount(MatrixHeadingRow, {
     global: { plugins: [i18n], provide: uiProvided() },
-    props: { heading, columnCount },
+    props: { heading, columnCount, sectionHasItems },
   })
   mounted.push(wrapper)
   return wrapper
@@ -1049,4 +1053,576 @@ function storeInstructionOf(store: ReturnType<typeof useLibraryStore>, id: strin
   const row = store.byId.get(id)
   if (row === undefined || row.kind !== 'instruction') throw new Error('row left the tree')
   return row
+}
+
+// ---------------------------------------------------------------------------
+// The heading lifecycle flows (T-196, MAIN-015…023, LIB-030/031/033/
+// 037, UI-010, D-341) — the card's AC: the delete CONFIRMATION is a
+// component test (the ask carries the UI-010 copy; the confirm sends
+// `heading_delete` with exactly the ask-time id; the cancel and the
+// Escape send nothing); the trash is DISABLED on a non-empty root and
+// enabled on an empty and a nested one (the state follows membership —
+// the grid's walk over the full list — and a stale click on the
+// disabled button never opens the dialog); the "+" and the pencil
+// flows send over the REAL mock. Over the REAL mock IPC: the actions
+// owner is the app's own createMatrixActions, the store is the real
+// Pinia store over the mock world, and the spies only observe (every
+// spy calls through — the D-272 trap rule).
+// ---------------------------------------------------------------------------
+
+/** The prototype's own glyph bytes (docs/prototype/app.js ICONS
+ *  add/edit/delete, verbatim — the three buttons' `d` pins). */
+const ADD_GLYPH_PATH = 'M11 3h2v8h8v2h-8v8h-2v-8H3v-2h8V3z'
+const EDIT_GLYPH_PATH =
+  'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.03a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z'
+const TRASH_GLYPH_PATH =
+  'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z'
+
+/** A served heading row fixture: the tree facts plus the id seam (the
+ *  seed shape gains the served identity — the T-212 world in
+ *  miniature; the served view-model is not directly assignable, the
+ *  mapping supplies name and depth — D-341 reading 4). */
+const servedHeading = (id: string, depth: number, name = 'General'): MatrixHeadingTree => ({
+  kind: 'heading',
+  id,
+  name,
+  depth,
+})
+
+/** An instruction fixture with a chosen name (the grid rows need the
+ *  full instruction shape — the seed row cast is the file's
+ *  established test seam, the servedRow helper's twin: the structural
+ *  member with the domain's full depth range). */
+const namedInstruction = (name: string, depth: number, hidden = false): LibraryRow =>
+  ({
+    kind: 'instruction',
+    name,
+    depth,
+    text: 'Body text.',
+    hidden,
+    variants: [],
+  }) as unknown as LibraryRow
+
+/** The flow world's small profile: one project, no rows — every test
+ *  seeds its own library rows by hand (the §5.7 posture; the
+ *  create-dialog spec's twin). */
+const FLOW_PROFILE: FixtureProfile = {
+  seed: 31,
+  projects: 1,
+  instructions: 0,
+  headings: 0,
+  assignments: 0,
+  archivedProjects: 0,
+  variantsPerInstruction: 1,
+  exclusions: 0,
+}
+
+const TS = '2026-11-20T09:00:00.000Z'
+
+/** One hand-built mock heading row (the HeadingDialog.spec twin). */
+function flowHeadingRow(id: string, position: number, level: 2 | 3, title: string): MockLibraryRow {
+  return {
+    kind: 'heading',
+    id,
+    position,
+    headingLevel: level,
+    title,
+    state: 'active',
+    createdAt: TS,
+    updatedAt: TS,
+  }
+}
+
+/** The flow tests' pinia — per test (the eye describe's posture). */
+let flowPinia: ReturnType<typeof createPinia>
+
+/**
+ * The heading row's harness (the EyeHarness posture): the ONE actions
+ * owner created exactly like App.vue does, the row mounted inside its
+ * scope — the dialogs (HeadingDialog sends through the store; the
+ * delete ask sends through the actions) need it.
+ */
+const HeadingHarness = defineComponent({
+  components: { MatrixHeadingRow },
+  props: {
+    heading: { type: Object, required: true },
+    sectionHasItems: { type: Boolean, default: false },
+  },
+  setup() {
+    provide(matrixActionsKey, createMatrixActions())
+    return {}
+  },
+  template:
+    '<div><MatrixHeadingRow :heading="heading" :column-count="1" ' +
+    ':section-has-items="sectionHasItems" /></div>',
+})
+
+const mountFlowHeading = (heading: MatrixHeadingTree, sectionHasItems = false): VueWrapper => {
+  const wrapper = mount(HeadingHarness, {
+    props: { heading, sectionHasItems },
+    global: { plugins: [flowPinia, i18n], provide: uiProvided() },
+    attachTo: document.body,
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+/**
+ * The grid over hand-built rows, both providers present (a served id
+ * without the actions provider is the wiring error pinned below) —
+ * attached, because the header "+" and the row flows open dialogs.
+ */
+const mountFlowGrid = (rows: readonly LibraryRow[]): VueWrapper => {
+  const wrapper = mount(MatrixGrid, {
+    global: {
+      plugins: [flowPinia, i18n],
+      provide: { [matrixUiKey]: useMatrixUi(), [matrixActionsKey]: createMatrixActions() },
+    },
+    props: {
+      projects: [project('p0')],
+      rows,
+      assignments: assignmentsFor(rows, [project('p0')]),
+    },
+    attachTo: document.body,
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+describe("the heading row's action buttons (T-196, LIB-030/031/037)", () => {
+  it("the three buttons render in the demo's order with the prototype glyphs", () => {
+    const wrapper = mountFlowHeading(servedHeading('h-1', 0))
+    const order = wrapper.findAll('.name-wrap .hbtn').map((button) => button.classes()[1])
+    expect(order).toEqual(['hbtn--add', 'hbtn--rename', 'hbtn--delete'])
+    expect(wrapper.get('.hbtn--add svg path').attributes('d')).toBe(ADD_GLYPH_PATH)
+    expect(wrapper.get('.hbtn--rename svg path').attributes('d')).toBe(EDIT_GLYPH_PATH)
+    expect(wrapper.get('.hbtn--delete svg path').attributes('d')).toBe(TRASH_GLYPH_PATH)
+  })
+
+  it('the "+" names the child it adds (the demo tooltip, title AND aria-label)', () => {
+    const wrapper = mountFlowHeading(servedHeading('h-1', 0, 'General'))
+    const add = wrapper.get('button.hbtn--add')
+    expect(add.attributes('title')).toBe('Add sub-section under General')
+    expect(add.attributes('aria-label')).toBe('Add sub-section under General')
+    expect(add.attributes('disabled')).toBeUndefined()
+  })
+
+  it('the "+" is disabled at level 6 with the LIB-030 explanation (depth 4 = level 6)', () => {
+    const wrapper = mountFlowHeading(servedHeading('h-6', 4, 'Deep'))
+    const add = wrapper.get('button.hbtn--add')
+    expect(add.attributes('disabled')).toBeDefined()
+    // The demo's own string, on BOTH the tooltip and the label (the
+    // parity pattern — the reason reaches screen readers too).
+    const reason = 'Headings go up to level 6 — a deeper sub-section cannot be added (LIB-030)'
+    expect(add.attributes('title')).toBe(reason)
+    expect(add.attributes('aria-label')).toBe(reason)
+    // The threshold is the level itself: depth 3 (level 5) stays open.
+    const level5 = mountFlowHeading(servedHeading('h-5', 3, 'Fifth'))
+    expect(level5.get('button.hbtn--add').attributes('disabled')).toBeUndefined()
+  })
+
+  it('the trash names the delete, or the LIB-037 reason on a non-empty root', () => {
+    const empty = mountFlowHeading(servedHeading('h-1', 0, 'General'), false)
+    const trash = empty.get('button.hbtn--delete')
+    expect(trash.attributes('disabled')).toBeUndefined()
+    expect(trash.attributes('title')).toBe('Delete section General')
+    expect(trash.attributes('aria-label')).toBe('Delete section General')
+
+    const blocked = mountFlowHeading(servedHeading('h-1', 0, 'General'), true)
+    const blockedTrash = blocked.get('button.hbtn--delete')
+    expect(blockedTrash.attributes('disabled')).toBeDefined()
+    const reason =
+      'A top-level section with content cannot be deleted — there is no previous section to move the items to'
+    expect(blockedTrash.attributes('title')).toBe(reason)
+    expect(blockedTrash.attributes('aria-label')).toBe(reason)
+  })
+
+  it('a nested heading with items keeps its trash enabled (LIB-037 roots only)', () => {
+    // The membership fact alone does not disable: the row combines it
+    // with its own level (a level-3 heading is never LIB-037-blocked).
+    const wrapper = mountFlowHeading(servedHeading('h-n', 1, 'Nested'), true)
+    expect(wrapper.get('button.hbtn--delete').attributes('disabled')).toBeUndefined()
+  })
+
+  it('the seed world (no served id) renders the buttons and the disable states, inertly', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingDelete')
+    const addSpy = vi.spyOn(ipc.commands, 'headingCreate')
+    const updateSpy = vi.spyOn(ipc.commands, 'headingUpdate')
+    // The disable STATE renders id-independently (the enabled world:
+    // an empty section) — pinned on the first mount.
+    const wrapper = mountFlowHeading({ ...servedHeading('unused', 0), id: undefined }, true)
+    expect(wrapper.get('button.hbtn--delete').attributes('disabled')).toBeDefined()
+    // The delete arm's id-guard needs an ENABLED trash (the round-1
+    // P3-2: with the section holding items the disabled attribute is
+    // the barrier and the guard is unexercised) — a fresh mount over
+    // the empty section.
+    const enabled = mountFlowHeading({ ...servedHeading('unused', 0), id: undefined }, false)
+
+    await enabled.get('button.hbtn--add').trigger('click')
+    await nextTick()
+    await enabled.get('button.hbtn--rename').trigger('click')
+    await nextTick()
+    await enabled.get('button.hbtn--delete').trigger('click')
+    await nextTick()
+
+    // The buttons render, the clicks write nothing and open nothing
+    // (the unfed-seam posture, D-334's eye twin).
+    expect(spy).not.toHaveBeenCalled()
+    expect(addSpy).not.toHaveBeenCalled()
+    expect(updateSpy).not.toHaveBeenCalled()
+    expect(enabled.find('dialog').exists()).toBe(false)
+    expect(enabled.find('h2').exists()).toBe(false)
+    expect(wrapper.find('dialog').exists()).toBe(false)
+  })
+})
+
+describe('the LIB-037 disable follows section membership (the grid walk, D-341 reading 2)', () => {
+  /** A heading row of the seed model (the grid renders these through
+   *  the structural shapes — depth 0|1). */
+  const seedHeading = (name: string, depth: 0 | 1): LibraryRow => ({
+    kind: 'heading',
+    name,
+    depth,
+  })
+
+  beforeEach(() => {
+    flowPinia = createPinia()
+    setActivePinia(flowPinia)
+  })
+
+  /** A file-start instruction row (ALG-021: before the first heading
+   *  it opens the file, no heading — depth 0, OUTSIDE every section:
+   *  the walk credits a row to a section only when the section's
+   *  depth is strictly shallower). It renders the grid's rows (the
+   *  landed UI-012 law: a library without instructions shows the
+   *  empty state, no rows) without polluting the membership facts
+   *  under test. */
+  const fileStart = namedInstruction('FileStart', 0)
+
+  it('an empty root is deletable; a root holding an instruction is not', () => {
+    const root = seedHeading('General', 0)
+    const empty = mountFlowGrid([fileStart, root])
+    expect(empty.get('button.hbtn--delete').attributes('disabled')).toBeUndefined()
+
+    const holding = mountFlowGrid([fileStart, root, namedInstruction('Alpha', 1)])
+    expect(holding.get('button.hbtn--delete').attributes('disabled')).toBeDefined()
+  })
+
+  it('a root whose only item is HIDDEN still blocks — the walk reads the full list, not the window', () => {
+    // The D-14 hidden gate is OFF (the default): the grid conceals the
+    // hidden instruction, yet the root's trash stays disabled — the
+    // membership walk never consults a visibility filter (the spec's
+    // "hidden rows included"; the prototype's own counting).
+    const wrapper = mountFlowGrid([
+      fileStart,
+      seedHeading('General', 0),
+      namedInstruction('Secret', 1, true),
+    ])
+    expect(wrapper.get('button.hbtn--delete').attributes('disabled')).toBeDefined()
+  })
+
+  it('a root whose only item is a bare nested heading still blocks (any row counts)', () => {
+    const wrapper = mountFlowGrid([fileStart, seedHeading('General', 0), seedHeading('Nested', 1)])
+    expect(wrapper.get('button.hbtn--delete').attributes('disabled')).toBeDefined()
+  })
+
+  it('nested sections stay deletable whether or not they hold items', () => {
+    // H2 A / I a1 / H3 B / H2 C: A holds a1 and B (blocked); B holds
+    // nothing (nested, empty — deletable); C is an empty root
+    // (deletable). The expected set derives from the LIST GEOMETRY,
+    // not from the rows the walk collects. The file-start row opens
+    // the list so the grid renders rows at all (the UI-012 law).
+    const a = seedHeading('A', 0)
+    const b = seedHeading('B', 1)
+    const c = seedHeading('C', 0)
+    const rows = [fileStart, a, namedInstruction('a1', 1), b, c]
+    const wrapper = mountFlowGrid(rows)
+    const trashes = wrapper.findAll('button.hbtn--delete')
+    expect(trashes).toHaveLength(3)
+    expect(trashes[0]!.attributes('disabled')).toBeDefined()
+    expect(trashes[1]!.attributes('disabled')).toBeUndefined()
+    expect(trashes[2]!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('the disable state flips with membership — create fills the section, delete empties it (the AC)', async () => {
+    const root = seedHeading('General', 0)
+    const wrapper = mountFlowGrid([fileStart, root])
+    expect(wrapper.get('button.hbtn--delete').attributes('disabled')).toBeUndefined()
+
+    // The mutation replaces the list (create — the same replacement a
+    // drag or a section add performs): the fresh empty root flips to
+    // disabled the moment an instruction stands in it. The cell
+    // matrix travels with it (a missing row cell is a crash — the
+    // grid's contract).
+    await wrapper.setProps({
+      rows: [fileStart, root, namedInstruction('Alpha', 1)],
+      assignments: assignmentsFor([fileStart, root, namedInstruction('Alpha', 1)], [project('p0')]),
+    })
+    expect(wrapper.get('button.hbtn--delete').attributes('disabled')).toBeDefined()
+
+    // The list replacement back (delete / drag away) re-enables.
+    await wrapper.setProps({
+      rows: [fileStart, root],
+      assignments: assignmentsFor([fileStart, root], [project('p0')]),
+    })
+    expect(wrapper.get('button.hbtn--delete').attributes('disabled')).toBeUndefined()
+  })
+
+  it('a stale click on the disabled trash never opens the confirm dialog (the AC)', async () => {
+    const spy = vi.spyOn(ipc.commands, 'headingDelete')
+    const wrapper = mountFlowGrid([
+      fileStart,
+      seedHeading('General', 0),
+      namedInstruction('Alpha', 1),
+    ])
+    const trash = wrapper.get('button.hbtn--delete')
+    expect(trash.attributes('disabled')).toBeDefined()
+
+    // The click on the DISABLED element must not open the ask. The
+    // testable mechanism is the attribute plus the platform: the
+    // user's seat cannot click a disabled control (the UA activation
+    // path is blocked), and happy-dom swallows both trigger() and a
+    // forced dispatchEvent on the disabled element, so this pin
+    // drives the user's seat honestly. The D-341 battery's probe
+    // (the guard mutant surviving BOTH dispatch forms) is the
+    // recorded proof that no JS re-check is even reachable here.
+    await trash.trigger('click')
+    await nextTick()
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.find('h2').exists()).toBe(false)
+
+    // The stronger arm (the round-1 P3-3): the same click over a
+    // SERVED row — the id present, the section holding items — where
+    // the disabled attribute is the ONLY thing between the click and
+    // a live handler (the grid fixture above used id-less seed rows,
+    // whose inertia would mask a dropped disable). No store read:
+    // the disabled state forbids the ask, so no send can be loaded
+    // or fired — the pin needs only the actions provider.
+    const served = mountFlowHeading(servedHeading('h-root', 0), true)
+    const servedTrash = served.get('button.hbtn--delete')
+    expect(servedTrash.attributes('disabled')).toBeDefined()
+    await servedTrash.trigger('click')
+    await nextTick()
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(served.find('dialog').exists()).toBe(false)
+    expect(served.find('h2').exists()).toBe(false)
+  })
+})
+
+describe("the row's delete flow asks, then sends (T-196, UI-010, over the REAL mock)", () => {
+  beforeEach(() => {
+    flowPinia = createPinia()
+    setActivePinia(flowPinia)
+    resetMockState(FLOW_PROFILE)
+  })
+
+  it('the ask carries the UI-010 copy and sends nothing yet', async () => {
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingDelete')
+    const wrapper = mountFlowHeading(servedHeading('h-root', 0))
+
+    await wrapper.get('button.hbtn--delete').trigger('click')
+    await nextTick()
+
+    // The window stands (the row-owned dialog, mounted v-if): the
+    // title and the exact UI-010 line.
+    expect(wrapper.find('h2').text()).toBe('Delete section')
+    expect(wrapper.find('.modal-text').text()).toBe(
+      "The section's instructions stay in place and become part of the previous section.",
+    )
+    // UI-010's arms: Delete (the danger tone) and Cancel.
+    expect(wrapper.get('button[value="delete"]').text()).toBe('Delete')
+    expect(wrapper.get('button[value="cancel"]').text()).toBe('Cancel')
+    // The ask is not the send.
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('the confirmed ask sends heading_delete with EXACTLY the ask-time id — the reload lands', async () => {
+    const id = 'h-root'
+    mockState().library = [flowHeadingRow(id, 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingDelete')
+    const wrapper = mountFlowHeading(servedHeading(id, 0))
+
+    await wrapper.get('button.hbtn--delete').trigger('click')
+    await nextTick()
+    // The confirm-what-you-saw law: the prop's identity changes while
+    // the ask stands (a fold re-render mid-ask), the confirmed send
+    // still carries the id the trash named.
+    await wrapper.setProps({ heading: servedHeading('h-swap', 0) })
+    ;(wrapper.get('button[value="delete"]').element as HTMLButtonElement).click()
+    await settleEye(() => store.byId.get(id) === undefined)
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([id])
+    // The gated reload re-trued the tree: the heading is gone.
+    expect(store.rows).toHaveLength(0)
+    // The window closed behind the send.
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('the cancel sends nothing — the row stands', async () => {
+    const id = 'h-root'
+    mockState().library = [flowHeadingRow(id, 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingDelete')
+    const wrapper = mountFlowHeading(servedHeading(id, 0))
+
+    await wrapper.get('button.hbtn--delete').trigger('click')
+    await nextTick()
+    ;(wrapper.get('button[value="cancel"]').element as HTMLButtonElement).click()
+    await nextTick()
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(store.byId.get(id)).toBeDefined()
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('the Escape close sends nothing either (the canonical close arm)', async () => {
+    const id = 'h-root'
+    mockState().library = [flowHeadingRow(id, 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingDelete')
+    const wrapper = mountFlowHeading(servedHeading(id, 0))
+
+    await wrapper.get('button.hbtn--delete').trigger('click')
+    await nextTick()
+    const target = document.activeElement ?? document.body
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(store.byId.get(id)).toBeDefined()
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('a carried id without the actions provider is a mount-time wiring error (the T-173 loudness)', () => {
+    // The row injects the UI owner first (the caret), so the bare
+    // mount carries it; the ACTIONS provider is the one absent — the
+    // mount throws at setup (the D-334 loudness shape).
+    expect(() =>
+      mount(MatrixHeadingRow, {
+        props: {
+          heading: servedHeading('some-served-id', 0),
+          columnCount: 1,
+          sectionHasItems: false,
+        },
+        global: { plugins: [i18n], provide: uiProvided() },
+      }),
+    ).toThrow(/matrix actions provider/)
+  })
+})
+
+describe("the row's add-child and rename flows (T-196, over the REAL mock)", () => {
+  beforeEach(() => {
+    flowPinia = createPinia()
+    setActivePinia(flowPinia)
+    resetMockState(FLOW_PROFILE)
+  })
+
+  it('the "+" opens the dialog over the child payload — the save sends (name, level + 1, parentId)', async () => {
+    const id = 'h-nested'
+    mockState().library = [
+      flowHeadingRow('h-root', 1, 2, 'General'),
+      flowHeadingRow(id, 2, 3, 'Nested'),
+    ]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingCreate')
+    const wrapper = mountFlowHeading(servedHeading(id, 1, 'Nested'))
+
+    await wrapper.get('button.hbtn--add').trigger('click')
+    await nextTick()
+    // The demo's parent-context title; the field starts empty.
+    expect(wrapper.find('h2').text()).toBe('Add sub-section under Nested')
+    await wrapper.get('input[type="text"]').setValue('Deep')
+    ;(wrapper.get('button.btn-primary').element as HTMLButtonElement).click()
+    await settleEye(() => store.rows.some((row) => row.kind === 'heading' && row.title === 'Deep'))
+
+    // The child's level is this row's level + 1 (level 3 → 4); the
+    // parent id is this row's id.
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['Deep', 4, id])
+    // The reload re-trued the tree: the created heading sits at the
+    // parent branch's end (the table end here — the last heading).
+    expect(store.rows.map((row) => `${row.kind}:${row.title}`)).toEqual([
+      'heading:General',
+      'heading:Nested',
+      'heading:Deep',
+    ])
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('the pencil opens the dialog prefilled — the save sends the rename with exactly the id', async () => {
+    const id = 'h-root'
+    mockState().library = [flowHeadingRow(id, 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingUpdate')
+    const wrapper = mountFlowHeading(servedHeading(id, 0, 'General'))
+
+    await wrapper.get('button.hbtn--rename').trigger('click')
+    await nextTick()
+    // The rename title; the field prefilled with the row's name.
+    expect(wrapper.find('h2').text()).toBe('Rename section')
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('General')
+    await wrapper.get('input[type="text"]').setValue('Renamed')
+    ;(wrapper.get('button.btn-primary').element as HTMLButtonElement).click()
+    await settleEye(() => {
+      const row = store.byId.get(id)
+      return row !== undefined && row.kind === 'heading' && row.title === 'Renamed'
+    })
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([id, { mode: 'rename', value: 'Renamed' }])
+    // The fold landed AT POSITION (the store's own action — the
+    // window's battery pins the fold's shape in store.spec).
+    expect(store.rows.map((row) => row.title)).toEqual(['Renamed'])
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+})
+
+describe("the header '+' adds a root section (T-196, MAIN-015, over the REAL mock)", () => {
+  beforeEach(() => {
+    flowPinia = createPinia()
+    setActivePinia(flowPinia)
+    resetMockState(FLOW_PROFILE)
+  })
+
+  it('the click opens the dialog and the save sends heading_create(name, 2, null) — the row lands at the table end', async () => {
+    mockState().library = [flowHeadingRow('h-1', 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingCreate')
+    const wrapper = mountFlowGrid([seedHeadingRow('General', 0)])
+
+    await wrapper.get('#instruction-header button.hbtn--add').trigger('click')
+    await nextTick()
+    // The root arm's title (no parent context).
+    expect(wrapper.find('h2').text()).toBe('Add section')
+    await wrapper.get('input[type="text"]').setValue('Ops')
+    ;(wrapper.get('button.btn-primary').element as HTMLButtonElement).click()
+    await settleEye(() => store.rows.some((row) => row.kind === 'heading' && row.title === 'Ops'))
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['Ops', 2, null])
+    // The root lands at the TABLE END (the mock's own placement).
+    expect(store.rows.map((row) => row.title)).toEqual(['General', 'Ops'])
+    expect(wrapper.find('h2').exists()).toBe(false)
+  })
+})
+
+/** A seed-model heading row for the grid fixtures (the grid renders
+ *  these through the structural shapes). */
+function seedHeadingRow(name: string, depth: 0 | 1): LibraryRow {
+  return { kind: 'heading', name, depth }
 }

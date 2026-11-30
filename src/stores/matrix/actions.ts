@@ -11,7 +11,8 @@
 // (`assignVariant`/`removeAssignment`) went live with T-173 (D-314),
 // the header bulk pair (`assignAllVisible`/`clearColumn`) with T-184
 // (D-324), and the row hide/restore pair (`hide`/`restore`) with T-182
-// (D-334).
+// (D-334); the heading delete (`heading.deleteHeading`) with T-196
+// (D-341).
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -94,6 +95,30 @@ export interface MatrixRowActions {
   assignToProjects(instructionId: string): void
 }
 
+/**
+ * The heading row's actions (T-196, D-341 reading 1): the LIB-030/031/
+ * 033/037 lifecycle's row-owned send. The add and rename arms send
+ * through the heading dialog itself (the library dialog is its own
+ * controller — the CreateInstructionDialog posture, T-185/D-309);
+ * the delete arm sends HERE, on the row's confirmed result — the
+ * D-334 posture (the confirmation stays a presentational void-payload
+ * window, the row snapshots the ask-time id and this SENDS).
+ */
+export interface MatrixHeadingActions {
+  /**
+   * Deletes one heading (§7.10 `heading_delete`, LIB-033; T-196).
+   * The caller is the row fragment's confirmed confirmation: the id
+   * is the ASK-TIME snapshot (confirm-what-you-saw — the header's
+   * pendingBulk posture). Answers the settled send (Promise<void>);
+   * a wire refusal never rejects (the store answers WriteOutcome —
+   * the matrix family's quiet posture, D-314 P2-5; the surface is
+   * the recorded follow-up's). The backend's LIB-037 refusal (a
+   * non-empty root, T-360/D-231) is the disabled trash button's
+   * defensive surface — a live caller meets it only stale.
+   */
+  deleteHeading(headingId: string): Promise<void>
+}
+
 /** The header's actions: the column's own surfaces, D-09's pair included. */
 export interface MatrixHeaderActions {
   /** Opens the project settings (PRJ-008…012; the `projects.settings`
@@ -145,6 +170,7 @@ export interface MatrixHeaderActions {
 export interface MatrixActions {
   readonly cell: MatrixCellActions
   readonly row: MatrixRowActions
+  readonly heading: MatrixHeadingActions
   readonly header: MatrixHeaderActions
 }
 
@@ -218,6 +244,23 @@ export function createMatrixActions(): MatrixActions {
           .restoreInstruction(instructionId)
           .then(() => undefined),
       assignToProjects: () => stub('row.assignToProjects'),
+    },
+    heading: {
+      // The heading row's confirmed delete (T-196, D-341 reading 1):
+      // heading_delete right away — the confirmation lives at the row
+      // fragment (the T-149 owner rule; the D-334 posture: the caller
+      // derives — and asks — this SENDS, the id the ask-time
+      // snapshot). The store resolves lazily at fire time: creation
+      // stays possible outside a Pinia scope (the shape contract's
+      // bare-mount posture). The send answers settled (Promise<void>)
+      // and never REJECTS on a wire refusal (the store answers
+      // WriteOutcome — the quiet posture, D-314 P2-5): a stale id or
+      // the LIB-037 refusal (the disabled button's defensive surface,
+      // T-360/D-231) folds nothing and leaves the tree untouched.
+      deleteHeading: (headingId) =>
+        useLibraryStore()
+          .deleteHeading(headingId)
+          .then(() => undefined),
     },
     header: {
       openSettings: () => stub('header.openSettings'),

@@ -46,7 +46,18 @@
  * the adoption card's move — this card's brief keeps
  * src/stores/library/ frozen), so the dates show nowhere until that
  * widening lands.
+ *
+ * SINCE T-196 (LIB-030/031/033/037, D-341) the heading row carries the
+ * same optional identity fact the instruction row gained in T-182 —
+ * `id?`, the DB-002 row id the heading flows address (`heading_update`,
+ * `heading_delete`; the child create's `parent`). The served rows carry
+ * it verbatim (the T-212 mapping's obligation, load-bearing — the
+ * served view-model has no `name`/`depth`); the seed rows omit it and
+ * the row's three flows stay inert (the buttons render — the disable
+ * STATES are id-independent rendering facts — but a click writes
+ * nothing and opens nothing; the D-334 unfed-seam posture).
  */
+import type { LibraryRow } from '../../stores/library/types'
 
 /**
  * The `data-level` markup fact the mock-up puts on a heading row's
@@ -63,6 +74,19 @@ export const headingLevel = (depth: number): number => depth + 2
  */
 export type MatrixHeadingTree = {
   readonly kind: 'heading'
+  /**
+   * The served row's identity (T-196, D-341 — the T-171 optional-facts
+   * posture): the DB-002 row id the heading flows address
+   * (`heading_update`'s rename, `heading_delete`, the child
+   * `heading_create`'s `parent` — the id, never the display name, the
+   * R3 identity rule). The T-212 conversion mapping carries the
+   * store's `LibraryHeadingRow` id over verbatim (the row shapes are
+   * NOT directly assignable — the mapping supplies `name` and
+   * `depth`); the seed rows omit the fact and the row's three flows
+   * stay inert (the T-173/D-334 unfed-seam posture: the demo world's
+   * markup unchanged, no send ever fires, no dialog ever opens).
+   */
+  readonly id?: string
   /** The heading's title. */
   readonly name: string
   /** The tree indent depth: the heading's markdown level minus 2
@@ -175,4 +199,56 @@ export type MatrixInstructionTree = {
    *  The AC ("labels match the assignments") pins the rendered set
    *  against the assignment matrix — see MatrixTreeRows.spec.ts. */
   readonly labels?: readonly MatrixProjectChip[]
+}
+
+/**
+ * The LIB-037 membership oracle (T-196, D-341 reading 2): the heading
+ * rows whose SECTION holds at least one item, over the ordered row
+ * list — the prototype's sectionEndAfter/sectionHasContent twin
+ * (docs/prototype/app.js 356–374). A heading's section is §2's
+ * "heading section" (ALG-060): the rows after it up to — not
+ * including — the next heading of depth ≤ its own (the table end
+ * closes the last heading's section). ANY row in the range counts:
+ * an instruction or a nested heading, HIDDEN or COLLAPSED included —
+ * the walk reads geometry alone, never a row state and never a
+ * visibility filter (D-231 reading 3's backend twin), which is why
+ * the caller feeds the FULL list, not the search/collapse/hidden
+ * window: the disable state follows membership, and the spec's
+ * refresh clause ("drag, create, section add/delete") is the list
+ * replacement itself — every mutation swaps the array and re-runs
+ * this walk.
+ *
+ * The walk keeps the stack of OPEN section headings (each new heading
+ * pops the stack to its strictly-shallower chain — the same law the
+ * grid's attribution walk states) and credits every row to every open
+ * heading it sits inside: nested ranges nest inside the parent's
+ * range, so one instruction fills the sections of its whole owner
+ * chain. The returned set keys on ROW IDENTITY within the one array
+ * passed in (the caller renders the same objects it walked — the
+ * grid's `visibleRows` filters `props.rows` without copying members).
+ * An empty set is the honest no-headings answer. One pass, linear;
+ * the per-row stack scan is bounded by the domain's five levels.
+ */
+export const headingSectionsWithItems = (rows: readonly LibraryRow[]): ReadonlySet<LibraryRow> => {
+  const nonEmpty = new Set<LibraryRow>()
+  const open: LibraryRow[] = []
+  for (const row of rows) {
+    if (row.kind === 'heading') {
+      while (open.length > 0 && open[open.length - 1]!.depth >= row.depth) open.pop()
+      // The surviving (strictly shallower) open sections just gained
+      // an item — this nested heading sits inside their ranges.
+      for (const section of open) nonEmpty.add(section)
+      open.push(row)
+      continue
+    }
+    // An instruction (ALG-021: the nearest heading above it owns it):
+    // credited to every open section it sits inside — the whole
+    // strictly-shallower chain. A same-or-shallower depth is outside
+    // every open section (grammar-violating input renders honestly
+    // empty).
+    for (const section of open) {
+      if (section.depth < row.depth) nonEmpty.add(section)
+    }
+  }
+  return nonEmpty
 }

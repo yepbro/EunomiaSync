@@ -1,5 +1,5 @@
 // The matrix actions owner's spec (T-153). The object's contract is its
-// SHAPE (one typed object, three sections, ids in the signatures) and
+// SHAPE (one typed object, four sections, ids in the signatures) and
 // its LOUDNESS (every unwired action throws — a call reaching a stub is
 // a wiring bug, never an inert click). The shape pin fails both ways:
 // a dropped action reddens the keys pin, an added one reddens it too,
@@ -65,6 +65,7 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
     'clearCustomText',
   ],
   row: ['openEditor', 'hide', 'restore', 'assignToProjects'],
+  heading: ['deleteHeading'],
   header: [
     'openSettings',
     'previewFile',
@@ -78,9 +79,10 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
 
 /** The actions whose behavior cards landed (T-173's toggle pair, D-314;
  *  T-184's column bulk pair, D-324; T-182's row hide/restore pair,
- *  D-334) — live sends, no longer stubs; the
- *  loudness pin skips them. Action names are unique across sections
- *  (the SECTIONS listing above), so the flat set is the skip list. */
+ *  D-334; T-196's heading delete, D-341) — live sends, no longer
+ *  stubs; the loudness pin skips them. Action names are unique across
+ *  sections (the SECTIONS listing above), so the flat set is the skip
+ *  list. */
 const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'assignVariant',
   'removeAssignment',
@@ -88,12 +90,13 @@ const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'clearColumn',
   'hide',
   'restore',
+  'deleteHeading',
 ])
 
 describe('createMatrixActions (the shape)', () => {
-  it('exposes exactly the three sections — cell, row, header', () => {
+  it('exposes exactly the four sections — cell, row, heading, header', () => {
     const actions = createMatrixActions()
-    expect(Object.keys(actions).sort()).toEqual(['cell', 'header', 'row'])
+    expect(Object.keys(actions).sort()).toEqual(['cell', 'header', 'heading', 'row'])
   })
 
   it('exposes exactly the declared actions per section — no more, no fewer', () => {
@@ -240,6 +243,9 @@ function idArgs(section: keyof MatrixActions, action: string): unknown[] {
       : ['instruction-1', 'project-1']
   }
   if (section === 'row') return ['instruction-1']
+  // The heading section: one heading id (the confirmed delete's
+  // ask-time snapshot).
+  if (section === 'heading') return ['heading-1']
   // The header section: the bulk pair carries the affected instruction
   // ids beside the column's project id; the rest are single-id shapes.
   return action === 'move'
@@ -248,6 +254,37 @@ function idArgs(section: keyof MatrixActions, action: string): unknown[] {
       ? ['project-1', ['instruction-1', 'instruction-2']]
       : ['project-1']
 }
+
+// ---------------------------------------------------------------------------
+// The heading delete's wiring (T-196, D-341 reading 1): the row's
+// confirmed confirmation sends `heading_delete` through the store —
+// the id the ask-time snapshot rides as-is, the quiet outcome never
+// rejects.
+// ---------------------------------------------------------------------------
+
+describe('the wired heading action sends through the library store', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('deleteHeading → deleteHeading(headingId) — the id rides as-is', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'deleteHeading').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    void actions.heading.deleteHeading('heading-9')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['heading-9'])
+  })
+
+  it('the send sits in the loudness walk skip list — the restored-stub drift pin (T-196)', () => {
+    // The explicit skip-list membership pin (the round-1 P3-4's
+    // chosen form): the wiring test above already fails on a restored
+    // stub (the spy would not be called); THIS pin names the contract
+    // its comment describes — deleteHeading must stay in the wired
+    // set the loudness walk skips, or the walk throws at it again.
+    expect(WIRED_ACTIONS.has('deleteHeading')).toBe(true)
+  })
+})
 
 describe('the typed InjectionKey (the T-149 idiom)', () => {
   it('provides ONE object: the injected instance IS the harness-created one', () => {

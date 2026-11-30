@@ -6,14 +6,21 @@ export type HeadingDeleteResult = 'cancel' | 'delete' | 'close'
 </script>
 
 <script setup lang="ts">
-// The delete-section confirmation (T-365, MAIN-015…023, LIB-033,
-// §6.4, UI-010): the mock-up's #heading-delete-dialog
+// The delete-section confirmation (T-365's skeleton → the live flow's
+// presentational window, MAIN-015…023, LIB-033, §6.4, UI-010,
+// T-196/D-341): the mock-up's #heading-delete-dialog
 // (docs/prototype/index.html 2856–2873) on the T-149 dialog contract.
 // The line states the spec's exact fact: only the heading row goes —
 // the section's instructions stay in place and become part of the
-// previous section. No behavior: Cancel/Delete are the form's
-// method="dialog" return values, re-emitted as the typed result; the
-// deletion is the heading flow's own behavior card's (pending).
+// previous section. NO BEHAVIOR, deliberately (D-341 reading 1): the
+// window stays a void-payload presentational dialog (the DEV gallery
+// registers it directly against a void dialog — screens.ts's
+// contract) and the ROW sends on the confirmed result — the
+// HideInstruction ask's exact shape (the HideInstructionDialog
+// wrapper's void-payload contract, D-334): the row snapshots the
+// ask-time id and `heading_delete` leaves through the ONE
+// MatrixActions object. Cancel/Delete are the form's method="dialog"
+// return values, re-emitted as the typed result.
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'

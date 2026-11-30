@@ -130,6 +130,8 @@ import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import MatrixHeadingRow from './MatrixHeadingRow.vue'
 import MatrixInstructionRow from './MatrixInstructionRow.vue'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
+import HeadingDialog from '../library/HeadingDialog.vue'
+import type { HeadingPayload, HeadingResult } from '../library/HeadingDialog.vue'
 import { createFloatingLayer, FloatingLayerKey } from './floating'
 import { deriveCellState } from './cell-state'
 import {
@@ -144,6 +146,7 @@ import {
   totalHeight,
   totalWidth,
 } from './grid-metrics'
+import { headingSectionsWithItems } from './tree'
 import type {
   AssignmentMatrix,
   LibraryHeading,
@@ -153,6 +156,7 @@ import type {
 import type { Project } from '../../stores/projects/types'
 import type { GridColumn } from './MatrixInstructionRow.vue'
 import { injectMatrixUi } from '../../stores/matrix/ui'
+import { useDialog } from '../ui/useDialog'
 
 const props = defineProps<{
   /** The tracked projects: one pinned-width column each. */
@@ -804,6 +808,34 @@ const emptyKind = computed<EmptyKind | null>(() => {
   return null
 })
 
+/**
+ * The LIB-037 membership fact (T-196, D-341 reading 2): the heading
+ * rows whose section holds at least one row — tree.ts's walk over the
+ * FULL ordered list, `props.rows` (hidden and collapsed rows count;
+ * never a visibility filter). The set re-runs on every list
+ * replacement — every membership mutation (create, drag, section
+ * add/delete) swaps the array, which is the spec's refresh clause —
+ * and the trash disable follows it into the row fragments through
+ * `section-has-items`. An empty library (or a headings-only one
+ * with no items) answers the empty set: every heading deletable.
+ */
+const nonEmptySections = computed(() => headingSectionsWithItems(props.rows))
+
+/**
+ * The header "+" add flow (MAIN-015, T-196/D-341 reading 1): the
+ * grid is the component the flow starts from, so it owns the window
+ * (the T-149 owner rule) — the ROOT payload (level 2, parent null:
+ * the table end). The dialog itself sends through the store (the
+ * CreateInstructionDialog posture); the flow is live unconditionally
+ * — no id seam exists for the root arm.
+ */
+const addSectionAsk = useDialog<HeadingPayload, HeadingResult>()
+
+/** The header "+": opens the root add dialog. */
+function onAddSectionClick(): void {
+  addSectionAsk.show({ mode: 'add', level: 2, parentId: null })
+}
+
 /** The instruction rows among the visible ones (the search state's count). */
 const visibleInstructionCount = computed(
   () => visibleRows.value.filter((row) => row.kind === 'instruction').length,
@@ -869,14 +901,19 @@ const liveMessage = computed(() => {
         </div>
         <div id="instruction-header" role="columnheader" class="c-name" aria-colindex="2">
           {{ t('shell.matrix.instructionHeader') }}
-          <!-- "+" adds a top-level section (MAIN-015): the header
-               stays the drag-drop target for moving a section; the
-               behavior is the library-editing card's. -->
+          <!-- "+" adds a top-level section (MAIN-015, T-196/D-341):
+               the click opens the grid-owned HeadingDialog over the
+               root payload (level 2, parent null — the table end;
+               the dialog itself sends, the CreateInstructionDialog
+               posture). The button stays the section drop target —
+               the header's drag arm is the drag card's; the behavior
+               here is only the add flow. -->
           <button
             type="button"
             class="hbtn hbtn--add"
             :title="t('matrix.addSection')"
             :aria-label="t('matrix.addSection')"
+            @click="onAddSectionClick"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M11 3h2v8h8v2h-8v8h-2v-8H3v-2h8V3z" />
@@ -917,6 +954,7 @@ const liveMessage = computed(() => {
           v-if="isHeading(entry.row)"
           :heading="entry.row"
           :column-count="visibleProjects.length"
+          :section-has-items="nonEmptySections.has(entry.row)"
         />
         <MatrixInstructionRow
           v-else-if="isInstruction(entry.row)"
@@ -935,6 +973,12 @@ const liveMessage = computed(() => {
        scroller and the virtual windows — virtualization cannot
        unmount an open layer (the T-368/D-294 contract). -->
   <MatrixFloatingLayer />
+
+  <!-- The header "+" add flow's window (T-196, MAIN-015): the
+       grid-owned HeadingDialog over the root payload, mounted while
+       open (the T-149 owner rule) — outside the scroller, beside the
+       floating-layer host. -->
+  <HeadingDialog v-if="addSectionAsk.open" :dialog="addSectionAsk" />
 
   <!-- The persistent live region (the house pattern — SyncPanel's
        progress hint): mounted for the grid's whole life, filled

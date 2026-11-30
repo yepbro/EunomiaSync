@@ -1960,3 +1960,322 @@ describe('useLibraryStore.createInstruction (T-185)', () => {
     expect(JSON.stringify(store.rows)).toBe(before)
   })
 })
+
+// ---------------------------------------------------------------------------
+// The heading trio — `heading_create` / `heading_update`'s rename /
+// `heading_delete` (T-196/D-341 reading 5): the create and the delete
+// gate RELOAD outright (the record serves no LIB-032 skip facts /
+// nothing at all — a fold would fabricate them; the createInstruction
+// and assignmentsBulk twins), the rename FOLDS the answered record's
+// stored title at position (the D-283 family ruling). Over the REAL
+// mock: the spies only observe.
+// ---------------------------------------------------------------------------
+
+const TS = '2026-11-20T09:00:00.000Z'
+
+/** One hand-built instruction row for the trio's worlds (the
+ *  createInstruction describe's builder is its own — module scope
+ *  here keeps the trio's fixtures self-contained). */
+function trioInstructionRow(id: string, position: number, title: string): MockLibraryRow {
+  return {
+    kind: 'instruction',
+    id,
+    position,
+    title,
+    state: 'active',
+    variants: [
+      {
+        id: `${id}-main`,
+        name: 'Main',
+        content: `${title} body.`,
+        isMain: true,
+        state: 'active',
+        createdAt: TS,
+        updatedAt: TS,
+        deletedAt: null,
+      },
+    ],
+    createdAt: TS,
+    updatedAt: TS,
+  }
+}
+
+describe('useLibraryStore.createHeading (T-196)', () => {
+  /** One hand-built heading row (the mock layer's builder twin). */
+  function headRow(id: string, position: number, level: 2 | 3, title: string): MockLibraryRow {
+    return {
+      kind: 'heading',
+      id,
+      position,
+      headingLevel: level,
+      title,
+      state: 'active',
+      createdAt: TS,
+      updatedAt: TS,
+    }
+  }
+
+  it('the root arm lands the created heading at the table END (the gated reload re-trues)', async () => {
+    mockState().library = [
+      headRow('h-1', 1, 2, 'General'),
+      trioInstructionRow('a-1', 2, 'Alpha'),
+      headRow('h-2', 3, 2, 'Ops'),
+    ]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingCreate')
+
+    const outcome = await store.createHeading('New root', 2, null)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['New root', 2, null])
+    // The placement is the mock's own (the table end); the reload —
+    // not a fold — re-trued the tree (the receipt names no LIB-032
+    // skip facts, the D-341 reading 5).
+    expect(store.rows.map((row) => `${row.kind}:${row.title}`)).toEqual([
+      'heading:General',
+      'instruction:Alpha',
+      'heading:Ops',
+      'heading:New root',
+    ])
+    const created = store.rows[store.rows.length - 1]
+    expect(created?.kind).toBe('heading')
+    expect(created?.kind === 'heading' && created.level).toBe(2)
+  })
+
+  it('the child arm lands the created heading at the parent branch END', async () => {
+    const h2 = 'h-2'
+    mockState().library = [
+      headRow('h-1', 1, 2, 'General'),
+      trioInstructionRow('a-1', 2, 'Alpha'),
+      headRow(h2, 3, 3, 'Nested'),
+      trioInstructionRow('a-2', 4, 'Beta'),
+      headRow('h-3', 5, 2, 'Ops'),
+    ]
+    const store = useLibraryStore()
+    await store.load()
+
+    const outcome = await store.createHeading('Deep', 4, h2)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.rows.map((row) => `${row.kind}:${row.title}`)).toEqual([
+      'heading:General',
+      'instruction:Alpha',
+      'heading:Nested',
+      'instruction:Beta',
+      'heading:Deep',
+      'heading:Ops',
+    ])
+  })
+
+  it('a refusal returns the envelope and touches nothing (a level outside 2–6)', async () => {
+    mockState().library = [headRow('h-1', 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.createHeading('Bad', 7, null)
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'level' }),
+    })
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
+describe('useLibraryStore.renameHeading (T-196)', () => {
+  /** One hand-built heading row with the LIB-032 skip pair the fold
+   *  must keep (the served view-model's optional facts — the mapper
+   *  derives them from the mock's gap walk; the hand-built row states
+   *  them through the served shape instead). */
+  function headRow(id: string, position: number, level: 2 | 3 | 4, title: string): MockLibraryRow {
+    return {
+      kind: 'heading',
+      id,
+      position,
+      headingLevel: level,
+      title,
+      state: 'active',
+      createdAt: TS,
+      updatedAt: TS,
+    }
+  }
+
+  it('the fold lands at position: the title changes, the level and the LIB-032 skip facts ride through, no re-read', async () => {
+    // The skip half is IN the fixture (the round-1 P2-3): h-2 arrives
+    // at level 4 straight after a level-2 heading — the mock's gap
+    // walk serves levelSkipped=true with fromLevel=2, and the fold
+    // must keep both (the rename arm mutates the title alone).
+    mockState().library = [
+      headRow('h-1', 1, 2, 'General'),
+      headRow('h-2', 2, 4, 'Skipped'),
+      trioInstructionRow('a-1', 3, 'Alpha'),
+    ]
+    const store = useLibraryStore()
+    await store.load()
+    const skippedBefore = store.byId.get('h-2')
+    expect(skippedBefore?.kind === 'heading' && skippedBefore.levelSkipped).toBe(true)
+    expect(skippedBefore?.kind === 'heading' && skippedBefore.fromLevel).toBe(2)
+    const readSpy = vi.spyOn(ipc.commands, 'libraryGet')
+    const sendSpy = vi.spyOn(ipc.commands, 'headingUpdate')
+
+    const outcome = await store.renameHeading('h-2', '  Renamed  ')
+
+    expect(outcome).toEqual({ ok: true })
+    // The REAL contract's arm rode the wire.
+    expect(sendSpy).toHaveBeenCalledTimes(1)
+    expect(sendSpy.mock.calls[0]).toEqual(['h-2', { mode: 'rename', value: '  Renamed  ' }])
+    // The D-283 atomic fold: NO re-read on the happy path — the read
+    // spy never called (the store re-trued from the record alone).
+    expect(readSpy).not.toHaveBeenCalled()
+    // The row AT ITS POSITION carries the stored (trimmed) title; the
+    // level and the served skip facts ride through untouched.
+    expect(store.rows.map((row) => `${row.kind}:${row.title}`)).toEqual([
+      'heading:General',
+      'heading:Renamed',
+      'instruction:Alpha',
+    ])
+    const renamed = store.byId.get('h-2')
+    expect(renamed?.kind === 'heading' && renamed.level).toBe(4)
+    expect(renamed?.kind === 'heading' && renamed.levelSkipped).toBe(true)
+    expect(renamed?.kind === 'heading' && renamed.fromLevel).toBe(2)
+  })
+
+  it('the verified no-op (the same name after trimming) folds harmlessly — the row stands', async () => {
+    mockState().library = [headRow('h-1', 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.renameHeading('h-1', 'General')
+
+    // D-188: nothing written, the unchanged record answered — folding
+    // it re-trues the same tree.
+    expect(outcome).toEqual({ ok: true })
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+
+  it('an id the tree does not hold falls back to the gated reload (the defensive shape)', async () => {
+    mockState().library = [headRow('h-1', 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    // The stale-tree shape: the wire answers a record the tree cannot
+    // place (the mock world holds no such id — the real refusal arm
+    // would reject instead; here the ANSWER arrives for a dropped
+    // row). The canned record drives the fold's false arm.
+    vi.spyOn(ipc.commands, 'headingUpdate').mockResolvedValue({
+      id: 'h-ghost',
+      title: 'Ghost',
+      level: 2,
+      position: 9,
+      created_at: TS,
+      updated_at: TS,
+    })
+    const readSpy = vi.spyOn(ipc.commands, 'libraryGet')
+
+    const outcome = await store.renameHeading('h-ghost', 'Ghost')
+
+    expect(outcome).toEqual({ ok: true })
+    // The reload re-trued (the read happened — the fold could not
+    // place the row).
+    expect(readSpy).toHaveBeenCalledTimes(1)
+    expect(store.byId.get('h-ghost')).toBeUndefined()
+  })
+
+  it('a refusal returns the envelope and touches nothing', async () => {
+    mockState().library = [headRow('h-1', 1, 2, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.renameHeading('h-unknown', 'Whatever')
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'id' }),
+    })
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
+describe('useLibraryStore.deleteHeading (T-196)', () => {
+  it('the reload lands: the heading leaves, the instructions stay, positions dense', async () => {
+    const h2 = 'h-2'
+    mockState().library = [
+      headRow3('h-1', 1, 2, 'General'),
+      trioInstructionRow('a-1', 2, 'Alpha'),
+      headRow3(h2, 3, 3, 'Nested'),
+      trioInstructionRow('a-2', 4, 'Beta'),
+      headRow3('h-3', 5, 2, 'Ops'),
+      trioInstructionRow('a-3', 6, 'Gamma'),
+    ]
+    const store = useLibraryStore()
+    await store.load()
+
+    const outcome = await store.deleteHeading(h2)
+
+    expect(outcome).toEqual({ ok: true })
+    // LIB-033's fact: only the heading row goes — its instructions
+    // stay in their relative order and the deleted heading's items
+    // join the PREVIOUS section (Beta keeps its place before Ops).
+    expect(store.rows.map((row) => `${row.kind}:${row.title}`)).toEqual([
+      'heading:General',
+      'instruction:Alpha',
+      'instruction:Beta',
+      'heading:Ops',
+      'instruction:Gamma',
+    ])
+  })
+
+  it('a refusal returns the envelope and touches nothing (the LIB-037 shape, canned)', async () => {
+    // The mock layer's headingDelete does not yet mirror the LIB-037
+    // refusal (the recorded D-231 follow-up, the ipc layer's file) —
+    // the refusal arm is canned here: the REAL backend's typed
+    // E_VALIDATION naming `id` (T-360/D-231), the envelope the UI
+    // meets stale through the disabled button.
+    mockState().library = [headRow3('h-1', 1, 2, 'General'), trioInstructionRow('a-1', 2, 'Alpha')]
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+    vi.spyOn(ipc.commands, 'headingDelete').mockRejectedValue(
+      mockAppError('E_VALIDATION', 'errors.validation', {
+        field: 'id',
+        reason: 'the root section still holds 1 item',
+        items: '1',
+      }),
+    )
+
+    const outcome = await store.deleteHeading('h-1')
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'id' }),
+    })
+    // The tree untouched — the refusal is the caller's surface.
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
+/** One hand-built heading row for the trio's worlds (module scope —
+ *  the describe-local builders above shadow it where they need
+ *  narrower level unions). */
+function headRow3(id: string, position: number, level: 2 | 3, title: string): MockLibraryRow {
+  return {
+    kind: 'heading',
+    id,
+    position,
+    headingLevel: level,
+    title,
+    state: 'active',
+    createdAt: TS,
+    updatedAt: TS,
+  }
+}
