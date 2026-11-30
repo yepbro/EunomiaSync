@@ -89,19 +89,23 @@ pub struct SnapshotProject {
 /// with a named cause — instead of as a mysterious write later in the
 /// pipeline.
 ///
+/// The variants are CLASS-ONLY (D-358, rule 8): they carry no ids and
+/// no stored text, and their `Display` never interpolates any — the
+/// snapshot's identifiers are opaque database TEXT (D-042), and a
+/// tampered cell reaching a wire or log line through this error is
+/// exactly the leak the class-only rule exists to prevent. The class
+/// names the violated invariant; an operator who needs the offending
+/// row inspects the database the snapshot was assembled from.
+///
 /// # Examples
 ///
 /// ```
-/// use eunomia_core::library::{ItemId, VariantId};
 /// use eunomia_core::snapshot::SnapshotError;
 ///
-/// let error = SnapshotError::VariantMismatch {
-///     item_id: ItemId::new("i1".to_owned()),
-///     variant_id: VariantId::new("v2".to_owned()),
-/// };
+/// let error = SnapshotError::VariantMismatch;
 /// assert_eq!(
 ///     error.to_string(),
-///     "variant v2 is not an active variant of instruction i1"
+///     "the referenced variant is not an active variant of the referenced instruction"
 /// );
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -109,61 +113,33 @@ pub enum SnapshotError {
     /// An assignment references a project missing from the snapshot
     /// (the assembly must scope assignments to the snapshot's active
     /// projects).
-    #[error("assignment references project {project_id} missing from the snapshot")]
-    UnknownProject {
-        /// The missing project.
-        project_id: ProjectId,
-    },
+    #[error("an assignment references a project missing from the snapshot")]
+    UnknownProject,
     /// An assignment references a library item missing from the
     /// snapshot.
-    #[error("assignment references library item {item_id} missing from the snapshot")]
-    UnknownInstruction {
-        /// The missing item.
-        item_id: ItemId,
-    },
+    #[error("an assignment references a library item missing from the snapshot")]
+    UnknownInstruction,
     /// An assignment targets a heading; only instructions can be
     /// assigned (§2).
-    #[error("assignment targets heading {item_id}; headings cannot be assigned")]
-    AssignmentToHeading {
-        /// The heading item.
-        item_id: ItemId,
-    },
+    #[error("an assignment targets a heading; headings cannot be assigned")]
+    AssignmentToHeading,
     /// The referenced variant — a variant target or an extend cell's base —
     /// is not an active variant of the referenced instruction (DB-012).
-    #[error("variant {variant_id} is not an active variant of instruction {item_id}")]
-    VariantMismatch {
-        /// The assigned instruction.
-        item_id: ItemId,
-        /// The variant that does not belong to it.
-        variant_id: VariantId,
-    },
+    #[error("the referenced variant is not an active variant of the referenced instruction")]
+    VariantMismatch,
     /// A project already has an assignment for the instruction
     /// (D-02: one instruction, at most one content target per project).
-    #[error("project {project_id} already has an assignment for instruction {item_id}")]
-    DuplicateAssignment {
-        /// The project with the duplicate.
-        project_id: ProjectId,
-        /// The instruction assigned twice.
-        item_id: ItemId,
-    },
+    #[error("a project already has an assignment for the instruction")]
+    DuplicateAssignment,
     /// Two snapshot projects share one identifier.
-    #[error("duplicate project id {project_id}")]
-    DuplicateProjectId {
-        /// The duplicated identifier.
-        project_id: ProjectId,
-    },
+    #[error("two snapshot projects share one identifier")]
+    DuplicateProjectId,
     /// Two library items share one identifier.
-    #[error("duplicate library item id {item_id}")]
-    DuplicateItemId {
-        /// The duplicated identifier.
-        item_id: ItemId,
-    },
+    #[error("two library items share one identifier")]
+    DuplicateItemId,
     /// An active instruction carries no active variants (DB-010).
-    #[error("active instruction {item_id} has no active variants")]
-    NoActiveVariants {
-        /// The instruction without variants.
-        item_id: ItemId,
-    },
+    #[error("an active instruction has no active variants")]
+    NoActiveVariants,
 }
 
 /// The immutable data snapshot a sync builds from (spec §9.1, ALG-001).
@@ -292,9 +268,7 @@ impl BuildSnapshot {
         let mut project_ids = HashSet::with_capacity(projects.len());
         for project in &projects {
             if !project_ids.insert(project.id.clone()) {
-                return Err(SnapshotError::DuplicateProjectId {
-                    project_id: project.id.clone(),
-                });
+                return Err(SnapshotError::DuplicateProjectId);
             }
         }
 
@@ -304,10 +278,8 @@ impl BuildSnapshot {
                 Entry::Vacant(slot) => {
                     slot.insert(item);
                 }
-                Entry::Occupied(occupied) => {
-                    return Err(SnapshotError::DuplicateItemId {
-                        item_id: occupied.key().clone(),
-                    });
+                Entry::Occupied(_) => {
+                    return Err(SnapshotError::DuplicateItemId);
                 }
             }
         }
@@ -317,9 +289,7 @@ impl BuildSnapshot {
                 && instruction.is_active()
                 && instruction.variants.is_empty()
             {
-                return Err(SnapshotError::NoActiveVariants {
-                    item_id: instruction.id.clone(),
-                });
+                return Err(SnapshotError::NoActiveVariants);
             }
         }
 
@@ -343,28 +313,19 @@ impl BuildSnapshot {
         let mut assigned_pairs = HashSet::with_capacity(assignments.len());
         for assignment in &assignments {
             if !project_ids.contains(&assignment.project_id) {
-                return Err(SnapshotError::UnknownProject {
-                    project_id: assignment.project_id.clone(),
-                });
+                return Err(SnapshotError::UnknownProject);
             }
             let Some(item) = items_by_id.get(&assignment.instruction_id) else {
-                return Err(SnapshotError::UnknownInstruction {
-                    item_id: assignment.instruction_id.clone(),
-                });
+                return Err(SnapshotError::UnknownInstruction);
             };
             let LibraryItem::Instruction(_) = item else {
-                return Err(SnapshotError::AssignmentToHeading {
-                    item_id: assignment.instruction_id.clone(),
-                });
+                return Err(SnapshotError::AssignmentToHeading);
             };
             if !assigned_pairs.insert((
                 assignment.project_id.clone(),
                 assignment.instruction_id.clone(),
             )) {
-                return Err(SnapshotError::DuplicateAssignment {
-                    project_id: assignment.project_id.clone(),
-                    item_id: assignment.instruction_id.clone(),
-                });
+                return Err(SnapshotError::DuplicateAssignment);
             }
             if let Some(variant_id) = match &assignment.target {
                 // DB-012: a variant target — alone (MAIN-001) or as an
@@ -378,10 +339,7 @@ impl BuildSnapshot {
                 .get(&assignment.instruction_id)
                 .is_some_and(|variant_ids| variant_ids.contains(variant_id))
             {
-                return Err(SnapshotError::VariantMismatch {
-                    item_id: assignment.instruction_id.clone(),
-                    variant_id: variant_id.clone(),
-                });
+                return Err(SnapshotError::VariantMismatch);
             }
         }
 
@@ -533,12 +491,7 @@ mod tests {
             vec![assignment.clone()],
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::UnknownProject {
-                project_id: ProjectId::new("p-missing".to_owned())
-            }
-        );
+        assert_eq!(error, SnapshotError::UnknownProject);
     }
 
     #[test]
@@ -552,12 +505,7 @@ mod tests {
             vec![assignment],
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::UnknownInstruction {
-                item_id: ItemId::new("i-missing".to_owned())
-            }
-        );
+        assert_eq!(error, SnapshotError::UnknownInstruction);
     }
 
     #[test]
@@ -571,12 +519,7 @@ mod tests {
             vec![assignment],
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::AssignmentToHeading {
-                item_id: ItemId::new("h1".to_owned())
-            }
-        );
+        assert_eq!(error, SnapshotError::AssignmentToHeading);
     }
 
     #[test]
@@ -600,13 +543,7 @@ mod tests {
             vec![assignment],
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::VariantMismatch {
-                item_id: ItemId::new("i1".to_owned()),
-                variant_id: VariantId::new("v2".to_owned()),
-            }
-        );
+        assert_eq!(error, SnapshotError::VariantMismatch);
     }
 
     #[test]
@@ -635,13 +572,7 @@ mod tests {
             vec![assignment],
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::VariantMismatch {
-                item_id: ItemId::new("i1".to_owned()),
-                variant_id: VariantId::new("v2".to_owned()),
-            }
-        );
+        assert_eq!(error, SnapshotError::VariantMismatch);
     }
 
     #[test]
@@ -693,13 +624,7 @@ mod tests {
             vec![fixture.assignment, duplicate],
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::DuplicateAssignment {
-                project_id: ProjectId::new("p1".to_owned()),
-                item_id: ItemId::new("i1".to_owned()),
-            }
-        );
+        assert_eq!(error, SnapshotError::DuplicateAssignment);
     }
 
     #[test]
@@ -754,12 +679,7 @@ mod tests {
             settings: write_settings(),
         };
         let error = BuildSnapshot::new(vec![fixture.project, twin], vec![], vec![]).unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::DuplicateProjectId {
-                project_id: ProjectId::new("p1".to_owned())
-            }
-        );
+        assert_eq!(error, SnapshotError::DuplicateProjectId);
     }
 
     #[test]
@@ -772,12 +692,7 @@ mod tests {
         });
         let error = BuildSnapshot::new(vec![fixture.project], vec![fixture.style, twin], vec![])
             .unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::DuplicateItemId {
-                item_id: ItemId::new("h1".to_owned())
-            }
-        );
+        assert_eq!(error, SnapshotError::DuplicateItemId);
     }
 
     #[test]
@@ -795,12 +710,57 @@ mod tests {
             vec![fixture.assignment],
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            SnapshotError::NoActiveVariants {
-                item_id: ItemId::new("i2".to_owned())
-            }
-        );
+        assert_eq!(error, SnapshotError::NoActiveVariants);
+    }
+
+    // ---- the Display: class-only pins (D-358, rule 8) -------------------
+
+    #[test]
+    fn every_variant_displays_class_only_never_an_id() {
+        // The pin is the exact line per variant: the classes are the
+        // whole diagnostic, and any re-introduced interpolation — an
+        // id, a title, any stored text — changes the line and reddens
+        // this test. The variants cannot even HOLD a value to leak
+        // (unit variants, D-358), so the exact lines are the pin's
+        // whole teeth; no separate content sweep could see more.
+        let lines = [
+            (
+                SnapshotError::UnknownProject,
+                "an assignment references a project missing from the snapshot",
+            ),
+            (
+                SnapshotError::UnknownInstruction,
+                "an assignment references a library item missing from the snapshot",
+            ),
+            (
+                SnapshotError::AssignmentToHeading,
+                "an assignment targets a heading; headings cannot be assigned",
+            ),
+            (
+                SnapshotError::VariantMismatch,
+                "the referenced variant is not an active variant of the referenced instruction",
+            ),
+            (
+                SnapshotError::DuplicateAssignment,
+                "a project already has an assignment for the instruction",
+            ),
+            (
+                SnapshotError::DuplicateProjectId,
+                "two snapshot projects share one identifier",
+            ),
+            (
+                SnapshotError::DuplicateItemId,
+                "two library items share one identifier",
+            ),
+            (
+                SnapshotError::NoActiveVariants,
+                "an active instruction has no active variants",
+            ),
+        ];
+        for (error, expected) in lines {
+            let rendered = error.to_string();
+            assert_eq!(rendered, expected, "{error:?} rendered as {rendered:?}");
+        }
     }
 
     #[test]

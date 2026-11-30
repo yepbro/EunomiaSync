@@ -1162,9 +1162,7 @@ mod tests {
         for (error, kind) in [
             (
                 BackupError::NameFailed {
-                    source: eunomia_core::backup_name::BackupNameError::UnsafeProjectId {
-                        value: "../etc".to_owned(),
-                    },
+                    source: eunomia_core::backup_name::BackupNameError::UnsafeProjectId,
                 },
                 "NameFailed",
             ),

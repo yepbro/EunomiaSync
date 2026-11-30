@@ -611,9 +611,7 @@ fn a_bare_active_instruction_fails_the_read_as_no_active_variants() {
     assert!(
         matches!(
             &err,
-            BuildSnapshotError::Invalid(eunomia_core::snapshot::SnapshotError::NoActiveVariants {
-                item_id
-            }) if item_id.as_str() == item.id
+            BuildSnapshotError::Invalid(eunomia_core::snapshot::SnapshotError::NoActiveVariants)
         ),
         "expected Invalid(NoActiveVariants) for {}, got {err:?}",
         item.id

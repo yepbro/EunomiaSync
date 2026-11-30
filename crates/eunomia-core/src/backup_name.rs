@@ -232,53 +232,44 @@ pub struct BackupTime {
 /// from an opaque TEXT column (D-042: core never validates the
 /// UUIDv7 form), the digest from a hashing step, and the stored
 /// layout from the database, so this module checks them at the only
-/// boundary they have. The command layer maps them to §8 codes in a
-/// later task (D-062's precedent: no `AppError` in core).
+/// boundary they have.
+///
+/// The variants are CLASS-ONLY (D-358, rule 8): no gate stores or
+/// interpolates the value it refused — the rejected strings are
+/// arbitrary database text (the multimegabyte test plants a 2 MB
+/// cell), and a diagnostic that copied one would carry unbounded
+/// bytes into every `Display` and envelope downstream. The class
+/// names the gate that fired; the command layer maps them to §8
+/// codes in a later task (D-062's precedent: no `AppError` in core).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BackupNameError {
     /// The project ID is empty, or carries a character outside
     /// `[0-9A-Za-z_-]` — the charset that cannot spell a separator,
     /// a `..`, a NUL or a space. BKP-001's ids are UUIDv7 strings
     /// (the store's `new_id`), which always pass.
-    #[error(
-        "project id {value:?} is not path-safe (expected only digits, ASCII letters, '-' and '_')"
-    )]
-    UnsafeProjectId {
-        /// The offending identifier.
-        value: String,
-    },
+    #[error("the project id is not path-safe (expected only digits, ASCII letters, '-' and '_')")]
+    UnsafeProjectId,
     /// The SHA-256 digest is not 64 ASCII lowercase hexadecimal
     /// characters — the BKP-010 check value's canonical spelling
     /// (the same rendering DB-020 fixes for the build hash).
-    #[error("sha256 value {value:?} is not 64 lowercase hex characters")]
-    InvalidSha256 {
-        /// The offending digest string.
-        value: String,
-    },
+    #[error("the sha256 value is not 64 lowercase hex characters")]
+    InvalidSha256,
     /// The stored path is not the §5.5 layout a backup copy's name
     /// must spell (`backups/<dir>/<file>.<stamp>.<hash8>.bak`) — the
     /// export-name derivation (BKP-012) refused it instead of guessing
     /// a suggestion out of a corrupt cell (the D-039 posture).
-    #[error(
-        "backup path {value:?} is not a backup copy name (backups/<dir>/<file>.<stamp>.<hash8>.bak)"
-    )]
-    NotABackupLayout {
-        /// The offending path string.
-        value: String,
-    },
+    #[error("the backup path is not a backup copy name (backups/<dir>/<file>.<stamp>.<hash8>.bak)")]
+    NotABackupLayout,
     /// The stored layout carries a component the OS's path resolution
     /// could read as a parent step, a root, a drive/UNC prefix, or a
     /// platform separator — the layout→OS conversion
     /// ([`backup_os_path`]) refuses it instead of building a path
     /// that resolves outside the data directory's tree (D-349).
     #[error(
-        "backup path {value:?} is not path-safe (a component is a parent step, a root, \
+        "the backup path is not path-safe (a component is a parent step, a root, \
          a prefix, or a platform separator)"
     )]
-    UnsafeLayout {
-        /// The offending path string.
-        value: String,
-    },
+    UnsafeLayout,
 }
 
 /// Cleans a project name into the backup slug (spec §7.6 BKP-001:
@@ -572,11 +563,10 @@ pub fn backup_relative_path(
 /// assert!(export_suggested_name("backups/../etc/passwd").is_err());
 /// ```
 pub fn export_suggested_name(backup_path: &str) -> Result<String, BackupNameError> {
-    // The refusal is one shape (the variant carries the path); the
-    // doc comments above name the arms this function checks.
-    let refuse = || BackupNameError::NotABackupLayout {
-        value: backup_path.to_owned(),
-    };
+    // The refusal is one shape (the class names the gate; the value
+    // never rides it — D-358); the doc comments above name the arms
+    // this function checks.
+    let refuse = || BackupNameError::NotABackupLayout;
 
     // The §5.5 layout: exactly three '/'-separated components, the
     // first the `backups` root. Fewer or more (an absolute path, a
@@ -783,9 +773,9 @@ pub fn backup_os_path(data_dir: &Path, backup_path: &str) -> Result<PathBuf, Bac
     // outside the data directory's tree — the phase-2 dedup probe
     // has no pre-join grammar gate of its own (D-264's census), and
     // it is the site a corrupt cell used to reach unvalidated.
-    let refuse = || BackupNameError::UnsafeLayout {
-        value: backup_path.to_owned(),
-    };
+    // The refusal is the class only — the refused cell is arbitrary
+    // database text and never rides the error (D-358).
+    let refuse = || BackupNameError::UnsafeLayout;
     // A leading '/' is the root component: the raw append would
     // neutralize it inside the tree (D-264's posture), but the gate
     // refuses it outright (D-349's ruling — the stricter safe
@@ -884,9 +874,7 @@ fn validate_project_id(id: &str) -> Result<(), BackupNameError> {
     if safe {
         Ok(())
     } else {
-        Err(BackupNameError::UnsafeProjectId {
-            value: id.to_owned(),
-        })
+        Err(BackupNameError::UnsafeProjectId)
     }
 }
 
@@ -939,9 +927,7 @@ fn hash8_of(sha256_hex: &str) -> Result<&str, BackupNameError> {
     if is_canonical {
         Ok(&sha256_hex[..8])
     } else {
-        Err(BackupNameError::InvalidSha256 {
-            value: sha256_hex.to_owned(),
-        })
+        Err(BackupNameError::InvalidSha256)
     }
 }
 
@@ -1509,6 +1495,8 @@ mod tests {
     #[test]
     fn digests_that_are_not_64_lowercase_hex_are_refused() {
         // Length, case and charset — each failure mode separately.
+        // The refusal is the class only (D-358): the offending digest
+        // never rides the error.
         for bad in [
             "",
             "d2a2",                                                         // too short
@@ -1522,9 +1510,7 @@ mod tests {
         ] {
             assert_eq!(
                 backup_file_name(Scheme::A, BaseName::AgentsMd, time_2026_11_19(), bad),
-                Err(BackupNameError::InvalidSha256 {
-                    value: bad.to_owned()
-                }),
+                Err(BackupNameError::InvalidSha256),
                 "digest {bad:?} passed the gate"
             );
         }
@@ -1533,13 +1519,20 @@ mod tests {
     #[test]
     fn the_sha256_error_names_the_shape_it_wants() {
         // The Display line the command layer will surface (D-062's
-        // boundary: no AppError mapping lives in core).
-        let error = BackupNameError::InvalidSha256 {
-            value: "d2a2".to_owned(),
-        };
+        // boundary: no AppError mapping lives in core) — class-only:
+        // the rejected digest cannot appear anywhere in it (D-358).
+        let error = BackupNameError::InvalidSha256;
         assert_eq!(
             error.to_string(),
-            "sha256 value \"d2a2\" is not 64 lowercase hex characters"
+            "the sha256 value is not 64 lowercase hex characters"
+        );
+        let hostile = "LEAK-MARKER-not-a-digest";
+        let rendered = backup_file_name(Scheme::A, BaseName::AgentsMd, time_2026_11_19(), hostile)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !rendered.contains(hostile) && !rendered.contains("LEAK"),
+            "the class-only line carried input: {rendered:?}"
         );
     }
 
@@ -1565,6 +1558,8 @@ mod tests {
 
     #[test]
     fn unsafe_ids_are_refused_with_the_typed_error() {
+        // The refusal is the class only (D-358): the offending id
+        // never rides the error.
         for unsafe_id in [
             "",       // empty
             "../etc", // traversal
@@ -1580,9 +1575,7 @@ mod tests {
         ] {
             assert_eq!(
                 backup_dir_name(&ProjectId::new(unsafe_id.to_owned()), "x"),
-                Err(BackupNameError::UnsafeProjectId {
-                    value: unsafe_id.to_owned()
-                }),
+                Err(BackupNameError::UnsafeProjectId),
                 "id {unsafe_id:?} passed the gate"
             );
         }
@@ -1590,12 +1583,19 @@ mod tests {
 
     #[test]
     fn the_unsafe_id_error_names_the_charset_it_wants() {
-        let error = BackupNameError::UnsafeProjectId {
-            value: "../etc".to_owned(),
-        };
+        // Class-only (D-358): no id can appear in the line.
+        let error = BackupNameError::UnsafeProjectId;
         assert_eq!(
             error.to_string(),
-            "project id \"../etc\" is not path-safe (expected only digits, ASCII letters, '-' and '_')"
+            "the project id is not path-safe (expected only digits, ASCII letters, '-' and '_')"
+        );
+        let hostile = "LEAK-MARKER/../etc";
+        let rendered = backup_dir_name(&ProjectId::new(hostile.to_owned()), "x")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !rendered.contains(hostile) && !rendered.contains("LEAK"),
+            "the class-only line carried input: {rendered:?}"
         );
     }
 
@@ -1805,9 +1805,7 @@ mod tests {
         ] {
             assert_eq!(
                 export_suggested_name(bad),
-                Err(BackupNameError::NotABackupLayout {
-                    value: bad.to_owned()
-                }),
+                Err(BackupNameError::NotABackupLayout),
                 "cell {bad:?} was not refused"
             );
         }
@@ -1815,14 +1813,19 @@ mod tests {
 
     #[test]
     fn the_layout_refusal_names_the_shape_it_wants() {
-        // The Display line the command layer logs at the boundary.
-        let error = BackupNameError::NotABackupLayout {
-            value: "/etc/passwd".to_owned(),
-        };
+        // The Display line the command layer logs at the boundary —
+        // class-only (D-358): the corrupt cell never rides it.
+        let error = BackupNameError::NotABackupLayout;
         assert_eq!(
             error.to_string(),
-            "backup path \"/etc/passwd\" is not a backup copy name \
+            "the backup path is not a backup copy name \
              (backups/<dir>/<file>.<stamp>.<hash8>.bak)"
+        );
+        let hostile = "backups/LEAK-MARKER/escape.bak";
+        let rendered = export_suggested_name(hostile).unwrap_err().to_string();
+        assert!(
+            !rendered.contains(hostile) && !rendered.contains("LEAK"),
+            "the class-only line carried input: {rendered:?}"
         );
     }
 
@@ -1949,9 +1952,7 @@ mod tests {
         ] {
             assert_eq!(
                 backup_os_path(Path::new("/data"), hostile),
-                Err(BackupNameError::UnsafeLayout {
-                    value: hostile.to_owned()
-                }),
+                Err(BackupNameError::UnsafeLayout),
                 "the hostile layout {hostile:?} was not the typed refusal"
             );
         }
@@ -1968,9 +1969,7 @@ mod tests {
         // D-236/D-264 boundary posture for platform facts.
         assert_eq!(
             backup_os_path(Path::new(r"C:\data"), "backups/C:victim.bak"),
-            Err(BackupNameError::UnsafeLayout {
-                value: "backups/C:victim.bak".to_owned()
-            })
+            Err(BackupNameError::UnsafeLayout)
         );
     }
 
@@ -2016,14 +2015,21 @@ mod tests {
 
     #[test]
     fn the_unsafe_layout_refusal_names_the_shape_it_wants() {
-        // The Display line the command layer logs at the boundary.
-        let error = BackupNameError::UnsafeLayout {
-            value: "backups/../../escape.bak".to_owned(),
-        };
+        // The Display line the command layer logs at the boundary —
+        // class-only (D-358): the refused layout never rides it.
+        let error = BackupNameError::UnsafeLayout;
         assert_eq!(
             error.to_string(),
-            "backup path \"backups/../../escape.bak\" is not path-safe (a component is \
+            "the backup path is not path-safe (a component is \
              a parent step, a root, a prefix, or a platform separator)"
+        );
+        let hostile = "backups/../../LEAK-MARKER.bak";
+        let rendered = backup_os_path(Path::new("/data"), hostile)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !rendered.contains(hostile) && !rendered.contains("LEAK"),
+            "the class-only line carried input: {rendered:?}"
         );
     }
 
@@ -2031,8 +2037,10 @@ mod tests {
     fn a_multimegabyte_hostile_cell_is_the_typed_refusal() {
         // Rule 6: the cell is untrusted database TEXT, and the gate
         // walks it once — `split('/')`, then one `contains` and one
-        // std piece-parse per piece, no allocation before the
-        // refusal's own value. The maximal-work shape is a climb
+        // std piece-parse per piece, no allocation at all before the
+        // refusal (the error carries no copy of the cell since
+        // D-358: a 2 MB diagnostic would ride every Display and
+        // envelope downstream). The maximal-work shape is a climb
         // whose parent step sits at the very END of a multi-megabyte
         // run of plain pieces: every byte of the cell is read before
         // the refusal fires (the `library_validators` large-input
@@ -2040,9 +2048,7 @@ mod tests {
         let cell = format!("{}..", "a/".repeat(1_048_576));
         assert_eq!(
             backup_os_path(Path::new("/data"), &cell),
-            Err(BackupNameError::UnsafeLayout {
-                value: cell.clone()
-            }),
+            Err(BackupNameError::UnsafeLayout),
             "the multimegabyte climb was not the typed refusal"
         );
     }

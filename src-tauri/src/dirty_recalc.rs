@@ -1106,17 +1106,17 @@ mod tests {
 
     /// The graph-validation arm — surfaced at sync start with its own
     /// honest label (the assembly refusal is not a corrupt CELL and
-    /// not caller input; `SnapshotError`'s own Display names the
-    /// inconsistent assignment with its ids, which are app-generated
-    /// ids, not arbitrary stored text).
+    /// not caller input). `SnapshotError`'s Display is class-only
+    /// (D-358): the inconsistent assignment's ids are opaque database
+    /// TEXT (D-042 — a tampered cell can carry anything), so the arm
+    /// composes its wrapper with the violation CLASS and no stored
+    /// value; the end-to-end marker pin lives in
+    /// `dirty_recalc_tests.rs` (a planted variant cell through the
+    /// production read).
     #[test]
     fn an_inconsistent_snapshot_maps_to_the_snapshot_invalid_fallback() {
         // Arrange
-        let stored = BuildSnapshotError::Invalid(SnapshotError::UnknownProject {
-            project_id: eunomia_core::project::ProjectId::from(
-                "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-            ),
-        });
+        let stored = BuildSnapshotError::Invalid(SnapshotError::UnknownProject);
 
         // Act
         let app_error = build_snapshot_to_app_error(stored);
@@ -1129,8 +1129,8 @@ mod tests {
         assert_eq!(
             details.os_message.as_deref(),
             Some(
-                "the assembled snapshot is inconsistent: assignment references \
-                 project 0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f missing from the snapshot"
+                "the assembled snapshot is inconsistent: an assignment references \
+                 a project missing from the snapshot"
             )
         );
     }

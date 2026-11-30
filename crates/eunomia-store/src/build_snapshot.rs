@@ -388,15 +388,11 @@ mod tests {
     /// The error Display shapes callers log at sync start.
     #[test]
     fn error_display_shapes() {
-        use eunomia_core::library::{ItemId, VariantId};
-        let invalid = BuildSnapshotError::Invalid(SnapshotError::VariantMismatch {
-            item_id: ItemId::new("i1".to_owned()),
-            variant_id: VariantId::new("v2".to_owned()),
-        });
+        let invalid = BuildSnapshotError::Invalid(SnapshotError::VariantMismatch);
         assert_eq!(
             invalid.to_string(),
             "the assembled snapshot is inconsistent: \
-             variant v2 is not an active variant of instruction i1"
+             the referenced variant is not an active variant of the referenced instruction"
         );
         let heading = BuildSnapshotError::HeadingLevel(InvalidHeadingLevel { value: 7 });
         assert_eq!(

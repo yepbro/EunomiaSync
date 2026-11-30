@@ -57449,6 +57449,165 @@ No cargo — no Rust file touched. The cycle is complete: ONE commit
 discipline), every finding dispositioned (three TAKEN, one RECORDED
 as follow-ups for the board). (T-405, D-356 — the record is closed.)
 
+### D-358 — T-398: class-only diagnostics for core's public error enums — SnapshotError, ProjectFieldError and BackupNameError stop carrying rejected values — 2026-11-30
+
+Problem: the Kimi backend review, part 1 (eunomia-core), 2026-11-29
+(the report file fell to the nightly /tmp cleanup; the task card
+carried the findings) — P2, high confidence: three public error
+enums of `eunomia-core` store AND interpolate arbitrary strings of
+user/DB origin, against project rule 8 ("Logs and errors carry
+paths, codes and numbers; arbitrary stored text is never
+interpolated" — class-only diagnostics) and the bounded-envelope
+requirement of the §10 wire:
+
+- `SnapshotError` (snapshot.rs): all eight variants cloned a typed id
+  (`ProjectId`/`ItemId`/`VariantId` — opaque TEXT to core, D-042)
+  into the error and interpolated it in Display. The leak was real
+  and end-to-end: `dirty_recalc::build_snapshot_to_app_error`'s
+  `Invalid` arm formats the source into the AppError diagnostic
+  (`the assembled snapshot is inconsistent: {source}`), which rides
+  the SEC-008 surfaces. The arm's inline test comment excused the
+  ids as "app-generated ids, not arbitrary stored text" — refuted by
+  D-042 itself: id columns are opaque TEXT to core, and an
+  out-of-band or tampered database can carry anything (a planted
+  `project_instructions.variant_id` cell reaches `VariantMismatch`
+  verbatim through the production read — the assignment JOIN scopes
+  projects, but the variant cell rides raw into the check).
+- `ProjectFieldError` (project_validators.rs):
+  `UnknownColor`/`UnknownFileName` carried and Display-interpolated
+  the rejected closed-list value — §6.9 caller input, unbounded by
+  definition (D-115's own words). The command mappers partially muted
+  it (project_update.rs and commands.rs's `occupied_colors` ignore
+  the color source and re-spell the class; `parse_base_name` never
+  calls the validator), but the crate's public Display was unsafe
+  for the next caller — the review's exact framing.
+- `BackupNameError` (backup_name.rs): all four variants cloned the
+  offending value (an unsafe project id, a non-canonical digest, a
+  non-layout cell, an escape-bearing layout) into the error and
+  interpolated it. Stored layout cells are arbitrary database text —
+  the module's own multimegabyte test plants a 2 MB cell the error
+  used to clone whole (memory, rule 6, before any wire). A second
+  real leak path: `BackupError::NameFailed`'s Display defers to the
+  source, and `sync_phase2`'s `backup_failed_envelope` writes that
+  Display into the AppError diagnostic line.
+
+Readings recorded before coding (rule 1):
+
+- _Typed variants without raw data — the card's first fix shape —
+  over a bounded echo._ Every raw-string field named above is
+  DELETED, not truncated: `SnapshotError`'s eight variants become
+  unit variants, `ProjectFieldError::UnknownColor`/
+  `UnknownFileName` and `BackupNameError`'s four arms lose their
+  `value`. A core error is a diagnostic fact about a refusal, and a
+  half-echo in the crate's own type would re-open the same question
+  at every future Display site; D-115's bounded echo stays what it
+  was designed to be — a COMMAND-layer device for CALLER input on
+  `params` surfaces, never a core-error field. The card's fallback
+  reading ("bounded representation before any Display") was not
+  needed: no consumer reads the dropped fields (verified by grep —
+  the store wraps, the fs layer pattern-matches `..`, the two
+  src-tauri mappers ignore or re-spell; the only readers were the
+  modules' own Display pins and test constructors).
+- _No synthetic numeric metadata._ The card's "numeric metadata"
+  reads as "numbers stay where a rule measures them": the existing
+  `length`/`index` fields of `ProjectFieldError` (and
+  `InvalidHeadingLevel`'s value) are exactly that and stay; no
+  `length` field is invented for the unknown-value classes — no
+  §6.9/§7.6 row measures a rejected literal's length, and a number
+  nobody rules on is noise, not diagnostics (the
+  `LibraryFieldError` twin's family style: numbers only where a
+  bound exists).
+- _The `char` field stays._ `LabelControlCharacter { character }`
+  is a single code point rendered through `{:?}` (escaped, immune to
+  injection, bounded by construction) — a code, not "arbitrary
+  stored text"; the library twin keeps the same shape.
+- _The mapper itself is already right; core was wrong._
+  `build_snapshot_to_app_error`'s `Invalid` arm keeps its wrapper
+  text unchanged — with a class-only source Display the composed
+  line is class-only; no production src-tauri line changes in this
+  task, only the test that pinned the leak as correct behavior and
+  a stale comment.
+
+Solution: the three enums re-shapen per the ruling; Display loses
+the interpolations and keeps the classes' own wording (e.g.
+"an assignment references a project missing from the snapshot",
+"the color is not one of the 12 palette colors (DB-040)" — the
+command layer's own class-only spelling, now agreed upon by both
+layers; "the backup path is not path-safe (a component is a parent
+step, a root, a prefix, or a platform separator)"). The validation
+and gate code stops cloning the rejected values (`BuildSnapshot::new`
+constructs unit variants; `validate_color`/`validate_file_name` and
+the four backup gates return fieldless errors). Consumers updated
+mechanically: `eunomia-store`'s `NoActiveVariants` integration test
+loses its id guard (the class is the cause now) and the inline
+`error_display_shapes` pin re-points to the class-only line,
+`sync_phase2`'s error-kind test constructs the fieldless variant,
+`eunomia-fs`'s `matches!` pattern drops the now-unneeded struct
+braces (clippy's `unneeded_struct_pattern`) and the `NameFailed`
+doc drops its "with the offending value" claim (rule 11). Doc
+comments of the changed types re-synced in the same change: the
+enum docs' value-carrying claims and the `SnapshotError` example
+rewritten to the fieldless shape.
+
+Follow-up (the orchestrator's board; outside this task's zone —
+`project_update.rs` belongs to T-407's frozen command set):
+`project_update.rs`'s color mapping comment still says the
+validator's "error's own Display interpolates the sent value" —
+false since this change; the mapping's behavior (ignore the source,
+echo bounded, state the class) is and stays correct, so the fix is
+a comment re-wording in T-407's window, not a code change.
+
+Tests (rule 4, falsifiable by mutation — reintroducing any
+interpolation reddens the pins): exact Display pins for EVERY
+variant of the three enums (eight `SnapshotError`, nine
+`ProjectFieldError`, four `BackupNameError` — each unknown-value
+pin also drives a hostile marker input through the gate and checks
+the rendered line carries none of it); and the dirty_recalc leak
+closed by an end-to-end pin in `dirty_recalc_tests.rs`
+(`a_tampered_variant_cell_reaches_the_wire_class_only`): a
+sanctioned-writers seed (project, instruction + main variant,
+assignment), a tampered `project_instructions.variant_id` cell
+carrying a marker string planted through a raw second connection
+(the `foreign_keys=OFF` corruption seam — the store suites'
+`ignore_check_constraints` sibling; the bundled SQLite enables FKs
+by default, so the pragma is explicit), the production read mapped
+through `build_snapshot_to_app_error` — the AppError's diagnostic
+carries the `SnapshotInvalid` kind, the class-only message, and NOT
+the marker (checked over the serialized wire). The mutation was
+performed and observed: re-adding an interpolated variant id to
+`VariantMismatch` reddened the pin at its exact `os_message`
+equality first — the interpolated line ("…variant
+LEAK-MARKER-tampered-🔥-cell is not active") failing the class-only
+expectation, with the serialized-wire marker sweep backing it —
+then reverted. The old
+`an_inconsistent_snapshot_maps_to_the_snapshot_invalid_fallback`
+pin is re-pointed from asserting the id travels to asserting the
+class-only line.
+
+Checks (all exit 0, this worktree, re-run after each review round's
+fixes): `CARGO_BUILD_JOBS=2 cargo fmt --all -- --check`,
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings`, `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` (2262 passed), `CARGO_BUILD_JOBS=2 cargo test
+--doc --workspace` (D-195; 100 passed), `pnpm format:check` (this
+entry touches DECISIONS.md). Two review rounds: round 1 on
+`opencode-go/deepseek-v4.1-flash` (verdict: no P0/P1; one P2 — this
+record's mutation wording overstated which assertion fired — and
+three P3s — a dead tripwire assertion in the snapshot pin, an
+overstated pin name/comment in the validator pin, and an unscoped
+tamper UPDATE — all four applied); round 2 on
+`zai-coding-plan/glm-5.3#max` (the `opencode-go/hy4-flash-free`
+model was unavailable that hour; the fallback chain of
+AGENTS.local.md, and the model differs from round 1 as required).
+Round 2's verdict: approve, one P3 — this record claimed a hostile
+marker drive on every unknown-value pin while
+`UnknownFileName`'s test had none — fixed by adding the symmetric
+drive, making the claim true. Round 2 also observed a pre-existing
+flaky updater test (one failure in its full run; green in this
+task's own runs) and cited a "D-359" that does not exist in this
+worktree — recorded here so the report's citation is not mistaken
+for a repo record. (T-398, D-358 — the record is closed.)
+
 ### D-359 — T-407: the light `project_target_path` read — the "Unsynced changes" dialog's per-row target file retires the per-row preview builds — 2026-11-30
 
 Sources: card T-407 (the T-200 follow-up accepted as variant (б) of its

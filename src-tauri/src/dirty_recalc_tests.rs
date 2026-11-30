@@ -371,6 +371,89 @@ fn the_library_seed_helper_panics_on_an_unreachable_write_path_outcome() {
     });
 }
 
+// ---- the wire mapping's snapshot arm: the D-358 leak pin ---------------
+
+#[test]
+fn a_tampered_variant_cell_reaches_the_wire_class_only() {
+    // T-398/D-358's end-to-end leak pin, through the production seam
+    // (the read + the mapper the watch service, the preview command
+    // and sync phase 0 all share). The OLD `SnapshotError` Display
+    // interpolated the assignment's ids — opaque database TEXT
+    // (D-042) — straight into the `SnapshotInvalid` diagnostic this
+    // mapper composes; a tampered `project_instructions.variant_id`
+    // cell proved it end to end. The drive here: a sanctioned seed
+    // (project, instruction + main variant, assignment), then a
+    // marker-bearing variant cell planted out-of-band — a raw
+    // second connection (the T-100 pattern) with SQLite's default
+    // `foreign_keys=OFF`, the store suite's `ignore_check_constraints`
+    // corruption-seam sibling for FK-guarded cells — then the
+    // production read mapped through `build_snapshot_to_app_error`.
+    // The verdict: the graph-validation arm fires (VariantMismatch,
+    // the assignment's variant no longer resolves), and NOT one byte
+    // of the marker travels in the envelope — `details.os_message`
+    // carries the class-only line, `params` stays empty. Mutation:
+    // re-adding the ids to `SnapshotError`'s Display reddens the
+    // marker assertion (the old line quoted the variant id here).
+    const MARKER: &str = "LEAK-MARKER-tampered-\u{1F525}-cell";
+    let (temp, app, _triggers) = dirty_app();
+    let database = database_of(&app);
+    let root = temp.path().join("leak");
+    let project_id = seed_project(&database, root.display().to_string(), "/leak");
+    let (instruction_id, variant_id) = seed_instruction(&database, "Style", "Be brief.");
+    seed_assignment(&database, project_id, instruction_id.clone(), variant_id);
+
+    // The out-of-band tamper: the composite FK on
+    // (instruction_id, variant_id) refuses the UPDATE on the app's
+    // own connection (`open_db` sets `foreign_keys=ON`), so a raw
+    // second connection — the corruption seam, the
+    // `ignore_check_constraints` sibling for FK-guarded cells —
+    // turns the pragma off (the bundled SQLite enables foreign keys
+    // by default; the pragma is a no-op inside a transaction, and
+    // raw `execute` runs none) and plants the marker in the SEEDED
+    // row only.
+    {
+        let tamperer = rusqlite::Connection::open(data_dirs::db_file_path(temp.path()))
+            .expect("the raw tamper connection must open");
+        tamperer
+            .pragma_update(None, "foreign_keys", false)
+            .expect("the tamper connection must drop FK enforcement");
+        tamperer
+            .execute(
+                "UPDATE project_instructions SET variant_id = ?1 WHERE instruction_id = ?2",
+                rusqlite::params![MARKER, instruction_id],
+            )
+            .expect("the tamper update must run with foreign keys off");
+    }
+
+    // The production read through the mapper the wire surfaces use.
+    let app_error = tauri::async_runtime::block_on(database.run(move |tx| {
+        eunomia_store::build_snapshot::read(tx)
+            .map_err(crate::dirty_recalc::build_snapshot_to_app_error)
+    }))
+    .expect_err("the tampered assignment must fail the snapshot read");
+
+    // The envelope: the fallback family's code, the graph arm's own
+    // kind, the class-only diagnostic, and no marker anywhere.
+    let wire = serde_json::to_value(&app_error).expect("the mapped error must serialize");
+    assert_eq!(wire["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(wire["message_key"], serde_json::json!("errors.db_locked"));
+    assert!(app_error.params.is_empty(), "params must carry no values");
+    let details = app_error.details.expect("the details carry the cause");
+    assert_eq!(details.os_kind.as_deref(), Some("SnapshotInvalid"));
+    assert_eq!(
+        details.os_message.as_deref(),
+        Some(
+            "the assembled snapshot is inconsistent: the referenced variant \
+             is not an active variant of the referenced instruction"
+        )
+    );
+    let rendered = wire.to_string();
+    assert!(
+        !rendered.contains(MARKER) && !rendered.contains("LEAK"),
+        "the wire carried the tampered cell: {rendered}"
+    );
+}
+
 // ---- the direct entry: the card's criteria ---------------------------
 
 #[test]

@@ -211,9 +211,13 @@ use crate::project::{BaseName, Color};
 /// is wrong with it.
 ///
 /// One variant per field and failure — the command layer maps any of
-/// them to `E_VALIDATION` (§8) with the field-scoped message; the
-/// variants carry the measured length (or the offending character,
-/// or the unknown value) so the UI can say exactly that.
+/// them to `E_VALIDATION` (§8) with the field-scoped message. The
+/// variants are CLASS-ONLY (D-358, rule 8): the measured length or
+/// the offending character rides where a rule measures them, and no
+/// rejected value is stored or interpolated — a closed-list miss
+/// (`UnknownColor`, `UnknownFileName`) states the class, and the
+/// caller that wants the offending input echoes it bounded at its
+/// own boundary (D-115's device, the command layer's).
 ///
 /// # Examples
 ///
@@ -287,18 +291,15 @@ pub enum ProjectFieldError {
     },
     /// The color is not one of the 12 palette colors (DB-040) — the
     /// §6.2 column has no CHECK, so this validator is the only gate.
-    #[error("{value:?} is not one of the 12 palette colors (DB-040)")]
-    UnknownColor {
-        /// The value that matched no palette literal.
-        value: String,
-    },
+    /// Class-only: the rejected value never travels (D-358, rule 8 —
+    /// the closed-list class names the whole failure).
+    #[error("the color is not one of the 12 palette colors (DB-040)")]
+    UnknownColor,
     /// The file name is not `AGENTS.md` or `CLAUDE.md` (§2 base-name
-    /// list; §6.9 "a value from the list").
-    #[error("{value:?} is not one of the file names AGENTS.md, CLAUDE.md")]
-    UnknownFileName {
-        /// The value that matched no list literal.
-        value: String,
-    },
+    /// list; §6.9 "a value from the list"). Class-only: the rejected
+    /// value never travels (D-358, rule 8).
+    #[error("the file name is not one of AGENTS.md, CLAUDE.md")]
+    UnknownFileName,
 }
 
 /// Whether a character counts as VISIBLE in a label: neither Unicode
@@ -512,9 +513,7 @@ pub fn validate_color(color: &str) -> Result<Color, ProjectFieldError> {
         .iter()
         .copied()
         .find(|candidate| candidate.as_str() == color)
-        .ok_or_else(|| ProjectFieldError::UnknownColor {
-            value: color.to_owned(),
-        })
+        .ok_or(ProjectFieldError::UnknownColor)
 }
 
 /// Validate a project's target file name (§6.9: "a value from the
@@ -542,9 +541,7 @@ pub fn validate_file_name(file_name: &str) -> Result<BaseName, ProjectFieldError
     [BaseName::AgentsMd, BaseName::ClaudeMd]
         .into_iter()
         .find(|candidate| candidate.as_str() == file_name)
-        .ok_or_else(|| ProjectFieldError::UnknownFileName {
-            value: file_name.to_owned(),
-        })
+        .ok_or(ProjectFieldError::UnknownFileName)
 }
 
 #[cfg(test)]
@@ -1233,22 +1230,30 @@ mod tests {
     }
 
     #[test]
-    fn color_rejects_everything_else_with_the_value_kept() {
+    fn color_rejects_everything_else_with_the_typed_class() {
+        // The refusal is the class (D-358): the rejected value never
+        // rides the error — the palette's closed list IS the failure.
         for unknown in [
             "purple", "Red", "RED", "", "red ", " red", "teal\n", "teal\0", "crimson", "grey",
             "rose",
         ] {
             assert_eq!(
                 validate_color(unknown).unwrap_err(),
-                ProjectFieldError::UnknownColor {
-                    value: unknown.to_owned()
-                },
+                ProjectFieldError::UnknownColor,
                 "the palette has no {unknown:?}"
             );
         }
         assert_eq!(
             validate_color("purple").unwrap_err().to_string(),
-            "\"purple\" is not one of the 12 palette colors (DB-040)"
+            "the color is not one of the 12 palette colors (DB-040)"
+        );
+        // A hostile marker input cannot surface anywhere in the
+        // rendered line: the Display has no slot for it.
+        let marker = "LEAK-MARKER-\u{1F525}";
+        let rendered = validate_color(marker).unwrap_err().to_string();
+        assert!(
+            !rendered.contains(marker) && !rendered.contains("LEAK"),
+            "the class-only line carried input: {rendered:?}"
         );
     }
 
@@ -1264,7 +1269,8 @@ mod tests {
     fn file_name_rejects_paths_case_variants_and_other_names() {
         // §6.9: "path and extension are not typed in" — the picker's
         // job; validation is plain membership, so all of these match
-        // no literal.
+        // no literal. The refusal is the class (D-358): the rejected
+        // value never rides the error.
         for unknown in [
             "agents.md",
             "AGENTS.MD",
@@ -1277,15 +1283,22 @@ mod tests {
         ] {
             assert_eq!(
                 validate_file_name(unknown).unwrap_err(),
-                ProjectFieldError::UnknownFileName {
-                    value: unknown.to_owned()
-                },
+                ProjectFieldError::UnknownFileName,
                 "the list has no {unknown:?}"
             );
         }
         assert_eq!(
             validate_file_name("GEMINI.md").unwrap_err().to_string(),
-            "\"GEMINI.md\" is not one of the file names AGENTS.md, CLAUDE.md"
+            "the file name is not one of AGENTS.md, CLAUDE.md"
+        );
+        // A hostile marker input cannot surface anywhere in the
+        // rendered line: the Display has no slot for it (the color
+        // twin's symmetric drive).
+        let marker = "LEAK-MARKER-\u{1F525}.md";
+        let rendered = validate_file_name(marker).unwrap_err().to_string();
+        assert!(
+            !rendered.contains(marker) && !rendered.contains("LEAK"),
+            "the class-only line carried input: {rendered:?}"
         );
     }
 
@@ -1348,19 +1361,74 @@ mod tests {
             ),
             (
                 || validate_color("purple").map(|_| ()),
-                ProjectFieldError::UnknownColor {
-                    value: "purple".to_owned(),
-                },
+                ProjectFieldError::UnknownColor,
             ),
             (
                 || validate_file_name("GEMINI.md").map(|_| ()),
-                ProjectFieldError::UnknownFileName {
-                    value: "GEMINI.md".to_owned(),
-                },
+                ProjectFieldError::UnknownFileName,
             ),
         ];
         for (produce, expected) in failures {
             assert_eq!(produce().unwrap_err(), expected);
+        }
+    }
+
+    // ---- the Display: class-only pins (D-358, rule 8) -------------------
+
+    #[test]
+    fn every_variant_displays_its_class_only_line() {
+        // The whole enum in one table: numbers (lengths, indices) and
+        // the Debug-escaped single control character are the only
+        // dynamic content rule 8 lets travel; the two closed-list
+        // refusals state their class with no value at all. The exact
+        // lines are the pin — any re-introduced interpolation (the
+        // old `{value:?}` shape) changes a line and reddens it; the
+        // marker-drive pins in the per-field tests above cover the
+        // "no rejected input renders" property with real inputs.
+        let lines = [
+            (
+                ProjectFieldError::NameEmpty,
+                "project name is empty after trimming",
+            ),
+            (
+                ProjectFieldError::NameTooLong { length: 101 },
+                "project name is 101 characters after trimming; the limit is 100",
+            ),
+            (
+                ProjectFieldError::NameNul { index: 3 },
+                "project name contains NUL at index 3",
+            ),
+            (
+                ProjectFieldError::LabelEmpty,
+                "project label has no visible characters",
+            ),
+            (
+                ProjectFieldError::LabelTooLong { length: 7 },
+                "project label is 7 characters; the limit is 6",
+            ),
+            (
+                ProjectFieldError::LabelControlCharacter {
+                    index: 1,
+                    character: '\u{7}',
+                },
+                "project label contains the control character '\\u{7}' at index 1",
+            ),
+            (
+                ProjectFieldError::DescriptionTooLong { length: 1001 },
+                "project description is 1001 characters; the limit is 1000",
+            ),
+            (
+                ProjectFieldError::UnknownColor,
+                "the color is not one of the 12 palette colors (DB-040)",
+            ),
+            (
+                ProjectFieldError::UnknownFileName,
+                "the file name is not one of AGENTS.md, CLAUDE.md",
+            ),
+        ];
+        for (error, expected) in lines {
+            let rendered = error.to_string();
+            assert_eq!(rendered, expected, "{error:?} rendered as {rendered:?}");
         }
     }
 }

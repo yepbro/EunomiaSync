@@ -690,7 +690,9 @@ pub enum BackupError {
     /// gate or the digest shape) — the path was never built (SEC-006:
     /// a path that would not be safe is not created).
     NameFailed {
-        /// The builders' typed refusal, with the offending value.
+        /// The builders' typed refusal — class-only (D-358): it
+        /// carries no offending value, and neither does this arm's
+        /// `Display`.
         source: BackupNameError,
     },
     /// The `backups` root or the copy's project folder could not be
@@ -1622,7 +1624,7 @@ mod tests {
             panic!("a hostile id must be NameFailed, got: {error:?}");
         };
         assert!(
-            matches!(source, BackupNameError::UnsafeProjectId { .. }),
+            matches!(source, BackupNameError::UnsafeProjectId),
             "the builders' typed refusal must surface: {source:?}"
         );
         assert!(
