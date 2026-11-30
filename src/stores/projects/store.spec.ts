@@ -780,3 +780,162 @@ describe('the wire contract holds', () => {
     >()
   })
 })
+
+// ---------------------------------------------------------------------------
+// The write family (T-177, D-360 readings 3–4): `pickProjectFolder`,
+// `relinkProject` and `archiveProject` — the wire relays of the header's
+// D-09 pair. The oracles are the mock's own refusal vocabulary (the
+// SEC-003 empty-path arm, the DB-015 pair with the archived arm's
+// `existing_project_id`, the stale-id refusal — the contract shapes the
+// real backend answers) and the write-then-read fidelity rule: a
+// committed write reloads, and the fresh read re-derives the verdicts.
+// ---------------------------------------------------------------------------
+
+describe('the write family (T-177, D-360)', () => {
+  it('relinkProject sends project_relink and the reload re-derives availability — the D-09 DoD arm', async () => {
+    cleanVerdicts()
+    const row = activeRowsInOrder()[0]
+    row.available = false
+    row.unavailableReason = 'missing'
+    const store = useProjectsStore()
+    await store.load()
+    expect(store.byId.get(row.id)?.status).toBe('unavailable')
+
+    const outcome = await store.relinkProject(row.id, '/home/dev/repos/relocated')
+    expect(outcome).toEqual({ ok: true })
+    // Write-then-read fidelity: the mock moved the row (the wire row
+    // reads back moved) and cleared its marking; the reload's fresh
+    // read serves the recovery — never a written verdict (D-208 point
+    // 7: availability stays the probes' fact).
+    expect(mockState().projects.find((candidate) => candidate.id === row.id)?.path).toBe(
+      '/home/dev/repos/relocated',
+    )
+    expect(store.byId.get(row.id)?.status).toBe('ok')
+    expect(store.writeError).toBeNull()
+  })
+
+  it('pickProjectFolder: the cancel answers null with the region untouched', async () => {
+    const store = useProjectsStore()
+    const real = ipc.commands.dialogPickFolder
+    ipc.commands.dialogPickFolder = () => Promise.resolve(null)
+    try {
+      await expect(store.pickProjectFolder()).resolves.toBeNull()
+      expect(store.writeError).toBeNull()
+    } finally {
+      ipc.commands.dialogPickFolder = real
+    }
+  })
+
+  it('pickProjectFolder: a refused pick records the envelope and answers null — no second channel', async () => {
+    const store = useProjectsStore()
+    const real = ipc.commands.dialogPickFolder
+    const rejection = mockAppError('E_PROJECT_UNAVAILABLE', 'errors.project_unavailable')
+    ipc.commands.dialogPickFolder = () => Promise.reject(rejection)
+    try {
+      await expect(store.pickProjectFolder()).resolves.toBeNull()
+      expect(store.writeError).toStrictEqual(rejection)
+    } finally {
+      ipc.commands.dialogPickFolder = real
+    }
+  })
+
+  it("every flow start clears the previous attempt's envelope — the region rule", async () => {
+    const store = useProjectsStore()
+    const rows = activeRowsInOrder()
+    // A refusal leaves the envelope recorded...
+    const refused = await store.relinkProject(rows[0].id, '')
+    expect(refused.ok).toBe(false)
+    expect(store.writeError?.code).toBe('E_VALIDATION')
+    // ...and the next ask clears it before its own outcome lands: a
+    // converging relink (the row's own location, the D-208 point-3
+    // no-op) succeeds and leaves the region EMPTY — a stale refusal
+    // that survived the new start would redden here.
+    const converged = await store.relinkProject(rows[0].id, rows[0].path)
+    expect(converged).toEqual({ ok: true })
+    expect(store.writeError).toBeNull()
+    // The archive half bites the same rule: refuse, then succeed.
+    await store.archiveProject('no-such-project-id')
+    expect(store.writeError?.code).toBe('E_VALIDATION')
+    await store.archiveProject(rows[1].id)
+    expect(store.writeError).toBeNull()
+  })
+
+  it('relinkProject refuses the SEC-003 gate arm per the contract (the empty path)', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const row = activeRowsInOrder()[0]
+    const outcome = await store.relinkProject(row.id, '')
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) throw new Error('the gate arm must refuse')
+    expect(outcome.error?.code).toBe('E_VALIDATION')
+    expect(outcome.error?.params.field).toBe('path')
+    expect(String(outcome.error?.params.reason)).toContain('SEC-003')
+    // The envelope rides the region surface too, and the row is
+    // untouched.
+    expect(store.writeError?.params.field).toBe('path')
+    expect(mockState().projects.find((candidate) => candidate.id === row.id)?.path).toBe(row.path)
+  })
+
+  it('the DB-015 archived collision carries the restore offer id (D-208 point 5)', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const archived = mockState().projects.find((candidate) => candidate.state === 'archived')
+    if (archived === undefined) throw new Error('world has no archived row')
+    const outcome = await store.relinkProject(activeRowsInOrder()[0].id, archived.path)
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) throw new Error('the archived collision must refuse')
+    expect(outcome.error?.code).toBe('E_VALIDATION')
+    expect(outcome.error?.params.field).toBe('path')
+    expect(outcome.error?.params.existing_project_id).toBe(archived.id)
+    expect(String(outcome.error?.params.reason)).toContain('archived')
+  })
+
+  it('the DB-015 active collision is the plain refusal — no offer id', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const rows = activeRowsInOrder()
+    const outcome = await store.relinkProject(rows[0].id, rows[1].path)
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) throw new Error('the active collision must refuse')
+    expect(outcome.error?.params.field).toBe('path')
+    expect(outcome.error?.params.existing_project_id).toBeUndefined()
+    expect(String(outcome.error?.params.reason)).toContain('active')
+  })
+
+  it('a stale id refuses E_VALIDATION naming project_id — nothing written', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const outcome = await store.relinkProject('no-such-project-id', '/home/dev/repos/x')
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) throw new Error('the stale id must refuse')
+    expect(outcome.error?.code).toBe('E_VALIDATION')
+    expect(outcome.error?.params.field).toBe('project_id')
+    expect(store.writeError?.params.field).toBe('project_id')
+  })
+
+  it('archiveProject sends project_archive and the reload drops the row from the active columns', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const row = activeRowsInOrder()[0]
+    const outcome = await store.archiveProject(row.id)
+    expect(outcome).toEqual({ ok: true })
+    // The wire row reads back archived; the ACTIVE read no longer
+    // serves it — the matrix's own list.
+    expect(mockState().projects.find((candidate) => candidate.id === row.id)?.state).toBe(
+      'archived',
+    )
+    expect(store.byId.get(row.id)).toBeUndefined()
+    expect(store.writeError).toBeNull()
+  })
+
+  it('archiveProject refuses a stale id — the envelope records for the region', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const outcome = await store.archiveProject('no-such-project-id')
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) throw new Error('the stale id must refuse')
+    expect(outcome.error?.code).toBe('E_VALIDATION')
+    expect(outcome.error?.params.field).toBe('project_id')
+    expect(store.writeError?.code).toBe('E_VALIDATION')
+  })
+})

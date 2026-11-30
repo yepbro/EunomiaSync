@@ -27,6 +27,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, nextTick, provide } from 'vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import { i18n } from '../../i18n'
+import { ipc } from '../../ipc'
 import { formatDateTime, formatDayMonthTime } from '../../date'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
@@ -709,6 +710,35 @@ const mountSeed = (project: Project): VueWrapper =>
 
 const subLine = (wrapper: VueWrapper): string => wrapper.get('.proj-sub').text().trim()
 
+// The raw instant the staged rows carry (DB-002 UTC ISO-8601).
+const SYNCED_AT = '2026-11-19T06:14:00.000Z'
+
+/**
+ * Stages ONE active project row by direct mutation (the §5.7
+ * posture — the mock rows are the tests' world), loads both stores,
+ * and answers the row's identity and display facts. The row starts
+ * from the clean-active base (the generator seeds the §5.7 flags
+ * deterministically; each test states exactly the facts it pins),
+ * then the test's mutate applies. Module-scope since T-177: the D-09
+ * pair's battery stages the same way.
+ */
+const stageProject = async (
+  mutate: (row: MockProjectRow) => void,
+): Promise<{ readonly id: string; readonly name: string; readonly label: string }> => {
+  resetMockState(TINY_PROFILE)
+  const row = mockState().projects.find((candidate) => candidate.state === 'active')
+  if (row === undefined) throw new Error('world has no active project row')
+  row.available = true
+  row.dirty = false
+  row.externalChanged = false
+  row.fileDeleted = false
+  mutate(row)
+  const store = useLibraryStore()
+  const projects = useProjectsStore()
+  await Promise.all([store.load(), projects.load()])
+  return { id: row.id, name: row.name, label: row.label }
+}
+
 describe('the header states tell themselves apart without color (MAIN-028, NFR-020)', () => {
   it('a clean column shows the short last-sync stamp, no icon', () => {
     const wrapper = mountSeed(project())
@@ -785,34 +815,6 @@ describe('the "⋮" anatomy (UI-023, the source-pinned layout facts)', () => {
 })
 
 describe('the served column facts (T-176, D-338): the header renders the store', () => {
-  // The raw instant the staged rows carry (DB-002 UTC ISO-8601).
-  const SYNCED_AT = '2026-11-19T06:14:00.000Z'
-
-  /**
-   * Stages ONE active project row by direct mutation (the §5.7
-   * posture — the mock rows are the tests' world), loads both stores,
-   * and answers the row's identity and display facts. The row starts
-   * from the clean-active base (the generator seeds the §5.7 flags
-   * deterministically; each test states exactly the facts it pins),
-   * then the test's mutate applies.
-   */
-  const stageProject = async (
-    mutate: (row: MockProjectRow) => void,
-  ): Promise<{ readonly id: string; readonly name: string; readonly label: string }> => {
-    resetMockState(TINY_PROFILE)
-    const row = mockState().projects.find((candidate) => candidate.state === 'active')
-    if (row === undefined) throw new Error('world has no active project row')
-    row.available = true
-    row.dirty = false
-    row.externalChanged = false
-    row.fileDeleted = false
-    mutate(row)
-    const store = useLibraryStore()
-    const projects = useProjectsStore()
-    await Promise.all([store.load(), projects.load()])
-    return { id: row.id, name: row.name, label: row.label }
-  }
-
   it("the tooltip names the served project and the store's Intl stamp — never the prop's demo string", async () => {
     const world = await stageProject((row) => {
       row.lastSyncedAt = SYNCED_AT
@@ -1014,5 +1016,217 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     // blind clean stamp.
     expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
     expect(wrapper.find('.proj-sub.st-warn').exists()).toBe(false)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The D-09 unavailable pair (T-177, D-360): Locate… / Archive under  *
+ * the marking — the render guard, the inert demo world, and both     *
+ * flows end-to-end over the REAL mock IPC (the AC oracle: "Locate…   *
+ * вызывает project_relink").                                         *
+ * ------------------------------------------------------------------ */
+
+describe('the D-09 unavailable pair (T-177, D-360)', () => {
+  /** The actions line's two buttons, found by their visible text. */
+  const actionButton = (wrapper: VueWrapper, label: string) => {
+    const button = wrapper.findAll('.proj-action-btn').find((node) => node.text() === label)
+    if (button === undefined) throw new Error(`no "${label}" button on the header`)
+    return button
+  }
+
+  it('an unavailable column renders the pair with the D-09 texts and the project-named accessible names', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.unavailableReason = 'missing'
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(wrapper.find('.proj-actions').exists()).toBe(true)
+    expect(actionButton(wrapper, 'Locate…').text()).toBe('Locate…')
+    expect(actionButton(wrapper, 'Archive').text()).toBe('Archive')
+    // The accessible names carry the SERVED project (multiple columns
+    // must not share a bare "Locate…").
+    expect(actionButton(wrapper, 'Locate…').attributes('aria-label')).toBe(
+      `Locate project folder — ${world.name}`,
+    )
+    expect(actionButton(wrapper, 'Archive').attributes('aria-label')).toBe(
+      `Archive project — ${world.name}`,
+    )
+  })
+
+  it('non-unavailable columns render no actions (the state guard)', async () => {
+    const world = await stageProject((row) => {
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(wrapper.find('.proj-actions').exists()).toBe(false)
+    // The dirty twin: the dot's own state, still no actions.
+    const dirty = await stageProject((row) => {
+      row.dirty = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const dirtyWrapper = mountHeader(BulkHarness, dirty.id).wrapper
+    expect(dirtyWrapper.find('.proj-actions').exists()).toBe(false)
+  })
+
+  it('the demo world renders the pair on an unavailable seed column and the clicks write nothing', async () => {
+    const pick = vi.spyOn(ipc.commands, 'dialogPickFolder')
+    const wrapper = mountSeed({ ...project(), status: 'unavailable' })
+    expect(wrapper.find('.proj-actions').exists()).toBe(true)
+    await actionButton(wrapper, 'Locate…').trigger('click')
+    await actionButton(wrapper, 'Archive').trigger('click')
+    // The unfed guard: no pick ran, no ask opened.
+    expect(pick).not.toHaveBeenCalled()
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+  })
+
+  it('Locate… end-to-end over the REAL mock: pick → project_relink → the reload re-renders clean (the AC oracle)', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.unavailableReason = 'missing'
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectRelink')
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
+
+    await actionButton(wrapper, 'Locate…').trigger('click')
+    // The mock's canned pick rode the wire with the project id; the
+    // committed relink reloaded the store, and the fresh per-read
+    // availability column re-rendered the header clean — the D-09
+    // DoD's visible half. The settle drains the whole pick → send →
+    // reload chain before the wire pins read.
+    await settleUntil(() => !wrapper.find('.proj-actions').exists())
+    expect(wire).toHaveBeenCalledTimes(1)
+    expect(wire.mock.calls[0]?.[0]).toBe(world.id)
+    expect(subLine(wrapper)).toBe(formatDayMonthTime(SYNCED_AT))
+    expect(wrapper.find('.proj-sub.st-off').exists()).toBe(false)
+    expect(projects.byId.get(world.id)?.status).toBe('ok')
+  })
+
+  it('a cancelled pick sends nothing — the column stays unavailable', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.unavailableReason = 'missing'
+    })
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectRelink')
+    const realPick = ipc.commands.dialogPickFolder
+    ipc.commands.dialogPickFolder = () => Promise.resolve(null)
+    try {
+      const { wrapper } = mountHeader(BulkHarness, world.id)
+      await actionButton(wrapper, 'Locate…').trigger('click')
+      await flushPromises()
+      expect(wire).not.toHaveBeenCalled()
+      expect(projects.writeError).toBeNull()
+      expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
+    } finally {
+      ipc.commands.dialogPickFolder = realPick
+    }
+  })
+
+  it('a DB-015 active collision refuses per the contract — the quiet posture holds, the envelope reaches the region', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.unavailableReason = 'missing'
+    })
+    // The TINY world's second row is archived; promoted to active it
+    // becomes the collision's occupier (a fresh read serves it as an
+    // active column — the relink's stale-id gate must not fire).
+    const second = mockState().projects.find((candidate) => candidate.state === 'archived')
+    if (second === undefined) throw new Error('world has no archived row')
+    second.state = 'active'
+    const projects = useProjectsStore()
+    await projects.load()
+    const realPick = ipc.commands.dialogPickFolder
+    ipc.commands.dialogPickFolder = () => Promise.resolve(second.path)
+    try {
+      const { wrapper } = mountHeader(BulkHarness, world.id)
+      await actionButton(wrapper, 'Locate…').trigger('click')
+      await settleUntil(() => projects.writeError !== null)
+      // The refusal names the DB-015 field arm and carries no offer id
+      // (the occupier is active) — the envelope the region alert
+      // renders; the header stayed quiet and unavailable.
+      expect(projects.writeError?.code).toBe('E_VALIDATION')
+      expect(projects.writeError?.params.field).toBe('path')
+      expect(projects.writeError?.params.existing_project_id).toBeUndefined()
+      expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
+    } finally {
+      ipc.commands.dialogPickFolder = realPick
+    }
+  })
+
+  it('Archive… asks through the landed dialog with the served name — no exclusions clause (the wire serves no origin)', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.unavailableReason = 'missing'
+    })
+    const store = useProjectsStore()
+    const archive = vi.spyOn(store, 'archiveProject')
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+
+    await actionButton(wrapper, 'Archive').trigger('click')
+    const line = dialogText(wrapper)
+    expect(line).toContain(`"${world.name}"`)
+    // Reading 5 (D-360): the served ask cannot state the PRJ-017
+    // clause — the wire's projects_list serves no origin — and the
+    // seed prop's demo origin must not leak in.
+    expect(line).not.toContain('exclusions')
+    // The typed-name gate targets the SERVED name (the UI-010 gate).
+    const confirm = wrapper.find('button[value="confirm"]')
+    expect((confirm.element as HTMLButtonElement).disabled).toBe(true)
+    await wrapper.find('input').setValue('not-the-name')
+    expect((confirm.element as HTMLButtonElement).disabled).toBe(true)
+    await wrapper.find('input').setValue(world.name)
+    expect((confirm.element as HTMLButtonElement).disabled).toBe(false)
+
+    // Cancel: the arm drops, nothing sends (the flush lets a broken
+    // guard's late send surface).
+    await clickDialogButton(wrapper, 'cancel')
+    await flushPromises()
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
+    expect(archive).not.toHaveBeenCalled()
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
+  })
+
+  it('the tap-target and focus rules exist at the source (NFR-019, UI-021; the round-1 P3-2 pin)', () => {
+    // happy-dom has no layout: the ≥24px tap target and the visible
+    // focus are source-pinned where they are declared (the ⋮-anatomy
+    // describe's readSource posture — a pin on the declaration guards
+    // the rule itself; the real geometry is the e2e suite's). The
+    // indirection is load-bearing (that describe's comment): a
+    // literal new URL would be statically rewritten by vite.
+    const readSource = (relative: string): string =>
+      readFileSync(new URL(relative, import.meta.url), 'utf8')
+    const css = readSource('./matrix-columns.css')
+    expect(/\.proj-action-btn \{[^}]*min-height: 24px/.test(css)).toBe(true)
+    expect(/\.proj-action-btn:focus-visible \{[^}]*outline: 2px solid currentColor/.test(css)).toBe(
+      true,
+    )
+  })
+
+  it('the confirmed archive sends project_archive and the reload drops the column — the header falls back to the prop', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.unavailableReason = 'missing'
+    })
+    const projects = useProjectsStore()
+    const wire = vi.spyOn(ipc.commands, 'projectArchive')
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+
+    await actionButton(wrapper, 'Archive').trigger('click')
+    await wrapper.find('input').setValue(world.name)
+    await clickDialogButton(wrapper, 'confirm')
+    // The committed archive reloaded the store: the row left the
+    // ACTIVE read, and the header re-renders the seed prop (the D-324
+    // lookup-miss posture — the grid still feeds the id; the matrix
+    // conversion owns the real column set). The settle drains the
+    // send → reload chain before the wire pins read.
+    await settleUntil(() => projects.byId.get(world.id) === undefined)
+    expect(wire).toHaveBeenCalledTimes(1)
+    expect(wire.mock.calls[0]?.[0]).toBe(world.id)
+    expect(wrapper.find('.proj-actions').exists()).toBe(false)
+    expect(wrapper.get('.proj-label').text()).toBe(project().label)
+    expect(subLine(wrapper)).toBe('19 Nov, 09:14')
   })
 })

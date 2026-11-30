@@ -17,7 +17,11 @@
       "dirtyHint": "Unsynced changes — they are written to the project's file on the next sync.",
       "editProject": "Edit project — {project}",
       "previewFile": "Preview file — {project}",
-      "columnActions": "Column actions — {project}"
+      "columnActions": "Column actions — {project}",
+      "locateAction": "Locate…",
+      "archiveAction": "Archive",
+      "locateAria": "Locate project folder — {project}",
+      "archiveAria": "Archive project — {project}"
     },
     "menu": {
       "label": "Column actions",

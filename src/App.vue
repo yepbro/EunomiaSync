@@ -220,18 +220,32 @@ const {
   committing: scanCommitting,
 } = useScanFlow()
 
-// The region facts are PER-FLOW, but the region is ONE: either
-// flow's start clears BOTH facts, so a stale refusal can neither hide
-// the new attempt's own (the v-if chain renders one alert) nor
-// resurrect under it. The wrappers are every entry's bound — the
-// toolbar button, the empty-state pair, the §11.3 shortcut and the
-// MatrixFrame scan emit.
+// The region facts are PER-FLOW, but the region is ONE: either flow's
+// start clears BOTH facts, so a stale refusal can neither hide the
+// new attempt's own (the v-if chain renders one alert) nor resurrect
+// under it. SINCE T-177 the region carries a third producer — the
+// matrix header's project writes (D-360, the store's writeError,
+// rendered first) — and the clearing map is ASYMMETRIC: the add/scan
+// starts clear the matrix write's fact too (the wrappers below), but
+// a matrix write start clears only its own. The residual is honest
+// and accepted (round-2 P3-1): after a matrix refusal has masked a
+// stale add/scan one, a CANCELLED matrix write leaves the region to
+// the older attempt's refusal — it resurfaces because it was never
+// addressed, not because a stale fact survived its own start. The
+// wrappers are every entry's bound — the toolbar button, the
+// empty-state pair, the §11.3 shortcut and the MatrixFrame scan emit.
 const startAddEntry = (): void => {
   scanError.value = null
+  // The region is ONE (D-360 reading 4): the matrix header's project
+  // writes record their refusals in the store's writeError — a flow
+  // start here must not leave a stale one surviving beside or under
+  // this attempt's own fact.
+  projectsStore.writeError = null
   startAddProject()
 }
 const startScanEntry = (): void => {
   addError.value = null
+  projectsStore.writeError = null
   startScan()
 }
 
@@ -564,10 +578,29 @@ watch(library, (rows) => {
          close before a refusal lands; the scan window closes itself
          on its own refusal): a dialog-owned error would render
          through BaseModal's own error region instead, since
-         everything outside a modal is inert. At most one of the three
-         facts shows: every start clears its own fact, one attempt
-         sets at most one. -->
-    <div v-if="addError" class="add-flow-region">
+         everything outside a modal is inert. At most one of the four
+         facts shows, and the matrix write's fact reads FIRST (the
+         round-1 P2-1 fix, T-177): every start clears the fact of the
+         attempt it replaces — the add/scan starts clear the matrix
+         write's too, and a matrix write start clears its own — so an
+         addError/scanError/addWarning can only be set while
+         writeError is null, and the chain's order decides only which
+         STALE fact a fresh refusal hides. writeError first means a
+         fresh Locate/Archive refusal is never masked behind an older
+         add/scan one; the reverse staleness does not exist (any flow
+         start clears writeError). -->
+    <!-- The matrix header's project-write refusals (T-177, D-360
+         reading 4): the projects store records the Locate/Archive
+         envelope — the same region serves it (the refusal arises after
+         the OS picker or the archive ask has closed, so the outside-
+         dialog surface is visible and announced). The DB-015 archived
+         refusal travels whole: params.existing_project_id rides the
+         envelope (the technical-details half); the restore offer is
+         the recorded follow-up. -->
+    <div v-if="projectsStore.writeError" class="add-flow-region">
+      <AppErrorAlert :error="projectsStore.writeError" context-key="projects.matrix.context" />
+    </div>
+    <div v-else-if="addError" class="add-flow-region">
       <AppErrorAlert :error="addError" context-key="projects.add.context" />
     </div>
     <div v-else-if="scanError" class="add-flow-region">

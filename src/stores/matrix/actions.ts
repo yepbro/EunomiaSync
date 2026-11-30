@@ -12,8 +12,9 @@
 // the header bulk pair (`assignAllVisible`/`clearColumn`) with T-184
 // (D-324), the row hide/restore pair (`hide`/`restore`) with T-182
 // (D-334), the heading delete (`heading.deleteHeading`) with T-196
-// (D-341), and the cell custom pair (`openCustomEditor`/
-// `clearCustomText`) with T-188 (D-355).
+// (D-341), the cell custom pair (`openCustomEditor`/
+// `clearCustomText`) with T-188 (D-355), and the header's D-09 pair
+// (`locate`/`archive`) with T-177 (D-360).
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -194,11 +195,30 @@ export interface MatrixHeaderActions {
   clearColumn(projectId: string, instructionIds: readonly string[]): Promise<void>
   /** Moves the column (PRJ-019/020: `projects_reorder`). */
   move(projectId: string, direction: ColumnMoveDirection): void
-  /** "Locate…" — the D-09 action for an unavailable project (a new path
-   * with the `.git` check; `project_relink`). */
-  locate(projectId: string): void
-  /** Archives the project (D-09's other action; `project_archive`). */
-  archive(projectId: string): void
+  /**
+   * "Locate…" — D-09's action for an unavailable project (T-177,
+   * D-360 reading 3): picks a new folder (`dialog_pick_folder` — the
+   * cancel answers null and sends nothing) and sends `project_relink`
+   * with the picked path verbatim (the SEC-003 session gate, the
+   * `.git` root resolution and the DB-015 collision check are the
+   * backend's, D-208's gate order). Answers the settled flow
+   * (Promise<void>); a refused pick or a wire refusal never rejects —
+   * the projects store answers WriteOutcome and records the envelope
+   * for the region alert (the projects family's error idiom), the
+   * quiet posture at the matrix layer.
+   */
+  locate(projectId: string): Promise<void>
+  /**
+   * Archives the project (D-09's other action; §7.10
+   * `project_archive`; T-177, D-360 reading 2). The UI-010
+   * typed-name confirmation lives at the header fragment (the D-334
+   * posture: the caller derives — and asks — this SENDS, the id the
+   * ask-time snapshot); the confirmed result lands here. Answers the
+   * settled send (Promise<void>); a wire refusal never rejects (the
+   * store answers WriteOutcome and records the envelope for the
+   * region alert — the quiet posture, D-314 P2-5).
+   */
+  archive(projectId: string): Promise<void>
 }
 
 /** The one actions object the matrix travels down through. */
@@ -226,10 +246,12 @@ function stub(action: string): never {
  * (T-184) sends `assignments_bulk` for one column, the row's
  * hide/restore pair (T-182) sends `instruction_hide`/`instruction_restore`
  * through the store's folds, the heading's confirmed delete (T-196)
- * sends `heading_delete`, and the cell's custom pair (T-188) opens the
+ * sends `heading_delete`, the cell's custom pair (T-188) opens the
  * app-level editor dialog and sends `assignment_set_custom`'s clear
- * arm; the rest are still unwired shapes whose behavior cards own them
- * (see the module notes).
+ * arm, and the header's D-09 pair (T-177) runs the Locate flow (pick →
+ * `project_relink`) and the confirmed `project_archive` send; the rest
+ * are still unwired shapes whose behavior cards own them (see the
+ * module notes).
  */
 export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions {
   return {
@@ -361,8 +383,26 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
           .assignmentsBulk(instructionIds, [projectId], false, null)
           .then(() => undefined),
       move: () => stub('header.move'),
-      locate: () => stub('header.locate'),
-      archive: () => stub('header.archive'),
+      // The D-09 pair (T-177, D-360 readings 3–4): locate is the add
+      // flow's mirror at the actions layer — the pick first
+      // (`dialog_pick_folder` through the store's seam, nothing sent on
+      // the cancel null), then the `project_relink` send with the
+      // picked path verbatim; archive is the CONFIRMED send (the UI-010
+      // typed-name ask lives at the header fragment — the D-334
+      // posture). The store resolves lazily at fire time (creation
+      // stays possible outside a Pinia scope); a refused pick or a wire
+      // refusal never rejects — the store answers WriteOutcome and
+      // records the envelope for the region alert (the projects
+      // family's idiom; the quiet posture, D-314 P2-5).
+      locate: async (projectId) => {
+        const picked = await useProjectsStore().pickProjectFolder()
+        if (picked === null) return
+        await useProjectsStore().relinkProject(projectId, picked)
+      },
+      archive: (projectId) =>
+        useProjectsStore()
+          .archiveProject(projectId)
+          .then(() => undefined),
     },
   }
 }

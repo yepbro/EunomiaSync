@@ -713,6 +713,64 @@ directory it created — `sudo rm -rf
 ownership is exactly what the warning names — if the machine should
 stay clean. The user's own data directory is untouched.
 
+## 12. The unavailable project's Locate… and Archive actions on a real OS (any OS)
+
+Source: D-09's action half, §11.2's unavailable row, UI-010, UI-011,
+DB-015; §7.10 `project_relink`/`project_archive` (D-208's gate order).
+Landed since T-177 (D-360). The unit suite drives the REAL mock IPC
+but cannot reach the parts that only exist against a machine: the OS
+folder picker's modality and cancel, the SEC-003 session gate over a
+real pick, the `.git` root resolution on a moved repository, and the
+region alert's live rendering of the wire envelopes.
+
+Pending: the matrix conversion (T-212) — the header actions are live
+through the served column ids, and the shell still renders the DEV
+seed, whose columns carry no ids; the store half and the flows are
+component-tested (D-360's record), this entry runs when real columns
+feed the grid.
+
+**Prepare.** Two throwaway repos (`rA`, `rB`, each a Git repository
+with at least one subfolder), both tracked as columns, and the app
+running. (Step 7's archived-collision arm needs one archived project:
+step 6 produces it.)
+
+**Do.**
+
+1. Move `rA`'s folder elsewhere (or rename it): the column marks the
+   project unavailable — the circle-slash icon with the visible
+   "unavailable" text, and the two actions "Locate…" / "Archive"
+   render under the marking (D-09; the state is told apart without
+   color — NFR-020).
+2. Press "Locate…" and cancel the OS picker: nothing is sent, the
+   column stays unavailable, the region shows no error.
+3. Press "Locate…" again and pick a non-Git folder: the region alert
+   answers `E_NOT_A_REPO` with the pick-the-repository-root advice
+   (§10), the column stays unavailable, the sync skips the project.
+4. Press "Locate…" and pick a SUBFOLDER inside `rA`'s new location:
+   the relink resolves the repository root (D-208 point 2) — the
+   settings window's Path row reads the repo root, not the picked
+   subfolder; the column re-renders available (the marking and the
+   actions are gone; the clean stamp or the dirty state returns), and
+   the assignments survived.
+5. Press "Locate…" and pick `rB`'s path (an ACTIVE project's folder):
+   the region alert refuses with the DB-015 validation envelope
+   (field `path`), nothing moved.
+6. Archive `rB` through the header action (the typed-name ask): the
+   confirmation states the spec's facts, the confirm stays disabled
+   until the exact name is typed; after the confirm the column leaves
+   the matrix.
+7. With `rB` archived, Locate `rA` onto `rB`'s old path: the refusal
+   now carries the archived arm — the envelope's technical details
+   show `existing_project_id` (the restore offer's recorded
+   follow-up consumes it later; today the class-only reason is the
+   visible text).
+
+**Pass.** Every step behaves as stated (D-09's flow, §7.10's gates);
+the refusal envelopes render in the ONE region alert with the §10
+advice rows (UI-011); the successful relink's recovery is visible in
+the header without any color-only signal (NFR-020); no step leaves a
+stale error showing once a new attempt starts.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

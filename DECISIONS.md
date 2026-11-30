@@ -58058,6 +58058,223 @@ REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
   envelope parity the card requires (unknown, or archived AND
   readable) holds exactly.
 
+### D-360 — T-177: the unavailable project's header actions go live — the Locate…/Archive pair rides the header under the D-09 marking (ask at the fragment, send through the ONE actions object, the store's wire relays with the region-envelope refusal surface) — 2026-11-30
+
+The card: D-09's actions for an unavailable project — "Locate…" (a new
+path with the `.git` check) and "Archive" — on the matrix column
+header (§11.2's unavailable row, MAIN-028). The DISPLAY half landed
+with T-176/D-338 (the circle-slash icon + the "unavailable" text, the
+seed and served worlds' state battery — the AC's "state distinguishable
+without color" is that battery's, re-pinned here); the DELTA is the
+pair of actions and their flows. The backend contract is landed
+(T-110/D-208; the wire's `projectRelink(projectId, path)` /
+`projectArchive(projectId)`, src/bindings.ts:573/435) and the mock
+models its refusal vocabulary (the SEC-003 empty-path arm, the DB-015
+pair with the archived arm's `existing_project_id`, the stale-id
+refusal; the `.git` root walk and the `E_SYNC_RUNNING` flag are the
+mock's own documented non-modelled halves).
+
+Readings (rule 1, pinned before the code):
+
+1. **The actions' home is the header, inline under the unavailable
+   marking — not the "⋮" menu.** D-09's sentence binds the actions to
+   the marking itself ("is marked with an icon and text. Actions: …"),
+   and the frozen mock-up has no unavailable-actions rendering to
+   inherit (the spec wins; a recorded deviation of the D-125/D-203
+   class). The menu alternative was declined on blast radius, not
+   taste: availability-conditional items would carry the column's
+   status through the floating-owner payload (`floating.ts`'s state
+   type, ColumnMenu's props, the host) — landed files this card need
+   not touch — while an inline `.proj-actions` line keeps the delta in
+   the card's own files. The line renders when the column's status is
+   `unavailable`, in BOTH worlds: the buttons are live with the served
+   id (the T-184 served-seam posture) and inert unfed (the demo
+   world's recorded posture — the click writes nothing).
+2. **The ask lives at the header fragment; the send lives in the
+   actions object (the D-334 posture, T-182/T-196/T-188's confirmed
+   sends).** The archive confirmation is UI-010's typed-name ask, and
+   every confirmed destructive send in the matrix mounts its ask at
+   the flow owner locally (HideInstructionDialog, CustomDeleteDialog,
+   BulkConfirmDialog) and sends through `MatrixActions`. So:
+   ArchiveProjectDialog is NOT registered as an app-dialog kind; the
+   header mounts it through its own `useDialog` (the BulkConfirmDialog
+   posture — BaseModal is a native top-layer dialog, the grid-header
+   mount point is position-safe), snapshots the ask-time project id
+   (confirm-what-you-saw), and the confirmed `'archive'` result calls
+   `header.archive(projectId)`. The dialogs owner
+   `createMatrixActions` already takes (T-188) stays the library
+   editor's — locate/archive need no window through it. The ask's
+   payload builds from the SERVED column's name (identity by id; a
+   missing column is the inert arm — the ask does not open, the stale
+   id would refuse on the wire anyway).
+3. **The Locate flow is the add flow's mirror at the actions layer:
+   pick → send, cancel sends nothing.** `header.locate(projectId)`
+   calls `dialog_pick_folder` (nothing on cancel — the real dialog's
+   own shape), then sends `project_relink` with the picked path
+   verbatim: the SEC-003 session gate, the `.git` root resolution and
+   the DB-015 collision check are the backend's (D-208's gate order);
+   the frontend never pre-validates. The pick rides the projects
+   store's `pickProjectFolder` seam so the actions module keeps its
+   stores-only imports (the add flow calls the wire from its
+   composable; the matrix's flow layer is the actions object, whose
+   wire contact stays behind the store): the seam answers null on the
+   cancel AND on a refused pick (the envelope is recorded for the
+   region surface — the caller needs no second channel). Both commands
+   are idempotent by contract (D-208 point 3's converging re-send; the
+   archive's archived-row re-send), so a double start converges; a
+   plain re-entry latch guards the pick window (no reactive state —
+   the floating-owner structural needle's recorded plain-variable
+   class).
+4. **The store gains the two wire relays modeled on the library's
+   WriteOutcome family, and the refusal surface is the projects
+   family's own error idiom.** `relinkProject(projectId, path)` /
+   `archiveProject(projectId)` answer `WriteOutcome` (never reject —
+   the D-314 P2-5 quiet posture at the matrix layer), and on a
+   committed write reload through `projects_list` (the read is the
+   truth — the D-09 DoD's visible half lands through the reload's
+   fresh per-read availability column, never through a written
+   verdict, D-208 point 7). The failed write's envelope records into
+   the store's `writeError` (the `loadError` twin: a contract-holding
+   §7.10 envelope only; a non-envelope rejection is a wiring bug, not
+   a presentable error), and App.vue renders it in the ONE flows'
+   region alert (the add/scan arms' chain — "the region facts are
+   PER-FLOW, but the region is ONE"): each write start clears
+   `writeError` (the add flow's own region rule), and the add/scan
+   starts clear it too. The DB-015 archived refusal travels whole —
+   `params.existing_project_id` rides the envelope the alert renders
+   (the technical-details half shows it); the restore OFFER (the add
+   flow's RestoreProjectDialog posture needs a name the class-only
+   refusal deliberately does not carry, rule 8) is the recorded
+   follow-up, not this card's surface.
+5. **The archive ask's `origin` is omitted by this flow, and the
+   payload member goes optional.** The wire's `projects_list` serves
+   no `added_via` (the `ProjectColumnEntry` fact), the store's
+   `ProjectColumn` carries none, and the seed prop's origin is demo
+   data that must not leak into a live ask (the D-338 reading-8
+   principle). A served scan-born project's ask therefore cannot state
+   the PRJ-017 exclusions clause — an honest gap, recorded: the ask's
+   origin read (a `project_get` prefill, the settings modal's landed
+   per-entity read) is a follow-up. `ArchiveProjectPayload.origin`
+   becomes optional (absent = no clause; the seed showcase and the
+   dialog spec keep passing it).
+6. **The seed world's buttons render and stay inert.** The
+   status-conditional render covers both worlds (the T-184 menu-items
+   posture); without the served id the click writes nothing (reading
+   1's inert arm), pinned by the battery.
+
+The texts: visible `Locate…` / `Archive` (D-09's exact names), the
+aria-labels naming the project (the house button pattern — multiple
+columns must not share a bare "Locate…"), new keys under
+`matrix.header`. The pair's styling lands in matrix-columns.css (≥24px
+tap targets, NFR-019; visible focus, UI-021). The tests follow with
+the implementation; the mutation battery and the review rounds append
+below.
+
+**A wording correction (the round-1 P3-3a).** Reading 1's parenthetical
+"the AC's 'state distinguishable without color' is that battery's,
+re-pinned here" overstates: the without-color battery (the five texts'
+pairwise-distinctness, the per-state icon markers, seed and served
+worlds) is T-176/D-338's UNCHANGED base coverage — this commit adds no
+new pin for it and re-pins nothing. The card's AC is answered by that
+landed battery (the unavailable row's circle-slash + its own visible
+text); the honest sentence is: the display half's AC coverage is the
+D-338 battery, unchanged here.
+
+**The implementation's mutation battery M1–M7** (each applied to the
+implementation, the named pin red, the restore verified byte-identical
+via cmp against the snapshot):
+
+- M1 — the locate cancel arm dropped (`picked === null` →
+  `picked === undefined`, the null rides the send) → reds exactly the
+  cancel pins: actions.spec's "locate sends nothing on a cancelled
+  pick" and the header battery's "a cancelled pick sends nothing"
+  (the DB-015 header pin reds with them — the null path collides with
+  nothing and the send happens).
+- M2 — the header's status guard dropped (`v-if` on the pair → true)
+  → reds exactly "non-unavailable columns render no actions (the
+  state guard)" plus the two render pins that observe the pair's
+  absence after a flow (the end-to-end and confirmed-archive
+  settles).
+- M3 — the ask leaks the seed prop's name (`column.name` →
+  `props.project.name`) → reds exactly the ask pin (the served-name
+  containment fires).
+- M4 — the ask's result guard dropped (sends on every close) → reds
+  exactly the ask pin's cancel arm (archive called after 'cancel').
+- M5 — archiveProject's committed-write reload dropped → reds exactly
+  "archiveProject sends project_archive and the reload drops the row"
+  and the header's confirmed-archive settle (the column never
+  leaves).
+- M6 — relinkProject's flow-start `writeError` clear dropped → reds
+  exactly "every flow start clears the previous attempt's envelope"
+  (the converging-relink leg).
+- M7 — the archive action no-ops → reds exactly "archive sends
+  archiveProject(projectId) — the confirmed send".
+
+**REVIEW ROUND 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 1×P2, 3×P3; the reviewer verified the tree clean,
+HEAD exactly one commit above c8efc36, the frozen zones untouched,
+re-ran the four checks green (85 files / 2246 tests), audited the
+battery with its OWN seven probes M1–M7 (all red at the named pins,
+restores cmp-verified) and challenged the dialogs-owner reading —
+accepted: the local ask + the ONE actions object is the in-family
+pattern; report /tmp/opencode/reviews/t-177/round-1.md).
+DISPOSITIONS:
+
+- **P2-1 TAKEN** — the region chain reordered: the projects store's
+  writeError arm reads FIRST (before addError/scanError/addWarning),
+  so a fresh Locate/Archive refusal is never masked behind a stale
+  add/scan one. Safe by the clearing map (stated in the region
+  comment now): every add/scan start clears writeError, every write
+  start clears it too, so an add/scan/warning fact can only be set
+  while writeError is null — the chain order decides only which STALE
+  fact a fresh refusal hides, and the writeError-first order always
+  favors the newer project fact. The crossing test landed: a refused
+  add on screen, then a matrix refusal — the region reads the matrix
+  envelope, never the add one.
+- **P3-1 TAKEN** — the region comment now states the four-fact map
+  (which start clears which fact) instead of the stale "three facts".
+- **P3-2 TAKEN** — the pair's CSS facts source-pinned in the header
+  battery (the ⋮-anatomy readSource posture): the ≥24px min-height
+  (NFR-019) and the focus-visible outline (UI-021) are pinned where
+  matrix-columns.css declares them.
+- **P3-3 TAKEN (both halves)** — the reading-1 wording corrected
+  (above); the promised mutation-battery appendix landed (above).
+
+The round-1 fix tree re-ran the full checks chain; the exit codes
+land in the amended commit message. Round 2 appends by amend.
+**REVIEW ROUND 2** (the brief's second model opencode-go/hy4-flash-free
+answered "Model unavailable" — retried once, same (the transcript kept
+at /tmp/opencode/reviews/t-177/round-2-model-unavailable.log) — so the
+fallback chain landed on zai-coding-plan/glm-5.3#max, the D-355
+precedent; ACCEPT — 0×P0, 0×P1, 0×P2, 1×P3; the reviewer verified all
+four round-1 dispositions landed and are correct (the P2-1 chain order
+traced through every entry binding, and RE-FALSIFIED with its own
+probe: inverting the chain reddened exactly the crossing test), the
+frozen zones untouched, re-ran the checks (one load-artifact timeout
+in the untouched MatrixGrid.spec at load ~4–7.6, the file standalone
+76/76 green, the clean full re-run 2248/2248 — the recorded
+D-339/D-347 class) and audited the battery with three independent
+probes R1–R3 (all red at exactly the named pins, restores
+cmp-verified); report /tmp/opencode/reviews/t-177/round-2.md).
+DISPOSITIONS:
+
+- **P3-1 TAKEN (a comment-only fix)** — the region's retained
+  "clears BOTH facts … nor resurrect under it" sentence over-scoped:
+  the clearing map is asymmetric since T-177 (the add/scan starts
+  clear the matrix write's fact too; a matrix write start clears only
+  its own), so after a matrix refusal has masked a stale add/scan
+  one, a CANCELLED matrix write leaves the region to the older
+  attempt's refusal — it resurfaces because it was never addressed,
+  not because a stale fact survived its own start. The sentence now
+  states the asymmetry and records the accepted residual (App.vue's
+  region-facts comment). Latent until T-212 feeds ids, as the
+  reviewer noted; no behavior change, the crossing test unchanged.
+
+No third round per the house rule; no open findings. (T-177, D-360 —
+the record is closed.)
+
+Review rounds append to this entry and the commit message by amend.
+
 ### D-362 — T-410: the DEV-gallery root-warning screen — both arms of the launch fact over a forced-true fixture, the dev-facing strings are new gallery keys while the banner's copy stays the existing key, and no showcase spec per the neighbors' practice — 2026-11-30
 
 Sources: card T-410 (the D-266 reading 3 follow-up candidate);

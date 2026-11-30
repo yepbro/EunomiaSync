@@ -1,8 +1,11 @@
 import { describe, expect, it, afterEach, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mountApp, unmountAllAppShells } from './mount-app'
 import { ipc } from './ipc'
 import { formatDateTime } from './date'
 import { mockState, resetMockState } from './ipc/mock/state'
+import { mockAppError } from './ipc/mock/errors'
+import { useProjectsStore } from './stores/projects/store'
 import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
 import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
 
@@ -448,6 +451,81 @@ describe("App — the flows' region precedence (one region, both facts cleared p
       ipc.commands.dialogPickFolder = realPick
       ipc.commands.projectAddManual = realAdd
       ipc.commands.scanStart = realStart
+    }
+  })
+
+  it('a matrix-header project-write refusal shows in the region, and an add start clears it (T-177, D-360)', async () => {
+    // The header's flow layer is inert in this seed-fed shell (the
+    // grid feeds no served ids yet — T-212's), so the pin drives the
+    // store's region fact directly (the mount's own pinia instance —
+    // the harness's T-177 option) and asserts the ARM: the store's
+    // writeError renders through the ONE region alert, and a flow
+    // start clears it like every other region fact. The add attempt
+    // itself refuses deterministically, so the region's flip is
+    // pinned regardless of the accumulated mock state.
+    const realPick = ipc.commands.dialogPickFolder
+    const realAdd = ipc.commands.projectAddManual
+    ipc.commands.dialogPickFolder = () => Promise.resolve('/home/dev/repos/region-pin')
+    ipc.commands.projectAddManual = () =>
+      Promise.reject(envelope('E_PROJECT_UNAVAILABLE', 'errors.project_unavailable'))
+    try {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const projects = useProjectsStore()
+      const shell = await mountApp({ attach: true, pinia })
+      attached.push(shell)
+      projects.writeError = mockAppError('E_NOT_A_REPO', 'errors.not_a_repo')
+      await flushPromises()
+      expect(shell.get('.add-flow-region').text()).toContain('not a Git repository')
+      // An add start clears the stale matrix refusal (the region is
+      // ONE): the region flips to the add attempt's own refusal —
+      // never the matrix envelope beside or under it.
+      const add = shell.findAll('header.toolbar button').find((b) => b.text() === '+ Add project')
+      expect(add, 'the toolbar Add-project button must exist').toBeDefined()
+      await add!.trigger('click')
+      await flushPromises()
+      expect(shell.get('.add-flow-region').text()).toContain('cannot be reached')
+      expect(shell.get('.add-flow-region').text()).not.toContain('not a Git repository')
+      expect(projects.writeError).toBeNull()
+    } finally {
+      ipc.commands.dialogPickFolder = realPick
+      ipc.commands.projectAddManual = realAdd
+    }
+  })
+
+  it('a fresh matrix refusal reads FIRST: it is not masked behind a stale add refusal (round-1 P2-1, T-177)', async () => {
+    // The crossing arm of the region rule: an add refusal is on
+    // screen (it clears only at the next add start), the user then
+    // runs a matrix write and it refuses — the region must flip to
+    // the NEWER fact. The writeError arm reads first in the chain,
+    // and every flow start clears writeError, so the order cannot
+    // strand the fresh refusal behind the stale one.
+    const realPick = ipc.commands.dialogPickFolder
+    const realAdd = ipc.commands.projectAddManual
+    ipc.commands.dialogPickFolder = () => Promise.resolve('/home/dev/repos/region-pin')
+    ipc.commands.projectAddManual = () =>
+      Promise.reject(envelope('E_PROJECT_UNAVAILABLE', 'errors.project_unavailable'))
+    try {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const projects = useProjectsStore()
+      const shell = await mountApp({ attach: true, pinia })
+      attached.push(shell)
+      const add = shell.findAll('header.toolbar button').find((b) => b.text() === '+ Add project')
+      expect(add, 'the toolbar Add-project button must exist').toBeDefined()
+      await add!.trigger('click')
+      await flushPromises()
+      expect(shell.get('.add-flow-region').text()).toContain('cannot be reached')
+      // The matrix write refuses afterwards: the fresh envelope wins
+      // the region — the stale add error hides behind it, never the
+      // reverse.
+      projects.writeError = mockAppError('E_NOT_A_REPO', 'errors.not_a_repo')
+      await flushPromises()
+      expect(shell.get('.add-flow-region').text()).toContain('not a Git repository')
+      expect(shell.get('.add-flow-region').text()).not.toContain('cannot be reached')
+    } finally {
+      ipc.commands.dialogPickFolder = realPick
+      ipc.commands.projectAddManual = realAdd
     }
   })
 })

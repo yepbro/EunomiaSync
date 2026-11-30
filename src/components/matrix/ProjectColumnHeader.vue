@@ -44,6 +44,21 @@
 // unsynced-changes tooltip. The "⋮" is pinned to the cell's right edge
 // by css (UI-023) — the same spot in every column regardless of the
 // label width.
+// THE D-09 UNAVAILABLE PAIR (T-177, D-360): the Locate…/Archive
+// actions render under the unavailable marking (reading 1 — the
+// actions belong to the marking; the frozen mock-up has no such
+// rendering, the spec wins), live with the served id and inert unfed
+// (the T-184 posture). Locate is the add flow's mirror: the pick
+// (`dialog_pick_folder` through the store's seam) then the
+// `project_relink` send — nothing sent on the cancel null; the gates
+// (SEC-003, the `.git` root, DB-015) are the backend's. Archive is
+// UI-010's typed-name ask THROUGH the landed ArchiveProjectDialog,
+// mounted at this header root (the BulkConfirmDialog posture —
+// reading 2: the ask lives at the fragment, the confirmed send rides
+// `header.archive`); the ask-time id is the snapshot the send carries
+// (confirm-what-you-saw, the pendingBulk discipline). Refusals stay
+// quiet here: the store records the envelope for the ONE region alert
+// (D-360 reading 4) — the matrix layer never rejects on one.
 // CONTAINER-AGNOSTIC: props in, one header cell out — no DOM-order
 // traversal. SINCE T-169 the header renders the grid's header cell —
 // a `div[role="columnheader"]`, the ARIA-grid twin of the old `<th>`
@@ -55,6 +70,11 @@ import { computed, inject, useTemplateRef, watch, type CSSProperties } from 'vue
 import { useI18n } from 'vue-i18n'
 import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
 import BulkConfirmDialog from './BulkConfirmDialog.vue'
+import ArchiveProjectDialog from '../projects/ArchiveProjectDialog.vue'
+import type {
+  ArchiveProjectPayload,
+  ArchiveProjectResult,
+} from '../projects/ArchiveProjectDialog.vue'
 import type { BulkConfirmPayload, BulkConfirmResult } from './BulkConfirmDialog.vue'
 import {
   BULK_CONFIRM_THRESHOLD,
@@ -287,6 +307,74 @@ watch(
     pendingBulk = null
     if (pending === null || confirmDialog.result !== 'continue') return
     void runBulk(pending.action, pending.ids)
+  },
+)
+
+// --- The D-09 unavailable pair (T-177, D-360): live exactly when the
+// --- served id is carried; unfed, the clicks write nothing (the
+// --- T-184 posture).
+
+/**
+ * The Locate flow's re-entry latch (reading 3): a plain variable —
+ * the floating-owner structural needle's recorded plain-mutable
+ * class; both commands are idempotent by contract (D-208 point 3, the
+ * archived re-send), so the latch guards the pick window's double
+ * start, not correctness. The ask's send window needs no latch: the
+ * close watch fires once.
+ */
+let locateInFlight = false
+
+/** The Locate arm: pick, then send — the cancel null sends nothing. */
+const startLocate = (): void => {
+  const projectId = props.projectId
+  if (projectId === undefined || actions === undefined) return
+  if (locateInFlight) return
+  locateInFlight = true
+  // The flow never rejects by contract (the store answers WriteOutcome
+  // and records the envelope); the void is the fire-and-forget posture.
+  void actions.header.locate(projectId).finally(() => {
+    locateInFlight = false
+  })
+}
+
+/**
+ * The archive ask (reading 2): the flow's OWN dialog state, mounted
+ * `v-if` at this header's root while open (the BulkConfirmDialog
+ * posture — BaseModal is a native top-layer dialog). The ask builds
+ * from the SERVED column's name (identity by id); a missing column is
+ * the inert arm — the ask does not open. The payload carries no
+ * origin: the wire serves none (reading 5), and the seed prop's is
+ * demo data (the D-338 reading-8 principle).
+ */
+const archiveAsk = useDialog<ArchiveProjectPayload, ArchiveProjectResult>()
+
+/**
+ * The arm the open ask stands over — the ask-time id snapshot
+ * (confirm-what-you-saw): the confirmed send carries exactly it, even
+ * if the prop rebinds while the window is open. A plain variable on
+ * purpose (the pendingBulk discipline).
+ */
+let pendingArchiveId: string | null = null
+
+const startArchive = (): void => {
+  const projectId = props.projectId
+  if (projectId === undefined || actions === undefined) return
+  const column = servedColumn.value
+  if (column === undefined) return
+  pendingArchiveId = projectId
+  archiveAsk.show({ projectName: column.name })
+}
+
+// The ask's answer: 'archive' sends the snapshot; 'cancel'/'close'
+// drop it and clear the arm (the T-182 hide-ask shape).
+watch(
+  () => archiveAsk.open,
+  (open) => {
+    if (open) return
+    const id = pendingArchiveId
+    pendingArchiveId = null
+    if (id === null || archiveAsk.result !== 'archive' || actions === undefined) return
+    void actions.header.archive(id)
   },
 )
 
@@ -559,6 +647,32 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
       </svg>
       {{ statusText }}
     </span>
+    <!-- The D-09 unavailable pair (T-177): Locate… and Archive under
+         the marking (D-360 reading 1). Live with the served id; in the
+         demo world the clicks write nothing (the T-184 posture). The
+         visible texts are D-09's own words; the accessible names carry
+         the project (multiple columns must not share a bare
+         "Locate…"). -->
+    <span v-if="view.status === 'unavailable'" class="proj-actions">
+      <button
+        type="button"
+        class="proj-action-btn"
+        :title="t('matrix.header.locateAria', { project: view.name })"
+        :aria-label="t('matrix.header.locateAria', { project: view.name })"
+        @click="startLocate()"
+      >
+        {{ t('matrix.header.locateAction') }}
+      </button>
+      <button
+        type="button"
+        class="proj-action-btn"
+        :title="t('matrix.header.archiveAria', { project: view.name })"
+        :aria-label="t('matrix.header.archiveAria', { project: view.name })"
+        @click="startArchive()"
+      >
+        {{ t('matrix.header.archiveAction') }}
+      </button>
+    </span>
     <!-- Bare-mount fallback (D-294 reading 3, the script comment): a
          provided header renders nothing here — the grid's host does. -->
     <MatrixFloatingLayer v-if="bareHost && menuOpen" />
@@ -567,5 +681,10 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
          BaseModal is a native top-layer <dialog> — the grid-header
          mount point is position-safe. -->
     <BulkConfirmDialog v-if="confirmDialog.open" :dialog="confirmDialog" />
+    <!-- The archive ask (T-177, UI-010, reading 2): the landed
+         ArchiveProjectDialog through this header's own dialog state —
+         the confirmed 'archive' result sends header.archive with the
+         ask-time id snapshot (the watch above). -->
+    <ArchiveProjectDialog v-if="archiveAsk.open" :dialog="archiveAsk" />
   </div>
 </template>

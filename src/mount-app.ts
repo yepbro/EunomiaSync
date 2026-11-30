@@ -57,14 +57,20 @@ export function unmountAllAppShells(): void {
  * default: the older shell specs assert DOM shape only, and an
  * attached tree they never unmount would accumulate in document.body.
  */
-export async function mountApp(options: { attach?: boolean } = {}): Promise<VueWrapper> {
+export async function mountApp(
+  options: { attach?: boolean; pinia?: ReturnType<typeof createPinia> } = {},
+): Promise<VueWrapper> {
   await import('./dev/seed')
   // Pinia joins the plugins since T-157: the shell's manual-add flow
   // consumes the projects store (the refresh seam), which needs the
   // app-level instance — production main.ts installs it the same way.
+  // `options.pinia` (T-177): a spec that must reach INTO the app's
+  // stores passes its own instance — setActivePinia(instance) before
+  // the mount makes useProjectsStore() in the test resolve the same
+  // store the mounted shell uses.
   const wrapper = mount(App, {
     attachTo: options.attach === true ? document.body : undefined,
-    global: { plugins: [i18n, createPinia()] },
+    global: { plugins: [i18n, options.pinia ?? createPinia()] },
   })
   liveShells.push(wrapper)
   await flushPromises()

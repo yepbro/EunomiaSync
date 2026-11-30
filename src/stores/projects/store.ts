@@ -94,6 +94,17 @@ function asAppErrorWire(value: unknown): AppErrorWire | null {
     : null
 }
 
+/**
+ * A write command's outcome, as the calling card consumes it — the
+ * library store's `WriteOutcome` twin (the fourth copied shape of the
+ * same family; the domains stay decoupled, the stores share only the
+ * posture): `{ ok: true }` on a committed write, the §7.10 envelope
+ * (or null — a non-envelope rejection is a wiring bug, not a
+ * presentable error) otherwise.
+ */
+export type WriteOutcome =
+  { readonly ok: true } | { readonly ok: false; readonly error: AppErrorWire | null }
+
 /** The projects store: call `useProjectsStore()` inside a Pinia scope. */
 export const useProjectsStore = defineStore('projects', () => {
   /** The active columns, in wire order (`sort_order`, ALG-001). */
@@ -104,6 +115,16 @@ export const useProjectsStore = defineStore('projects', () => {
   const loadError = ref<AppErrorWire | null>(null)
   /** A read failed — set even when the rejection was not an envelope. */
   const loadFailed = ref(false)
+  /**
+   * The failed write's §7.10 envelope, when the contract held — the
+   * `loadError` twin for the write family (T-177's Locate/Archive
+   * relays). The surface is the region alert (App.vue's flows region,
+   * the add/scan flows' idiom): each write start clears the ref (the
+   * previous attempt's error stops showing the moment the user asks
+   * again), so a stale refusal can neither hide the new attempt's own
+   * nor resurrect under it.
+   */
+  const writeError = ref<AppErrorWire | null>(null)
   /**
    * While a read is in flight, event diffs buffer instead of folding
    * (an event is newer than the snapshot being installed — see
@@ -249,6 +270,84 @@ export const useProjectsStore = defineStore('projects', () => {
   let unlisten: (() => void) | null = null
 
   /**
+   * `dialog_pick_folder` for the header's Locate flow (T-177, D-09):
+   * the picked path, or null. The dialog's cancel answers null (the
+   * wire's own "nothing on cancel" shape) AND so does a refused pick —
+   * the pick is a Result command too (the canonicalize race answers
+   * `E_PROJECT_UNAVAILABLE`, the encoding gate its own code), and its
+   * contract-holding envelope is recorded into `writeError` for the
+   * region alert before the null returns, so the caller needs no
+   * second channel to tell "the user cancelled" from "the pick
+   * refused" (the alert renders the latter). A rejection that is not
+   * an envelope records nothing (a wiring bug, the loadError
+   * posture). The pick is the Locate flow's first contact, so it is a
+   * flow start too: the previous attempt's envelope clears first (the
+   * add flow's region rule).
+   */
+  async function pickProjectFolder(): Promise<string | null> {
+    // A flow start (the add flow's region rule): the previous
+    // attempt's error stops showing the moment the user asks again —
+    // a cancelled pick leaves the region empty, not stale.
+    writeError.value = null
+    try {
+      return await ipc.commands.dialogPickFolder()
+    } catch (caught: unknown) {
+      writeError.value = asAppErrorWire(caught)
+      return null
+    }
+  }
+
+  /**
+   * `project_relink` (§7.10, T-110/D-208 — D-09's "Locate…"): re-points
+   * the project with this id at the picked path. The gate order is the
+   * backend's own (SYS-005, the SEC-003 session gate, the `.git` root
+   * resolution, the DB-015 collision check) — the store is the relay,
+   * it pre-validates nothing. A committed write reloads through
+   * `projects_list` (the read is the truth): the fresh per-read
+   * availability column re-derives the verdict over the new path, so
+   * the D-09 DoD's "available again" lands through the reload, never
+   * through a written verdict (D-208 point 7). A refusal answers the
+   * envelope in the outcome AND records it into `writeError` (the
+   * region alert); the DB-015 archived arm carries
+   * `params.existing_project_id` — `project_restore`'s own input, the
+   * offer's recorded follow-up. Each call is a flow start: the
+   * previous attempt's envelope clears first.
+   */
+  async function relinkProject(projectId: string, path: string): Promise<WriteOutcome> {
+    writeError.value = null
+    try {
+      await ipc.commands.projectRelink(projectId, path)
+    } catch (caught: unknown) {
+      writeError.value = asAppErrorWire(caught)
+      return { ok: false, error: writeError.value }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
+   * `project_archive` (§7.10, T-108/D-194): archives the project with
+   * this id. The UI-010 confirmation lives at the caller (the header
+   * fragment's ask — the D-334 posture), this is the confirmed send.
+   * The posture is `relinkProject`'s: the relay pre-validates nothing,
+   * a committed write reloads (the archived row leaves the ACTIVE
+   * read — the matrix's own list), a refusal records the envelope and
+   * answers it quietly, and the previous attempt's envelope clears at
+   * the start.
+   */
+  async function archiveProject(projectId: string): Promise<WriteOutcome> {
+    writeError.value = null
+    try {
+      await ipc.commands.projectArchive(projectId)
+    } catch (caught: unknown) {
+      writeError.value = asAppErrorWire(caught)
+      return { ok: false, error: writeError.value }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
    * Subscribes the store to the availability event through the given
    * seam. A second call replaces the previous subscription (the old
    * handle is stopped first — one listener at a time).
@@ -292,10 +391,14 @@ export const useProjectsStore = defineStore('projects', () => {
     loaded,
     loadError,
     loadFailed,
+    writeError,
     byId,
     load,
     applyAvailability,
     applyFileChange,
+    pickProjectFolder,
+    relinkProject,
+    archiveProject,
     watchAvailability,
     stopAvailabilityWatching,
     watchFileChanges,

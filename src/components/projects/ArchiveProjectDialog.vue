@@ -12,8 +12,14 @@ export type ArchiveProjectPayload = {
    * the renderer's trimmed, fail-closed machinery. */
   readonly projectName: string
   /** The project's origin — a scan-found project's line gains the
-   * exclusions clause (PRJ-017). */
-  readonly origin: ProjectOrigin
+   * exclusions clause (PRJ-017). OPTIONAL since T-177/D-360 reading 5:
+   * the wire's `projects_list` serves no `added_via` (the
+   * `ProjectColumnEntry` fact), so the matrix header's ask — the
+   * unavailable project's Archive action — cannot state the clause and
+   * omits the member (the seed prop's origin is demo data that must
+   * not leak into a live ask); absent means no clause. The ask's own
+   * origin read (a `project_get` prefill) is the recorded follow-up. */
+  readonly origin?: ProjectOrigin
 }
 export type ArchiveProjectResult = 'cancel' | 'archive' | 'close'
 </script>

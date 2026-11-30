@@ -182,6 +182,9 @@
       "text": "\"{path}\" will be removed from the excluded paths. The path will be found by the scan again, and its projects can be added as usual.",
       "cancel": "Cancel",
       "confirm": "Remove"
+    },
+    "matrix": {
+      "context": "A project action from the matrix header"
     }
   }
 }

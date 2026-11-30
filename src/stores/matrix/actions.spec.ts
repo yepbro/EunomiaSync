@@ -23,6 +23,8 @@ import {
 } from './actions'
 import { useLibraryStore } from '../library/store'
 import { useProjectsStore } from '../projects/store'
+import { ipc } from '../../ipc'
+import { mockAppError } from '../../ipc/mock/errors'
 import { mockState, resetMockState } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
@@ -85,13 +87,13 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
 /** The actions whose behavior cards landed (T-173's toggle pair, D-314;
  *  T-184's column bulk pair, D-324; T-182's row hide/restore pair,
  *  D-334; T-196's heading delete, D-341; T-188's custom-text clear,
- *  D-355) — live sends, no longer stubs; the loudness walk skips
- *  them. Action names are unique across sections (the SECTIONS listing
- *  above), so the flat set is the skip list. `openCustomEditor` stays
- *  IN the walk deliberately (T-188): its no-provider throw carries the
- *  same path prefix, so the walk stays green while still pinning the
- *  loudness rule at both layers — wired, it throws only outside the
- *  dialogs provider.
+ *  D-355; T-177's header D-09 pair, D-360) — live sends, no longer
+ *  stubs; the loudness walk skips them. Action names are unique across
+ *  sections (the SECTIONS listing above), so the flat set is the skip
+ *  list. `openCustomEditor` stays IN the walk deliberately (T-188):
+ *  its no-provider throw carries the same path prefix, so the walk
+ *  stays green while still pinning the loudness rule at both layers —
+ *  wired, it throws only outside the dialogs provider.
  */
 const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'assignVariant',
@@ -102,6 +104,8 @@ const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'restore',
   'deleteHeading',
   'clearCustomText',
+  'locate',
+  'archive',
 ])
 
 describe('createMatrixActions (the shape)', () => {
@@ -351,6 +355,109 @@ describe('the wired cell custom pair (T-188, D-355 reading 3)', () => {
     // test's own — not duplicated here, the round-1 P3-6 disposition;
     // the constant self-check is the landed D-341 idiom.)
     expect(WIRED_ACTIONS.has('clearCustomText')).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The header D-09 pair's wiring (T-177, D-360 readings 3–4): locate is
+// the add flow's mirror — the pick (`dialog_pick_folder` through the
+// store's seam), then the `project_relink` send with the picked path
+// verbatim; the cancel null sends nothing, and a refused pick records
+// the envelope without rejecting. Archive is the CONFIRMED send (the
+// UI-010 typed-name ask lives at the header fragment — the D-334
+// posture). The store resolves lazily at fire time, so the owner still
+// CREATES bare; the sends never reject (the quiet posture — the store
+// answers WriteOutcome and records the region envelope).
+// ---------------------------------------------------------------------------
+
+describe('the wired header D-09 pair (T-177, D-360) sends through the projects store', () => {
+  /** Swaps the pick for the duration of one test (the
+   *  AddProjectFlow.spec pattern — ipc is a module singleton). */
+  async function withPick(answer: () => Promise<string | null>, run: () => Promise<void>) {
+    const real = ipc.commands.dialogPickFolder
+    ipc.commands.dialogPickFolder = answer
+    try {
+      await run()
+    } finally {
+      ipc.commands.dialogPickFolder = real
+    }
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('locate picks a folder and sends relinkProject(projectId, picked) — the path rides verbatim', async () => {
+    const store = useProjectsStore()
+    const relink = vi.spyOn(store, 'relinkProject').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    await withPick(
+      () => Promise.resolve('/home/dev/repos/new-root'),
+      () => actions.header.locate('project-1'),
+    )
+    expect(relink).toHaveBeenCalledTimes(1)
+    expect(relink.mock.calls[0]).toEqual(['project-1', '/home/dev/repos/new-root'])
+  })
+
+  it('locate sends nothing on a cancelled pick (the wire null)', async () => {
+    const store = useProjectsStore()
+    const pick = vi.spyOn(store, 'pickProjectFolder')
+    const relink = vi.spyOn(store, 'relinkProject')
+    const actions = createMatrixActions()
+    await withPick(
+      () => Promise.resolve(null),
+      () => actions.header.locate('project-1'),
+    )
+    expect(pick).toHaveBeenCalledTimes(1)
+    expect(relink).not.toHaveBeenCalled()
+    expect(store.writeError).toBeNull()
+  })
+
+  it('locate never rejects when the pick refuses — the envelope lands in the region', async () => {
+    const store = useProjectsStore()
+    const relink = vi.spyOn(store, 'relinkProject')
+    const refusal = mockAppError('E_PROJECT_UNAVAILABLE', 'errors.project_unavailable')
+    const actions = createMatrixActions()
+    await withPick(
+      () => Promise.reject(refusal),
+      () => actions.header.locate('project-1'),
+    )
+    expect(relink).not.toHaveBeenCalled()
+    expect(store.writeError).toStrictEqual(refusal)
+  })
+
+  it('archive sends archiveProject(projectId) — the confirmed send', async () => {
+    const store = useProjectsStore()
+    const archive = vi.spyOn(store, 'archiveProject').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    await actions.header.archive('project-9')
+    expect(archive).toHaveBeenCalledTimes(1)
+    expect(archive.mock.calls[0]).toEqual(['project-9'])
+  })
+
+  it('the pair never rejects on a wire refusal — the WriteOutcome quiet posture', async () => {
+    const store = useProjectsStore()
+    const envelope = mockAppError('E_VALIDATION', 'errors.validation')
+    vi.spyOn(store, 'archiveProject').mockResolvedValue({ ok: false, error: envelope })
+    vi.spyOn(store, 'relinkProject').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await expect(actions.header.archive('project-1')).resolves.toBeUndefined()
+    await withPick(
+      () => Promise.resolve('/home/dev/repos/x'),
+      () => actions.header.locate('project-1'),
+    )
+    expect(store.writeError).toBeNull()
+  })
+
+  it('the pair sits in the loudness walk skip list — the restored-stub drift pins (the D-341 form)', () => {
+    // The drift pins: a restored locate/archive stub reddens the
+    // wiring tests above (the spies would not be called); THESE pins
+    // name the walk contract their comment describes — the pair must
+    // stay in the wired set the loudness walk skips, or the walk
+    // throws at them again. (The constant self-check is the landed
+    // D-341 idiom.)
+    expect(WIRED_ACTIONS.has('locate')).toBe(true)
+    expect(WIRED_ACTIONS.has('archive')).toBe(true)
   })
 })
 

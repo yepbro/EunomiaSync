@@ -79,6 +79,36 @@
   color: var(--danger);
 }
 
+/* The D-09 unavailable actions (T-177, D-360 reading 1): Locate… /
+   Archive under the unavailable marking — compact text buttons in the
+   fixed-width column, ≥24px tap targets (NFR-019), visible focus
+   (UI-021), the currentColor ink so both themes keep AA contrast. */
+.proj-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.proj-action-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.proj-action-btn:hover {
+  border-color: currentColor;
+}
+
+.proj-action-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
 .dot {
   inline-size: 7px;
   block-size: 7px;
