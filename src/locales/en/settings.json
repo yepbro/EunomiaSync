@@ -30,12 +30,57 @@
     "openExclusions": "Excluded paths…",
     "openAbout": "About…",
     "checkUpdates": "Check for updates",
+    "diagnosticsTitle": "Diagnostics",
+    "diagnosticsRun": "Run integrity check",
+    "diagnosticsRunHint": "Checks the database invariants now (§6.3). Violations are written to the journal at the error level — nothing is repaired automatically (DB-017).",
+    "diagnosticsIdle": "The check has not run yet in this window.",
+    "diagnosticsHealthy": "No invariant violations found.",
+    "diagnosticsRecordsTitle": "Diagnostic journal",
+    "diagnosticsRecordsHint": "Diagnostic entries (LOG-005) — shown only here and in the file log; the Activity window never shows them.",
+    "diagnosticsRecordsLoading": "Loading the journal…",
+    "diagnosticsRecordsEmpty": "No diagnostic records yet.",
+    "diagnosticsRecordsMore": "The newest {shown} diagnostic records are shown — the journal may hold more.",
+    "diagnosticsOpenLogs": "Open data folder",
+    "diagnosticsLogsHint": "Opens the data folder from the system file manager; the log files live in its logs subfolder.",
+    "diagnosticsPathsHint": "Reminder: the log files contain file paths. Instruction text and file content never go into the logs (SEC-008).",
+    "violation": {
+      "projectLine": "Project: {projectId}",
+      "invariant": {
+        "db010": "An active instruction must have at least one active variant and exactly one active main variant.",
+        "db011": "Library positions must go in a row from 1 to N.",
+        "db012": "An assignment must point at an active variant of the same instruction or carry custom text instead.",
+        "db014": "A project's archived state and its archived_at stamp must agree.",
+        "db015": "The path key must be unique among active and archived projects.",
+        "db016": "Variant and custom text cannot contain the reserved marker lines."
+      },
+      "entity": {
+        "instruction": "Instruction",
+        "variant": "Variant",
+        "assignment": "Assignment",
+        "project": "Project",
+        "heading": "Heading"
+      },
+      "fact": {
+        "variantCounts": "Active variants: {active}; active main variants: {activeMain}",
+        "position": "The row holds position {position}; the 1..=N order puts {expected} here",
+        "deletedVariant": "Points at the soft-deleted variant {variantId}",
+        "missingVariant": "Names variant {variantId}, which does not exist",
+        "foreignVariant": "Variant {variantId} belongs to instruction {instructionId}",
+        "archivedAtActive": "An active project row carries an archived_at stamp",
+        "archivedAtArchived": "An archived project row has no archived_at stamp",
+        "sharedPathKey": "The path key {pathKey} is shared by more than one project",
+        "markerLine": "Line {line} contains the reserved marker {marker}"
+      }
+    },
     "statusLine": "Settings are applied immediately — there is no Save button.",
     "loading": "Loading settings…",
     "error": {
       "numberRange": "{label}: an integer from {min} to {max} (§6.5).",
       "exclusionEmpty": "Enter a folder name — empty or whitespace-only names are not allowed.",
-      "exclusionDuplicate": "\"{name}\" is already in the excluded list."
+      "exclusionDuplicate": "\"{name}\" is already in the excluded list.",
+      "diagnosticsCheckContext": "The invariant check could not run.",
+      "diagnosticsRecordsContext": "The diagnostic journal could not be read.",
+      "diagnosticsOpenerContext": "The data folder could not be opened."
     },
     "close": "Close"
   }

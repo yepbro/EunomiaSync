@@ -171,7 +171,8 @@ const storedValue = (key: string): string => {
 }
 
 /** The live sections by body position: Defaults(0), Backups(1),
- * Scanning(2), Logs(3), Updates(4). */
+ * Scanning(2), Logs(3), Updates(4), Diagnostics(5 — the read-only
+ * tail, T-210). */
 const sectionAt = (wrapper: VueWrapper, index: number) => {
   const section = wrapper.findAll('.set-body > .ps-section')[index]
   if (section === undefined) throw new Error(`no section rendered at ${index}`)
@@ -1430,6 +1431,31 @@ describe('the Updates section goes live (T-209: the §6.5 flag and the openings)
     await settleUntil(() => aboutLiveArea(wrapper).includes('turned off'))
     expect(updatesFlag(wrapper).element.checked).toBe(false)
     expect(checkSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Diagnostics section renders in the settled body (T-210, D-333)', () => {
+  it('the sixth section renders after Updates; its at-rest journal read rides the real mock IPC', async () => {
+    // Both probes installed BEFORE the mount: the records fetch fires
+    // when the settled gate renders the section.
+    const journalProbe = vi.spyOn(ipc.commands, 'activityList')
+    const verifyProbe = vi.spyOn(ipc.commands, 'dbVerify')
+    const { wrapper } = mountWindow()
+    await flushPromises()
+
+    const section = sectionAt(wrapper, 5)
+    expect(section.text()).toContain(i18n.global.t('settings.diagnosticsTitle'))
+    // The read-only section joins no draft (D-333 reading 7): no
+    // editable control entered the window's ask machinery — the
+    // §6.5 number fields stay the five landed ones.
+    expect(section.find('input.set-number').exists()).toBe(false)
+
+    // The records read carried the explicit diagnostic opt-in (the
+    // LOG-005 gate); the invariant check stays ON DEMAND — no sweep
+    // at the opening (D-333 reading 2).
+    expect(journalProbe).toHaveBeenCalledTimes(1)
+    expect(journalProbe.mock.calls[0]?.[0]?.include_diagnostic).toBe(true)
+    expect(verifyProbe).not.toHaveBeenCalled()
   })
 })
 

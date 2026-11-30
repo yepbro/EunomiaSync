@@ -2658,13 +2658,15 @@ export const mockCommands: IpcCommands = {
 
   /**
    * `db_verify` (§7.10/§10, §6.3): the mock's in-memory store is the
-   * healthy world the fixtures build — no invariant violations, so the
-   * answer is the honest empty list (the mock layer has no second
-   * database to corrupt; the real command's planted-violation
-   * behavior is pinned by the Rust suite).
+   * healthy world the fixtures build — the undriven answer is the
+   * honest empty list (the mock layer has no second database to
+   * corrupt; the real command's planted-violation behavior is pinned
+   * by the Rust suite). Tests stage a violated world verbatim through
+   * `setMockDbViolations` (the T-210 diagnostics section's staged
+   * arm; the `setMockDbBackups` posture).
    */
   async dbVerify(): Promise<DbVerifyViolationWire[]> {
-    return []
+    return [...mockState().dbViolations]
   },
 
   /**

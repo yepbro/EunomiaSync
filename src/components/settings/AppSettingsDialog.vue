@@ -11,8 +11,9 @@ export type AppSettingsResult = 'close'
 // #settings-dialog, docs/prototype/index.html 3368–3621) on the T-149
 // dialog contract — BaseModal (size lg) driven by the owner's Dialog
 // object (the shell-local owner in App.vue; the §11.3 Ctrl/Cmd+, row
-// is the card's named entry). Five vertical sections in one
-// scrollable body, one component each (the T-367 structure).
+// is the card's named entry). Six vertical sections in one
+// scrollable body, one component each (the T-367 structure; the
+// Diagnostics tail joined with T-210 — read-only, no draft).
 //
 // THE STORE IS THE STATE: the window reads the settings store
 // (T-156/D-284 — the §7.10 `settings_get`/`settings_set` behind the
@@ -113,6 +114,7 @@ import SettingsBackupsSection from './SettingsBackupsSection.vue'
 import SettingsScanningSection from './SettingsScanningSection.vue'
 import SettingsLogsSection from './SettingsLogsSection.vue'
 import SettingsUpdatesSection from './SettingsUpdatesSection.vue'
+import SettingsDiagnosticsSection from './SettingsDiagnosticsSection.vue'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -430,6 +432,10 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<AppSettingsRes
             @open-about-check="openAboutCheck"
             @open-excluded="openExcluded"
           />
+          <!-- The Diagnostics section (T-210, D-333): read-only — no
+               draft, no commit emit; it rides the settled gate like
+               the other five sections. -->
+          <SettingsDiagnosticsSection />
         </template>
       </div>
 

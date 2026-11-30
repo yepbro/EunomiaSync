@@ -68,3 +68,132 @@
 .modal-lg .set-status {
   flex: none;
 }
+
+/*
+ * The Diagnostics section (T-210, DB-017, §6.3, LOG-005, SEC-008):
+ * the read-only System surface's display classes. The section reuses
+ * the window's form idioms (.ps-section/.ps-field/.ps-hint/.set-
+ * buttons) and the activity family's result chip (act-res--error —
+ * one closed vocabulary, one look); only the display classes without
+ * an existing home are carried here.
+ */
+
+/* The section's own refusal region: the window's BaseModal region
+   stays the save family's; the alerts stack with the family gap. */
+.diag-region {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-block-end: 10px;
+}
+
+/* The body-state lines (idle / healthy / loading / empty) sit close
+   under their controls' hints. */
+.diag-state {
+  margin-block: 6px 0;
+}
+
+/* The healthy verdict is a status fact, not a muted hint: the ink
+   stays full-strength. */
+.diag-healthy {
+  color: var(--ink);
+}
+
+/* The check's verdict region (the persistent polite live region the
+   three body states share) */
+.diag-body {
+  min-height: 1em;
+}
+
+/* The violations list (DB-017: shown in diagnostics): one block per
+   violation — the rule line, the scoped project line, the detail
+   fact line. */
+.diag-violations {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-block: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diag-violation {
+  border: 1px solid var(--ink-muted);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.diag-violation-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-weight: 600;
+}
+
+.diag-violation-entity code {
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.diag-violation-project,
+.diag-violation-fact {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+/* The invariant id chip inside the rule line */
+.diag-rule {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* The diagnostic records block (LOG-005's diagnostic half) */
+.diag-records {
+  margin-block-start: 14px;
+}
+
+.diag-records-title {
+  font-size: 13px;
+  margin: 0 0 2px;
+}
+
+.diag-records-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-block: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diag-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.diag-record-when {
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.diag-record-id {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.diag-more {
+  margin-block: 6px 0;
+}
+
+/* The logs-folder block: the opener and its two companion hints */
+.diag-logs {
+  margin-block-start: 14px;
+}
+
+.diag-paths {
+  color: var(--ink);
+}

@@ -14,6 +14,7 @@ import type {
   AssignmentTargetWire,
   BackupCopyRecordWire,
   DbBackupInfo,
+  DbVerifyViolationWire,
   ExclusionEntry,
   FileChangedEventWire,
   ProjectAvailabilityEventWire,
@@ -131,6 +132,15 @@ export type MockState = {
    * screen must survive, not a mock-only fiction.
    */
   backups: DbBackupInfo[]
+  /**
+   * The `db_verify` answer's source (§7.10/§6.3, the diagnostics
+   * section's sweep, T-210). The mock's in-memory store is the healthy
+   * world the fixtures build — the seeded default is the honest empty
+   * list; tests stage a violated world through `setMockDbViolations`
+   * (the `setMockDbBackups` posture), because no second database
+   * exists for the mock to corrupt.
+   */
+  dbViolations: DbVerifyViolationWire[]
   /** The D-10 screen's rows (§6.2 `project_exclusions`), in wire shape. */
   exclusions: ExclusionEntry[]
   /**
@@ -1030,6 +1040,19 @@ export function setMockDbBackups(backups: DbBackupInfo[]): void {
 }
 
 /**
+ * Drives the `db_verify` answer (§6.3/§7.10, T-210): replaces the
+ * whole invariant-violations list the diagnostics section's check
+ * serves. The seeded default is the honest empty list (the mock's
+ * in-memory store is the healthy world — no second database exists to
+ * corrupt); tests stage a violated world verbatim, so the section's
+ * display pins the DTO's own facts (the staged rows ARE the wire).
+ * `resetMockState` restores the empty (healthy) world.
+ */
+export function setMockDbViolations(violations: DbVerifyViolationWire[]): void {
+  mockState().dbViolations = violations
+}
+
+/**
  * Replaces the store with fresh data for a profile. Tests call this in
  * `beforeEach` to pin their own small worlds.
  */
@@ -1042,6 +1065,7 @@ export function resetMockState(profile: FixtureProfile): MockState {
     settings,
     activity: generateActivityEntries(bundle.projects, profile),
     backups: generateDbBackups(profile),
+    dbViolations: [],
     exclusions: bundle.exclusions.map(toExclusionEntry),
     library: bundle.library.map((item) =>
       item.kind === 'heading'

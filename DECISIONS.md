@@ -52479,3 +52479,440 @@ different models, every finding dispositioned (round 1: 2 TAKEN, 2
 DECLINED with cause + follow-up candidates, 1 TAKEN unpinnable with
 the recorded experiment; round 2: zero findings). (T-220, D-332 — the
 record is closed.)
+
+### D-333 — T-210: the Settings "Diagnostics" section goes live — the §6.3 on-demand invariant check runs through the real `db_verify` and shows the violations with their typed facts, the diagnostic journal records render through `activity_list`'s explicit opt-in, and the logs-folder opener carries the SEC-008 paths reminder — 2026-11-29
+
+Problem: the card ("[Frontend] Make the diagnostics section"; DB-017,
+§6.3, LOG-005, SEC-008) asks for the diagnostics surface: run
+`db_verify` and show the invariant violations, the journal's
+diagnostic records, and the logs-folder opener with the reminder that
+logs contain paths. The spec names no placement — the card proposes a
+Diagnostics tab in Settings. Dependencies landed: `db_verify`
+(T-131/D-230) and `activity_list` (T-027 — limit/offset + total); the
+window itself is live through T-206/T-207/T-208/T-209 (D-317/D-322/
+D-328/D-331) with its serialized ask and the section idiom.
+
+Verified facts (rule 2, the installed sources): `dbVerify()` takes no
+input and answers `DbVerifyViolationWire[]` (src/bindings.ts:87); the
+violation DTO is `{ invariant, entity_type, entity_id, project_id,
+detail }` (bindings.ts:2446–2473) with `entity_type` in the
+action-log entity vocabulary (`"instruction"`, `"variant"`,
+`"assignment"`, `"project"`, bindings.ts:2453–2456) and `detail` the
+typed `DbViolationDetail` union of eight kinds — `variantCounts`
+(active, active_main), `position` (position, expected),
+`deletedVariant`/`missingVariant` (variant_id), `foreignVariant`
+(variant_id, instruction_id), `archivedAtMismatch` (on_active),
+`sharedPathKey` (path_key), `markerLine` (line, marker — the fixed
+D-19 literal, not stored text) (bindings.ts:2516–2592); every field is
+an identifier, a count, a position or a fixed literal — stored text
+never crosses (SEC-008, the DTO's own sentence, bindings.ts:2440–2445).
+`activityList(query)` answers `ActivityPageWire { entries, total }`
+(bindings.ts:27); the query's `include_diagnostic: true` is LOG-005's
+explicit opt-in — diagnostic entries are NEVER returned without it
+(bindings.ts:1639–1645) — and `true` includes diagnostic entries
+alongside the user ones (it is not a visibility filter); the wire's
+page maximum is 500 (bindings.ts:1646–1647, the D-302 posture).
+`appOpenDataFolder()` opens the DATA ROOT from Rust
+(src-tauri/src/commands.rs:232–235) — the log files live in its
+`logs/` subfolder (`lib.rs:850`: `data_dir.join(data_dirs::
+LOGS_SUBDIRECTORY)`; logging.rs:5–6: `logs/eunomiasync.<date>.log`);
+there is NO frontend command that opens the logs folder itself (the
+opener plugin is Rust-only, SEC-001, docs/spec.md:194), and the only
+producer of `Visibility::Diagnostic` journal entries is the
+`db_verify` sweep (`db_verify.rs:671` — `error.reported`, Level
+Error, Outcome Error, entity id `"DB-0NN/<row ids>"`, details None,
+D-230 reading 5); the mock's `dbVerify` answers the honest empty list
+(mock/commands.ts:2660–2668) and `activityList` mirrors the real
+command's filters (mock/commands.ts:2524–2605, the diagnostic gate at
+2583). §6.3's sentence is the trigger contract: the invariants are
+"checked at startup and on demand in the diagnostics section"
+(docs/spec.md:351); DB-017's sentence is the display contract: a
+violation "is written to the log at the error level and shown in
+diagnostics. There is no automatic data repair" (docs/spec.md:360);
+SEC-008's sentence is the reminder contract: "Paths do, so a reminder
+about this is shown when the logs folder is opened" (docs/spec.md:908);
+LOG-005's sentence is the records contract: diagnostic entries are
+shown "only in the file log and in diagnostics" (docs/spec.md:558).
+
+Readings chosen before implementation (rule 1; each open to more than
+one reading on the card or its gap list):
+
+1. **The placement is the window's SIXTH section, last in the body.**
+   The card proposes "a Diagnostics tab in Settings"; the window has
+   no tabs — it is one scrollable body of sections (the mock-up's
+   set-body structure, D-317; the spec says nothing about placement),
+   so "tab" reads as SECTION. Appending after "Updates and About"
+   keeps the five landed sections' DOM order and their spec-file
+   section indexes untouched (the parallel tasks' pins stay stable),
+   and the tail position fits the family: diagnostics is the
+   System-module surface (§7.10's System row carries `db_verify`),
+   a read-only tool beside the §6.5 editable groups, not a settings
+   group itself. The section renders inside the window's settled
+   template gate (the six-drafts v-if): the whole body still appears
+   at once, the loading line still governs — the section needs no
+   store read, but a section visible before the settled read would
+   break the window's one-body-at-a-time claim (D-317's posture).
+
+2. **The verify run's trigger is an explicit button; the section
+   never auto-runs.** §6.3's "on demand" reads as user demand; an
+   on-open sweep would hit the database at every Settings opening
+   for facts the user did not ask for. The button is latched while a
+   send is in flight (the T-173 posture; `db_verify` is a read, but
+   a second overlapping send could double-journal the sweep's
+   findings — the journal is append-per-check, D-230 reading 8 — and
+   a latched button is the honest UI for a running check). A fresh
+   run clears the stale refusal (the D-317 posture). After a
+   completed run the journal re-reads (new `error.reported` entries
+   may have landed) — one refetch, generation-gated like every
+   section fetch.
+
+3. **The violations display renders the DTO's facts verbatim, one
+   row per violation, through a typed catalog.** The row carries the
+   invariant id with its rule label (the §6.3 sentence, one key per
+   id in `violation-catalog.ts` — the typed-catalog posture of the
+   activity family), the entity kind (the four-member vocabulary,
+   labeled through keys) and the entity id — the ROW's own identity
+   IS the diagnostic fact here (the D-302 "a uuid is no display
+   fact" ruling was the Activity window's object column, where a
+   project name table exists; this section has no name table, and
+   DB-017 demands the violation SHOWN — the identifier is the
+   showable, SEC-008-legal fact; name resolution stays the recorded
+   follow-up family), the scoped project id when carried, and the
+   detail's machine facts through an EXHAUSTIVE switch over the
+   eight `DbViolationDetail` kinds (`never`-guarded — a new wire
+   kind fails the build here until it lands), one sentence key per
+   kind with the kind's own params. An invariant id outside the
+   known set and a detail kind outside the union degrade honestly
+   (the raw id renders; the detail line renders nothing) — the
+   display never fabricates (the activity catalog's posture). The
+   three states never overlap: before the first run an IDLE line
+   (no claim — the check has not run); a completed run with zero
+   violations the honest healthy line (DB-017's shown fact: nothing
+   found); violations render as the list.
+
+4. **The diagnostic records are the journal's `diagnostic`-visibility
+   half, client-filtered from the explicit opt-in page.** The query
+   sends `include_diagnostic: true` (the wire's ONLY way to see the
+   entries at all, bindings.ts:1639–1645) with no other filters and
+   one page of 500 at offset 0 (the wire maximum, the D-302
+   posture); the render keeps only `visibility === 'diagnostic'`
+   rows. Two readings declined: querying `actions:
+['error.reported']` would couple the section to TODAY's producer
+   set (a future diagnostic entry of another action would vanish)
+   and would still admit user-visible `error.reported` rows; passing
+   no filter and rendering everything returned would duplicate the
+   Activity window's data instead of showing LOG-005's diagnostic
+   half. The client filter is honest: the wire has no server-side
+   visibility filter (the query DTO carries only the boolean), so
+   the boundary's own fact (`visibility`) decides at render. The
+   rows compose with the activity family's idioms (D-302): the
+   label through `activityRowLabel` (the T-249 mapper consumed, the
+   catalog tables decide), the time through `formatDateTime`, the
+   result chip from the closed vocabulary, and the compound entity
+   id (`"DB-0NN/<row ids>"`, D-230 reading 5) rendered as the row's
+   own line — the journal IS the durable history of checks, and its
+   rule-and-row id is the entry's diagnostic fact. The body's three
+   claims (loading / empty / rows) stay mutually exclusive with the
+   failed-read split (the failed read claims nothing — the
+   ActivityDialog posture). **The truncation notice cannot ride the
+   wire's `total`**: the meta counts what the FILTERS match — here
+   the whole `include_diagnostic: true` page (user entries included;
+   the boolean is not a visibility filter) — so "of {total}" would
+   name a count the section never renders. The honest trigger is the
+   PAGE FILL: when the served page carries the wire maximum, the
+   journal continues past it and the diagnostic subset's completeness
+   is unknown — the notice then says the newest {shown} diagnostic
+   records are shown and more may exist; an unfilled page shows
+   everything its query reached and renders no notice. The records list loads at
+   mount and re-reads after each completed run (reading 2).
+
+5. **The logs-folder opening dials `app_open_data_folder` — the data
+   root — and the copy says so; the SEC-008 reminder is the
+   section's persistent hint.** The frontend has exactly one opener
+   command (the data root; SEC-001 — the opener plugin never crosses
+   to the webview), so the button opens the data folder and names
+   the logs' real place ("the log files live in the logs subfolder
+   of the data folder"). The reminder about paths (SEC-008) renders
+   as a PERSISTENT hint beside the opener — visible at the moment
+   of opening by construction, never missable, no transient state —
+   rather than a click-revealed flash; the persistent form is the
+   stronger reading of "shown when the logs folder is opened" and
+   the honest copy carries SEC-008's two halves (the logs contain
+   paths; instruction text and file content never go into them).
+   The opener is never confirmed (a read-like convenience — the
+   RecoveryScreen posture); its refusal (the `OpenerError` wire,
+   commands.rs:389–397) lands in the section's region; an
+   off-contract rejection marks nothing and may not erase a
+   rendered refusal (the round-2 T-219 posture).
+
+6. **The section carries its OWN error region; the window's BaseModal
+   region stays the save family's.** The window's `regionError`
+   merges the save refusals and the opening read's failure (the
+   ask machinery); the diagnostics section's three asks (the verify
+   run, the journal read, the opener) are section-local facts — a
+   verify refusal rendered in the window-level region would mix
+   families and misattribute the context. The section renders
+   AppErrorAlert (the D-308 panel posture, the RecoveryScreen
+   posture) with its own context keys; envelope-gated
+   (`asAppErrorWire`), the quiet posture on a non-envelope
+   rejection; a fresh ask clears the stale refusal (D-317).
+
+7. **The section is read-only and joins no draft.** The diagnostics
+   surface writes nothing (DB-017: "no automatic data repair"; the
+   §6.5 map gains no key — verified: docs/spec.md:379–391), so it
+   joins neither the six-draft fold nor the serialized ask: no
+   commit emit, no draft member, no `seeded` clause. The window's
+   surgical diff is the import + the one template line (App.vue is
+   not touched at all — the window is already shell-owned, T-206).
+
+8. **The mock grows ONE additive driver, `setMockDbViolations(list)`**
+   (the setMockDbBackups posture, state.ts:1017–1030): the mock's
+   healthy world answers the honest empty list (unchanged default),
+   a staged list is served verbatim, `resetMockState` restores the
+   empty world. The violations world is otherwise unreachable over
+   the mock (no second database to corrupt), and the AC's violations
+   oracle needs it staged; the refusal arms ride the REAL envelope
+   shapes through one-shot spies (the house spy posture —
+   `dbVerify` rejecting the recovery-mode envelope
+   `E_DB_LOCKED` + `details.os_kind: "NoDatabase"`, D-230 reading 7).
+
+Tests (the AC's oracles: the violations display and the reminder,
+over the REAL mock IPC) — `violation-catalog.spec.ts` (the typed
+tables: the invariant vocabulary's label coverage, the eight detail
+kinds' sentences field-by-field, the degradation arms) and
+`SettingsDiagnosticsSection.spec.ts` (the section over the mock IPC:
+the run's arms — idle, healthy empty, the staged violations with
+their facts, the latched in-flight button, the fresh-ask clear, the
+refusal envelope with the quiet posture, the journal re-read after a
+run; the records arms — the query shape's explicit
+`include_diagnostic: true` + page 500 + offset 0, the diagnostic-only
+render from a mixed page, the loading/empty/truncated claims'
+exclusivity, the label through the mapper, the compound id line;
+the opener arm — the call dialled, never confirmed, the SEC-008
+reminder present, the opener-refusal envelope) plus the window-level
+pin (the sixth section renders in the settled body). Mutations pin
+every reading; the battery lands in this entry's addendum with both
+review rounds. Docs re-trued in the same change (rule 11): the DEV
+showcase hint and ARCHITECTURE.md's components line. The section's
+copy lives in src/locales/en/settings.json (the family catalog).
+
+The landed shape (the record continues): `violation-catalog.ts` (the
+typed tables — the DB_INVARIANTS tuple set-compared against the spec's
+own §6.3 census in its spec, INVARIANT_LABELS `satisfies`-keyed, the
+eight-kind exhaustive `detailFact` with the never-guard, the honest
+null degradations outside the vocabularies), `SettingsDiagnostics
+Section.vue` (the three arms; the violations' display facts derived
+once per answer; the records' generation gate and the page-fill
+truncation; the opener's replace-not-erase guard), the window's
+surgical diff (the import + the one template line inside the settled
+gate — App.vue untouched), the ONE additive mock driver
+`setMockDbViolations` (the `setMockDbBackups` posture; the undriven
+world keeps the honest empty answer), and the family catalog's keys
+(src/locales/en/settings.json — the §6.3 sentences as the rule labels,
+SEC-008's two halves as the reminder, the three context keys; the
+result chip reuses the activity family's closed-vocabulary rendering).
+Docs re-trued in the same change: the window header's section count
+(five → six), the DEV showcase hint (the staged-violations arm named),
+ARCHITECTURE.md's components line (59 → 60 family components).
+
+Tests: +33 over the stash-measured base 7a81442 (1889 passed / 75
+files, measured with the full stash including untracked files; the
+D-331 record's 1867/74 predates this base's true state) — tree 1922
+passed / 77 files: `violation-catalog.spec.ts` (13: the two-direction
+set equality against the hand-copied §6.3 census, the rule labels
+resolving through the REAL vue-i18n catalog, the entity vocabulary's
+four members, the degradation arms — DB-013, DB-099, heading, setting,
+empty — and the eight detail kinds' sentences field-by-field with the
+archivedAt directions' distinct pair and the null-detail arm),
+`SettingsDiagnosticsSection.spec.ts` (19 — see below), and the window
+pin (+1 in AppSettingsDialog.spec.ts: the sixth section renders in the
+settled body, joins no draft — no sixth `input.set-number` — the
+at-rest records read carried the explicit opt-in through the REAL mock
+IPC, and the check stays on demand — no sweep at the opening). The
+section suite over the REAL mock IPC: the violations display arms (the
+idle no-claim line; the AC oracle — the staged world's three rows
+render invariant id, §6.3 rule label, entity kind and row id, the
+scoped project line and the detail sentences as independent catalog
+literals; the healthy honest empty state; the latest-run-replaces pin;
+the refusal envelope in the section's region with the idle claim kept
+and the fresh-run clear; the quiet posture on a non-envelope rejection
+with the section staying usable; the latch — two same-tick clicks, one
+send, the resting attribute after settle); the records arms (the
+at-rest query shape — include_diagnostic true, page 500, offset 0,
+every other filter null; the diagnostic-only render from a mixed
+page; the label through the shared mapper with the compound id line
+and the result chip; the loading/empty exclusivity asserted through
+VISIBILITY — a hidden node's text still sits in wrapper.text(), the
+round-1 lesson; the failed read's envelope with the empty claim
+invisible; the non-envelope quiet arm; the page-fill truncation —
+500 staged rows name the served count, an unfilled page with a huge
+wire total renders NO notice; the completed check re-reads the
+journal); the opener arms (the SEC-008 reminder persistent at rest —
+the AC oracle, both halves plus the placement copy; the immediate
+unconfirmed dial; the refusal envelope in the section's region with
+the reminder surviving; the off-contract rejection never erasing a
+rendered refusal).
+
+Mutation battery (each planted on the pristine snapshot, the suite
+run, the file restored byte-identical — cmp + sha256sum -c, cp-from-
+pristine): M1 the ran flag never set → 6 red, the honest broad set
+(the AC display pin, the healthy pin, the replace pin, the
+refusal-heal pin, the quiet pin, the latch pin — every run-driven
+oracle); M2 the detail facts swallowed → exactly the AC display pin;
+M3 the opt-in dropped → 4 red (the query-shape pin + the three
+records pins that need the diagnostic rows); M4 the client
+visibility filter dropped → 2 red (the visibility pin, the
+truncation pin's unfilled arm); M5 the fresh-ask clear dropped →
+exactly the refusal-heal pin; M6 the latch dropped → exactly the
+latch pin (the pin strengthened first: two clicks in the SAME tick —
+Vue patches the disabled attribute on the next tick, so the
+attribute alone cannot guard the pre-patch window the latch exists
+for; the pre-fix pin let M6 survive through the patched attribute);
+M7 the opener guard dropped → exactly the erase-protection pin; M8
+the page-fill trigger swapped to the wire total → exactly the
+truncation pin; M9 the reminder line dropped → the reminder pin and
+its refusal-survival arm; M10 the post-run re-read dropped → exactly
+the re-read pin; M11 the quiet posture dropped (a fabricated
+envelope for every rejection) → exactly the quiet pin; M12 the
+records envelope never lands → exactly the failed-read pin. Checks
+all exit 0, gated on the real exit codes: pnpm lint (0 errors; 20
+warnings, the tolerated harness class in the parallel zones' spec
+files, measured IDENTICAL on the stash-measured base — none in this
+diff), pnpm format:check (after the one prettier reflow of the new
+DECISIONS block, the D-328 precedent), pnpm typecheck, pnpm test
+(1922 passed / 77 files). No cargo — the diff touches no Rust file.
+Review rounds append to D-333 and the commit message by amend.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 11×P3; the reviewer verified the scope — clean
+tree, exactly one commit above the base, no Rust, no App.vue,
+DECISIONS one append — re-ran the checks read-only and the full
+suite, and verified every finding against the sources including the
+Rust producers; report /tmp/opencode/t-210/review-r1.md). The test
+audit: real coverage PASS (with six named gaps), task match PASS,
+no useless tests PASS, no check evasion PASS. DISPOSITIONS — all
+TAKEN:
+
+- P2-1 (the claims can contradict): a filled page carrying no
+  diagnostic rows rendered BOTH the empty claim and the notice, and
+  a failed re-read left the notice describing a hidden list. FIXED:
+  the empty claim rests on a filled page (the page-scoped notice
+  speaks alone there), the notice rests on a failed read; pins: the
+  filled-zero pin and the failed-re-read pin (the run-completes/
+  journal-refuses shape — a refused run never re-reads, the run
+  threw before it), R1-M1 and R1-M2 each red at exactly its pin.
+- P2-2 (the truncation arm could not distinguish the wire-total
+  mutant; the M8 record's wording was false): TAKEN with the record
+  corrected — the recorded M8 red came through the 500-row arm, not
+  through the "huge wire total" arm (which the mock cannot stage at
+  offset 0: an unfilled page always has total === served; the old
+  arm's comment claimed a world no wire can carry). FIXED: the arm
+  re-staged as the stubbed total-only distinguisher
+  ({entries: [one], total: 9999} — the wire-impossible shape the
+  posture defends against, said so in the pin), and the M8 mutant
+  re-run reds exactly that arm.
+- P3-1: detailFact's default returned the detail object (typed
+  never, truthy at runtime) against its own null contract — FIXED
+  (void exhaustive; return null).
+- P3-2: the label lookups walked the prototype chain — FIXED with
+  the own-property guard (the activity catalog's house idiom), the
+  prototype-name pins added (constructor/toString).
+- P3-3: heading is a REACHABLE sweep entity (db_verify.rs:354–356
+  verified — DB-011's mis-positioned heading rows) with no label —
+  FIXED: heading joins ENTITY_LABELS, the census test re-oracled to
+  the five-member sweep-emitted set (the producer truth outranks
+  the DTO comment — rule 2's lesson, now in the record), the
+  degradation pins moved to the truly-foreign kinds, and the DOM
+  arm renders a Heading row.
+- P3-4: the result chip tint hardcoded error — FIXED with the
+  activity window's own resultClass table.
+- P3-5: a refused run left the previous verdict standing unlabeled —
+  FIXED: the verdict lines hide while a refusal stands (the refusal
+  is the newest fact; the next completed run re-establishes), the
+  refused-verdict pin, R1-M3 reddens it.
+- P3-6: the opener's stale refusal survived a successful retry —
+  TAKEN in the success-clear form: a RESOLVED open clears the stale
+  refusal, while the catch keeps replace-not-erase (a blanket
+  clear-at-start would let an off-contract rejection erase a
+  rendered refusal — exactly the T-219 round-2 posture, preserved);
+  the success-clears pin (refusal → success → clear → refusal →
+  off-contract → persists), R1-M4 reddens it.
+- P3-7: the refusal fixtures carried the wrong message_key — FIXED:
+  all three carry errors.db_locked (verified: en.json's errors
+  family and the T-219 fixture shape).
+- P3-8: the dead CSS selectors dropped.
+- P3-9: the violations outcome was not announced — FIXED: the three
+  body states share one persistent polite live region.
+- P3-10: the window spec's helper comment names Diagnostics(5).
+- P3-11: the commit message's tail reworded to the T-219 wording by
+  this amend (the rounds append by amend; the reviewed state must
+  not claim them as already recorded).
+- The audit's named coverage gaps TAKEN where they pinned real
+  behavior: the in-flight disabled arm inside the latch pin (the
+  attribute DOES hold during the flight — R1-M5 reddens it), the
+  raw-degradation DOM arm (unknown invariant, foreign entity kind,
+  null detail — the raw strings render, no fact line), and the
+  DB-011 position sentence in the DOM on the Heading entity.
+
+The round-1 fix battery: R1-M1 (the empty pageFilled gate dropped)
+→ exactly the filled-zero pin; R1-M2 (the notice failed gate
+dropped) → exactly the failed-re-read pin; R1-M3 (verdictHidden
+always false) → exactly the refused-verdict pin; R1-M4 (the success
+clear dropped) → exactly the success-clears pin; R1-M5 (the
+:disabled binding deleted) → exactly the latch pin. The ORIGINAL
+battery re-run on the fixed tree and re-recorded honestly: M1 → 8
+red (the honest broad set — every run-driven oracle, now including
+the refused-verdict and the degradation-DOM pins); M2 → 2 (the AC
+display + the degradation DOM); M3 → 5 (the query shape + the four
+records pins that need the diagnostic rows); M4 → 2 (visibility +
+filled-zero); M5 → 2 (refusal-heal + refused-verdict); M6 → exactly
+the latch pin; M7 → exactly the success-clears/off-contract pin;
+M8 → exactly the truncation pin, now through the total-only
+distinguisher arm; M9 → 2 (the reminder + its refusal-survival
+arm); M10 → 2 (the re-read count + failed-re-read); M11 → exactly
+the quiet pin; M12 → 2 (failed-read + failed-re-read). Every
+mutation restored byte-identical (cmp/sha256, cp-from-pristine).
+Checks re-run all exit 0 on the fixed tree: pnpm lint (0 errors;
+the same tolerated warning set), pnpm format:check, pnpm
+typecheck, pnpm test (1926 passed / 77 files — +4 pins over the
+pre-fix tree). No cargo — the diff touches no Rust file. Round 2
+(the next different model) appends by amend.
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 3×P3; the reviewer verified the scope —
+clean tree, exactly one commit cd0484f above the base, the append-only
+D-333, no Rust/App.vue — re-ran the checks read-only (1926/77 at its
+review point) and verified ALL 13 round-1 fixes present and correct,
+including the §6.3 census against the actual Rust producer
+(db_verify.rs:352–365), the page-fill truncation posture, the verdict
+stand-down and the opener's success-clear/replace-not-erase guard;
+none re-raised; the test audit PASS on all four checks with the gate
+pin named as the one gap; report /tmp/opencode/t-210/review-r2.md).
+DISPOSITIONS — all three TAKEN:
+
+- P3-1: the healthy line's role="status" sat INSIDE the new
+  persistent aria-live region (a round-1 P3-9 side effect — nested
+  live regions re-announce unpredictably, the AppErrorAlert
+  convention). FIXED: the role dropped; the parent diag-body region
+  announces the verdict.
+- P3-2 (rule 11): the DEV hint advertised a staged-violations arm
+  the gallery does not have (setMockDbViolations is test-only; the
+  gallery's undriven world answers the honest empty state). FIXED:
+  the hint now says exactly that.
+- P3-3: the journal generation gate was correct but UNPINNED (no
+  test overlapped two reads, so a guard-deleting mutant survived).
+  FIXED: the superseded-answer pin — the mount read hangs in a
+  gate, the completed check's re-read lands world A through the
+  real mock, then the gate releases the OLDER world B: the section
+  must keep A and never render B (the stale install would
+  resurrect rows the section outlived). R2-M1 (both guard checks
+  deleted) reddens exactly it.
+
+R2-M1's red set: exactly the generation-gate pin (1 of 24). Checks
+re-run all exit 0 on the final tree: pnpm lint (0 errors; the same
+tolerated warning set), pnpm format:check (after the one prettier
+reflow of the new pin), pnpm typecheck, pnpm test (1927 passed /
+77 files). No cargo — the diff touches no Rust file. The cycle is
+complete: ONE commit, TWO review rounds on two different models,
+every finding dispositioned (round 1: 13 TAKEN; round 2: 3 TAKEN),
+no open findings. (T-210, D-333 — the record is closed.)
