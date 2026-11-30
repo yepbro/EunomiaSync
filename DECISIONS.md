@@ -54401,6 +54401,12 @@ TESTS (+16 over the measured base: 2004 → 2020 passed / 80 files;
 each falsifiable against a spec literal or the mock world's facts,
 never a mirror of the implementation):
 
+(Corrected 2026-11-30 by the third-round audit: the true delta is
++19 — 2023 at the merge, SyncPanel 5→23 plus App +1; the recorded
+2020 was the loaded-run undercount class, cf. D-337's 1968-vs-1970.
+The window union reconciles: 2004 + 18 (T-176) + 19 + 47 (T-196)
+= 2088.)
+
 - **SyncPanel.spec.ts** rebuilt into three batteries over the REAL
   mock IPC (`resetMockState(PROFILE)` per test — the world's
   verdict set is owned, the store.spec cleanVerdicts posture): THE

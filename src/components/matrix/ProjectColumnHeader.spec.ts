@@ -786,7 +786,9 @@ describe('the "⋮" anatomy (UI-023, the source-pinned layout facts)', () => {
 
 describe('the served column facts (T-176, D-338): the header renders the store', () => {
   // The raw instant the staged rows carry (DB-002 UTC ISO-8601).
-  const SYNCED_AT = '2026-11-19T06:14:00.000Z' /**
+  const SYNCED_AT = '2026-11-19T06:14:00.000Z'
+
+  /**
    * Stages ONE active project row by direct mutation (the §5.7
    * posture — the mock rows are the tests' world), loads both stores,
    * and answers the row's identity and display facts. The row starts
@@ -918,7 +920,6 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     expect(wrapper.find('.proj-sub.st-off svg').exists()).toBe(true)
     const title = wrapper.find('.c-proj').attributes('title') ?? ''
     expect(title).toContain('folder unavailable')
-    expect(title.length).toBeGreaterThan(0)
   })
 
   it('a never-synced UNAVAILABLE column keeps its state sentence — the never word rides as the stamp (P3-1, round-2 P3-2)', async () => {

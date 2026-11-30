@@ -501,7 +501,8 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
       </button>
       <!-- Column actions menu, at the cell's right edge (UI-023): the
            auto margin pins it there in every column, regardless of the
-           label width (matrix-columns.css). -->
+           label width (matrix-popover.css — the effective rule's home
+           since the round-1 P2-1 withdrawal of the duplicate). -->
       <button
         ref="menuBtn"
         type="button"
