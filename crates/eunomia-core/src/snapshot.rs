@@ -323,6 +323,23 @@ impl BuildSnapshot {
             }
         }
 
+        // DB-012's membership question runs once per assignment, and
+        // neither the schema nor the store caps an instruction's
+        // variant count (rule 6: the snapshot's rows are untrusted
+        // data) — index the variants per instruction up front, so
+        // each assignment resolves in expected O(1) instead of
+        // rescanning its instruction's variant vector: linear in the
+        // whole snapshot, O(items + variants + assignments).
+        let mut variants_by_instruction: HashMap<&ItemId, HashSet<&VariantId>> =
+            HashMap::with_capacity(items.len());
+        for item in &items {
+            if let LibraryItem::Instruction(instruction) = item {
+                let mut variant_ids = HashSet::with_capacity(instruction.variants.len());
+                variant_ids.extend(instruction.variants.iter().map(|variant| &variant.id));
+                variants_by_instruction.insert(&instruction.id, variant_ids);
+            }
+        }
+
         let mut assigned_pairs = HashSet::with_capacity(assignments.len());
         for assignment in &assignments {
             if !project_ids.contains(&assignment.project_id) {
@@ -335,7 +352,7 @@ impl BuildSnapshot {
                     item_id: assignment.instruction_id.clone(),
                 });
             };
-            let LibraryItem::Instruction(instruction) = item else {
+            let LibraryItem::Instruction(_) = item else {
                 return Err(SnapshotError::AssignmentToHeading {
                     item_id: assignment.instruction_id.clone(),
                 });
@@ -352,11 +369,14 @@ impl BuildSnapshot {
             if let Some(variant_id) = match &assignment.target {
                 // DB-012: a variant target — alone (MAIN-001) or as an
                 // extend cell's base (MAIN-034) — must be one of the
-                // instruction's active variants.
+                // instruction's active variants; the per-instruction
+                // index built above answers it in expected O(1).
                 AssignmentTarget::Variant(variant_id) => Some(variant_id),
                 AssignmentTarget::Extend { base, .. } => Some(base),
                 AssignmentTarget::Custom(_) => None,
-            } && !instruction.variants.iter().any(|v| v.id == *variant_id)
+            } && !variants_by_instruction
+                .get(&assignment.instruction_id)
+                .is_some_and(|variant_ids| variant_ids.contains(variant_id))
             {
                 return Err(SnapshotError::VariantMismatch {
                     item_id: assignment.instruction_id.clone(),
@@ -394,7 +414,11 @@ impl BuildSnapshot {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
+
+    use std::collections::HashSet;
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     use super::*;
     use crate::library::{Heading, HeadingLevel, Instruction, InstructionState, Variant};
@@ -815,5 +839,92 @@ mod tests {
             vec![fixture.assignment],
         );
         assert!(snapshot.is_ok());
+    }
+
+    #[test]
+    fn many_projects_on_one_variant_rich_instruction_validate_within_the_tripwire() {
+        // Rule 6: neither the schema nor the store caps an
+        // instruction's variant count or the project count, so the
+        // DB-012 membership check must not rescan the variant vector
+        // per assignment (the T-397 bug: O(assignments × variants),
+        // reachable from build_snapshot::read — many projects
+        // referencing one variant-rich instruction). The functional
+        // oracle is exact: every project is assigned one valid variant
+        // of the one instruction, and every assignment must resolve.
+        // Every assignment targets the same (last) variant on
+        // purpose: the reverted per-assignment `.any()` scan then
+        // walks the whole variant vector per assignment — exactly
+        // COUNT × COUNT id comparisons, with no short-circuit rescue —
+        // while the index answers each lookup in expected O(1). The
+        // ids are production-length (36 characters, hyphenated hex
+        // like the store's UUIDv7 text) so the comparison cost
+        // matches real rows. The timing mirrors the set-L tripwire
+        // (D-121): measured and printed, asserted against a generous
+        // ceiling — the linear pass costs well under a second in a
+        // debug build even loaded, while the reverted scan measured
+        // minutes in a debug build on this machine and cannot fit
+        // the ceiling even in a release build several times faster.
+        const COUNT: usize = 100_000;
+        const TRIPWIRE: Duration = Duration::from_secs(10);
+
+        let variants: Vec<Variant> = (0..COUNT)
+            .map(|i| Variant {
+                id: VariantId::new(format!("0193f1ab-6d6d-7cce-a3c0-3d1f2a{i:06}")),
+                name: format!("Variant {i}"),
+                content: String::new(),
+            })
+            .collect();
+        assert_eq!(variants.len(), COUNT);
+        // The red side is real only while the fixture holds COUNT
+        // DISTINCT variant ids: a lost `{i}` in the format above
+        // would collapse them onto one id, the target would then
+        // match the scan's first element, and even the reverted scan
+        // would go O(1)-fast (the round-1 review). Assert the
+        // precondition.
+        let mut distinct = HashSet::with_capacity(COUNT);
+        for variant in &variants {
+            assert!(
+                distinct.insert(variant.id.as_str()),
+                "the fixture's variant ids must be COUNT distinct ids"
+            );
+        }
+        drop(distinct);
+        let target = variants.last().expect("COUNT is nonzero").id.clone();
+        let instruction = LibraryItem::Instruction(Instruction {
+            id: ItemId::new("i1".to_owned()),
+            title: "Variant-rich".to_owned(),
+            state: InstructionState::Active,
+            variants,
+        });
+        let mut projects = Vec::with_capacity(COUNT);
+        let mut assignments = Vec::with_capacity(COUNT);
+        for i in 0..COUNT {
+            let project_id = ProjectId::new(format!("0193f1aa-6d6d-7cce-a3c0-3d1f2b{i:06}"));
+            projects.push(SnapshotProject {
+                id: project_id.clone(),
+                name: format!("project {i}"),
+                root: Path::new("/repos/bench").to_owned(),
+                settings: write_settings(),
+            });
+            assignments.push(Assignment {
+                project_id,
+                instruction_id: ItemId::new("i1".to_owned()),
+                target: AssignmentTarget::Variant(target.clone()),
+            });
+        }
+
+        let start = Instant::now();
+        let snapshot = BuildSnapshot::new(projects, vec![instruction], assignments)
+            .expect("each assignment targets one of the instruction's own variants");
+        let elapsed = start.elapsed();
+        eprintln!("large snapshot validation took {elapsed:?} (tripwire {TRIPWIRE:?})");
+        assert_eq!(snapshot.projects().len(), COUNT);
+        assert_eq!(snapshot.assignments().len(), COUNT);
+        assert!(
+            elapsed < TRIPWIRE,
+            "the regression tripwire: an order of magnitude over the \
+             linear pass means the per-assignment variant rescan is \
+             back, not a slow runner"
+        );
     }
 }

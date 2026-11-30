@@ -55679,3 +55679,79 @@ reviewer re-ran the three mutations in a copy of the tree and the
 full suite, 2124 green). Disposition: P3-1 TAKEN (this paragraph's
 falsification record now names the pins instead of raw counts and
 states the exact drain placement). No code or test change.
+
+### D-350 — T-397: the DB-012 variant check indexed per instruction — the O(A×V) snapshot validation made linear, pinned by a tripwire — 2026-11-30
+
+Source: Kimi backend review, part 1 (eunomia-core), 2026-11-29 (the P1
+quadratic-complexity finding, confidence high; the report file
+`/tmp/opencode/kimi-backend/report-part1.md` is gone to the nightly
+/tmp cleanup — recorded here by name and date).
+
+Problem: `BuildSnapshot::new` resolved every variant-bearing assignment
+(a variant target or an extend cell's base) with
+`instruction.variants.iter().any(...)` — a linear rescan of the
+instruction's variant vector per assignment, O(assignments × variants)
+on data assembled from database rows. Reachable from
+`eunomia_store::build_snapshot::read` (crates/eunomia-store/src/
+build_snapshot.rs, the `read` function): the store caps neither the
+variant count (variant ids are unique per instruction via the
+composite `UNIQUE (instruction_id, id)`, D-036, but the count itself
+is uncapped) nor the project count, so many projects referencing one
+variant-rich instruction is an ordinary database shape — rule 6's
+"linear complexity on untrusted data" was violated.
+
+Solution: a per-instruction variant index built once in `new`, before
+the assignment loop — `HashMap<&ItemId, HashSet<&VariantId>>`, keyed
+and valued by references into `items` (no id clones; the
+duplicate-item gate above guarantees one entry per instruction) —
+replacing the `.any()` scan with an expected-O(1) set lookup. Total
+validation is linear in the whole snapshot, O(items + variants +
+assignments); the observable behavior is untouched: the same
+`SnapshotError::VariantMismatch` with the same fields, the
+first-violation order unchanged (the index is membership-identical to
+the scan it replaces, and a hidden instruction's empty set mismatches
+exactly like its empty vector did). The complexity claim lives in the
+check-site comment (rule 11); no other doc stated the old complexity.
+
+The pin (rule 4, mutation-verified):
+`many_projects_on_one_variant_rich_instruction_validate_within_the_tripwire`
+builds 100,000 projects, each assigned the same valid variant of one
+100,000-variant instruction (production-length 36-character ids,
+hyphenated hex like the store's UUIDv7 text, so comparison cost
+matches real rows), asserts the snapshot valid with exact counts, and
+holds the measured time under a generous 10-second tripwire — the
+D-121 set-L posture. Every assignment targets the same variant on
+purpose: the reverted `.any()` scan then walks the whole variant
+vector per assignment — exactly 100,000 × 100,000 comparisons, no
+short-circuit rescue — while the index answers each lookup in
+expected O(1); the fixture also asserts its own precondition (COUNT
+distinct ids), because a collapsed fixture would let even the
+reverted scan match its first element. Measured on this machine: the
+linear validation 515.9 ms debug (the whole test 0.74 s) against the
+mutation's 232.9 s debug run — the ceiling is an order of magnitude
+over the linear pass, and the regression cannot fit under it even in
+a release build several times faster.
+
+Round-1 review (opencode-go/deepseek-v4.1-flash): ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 4×P3 (report /tmp/opencode/reviews/t-397/
+round-1.md), all taken. P2: the red-side margin was thinner than the
+original claim — the reviewer's independent mutant measured 34.4 s
+debug / 11.4 s release for the old fixture, because its per-project
+targets let `.any()` short-circuit halfway (the "cannot finish even
+on the fastest hardware" sentence claimed more than was measured).
+Fixed by retargeting every assignment at the same (last) variant —
+the short circuit is gone and the reverted cost is exactly
+COUNT × COUNT — and by raising COUNT 60,000 → 100,000. P3: the
+fixture ids were 35 characters, not the claimed 36 (a 5-digit tail)
+— now 36 with a 6-digit tail. P3: "60,000 × 60,000" was the
+worst-case bound, not what the short-circuiting mutant did (~1.8
+billion) — the no-short-circuit fixture makes the bound exact, so
+the sentence now states the true cost. P3: the schema sentence
+called `UNIQUE (instruction_id, id)` "the only variant uniqueness" —
+overbroad (the table also has the id PK and two partial unique
+indexes) — reworded to the per-instruction uniqueness the claim
+needs. P3: the pin did not assert its distinct-ids precondition —
+asserted now. The mutation was re-run on the recalibrated fixture:
+the pin failed (nextest exit 100, 232.9 s — the full
+100,000 × 100,000 comparisons in a debug build), and passed again
+after restoring the fix (validation 515.9 ms).
