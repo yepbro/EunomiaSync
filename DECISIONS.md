@@ -56497,6 +56497,210 @@ commit, clean tree. No findings, no amend delta beyond this record
 different models, every finding dispositioned — round 1: 3 TAKEN;
 round 2: none). (T-201, D-351 — the record is closed.)
 
+### D-352 — T-202: the D-25 empty-build confirmation lands on the panel — the shared renderer's message-slot ask, the danger tone over the backup kept first, the names joined from the projects columns with the count claimed from the wire ids, and the confirm re-call riding the panel's ONE run entry — 2026-11-30
+
+Sources: card T-202; docs/spec.md D-25 (spec.md:99), UI-010 (spec.md:840),
+NFR-021 (spec.md:898), §9.4 phase 1 step 6 (spec.md:680); src/bindings.ts
+(the `sync_run` outcome's `needsConfirmation` arm — ids in `sort_order`,
+the `confirm_empty=true` re-call a full new run); D-138 (the gate is a
+terminal stop: the asker's row is already `aborted`, the confirmed re-call
+is a full new run, declining is simply no re-call); D-339 reading 6 (the
+panel returns the outcome to its caller unchanged — "the asking window is
+a follow-up card", THIS one) and reading 4 (the ONE run entry); D-245
+(the sibling protocol — update_install's confirm flow — the recorded
+"the sync_run confirm_empty precedent"); D-276/T-150 (the shared
+confirmation renderer; the architectural ruling "ONE component instead of
+nine"); D-351 (the T-201 click-through pins this card must not regress).
+
+READINGS (rule 1):
+
+1. **The ask is the shared renderer's, through the `#message` slot.**
+   The window must list the projects (D-25: "a confirmation with a list
+   of such projects") — richer than a one-line message. ConfirmDialog's
+   payload message is a flat line BY DESIGN ("the caller composes richer
+   content" through the slot arm, the VariantDelete question+count
+   precedent), so the list rides the `#message` slot: the plural count
+   sentence followed by the names. A bespoke dialog component was
+   declined: it would duplicate the renderer the 2026-11-26 review
+   ruled ONE of, and AboutUpdateCard's install confirm (the D-245
+   sibling — "the sync_run confirm_empty precedent" by that entry's own
+   words) already fixed the idiom: the owner's `useDialog<ConfirmPayload,
+ConfirmResult>()`, mounted `v-if` while open, stacked over the window
+   through BaseModal's registry.
+2. **The tone is `danger`.** The confirmed write replaces the listed
+   projects' non-empty files with empty content. A backup copy is kept
+   automatically (§9.4 phase 2 step 1) and the backups tab lists and
+   exports copies (BKP-004/BKP-012), but the app offers no in-app
+   restore today (BKP-007's restore is P1, spec.md:550) — by NFR-021's
+   own definition ("a way back is an in-app restore command, a kept
+   copy the app offers to restore, or the replaced value still being
+   selectable") the write is destructive AS THE APP STANDS, and the
+   danger tone says so (the archive dialog's house practice: reversible
+   through `project_restore`, still danger — the outcome is a loss the
+   user perceives). Round-1 P3-2 corrected the first cut's `primary`
+   ruling, which had claimed in-app reversibility the backups tab does
+   not provide (its list serves dates and sizes, BKP-012 exports the
+   bytes, neither restores). UI-010 mandates the ask under either tone;
+   the message states the consequence and the kept copy honestly
+   (NFR-021). If BKP-007's in-app restore lands, the tone may revisit
+   the reversible arm.
+3. **The names join through the projects store's columns; the count
+   claim stays the wire's.** The outcome carries ids in `sort_order`
+   (the wire doc: "Ids, not names: the dialog maps them through the
+   projects the matrix already renders") — the panel maps them against
+   `useProjectsStore().columns` (ProjectColumnHeader's consuming
+   precedent; the same direction the sync store's dirty join already
+   runs, this time unfiltered by the dirty set: a confirmation-list id
+   need not be dirty — the gate's verdict and DB-021's flag are
+   independent rows' facts). An id the columns do not hold renders no
+   row (the `toDirtyRows` benign-race posture — a project archived
+   between the read and the answer), while the count sentence
+   interpolates `projectIds.length` — the WIRE's fact — so the ask
+   never under-claims what the backend will touch.
+4. **Both decline arms are one arm: no re-call.** The gate-stop run is
+   already terminal (D-138: `aborted` row, nothing written), so
+   "declining cancels the whole run" (§9.4 phase 1 step 6) has no
+   UI-side cancel to perform — Cancel, Esc and any other close all
+   simply do not re-call. The re-call goes through the panel's `run()`
+   (D-339 reading 4's ONE entry, now carrying the optional
+   `confirmEmpty` argument), so the confirmed run's refusal surface
+   stays the panel's single error strip and the completed-run refresh
+   read applies to a confirm started from EITHER surface — the Run
+   sync button and the Unsynced-changes dialog's start share it by
+   construction (both land in the same entry).
+
+Solution: SyncPanel.vue — the header's D-339-reading-6 note re-trued
+(rule 11: the follow-up card landed); `run(confirmEmpty?)` threads the
+argument to `sync.run()`; the `needsConfirmation` arm holds the ids and
+shows the shared renderer (`emptyConfirm` dialog state, the payload's
+title/labels composed from the new `sync.emptyConfirm*` catalog keys,
+the tone per reading 2); the `#message` slot renders the plural count
+sentence plus the id→name rows (reading 3); a result watcher fires
+`run(true)` on `'confirm'` and nothing otherwise (reading 4; the
+AboutUpdateCard watcher idiom — `show()` resets the result, so null is
+not a verdict). sync-panel.css gains the list rule. sync.json gains the
+four keys. The store, the dialog component (UnsyncedChangesDialog), the
+mock and App.vue stand UNTOUCHED: the store already answers
+`needsConfirmation` with ids and already accepts the `confirmEmpty`
+argument (T-118's wire, T-155's folds, the store.spec battery pins both).
+
+Testing: SyncPanel.spec.ts — the battery (5 tests over the REAL mock
+world, the file at 32: 27 carried + 5; the suite 2130 passed / 82
+files, +5 over D-351's 2125 base):
+
+- **The ask and the decline arm** (the button surface): a THIRD active
+  project stays unflagged (the round-1 P2-1 shape — the world is
+  re-staged to 4 projects, 1 archived) so the filtered join is
+  falsifiable; the answer opens the shared renderer with the
+  "Empty sync result" title, the plural "2 projects" sentence, the
+  two flagged names in `sort_order` (the reading-3 join), and the
+  danger-tone confirm button (reading 2, pinned through the rendered
+  class); Cancel closes the ask, the call list stays `[null]`, the
+  button is free and no refusal strip shows (the gate stop is an ok
+  outcome).
+- **The confirm arm**: the confirmed click re-calls with
+  `confirm_empty=true` — the recorded call list `[null, true]` is the
+  acceptance oracle (the bindings contract, §9.4 phase 1 step 6) —
+  and the completed run folds: the stamp moves in, the refresh read
+  re-derives the counter to zero (the mock's after-sync pass, the
+  D-339 reading 5 e2e through the confirm flow).
+- **The Esc arm**: the owned Esc flow (BaseModal's document-level
+  capture listener, the ConfirmDialog.spec pressKey idiom) resolves
+  'close' — the same decline arm, `[null]` again (reading 4).
+- **The wire-count arm** (the round-1 P2-1): a wrapped `syncRun`
+  answers `needsConfirmation` with a REAL id beside a ghost one —
+  the sentence keeps the WIRE's "2 projects" while the ghost renders
+  no row (one `li`, the resolvable name).
+- **The second surface**: the Unsynced-changes dialog's Run sync
+  start lands in the panel's ONE entry; its gate answer opens the ask
+  (the singular "1 project is empty" sentence pinned here, the plural
+  above) and its confirm re-calls `true` through the same entry.
+  Every surface shares the flow by construction — both surfaces are
+  pinned, not assumed.
+
+Falsification, mutation-verified on the final tree (each restored and
+re-run green; the red counts below are the recorded logs
+/tmp/opencode/reviews/t-202/m2-*.log):
+
+- M-A (the ask never shown — `emptyConfirm.show` dropped) reddens all
+  five tests (no dialog ever mounts).
+- M-B (the confirmed re-call loses the flag — `run()` instead of
+  `run(true)`) reddens exactly the two confirm-branch tests: the mock's
+  gate re-fires, the call list reads `[null, null]` and no completed
+  fold lands.
+- M-C (the decline arm re-calls too — `cancel` joined into the
+  watcher) reddens the Cancel-decline pin (the call list reads
+  `[null, true]`).
+- M-D′ (the names join loses the id filter — the columns unfiltered)
+  reddens the third-project pin (test 1's exact two-name list sees the
+  unflagged third) and the ghost arm (the unfiltered join renders the
+  unflagged active beside the real one — the list length breaks, the
+  ghost id itself never renders a row: it is not a column).
+- M-E (the count sentence reads the ROWS' length instead of the wire
+  ids — the exact template edit a careless refactor could make)
+  reddens the wire-count test alone (the sentence drops to "1
+  project" over the one resolved row).
+
+Round-1's P2-1 correction of the first-cut record stands recorded
+here: the first M-D was NOT a falsification — the mutated build
+crashed on a TDZ slip before its render (4 failed + 4 errors from a
+`ReferenceError`, not from the join), and on that first world the
+clean unfiltered-columns mutant replayed GREEN (all active rows were
+flagged, so filtered and unfiltered rendered identically, and the
+sentence read the ids either way). The honest fix is the world
+(four projects, one unflagged) and the ghost arm above, not the
+crashed mutant.
+
+One full-suite run reddened on the RECORDED load-flake class
+(T-380's precedent, re-recorded by T-214 and D-351): App.spec's
+hidden-toggle test (5604 ms against the 5000 ms budget) while the
+machine's load average measured 16.6 with the parallel window's other
+tasks live; the file is byte-untouched by this task, passed 36/36 in
+its own rerun, and the full suite passed on the immediate repeat
+(2130/82). No frozen-zone file was touched: the store,
+UnsyncedChangesDialog, the mock, App.vue and the matrix are
+byte-identical; the docs delta is the manual-smoke S7 paragraph
+(rule 11 — the real-backend ask is the one part the mock battery
+cannot prove) and this record.
+
+Review round 1. opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0xP0, 0xP1, 1xP2, 3xP3 (report /tmp/opencode/reviews/t-202/round-1.md;
+the reviewer verified the scope, replayed the mutations in a
+throw-away export and found the M-D record honest-but-crashed — the
+P2 below). Dispositions — all four TAKEN, all landed in this amend:
+P2-1 the join/count arm is now falsifiable (the third unflagged
+project + the ghost-id test; M-D′/M-E above replace the crashed M-D
+record); P3-1 the list rule's colour contradiction dropped (the list
+inherits the message ink); P3-2 the tone ruling corrected to `danger`
+(reading 2 rewritten with the honest BKP-004/012/BKP-007 citations —
+the rendered class pin and the header bullet re-trued); P3-3 the
+`awaitingIds` comment reworded (the next CONFIRMATION answer replaces
+them — no behavior change). Review round 2 appends below.
+
+Review round 2. The brief's second model (opencode-go/hy4-flash-free)
+answered "Model unavailable" (retried once, same), so the
+AGENTS.local.md chain fell through to its next entry:
+zai-coding-plan/glm-5.3#max — ACCEPT WITH FIXES, 0xP0, 0xP1, 0xP2,
+3xP3 (report /tmp/opencode/reviews/t-202/round-2.md; the reviewer
+verified all four round-1 dispositions against the code, replayed all
+five mutations in a throw-away export with every red matching this
+record, confirmed the pluralization mechanism in @intlify/core-base's
+installed sources, the accessibility chain, the T-201 pins'
+insertions-only diff and the full suite green at 2130/82, and audited
+the tests — all four checks PASS). Dispositions — all three TAKEN,
+landed in this amend: P3-1 the D-352 entry title's stale "primary
+tone" reworded to the danger tone (rule 11 — reading 2 and the shipped
+code had moved, the headline had not); P3-2 the M-D′ ghost-arm
+parenthetical corrected (the unfiltered join renders the unflagged
+ACTIVE beside the real one — the ghost id is not a column and can
+never render a row; the mutation's red is real, the stated mechanism
+was wrong); P3-3 the optional list clamp taken (`max-block-size: 40vh;
+overflow-y: auto` on `.sync-empty-list` — a presentational bound over
+a big world, no spec value to pin, recorded here by choice). The cycle
+is complete: ONE commit, TWO review rounds on two different models,
+every finding dispositioned — round 1: 4 TAKEN; round 2: 3 TAKEN.
+(T-202, D-352 — the record is closed.)
+
 ### D-353 — T-404: the short date-time form lands in src/date and the served clean column's sub-line shows the time half — the MAIN-028 example shape restored, D-338's reading-3 follow-up closed — 2026-11-30
 
 The card: the triage of D-338's recorded follow-up (reading 3: "the

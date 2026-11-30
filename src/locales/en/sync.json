@@ -39,6 +39,10 @@
     "counter": "no projects with unsynced changes | {count} project with unsynced changes | {count} projects with unsynced changes",
     "runContext": "Running the sync",
     "loadContext": "Loading the sync status",
+    "emptyConfirmTitle": "Empty sync result",
+    "emptyConfirmMessage": "The new content for {count} project is empty, but the file is not. Continuing overwrites the file with empty content; a backup copy is kept first. | The new content for {count} projects is empty, but their files are not. Continuing overwrites these files with empty content; a backup copy is kept first.",
+    "emptyConfirmConfirm": "Sync anyway",
+    "emptyConfirmCancel": "Cancel",
     "close": "Close"
   }
 }

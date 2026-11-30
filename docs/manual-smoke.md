@@ -1280,6 +1280,24 @@ targets only).
   `::before` pseudo-element, which happy-dom cannot compute; this is
   the one reduce-motion claim no automated suite reaches.)
 
+**The D-25 empty-build confirmation, both arms by hand (T-202; the UI
+flow's automated battery runs the mock backend, so the real-backend ask
+is this check).** The S7 prepare note warned that an unassigned
+scheme-B project trips the gate — make that deliberate: a scheme-B repo
+with valid markers and a line outside them (the (b) shape), no
+assignment. Run sync.
+
+- Pass when: the ask appears naming the project (the count sentence and
+  the list, UI-010/NFR-021) and the run stopped before anything was
+  written — the file's bytes are unmoved, no backup appeared (§9.4
+  phase 1 step 6 "changes nothing"; the gate-stop row is `aborted`,
+  D-138). Cancel or Esc closes the ask and sends no second run. Run
+  sync again and confirm: the run completes as a full new run — the
+  text outside the markers survives, the managed block is emptied
+  (ALG-031), a backup copy of the pre-write file appears (§9.4 phase 2)
+  — and the ask does not re-appear (the confirmed call carried
+  `confirm_empty=true`).
+
 ### S9. Warning about unsynced changes
 
 Source: spec §8 S9; DB-020…023; MAIN-024…028.

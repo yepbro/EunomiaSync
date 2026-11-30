@@ -69,6 +69,20 @@
   border-color: var(--ink-muted);
 }
 
+/* The D-25 confirmation's project list (T-202, D-352 reading 1): the
+   names under the count sentence inside the shared renderer's message
+   block. The list inherits the message ink (no override — round-1
+   P3-1); the rule sets the list's own rhythm and bounds the height —
+   the D-25 list can name every active project, so a big world must
+   scroll inside the dialog instead of growing it past the viewport
+   (round-2 P3-3; a presentational clamp, no spec value to pin). */
+.sync-empty-list {
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  max-block-size: 40vh;
+  overflow-y: auto;
+}
+
 .badge {
   font-size: 11px;
   font-weight: 700;

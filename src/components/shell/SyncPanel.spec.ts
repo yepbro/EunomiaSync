@@ -40,6 +40,12 @@
 //    readFileSync pattern: the stylesheet IS the artifact the webview
 //    renders); the dynamic proof is §15's E2E row, not a component
 //    test with no layout engine.
+// 4. THE EMPTY-BUILD CONFIRMATION (T-202, D-25, §9.4 phase 1 step 6):
+//    the `needsConfirmation` answer opens the shared renderer's ask
+//    with the projects named; the confirm re-call rides `true` through
+//    the panel's ONE entry; Cancel and Esc decline — no second call.
+//    Both run surfaces start the flow (the button here, the Unsynced
+//    changes dialog's start at the block's end).
 //
 // The run tests stage the whole world explicitly (the store.spec
 // cleanVerdicts posture): the fixture generator seeds mixed §5.7
@@ -797,6 +803,199 @@ describe('SyncPanel: the Unsynced changes dialog (T-200, MAIN-026)', () => {
       expect((dialogRun.element as HTMLButtonElement).disabled).toBe(false)
     } finally {
       ipc.commands.syncRun = real
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2c. The empty-build confirmation (T-202, D-25, §9.4 phase 1 step 6):
+// the run's needsConfirmation answer opens the shared renderer's ask
+// (the D-352 readings); confirming re-calls with confirm_empty=true
+// through the panel's ONE entry; Cancel and Esc decline — no second
+// call (the asker's run row is already terminal, D-138).
+// ---------------------------------------------------------------------------
+
+describe('SyncPanel: the empty-build confirmation (T-202, D-25)', () => {
+  /**
+   * Wraps the REAL mock's `sync_run` so every call's argument is
+   * recorded and the answer stays the mock's own (the gate arm and the
+   * confirmed re-call both run the world's code, not a stub verdict).
+   * The argument list IS the acceptance oracle: the first call carries
+   * `null`, the confirmed re-call `true` (§9.4 phase 1 step 6; the
+   * bindings doc's contract) — and a decline adds no call at all.
+   */
+  function recordSyncRun(): { calls: Array<boolean | null>; restore: () => void } {
+    const real = ipc.commands.syncRun
+    const calls: Array<boolean | null> = []
+    ipc.commands.syncRun = (confirmEmpty: boolean | null) => {
+      calls.push(confirmEmpty)
+      return real(confirmEmpty)
+    }
+    return {
+      calls,
+      restore: () => {
+        ipc.commands.syncRun = real
+      },
+    }
+  }
+
+  it('the gate answer opens the ask naming the projects; Cancel declines with no second run', async () => {
+    // A THIRD active project stays unflagged: the filtered join (the
+    // wire's ids against the columns) must name the flagged two only —
+    // an unfiltered render would list all three (the round-1 P2-1
+    // falsifiable shape).
+    resetMockState({ ...PROFILE, projects: 4, archivedProjects: 1 })
+    stageWritable()
+    const rows = activeRows()
+    rows[0].emptyBuildOverNonEmptyFile = true
+    rows[1].emptyBuildOverNonEmptyFile = true
+    const { calls, restore } = recordSyncRun()
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+
+      // The ask: the shared renderer over the plural count sentence
+      // and the two flagged names in sort_order (the wire's ids joined
+      // through the projects columns — the D-352 reading 3 join). The
+      // confirm button is the danger tone (reading 2: the wipe's copy
+      // is exportable, not in-app restorable — the strict NFR-021
+      // reading makes the write destructive).
+      expect(wrapper.find('dialog.modal').exists()).toBe(true)
+      expect(wrapper.findAll('h2').some((h2) => h2.text() === 'Empty sync result')).toBe(true)
+      expect(wrapper.find('.modal-text').text()).toContain('2 projects')
+      expect(wrapper.findAll('.sync-empty-list li').map((li) => li.text())).toEqual([
+        rows[0].name,
+        rows[1].name,
+      ])
+      expect(
+        wrapper.find('.modal-actions button[value="confirm"]').classes().includes('btn-danger'),
+      ).toBe(true)
+
+      // The decline: the asker's run is already terminal (D-138) —
+      // closing the window sends nothing further, and the gate stop is
+      // not a refusal (an ok outcome): the button is free, no strip.
+      await wrapper.find('.modal-actions button[value="cancel"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('dialog.modal').exists()).toBe(false)
+      expect(calls).toEqual([null])
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+      expect(wrapper.find('.sync-panel-error').exists()).toBe(false)
+    } finally {
+      restore()
+    }
+  })
+
+  it('confirming re-runs with confirm_empty=true through the ONE entry and folds the completed run', async () => {
+    stageWritable()
+    stageDirty(1)
+    activeRows()[0].emptyBuildOverNonEmptyFile = true
+    const { calls, restore } = recordSyncRun()
+    try {
+      const wrapper = await mountPanel()
+      expect(counterTextOf(wrapper)).toContain('1 project with unsynced changes')
+
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+      expect(wrapper.find('dialog.modal').exists()).toBe(true)
+
+      await wrapper.find('.modal-actions button[value="confirm"]').trigger('click')
+      await flushPromises()
+
+      // The re-call is a full new run WITH the flag (§9.4 phase 1
+      // step 6: the first call carried null, the confirmed one true).
+      expect(calls).toEqual([null, true])
+      // The ask closed and the completed run folded: the stamp moved
+      // in (MAIN-027) and the refresh read re-derived the counter (the
+      // mock's after-sync pass cleared the flags — D-339 reading 5).
+      expect(wrapper.find('dialog.modal').exists()).toBe(false)
+      expect(wrapper.find('.sync-last strong').exists()).toBe(true)
+      expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')
+    } finally {
+      restore()
+    }
+  })
+
+  it('Esc declines too: the canonical close sends no second run', async () => {
+    stageWritable()
+    activeRows()[0].emptyBuildOverNonEmptyFile = true
+    const { calls, restore } = recordSyncRun()
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+      expect(wrapper.find('dialog.modal').exists()).toBe(true)
+
+      // The owned Esc flow (BaseModal's document-level capture
+      // listener; the ConfirmDialog.spec pressKey idiom): the close
+      // resolves '' → 'close' — the same decline arm as Cancel
+      // (D-352 reading 4).
+      const target = document.activeElement ?? document.body
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(wrapper.find('dialog.modal').exists()).toBe(false)
+      expect(calls).toEqual([null])
+    } finally {
+      restore()
+    }
+  })
+
+  it('the count sentence stays the wire fact while an unresolvable id renders no row', async () => {
+    // The benign-race arm of the reading-3 join (the round-1 P2-1):
+    // the wire names TWO projects, the columns resolve one. The
+    // sentence keeps the WIRE's count (an overclaim would hide a
+    // destructive fact; an underclaim would invent one) while the
+    // ghost id renders no row.
+    stageWritable()
+    const rows = activeRows()
+    rows[0].emptyBuildOverNonEmptyFile = true
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = () =>
+      Promise.resolve({
+        outcome: 'needsConfirmation',
+        projects: [rows[0].id, 'ghost-project-id'],
+      })
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('dialog.modal').exists()).toBe(true)
+      expect(wrapper.find('.modal-text').text()).toContain('2 projects')
+      const names = wrapper.findAll('.sync-empty-list li')
+      expect(names).toHaveLength(1)
+      expect(names[0]?.text()).toBe(rows[0].name)
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it("the same flow starts from the Unsynced changes dialog's Run sync (the second surface)", async () => {
+    stageWritable()
+    stageDirty(1)
+    activeRows()[0].emptyBuildOverNonEmptyFile = true
+    const { calls, restore } = recordSyncRun()
+    try {
+      const wrapper = await mountPanel()
+      await wrapper.find('.sync-counter').trigger('click')
+      expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(true)
+
+      // The dialog's start lands in the panel's ONE entry (reading 4);
+      // the gate answer opens the ask over the already-closed window.
+      await wrapper.find('.modal-actions button[type="button"].btn-primary').trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(false)
+      expect(wrapper.find('dialog.modal').exists()).toBe(true)
+      // The singular count sentence (one flagged project — the plural
+      // arm is pinned by the button-surface test above).
+      expect(wrapper.find('.modal-text').text()).toContain('1 project is empty')
+
+      await wrapper.find('.modal-actions button[value="confirm"]').trigger('click')
+      await flushPromises()
+      expect(calls).toEqual([null, true])
+      expect(wrapper.find('.sync-last strong').exists()).toBe(true)
+    } finally {
+      restore()
     }
   })
 })

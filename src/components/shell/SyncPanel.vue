@@ -34,6 +34,17 @@
 //   local owner per the T-149 owner rule; reading 3: it opens
 //   mid-run too, the spec's unconditional sentence over the demo's
 //   gate).
+// - The D-25 empty-build confirmation (T-202, UI-010/NFR-021, §9.4
+//   phase 1 step 6): when a run answers `needsConfirmation`, the panel
+//   asks through the shared ConfirmDialog renderer — the D-352 reading
+//   1 idiom (AboutUpdateCard's install-confirm precedent, D-245): the
+//   plural count sentence plus the projects' names (the ids joined
+//   through the projects store's columns, reading 3), the danger tone
+//   (the wipe's kept copy is exportable, not in-app restorable — the
+//   strict NFR-021 reading, reading 2 as corrected by round-1 P3-2).
+//   'confirm' re-calls the run with `confirm_empty=true` through THIS
+//   panel's one entry (reading 4); Cancel/Esc decline — no re-call,
+//   the asker's run row is already terminal (D-138).
 //
 // The facts render only once the store's load has settled, and a
 // failed read hides them behind the panel's error surface (D-339
@@ -46,20 +57,20 @@
 // follow the world without the events facade (D-339 reading 5) — the
 // store's generation gate makes a superseded refresh install nothing.
 //
-// The D-25 empty-build confirmation window is NOT this card's
-// (D-339 reading 6): `run()` returns the `needsConfirmation` outcome
-// to its caller unchanged and shows nothing — the follow-up card
-// owns the asking window.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppErrorAlert from '../AppErrorAlert.vue'
+import ConfirmDialog from '../ui/ConfirmDialog.vue'
+import type { ConfirmPayload, ConfirmResult } from '../ui/ConfirmDialog.vue'
+import { useDialog } from '../ui/useDialog'
 import type { AppErrorWire } from '../../ipc'
+import { useProjectsStore } from '../../stores/projects/store'
 import { useSyncStore, type RunOutcome } from '../../stores/sync/store'
 import UnsyncedChangesDialog from '../sync/UnsyncedChangesDialog.vue'
 import type { UnsyncedChangesResult } from '../sync/UnsyncedChangesDialog.vue'
-import { useDialog } from '../ui/useDialog'
 
 const sync = useSyncStore()
+const projects = useProjectsStore()
 const { t, n } = useI18n()
 
 /** The panel loads its facts at mount (the region-owning fetch). */
@@ -91,6 +102,49 @@ function onDialogRun(): void {
   void run()
 }
 
+/**
+ * The D-25 empty-build confirmation window (T-202): this panel is the
+ * owner (the run outcome's consumer — the T-149 owner rule), the window
+ * mounts only while open (the AboutUpdateCard idiom, D-245 — the
+ * sibling confirm protocol this card follows).
+ */
+const emptyConfirm = useDialog<ConfirmPayload, ConfirmResult>()
+
+/**
+ * The ids awaiting the empty-build confirmation — the answer's wire
+ * fact (`sort_order` order). Set when a confirmation answer lands;
+ * the window renders them only while open, and the next confirmation
+ * answer replaces them.
+ */
+const awaitingIds = ref<readonly string[]>([])
+
+/**
+ * The confirmation list's rows: the ids joined with the projects
+ * store's columns (the wire doc's "the dialog maps them through the
+ * projects the matrix already renders"; D-352 reading 3). An id the
+ * columns do not hold renders no row — the `toDirtyRows` benign-race
+ * posture — while the count sentence stays the wire's fact.
+ */
+const awaitingRows = computed(() => {
+  const ids = new Set(awaitingIds.value)
+  return projects.columns.filter((column) => ids.has(column.id))
+})
+
+/**
+ * The confirmation's typed verdicts (reading 4): 'confirm' re-calls
+ * the run with `confirm_empty=true` through the ONE entry; 'cancel'
+ * and 'close' decline — no re-call (the asker's row is already
+ * terminal, D-138). The `null` reset is not a verdict (the
+ * AboutUpdateCard lesson: useDialog.show() resets the result on every
+ * open).
+ */
+watch(
+  () => emptyConfirm.result,
+  (verdict) => {
+    if (verdict === 'confirm') void run(true)
+  },
+)
+
 /** The last attempt's refusal (the run's own §7.10 envelope); null at rest. */
 const runError = ref<AppErrorWire | null>(null)
 
@@ -110,14 +164,16 @@ watch(
 
 /**
  * The ONE Run-sync entry: the button and the §11.3 shortcut both land
- * here (App.vue passes the exposed seam). The refusal — when the wire
- * serves one — presents in the panel's error region; a completed run
- * triggers the refresh read that re-derives the dirty facts
- * (D-339 reading 5).
+ * here (App.vue passes the exposed seam), and the D-25 confirmation's
+ * re-call joins them with `confirm_empty=true` (D-352 reading 4). The
+ * refusal — when the wire serves one — presents in the panel's error
+ * region; a completed run triggers the refresh read that re-derives
+ * the dirty facts (D-339 reading 5); a `needsConfirmation` answer
+ * opens the asking window with the wire's ids.
  */
-async function run(): Promise<RunOutcome> {
+async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
   runError.value = null
-  const outcome = await sync.run()
+  const outcome = await sync.run(confirmEmpty ?? null)
   // An ok outcome clears any standing refusal — including the
   // "already running" one a mid-run shortcut attempt set: the run it
   // described is THIS outcome (the panel is the only run starter),
@@ -125,6 +181,15 @@ async function run(): Promise<RunOutcome> {
   // replaces whatever stood (the more recent fact wins).
   runError.value = outcome.ok ? null : outcome.error
   if (outcome.ok && outcome.kind === 'completed') void sync.load()
+  if (outcome.ok && outcome.kind === 'needsConfirmation') {
+    awaitingIds.value = outcome.projectIds
+    emptyConfirm.show({
+      title: t('sync.emptyConfirmTitle'),
+      confirmLabel: t('sync.emptyConfirmConfirm'),
+      cancelLabel: t('sync.emptyConfirmCancel'),
+      tone: 'danger',
+    })
+  }
   return outcome
 }
 
@@ -212,4 +277,20 @@ const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.join
        open, reading the store's facts itself. The `run` emit closes
        the window and lands in this panel's ONE run entry (reading 4). -->
   <UnsyncedChangesDialog v-if="unsyncedDialog.open" :dialog="unsyncedDialog" @run="onDialogRun()" />
+
+  <!-- The D-25 empty-build confirmation (T-202, §9.4 phase 1 step 6):
+       the shared renderer's #message slot composes the count sentence
+       and the projects' names (D-352 readings 1 and 3 — the renderer
+       owns no copy, the panel's catalog does). Mounted only while
+       open; stacked over any window through BaseModal's registry. -->
+  <ConfirmDialog v-if="emptyConfirm.open" :dialog="emptyConfirm">
+    <template #message>
+      <p>
+        {{ t('sync.emptyConfirmMessage', { count: n(awaitingIds.length) }, awaitingIds.length) }}
+      </p>
+      <ul class="sync-empty-list">
+        <li v-for="row in awaitingRows" :key="row.id">{{ row.name }}</li>
+      </ul>
+    </template>
+  </ConfirmDialog>
 </template>
