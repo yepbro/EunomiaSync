@@ -1732,7 +1732,7 @@ fn the_real_updater_needles_match_a_crlf_checkout() {
     // exactly as `updater_tests.rs` pins them. The class's third
     // needle (the check-glue composition, the tail-spawn test's later
     // assert, never reached in the run) is deliberately NOT mirrored:
-    // T-372's a6c74fd rewrote the `update_check` body on main after
+    // T-372's addf9d8 rewrote the `update_check` body on main after
     // this branch's base, so that pin no longer exists there, and
     // mirroring it would couple this proof to text the merged tree
     // does not carry — the reader's CRLF-safety for the needle SHAPE

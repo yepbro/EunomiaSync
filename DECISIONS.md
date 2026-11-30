@@ -24003,7 +24003,7 @@ with both observed runs).
 
 Landing addendum (2026-11-25, D-200's tail — the flash batch's union
 note; the entries D-196…D-200 all landed by this rebase): the whole
-flash branch rebased onto main `753c96b` (D-195's CI fixes, D-193's
+flash branch rebased onto main `88c6b02` (D-195's CI fixes, D-193's
 `backups_list`, D-194's `project_archive` — the registered surface
 forty commands, the batch adding none). Conflicts were confined to
 this file's tail: main's D-195/D-193/D-194 blocks and this batch's
@@ -24729,7 +24729,7 @@ taken in the amend; no finding declined.**
 
 The card (§7.10 Projects `project_update`; PRJ-012, DB-023, D-01, D-03,
 §7.5, SYS-005, SYS-007, LOG-001…004) extends T-106's landed command
-(D-201, commit df6ef88) with the settings modal's write-configuration
+(D-201, commit c9ae501) with the settings modal's write-configuration
 half: `scheme`, `base_name`, and the two extra-file options. The card
 leaves nine points open to more than one reading; the chosen readings
 were written here BEFORE the implementation (the rule-1 discipline).
@@ -26824,7 +26824,7 @@ overflow-y: auto`) engages once T-366 lands the fixed-height
 
 ### D-214 — CI 45782298320: T-110's DB-015 echo oracle was platform-blind — the macOS temp root pushed the picked path over D-115's cap; the fixture is deliberately over-cap on every platform now and the expectation is computed from the documented arithmetic — 2026-11-26
 
-Problem: CI run 45782298320 (push of `3b800ca`, T-120's landing) was
+Problem: CI run 45782298320 (push of `577662c`, T-120's landing) was
 red on BOTH macOS legs — macos-15 and macos-15-intel — and only
 there (windows-latest, ubuntu-24.04, the deny job, both builds and
 e2e green; the known watcher flake did not fire this run),
@@ -28441,8 +28441,8 @@ future MarkdownPreview.vue for HTML sanitized by the backend
 (SEC-005) — card T-190's work; the confirmed defects, the false record
 and the stale documents are fixed now, in one commit; the layered work
 goes through the existing cards T-149, T-150, T-153 and T-368; the
-separate review of the styles commit ce9d7a4 is waived — one review
-covers both commits (ce9d7a4 is that commit's hash after the branch was
+separate review of the styles commit c2b9424 is waived — one review
+covers both commits (c2b9424 is that commit's hash after the branch was
 rebased onto `main` before its merge; the review itself ran on
 4b3d788, the pre-rebase hash its report names).
 
@@ -28768,7 +28768,7 @@ phase-1/2 `.ok()` posture comments); the note-level observations
 distinction, the wrapper's `path: None` upheld, the Step-D
 `copy_path` invariant) are record-only, no code change.
 
-Rebase onto `main@3feed1b` (the orchestrator's order, between
+Rebase onto `main@7471345` (the orchestrator's order, between
 the rounds): the branch replayed cleanly except DECISIONS.md —
 the tails union (main's D-221/D-222 keep their order, D-223
 becomes the tail after them; no D-223 collision on main's side);
@@ -30281,7 +30281,7 @@ mock answers the honest empty list) and the `mode.spec.ts` surface
 pin; the registered set is forty-eight commands (ARCHITECTURE.md).
 
 Follow-ups: (1) the T-324 alignment — RESOLVED IN COMMIT by the
-rebase onto main's 3e7dbf8 (the round-1 review's P1-1, taken with
+rebase onto main's f19dd4f (the round-1 review's P1-1, taken with
 the orchestrator's mid-cycle instruction): the branch was rebased
 onto the landed T-324, `verify_and_journal` migrated to the
 `Db::run_with_mirror(|(tx, mirror)| …)` shape with `mirror.record`
@@ -30310,7 +30310,7 @@ green) — findings processed:
   T-324 — `action_logged` demoted to private, the mirror now
   buffered per attempt and flushed only after the commit) TAKEN**,
   together with the orchestrator's mid-cycle instruction: the branch
-  is rebased onto main's 3e7dbf8 (the DECISIONS.md tail conflict
+  is rebased onto main's f19dd4f (the DECISIONS.md tail conflict
   resolved as the union — D-228 first, D-230 after; the logging.rs
   conflict the same way, `db_verify_failed` beside its production
   sibling, main's test_support module below it), and the journaling
@@ -30882,7 +30882,7 @@ manual-smoke S10 entry recorded the drift verbatim). The owner ruling
 chose option 2 — "implement cancel journaling in the backend so spec
 §8 S10 matches the code: an interrupted (cancelled) run leaves a
 cancel entry" (code-matches-spec; the spec row stays untouched). T-124
-(commit cc5e236, D-223) landed after the triage and closed the §10-
+(commit 371d89f, D-223) landed after the triage and closed the §10-
 coded half: phase 1's free-space tail, phase 2's backup abort (S10's
 own flow — the entry D-223 reading 3 cites as S10's "cancel entry")
 and the `pipeline_refusal` wrapper all journal `sync.run_aborted`
@@ -31044,10 +31044,10 @@ the count-based pin. No code change; the review phase ends here
 
 ### D-235 — CI 46046771869 (macOS legs): the second `generate_context` expansion, the documented `test = true` flag, and the one-expansion pin — 2026-11-27
 
-Problem: the push of main up to 7199498 failed BOTH macOS legs
+Problem: the push of main up to 3e4d729 failed BOTH macOS legs
 (arm64 and intel) at compile time with `error: symbol
 `_EMBED_INFO_PLIST` is already defined` in the `eunomia-sync` lib
-test target. T-133 (64a8511, D-229) had added
+test target. T-133 (08be943, D-229) had added
 `updater_tests::the_updater_initializes_from_the_real_config`,
 whose mock-runtime app expands `tauri::generate_context!()` a
 SECOND time beside `run()`'s (lib.rs) — and the lib test target
@@ -31133,7 +31133,7 @@ docs: "the spec's relative layout, not an OS path") under the data
 directory in ONE call. On Windows, `Path::join` pushes a
 `/`-separated string verbatim, so the copy's on-disk path carried
 the layout's forward slashes after the native prefix. T-124's
-producer (cc5e236, D-223) had never been CI-run on Windows before
+producer (371d89f, D-223) had never been CI-run on Windows before
 this push — the first exposure.
 
 Ruling — which side is honest (the evidence, not taste): the
@@ -32473,7 +32473,7 @@ a `failed` row with a §10 code.
 Solution: the owner ruled on 2026-11-28 — **(a), the plan stays
 trusted.** No code changes; this entry is the record of the confirmed
 reading. The facts below were verified against the sources at
-8b6ab0f and re-verified at 465c719 after the rebase (T-356/T-358
+a2810ca and re-verified at 2750742 after the rebase (T-356/T-358
 touch the build side, not the splice — every cited line held).
 
 - _The deciding fact: phase 3 re-derives nothing from disk._ The
@@ -32603,7 +32603,7 @@ before fixing): findings fixed here —
   does not hold (`docs/spec.md:27` — diff/rollback, backup restore,
   JSON export); reworded to "a merge/conflict stage beyond v1".
 - P2-2 (taken): the T-356 appositive ("the sync-build path T-356
-  was changing") named files T-356 did not touch — `7236ae2` changed
+  was changing") named files T-356 did not touch — `9625d09` changed
   `body.rs`/`build_snapshot.rs` and neighbors, not
   `sync_phase3.rs`/`assembly_b.rs` — and contradicted this entry's
   own "the build side, not the splice"; reworded to the concurrent
@@ -33081,7 +33081,7 @@ documented here and in D-210's addendum.
 
 ### D-249 — T-130 ruling: the mid-copy kill window stays uninstrumented — the failure class is the covered copy-record twin's, and the orphaned partial copy is inert, invisible, and rare — 2026-11-28
 
-Problem: D-226 (round-1 P0, round-2 P2, commit d63e035) named the
+Problem: D-226 (round-1 P0, round-2 P2, commit c05e0e7) named the
 last NFR-024-adjacent window: a process kill landing in the middle
 of a backup copy's byte stream. The window is POSITIONAL, not a new
 failure class: the copy-record window is already covered by the
@@ -33966,7 +33966,7 @@ new crate; the helpers stay local).
 Readings chosen before implementation (rule 1):
 
 1. **Coverage = my own grep, not the card's line numbers.** `grep -rn
-"process::id()"` on the base `b389491` finds 26 hits; the naming
+"process::id()"` on the base `2e503a3` finds 26 hits; the naming
    class holds exactly 21 helpers: the 6 label-parameterized
    (`storage.rs:1096`, `tests/schema_v2.rs:102`,
    `tests/storage_migrations.rs:20`, `tests/schema_v3.rs:49`,
@@ -34064,7 +34064,7 @@ regression scenario), reddened by the new strictly-advancing assertion
 in `action_log.rs`.
 
 Checks (all exit-code gated, 2026-11-28, worktree `t-375` on base
-`b389491`; re-run whole after the review fixes, the post-review exits
+`2e503a3`; re-run whole after the review fixes, the post-review exits
 below):
 
 - `cargo fmt --all -- --check` — exit 0;
@@ -35216,7 +35216,7 @@ every site had an observable seam already exposed by the service, no
 production code needed.
 
 The foundational edge, re-verified in this branch's source (base
-f6b8eb6) rather than inherited from D-227: `file_watch.rs`'s service
+7c00ea9) rather than inherited from D-227: `file_watch.rs`'s service
 loop runs a debounced batch through `refresh_pass` — whose
 `finish_pass` EMITS the `state://file-changed` event (`:1093`) before
 `state.record` (`:1098`) — and only then `note_pass()` (`:1352`); the
@@ -35743,7 +35743,7 @@ the race test judged deterministic, the recommendation "merge as
 is"): taken by this record-only amend — no code change on round 2.
 
 The T-149 semantic rebase (the dialog contract landed while this
-card worked; the orchestrator opened the rebase onto f30beb3 and
+card worked; the orchestrator opened the rebase onto 1ef7d5e and
 resolved the DECISIONS.md union, the four code conflicts resolved
 by this card): the dialog's structural truth is T-149's — the
 component takes the single `dialog: AppDialogOf<'library.editor'>`
@@ -35771,7 +35771,7 @@ announcement split are untouched by the rebase.
 ### D-263 — CI 46170697061: the CRLF checkout class — the shared source reader folds `\r\n` to `\n`, and every multi-line source pin closes with it — 2026-11-28
 
 Problem: the windows-latest leg of CI run 46170697061 (push of main @
-9195b1b, T-134's 586728d and T-135's 8523099 first seen in that run)
+635c1fc, T-134's 2b724b3 and T-135's 41b886b first seen in that run)
 failed exactly two tests, both new structural source pins in
 `updater_tests.rs`:
 `the_install_command_wires_the_gate_confirmation_timeout_and_installer`
@@ -35981,9 +35981,9 @@ amended commit too.
 
 Merge interplay (recorded for the orchestrator; main moved while
 this branch worked): the shared `main` ref advanced from this
-branch's base 9195b1b to 6052b25 — T-149's dialog contract
-(dcd8ffb), T-372's check-cancel rework (a6c74fd) and T-393's backup
-path helper (6052b25) landed. The relevant facts, checked against
+branch's base 635c1fc to 90eaae9 — T-149's dialog contract
+(d7d36af), T-372's check-cancel rework (addf9d8) and T-393's backup
+path helper (90eaae9) landed. The relevant facts, checked against
 the new main without merging (that is the orchestrator's half):
 `config_tests.rs` is untouched on main, so this commit's code file
 merges clean; `updater_tests.rs` on main now carries exactly the two
@@ -36740,10 +36740,10 @@ and the remaining domains' seed-type extractions (T-154…T-156).
 
 ### D-271 — CI 46183022482: the two Windows-only legs — the layer-3 exemption is separator-blind no more, and the round-trip tasks get their own network deadline — 2026-11-28
 
-The run (windows-latest, job test-matrix, push of main @ e459024):
+The run (windows-latest, job test-matrix, push of main @ 9aa6c3f):
 1017 passed, 2 failed — both failures the FIRST Windows outing of
-their tests (neither 6052b25's pin nor a6c74fd's deadline test exists
-in 9195b1b, run 46170697061's tree; D-263's CRLF fold closed that
+their tests (neither 90eaae9's pin nor addf9d8's deadline test exists
+in 635c1fc, run 46170697061's tree; D-263's CRLF fold closed that
 run's two failures, and they pass here). The emergency CI path (the
 second this session; D-263 was the first) verified both mechanisms
 against the code and the run's own log, fixed them in the two owning
@@ -37798,7 +37798,7 @@ card's rule: every fallback arm of every module is an oracle and an unpinned
 arm gains its pin in this task).
 
 Audit (grep over the `(kind: &str, message: &str) -> AppError` signature at
-the task's base 4dfd6b3): SIX copies, not the card's five — `projects_fallback`
+the task's base b1f6ee7): SIX copies, not the card's five — `projects_fallback`
 (`commands.rs` 3293, sites 3257/3269/4094/4250), `library_fallback` ×4
 (`commands.rs` 5423, sites 5353/5373/6388/6392; `variants.rs` 389, sites
 306/375/379 plus `revision_fallback`'s delegation at 416; `assignments.rs`
@@ -38108,7 +38108,7 @@ count — the true count lives here. Rejected: none.
 
 Source: T-326's recorded out-of-scope remainder (D-227's closing
 paragraph), taken as T-388 together with the owner-approved T-376/D-267
-follow-up. The site inventory at the worktree base 93c439e (the card's
+follow-up. The site inventory at the worktree base b8178fb (the card's
 line numbers had drifted): the refused-add's
 `sleep(300)`+`assert_eq!(pass_count, 2)`
 (`a_refused_add_runs_no_watch_pass`, `:9493`) and five
@@ -38388,7 +38388,7 @@ findings-amended tests re-run green after the amend.
 Source: T-326's recorded follow-up, taken as T-390 at the 2026-11-28
 triage (the D-227 debouncer fact named as the mechanism). The card's
 test name `deleting_a_syncd_target_file` reconciled against the base
-(0a9657e, rule 1): no test of that spelling ever existed in
+(c77b72b, rule 1): no test of that spelling ever existed in
 `crates/eunomia-fs/tests/watcher.rs` (the pin has held the name
 `deleting_a_watched_file_delivers_removed` since T-102, b4817d9 —
 checked through the file's history); the name the card's spelling
@@ -39651,7 +39651,7 @@ position). Every new read-command site risks a fourth spelling or a
 weakened posture (a silent clamp, an `Err` arm) — the same drift class
 D-274 closed for the D-037 fallback builders.
 
-Audit (grep over `i32::try_from` at the task's base 19d6169): FOUR
+Audit (grep over `i32::try_from` at the task's base d552b20): FOUR
 sites, not the card's three — the card's three plus
 `HeadingRecord::from_store`'s inline
 `i32::try_from(item.position).expect("the library row count fits the
@@ -40288,7 +40288,7 @@ mutation-verified where a new pin came with it:
   in-repo copy declined: `.opencode/` is owner-local and gitignored on
   this tree, and inventing a new tracked reviews directory is an owner
   decision, not a subagent's.
-- **P2-5** the branch is based on 44a886d and main has moved (T-151's
+- **P2-5** the branch is based on cedc109 and main has moved (T-151's
   shortcuts, T-156's settings store, T-386); `git merge-tree` shows
   conflicts in AddProjectFlow.spec.ts and DECISIONS.md, and App.vue's
   shortcut comment needs a semantic pass post-merge → **declined to
@@ -46244,7 +46244,7 @@ All six findings dispositioned, none declined:
   HeadingDeleteDialog.vue's comments re-trued to the heading
   create/rename flow's own card (pending) by description — no id
   invented (the D-305 P3-5 rule). The pointer predates this card
-  (introduced by 23b8097 believing T-185 was the heading family's);
+  (introduced by 91a97ad believing T-185 was the heading family's);
   this card took the T-185 id for the create-INSTRUCTION dialog, so
   the one-line retruing belongs here (rule 11).
 - P3-4 TAKEN: the exported wrappers hoist the wanted form
@@ -46700,7 +46700,7 @@ cell-unchecked toggle the spec deliberately does not port).
    "+"-button appearing on the custom/extend arms and the changed
    suffix reaching the unavailable arm's aria-label — both pinned in
    the battery, both measured by the round-2 render probe as the only
-   differences against db17308. The frozen grid/row/tree specs and
+   differences against 020cd5e. The frozen grid/row/tree specs and
    the DEV showcase mount
    the cell with unchanged props. The D-305 cast note's widening move
    is NOT taken: the derivation's structural slice has no depth/
@@ -46836,7 +46836,7 @@ Round-2 review (the next different model) appends below by amend.
 ACCEPT WITH FIXES — 0×P0, 2×P1, 2×P2, 1×P3; the reviewer verified all
 seven round-1 fixes landed AND behaviorally correct, re-ran all
 twelve mutants on the post-fix tree, ran its own 12-case render probe
-against db17308, probed happy-dom for showPicker, transpile-checked
+against 020cd5e, probed happy-dom for showPicker, transpile-checked
 the runtime purity, and measured the read-only battery green
 (1574/63 at its tree); report /tmp/opencode/t-172/review-r2.md).
 Dispositions — all five findings TAKEN by this amend, none deferred:
@@ -46893,8 +46893,8 @@ Problem: the board card «[Фронтенд] Добавить кнопку Copy 
 explanation that the app does not insert the markers itself; §7.5 Scheme
 B, D-19, OUT-B-001…006; done when a component test of the clipboard
 content; dependent on the T-160 settings card) was dispatched as a
-dev-cycle task, but the worktree base (the branch point e6e498c — main
-had already advanced to c816a37 by the time of this record; that diff
+dev-cycle task, but the worktree base (the branch point a92621c — main
+had already advanced to 773eb48 by the time of this record; that diff
 touches only DECISIONS.md and docs/spec.md's MAIN-032 sentence, so every
 cited file is byte-identical on main and the finding holds there too)
 already contains every item of that acceptance surface:
@@ -46906,7 +46906,7 @@ already contains every item of that acceptance surface:
   visually-hidden `role="status"` announcement (the button sits outside
   the live region). Live since T-160/D-289 ("the two copy buttons over
   the M5 extraction"); the T-366 skeleton had carried the inert markup
-  and the catalog key since b1ed19a (`git log -S copyMarkers`).
+  and the catalog key since 2f2ee3c (`git log -S copyMarkers`).
 - **The copied payload.** `settings-facts.ts:136-149`: `markerBlock()`
   returns the D-19 pair, each marker on its own line —
   `<!-- EUNOMIASYNC:BEGIN -->\n<!-- EUNOMIASYNC:END -->` — with the
@@ -46972,7 +46972,7 @@ and the component/window pins hold the exact `writeText` argument.
 Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
 0×P0/P1/P2, 5×P3, all record-precision wordings, all TAKEN by this
 amend; the reviewer falsified the no-delta claim item by item against
-the tree AND against current main (c816a37), re-ran the three cited
+the tree AND against current main (773eb48), re-ran the three cited
 suites read-only (76 passed) plus format:check, lint and typecheck, and
 confirmed the diff touches only DECISIONS.md; report
 /tmp/opencode/t-162/review-r1.md): P3-1 the "byte-identical to §7.5"
@@ -46984,8 +46984,8 @@ attribution wrong (D-289's M9 and D-304's M8 are scheme-C pins; no
 direct mutation covers the scheme-B payload pins) — the honesty note
 above replaces it; P3-4 the commit message conflated the failed arm
 with the content pin — the amended message separates them; P3-5 the
-base mislabelled "main @ e6e498c" (main was c816a37 by commit time;
-e6e498c is the branch point) — corrected above, the consequence checked
+base mislabelled "main @ a92621c" (main was 773eb48 by commit time;
+a92621c is the branch point) — corrected above, the consequence checked
 by both sides (the finding holds on main). The verdict: the no-delta
 finding is TRUE, nothing of the card's scope is missing; the card is
 closable as done-by-the-dependency. Second round waived per the md-only
@@ -47256,7 +47256,7 @@ the selected base_name and the Copy button; §7.5 Scheme C, D-20, D-21,
 OUT-C-001…004; done when «компонентный тест для AGENTS.md и CLAUDE.md»)
 was dispatched with an open question: the CLAUDE.md arm was known
 pinned, the AGENTS.md arm possibly not. Verification against the base
-tree (570dd1c, read-only):
+tree (849bde3, read-only):
 
 - **The surface is live** (both halves): the scheme-C block renders the
   snippet and the Copy button (src/components/projects/SchemeFields.vue:240-262
@@ -47349,7 +47349,7 @@ restored byte-identical; it is not among the t-354-frozen files).
 Review rounds append to D-315 and the commit message by amend.
 Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
 0×P0/P1, 1×P2, 2×P3; the reviewer independently reproduced the
-base-state falsification (the component-space grep over 570dd1c), the
+base-state falsification (the component-space grep over 849bde3), the
 byte-equality of all three literals against docs/spec.md:538 and the
 catalog interpolation, re-ran M1-M3 on a git-archive scratch copy —
 each red at exactly its named oracles — and the whole check chain exit
@@ -47381,7 +47381,7 @@ factually correct (the component-layer scoping re-grepped — exactly the
 three component suites plus the mock IPC spec carry `AGENTS.project.md`,
 the mock pins named as the record now states; "the at-rest arm" checked
 against PROJECT_BASE_FILES's order and D-03; the header's arm-dimension
-scoping), the base-tree gap against 570dd1c (only the CLAUDE arm pinned
+scoping), the base-tree gap against 849bde3 (only the CLAUDE arm pinned
 at snippet/copy level; the three AGENTS hits exactly as this record
 names them), the delta exact and MINIMAL per the D-312 house pattern
 (the window-level AGENTS pin required by the two-level convention, not
@@ -47831,7 +47831,7 @@ no empty-diff refusal); the DEF-005 pin (the hint sentence verbatim
   Ctrl+, opens the real Settings window over the mock fixtures,
   preventDefaulted) and the inert-rows battery re-trued (',' left the
   pending set — Run sync is the one row left). Suite: 1647 passed (67
-  files; the base 4cc9d08 runs 1631 — the D-315 count was its own
+  files; the base 6073c7b runs 1631 — the D-315 count was its own
   pre-union base, T-354's +6 merged underneath).
 
 Mutation battery — run TWICE: the pre-fix tree (the landing, M1–M8,
@@ -49199,7 +49199,7 @@ planted on the pristine snapshots, run, and restored byte-for-byte —
 `sha256sum -c` verified the pre-battery hashes afterward, cp-from-pristine
 restores):
 
-- Base measured by a stash-run on the branch point `b464601`: 1651 tests /
+- Base measured by a stash-run on the branch point `ac28e35`: 1651 tests /
   66 files; the commit tree: +31 tests, +1 file (AboutUpdateCard.spec.ts,
   mounted through the WINDOW over the REAL mock IPC with Pinia active).
   The pre-review battery was 23 pins; review round 1 grew it to 31 (below).
@@ -49506,7 +49506,7 @@ Readings (each a Rule-1 resolution, stated before the code):
   still has the window's §7.10 envelope surface (the D-317 refusal
   pins).
 
-Tests: +26 over the base tree (the base f2ddef5 runs 1667/67 —
+Tests: +26 over the base tree (the base b6da1c5 runs 1667/67 —
 measured with a `git stash -u` full run; D-317's recorded 1647 was
 its landing tree, the review-round pins landed after it). The battery
 lands in two files:
@@ -50980,7 +50980,7 @@ read-only (1759/71 confirmed), verified the M6 posture, the
 byte-untouched card (blob sha256 equal to the base's), the mechanical
 spec adaptation, the wire/static split, the stub seam (the deleted
 seed's update-metadata pair re-verified unconsumed at the base via
-`git grep 2efd133`), the failed-read posture including round 1's P2-1
+`git grep da908bd`), the failed-read posture including round 1's P2-1
 pin, and the recorded numbers; it weighed the round-1-declined P3-5
 independently and did NOT re-raise it — no new spec or mock-up citation
 overrides the frozen-prototype ruling; report
@@ -51076,7 +51076,7 @@ historyRevisions/logEntries/logDays`, settings.json:37–39 on the
   rendered structure (label → input → hint → hidden error line)
   stays the mock-up's. No CSS touched.
 
-Tests: +18 over the base (the base 885af24 runs 1778/71, measured
+Tests: +18 over the base (the base a114a20 runs 1778/71, measured
 with a full `git stash` run; my tree runs 1796/71 — the delta is
 12 parametric field rows + 6 window pins):
 
@@ -51166,7 +51166,7 @@ amend.
 
 Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — 0×P0,
 0×P1, 0×P2, 3×P3; the reviewer verified the M4 one-component ruling
-(`git diff 885af24..HEAD -- src/components/settings/
+(`git diff a114a20..HEAD -- src/components/settings/
 SettingNumberField.vue` empty; the only `type="number"` input in
 src/ is the shared field's), the retired keys (no `t('settings.error
 .historyRevisions'|...)` anywhere; the composed numberRange's params
@@ -51658,7 +51658,7 @@ updateDraft }`, the null-guard and the `seeded` gate grow the
    beside About's settings-off line (two faces of one fact in one
    scene; the mock's startup-status posture, commands.ts:3520–3535).
 
-Tests: +12 over the stash-measured base 457b6df (1855/74 — the D-328
+Tests: +12 over the stash-measured base dc8b93c (1855/74 — the D-328
 record's 71-file count predates the T-211/T-212/T-218 merges composed
 into the branch point; the honest base is the stash run), tree
 1867/74 — zero new files:
@@ -52335,7 +52335,7 @@ Tests, battery, checks and the review rounds append to this entry and
 the commit message by amend. (T-220, D-332)
 
 THE BATTERY (append, pre-commit): +10 over the stash-measured base
-(1877/75 at 3543e76 → 1887/76, both runs green) —
+(1877/75 at 2efbb78 → 1887/76, both runs green) —
 `src/components/startup/StartupErrorScreen.spec.ts` NEW (5 pins, the
 component's contract over the producers' wire forms: the heading plus
 the operation context line; the too-new title interpolating both schema
@@ -52715,7 +52715,7 @@ Docs re-trued in the same change: the window header's section count
 (five → six), the DEV showcase hint (the staged-violations arm named),
 ARCHITECTURE.md's components line (59 → 60 family components).
 
-Tests: +33 over the stash-measured base 7a81442 (1889 passed / 75
+Tests: +33 over the stash-measured base fdb58d8 (1889 passed / 75
 files, measured with the full stash including untracked files; the
 D-331 record's 1867/74 predates this base's true state) — tree 1922
 passed / 77 files: `violation-catalog.spec.ts` (13: the two-direction
@@ -53019,7 +53019,7 @@ against the installed sources:
 Tests, battery, checks and the review rounds append to this entry and
 the commit message by amend. (T-221, D-335)
 
-THE BATTERY (append, pre-commit): +11 over the base at 056d561 —
+THE BATTERY (append, pre-commit): +11 over the base at 857cd43 —
 `src/components/shell/FreshDbNotice.spec.ts` NEW (7 pins, the AC's
 falsifiable oracles over controlled prop fixtures, the T-168
 component-spec posture: the flag's true arm with role="status", the
@@ -53457,7 +53457,7 @@ TAKEN, both comment/record-only:
 
 ### D-336 — the CI ENOBUFS incident (run 46355900433): the green vitest suite killed its own step by drowning the runner's log socket — the step's output goes to a file, the tail reaches the log, the exit code survives by construction, and the full log rides a failure-only artifact — 2026-11-29
 
-**The incident.** Run 46355900433 (push 03c2b5d) went red on BOTH
+**The incident.** Run 46355900433 (push 5f44e75) went red on BOTH
 ubuntu legs (`ubuntu-latest`, `ubuntu-24.04`), twice — the original
 attempt and the `--failed` rerun, i.e. deterministic, not a flake — in
 the `test-matrix` job's "Frontend unit tests" step: `Error: write
@@ -53741,7 +53741,7 @@ box keeps the fresh body); the eye toggle (click opens, the second
 click closes, aria-expanded follows); the payload seam end to end
 (a row whose variant carries a served id → the eye opens → the fetch
 rides → the fetched body renders in the cell's own host) and the
-main's `mainVariantId` fact. +13 over the base (`03c2b5d` — 1957
+main's `mainVariantId` fact. +13 over the base (`5f44e75` — 1957
 tests / 78 files total; the stash-measured run caught one App.spec
 timeout in the known-slow class under parallel-executor load, the
 same file green in isolation, the count from the reviewer's clean
@@ -54126,7 +54126,7 @@ and the recovery, verified at every step:
   the fsck sweep found still in the object database (890a5be, "On
   t-176: t-176-wip", 00:20:25), unreachable but uncollected.
 - The task resumed in a FRESH worktree (t-176-recovery, same base
-  d8d3dbd, pnpm install per the bootstrap rule) so the foreign
+  52fa5e6, pnpm install per the bootstrap rule) so the foreign
   session's uncommitted work in t-176 stays untouched — rule 10, its
   files are its own; the recovery worktree restores exactly the six
   files from 890a5be, and the two snapshotted ones cmp-match the
@@ -54135,7 +54135,7 @@ and the recovery, verified at every step:
 - Follow-ups for the orchestrator: the t-176 worktree holds T-196's
   uncommitted diff (their D-341 appended to DECISIONS.md) — their
   session must finish or be re-homed; the t-176-recovery branch (one
-  commit above d8d3dbd) is THIS card's landing; a stale branch/worktree
+  commit above 52fa5e6) is THIS card's landing; a stale branch/worktree
   of it may be deleted after the merge per the standing rule.
 - Lesson for the record: never stash in a window where another
   executor may be live (the one-executor rule cuts both ways); the
@@ -54146,7 +54146,7 @@ and the recovery, verified at every step:
 the 22 pre-existing warnings — the same set the base carries, none
 introduced), pnpm format:check, pnpm typecheck, pnpm test (2017
 passed / 80 files — the PRE-ROUND-1 snapshot, the fix tree measures
-2022/80, the round-1 appendix below; the pristine base d8d3dbd
+2022/80, the round-1 appendix below; the pristine base 52fa5e6
 measures 2004/80 — the
 card's +13 in ProjectColumnHeader.spec.ts, 17 → 30; D-337's recorded
 "1972/79" is stale on the base's file count — the main tree at the
@@ -55253,7 +55253,7 @@ rule's actual mechanism, not its documentation's.
 
 ### D-344 — the post-merge e2e smoke red (CI run 46403374637): T-199's live panel removed the seed facts the shell smoke still asserted — the test re-trues to the mock's cold-start facts (honest absence + the zero counter) — 2026-11-30
 
-**The incident.** CI run 46403374637 (push 02ad463..a54eb9e, the
+**The incident.** CI run 46403374637 (push 757c1a5..d89fc11, the
 T-200 merge) went red in the `e2e` job (job id 141795301427): one
 test, `e2e/smoke.spec.ts` "the shell renders its seed content
 (skeleton phase)", failed at its `.sync-last strong` pin —
@@ -55263,7 +55263,7 @@ other job's substance green. The known updater flake
 ubuntu-24.04) is a separate card in INBOX and Rust was not in the
 push — out of scope here, untouched.
 
-**The diagnosis.** T-199 (8a08ed7, D-339) moved SyncPanel.vue from
+**The diagnosis.** T-199 (252a42e, D-339) moved SyncPanel.vue from
 seed props to the live sync store: the seed's static
 `lastSuccessfulSync`/`dirtyProjectCount` pair left
 src/dev/seed/projects.ts (the barrel's left-with comment records
@@ -55422,7 +55422,7 @@ cycles (00:02; 00:13:19–00:16:47). T-196's first cycle (push 00:17:14, pop
 - 00:23:47 — T-196: `git stash pop` (no index) applies t-176-wip — six
   files — into the t-196 tree; the stack is empty.
 
-Both pops exited 0: each tree was clean and on the same base (d8d3dbd), so
+Both pops exited 0: each tree was clean and on the same base (52fa5e6), so
 the foreign entry applied without a conflict. Each side then recovered
 from its own unreachable stash commit (T-176 from 890a5be, T-196 from
 958ceb1) — the objects survived only because nothing had pruned them.
@@ -55519,7 +55519,7 @@ session as a fact until it is verified.
 0xP0, 0xP1, 0xP2, 2xP3 (report /tmp/opencode/t-403/review-r1.md; md-only —
 the suites were not run, per the exception). The reviewer verified every
 checkable claim (both stash SHAs with their times and payloads, the shared
-base d8d3dbd, the verbatim D-338 quotes, the four aliases and the named
+base 52fa5e6, the verbatim D-338 quotes, the four aliases and the named
 exit codes, the guide section, the repo-global refs/stash, the gitrevisions
 quote), the Cyrillic-free entry and commit message, the append-only
 discipline, the provenance markers and the style. Dispositions: P3-1 TAKEN
@@ -55527,3 +55527,31 @@ discipline, the provenance markers and the style. Dispositions: P3-1 TAKEN
 now names the sessions' command logs as the source, the T-131 bullet
 included); P3-2 TAKEN (formatting — the rule-3 code span kept on one
 source line and the over-long Scale line rewrapped).
+
+### D-346 — the 160-commit message rewrite: one-sentence subjects, zero Cyrillic, and the re-pointed hash references — 2026-11-30
+
+Sources: the owner's instruction (2026-11-30 — the two rules now in
+AGENTS.local.md's "Commit Message Format"); the pre-rewrite chain preserved
+at `main-backup-20261130-msg`; the old→new map (160 lines, positional
+rev-list pairs of the backup vs the rewritten branch).
+
+- The problem: the window's and deeper-history commits carried "— long
+  tail" subjects and, in 10 commits, quoted Russian task-brief fragments
+  inside otherwise-English messages.
+- The fix: a message-only `git filter-branch` over `892e503^..a54eb9e`
+  (160 commits): subjects restructured to one sentence of at most 80
+  characters (143 restructured, 8 already-short shortened, 8 untouched
+  byte-identical), the 10 Cyrillic commits translated, authors and dates
+  preserved. The trees verified byte-identical: an empty `git diff`
+  against the backup branch, a 160/160 tree-hash sequence, no file
+  changed.
+- The integration: t-403 (D-345, its subject reworded to the rule) and
+  the CI-fix commit (D-344) cherry-picked onto the rewritten chain with
+  their in-message hash citations re-pointed to the new hashes; this
+  commit re-points the live tree's in-range hash references (62 lines in
+  DECISIONS.md, 1 comment line in src-tauri/src/config_tests.rs —
+  comment-only, no doc-test surface) per the map; tokens that resolve to
+  no object (CI run/job ids, timestamps, test vectors) stay as cited.
+- The old chain stays resolvable at `main-backup-20261130-msg` (and
+  `main-backup-20261130-full`, which adds t-403): the historical
+  citations inside the rewritten commits keep their contemporary hashes.
