@@ -14,7 +14,12 @@
 // on the console), the seed world (no ids) fetches nothing, the box
 // re-clamps once the fetch settles (the settle tick), and a stale
 // answer can never bury a fresher one (the token guard — the same
-// row reopened for another cell after the variant changed).
+// row reopened for another cell after the variant changed). The
+// T-405 pair: the scrolled box is keyboard-focusable — tabindex on
+// the container (WCAG 2.1.1 / axe scrollable-region-focusable; the
+// real tab-and-arrows gesture stays manual-smoke §9) — and the
+// focused ring rides the grid's inset offset (the css source pin,
+// D-356 reading 2).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -218,6 +223,31 @@ describe('the popover fetches its texts at open (T-355, over the REAL mock)', ()
     const mainCssRelative = '../../assets/main.css'
     const mainCss = readFileSync(new URL(mainCssRelative, import.meta.url), 'utf8')
     expect(mainCss).toMatch(/@import '\.\.\/components\/matrix\/matrix-popover\.css';/)
+  })
+
+  it('the scrolled box is keyboard-focusable — tabindex on the container (T-405, WCAG 2.1.1)', () => {
+    const wrapper = mountPopover([
+      entry({ name: 'Main (main variant)', current: false, text: 'seed', isEmpty: false }),
+    ])
+    // The viewport clamp makes .variants-popover a scroll region; the
+    // axe scrollable-region-focusable fix is tabindex ON the
+    // container — focused (tab), the arrows scroll the long text
+    // natively (the gesture itself stays manual-smoke §9 step 4).
+    expect(wrapper.find('.variants-popover').attributes('tabindex')).toBe('0')
+  })
+
+  it('the focused box keeps the house focus ring — the grid inset offset (the css source pin, T-405)', () => {
+    // The ring definition is the global UI-021 :focus-visible rule
+    // (theme.spec pins it); the component adds only the grid's inset
+    // offset (matrix-frame.css's .matrix-grid:focus-visible idiom —
+    // no new pattern, D-356 reading 2). The readFileSync idiom of the
+    // clamp pin above; the block body is EQUALITY-pinned so any extra
+    // declaration smuggled into the rule (a hand-rolled outline
+    // width/color, a shadow ring) reds the pin (round-1 P3-2).
+    const cssRelative = './matrix-popover.css'
+    const css = readFileSync(new URL(cssRelative, import.meta.url), 'utf8')
+    const block = css.match(/\.variants-popover:focus-visible \{([^}]*)\}/)
+    expect(block?.[1].trim()).toBe('outline-offset: -2px;')
   })
 
   it('a pending read claims nothing; the D-13 marking rides the wire is_empty', async () => {

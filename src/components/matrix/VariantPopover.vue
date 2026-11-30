@@ -8,9 +8,16 @@
 // docs/prototype/index.html 2817–2822 (#variants-popover) and the rows
 // app.js builds in openVariantsPopover (app.js 1238–1273). The demo's
 // id selector became the .variants-popover class (instance-reusable).
-// Closes on outside click and Escape, and the eye toggles it.
-// Positioning computes from this component's own element plus the
-// anchor data — container-agnostic (floating.ts).
+// Closes on outside click and Escape, and the eye toggles it. The box
+// is a KEYBOARD-REACHABLE scroll region too (T-405): the container
+// carries tabindex="0" — the axe scrollable-region-focusable fix
+// (WCAG 2.1.1) — so once focused (tab) the arrow keys scroll the
+// clamped long text natively; the dismissal ignores focus entirely
+// (useDismiss listens for clicks and Escape only), and the focused
+// ring is the global UI-021 one with the grid's inset offset
+// (matrix-popover.css, D-356 reading 2). Positioning computes from
+// this component's own element plus the anchor data —
+// container-agnostic (floating.ts).
 // Since T-368 the anchor prop is LIVE: the useFloatingLayer owner
 // recomputes it on scroll/resize (D-294), so the position is a
 // computed over it and the box re-clamps as its trigger moves.
@@ -233,6 +240,7 @@ const displayRows = computed<readonly DisplayRow[]>(() =>
     ref="box"
     class="variants-popover"
     role="group"
+    tabindex="0"
     :aria-label="t('matrix.popover.label')"
     :style="positionStyle"
   >

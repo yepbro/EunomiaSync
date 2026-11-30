@@ -32,6 +32,18 @@
   line-height: 1.5;
 }
 
+/* Keyboard focus (T-405, D-356): the clamped box IS a scroll region,
+   and its container carries tabindex="0" (VariantPopover.vue) — the
+   axe scrollable-region-focusable fix, so the arrow keys scroll the
+   long text once the box is focused (WCAG 2.1.1). The ring definition
+   stays the global UI-021 :focus-visible rule; this adds only the
+   grid's inset offset (cf. .matrix-grid:focus-visible,
+   matrix-frame.css) — the ring hugs the inside edge instead of
+   crowding the viewport margin the clamped box keeps. */
+.variants-popover:focus-visible {
+  outline-offset: -2px;
+}
+
 .variants-popover .vp-item + .vp-item {
   margin-block-start: 12px;
   border-block-start: 1px solid var(--border);

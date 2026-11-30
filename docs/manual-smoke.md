@@ -537,7 +537,10 @@ follows its trigger while the trigger stays visible and closes when a
 scroll carries the trigger out of the viewport; a resize re-clamps
 without closing), and the unit suite's limits — the specs stub the
 trigger rects and the viewport, so a real pointer, a real scroll
-gesture and real focus movement stay manual.
+gesture and real focus movement stay manual. T-405 adds the
+keyboard-scrollable container (WCAG 2.1.1 / the axe
+scrollable-region-focusable rule — D-356): step 4's tab-and-arrows
+gesture is that card's.
 
 **Prepare.** The app with a library of a few instructions and at least
 one project column; one cell whose row carries a variant with a very
@@ -554,18 +557,24 @@ css — is pinned by the component battery meanwhile.)
 2. Scroll so the eye leaves the viewport: the popover closes.
 3. With the popover open on a long-text row, scroll INSIDE the
    popover's own text: it neither closes nor shifts.
-4. Open the popover and resize the window: while the trigger stays
+4. With the popover open on the same long-text row, press Tab until
+   the popover's box itself takes the focus ring (the ring hugs the
+   box's inside edge), then press the arrow keys: the box's text
+   scrolls and the layer stays open at its position (T-405 — the
+   keyboard-scrollable container; the DOM half, tabindex="0" and the
+   inset focus css, is pinned by the component battery).
+5. Open the popover and resize the window: while the trigger stays
    in the viewport the popover re-clamps inside the new viewport and
    stays open; the same for the column "⋮" menu at a viewport's right
    edge. A resize that pushes the trigger itself out of view closes
    the layer (the same visibility rule a scroll follows).
-5. Open the column menu, then click another cell's eye: the menu
+6. Open the column menu, then click another cell's eye: the menu
    closes, the popover opens — exactly one floating layer is ever
    visible.
-6. Open any layer and press Escape; then open one and click outside
+7. Open any layer and press Escape; then open one and click outside
    it (and on another layer's trigger): each closes, the trigger's
    aria-expanded reads false.
-7. Open the column menu twice on two different columns: each fresh
+8. Open the column menu twice on two different columns: each fresh
    open puts keyboard focus on the new menu's first item.
 
 **Pass.** Every step behaves as stated — the layer is never left

@@ -56601,3 +56601,141 @@ test added or removed). No cargo — no Rust file touched. The cycle is
 complete: ONE commit, ONE review round (the card's flash discipline),
 every finding dispositioned (three TAKEN), no open findings. (T-404,
 D-353 — the record is closed.)
+
+### D-356 — T-405: the variant popover's scrolled box becomes keyboard-focusable — tabindex on the container, the focused ring rides the grid's inset idiom — 2026-11-30
+
+Problem: the popover's long text scrolls inside the clamped box (D-337
+reading 3: `.variants-popover` max-block-size + overflow-y), but the
+box itself was not focusable — a keyboard user could not reach the
+scroll region at all (WCAG 2.1.1; the axe scrollable-region-focusable
+class of failure: a scrollable region without a focusable element).
+The card (T-405, the T-355 follow-up accepted from D-337's review
+rounds): tabindex on the scroll container, a visible focus style by
+the house idiom, a DOM pin over the existing battery.
+
+Sources: the card; the landed clamp css (matrix-popover.css
+`.variants-popover` max-block-size/overflow-y); the house focus facts —
+the global UI-021 ring (base.css:102 and main.css:197, `2px solid
+var(--focus-ring)`, outline-offset 2px) and the grid's focusable-scroll
+idiom (matrix-frame.css:59, `.matrix-grid:focus-visible {
+outline-offset: -2px; }`, whose comment names the grid "the scroll
+region AND the WAI-ARIA focus target ... arrows scroll the focused
+container"); theme.spec.ts:311 (the ring's own source pin); useDismiss
+(floating.ts:113 — clicks and Escape only, so focus and arrow-scroll
+close nothing) and the owner's scroll follow (floating.ts:299–305 — a
+scroll inside the layer's own box re-runs it harmlessly).
+
+Readings (rule 1; the card's "focus style by the house css idiom, no
+new pattern" is open to two):
+
+1. **Rely on the global UI-021 rule alone** — tabindex is the only
+   change; the focused box shows the ring at the global +2px outside
+   offset. DECLINED: that is a visible deviation from the app's only
+   other focusable scroll region — the matrix grid draws its ring
+   INSET, and the card says to match the matrix's focus styles; an
+   outside ring also crowds the viewport edge where the clamped box
+   sits 8 px from it (floating.ts MARGIN).
+2. **The grid's instantiation IS the idiom**: the ring definition
+   stays the global one, and the component adds only the inset
+   offset — `.variants-popover:focus-visible { outline-offset: -2px; }`
+   in matrix-popover.css. CHOSEN: the same shape as
+   `.matrix-grid:focus-visible` (no new ring width, color or selector
+   pattern), and the inset ring reads correctly inside the box's
+   border and shadow at every clamp position.
+3. **The arrow-scroll gesture stays manual.** jsdom performs no
+   layout, so the suite pins the two DOM facts (the tabindex
+   attribute; the css rule) and the real tab-and-arrows gesture lands
+   in manual-smoke §9 beside the pointer-scroll step (the same posture
+   as the clamp pin's "the real scrolling gesture stays manual-smoke
+   §9 step 3", D-337).
+
+Non-goals hold (the card's): the variant_get error channel stays
+console.error — the CARD defers the typed channel to the logging
+surface's owner (the card's item 2, recorded at triage; D-337 reading
+5 supplies only the console-loudness half, "the console stays loud in
+BOTH arms", not the deferral itself) — and the keyboard PATH to open
+the popover remains T-222's surface — this card prepares the container
+only. The dismissal semantics are untouched and re-checked: useDismiss
+ignores focus entirely (clicks and Escape only), and a keyboard scroll
+inside the box is the owner's harmless re-run case (floating.ts:299–305).
+
+Tests (VariantPopover.spec.ts +2, the battery 10 → 12): the tabindex
+DOM pin (`tabindex` === '0' on `.variants-popover` — the attribute is
+the observable; the real tab-and-arrows gesture stays manual-smoke
+§9 step 4) and the focus-offset css source pin (the readFileSync
+idiom of the clamp pin; the rule's block body EQUALITY-pinned —
+`outline-offset: -2px;` alone, so any extra declaration smuggled into
+the rule reds it too, the round-1 P3-2 strengthening). Manual-smoke
+§9 gains the keyboard step (4), the later steps renumbered (5–8) and
+the section's Source paragraph names T-405's provenance — rule 11,
+the gesture is what automation cannot prove.
+
+Mutation battery (each red at its named oracle only — 1 failed /
+11 passed — then restored byte-identical, cmp against the pre-battery
+pristine copies):
+
+- M1 the template's `tabindex="0"` dropped → exactly the tabindex
+  DOM pin (vitest exit 1, PIPESTATUS-gated).
+- M2 the `.variants-popover:focus-visible` rule dropped → exactly the
+  css source pin (vitest exit 1, PIPESTATUS-gated).
+
+Checks, all exit-code gated on the real status, the full chain green
+before the battery (the battery's restore is cmp-proven
+byte-identical, so the chain result carries): pnpm lint (0 errors; 3
+warnings, the pre-existing require-default-prop class in the frozen
+MatrixCell.vue — none added), pnpm format:check, pnpm typecheck,
+pnpm test (2194 passed / 85 files; +2 over the stash-measured base
+2192 passed / 85 files at HEAD 470f840 — the base run exit 0 via git
+spush/sapply, the D-337 posture). No cargo — no Rust file touched.
+Docs re-trued (rule 11): the component comment (the
+keyboard-reachable scroll region), the css comment (the inset
+idiom's why), the battery header (the T-405 pair), manual-smoke §9
+(the keyboard step, and the section's Source paragraph carries the
+T-405 provenance).
+
+**Review round 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 0×P2, 4×P3; the reviewer verified the tabindex
+sits on the clamped element (VariantPopover.vue:243 vs the clamp css
+at matrix-popover.css:24–25), the diff's additivity across the five
+files, the house-idiom ring shape against matrix-frame.css:59 /
+base.css:102 / main.css:197, reproduced M1 and M2 plus an extra
+offset mutant, spot-ran the floating-owner/floating-layers/MatrixCell
+specs (90 passed, exit 0) and audited the tests — all four checks
+PASS; report /tmp/opencode/reviews/t-405/round-1.md). Dispositions —
+THREE TAKEN, ONE RECORDED:
+
+- P3-1 TAKEN — the non-goal sentence attributed the typed-channel
+  deferral to "D-337 reading 5", which records only the
+  console-loudness half ("the console stays loud in BOTH arms"); the
+  deferral is the CARD's own non-goal. The sentence re-attributed
+  above.
+- P3-2 TAKEN — the css pin's regex accepted any extra declaration
+  inside the rule (the reviewer's injected `outline: 1px solid red;`
+  stayed 12/12 green). The pin now equality-pins the rule's block
+  body (`outline-offset: -2px;` alone); the round's mutants each
+  redden exactly it (1 failed / 11 passed, vitest exit 1,
+  PIPESTATUS-gated): R1-M1 the injected declaration, R1-M2 the
+  offset changed to −3px; both restored byte-identical (cmp).
+- P3-3 TAKEN — §9's Source paragraph gains the T-405 provenance
+  (the WCAG 2.1.1 / axe sentence naming step 4 as that card's
+  gesture).
+- P3-4 RECORDED (no code — the card's non-goal; the keyboard surface
+  is T-222's): (a) the box is the matrix's LAST tab stop — the
+  floating host renders after the whole grid content
+  (MatrixGrid.vue:1052), so tab-only reach is costly on a populated
+  matrix; (b) Escape while the box holds focus closes the layer
+  (floating.ts:126–128) and drops focus to <body> with no return to
+  the trigger. Both go to the orchestrator's board as follow-ups
+  (the keyboard route into the popover — T-222's territory; a
+  focus-return-on-dismissal card of its own), tracked by this entry
+  until the cards exist.
+
+**Checks re-run all exit 0 on the fix tree** (this worktree):
+pnpm lint (0 errors; the same 3 pre-existing MatrixCell.vue
+require-default-prop warnings — none added), pnpm format:check,
+pnpm typecheck, pnpm test (2194 passed / 85 files — the round-1 fix
+strengthened one assertion's shape, no test added or removed).
+No cargo — no Rust file touched. The cycle is complete: ONE commit
+(amended with the round's fixes), ONE review round (the card's flash
+discipline), every finding dispositioned (three TAKEN, one RECORDED
+as follow-ups for the board). (T-405, D-356 — the record is closed.)
