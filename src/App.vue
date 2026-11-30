@@ -106,6 +106,7 @@ import {
   ref,
   shallowRef,
   useTemplateRef,
+  watch,
 } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
@@ -135,6 +136,9 @@ import CreateInstructionDialog from './components/library/CreateInstructionDialo
 import type { CreateInstructionResult } from './components/library/CreateInstructionDialog.vue'
 import AppSettingsDialog from './components/settings/AppSettingsDialog.vue'
 import type { AppSettingsResult } from './components/settings/AppSettingsDialog.vue'
+import BulkAssignDialog from './components/matrix/BulkAssignDialog.vue'
+import BulkConfirmDialog from './components/matrix/BulkConfirmDialog.vue'
+import { useBulkAssignFlow } from './components/matrix/useBulkAssignFlow'
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
@@ -144,7 +148,7 @@ import { useDialogs } from './components/ui/useDialogs'
 import { useDialog } from './components/ui/useDialog'
 import { useShortcuts } from './components/shell/useShortcuts'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
-import { matrixUiKey, useMatrixUi } from './stores/matrix/ui'
+import { matrixUiKey, reconcileSelectedTokens, useMatrixUi } from './stores/matrix/ui'
 import type { AssignmentMatrix, LibraryRow } from './stores/library/types'
 import type { Project } from './stores/projects/types'
 
@@ -185,6 +189,20 @@ const {
   },
 })
 
+// The bulk-assignment flow (T-183, §7.4 UI bulk operations, S6, UI-010,
+// D-347): the toolbar's "Assign to projects…" button emits
+// `bulk-assign`, this component owns the flow through the composable
+// (the useScanFlow posture) — the multi-select window, the shared
+// 10+ confirmation and the S6 "already assigned" notice render here.
+// The flow is the SERVED seam's (D-347 reading 4): with the selection
+// unresolved in the library store (the seed world's name tokens) the
+// entry stays inert — nothing opens, nothing sends; the real-data
+// wiring is T-212's follow-up. The toolbar's chip counts the ui
+// owner's whole selection set (reading 1's two display domains: the
+// chip speaks for the set, the grid's select-all for the visible
+// window), and the set reconciles against the served rows (reading 9 —
+// the AppToolbar filter-reconcile precedent).
+//
 // The scan flow (T-158): the same owner pattern as the manual-add
 // flow — the entry is the empty state's "Scan folder" emit, the
 // window renders below, the region alert serves the refusals. The
@@ -308,8 +326,28 @@ useShortcuts({
 // the state or threading emits through every row. The state starts at
 // its defaults; the actions are live where their behavior cards landed
 // (the cell's main-variant toggle, T-173) and shape stubs until then
-// (the stub throw is the wiring-bug alarm).
-provide(matrixUiKey, useMatrixUi())
+// (the stub throw is the wiring-bug alarm). The instance stays here:
+// the toolbar's chip and the bulk flow read the same owner.
+const matrixUi = useMatrixUi()
+provide(matrixUiKey, matrixUi)
+
+// The bulk-assignment flow (T-183/D-347): the shell's composable owns
+// the machine (the served seam's guard, the fire-time derivation, the
+// 10+ confirmation, the S6 notice); this component renders its two
+// windows and the notice below and passes the entry.
+const {
+  start: startBulkAssign,
+  dialog: bulkAssignDialog,
+  confirmDialog: bulkConfirmDialog,
+  selection: bulkSelection,
+  variantId: bulkVariantId,
+  notice: bulkNotice,
+} = useBulkAssignFlow({ ui: matrixUi })
+
+/** The toolbar chip's count — the ui owner's WHOLE set (D-347 reading
+ *  1: the chip speaks for the selection the bulk will operate on;
+ *  the grid's select-all speaks for the visible window). */
+const selectedCount = computed(() => matrixUi.selectedRowIds.value.size)
 provide(matrixActionsKey, createMatrixActions())
 
 /** The tracked projects (the filter options; the columns per seed). */
@@ -426,9 +464,21 @@ async function onRecovered(): Promise<void> {
   await loadSeed()
 }
 
-// Row selection is the matrix card's behavior (bulk assignment, UI-010);
-// the skeleton renders the toolbar's selection cluster hidden at rest.
-const SELECTED_ROWS = 0
+/**
+ * The selection-set hygiene (D-347 reading 9): a token no served row
+ * carries is dropped wholesale — an instruction deleted while selected
+ * must not keep counting (a stale chip is a lie). The derivation is
+ * `reconcileSelectedTokens` (ui.ts, pure and pinned in ui.spec.ts);
+ * this watch is its three-line wiring. AppToolbar's filter-reconcile
+ * precedent (the same dead-today posture): the static seed never
+ * fires it, the arm exists for the served world. The watch reads the
+ * SAME list this component feeds the grid, so the tokens cannot mix
+ * worlds (ui.ts's identity note).
+ */
+watch(library, (rows) => {
+  const next = reconcileSelectedTokens(rows, matrixUi.selectedRowIds.value)
+  if (next !== null) matrixUi.selectedRowIds.value = next
+})
 </script>
 
 <template>
@@ -496,11 +546,12 @@ const SELECTED_ROWS = 0
       ref="toolbar"
       :projects="projects"
       :hidden-count="hiddenCount"
-      :selected-count="SELECTED_ROWS"
+      :selected-count="selectedCount"
       @add-project="startAddEntry"
       @open-activity="openActivity"
       @open-help="openHelp"
       @new-instruction="openCreateInstruction"
+      @bulk-assign="startBulkAssign"
     />
 
     <!-- The flows' region (T-157/T-158, UI-011): the ONE
@@ -523,6 +574,18 @@ const SELECTED_ROWS = 0
     <p v-else-if="addWarning" role="alert" class="add-warning">
       <span aria-hidden="true">⚠</span>
       {{ addWarning }}
+    </p>
+
+    <!-- The bulk flow's already-assigned notice (T-183, S6's Alt,
+         D-347 reading 8): a STATUS line, not an error — the bulk
+         succeeded and some checked projects were left unchanged (the
+         variant-backed pairs; custom cells are MAIN-007's own story
+         and never named). It clears at the next flow start
+         (startBulkAssign's first line); the ⚠ visual rides the same
+         warning pattern, the role stays the polite status. -->
+    <p v-if="bulkNotice" role="status" class="add-warning">
+      <span aria-hidden="true">⚠</span>
+      {{ bulkNotice }}
     </p>
 
     <!-- The seed's library rows and assignment cells (T-364): the
@@ -599,6 +662,21 @@ const SELECTED_ROWS = 0
          itself (the void payload) and applies every Defaults change
          through the store's save. -->
     <AppSettingsDialog v-if="settingsDialog.open" :dialog="settingsDialog" />
+
+    <!-- The bulk-assignment flow's windows (T-183, D-347): the flow
+         owner's locals per the T-149 owner rule (the ScanDialog
+         posture). The multi-select's checked ids and the picked
+         variant ride v-model (the ScanDialog selection posture); the
+         shared confirmation renders the composed count line (the
+         column flow's exact shape, D-324 reading 6). BaseModal's
+         stacked registry gives the topmost-owns-Esc semantics. -->
+    <BulkAssignDialog
+      v-if="bulkAssignDialog.open"
+      v-model:selection="bulkSelection"
+      v-model:variant-id="bulkVariantId"
+      :dialog="bulkAssignDialog"
+    />
+    <BulkConfirmDialog v-if="bulkConfirmDialog.open" :dialog="bulkConfirmDialog" />
 
     <!-- The manual-add flow's own windows (T-157): the flow owner's
          locals per the T-149 owner rule (none is a registry kind).

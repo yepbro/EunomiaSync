@@ -14,8 +14,10 @@
 // the heading caret read/write `collapsedSectionIds` — D-316), and
 // SINCE T-181/D-321 for the Show hidden toggle (the toolbar's
 // checkbox writes `showHidden`; the grid's hidden gate consumes it).
-// The row checkboxes (the bulk card) still adopt their ref in their
-// own behavior card.
+// SINCE T-183/D-347 the row-selection set is live too: the grid's row
+// checkboxes and select-all write `selectedRowIds`, the toolbar chip
+// counts it, and the shell's bulk flow (useBulkAssignFlow) consumes
+// it behind the served seam.
 //
 // Identity: the sets hold the serving layer's row identity token —
 // the DB-002 row id once the matrix conversion card serves the store's
@@ -72,4 +74,24 @@ export function injectMatrixUi(): MatrixUi {
     throw new Error('injectMatrixUi() called outside the App-level matrix UI provider')
   }
   return ui
+}
+
+/**
+ * The selection-set hygiene (T-183/D-347 reading 9): drops every token
+ * no served instruction row carries — an instruction deleted while
+ * selected must not keep counting (a stale chip is a lie). The rows
+ * ride the SAME serving layer the tokens came from, so the worlds
+ * cannot mix (the identity note above). Answers `null` when nothing
+ * needs dropping — the caller writes only on a real change (no no-op
+ * writes). Pure: the App.vue watch and this table share one derivation.
+ */
+export function reconcileSelectedTokens(
+  rows: readonly { readonly kind: string; readonly name: string }[],
+  selected: ReadonlySet<string>,
+): ReadonlySet<string> | null {
+  if (selected.size === 0) return null
+  const served = new Set(rows.filter((row) => row.kind === 'instruction').map((row) => row.name))
+  const surviving = [...selected].filter((token) => served.has(token))
+  if (surviving.length === selected.size) return null
+  return new Set(surviving)
 }

@@ -13,7 +13,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { defineComponent, h, provide } from 'vue'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { injectMatrixUi, matrixUiKey, useMatrixUi, type MatrixUi } from './ui'
+import {
+  injectMatrixUi,
+  matrixUiKey,
+  reconcileSelectedTokens,
+  useMatrixUi,
+  type MatrixUi,
+} from './ui'
 
 const mounted: VueWrapper[] = []
 
@@ -91,5 +97,37 @@ describe('the typed InjectionKey (the T-149 idiom)', () => {
 
   it('throws outside the provider scope — no silent second owner', () => {
     expect(() => mount(OrphanProbe)).toThrow('outside the App-level matrix UI provider')
+  })
+})
+
+describe('reconcileSelectedTokens — the selection-set hygiene (T-183, D-347 reading 9)', () => {
+  const rows = (): { kind: string; name: string }[] => [
+    { kind: 'heading', name: 'General' },
+    { kind: 'instruction', name: 'Language of responses' },
+    { kind: 'instruction', name: 'Response tone' },
+  ]
+
+  it('a token no served instruction row carries is dropped — headings are not rows', () => {
+    // 'General' IS a served row's name, but a HEADING: headings carry
+    // no cells (MAIN-001) and are never selectable — its token is as
+    // stale as a ghost's.
+    const next = reconcileSelectedTokens(
+      rows(),
+      new Set(['Language of responses', 'General', 'ghost']),
+    )
+    expect(next).toEqual(new Set(['Language of responses']))
+  })
+
+  it('answers null when nothing needs dropping — the caller writes only on a real change', () => {
+    expect(reconcileSelectedTokens(rows(), new Set(['Response tone']))).toBeNull()
+  })
+
+  it('answers null on an empty selection — the no-op short-circuit', () => {
+    expect(reconcileSelectedTokens(rows(), new Set())).toBeNull()
+  })
+
+  it('every token stale — the honest empty set', () => {
+    const next = reconcileSelectedTokens(rows(), new Set(['gone-a', 'gone-b']))
+    expect(next).toEqual(new Set())
   })
 })

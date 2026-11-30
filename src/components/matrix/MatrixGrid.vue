@@ -104,8 +104,16 @@
 // lazily at the pre-move focus row, reset by any checkbox click
 // inside the grid, and the exact span between the anchor and the
 // focus row is written WHOLESALE into the ui owner's selectedRowIds
-// (§7.4's set — the T-183 bulk card's consumer). Plain arrows and
-// Shift+←/→ never touch the selection. Escape-from-select is the
+// (§7.4's set). Plain arrows and Shift+←/→ never touch the selection.
+// SINCE T-183 (D-347) the set's own gestures are live here too: the
+// per-row checkboxes ride the OPTIONAL selected fact / toggle-select
+// event (the row stays container-agnostic — reading 3), and the
+// header's select-all derives its checked/indeterminate over the
+// VISIBLE instruction rows (the demo's law, app.js 187–188) and
+// clicks as a wholesale replacement — unchecked → the visible ids,
+// checked or indeterminate → the empty set (reading 2; the DOM's own
+// indeterminate-click flips `checked` to true, which IS the
+// resolve-partial-to-all arm). Escape-from-select is the
 // CELL's arm (MatrixCell, D-329 reading 8); Enter/Space remain the
 // landed cell rules (T-172/D-314); the select's and the buttons'
 // keys stay native (D-318 reading 1).
@@ -582,6 +590,61 @@ const extendRangeSelection = (
   ui.selectedRowIds.value = new Set(range)
 }
 
+// --- ROW SELECTION (T-183, §7.4, D-347 readings 1–2): the per-row
+// --- toggles and the header's select-all, all writes WHOLESALE (a new
+// --- Set — the ui owner's replacement rule).
+
+/**
+ * One row checkbox's toggle: the token joins or leaves the set —
+ * built as a NEW set each write (never mutated in place). Rows
+ * filtered away are untouched (reading 1: the selection persists
+ * across search/filter/collapse; only the user's gestures clear).
+ */
+const onRowSelectToggle = (token: string, selected: boolean): void => {
+  const next = new Set(ui.selectedRowIds.value)
+  if (selected) next.add(token)
+  else next.delete(token)
+  ui.selectedRowIds.value = next
+}
+
+/**
+ * The select-all's checked arm over the VISIBLE instruction rows (the
+ * demo's law, app.js 187–188): true when at least one row is visible
+ * and every visible row is selected. Rows filtered away are neither
+ * counted nor affected (reading 1's two display domains: the checkbox
+ * speaks for the visible window; the toolbar chip for the whole set).
+ */
+const selectAllChecked = computed(() => {
+  const rows = instructionRows.value
+  const selected = ui.selectedRowIds.value
+  return rows.length > 0 && rows.every((entry) => selected.has(entry.row.name))
+})
+
+/** The partial arm: some visible rows selected, not all. */
+const selectAllIndeterminate = computed(() => {
+  const rows = instructionRows.value
+  if (rows.length === 0) return false
+  const selected = ui.selectedRowIds.value
+  const checked = rows.filter((entry) => selected.has(entry.row.name)).length
+  return checked > 0 && checked < rows.length
+})
+
+/**
+ * The select-all's click law (reading 2 — the demo gap resolved):
+ * wholesale replacement. The DOM flips `checked` to true on an
+ * indeterminate checkbox's click, so the input's own new state drives
+ * both arms: true (unchecked → all, indeterminate → all) replaces the
+ * set with the VISIBLE instruction ids; false (checked → clear) with
+ * the empty set. One click never leaves a partial visible selection.
+ */
+const onSelectAllChange = (event: Event): void => {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  ui.selectedRowIds.value = target.checked
+    ? new Set(instructionRows.value.map((entry) => entry.row.name))
+    : new Set<string>()
+}
+
 /**
  * Moves the roving focus one step; NEVER wraps (§11.3 — an edge press
  * is consumed and the focus stays). `extend` (Shift+↑/↓ only) grows
@@ -897,7 +960,19 @@ const liveMessage = computed(() => {
         :style="{ inlineSize: `${gridWidth}px` }"
       >
         <div role="columnheader" class="c-check" aria-colindex="1">
-          <input type="checkbox" :aria-label="t('shell.matrix.selectAll')" />
+          <!-- The select-all (§7.4, T-183/D-347 reading 2): the state
+               derives over the VISIBLE instruction rows (indeterminate
+               on a partial selection); the click is the wholesale
+               replacement — the empty set or the visible ids. The
+               grid's click-anchor law never fires for it (the checkbox
+               names neither .assign nor .row-sel). -->
+          <input
+            type="checkbox"
+            :checked="selectAllChecked"
+            :indeterminate="selectAllIndeterminate"
+            :aria-label="t('shell.matrix.selectAll')"
+            @change="onSelectAllChange"
+          />
         </div>
         <div id="instruction-header" role="columnheader" class="c-name" aria-colindex="2">
           {{ t('shell.matrix.instructionHeader') }}
@@ -962,6 +1037,8 @@ const liveMessage = computed(() => {
           :columns="colWindow"
           :row-assignments="assignments[entry.row.name]"
           :focus-cell="focusFact"
+          :selected="ui.selectedRowIds.value.has(entry.row.name)"
+          @toggle-select="onRowSelectToggle(entry.row.name, $event)"
         />
       </div>
     </div>

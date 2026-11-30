@@ -605,11 +605,14 @@ unavailable project, and one hidden instruction (Show hidden off).
    on arrows), and when the ring crosses the window's edge the grid
    scrolls just enough to keep the focused cell visible (MAIN-010).
 4. Shift+Down over a few rows: the keyboard range writes the owner's
-   row selection (`selectedRowIds`) — Pending the T-183 wiring, no
-   visible row checkbox or toolbar chip reflects it yet, so today the
-   range is observable only through the component battery; a plain
-   arrow keeps the selection; clicking any checkbox re-anchors the
-   next range at the clicked row.
+   row selection (`selectedRowIds`) — SINCE T-183 the row checkboxes,
+   the header select-all and the toolbar chip render it, so the range
+   is visible as it extends; the checkbox state itself stays
+   component-battery territory until the real-data matrix lands
+   (T-212), because the seed world's rows carry no served ids and the
+   bulk flow behind the chip stays inert by the recorded seam
+   (D-347 reading 4). A plain arrow keeps the selection; clicking any
+   checkbox re-anchors the next range at the clicked row.
 5. Enter on an assigned cell opens the variant picker; Escape returns
    the focus to the cell's checkbox (the ring stays on the same
    cell); Space on the checkbox toggles the assignment.
@@ -1125,9 +1128,17 @@ sync done (a clean baseline) — or fold the file half into S7.
 Source: spec §8 S6; §7.4 the bulk-operations row; UI-010; MAIN-007;
 LOG-001.
 
-Pending: the row checkboxes, the "N rows selected" chip and the
-"Assign to projects…" dialog — spec §16 M3. `assignments_bulk` (T-331) is
-registered and applies the whole row/column product in one transaction.
+The selection and dialog surfaces landed (T-183/D-347): the row
+checkboxes, the header select-all (indeterminate on a partial
+selection), the "N rows selected" chip and the "Assign to projects…"
+dialog are live and pinned by the component battery over the REAL mock
+IPC (`useBulkAssignFlow.spec.ts`). The manual run below still waits
+with the real-data matrix wave (T-212's feeding): the seed world's rows
+carry no served ids, so the flow behind the chip stays inert by the
+recorded seam (D-347 reading 4) — exactly the S5 posture above.
+
+`assignments_bulk` (T-331) is registered and applies the whole
+row/column product in one transaction.
 
 **Prepare.** Three projects: project 1 assigned (Main); project 2
 carrying a different variant of the same instruction (S4's setup

@@ -2270,3 +2270,156 @@ describe('MatrixGrid: the keyboard navigation (§11.3, MAIN-010, T-175)', () => 
     expect(wrapper.findAll('.c-cell[tabindex="0"]')).toHaveLength(0)
   })
 })
+
+describe('MatrixGrid: the row selection (T-183, §7.4, D-347 readings 1–2)', () => {
+  /** The checkbox facts of one rendered instruction row, by name. */
+  const rowCheck = (wrapper: VueWrapper, name: string) => {
+    const row = wrapper.findAll('[role="row"]').find((node) => node.text().includes(name))
+    if (row === undefined) throw new Error(`no rendered row for ${name}`)
+    return row.get<HTMLInputElement>('input.row-sel')
+  }
+  const selectAll = (wrapper: VueWrapper) =>
+    wrapper.get<HTMLInputElement>('input[aria-label="Select all rows"]')
+
+  it('renders the checked fact from the owner set — the token, never the name lookup beyond it', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.selectedRowIds.value = new Set(['Language of responses'])
+    await nextTick()
+    expect(rowCheck(wrapper, 'Language of responses').element.checked).toBe(true)
+    expect(rowCheck(wrapper, 'Response tone').element.checked).toBe(false)
+    // Headings render no checkbox at all.
+    const heading = wrapper.findAll('[role="row"]').find((node) => node.text().includes('General'))
+    expect(heading?.find('input.row-sel').exists()).toBe(false)
+  })
+
+  it('a row toggle joins and leaves the set — wholesale writes, the header follows', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    await rowCheck(wrapper, 'Language of responses').setValue(true)
+    expect([...ui!.selectedRowIds.value]).toEqual(['Language of responses'])
+    // One of four visible instruction rows selected — the partial arm.
+    expect(selectAll(wrapper).element.checked).toBe(false)
+    expect(selectAll(wrapper).element.indeterminate).toBe(true)
+
+    await rowCheck(wrapper, 'Response tone').setValue(true)
+    expect(ui!.selectedRowIds.value.has('Response tone')).toBe(true)
+
+    await rowCheck(wrapper, 'Language of responses').setValue(false)
+    expect(ui!.selectedRowIds.value.has('Language of responses')).toBe(false)
+    expect(ui!.selectedRowIds.value.has('Response tone')).toBe(true)
+  })
+
+  it('the select-all click on an unchecked header replaces the set with the VISIBLE instruction ids — document order', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    // A pre-existing selection the click REPLACES (wholesale — the
+    // reading-2 law, not a union).
+    ui!.selectedRowIds.value = new Set(['Commit messages'])
+    const box = selectAll(wrapper).element as HTMLInputElement
+    box.checked = true
+    await selectAll(wrapper).trigger('change')
+
+    const names = library.filter((row) => row.kind === 'instruction').map((row) => row.name)
+    expect([...ui!.selectedRowIds.value]).toEqual(names)
+    for (const name of names) {
+      expect(rowCheck(wrapper, name).element.checked).toBe(true)
+    }
+    expect(selectAll(wrapper).element.indeterminate).toBe(false)
+    expect(selectAll(wrapper).element.checked).toBe(true)
+  })
+
+  it('the select-all click on a checked header clears the whole set', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.selectedRowIds.value = new Set(
+      library.filter((row) => row.kind === 'instruction').map((row) => row.name),
+    )
+    await nextTick()
+    const box = selectAll(wrapper).element as HTMLInputElement
+    expect(box.checked).toBe(true)
+    box.checked = false
+    await selectAll(wrapper).trigger('change')
+
+    expect(ui!.selectedRowIds.value.size).toBe(0)
+    expect(box.indeterminate).toBe(false)
+    expect(box.checked).toBe(false)
+  })
+
+  it('the indeterminate click resolves the partial to ALL (the DOM flips checked to true)', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.selectedRowIds.value = new Set(['Naming'])
+    await nextTick()
+    const box = selectAll(wrapper).element as HTMLInputElement
+    expect(box.indeterminate).toBe(true)
+    expect(box.checked).toBe(false)
+    // The UA's own indeterminate-click flip: checked becomes true.
+    box.checked = true
+    await selectAll(wrapper).trigger('change')
+
+    const names = library.filter((row) => row.kind === 'instruction').map((row) => row.name)
+    expect([...ui!.selectedRowIds.value]).toEqual(names)
+  })
+
+  it('no selection and an empty visible window keep both arms false', () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    expect(selectAll(wrapper).element.checked).toBe(false)
+    expect(selectAll(wrapper).element.indeterminate).toBe(false)
+  })
+
+  it('rows filtered away keep their tokens — the selection persists (reading 1); the select-all speaks for the visible window', async () => {
+    const wrapper = mountGrid({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    ui!.selectedRowIds.value = new Set(['Language of responses', 'Response tone'])
+    ui!.searchQuery.value = 'language'
+    await nextTick()
+    await nextTick()
+
+    // The invisible row's token survives; the visible selected row
+    // makes the header checked — the all-of-visible law, not the
+    // all-of-set law.
+    expect([...ui!.selectedRowIds.value]).toEqual(['Language of responses', 'Response tone'])
+    expect(rowCheck(wrapper, 'Language of responses').element.checked).toBe(true)
+    expect(selectAll(wrapper).element.checked).toBe(true)
+    expect(selectAll(wrapper).element.indeterminate).toBe(false)
+
+    // Rows filtered away keep their tokens while the FILTER holds
+    // (reading 1: search never clears) — asserted above. The
+    // select-all click is a different act: a wholesale replacement
+    // (reading 2). The checked header (every VISIBLE row selected)
+    // clears the WHOLE set — the invisible token included; that is
+    // the one-lever law, never a partial visible clear.
+    const box = selectAll(wrapper).element as HTMLInputElement
+    box.checked = false
+    await selectAll(wrapper).trigger('change')
+    expect(ui!.selectedRowIds.value.size).toBe(0)
+
+    ui!.searchQuery.value = ''
+    await nextTick()
+    expect(rowCheck(wrapper, 'Response tone').element.checked).toBe(false)
+    expect(rowCheck(wrapper, 'Language of responses').element.checked).toBe(false)
+  })
+})

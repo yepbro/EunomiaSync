@@ -1,20 +1,32 @@
 <script lang="ts">
 // The dialog's contract types (T-149): the payload the owner's
 // show() carries and the form's submit values + the canonical 'close'.
-import type { Project } from '../../stores/projects/types'
+// SINCE T-183 (D-347 reading 10) the contract is the served world's:
+// the project options are `Pick<ProjectColumn, 'id' | 'name' | 'color'>`
+// (the identity rides the id, never the display name — actions.ts's
+// identity rule), the variant choices carry the wire's id with
+// `null` = the main row (the wire's own active-main selector, D-314's
+// posture — one field for one fact), and the two answers the flow
+// needs — the checked project ids and the picked variant — ride
+// v-model (the ScanDialog posture). The dialog stays presentational:
+// no sends inside, the flow's composable derives and sends at close.
+import type { ProjectColumn } from '../../stores/projects/types'
 
 /** One variant choice of the single-instruction block. */
 export type BulkVariantChoice = {
+  /** The wire's variant id; `null` names the main variant (the
+   *  active-main selector — the flow sends the wire's null, never a
+   *  main id that could go stale). */
+  readonly id: string | null
   /** The option's display name. */
   readonly name: string
-  /** The main variant — the demo labels it "Main (main variant)". */
-  readonly isMain?: boolean
 }
 
 export type BulkAssignPayload = {
   /** The projects to multi-select, the column order. */
-  readonly projects: readonly Project[]
-  /** The variant choices; rendered only for one selected row. */
+  readonly projects: readonly Pick<ProjectColumn, 'id' | 'name' | 'color'>[]
+  /** The variant choices; rendered only for one selected row (the main
+   *  choice rides first — the demo's display shape). */
   readonly variants?: readonly BulkVariantChoice[]
 }
 export type BulkAssignResult = 'cancel' | 'apply' | 'close'
@@ -29,12 +41,16 @@ export type BulkAssignResult = 'cancel' | 'apply' | 'close'
 // mock-up's markup facts (the rows app.js builds in openBulkDialog,
 // app.js 979–1019). All data arrives through the payload: `projects`
 // (the column order) and `variants` (shown only when exactly one
-// instruction row is selected — absent in the skeleton hides the
-// block). No behavior: the Apply/Cancel buttons are the dialog's own
-// method="dialog" return values, re-emitted as the typed result; the
-// real assignment flow is the bulk-operations card's (T-184's family).
-// The .ps-field/.ps-check-row styles live in src/styles/form.css (the
-// shared form primitives).
+// instruction row is selected — absent hides the block). SINCE T-183
+// the two answers ride v-model: `selection` holds the checked project
+// ids (the owner reads them at the close — the ScanDialog posture),
+// `variantId` the picked radio with the MAIN choice as the default
+// (`null` — the wire's own selector; the demo's "first radio checked"
+// becomes "the main checked", the same visual fact). The Apply/Cancel
+// buttons remain the dialog's own method="dialog" return values,
+// re-emitted as the typed result; the assignment flow is the shell
+// composable's (useBulkAssignFlow, T-183). The .ps-field/.ps-check-row
+// styles live in src/styles/form.css (the shared form primitives).
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
@@ -44,6 +60,12 @@ const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
   readonly dialog: Dialog<BulkAssignPayload, BulkAssignResult>
 }>()
+
+/** The checked projects' ids (the owner's model, the ScanDialog posture). */
+const selection = defineModel<readonly string[]>('selection', { required: true })
+
+/** The picked variant's wire id; `null` = the main (the default). */
+const variantId = defineModel<string | null>('variantId', { required: true })
 
 const { t } = useI18n()
 
@@ -59,8 +81,21 @@ const payload = computed((): BulkAssignPayload => {
 
 const hasVariants = computed(() => (payload.value.variants?.length ?? 0) > 0)
 
+/** The selection's membership set — the checkbox render reads it O(1)
+ *  (the ScanDialog idiom). */
+const selectionSet = computed(() => new Set(selection.value))
+
 const optionLabel = (choice: BulkVariantChoice): string =>
-  choice.isMain ? t('matrix.bulk.mainVariantLabel') : choice.name
+  choice.id === null ? t('matrix.bulk.mainVariantLabel') : choice.name
+
+/** Toggles one project in the selection model (the checkbox's change). */
+const onProjectToggle = (id: string, event: Event): void => {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  selection.value = target.checked
+    ? [...selection.value, id]
+    : selection.value.filter((member) => member !== id)
+}
 
 /** The close event's raw result mapped onto the typed union. */
 const onClose = (raw: string): void => props.dialog.hide(toResult<BulkAssignResult>(raw))
@@ -77,10 +112,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<BulkAssignResu
         <div class="bulk-projects">
           <label
             v-for="project in payload.projects"
-            :key="project.name"
+            :key="project.id"
             class="ps-check-row bulk-row"
           >
-            <input type="checkbox" :value="project.name" />
+            <input
+              type="checkbox"
+              :value="project.id"
+              :checked="selectionSet.has(project.id)"
+              @change="onProjectToggle(project.id, $event)"
+            />
             <span class="proj-color" :style="{ '--c': project.color }" aria-hidden="true"></span>
             <span>{{ project.name }}</span>
           </label>
@@ -91,16 +131,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<BulkAssignResu
         <span class="field-label">{{ t('matrix.bulk.variantLabel') }}</span>
         <div class="bulk-variants">
           <label
-            v-for="(choice, index) in payload.variants"
-            :key="choice.name"
+            v-for="choice in payload.variants"
+            :key="choice.id ?? 'main'"
             class="ps-check-row bulk-row"
           >
-            <input
-              type="radio"
-              :name="variantGroupName"
-              :value="choice.name"
-              :checked="index === 0"
-            />
+            <!-- v-model rides the wire id: `null` (the main row) is the
+                 model's default, so the main renders checked — the
+                 demo's "first radio checked" fact with the served
+                 semantics (the wire's own selector). -->
+            <input v-model="variantId" type="radio" :name="variantGroupName" :value="choice.id" />
             <span>{{ optionLabel(choice) }}</span>
           </label>
         </div>

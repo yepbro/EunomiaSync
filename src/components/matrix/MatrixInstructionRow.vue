@@ -100,7 +100,31 @@ const props = defineProps<{
    * this row learns true (this row + this column) or false.
    */
   readonly focusCell?: { readonly row: string; readonly column: string }
+  /**
+   * The row-selection fact (T-183, §7.4 bulk operations, D-347
+   * reading 3): true while the row's token is in the ui owner's
+   * `selectedRowIds`. Absent on bare mounts (the T-171 optional-facts
+   * posture) — the checkbox then renders unchecked and dead, the
+   * pre-T-183 markup. The grid owns the set (it holds the ui owner);
+   * this row stays container-agnostic: props in, the toggle event out.
+   */
+  readonly selected?: boolean
 }>()
+
+/**
+ * The row's one event: the selection checkbox's toggle (the grid
+ * writes the ui owner's set — the wholesale-replacement rule, a new
+ * Set per write). No listener on a bare mount is the dead-markup
+ * posture (the optional prop's reading above).
+ */
+const emit = defineEmits<{ 'toggle-select': [selected: boolean] }>()
+
+/** The checkbox's change (the DOM's own guard — the input event). */
+const onSelectChange = (event: Event): void => {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  emit('toggle-select', target.checked)
+}
 
 const { t } = useI18n()
 
@@ -231,13 +255,18 @@ watch(
 
 <template>
   <!-- The pinned check cell: the row-selection checkbox (§7.4 bulk
-       operations) — renders unchecked; the selection state is the
-       matrix behavior card's; the toolbar chip counts through App.vue. -->
+       operations). SINCE T-183 (D-347 reading 3) the state and the
+       toggle are live through the OPTIONAL `selected` fact and the
+       `toggle-select` event — the grid owns the ui owner's set, this
+       fragment stays container-agnostic; bare mounts (no fact) render
+       the pre-T-183 dead markup. -->
   <div role="gridcell" class="c-check" aria-colindex="1">
     <input
       type="checkbox"
       class="row-sel"
+      :checked="props.selected ?? false"
       :aria-label="t('matrix.row.selectRow', { name: row.name })"
+      @change="onSelectChange"
     />
   </div>
   <div role="rowheader" class="c-name" aria-colindex="2" :style="{ '--depth': row.depth }">

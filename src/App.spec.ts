@@ -111,9 +111,30 @@ describe('App (the main-window shell, T-363)', () => {
 
   it('keeps the selection cluster hidden while no rows are selected', async () => {
     const wrapper = await mountApp()
-    // No selection state in the skeleton (UI-010 is the matrix card's).
+    // The owner's set starts empty (the seed world renders no selection;
+    // the chip and the button hide at 0 — UI-010's visibility rule).
     expect(wrapper.find('.selected-chip').attributes('hidden')).toBeDefined()
     expect(wrapper.find('header.toolbar .btn-ghost[hidden]').exists()).toBe(true)
+  })
+
+  it('a row checkbox writes the owner set and the chip follows (the composition pin, round-1 P3-2)', async () => {
+    const wrapper = await mountApp()
+    // The seed matrix renders its instruction rows; one checkbox click
+    // is the grid's real write path into the ui owner (the toggle
+    // event -> the wholesale set replacement).
+    const box = wrapper
+      .findAll('input.row-sel')
+      .find((node) => !(node.element as HTMLInputElement).checked)
+    if (box === undefined) throw new Error('the seed world rendered no row checkbox')
+    await box.setValue(true)
+    expect(wrapper.find('.selected-chip').text()).toBe('1 row selected')
+    expect(wrapper.find('.selected-chip').attributes('hidden')).toBeUndefined()
+    const button = wrapper.find('#bulk-assign-btn')
+    expect(button.attributes('hidden')).toBeUndefined()
+    // Unchecking clears the chip back (the controlled round trip).
+    await box.setValue(false)
+    expect(wrapper.find('.selected-chip').attributes('hidden')).toBeDefined()
+    expect(wrapper.find('#bulk-assign-btn').attributes('hidden')).toBeDefined()
   })
 
   it('renders the seed library rows — no empty state once rows exist', async () => {

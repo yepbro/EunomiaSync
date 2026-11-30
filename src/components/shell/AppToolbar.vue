@@ -26,8 +26,11 @@
 // empty set; the set never calls a command and never mutates data —
 // the AC), and since T-181/D-321 the Show hidden checkbox writes
 // `showHidden` (the grid's hidden gate consumes it) while the count
-// chip renders the serving layer's number verbatim. The row-selection
-// cluster is the bulk card's.
+// chip renders the serving layer's number verbatim. SINCE T-183/D-347
+// the selection cluster is LIVE: the chip renders the `selectedCount`
+// prop (the ui owner's set size, App.vue's derivation), and the
+// "Assign to projects…" button — visible with the selection, hidden at
+// 0 — emits `bulk-assign` (the shell owns the flow: useBulkAssignFlow).
 import { computed, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Project } from '../../stores/projects/types'
@@ -53,13 +56,15 @@ const props = defineProps<{
 // since T-180/D-316, binds the owner's `searchQuery` — the filtering
 // behavior landed with that card. The filter select binds the owner's
 // `hiddenProjectIds` the same way; the Show hidden checkbox binds
-// `showHidden` since T-181/D-321 and the selection cluster stays the
-// bulk card's.
+// `showHidden` since T-181/D-321, and since T-183/D-347 the selection
+// cluster is live: the chip renders the `selectedCount` prop and the
+// bulk button emits `bulk-assign` (the shell flow's entry).
 const emit = defineEmits<{
   'add-project': []
   'open-activity': []
   'open-help': []
   'new-instruction': []
+  'bulk-assign': []
 }>()
 
 /** The search input (the `id="search"` markup fact, by template ref). */
@@ -214,12 +219,20 @@ const hiddenCountText = computed(() =>
     </span>
 
     <!-- Bulk assignment (§7.4 UI bulk operations, UI-010): appears with
-         a row selection. Hidden in this skeleton: there is no selection
-         state yet (the matrix card wires it). The id is the reference
-         markup fact — #bulk-assign-btn[hidden]
+         a row selection (the `selectedCount` prop — the ui owner's set
+         size), hidden at 0. SINCE T-183/D-347 the click emits
+         `bulk-assign` — the shell owns the flow (useBulkAssignFlow;
+         behind the served seam, D-347 reading 4). The id is the
+         reference markup fact — #bulk-assign-btn[hidden]
          (src/components/matrix/matrix-bulk.css)
          overrides .btn's display, so `hidden` really hides the button. -->
-    <button id="bulk-assign-btn" type="button" class="btn btn-ghost" :hidden="selectedCount === 0">
+    <button
+      id="bulk-assign-btn"
+      type="button"
+      class="btn btn-ghost"
+      :hidden="selectedCount === 0"
+      @click="emit('bulk-assign')"
+    >
       {{ t('shell.toolbar.bulkAssign') }}
     </button>
 

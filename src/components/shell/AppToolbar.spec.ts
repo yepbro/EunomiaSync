@@ -238,3 +238,33 @@ describe('AppToolbar: the Show hidden toggle adopts the owner (D-14, T-181/D-321
     expect(wrapper.get('.toggle .visually-hidden').text()).toBe('no hidden instructions')
   })
 })
+
+describe('AppToolbar: the selection cluster (T-183, D-347)', () => {
+  const mountWithCount = async (count: number): Promise<VueWrapper> => {
+    const wrapper = mountToolbar([project('alpha')])
+    await wrapper.setProps({ selectedCount: count })
+    return wrapper
+  }
+
+  it('the chip and the button stay hidden at 0 and appear with a selection', async () => {
+    const wrapper = await mountWithCount(0)
+    const chip = wrapper.get('.selected-chip')
+    const button = wrapper.get('#bulk-assign-btn')
+    expect(chip.attributes('hidden')).toBeDefined()
+    expect(button.attributes('hidden')).toBeDefined()
+
+    await wrapper.setProps({ selectedCount: 2 })
+    expect(chip.attributes('hidden')).toBeUndefined()
+    expect(button.attributes('hidden')).toBeUndefined()
+    expect(chip.text()).toBe('2 rows selected')
+    await wrapper.setProps({ selectedCount: 1 })
+    expect(chip.text()).toBe('1 row selected')
+  })
+
+  it('the bulk-assign click emits bulk-assign — the shell owns the flow (the entry pin)', async () => {
+    const wrapper = await mountWithCount(3)
+    await wrapper.get('#bulk-assign-btn').trigger('click')
+    expect(wrapper.emitted('bulk-assign')).toHaveLength(1)
+    expect(wrapper.emitted('bulk-assign')![0]).toEqual([])
+  })
+})

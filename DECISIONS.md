@@ -55556,6 +55556,383 @@ rev-list pairs of the backup vs the rewritten branch).
   `main-backup-20261130-full`, which adds t-403): the historical
   citations inside the rewritten commits keep their contemporary hashes.
 
+### D-347 — T-183: the row-selection bulk family goes live — the checkboxes and the select-all adopt `selectedRowIds`, the toolbar chip and "Assign to projects…" wire through a shell flow composable, and the one-transaction send carries the whole selection while the derivation classifies the pairs — 2026-11-30
+
+The card: the §7.4 bulk-operations UI row's remaining half (UI-010, S6,
+MAIN-007, NFR-021). The column menu's bulk pair landed with T-184/D-324;
+its scope line reserved exactly this card's half: "the SELECT-all/toolbar
+bulk family is T-183's (its dialogs, its toolbar chip, the
+`selectedRowIds` adoption)". The cell-section actions are the live
+precedent (T-173/T-174/D-314/D-318), the header pair the sender shape
+(D-324 reading 5), `assignmentsBulk` the store surface (T-154/D-277).
+
+**Verified facts (house rule 2, the installed sources).** The spec: §7.4's
+bulk row (docs/spec.md:494 — per-row checkboxes, the header "Select all"
+indeterminate on a partial selection, the chip and the button at one or
+more selected rows, the project multi-select, the one-row variant pick,
+the 10+ confirmation carrying the number of changes, custom cells
+untouched, one transaction), S6 (docs/spec.md:612 — the Alt arm's
+"already assigned" warning), MAIN-007 (docs/spec.md:479), UI-010
+(docs/spec.md:840), NFR-021 (docs/spec.md:898), §11.2 row 8 (the
+unavailable column's disabled controls). The wire: `assignments_bulk`
+(src/bindings.ts:1363) — the backend classifies per pair over the CROSS
+PRODUCT (the enable arm answers every existing pair into
+`already_assigned` without writing; the mock mirrors it,
+src/ipc/mock/commands.ts:3730–3802) and refuses a `variant_id` unless
+exactly one instruction row rides the call. The store:
+`assignmentsBulk(instructionIds, projectIds, enabled, variantId)` →
+`BulkWriteOutcome` with the gated reload (src/stores/library/store.ts:576–595),
+the mapped answer's `changed` + `alreadyAssigned` pairs
+(src/stores/library/mappers.ts:264–272), `byId` the served-row map
+(src/stores/library/store.ts:209), `cellFor` the per-pair read
+(src/stores/library/store.ts:231–233). The ui owner's `selectedRowIds`
+(src/stores/matrix/ui.ts:45) — the Shift+↑/↓ ranges already write it
+wholesale (MatrixGrid.vue:567–583); the grid's click law re-anchors on
+`.assign, .row-sel` clicks and never on the header checkbox
+(MatrixGrid.vue:714–721). The demo: `syncSelectionUI` derives the
+select-all's checked/indeterminate over the VISIBLE rows' checkboxes and
+the chip over the visible checked count (app.js 173–192); the bulk
+dialog's project list is the columns' order, the variant radios appear
+for exactly one selected row with the first choice checked
+(app.js 979–1027); the plan counts the pairs that would actually change —
+unavailable and custom cells skipped (app.js 928–947, 1031–1052); the
+demo never wires the select-all's click (a demo gap — the spec's "Select
+all" name implies it). The row checkboxes render unchecked with no
+behavior (MatrixInstructionRow.vue:236–242), the header select-all
+renders unbound (MatrixGrid.vue:899–901), the toolbar's chip and button
+render hidden at 0 with `selectedCount` a constant 0 and no emit
+(App.vue:429–431, AppToolbar.vue:212–224).
+
+**Readings (pinned before implementation, rule 1).**
+
+1. **The selection's identity and its two display domains.**
+   `selectedRowIds` holds the serving layer's row token (ui.ts's identity
+   note: the seed model's `name` today, the DB-002 id once T-212 serves
+   the grid) — the row checkboxes, the select-all and the toolbar chip
+   are LIVE in both worlds over this set (pure view state; no ids
+   needed). The CHIP counts the WHOLE set (the N the bulk will operate
+   on — the honest count; the demo's visible-only count is a DOM
+   artifact of per-row checkboxes the app does not have), while the
+   SELECT-ALL's checked/indeterminate derive over the VISIBLE
+   instruction rows (the demo's law, app.js 187–188: checked = at least
+   one visible row and every visible row selected; indeterminate = some
+   but not all). The selection is never auto-cleared by search, the
+   filter or collapse — rows filtered away stay selected (the demo's
+   model; the spec names no clearing), so the set survives a shrinking
+   list and the chip can honestly exceed the visible window.
+2. **The select-all's click law (the demo gap resolved).** Wholesale
+   replacement — the ui owner's own rule (a new Set, never a mutation),
+   the Shift-range precedent: click when unchecked → the set := the
+   visible instruction ids; click when checked or indeterminate → the
+   set := ∅ (the checkbox is the user's select-visible / clear-selection
+   lever; a partial state always resolves to "all" first, so one click
+   never leaves a partial visible selection behind). The grid owns the
+   checkbox: it is the component that holds the visible walk
+   (`instructionRows` — the same domain the keyboard range walks).
+3. **The row checkbox's wiring shape.** The row stays
+   container-agnostic (its own header rule: props in, events out): the
+   grid passes the OPTIONAL `selected` fact (absent on bare mounts — the
+   T-171 optional-facts posture; the checkbox then renders unchecked and
+   dead, today's markup) and handles the row's `toggle-select` emit by
+   writing the ui owner. No new inject in the row: the throwing-injector
+   idiom (a bare mount without the provider is a loud wiring bug) stays
+   intact, and the row's existing bare-mount batteries keep mounting.
+4. **The flow's owner and its world.** The toolbar button emits
+   `bulk-assign` (the AppToolbar emit family — T-157's posture); App.vue
+   owns the flow through a composable (the shell's flow family —
+   useAddProjectFlow/useScanFlow), rendering the two dialogs and the
+   notice as shell locals. The flow is SERVED-WORLD-ONLY — the T-184
+   mirror (D-324 reading 4's unfed-seam posture): the start arm's guard
+   requires EVERY selected token to resolve to a served instruction row
+   (the library store's `byId`; the store is loaded exactly when the
+   matrix is store-fed). In the seed world nothing resolves → the click
+   stays inert: nothing opens, nothing sends (the column pair's exact
+   recorded posture; feeding the real app is T-212's follow-up). The
+   component battery pins the live flow over the REAL mock IPC.
+5. **The derivation and the R4 note.** The pair classification reads
+   the store's served `AssignmentCell.state` through a NEW pure module
+   (the column-bulk.ts twin): ASSIGN takes `none` pairs only;
+   `main`/`variant` pairs are the "already assigned" projection;
+   `custom`/`extend` pairs enter NEITHER (MAIN-007 — the card's own AC;
+   the backend belt enforces regardless). Unavailable columns' pairs are
+   excluded from both the count and the send (§11.2's row-8 law read
+   through the `deriveCellState` probe — the grid's `navigableColumns`
+   composition, D-329 reading 3). The R4 note's "state from CellState"
+   is honored in substance: ONE derivation, no §11.2 duplication — in
+   the served world that derivation is the store's own cell derivation
+   (the same discipline T-184's `bulkAffectedIds` landed and both review
+   rounds accepted); cell-state.ts's own scope note reserves the
+   AssignmentCell→input mapping for the adoption card and forbids
+   fabricating seed shapes from served cells, which is exactly what
+   calling `deriveCellState` over served pairs would need.
+6. **The send shape (the deliberate deviation from the 1:1 posture).**
+   ONE `assignmentsBulk(selectedIds, checkedAvailableProjectIds, true,
+variantId|null)` call — one transaction (§7.4's AC; S6's "Success:
+   one transaction"). The wire is a cross product, and per-project
+   heterogeneous cells cannot be trimmed out of one call without M calls
+   (M transactions — the AC forbids). The send therefore carries the
+   WHOLE selection (document-ordered through the store's rows order —
+   the Set itself is orderless and the backend preserves request order),
+   NOT the affected-only ids: D-324 reading 2's confirm-count-equals-
+   wire-shape posture is consciously not kept here and this record is
+   the deviation's home. The count's truthfulness holds through the
+   shared classification; the battery pins the answer's `changed`
+   equaling the derived count over the real mock.
+7. **The count and the confirmation.** affectedCount = the `none` pairs
+   over the checked, available projects. 0 → nothing sends (the dialog
+   closes; the demo's close-then-run shape). ≥ 10 (the shared
+   `BULK_CONFIRM_THRESHOLD` — one constant, no duplicate) → the shared
+   BulkConfirmDialog asks with the count; the plan snapshots at arm time
+   (confirm-what-you-saw — the header's `pendingBulk` posture); continue
+   sends the snapshot, cancel/close drops it. 1–9 → direct send. The
+   count line: the main/default arm reuses `matrix.columnBulk.confirmAssign`
+   (the exact fit — the main variant over N pairs); a picked alternative
+   variant gets ONE new shell.json line (matrix.json is T-178's frozen
+   zone — no new keys there). The variant block shows only when exactly
+   one row is selected (the demo; the payload's `variants` contract);
+   its radios default to the MAIN choice — the wire's null, D-314's
+   active-main selector posture (no caller picks a main id that could go
+   stale); a picked alternative rides its variant id (the wire refuses a
+   variant with any other row count, so the shapes stay 1:1). The
+   dialog's checked-projects and picked-variant models ride v-model (the
+   ScanDialog posture); the dialog stays presentational — no sends
+   inside.
+8. **The already-assigned warning (S6's Alt).** The warning names the
+   projects (deduped, in the dialog's payload order) where at least one selected
+   instruction holds a VARIANT-BACKED assignment (`main`/`variant`) —
+   the "not duplicated / variant not replaced" scope. Custom-only
+   projects are NOT warned: their cells are never bulk targets and
+   MAIN-007's exclusion has its own per-cell UI story. The projection
+   derives at arm time (the pure module); the notice renders when the
+   apply arm settles successfully — the send answered `ok`, or the
+   no-op arm (`affectedCount` 0: the column flow's recorded no-op
+   posture, D-324 reading 3 — nothing hits the wire, the projection is
+   the fire-time truth the classification mirrors); a refusal stays
+   quiet —
+   the family's D-314 P2-5 posture, no invented error region (the
+   refusal surface is the recorded follow-up's). The notice is a shell
+   status line (`role="status"`, the add-flow region's visual pattern);
+   it clears at the next flow start (the per-flow-region rule). One new
+   shell.json string — shell.json is not frozen.
+9. **The selection-set hygiene.** App.vue reconciles `selectedRowIds`
+   against its own served instruction rows (the watch — AppToolbar's
+   filter-reconcile precedent, D-316's round-1 P3-3 shape): a token no
+   served row carries is dropped wholesale (an instruction deleted while
+   selected — reachable in the served world, dead in today's static
+   seed; the arm exists for the served world and is pinned). The
+   reconcile reads the SAME serving layer App.vue feeds the grid, so the
+   tokens cannot mix worlds.
+10. **The dialog contract widening (BulkAssignDialog).** The payload's
+    projects become the served options — `Pick<ProjectColumn, 'id' |
+'name' | 'color'>` (the store's column type, schema-derived; the
+    identity rides the id, never the name — actions.ts's identity rule);
+    the variant choices carry `{ id: string | null; name: string }`
+    where `id === null` IS the main row (the wire's own selector — the
+    `isMain` flag becomes the null discriminant, one field for one
+    fact); the checkbox values and the radio values are the ids. The DEV
+    showcase maps the seed projects into the option shape (the demo's
+    display identity, documented at the mapping — the seed world never
+    sends).
+
+Scope line: the column menu's pair is T-184's (landed); the row-level
+`row.assignToProjects` stub stays a stub — its first caller is not this
+card (the toolbar button is the shell's entry, not a row action), and the
+stub idiom replaces a stub in the change that first CALLS it
+(actions.ts's module note). The invisible-selected chip reading (reading
+
+1. makes the grid's select-all and the toolbar chip two honest views of
+   one set; no third domain is introduced.
+
+Implementation, tests, the mutation battery, the checks and both review
+rounds are appended to this entry as they land.
+
+**The implementation and the test battery (the falsifiable oracles;
++61 net over the stash-measured base 2101/82 → 2162/85 (the amended
+commit's tree, the round-2 review P3-1's re-truing; the per-round
+deltas: +54 pre-fix, +7 the round-1 fixes); the battery numbers below
+are the per-file measured counts at their moment, and the arithmetic
+identity holds at every step (2155 − 54 = 2101 pre-fix; 2162 − 61 =
+2101 amended). The first two full-suite runs reported 2151 — the
+loaded-run undercount class (machine load 11–15, the D-339
+correction's recording); the final green full run reports 2162).**
+
+`row-bulk.ts` (NEW, the pure module) + `row-bulk.spec.ts` (NEW, 15):
+the classification table (none → affected; main/variant → the
+already-assigned projection; custom replace AND extend → neither —
+MAIN-007; the absent pair as the sparse none; the combined warn+change
+project; the dedup in the payload order; the total empty arms), the
+send shape (the whole selection document-ordered, a foreign token
+dropped defensively, the payload order, the variant verbatim), the
+unavailable law (excluded from both the count and the send; the other
+four statuses stay).
+
+`useBulkAssignFlow.ts` (NEW, the shell flow) + `useBulkAssignFlow.spec.ts`
+(NEW, 19, over the REAL mock IPC): the unfed seam (unresolved tokens and
+the empty selection open nothing, send nothing); the payload (the served
+columns in order, no variant block for 2+ rows, the main-first choices
+with the wire's null for one row); the below-threshold apply (one send,
+the fold landing); the whole-selection send shape with an existing pair
+(reading 6's deviation, the backend classifying the cross product); the
+9 boundary; the 10+ arms (the exact main count line, the cancel, the
+close, the SNAPSHOT surviving a mid-ask selection fold); the variant arm
+(the picked id, the main null, the variant count line naming the picked
+variant through the one-row × ten-available-projects world); the notice
+(the variant-backed pair named, the custom-only pair never named, the
+mixed world, the 0-affected no-send arm, the clear at the next start);
+the unavailable end-to-end exclusion. Reachability note recorded in the
+spec header: no refusal arm exists — the flow's shapes cannot compose a
+wire refusal.
+
+`BulkAssignDialog.vue` (widened) + `BulkAssignDialog.spec.ts` (NEW, 7):
+the ids model both ways (write and controlled render), the color-dot row
+facts, the main-default radio (the wire's null), the picked id, the
+hidden block, the typed apply result.
+
+`MatrixGrid.vue` (select-all + the row pass-through) +
+`MatrixGrid.spec.ts` (+7): the checked fact rendering, the toggle join/
+leave with the header following, the select-all arms (wholesale replace
+in document order — a pre-existing selection REPLACED, not unioned; the
+clear; the indeterminate click resolving to all via the DOM's own flip;
+the both-false arms), and the two-domain reading (filtered-away tokens
+persist under the search; the select-all speaks for the visible window;
+its clear is the wholesale ∅).
+
+`MatrixInstructionRow.vue` (the optional `selected` fact + the
+`toggle-select` emit), `AppToolbar.vue` (the `bulk-assign` emit) +
+`AppToolbar.spec.ts` (+2): the hidden-at-0/appears-with-N chip and
+button, the emit pin. `App.vue` (the ui-owner instance, `selectedCount`,
+the flow wiring, the dialogs, the notice, the reconcile watch) —
+`ui.ts` gained the pure `reconcileSelectedTokens` +
+`ui.spec.ts` (+4): the stale-token drop (headings are not rows — their
+tokens are stale too), the null no-op arms, the honest empty set.
+
+**The mutation battery (each red at exactly its named oracles, every
+restore verified clean — no MUTATION markers, the four touched files
+re-run green after the sweep).**
+
+- M1 the indeterminate dropped → the toggle-follow pin + the
+  indeterminate-click pin.
+- M2 the select-arm corrupted to the first visible id → the
+  document-order pin + the indeterminate-click pin.
+- M3 the clear-arm corrupted to a no-op → the clear pin + the
+  filtered-away tail.
+- M4 the row toggle inverted → the toggle join/leave pin.
+- M5 the guard dropped (resolution + empty selection) → both unfed-seam
+  pins.
+- M6 the MAIN-007 projection widened to every non-none → the module's
+  two custom pins + the flow's two never-named pins.
+- M7 the unavailable filter dropped → the module's two unavailable pins
+  - the variant-line arm (10 → 11 pairs) + the flow end-to-end pin.
+- M8 the assign classification inverted → six module classification
+  pins.
+- M9 the threshold corrupted to 1 → every below-threshold direct-send
+  arm (7 pins).
+- M10 the snapshot dropped (re-derived at continue) → exactly the
+  snapshot pin.
+- M11 the main choice corrupted to a real id → exactly the wire's-null
+  payload pin.
+- M12 the reconcile never dropping → the ui.spec stale-token pins (2).
+- Recorded skips: an in-place-mutation probe (the owner's wholesale
+  rule is structural — the new-Set discipline is not observable through
+  behavior pins, it is the review's and the types' fact), and a
+  refusal-gated-notice probe (no reachable refusal in the flow world —
+  the spec header's reachability note).
+
+**Checks (all exit 0, gated on the real status; logs under
+/tmp/opencode/t183-\*.log).** `pnpm lint` (0 errors; 3 warnings — the
+PRISTINE main tree's own `MatrixCell.vue` require-default-prop trio,
+verified identical on the unmodified main checkout; the D-324-era
+one-component-per-file harness class is gone from the current lint
+setup). `pnpm format:check` (after the prettier pass over the new files
+and DECISIONS.md). `pnpm typecheck`. `pnpm test` (2155 passed / 85
+files at the final green run; the earlier reds were load artifacts —
+the D-329 leftward-jump timeout and two single-timeout reds under
+machine load 11–15, each verified green standalone or under the
+limited-parallel full run, and two loaded full runs reporting the
+2151 undercount, see the battery note). No cargo — the diff touches no Rust file.
+
+**Docs re-trued (rule 11).** docs/manual-smoke.md S4's step 4 (the
+range is visible through the live checkboxes/chip; the checkbox
+semantics stay battery territory until T-212's real-data matrix) and
+S6's Pending line (the surfaces landed and are battery-pinned; the
+manual run waits with the real-data wave, the D-347 reading-4 seam).
+
+Review rounds append to this entry and the commit message by amend.
+
+**REVIEW ROUND 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 4×P2, 6×P3; the reviewer verified the tree clean and HEAD
+exactly one commit above the base, the frozen zones untouched, re-read
+the backend's bulk arms against the client classification, re-ran the
+checks, and audited the tests; report
+/tmp/opencode/reviews/t-183/round-1.md). DISPOSITIONS:
+
+- **P2-1 TAKEN** — a leftover debug `console.error` pair in the send
+  path (the mutation-battery trace scaffolding the sweep missed) is
+  removed; the send is quiet again, the module's own fire-and-forget
+  posture restored. The VariantPopover's pre-existing diagnostic is not
+  this commit's.
+- **P2-2 TAKEN** — the "unresolved tokens" test never wrote the
+  selection (it duplicated the empty-selection arm, and the resolution
+  guard had no failing pin; the M5 record overclaimed). The test now
+  writes the seed world's display-name tokens, a second pin adds the
+  all-or-nothing law (one resolving id beside an unresolved token opens
+  nothing), and M5 re-ran: red at exactly the two corrected pins, the
+  restore byte-identical.
+- **P2-3 TAKEN** — the assign dialog's cancel/close arms landed (two
+  pins: no send, no confirmation, no notice on either result).
+- **P2-4 TAKEN (the pin arm)** — the call-through spy pins the answer's
+  `changed` against the derived count: the all-none world (3×2 = 6) and
+  the mixed world (a variant pair, a custom pair, two none pairs →
+  changed 2, both taken pairs riding back mapped). Reading 6's sentence
+  is now true as written.
+- **P3-1 TAKEN** — the stale "the selection cluster stays the bulk
+  card's" sentence in AppToolbar re-trued.
+- **P3-2 TAKEN** — the stale App.spec comment re-trued, plus the
+  App-level composition pin: a seed-grid checkbox click writes the
+  owner set and the chip and the button follow (the un-check round trip
+  included).
+- **P3-3 TAKEN** — the notice's rendered markup pinned in the flow
+  harness: the one-line mirror of App.vue's status line
+  (role="status", the text, the disappearance at the next start), with
+  the in-file note that the mirror shrinks away when T-212 feeds the
+  real app (the follow-up rides the final report).
+- **P3-4 DECLINED** — the inert seam and the 0-affected silence are the
+  recorded postures (reading 4; the column flow's no-op precedent), not
+  defects; a UX hint is a design decision for its own card — reported
+  to the orchestrator as a follow-up.
+- **P3-5 DECLINED** — marking unavailable projects in the dialog
+  widens the payload and adds affordance work; the exclusion itself is
+  correct (§11.2 row 8) — reported to the orchestrator as a follow-up.
+- **P3-6 TAKEN** — the record's totals corrected: the arithmetic
+  identity 2155 − 54 = 2101 pins the base; the first two full-suite
+  runs' 2151 named as the loaded-run undercount class (D-339's
+  correction) in both the battery and the checks paragraphs.
+
+The round-1 fix tree re-ran the full checks chain green (the exit codes
+in the amended commit message); the fix mutation (M5-redo) reddens
+exactly its named pins. Round 2 appends by amend.
+
+**REVIEW ROUND 2** (the round-2 model hy4-flash-free was UNAVAILABLE —
+the AGENTS.local.md chain fell through to its second fallback,
+zai-coding-plan/glm-5.3#max; ACCEPT — 0×P0, 0×P1, 0×P2, 2×P3; the
+reviewer verified the round-1 fixes landed in the amended commit, traced
+all six special accents fresh, re-ran the suite (2162/85), and audited
+the tests — all four checks PASS; report
+/tmp/opencode/reviews/t-183/round-2.md). DISPOSITIONS:
+
+- **P3-1 TAKEN** — the battery/checks paragraphs re-trued to the
+  amended tree (25 flow tests, +61 net, 2162/85) with the per-round
+  deltas stated; the round-1 P3-6 correction had drifted behind its own
+  fix's seven added tests.
+- **P3-2 REPORTED AS A FOLLOW-UP** — an in-flight send's notice can
+  land after a later start cleared it (the fire-and-forget settle vs
+  the clear-at-start rule, one IPC window); low reachability, the
+  content stays true, and the epoch-token fix is new machinery for an
+  unrecorded interleaving — the orchestrator's card, not this change.
+
+No third round per the house rule; no open findings. (T-183, D-347 —
+the record is closed.)
+
 ### D-348 — T-178: the project columns follow `state://file-changed` — the store's second event seam (the availability twin's third instance), the §5.7 pair's id-keyed fold that never writes the other services' truths, and the after-sync update riding the same event — 2026-11-30
 
 Sources: card T-178; docs/spec.md §5.7 (SYS-008/SYS-009), MAIN-028,
