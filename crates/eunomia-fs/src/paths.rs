@@ -137,8 +137,10 @@
 //! intermediate-link refusals (a deeper name reached through — or
 //! created behind — a link hiding in a middle component judges by the
 //! real location), the containment
-//! posture (byte-exact pinned on Linux; the Windows fold retry pinned
-//! by the cfg-gated leg and by the pure parameterized core), a denied
+//! posture (byte-exact on every platform, pinned by the pure core
+//! and by the case-twin refusal fixtures: the Linux sibling link
+//! and the Windows capability-probed twin pair — the case-folded
+//! retry is gone, D-354), a denied
 //! target probe (loud root skip), the observed-tree flip of the
 //! verdict, and the error-contract pin.
 
@@ -1122,19 +1124,24 @@ impl TargetPath {
 /// canonical-root posture, the link's resolution by
 /// the private `canonicalize_raw`), so their
 /// shared prefix carries the filesystem's own spelling and the
-/// byte-exact component comparison answers on every platform. When the
-/// byte-exact comparison fails, the comparison retries case-folded on
-/// the ONE platform whose filesystem comparison folds case as
-/// UNCONDITIONAL platform behavior (Windows: NTFS/FAT, the same fold
-/// the module's [`PathKeyRule::Windows`] applies) — defense-in-depth
-/// against a root that arrived with non-canonical case spelling; a
-/// folded miss can only widen the verdict, and the byte-exact pass
-/// runs first. macOS is deliberately excluded: default APFS folds, but
-/// case-sensitive APFS is a supported configuration, and a folded
-/// comparison there could accept a genuinely DIFFERENT directory as
-/// inside the root — the false-inside direction, which is the
-/// dangerous one (a write outside the registered root). Linux keeps
-/// bytes (DB-030).
+/// byte-exact component comparison answers on every platform. There
+/// is NO case-folded retry on any platform. Windows is not an
+/// unconditional folder: NTFS supports PER-DIRECTORY case
+/// sensitivity (an attribute flag; Microsoft documents it at
+/// learn.microsoft.com/en-us/windows/wsl/case-sensitivity), so a
+/// case-differing component can name a genuinely DIFFERENT directory
+/// there, and a folded comparison could accept that directory as
+/// inside the root — the false-inside direction, the dangerous one
+/// (a write outside the registered root; the D-354 P0). The retry's
+/// benign reading — a root that arrived with non-canonical case
+/// spelling — cannot reach the comparison: both sides are
+/// canonical, and the canonicalizer restores the on-disk spelling
+/// wherever the volume folds case (pinned by the
+/// case-insensitive-volume platform tests), so canonical spellings
+/// of ONE directory do not differ by case. Linux always kept bytes
+/// (DB-030); the D-092 posture's macOS exclusion (case-sensitive
+/// APFS is a supported configuration) now covers Windows for the
+/// same reason.
 ///
 /// # Contracts the caller holds
 ///
@@ -1444,19 +1451,10 @@ fn is_filesystem_loop(raw_os_error: Option<i32>) -> bool {
 }
 
 /// Whether `candidate` lies inside `root`, compared component-wise
-/// between the two canonical forms; see [`resolve_target_path`] for
-/// the platform posture of the case-fold retry.
+/// between the two canonical forms — BYTE-EXACT on every platform;
+/// see [`resolve_target_path`] for the platform posture (no
+/// case-folded retry anywhere: the D-354 ruling).
 fn inside_root(root: &Path, candidate: &Path) -> bool {
-    inside_root_components(root, candidate, cfg!(target_os = "windows"))
-}
-
-/// [`inside_root`] with the fold flavor explicit — the pure,
-/// parameterized core (the `path_key_with_rule` idiom): the platform
-/// wrapper selects, and every flavor is testable on every OS. The
-/// folded pass reuses the Windows key rule per component (NFC →
-/// simple fold → NFC), which is exactly the fold NTFS `$UpCase`
-/// applies (DB-030's correspondence).
-fn inside_root_components(root: &Path, candidate: &Path, fold_case: bool) -> bool {
     // The remainder after the root prefix must be ordinary NAMES: a
     // ParentDir left over (`<root>/../x`) climbs out textually while
     // the textual prefix still matches — refused, because the name
@@ -1464,34 +1462,14 @@ fn inside_root_components(root: &Path, candidate: &Path, fold_case: bool) -> boo
     // nothing is written on the strength of a textual prefix alone.
     // An interior CurDir never reaches this test: components()
     // normalizes it away, and it names the same inside file.
-    if let Ok(remainder) = candidate.strip_prefix(root)
-        && remainder
-            .components()
-            .all(|component| matches!(component, std::path::Component::Normal(_)))
-    {
-        return true;
-    }
-    if !fold_case {
-        return false;
-    }
-    let folded = |path: &Path| -> Vec<(String, bool)> {
-        path.components()
-            .map(|component| {
-                let plain = matches!(component, std::path::Component::Normal(_));
-                let text = component.as_os_str().to_string_lossy();
-                (path_key_with_rule(&text, PathKeyRule::Windows), plain)
-            })
-            .collect()
-    };
-    let (root_parts, candidate_parts) = (folded(root), folded(candidate));
-    root_parts.len() <= candidate_parts.len()
-        && root_parts
-            .iter()
-            .zip(&candidate_parts)
-            .all(|(root_part, candidate_part)| root_part == candidate_part)
-        && candidate_parts[root_parts.len()..]
-            .iter()
-            .all(|(_, plain)| *plain)
+    candidate
+        .strip_prefix(root)
+        .map(|remainder| {
+            remainder
+                .components()
+                .all(|component| matches!(component, std::path::Component::Normal(_)))
+        })
+        .unwrap_or(false)
 }
 
 /// Why [`resolve_target_path`] refused the target: one variant per
@@ -3463,19 +3441,34 @@ mod tests {
             matches!(&err, TargetPathError::OutsideRoot { .. }),
             "the byte-exact containment must refuse, got: {err:?}"
         );
+        // The refusal is the whole containment promise: nothing was
+        // resolved onto the sibling's file, so its bytes are
+        // untouched — an atomic write fed by this resolution would
+        // have renamed over it (the D-354 false-inside direction).
+        assert_eq!(
+            fs::read(sibling.join("x.md")).expect("the sibling file must still be readable"),
+            b"other folder".to_vec(),
+            "the external file behind the refused link is untouched"
+        );
     }
 
     #[test]
     #[cfg(windows)]
     fn on_windows_a_case_variant_root_spelling_stays_inside() {
         // The observable the platform owes: a root spelled with
-        // non-canonical case must never read as outside the root. Two
-        // layers absorb it — the root canonicalizes here (the on-disk
-        // spelling comes back from GetFinalPathNameByHandle), and the
-        // folded containment retry would accept behind it. Creating a
-        // file symlink needs SeCreateSymbolicLinkPrivilege: only that
-        // capability absence skips (ERROR_PRIVILEGE_NOT_HELD = 1314);
-        // anything else panics.
+        // non-canonical case must never read as outside the root.
+        // ONE layer absorbs it — the root canonicalizes here (the
+        // on-disk spelling comes back from GetFinalPathNameByHandle),
+        // so the containment comparison sees two canonical forms of
+        // the same directory and the byte-exact pass answers on a
+        // case-insensitive volume. The old folded retry behind it is
+        // gone (D-354: per-directory case sensitivity means a folded
+        // comparison can only ever fire in the dangerous direction);
+        // the twin-pair test below pins the case-sensitive parent.
+        // Creating a file symlink needs
+        // SeCreateSymbolicLinkPrivilege: only that capability
+        // absence skips (ERROR_PRIVILEGE_NOT_HELD = 1314); anything
+        // else panics.
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let root = dir.path().join("repo");
         fs::create_dir(&root).expect("creating the fixture repository must work");
@@ -3494,8 +3487,9 @@ mod tests {
             panic!("creating the file-symlink fixture failed: {error}");
         }
 
-        // The same folder spelled with a case-flipped name: the byte-
-        // exact prefix fails, the folded retry must accept.
+        // The same folder spelled with a case-flipped name: the
+        // canonicalization at entry restores the on-disk spelling,
+        // so the containment comparison agrees byte-exactly.
         let canonical = canonicalize(&root).expect("the fixture root must canonicalize");
         let variant_name = {
             let name = canonical
@@ -3520,6 +3514,40 @@ mod tests {
             variant_root, canonical,
             "precondition: the variant spelling must differ from the canonical one"
         );
+        // The fixture's polarity is PROBED, never assumed (D-354's
+        // own principle): this acceptance needs a case-insensitive
+        // parent — the flipped spelling must resolve to the SAME
+        // folder. On a case-sensitive parent (the per-directory
+        // attribute, the twin test's environment) the flipped
+        // spelling names a folder that does not exist — or a
+        // genuinely different one — and the case-drift scenario
+        // this test pins does not exist there: skip loudly, the
+        // module's capability idiom. (A canonicalization that
+        // stopped restoring on-disk case is caught here by the
+        // probe itself and pinned red by the platform group's
+        // `case_variant_spellings_resolve_to_the_stored_spelling…`
+        // and `resolve_target_path_restores_the_on_disk_case…`.)
+        match canonicalize(&variant_root) {
+            Ok(form) if form == canonical => {}
+            Ok(form) => {
+                eprintln!(
+                    "skipping on_windows_a_case_variant_root_spelling_stays_inside: \
+                     the flipped spelling resolves to a different folder \
+                     ({form:?}) — the fixture parent keeps case, and the \
+                     case-drift acceptance needs a folding one (D-354)"
+                );
+                return;
+            }
+            Err(error) => {
+                eprintln!(
+                    "skipping on_windows_a_case_variant_root_spelling_stays_inside: \
+                     the flipped spelling does not resolve ({error}) — the \
+                     fixture parent keeps case, and the case-drift \
+                     acceptance needs a folding one (D-354)"
+                );
+                return;
+            }
+        }
 
         let target = resolve_target_path(&variant_root, "CLAUDE.md")
             .expect("a case-only root spelling drift must not read as outside the root on Windows");
@@ -3531,60 +3559,146 @@ mod tests {
     }
 
     #[test]
-    fn the_containment_core_follows_the_fold_flavor() {
-        // The pure, parameterized core (the `path_key_with_rule`
-        // idiom): both flavors are pinned on every OS; the platform
-        // wrapper selects (byte-exact here, the folded retry on
-        // Windows — pinned by the cfg-gated leg above).
+    #[cfg(windows)]
+    fn a_case_twin_link_is_refused_and_the_twin_file_untouched() {
+        // The D-354 regression, on the platform whose old folded
+        // retry accepted this shape: NTFS supports PER-DIRECTORY
+        // case sensitivity (Microsoft,
+        // learn.microsoft.com/en-us/windows/wsl/case-sensitivity),
+        // so `repo` (the registered root) and `REPO` (the twin) can
+        // be two DIFFERENT directories one parent apart. A link
+        // inside the root resolving into the twin's file must be
+        // OUTSIDE the root — never accepted by folding.
+        //
+        // The twin fixture needs a case-SENSITIVE parent; the test
+        // never assumes the volume's polarity (the flag needs an
+        // elevated fsutil, so a stock temp directory folds). The
+        // probe is behavioral: `AlreadyExists` on the twin's
+        // create_dir, or a twin canonicalizing to the root's own
+        // form, both prove the parent folds case — the twin IS the
+        // same directory there, the scenario does not exist, and
+        // the test skips LOUDLY (the module's
+        // symlink-capability idiom; the pure core and the Linux
+        // sibling test keep the byte-exact pin covered on every
+        // CI leg).
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).expect("creating the fixture repository must work");
+        let twin = dir.path().join("REPO");
+        match fs::create_dir(&twin) {
+            Ok(()) => {
+                let root_form = canonicalize(&root).expect("the fixture root must canonicalize");
+                let twin_form = canonicalize(&twin).expect("a created directory must canonicalize");
+                if root_form == twin_form {
+                    eprintln!(
+                        "skipping a_case_twin_link_is_refused_and_the_twin_file_untouched: \
+                         the fixture parent folds case (the twin is the same \
+                         directory as the root, {root_form:?}); the case-twin \
+                         scenario needs a case-sensitive parent, which the \
+                         per-directory attribute provides (an elevated fsutil \
+                         enables it — D-354)"
+                    );
+                    return;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                eprintln!(
+                    "skipping a_case_twin_link_is_refused_and_the_twin_file_untouched: \
+                     the fixture parent folds case (the twin directory \
+                     already exists as the root); the case-twin scenario \
+                     needs a case-sensitive parent, which the per-directory \
+                     attribute provides (an elevated fsutil enables it — \
+                     D-354)"
+                );
+                return;
+            }
+            Err(error) => panic!("creating the case-twin fixture directory failed: {error}"),
+        }
+        fs::write(twin.join("x.md"), b"other folder").expect("writing the twin's file must work");
+        // Creating a file symlink needs SeCreateSymbolicLinkPrivilege:
+        // only that capability absence skips (1314), the established
+        // Windows idiom; anything else panics.
+        if let Err(error) =
+            std::os::windows::fs::symlink_file(twin.join("x.md"), root.join("CLAUDE.md"))
+        {
+            if error.raw_os_error() == Some(1314) {
+                eprintln!(
+                    "skipping a_case_twin_link_is_refused_and_the_twin_file_untouched: \
+                     the runner lacks SeCreateSymbolicLinkPrivilege ({error}), \
+                     the symlink fixture cannot be created here"
+                );
+                return;
+            }
+            panic!("creating the file-symlink fixture failed: {error}");
+        }
+
+        let err = resolve_target_path(&root, "CLAUDE.md")
+            .expect_err("a link resolving into a case-twin directory is outside the root");
+        assert!(
+            matches!(&err, TargetPathError::OutsideRoot { .. }),
+            "the byte-exact containment must refuse the case twin, got: {err:?}"
+        );
+        // The external file behind the refused link is untouched —
+        // an atomic write fed by this resolution would have renamed
+        // over it (the false-inside direction the old folded retry
+        // opened).
+        assert_eq!(
+            fs::read(twin.join("x.md")).expect("the twin's file must still be readable"),
+            b"other folder".to_vec(),
+            "the external file behind the refused link is untouched"
+        );
+    }
+
+    #[test]
+    fn the_containment_core_is_byte_exact() {
+        // The pure core, pinned on every OS: the comparison is
+        // BYTE-EXACT canonical components, with no fold flavor to
+        // select — the Windows cfg-gated legs pin the platform
+        // postures through real fixtures (the variant-root
+        // acceptance on a folding volume, the twin refusal on a
+        // case-sensitive parent).
         let root = Path::new("/data/Repo");
         let inside = Path::new("/data/Repo/sub/x.md");
         let case_variant = Path::new("/data/repo/x.md");
         let sibling = Path::new("/data/Repo2/x.md");
 
-        for fold_case in [false, true] {
-            assert!(
-                inside_root_components(root, inside, fold_case),
-                "a subpath is inside, fold_case = {fold_case}"
-            );
-            assert!(
-                inside_root_components(root, root, fold_case),
-                "the root itself is inside, fold_case = {fold_case}"
-            );
-            assert!(
-                !inside_root_components(root, sibling, fold_case),
-                "a name-sharing string prefix is not inside (component-wise, \
-                 fold_case = {fold_case})"
-            );
-            // The textual-prefix trap: `<root>/../x` strips-prefix to
-            // a remainder that is NOT ordinary names — refused in both
-            // flavors, nothing is written on the strength of a textual
-            // prefix alone. An absolute spelling replaces the root and
-            // is refused too. A `.` is different: `components()`
-            // normalizes interior CurDir components away (only a
-            // leading one survives), and the OS resolves it to the
-            // same inside file — inert, accepted.
-            assert!(
-                !inside_root_components(root, Path::new("/data/Repo/../evil.md"), fold_case),
-                "a ParentDir remainder climbs out: refused, fold_case = {fold_case}"
-            );
-            assert!(
-                !inside_root_components(root, Path::new("/etc/evil.md"), fold_case),
-                "an absolute spelling replaces the root: refused, \
-                 fold_case = {fold_case}"
-            );
-            assert!(
-                inside_root_components(root, Path::new("/data/Repo/./x.md"), fold_case),
-                "an interior CurDir is inert — the same inside file: \
-                 accepted, fold_case = {fold_case}"
-            );
-        }
+        assert!(inside_root(root, inside), "a subpath is inside");
+        assert!(inside_root(root, root), "the root itself is inside");
         assert!(
-            !inside_root_components(root, case_variant, false),
-            "the byte-exact flavor keeps a case-different spelling outside"
+            !inside_root(root, sibling),
+            "a name-sharing string prefix is not inside (component-wise)"
+        );
+        // The textual-prefix trap: `<root>/../x` strips-prefix to
+        // a remainder that is NOT ordinary names — refused,
+        // nothing is written on the strength of a textual prefix
+        // alone. An absolute spelling replaces the root and is
+        // refused too. A `.` is different: `components()`
+        // normalizes interior CurDir components away (only a
+        // leading one survives), and the OS resolves it to the
+        // same inside file — inert, accepted.
+        assert!(
+            !inside_root(root, Path::new("/data/Repo/../evil.md")),
+            "a ParentDir remainder climbs out: refused"
         );
         assert!(
-            inside_root_components(root, case_variant, true),
-            "the folded flavor accepts it — the Windows retry"
+            !inside_root(root, Path::new("/etc/evil.md")),
+            "an absolute spelling replaces the root: refused"
+        );
+        assert!(
+            inside_root(root, Path::new("/data/Repo/./x.md")),
+            "an interior CurDir is inert — the same inside file: accepted"
+        );
+        // The re-true'd pin. The old test pinned the case-folded
+        // retry ACCEPTING this spelling on Windows (the unsafe
+        // behavior D-354 removed): a case-differing spelling of
+        // the root names a DIFFERENT directory wherever the
+        // filesystem keeps case — per-directory case sensitivity
+        // exists on Windows NTFS too (Microsoft, D-354) — so the
+        // exact comparison keeps it OUTSIDE, on every platform.
+        assert!(
+            !inside_root(root, case_variant),
+            "a case-differing spelling of the root is outside: the \
+             comparison is byte-exact on every platform"
         );
     }
 

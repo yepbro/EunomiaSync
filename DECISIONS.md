@@ -56806,6 +56806,239 @@ complete: ONE commit, ONE review round (the card's flash discipline),
 every finding dispositioned (three TAKEN), no open findings. (T-404,
 D-353 — the record is closed.)
 
+### D-354 — T-399: `inside_root` drops the Windows case-fold retry — containment compares canonical components byte-exactly on every platform — the case-twin P0 — 2026-11-30
+
+Source: Kimi backend review, part 2 (eunomia-fs), 2026-11-29 (the
+report file `/tmp/opencode/kimi-backend/report-part2.md` fell to the
+nightly `/tmp` cleanup; the task card carries the finding verbatim).
+
+Problem: `resolve_target_path`'s containment (`inside_root`, D-092)
+compared the canonical components byte-exactly and then, on Windows
+only (`cfg!(target_os = "windows")`), retried the comparison
+case-folded (per-component NFC → simple fold → NFC, the
+`PathKeyRule::Windows` key rule). The retry assumed Windows
+filesystems ALWAYS fold case in name comparison. They do not: NTFS
+supports PER-DIRECTORY case sensitivity, so a registered root
+`C:\work\Repo` and a DIFFERENT directory `C:\work\repo` (a case
+twin, creatable where the parent carries the case-sensitive flag)
+differ only in case in their names. A link inside `Repo` resolving
+into `repo\AGENTS.md` produced canonical paths differing only in
+that component's case: the byte-exact pass refused (correctly — a
+different directory), and the folded retry ACCEPTED the external
+target as inside. §9.4 phase-1 step 2's containment ("a real path
+outside the project root: skipped, `E_TARGET_OUTSIDE_ROOT`") was
+then violated in the dangerous direction — the resolved `TargetPath`
+feeds the atomic write, which would rename over the external file.
+The pure test pinning the folded flavor
+(`inside_root_components(root, case_variant, true)`) pinned that
+unsafe behavior as if it were a platform contract.
+
+Facts (rule 2; verified 2026-11-30 against Microsoft Learn
+`learn.microsoft.com/en-us/windows/wsl/case-sensitivity`, page
+"Case Sensitivity", updated 2026-06-02):
+
+- "The Windows file system supports setting case sensitivity with
+  attribute flags per directory. While the standard behavior is to
+  be case-insensitive, you can assign an attribute flag to make a
+  directory case sensitive, so that it will recognize Linux files
+  and folders that may differ only by case." — Windows is NOT an
+  unconditional folder: the per-directory attribute (Windows 10
+  build 17107+) makes case-only spellings distinct entries exactly
+  where D-092's retry assumed they merge.
+- "Changing the case-sensitivity of a directory requires that you
+  run elevated permissions (run as Administrator)." — neither the
+  app nor a test may assume it can flip the attribute; both
+  polarities must be probed behaviorally, never assumed.
+- "A directory must be empty in order to change the case
+  sensitivity flag attribute on that directory." / "When creating
+  new directories, those directories will inherit the case
+  sensitivity from its parent directory." — a test fixture builds
+  twins by creating them INSIDE whatever parent it got; it cannot
+  enable the flag on a non-empty parent.
+- The on-disk case restoration the retry leaned on for its benign
+  reading is CANONICALIZATION's own contract, not the fold's: the
+  Windows canonicalizer's answer (GetFinalPathNameByHandle, what
+  `dunce::canonicalize` returns) carries each component's stored
+  spelling — pinned by `paths_platform`'s case-insensitive-volume
+  group (`case_variant_spellings_resolve_to_the_stored_spelling_…`,
+  `resolve_target_path_restores_the_on_disk_case_of_the_file_name`)
+  and by `on_windows_a_case_variant_root_spelling_stays_inside`
+  below (that acceptance keeps passing WITHOUT the retry: the two
+  canonical forms already agree).
+
+Readings (written before the code, rule 1):
+
+- **The fold retry's benign case is unreachable, not merely rare.**
+  Both containment sides are canonical by the function's own
+  contract (the root canonicalizes at entry; every write-path branch
+  resolves through `canonicalize_raw`). On a case-INSENSITIVE
+  directory two canonical spellings of one directory cannot differ
+  by case: the canonicalizer emits the on-disk spelling, and the OS
+  lookup that produced each side folded the case BEFORE
+  canonicalization ran. So the retry could only ever fire where the
+  case-differing spellings name two DIFFERENT directories — a
+  case-sensitive parent — which is exactly the case where folding is
+  WRONG. A defense-in-depth layer that can only fire in the
+  dangerous direction is not depth.
+- **No compatibility fallback; the exact comparison is the whole
+  check.** The card allows a fallback "conditioned on the real
+  filesystem semantics, not `target_os`". Windows offers no stable
+  in-process surface for querying per-directory case sensitivity
+  within the current dependency set: `fsutil.exe` is an external
+  elevated process, and the `system.wsl_case_sensitive` attribute is
+  a WSL-contract detail, not a Win32 API (Microsoft's own doc frames
+  the flag through fsutil/WSL). Shelling out from a security
+  comparison, or adding a dependency for it (rule 9, an owner
+  decision), would buy nothing: the benign case the fallback could
+  serve is already absorbed by canonicalization (the previous
+  reading). The fallback is therefore REFUSED, the comparison is
+  byte-exact on every platform, and the D-092 posture's macOS
+  exclusion (case-sensitive APFS is a supported configuration) now
+  covers Windows for the same stated reason.
+- **The parameterized pure core collapses.**
+  `inside_root_components(root, candidate, fold_case)` existed to
+  pin both flavors on every OS (the `path_key_with_rule` idiom).
+  With the fold gone there is no flavor to select: the platform
+  wrapper and the core become ONE function (`inside_root`), still
+  pure and testable on every OS — it no longer branches on the
+  platform at all.
+- **The Windows twin fixture probes capability, it does not assume
+  platform facts.** Creating two directories that differ only by
+  case requires a case-sensitive parent (the per-directory flag or
+  a sensitive volume). The fixture probes BEHAVIORALLY: create the
+  root, then the twin; an `AlreadyExists` refusal on the twin's
+  `create_dir`, or a twin whose canonical form EQUALS the root's,
+  both prove the parent folds case (the twin IS the same directory;
+  the scenario does not exist there) — a loud skip, the
+  `symlink_or_report_untestable` idiom for a capability the fixture
+  filesystem does not have. Two distinct canonical forms make a real
+  twin pair and the assertions run. The byte-exact pins that hold
+  everywhere (the pure core's case-twin refusal, Linux's
+  case-differing-sibling e2e) keep the property covered on every CI
+  leg regardless of the Windows leg's skip; the skip line is visible
+  in the log, the established loud-skip posture.
+
+Solution: `inside_root` (paths.rs) is the one pure component-wise
+comparison — `strip_prefix` plus the ordinary-names demand on the
+remainder — with the folded retry, the `fold_case` parameter, and
+the `path_key_with_rule`-per-component machinery deleted; the
+Windows flavor selection (`cfg!(target_os = "windows")`) goes with
+it. The platform-posture docs of `resolve_target_path` and the
+module testing plan are rewritten to the per-directory truth with
+the Microsoft citation; the Windows case-variant-root acceptance
+test's comment drops its "second layer" claim. No behavior changes
+on Linux or macOS (their postures were already byte-exact); on
+Windows the comparison stops accepting case-folded twins.
+
+Tests (the card's three acceptance pins):
+
+- The pure test (`the_containment_core_follows_the_fold_flavor`
+  becomes `the_containment_core_is_byte_exact`): the loop over fold
+  flavors is gone; every refusal/acceptance keeps its pin without
+  the flavor axis, and the OLD unsafe pin — "the folded flavor
+  accepts it" — is re-true'd to the exact behavior: a case-differing
+  spelling of the root is OUTSIDE (the same refusals hold for every
+  OS, which is what "exact comparison on every platform" means).
+- `containment_is_byte_exact_a_case_differing_sibling_is_outside`
+  (Linux e2e, pre-existing) gains the untouched-external-file pin:
+  after the refusal the sibling's file still holds its original
+  bytes.
+- NEW `#[cfg(windows)]`
+  `a_case_twin_link_is_refused_and_the_twin_file_untouched`: the
+  capability-probed twin fixture above — twin `REPO` beside the
+  registered root `repo`, a link inside the root resolving into the
+  twin's file; pinned: `resolve_target_path` answers
+  `OutsideRoot` (not `Ok`), and the twin's file bytes are untouched.
+  The symlink-creation skip (SeCreateSymbolicLinkPrivilege, error 1314) follows the existing Windows test's idiom.
+
+Verification (all synchronous, `CARGO_BUILD_JOBS=2`, exit codes
+gated on `$?` directly, never a piped tail/grep):
+
+- `cargo check -p eunomia-fs --all-targets --target
+x86_64-pc-windows-msvc` — exit 0 (the new `#[cfg(windows)]` test
+  compiles for its target; the D-099 cross-target precedent).
+- Mutation run (rule 4), red then reverted byte-for-byte: the
+  folded retry re-introduced into `inside_root` firing on EVERY
+  platform (the local simulation of the old Windows posture) —
+  `the_containment_core_is_byte_exact` fails at the re-true'd
+  case-twin pin, and the Linux sibling e2e fails reproducing the P0
+  verbatim: `TargetPath { path: "/tmp/.../REPO/x.md", file_name:
+"x.md" }` — the external twin file accepted as the write target.
+- `cargo fmt --all -- --check` — exit 0. `cargo clippy --workspace
+--all-targets -- -D warnings` — exit 0. `cargo nextest run
+--no-fail-fast --test-threads=4` — exit 0 (2259/2259; the first
+  run hit `eunomia-sync
+updater_tests::a_cancel_latched_before_task_attachment_aborts_
+the_task` failing — verified PRE-EXISTING flake by stashing this
+  diff (`git spush t-399/preverify-flake-check-1`) and reproducing
+  the failure on the pristine HEAD 1/4 runs; the task's diff
+  touches only `paths.rs` and DECISIONS.md, and the re-run is green
+  with the test passing — follow-up reported to the orchestrator,
+  not fixed in this zone). `cargo test --doc --workspace` — exit 0
+  (D-195). `pnpm format:check` — exit 0 after prettier reflowed
+  this entry.
+
+Manual smoke (Windows, not automatable from the Linux worktree,
+the loud-skip contract above): in an elevated shell, `fsutil.exe
+file setCaseSensitiveInfo <empty fresh dir> enable`, create
+`repo`/`REPO` inside it, link `repo\CLAUDE.md` → `REPO\x.md` —
+`a_case_twin_link_is_refused_and_the_twin_file_untouched` must RUN
+(not skip) and pass; on a stock case-insensitive volume the same
+test prints its skip line and the pure-core pin carries the
+property.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, report
+`/tmp/opencode/reviews/t-399/round-1.md`): ACCEPT, 0xP0, 0xP1,
+1xP2, 3xP3. The reviewer verified the caller census independently
+(`inside_root` has exactly one production caller —
+`resolve_target_path`; no site relied on the folded retry), the
+canonical-sides reasoning against every branch including
+`resolve_absent`, re-ran the Windows cross-target check and the
+containment tests (exit 0), and audited the tests — all four
+checks PASS. Dispositions — P3 (variant-root test lacks a
+polarity probe) TAKEN: the test now probes
+`canonicalize(&variant_root) == canonical` and skips loudly where
+the parent keeps case (it would have PANICKED in the twin
+environment — `NotReadable` from the entry canonicalization of a
+nonexistent flipped spelling); the residual masking surface (a
+canonicalization that stops restoring on-disk case would turn
+this test's red into a skip) stays covered by the platform
+group's stored-spelling and on-disk-case pins, named in the test.
+P3 (one misquoted word in the Microsoft quote) TAKEN: "on this
+directory" → "on that directory" (re-verified against the live
+page; the entry's first fetch had rendered the other variant).
+P3 (the untouched-external-file sub-assertions are inert at this
+seam — `resolve_target_path` writes nothing) WONTFIX: the card's
+acceptance names "the external file untouched" explicitly, so the
+pins stay as the card's own documentation assertions; the
+refusal above them is the discriminating half. P2 (the identity
+seam: `path_key`'s Windows rule still folds case unconditionally,
+so case-twin REPOSITORIES collapse to one project identity —
+UNIQUE key, scan dedup, exclusion keying; pre-existing, DB-030's
+owner-ruled format contract) WONTFIX IN-TASK: a stored-key format
+change is an owner ruling, exactly the class this task must not
+smuggle; reported to the orchestrator as a follow-up card
+(DB-030's premise vs the D-354 Microsoft fact).
+
+Review round 2. The brief's second model (opencode-go/hy4-flash-free)
+answered "Model unavailable" (the round-2 invocation exited 1 with
+that single error line), so the AGENTS.local.md chain fell through to
+its next entry: zai-coding-plan/glm-5.3#max — a model different from
+round 1's deepseek, as the chain requires. ACCEPT, 0xP0, 0xP1, 0xP2,
+0xP3 (report `/tmp/opencode/reviews/t-399/round-2.md`). The reviewer
+re-verified the caller census by its own greps (`inside_root` — one
+production caller; `inside_root_components`/`fold_case` — zero
+remaining references), the canonical-sides reasoning line by line
+including `resolve_absent`'s verbatim final component (it only ever
+forms the REMAINDER, never the compared prefix), the absence of any
+remaining folded-acceptance pin, both round-1 fix probes (no panic
+path on either polarity, no evasion), the Microsoft quotes verbatim
+against the live page, and the doc truthfulness; all four test-audit
+checks PASS. No findings, no amend delta beyond this record (the
+cycle is complete: ONE commit, TWO review rounds on two different
+models, every finding dispositioned — round 1: 2 TAKEN, 2 WONTFIX;
+round 2: none). (T-399, D-354 — the record is closed.)
+
 ### D-356 — T-405: the variant popover's scrolled box becomes keyboard-focusable — tabindex on the container, the focused ring rides the grid's inset idiom — 2026-11-30
 
 Problem: the popover's long text scrolls inside the clamped box (D-337
