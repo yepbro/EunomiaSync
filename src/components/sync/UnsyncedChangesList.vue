@@ -6,8 +6,11 @@
 // table, plus the "Everything is synced." empty state (the demo's
 // hidden toggling: the list and the empty paragraph swap, UI-12's
 // idiom). The sync card's own list component (the T-367 structure):
-// SyncSummaryDialog renders it in the pending view. No behavior: the
-// rows are props, nothing filters or refreshes them.
+// SyncSummaryDialog renders it in the pending view; the live
+// "Unsynced changes" dialog (T-200) renders it over the store's rows.
+// No behavior: the rows are props, nothing filters or refreshes them;
+// the v-for keys on the row id (names are legally non-unique, §6.9 —
+// the T-200 round-1 P2).
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { SyncPendingRow } from '../../stores/sync/types'
@@ -37,7 +40,7 @@ const hasRows = computed(() => props.rows.length > 0)
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in props.rows" :key="row.project">
+        <tr v-for="row in props.rows" :key="row.id">
           <td class="ss-proj">{{ row.project }}</td>
           <td class="ss-file">
             <code>{{ row.targetFile }}</code>

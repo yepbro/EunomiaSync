@@ -1,0 +1,389 @@
+// The live "Unsynced changes" dialog's spec (T-200, MAIN-026, S9):
+// the window's own battery over the REAL mock IPC (the vitest
+// backend — VITE_IPC_MOCK=1 in vite.config.ts's test.env), in the
+// SyncPanel.spec harness idiom: a fresh Pinia and world per test, the
+// fixture world's verdict set owned per test (the store.spec
+// cleanVerdicts posture).
+//
+// What the battery pins (each falsifiable against a spec literal or
+// the mock world's facts, never a mirror of the implementation):
+//
+// 1. THE LIST (MAIN-026): one row per dirty project naming the
+//    project and its target file (§9.4 phase 1 step 2's shape), with
+//    scheme C's `<STEM>.project.md` conversion; the list FOLLOWS the
+//    `state://dirty` set — a diff folded into the store's public
+//    `watchDirty` seam (no mock source exists yet, the D-112 facade
+//    line; the store.spec hand-rolled-bus idiom) renders and drops
+//    rows in the open window; a refused preview read is the benign
+//    race and drops exactly its row (D-342 reading 6).
+// 2. THE EMPTY STATE (MAIN-026): "Everything is synced." with the
+//    "Run sync" button shown (disabled — the mock-up's
+//    renderPendingList fact, reading 2); the empty state does NOT
+//    flash while the target-file reads are in flight (reading 7 —
+//    the honest-absence posture of D-339 reading 3).
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import UnsyncedChangesDialog from './UnsyncedChangesDialog.vue'
+import { useDialog, type Dialog } from '../ui/useDialog'
+import { i18n } from '../../i18n'
+import { ipc } from '../../ipc'
+import { mockState, resetMockState, type MockProjectRow } from '../../ipc/mock/state'
+import { mockAppError } from '../../ipc/mock/errors'
+import { busEvent, createEventBus } from '../../ipc/mock/events'
+import type { FixtureProfile } from '../../ipc/fixtures/generator'
+import type { DirtyEventWire } from '../../ipc/contract'
+import { useSyncStore, type DirtyEvents } from '../../stores/sync/store'
+
+/** A small pinned world: 3 projects (the last archived), a few rows. */
+const PROFILE: FixtureProfile = {
+  seed: 41,
+  projects: 3,
+  instructions: 4,
+  headings: 1,
+  assignments: 4,
+  archivedProjects: 1,
+  variantsPerInstruction: 1,
+  exclusions: 1,
+}
+
+// ---------------------------------------------------------------------------
+// World staging (the cleanVerdicts posture) and helpers.
+// ---------------------------------------------------------------------------
+
+/** The mock's active rows, in `sort_order` — the store's row order. */
+function activeRows(): MockProjectRow[] {
+  return mockState()
+    .projects.filter((row) => row.state === 'active')
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+}
+
+/** Exactly the first `count` active rows dirty, none else. */
+function stageDirty(count: number): void {
+  const rows = activeRows()
+  rows.forEach((row, index) => {
+    row.dirty = index < count
+  })
+}
+
+/**
+ * The hand-rolled `state://dirty` bus: no mock source (and no mock
+ * accessor) exists yet — the store.spec idiom, typed against the real
+ * wire payload.
+ */
+function makeDirtyBus(): DirtyEvents & { emit: (payload: DirtyEventWire) => void } {
+  const bus = createEventBus<{ 'state://dirty': DirtyEventWire }>()
+  const accessor = busEvent(bus, 'state://dirty')
+  return { onDirtyChange: accessor.on, emit: (payload) => accessor.emit(payload) }
+}
+
+const mounted: VueWrapper[] = []
+
+beforeEach(() => {
+  resetMockState(PROFILE)
+})
+
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+})
+
+/**
+ * Loads the sync store against the fresh world, then mounts the OPEN
+ * dialog attached to the document (BaseModal's focus work wants a
+ * connected element). The pinia is the test's active one, so the test
+ * reaches THE store instance the dialog consumes.
+ */
+async function mountDialog(): Promise<{
+  wrapper: VueWrapper
+  store: ReturnType<typeof useSyncStore>
+}> {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useSyncStore()
+  await store.load()
+  const dialog: Dialog<void, 'close'> = useDialog()
+  dialog.show(undefined)
+  const wrapper = mount(UnsyncedChangesDialog, {
+    attachTo: document.body,
+    props: { dialog },
+    global: { plugins: [pinia, i18n] },
+  })
+  mounted.push(wrapper)
+  await flushPromises()
+  return { wrapper, store }
+}
+
+/** The rendered rows' (project, file) pairs, in render order. */
+function renderedRows(wrapper: VueWrapper): { project: string; file: string }[] {
+  return wrapper.findAll('tbody tr').map((row) => ({
+    project: row.find('.ss-proj').text(),
+    file: row.find('.ss-file code').text(),
+  }))
+}
+
+// ---------------------------------------------------------------------------
+// 1. The list (MAIN-026)
+// ---------------------------------------------------------------------------
+
+describe('UnsyncedChangesDialog list (MAIN-026)', () => {
+  it('renders one row per dirty project naming the project and its target file', async () => {
+    stageDirty(2)
+    const { wrapper } = await mountDialog()
+    const world = activeRows().slice(0, 2)
+    expect(renderedRows(wrapper)).toEqual(
+      world.map((row) => ({
+        project: row.name,
+        // §9.4 phase 1 step 2, scheme A/B: `<root>/<base_name>` —
+        // the fixture default's literal, the mock world's own fact.
+        file: `${row.path}/AGENTS.md`,
+      })),
+    )
+  })
+
+  it('a scheme C row names <STEM>.project.md — the §9.4 literal, guarded through the served contract', async () => {
+    // The conversion itself lives in the preview command's contract
+    // (the backend computes the target path; the mock is its
+    // stand-in) — the component renders the served `target_path`
+    // verbatim (the round-1 P3-1 naming). The pin guards the
+    // contract end to end: a backend that stopped converting goes
+    // red HERE before any user sees the wrong file name.
+    const row = activeRows()[0]
+    row.scheme = 'C'
+    row.baseName = 'CLAUDE.md'
+    stageDirty(1)
+    const { wrapper } = await mountDialog()
+    expect(renderedRows(wrapper)).toEqual([
+      { project: row.name, file: `${row.path}/CLAUDE.project.md` },
+    ])
+  })
+
+  it('the open window follows a state://dirty diff (the live set)', async () => {
+    stageDirty(1)
+    const { wrapper, store } = await mountDialog()
+    const world = activeRows()
+    expect(renderedRows(wrapper)).toHaveLength(1)
+
+    const dirty = makeDirtyBus()
+    store.watchDirty(dirty)
+    dirty.emit({ changes: [{ project_id: world[1].id, dirty: true }] })
+    await flushPromises()
+    expect(renderedRows(wrapper)).toEqual([
+      { project: world[0].name, file: `${world[0].path}/AGENTS.md` },
+      { project: world[1].name, file: `${world[1].path}/AGENTS.md` },
+    ])
+
+    dirty.emit({ changes: [{ project_id: world[0].id, dirty: false }] })
+    await flushPromises()
+    expect(renderedRows(wrapper)).toEqual([
+      { project: world[1].name, file: `${world[1].path}/AGENTS.md` },
+    ])
+    store.stopDirtyWatching()
+  })
+
+  it('a refused preview read drops exactly its row (the benign race, reading 6)', async () => {
+    stageDirty(2)
+    const refused = activeRows()[0].id
+    const real = ipc.commands.projectBuildPreview
+    // The BENIGN arm exactly: the typed refusal naming `project_id` —
+    // the narrowing the round-1 P1 fix introduced (anything else is a
+    // real failure, see the non-benign pin below).
+    ipc.commands.projectBuildPreview = (projectId: string) =>
+      projectId === refused
+        ? Promise.reject(mockAppError('E_VALIDATION', 'errors.validation', { field: 'project_id' }))
+        : real(projectId)
+    try {
+      const { wrapper } = await mountDialog()
+      const world = activeRows().slice(0, 2)
+      expect(renderedRows(wrapper)).toEqual([
+        { project: world[1].name, file: `${world[1].path}/AGENTS.md` },
+      ])
+    } finally {
+      ipc.commands.projectBuildPreview = real
+    }
+  })
+
+  it('an all-benign opening renders the empty state, never a blank window (round-2 P2-1)', async () => {
+    stageDirty(1)
+    const real = ipc.commands.projectBuildPreview
+    // The ONLY read takes the benign arm: the drop must REACH the
+    // gates (a reactive write — the round-2 P2-1 staleness: a plain
+    // Set add never invalidated them, leaving the window blank).
+    ipc.commands.projectBuildPreview = () =>
+      Promise.reject(mockAppError('E_VALIDATION', 'errors.validation', { field: 'project_id' }))
+    try {
+      const { wrapper } = await mountDialog()
+      const empty = wrapper.find('.hist-empty')
+      expect(empty.exists()).toBe(true)
+      expect(empty.text()).toBe('Everything is synced.')
+      // The run gate still keys on the dirty set (the row IS dirty by
+      // the store's facts — the start stays available, round-1 P1).
+      const runButton = wrapper.find('.modal-actions button[type="button"].btn-primary')
+      expect((runButton.element as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      ipc.commands.projectBuildPreview = real
+    }
+  })
+
+  it('a NON-benign read failure presents its envelope and never claims "Everything is synced." (round-1 P1)', async () => {
+    stageDirty(1)
+    const real = ipc.commands.projectBuildPreview
+    // A real failure arm of the command — the recovery-mode/DB-error
+    // family (the Rust sources: the NoDatabase fallback, the
+    // snapshot's build_snapshot_to_app_error) — must not launder into
+    // an empty list: the window hides the list and presents the
+    // envelope in its own error region (with a modal open the panel's
+    // strip is inert).
+    ipc.commands.projectBuildPreview = () =>
+      Promise.reject(mockAppError('E_DB_LOCKED', 'errors.db_locked'))
+    try {
+      const { wrapper } = await mountDialog()
+      expect(wrapper.find('.hist-empty').exists()).toBe(false)
+      expect(wrapper.find('tbody tr').exists()).toBe(false)
+      // The envelope is the window's own (BaseModal's error region).
+      expect(wrapper.find('.modal-error').exists()).toBe(true)
+      // The run gate keys on the DIRTY SET (the round-1 P1 fix): the
+      // start stays available — the run's own preflight re-does the
+      // work.
+      const runButton = wrapper.find('.modal-actions button[type="button"].btn-primary')
+      expect((runButton.element as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      ipc.commands.projectBuildPreview = real
+    }
+  })
+
+  it('a post-burst admit never flashes the empty state while its file read is held (round-1 P3-2)', async () => {
+    // The reviewer's exact scenario: the burst settled on a CLEAN
+    // world (the empty state showing), THEN the live set admits a row
+    // whose file read is held — the one-shot gate used to keep
+    // claiming "Everything is synced." until the file landed.
+    stageDirty(0)
+    const world = activeRows()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.projectBuildPreview
+    ipc.commands.projectBuildPreview = (projectId: string) =>
+      projectId === world[0].id ? gate.then(() => real(projectId)) : real(projectId)
+    try {
+      const { wrapper, store } = await mountDialog()
+      // The clean world's honest empty state.
+      expect(wrapper.find('.hist-empty').text()).toBe('Everything is synced.')
+      const dirty = makeDirtyBus()
+      store.watchDirty(dirty)
+      dirty.emit({ changes: [{ project_id: world[0].id, dirty: true }] })
+      await flushPromises()
+      // The admit is live but its file is NOT known yet: neither the
+      // empty state nor a row may render — nothing claims anything.
+      expect(wrapper.find('.hist-empty').exists()).toBe(false)
+      expect(wrapper.find('tbody tr').exists()).toBe(false)
+      release()
+      await flushPromises()
+      expect(renderedRows(wrapper)).toEqual([
+        { project: world[0].name, file: `${world[0].path}/AGENTS.md` },
+      ])
+      expect(wrapper.find('.hist-empty').attributes('hidden')).toBeDefined()
+      store.stopDirtyWatching()
+    } finally {
+      ipc.commands.projectBuildPreview = real
+    }
+  })
+
+  it('same-named dirty projects render distinct rows and patch cleanly (round-1 P2)', async () => {
+    // The legal world: names are NOT unique (§6.9 saves a duplicate;
+    // the dirty join keeps same-named rows distinct by id alone). The
+    // render keys on the row ID (the identity rule) — a structural
+    // fix whose behavior twin is the CONTENT below: two same-named
+    // rows stay distinct rows with their own files, and the live
+    // patch keeps exactly the rows the diff keeps. (The reviewer's
+    // suggested duplicate-key-warning oracle was probed against the
+    // installed Vue 3.5.45 renderer: the keyed diff's boundary syncs
+    // absorb equal-keyed rows in every order this window can reach —
+    // the columns hold their wire order while the modal is open, so
+    // only admit/drop patches occur — and the key-map warning at
+    // runtime-core.esm-bundler.js:6773 never fires in them; the DOM
+    // content itself is always patched from data. A warning
+    // assertion here could never fail — a vacuous pin, rule 4 — so
+    // the content pins are the oracle and the key choice stays a
+    // review-enforced structural rule.)
+    // Three active rows needed: the pinned world keeps one archived —
+    // revived here (the test owns its world's facts).
+    const archived = mockState().projects.find((row) => row.state === 'archived')
+    expect(archived).toBeDefined()
+    archived!.state = 'active'
+    const world = activeRows()
+    world[1].dirty = true
+    world[2].dirty = true
+    world[0].dirty = false
+    world[2].name = world[1].name
+    const { wrapper, store } = await mountDialog()
+    // Both rows render; the file cells differ — the paths differ even
+    // where the names collide.
+    const before = renderedRows(wrapper)
+    expect(before).toHaveLength(2)
+    expect(before[0].project).toBe(before[1].project)
+    expect(before[0].file).not.toBe(before[1].file)
+
+    // The live patch keeps exactly the rows the diff keeps.
+    const dirty = makeDirtyBus()
+    store.watchDirty(dirty)
+    dirty.emit({ changes: [{ project_id: world[1].id, dirty: false }] })
+    await flushPromises()
+    expect(renderedRows(wrapper)).toEqual([
+      { project: world[2].name, file: `${world[2].path}/AGENTS.md` },
+    ])
+    store.stopDirtyWatching()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2. The empty state (MAIN-026)
+// ---------------------------------------------------------------------------
+
+describe('UnsyncedChangesDialog empty state (MAIN-026)', () => {
+  it('shows "Everything is synced." and the Run sync button (disabled) on a clean world', async () => {
+    stageDirty(0)
+    const { wrapper } = await mountDialog()
+    // The spec literal (MAIN-026's empty state), rendered by the list
+    // skeleton; the table half hides with it.
+    const empty = wrapper.find('.hist-empty')
+    expect(empty.text()).toBe('Everything is synced.')
+    expect(empty.attributes('hidden')).toBeUndefined()
+    expect(wrapper.find('.ss-body').attributes('hidden')).toBeDefined()
+    // The footer button shows (the acceptance's pairing) but stays
+    // disabled on an empty list (reading 2 — the mock-up's
+    // renderPendingList fact).
+    const runButton = wrapper.find('.modal-actions button[type="button"].btn-primary')
+    expect(runButton.exists()).toBe(true)
+    expect((runButton.element as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('the empty state does not flash while the target-file reads are in flight (reading 7)', async () => {
+    stageDirty(1)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.projectBuildPreview
+    const only = activeRows()[0].id
+    ipc.commands.projectBuildPreview = () => gate.then(() => real(only))
+    try {
+      const { wrapper } = await mountDialog()
+      // The read is held: no row, and NO "Everything is synced." — a
+      // claim nobody served (the honest-absence posture).
+      await flushPromises()
+      expect(wrapper.find('.hist-empty').exists()).toBe(false)
+      release()
+      await flushPromises()
+      // The settled read renders the row; the empty state stays out.
+      const world = activeRows()
+      expect(renderedRows(wrapper)).toEqual([
+        { project: world[0].name, file: `${world[0].path}/AGENTS.md` },
+      ])
+      expect(wrapper.find('.hist-empty').attributes('hidden')).toBeDefined()
+    } finally {
+      ipc.commands.projectBuildPreview = real
+    }
+  })
+})

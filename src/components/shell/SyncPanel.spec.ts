@@ -100,6 +100,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import SyncPanel from './SyncPanel.vue'
+import UnsyncedChangesDialog from '../sync/UnsyncedChangesDialog.vue'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
 import { formatDateTime } from '../../date'
@@ -627,6 +628,102 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       expect(runButtonOf(wrapper).exists()).toBe(true)
     } finally {
       ipc.commands.syncStatus = real
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2b. The Unsynced changes dialog (T-200, MAIN-026): the pill's click,
+// the window's run start through the panel's ONE entry, the mid-run
+// posture. The window's own battery (rows, empty state, the live set)
+// lives in UnsyncedChangesDialog.spec.ts.
+// ---------------------------------------------------------------------------
+
+describe('SyncPanel: the Unsynced changes dialog (T-200, MAIN-026)', () => {
+  it('the pill click opens the live dialog; Close closes it', async () => {
+    stageDirty(1)
+    const wrapper = await mountPanel()
+    await wrapper.find('.sync-counter').trigger('click')
+    // The fetch burst settles: the flush is what turns the store's
+    // rows + preview reads into rendered rows.
+    await flushPromises()
+    // The window is mounted (only while open) with the mock-up's
+    // pending title, and the row renders the project + target file.
+    const dialog = wrapper.findComponent(UnsyncedChangesDialog)
+    expect(dialog.exists()).toBe(true)
+    const title = wrapper.findAll('h2').find((h2) => h2.text() === 'Unsynced changes')
+    expect(title).toBeDefined()
+    const world = activeRows()
+    expect(
+      wrapper.findAll('tbody tr').map((row) => ({
+        project: row.find('.ss-proj').text(),
+        file: row.find('.ss-file code').text(),
+      })),
+    ).toEqual([{ project: world[0].name, file: `${world[0].path}/AGENTS.md` }])
+
+    // Close: the form's method="dialog" submit (the T-149 machinery) —
+    // the window unmounts, the pill remains.
+    await wrapper.find('.modal-actions button[value="close"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(false)
+    expect(wrapper.find('.sync-counter').exists()).toBe(true)
+  })
+
+  it("the dialog's Run sync closes the window and lands in the panel's ONE entry (reading 4)", async () => {
+    stageWritable()
+    stageDirty(1)
+    const wrapper = await mountPanel()
+    await wrapper.find('.sync-counter').trigger('click')
+    expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(true)
+
+    // The start is the dialog's button — but the entry is the panel's
+    // exposed run(): the same fold a panel-button start produces.
+    await wrapper.find('.modal-actions button[type="button"].btn-primary').trigger('click')
+    await flushPromises()
+
+    // The window closed (the owner hides it before the run starts).
+    expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(false)
+    // The run landed through that entry: the stamp moved in and the
+    // refresh read re-derived the counter (the mock's after-sync pass
+    // cleared the flags — the completed-run e2e of the panel battery,
+    // started from the dialog).
+    expect(wrapper.find('.sync-last strong').exists()).toBe(true)
+    expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')
+  })
+
+  it('the dialog opens mid-run (reading 3) and its run button is disabled while a run is live', async () => {
+    stageWritable()
+    stageDirty(1)
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = () => held
+    try {
+      const wrapper = await mountPanel()
+      // A live run (the panel's own start, held): the optimistic flag
+      // is up, the panel button disabled.
+      await runButtonOf(wrapper).trigger('click')
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+
+      // The pill still opens (reading 3: the spec's unconditional
+      // sentence — the demo's mid-run gate is declined).
+      await wrapper.find('.sync-counter').trigger('click')
+      expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(true)
+      // MAIN-030 from the dialog: no second start.
+      const dialogRun = wrapper.find('.modal-actions button[type="button"].btn-primary')
+      expect((dialogRun.element as HTMLButtonElement).disabled).toBe(true)
+
+      // The run ends: the flag frees and the dialog's button follows.
+      const heldSummary = wireSummaryFor({ run_id: 'run-dialog', verdict: 'success' })
+      mockState().lastSyncSuccessAt = heldSummary.finished_at
+      mockState().lastSyncRun = { summary: heldSummary, errorCode: null }
+      release({ outcome: 'completed', summary: heldSummary })
+      await flushPromises()
+      expect((dialogRun.element as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      ipc.commands.syncRun = real
     }
   })
 })

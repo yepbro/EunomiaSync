@@ -1264,11 +1264,15 @@ targets only).
 
 Source: spec §8 S9; DB-020…023; MAIN-024…028.
 
-Pending: the "Unsynced changes" dialog — spec §16 M4 (the table maps
-S9 to it). (The dirty-recalc backend — DB-022, `state://dirty` — is
-landed; the sync panel's counter pill landed with T-199 — the live
-pill over the sync store's dirty facts, and its click is the
-dialog's T-200 seam.)
+Landed: the sync panel's counter pill (T-199) and its live "Unsynced
+changes" dialog (T-200) — the click opens MAIN-026's window over the
+sync store's dirty facts (one row per dirty project with its target
+file, fetched per project; the "Everything is synced." empty state and
+the "Run sync" start, which closes the window and runs through the
+panel's one entry). The dirty-recalc backend — DB-022,
+`state://dirty` — is landed; the real event wiring is the facade
+task's line (the D-112 follow-up), so between reads the dialog follows
+the world the way the pill does.
 
 **Prepare.** Two projects, one instruction assigned to both; one sync
 done — the pill is empty, the dialog's empty state is "Everything is

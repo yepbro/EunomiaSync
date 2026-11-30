@@ -54894,6 +54894,326 @@ TWO review rounds on two different models, every finding
 dispositioned (round 1: 9 TAKEN; round 2: 2 TAKEN), no open
 findings. (T-196, D-341 — the record is closed.)
 
+### D-342 — T-200: the live "Unsynced changes" dialog — the counter pill's click opens MAIN-026's dialog over the sync store's dirty facts, one row per dirty project with its target file read per project, the empty state and the Run-sync start share the panel's one entry — 2026-11-30
+
+Sources: card T-200; docs/spec.md MAIN-024…027, S9, OUT-013, UI-002,
+§9.4 (phase 1 step 2, the `<STEM>.project.md` shape), §7.10
+(`project_build_preview`, `state://dirty`), DB-021/022; the T-367
+skeleton (UnsyncedChangesList.vue, the pending view of the mock-up's
+#sync-summary-dialog, docs/prototype/index.html 3328–3355 and
+app.js renderPendingList); the T-199 panel and its D-339 record;
+the types.ts recorded target-file gap (the converting card's line).
+
+READINGS (rule 1):
+
+1. **The target file comes from per-project `project_build_preview`
+   reads.** The TЗ requires a row to name the project AND its target
+   file (scheme C, `<STEM>.project.md`), but `projects_list` serves
+   no path/scheme/base_name (the wire truth recorded at the top of
+   src/stores/sync/types.ts — the converting card's gap). Two routes
+   named there: a `projects_list` widening (a Rust + bindings change —
+   outside this card's frontend zone, and the Rust side stays
+   untouched) or per-project preview reads. Chosen: the preview reads
+   — the dialog fetches one `project_build_preview(id)` per dirty row
+   while it is open and renders the answer's `target_path` (§9.4
+   phase 1 step 2's spelling, the stored canonical root joined with
+   the scheme's file name). The widening remains the backend card's
+   option should the per-open reads ever prove too many (follow-up
+   below). The read is a pure §7.10 read (no SYS-005 gate), so
+   fetching during a run is safe.
+2. **The empty state's "Run sync" button renders always, disabled on
+   an empty list.** The acceptance pins the empty state SHOWING both
+   facts; the mock-up's renderPendingList disables the button exactly
+   when the list is empty ("the 'Run sync' convenience acts only when
+   the list is not empty"), and the landed SyncSummaryDialog footer —
+   the same mock-up dialog's other half — ships the identical rule.
+   Consistency with the frozen visual reference and the landed
+   sibling wins; the spec names no enable-on-empty requirement.
+   Declined: enabled-on-empty (the ТЗ's pairing read as functional) —
+   the pairing names what must SHOW, and a run from a synced world is
+   not the mock-up's shape.
+3. **The pill's click opens the dialog mid-run too.** The demo gates
+   the click on a live run (`if (syncRunning) return` — "mid-run
+   there is nothing stable to list"); the spec's MAIN-024 sentence is
+   unconditional, and the spec wins over the demo. The dialog renders
+   the store's LIVE dirty facts, so a run consuming them is exactly
+   the interesting view; the dialog's own "Run sync" button is
+   DISABLED while a run is live (MAIN-030's no-second-start — the
+   same rule the panel's button follows), which is the honest posture
+   the demo's gate approximated. Declined: the demo's click gate (a
+   demo-only deviation, not a spec sentence).
+4. **The run from the dialog closes the dialog and lands in the
+   panel's ONE entry.** The dialog emits `run`; the owner (SyncPanel)
+   hides the window and calls its own exposed `run()` — the same
+   entry the panel button and the §11.3 shortcut use (T-199's expose
+   idiom; the ТЗ's "through the same entry"). Declined: keeping the
+   dialog open during the run — the run's refusal surface is the
+   panel's error strip, which is inert behind a modal, the end-of-run
+   summary is T-203's dialog, and a duplicated progress/error surface
+   inside this dialog would fork MAIN-030's one entry and its one
+   error surface. The D-25 `needsConfirmation` outcome returns to the
+   panel's caller unchanged (the asking window stays a follow-up
+   card, D-339 reading 6 unchanged).
+5. **The list renders the sync store's `dirtyRows` — the pill's own
+   fact — and follows `state://dirty` through the store's existing
+   seam.** The store folds the diffs (`watchDirty`) and re-derives the
+   rows; the dialog watches the rows and fetches previews for newly
+   admitted ids while open (removed ids drop their rows through the
+   computed join). Wiring the REAL event source stays the facade
+   task's recorded line (the D-112 follow-up — no `ipc.events`, and
+   the mock bus has no `state://dirty` source either), so the
+   component test drives the store's public seam with a hand-rolled
+   typed bus — the store.spec and SyncPanel.spec P3-4 idiom — and
+   pins the rendered list following a diff. The dialog reads the
+   store's facts; the panel (the region owner) loads them at its
+   mount — the dialog itself runs no load.
+6. **A failed preview read drops its row.** `project_build_preview`'s
+   only refusal is the typed `E_VALIDATION` naming `project_id` — an
+   id no ACTIVE project answers (bindings.ts) — and a dirty row's id
+   is by definition an active project (the verdicts prune archived
+   rows). A refusal is therefore the benign race (archived between
+   the fold and the fetch): the row yields no rendered row — the
+   `toDirtyRows` benign-race posture — and the next read reconciles.
+   No error region in the dialog: the read has no other failure mode
+   to present.
+7. **Rows render progressively; the initial burst gates on its own
+   settle.** A row appears when its file fact lands (the list
+   component's `SyncPendingRow` contract keeps `targetFile` required;
+   no placeholder vocabulary is invented). The initial fetch burst
+   (mount) holds the list out of the render until it settles — an
+   "Everything is synced." flash while the files are in flight would
+   be the exact lie reading 3 of D-339 bans (a claim nobody served);
+   after the burst, late arrivals append their rows without blanking
+   the list.
+
+IMPLEMENTATION (the store is UNTOUCHED — the seam and the facts it
+needed already exist; the catalog needs NO new keys — the pending
+view's copy rode sync.json since T-367):
+
+- **UnsyncedChangesDialog.vue** (NEW, src/components/sync/): the live
+  MAIN-026 window on the T-149 contract — BaseModal (size lg) driven
+  by the owner's Dialog object, a thin wrapper in the D-334 idiom over
+  UnsyncedChangesList (the shared render; the SyncSummaryDialog
+  pending view renders the same component from its demo payload). The
+  window reads the sync store's `dirtyRows` (the pill's own fact) and
+  fetches one `project_build_preview(id)` per dirty project while
+  open (reading 1; the map lives and dies with ONE opening —
+  mount-on-demand, no cache survives a reopen). The initial burst
+  gates the list's first render (reading 7); the `dirtyRows` watcher
+  fetches newly admitted ids, so an open window follows the live set
+  (reading 5); a refused read drops exactly its row (reading 6). The
+  footer: Close + the "Run sync" convenience — rendered always,
+  disabled on an empty list (reading 2) and while a run is live
+  (MAIN-030); the click emits `run`, it does not run here.
+- **SyncPanel.vue**: the pill gains its click (MAIN-026) — the panel
+  is the window's local owner (the T-149 owner rule): `useDialog`
+  state, `v-if` mount, and the `run` handler that hides the window
+  and starts through THIS panel's exposed `run()` — the same entry
+  the button and the §11.3 shortcut use (reading 4; T-199's expose
+  idiom). The window renders as the panel's third root node —
+  App.vue untouched (the top layer owns the display, not the tree
+  position).
+- **docs/manual-smoke.md**: §S9's "Pending" paragraph re-trued — the
+  pill (T-199) and the live dialog (T-200) are landed; the real
+  event wiring stays the facade task's line (rule 11).
+
+TESTS (+9 over the measured base: 2023 → 2032 passed / 81 files;
+each falsifiable against a spec literal or the mock world's facts):
+
+- **UnsyncedChangesDialog.spec.ts** (NEW, 6 tests over the REAL mock
+  IPC, the SyncPanel.spec harness idiom): the list rendering one row
+  per dirty project naming the project and the target file (the
+  `<root>/<base_name>` shape from the mock world's own facts); the
+  scheme C row naming `<STEM>.project.md` (the §9.4 literal —
+  CLAUDE.md → CLAUDE.project.md, the oracle the backend contract
+  must satisfy); the open window FOLLOWING a `state://dirty` diff
+  folded through the store's public `watchDirty` seam (the
+  hand-rolled typed bus — the store.spec idiom; admit renders the
+  row, remove drops it); a refused preview read dropping exactly its
+  row (the benign race, reading 6); the empty state showing
+  "Everything is synced." with the Run sync button present but
+  disabled (readings 2); and the empty state NOT flashing while the
+  target-file reads are in flight (reading 7's honest absence).
+- **SyncPanel.spec.ts** (+3, the panel's side): the pill click
+  opening the live window and Close closing it (MAIN-026's click);
+  the dialog's Run sync closing the window and landing in the
+  panel's ONE entry — the run folds through the same entry a
+  panel-button start produces (reading 4, the expose idiom's e2e);
+  the dialog opening MID-RUN (reading 3 — the demo's gate declined)
+  with its run button disabled while a run is live (MAIN-030 from
+  the dialog) and re-enabled when the run ends.
+
+MUTATION BATTERY M1–M9 — each red at exactly its named pin(s), every
+restore cmp-verified from pristine copies (/tmp/opencode/t-200/
+pristine):
+
+- M1 the file-known gate dropped (rows render with an empty file) →
+  the benign-race pin (1 red).
+- M2 the burst gate dropped → the no-flash pin (1 red).
+- M3 the `dirtyRows` watcher dropped → the live-set pin (1 red).
+- M4 the try/catch dropped (a rejection breaks the burst) → the
+  benign-race pin (1 red).
+- M5 runDisabled's empty arm dropped → the empty-state pin (1 red).
+- M6 runDisabled's isRunning arm dropped → the mid-run disabled pin
+  (1 red).
+- M7 the run emit dropped from the dialog's button → the one-entry
+  pin (1 red).
+- M8 the pill's click handler dropped → the pill pin and both
+  dependent dialog pins (3 red).
+- M9 the owner's run() call dropped (the window hides, nothing
+  starts) → the one-entry pin (1 red).
+  (The scheme C conversion lives in the backend contract the mock
+  serves — no frontend mutant exists for it; the pin guards the
+  oracle.)
+
+CHECKS all exit 0 on the final tree: pnpm lint (0 errors; 22
+warnings, none in this change's files — the count identical to the
+base recorded in D-339), pnpm format:check (one prettier pass over
+the touched files mid-development), pnpm typecheck, pnpm test (2032
+passed / 81 files; the base measured 2023/80). No cargo — no Rust
+file touched (D-195's chain not due). Review rounds append below.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 1×P1, 1×P2, 4×P3; the reviewer verified the scope (one commit,
+clean tree, the frozen zones clean), the store untouched, the run
+path's single entry, and audited the tests — all four checks PASS
+with the P1 failure arm named as the coverage gap; report
+/tmp/opencode/t-200/review-r1.md). DISPOSITIONS:
+
+- **P1 TAKEN** — the bare `catch {}` swallowed EVERY preview refusal,
+  not just the benign arm: the command also answers `NoDatabase`
+  (recovery mode) and the snapshot's DB envelopes (E_DB_LOCKED/
+  CORRUPT/DISK_FULL) — verified against the Rust sources (project_
+  build_preview.rs:124-126, :157; dirty_recalc.rs:721). With all
+  reads failing, the window would have claimed "Everything is
+  synced." while the pill showed N dirty projects and disabled its
+  own Run sync — the exact zero-claim D-339 reading 3 bans. Fix: the
+  catch narrows to the benign arm (the typed `E_VALIDATION` whose
+  params name `project_id` — a row archived between the fold and the
+  fetch); every other rejection sets the window's failure facts and
+  the envelope presents in BaseModal's own error region (UI-011 —
+  with a modal open the panel's strip is inert); the list renders
+  nothing while a failure stands (honest absence). The "Run sync"
+  gate keys on the DIRTY SET (`sync.dirtyRows.length`), not the
+  fetched rows — a failed read never blocks the start (the run's own
+  preflight re-does the work). New pin: the non-benign rejection
+  stages no empty state, presents the envelope, and keeps Run sync
+  enabled. Reading 6 is amended accordingly (recorded above as the
+  header's narrowed posture).
+- **P2 TAKEN (structure), the suggested oracle DECLINED as
+  unenforceable** — project names are legally non-unique (no UNIQUE
+  constraint; project_update.rs:111 "A duplicate name is SAVED"; the
+  sync mapper's own "same-named rows stay distinct by id"), and both
+  the dialog's rows and the list's v-for keyed on the NAME. Fix:
+  `SyncPendingRow` carries the row `id` (the identity rule, T-155's
+  boundary line), the dialog passes it, the list keys on `row.id`;
+  the seed's demo rows gain ids. The reviewer's suggested pin —
+  "two same-named rows, one dropped by a diff, reddens the current
+  code" — was probed against the INSTALLED Vue 3.5.45 renderer and
+  proven FALSE: the keyed diff's boundary syncs absorb equal-keyed
+  rows in every order this window can reach (the columns hold their
+  wire order while the modal is open, so only admit/drop patches
+  occur — traced through patchKeyedChildren's three arms in
+  runtime-core.esm-bundler.js; the key-map duplicate warning at
+  :6773 never fires, and DOM content is always patched from data),
+  so a warning assertion could never fail — a vacuous pin, rule 4.
+  The same-named test pins the OBSERVABLE half (two same-named rows
+  render distinct rows with their own files; the live patch keeps
+  exactly the rows the diff keeps); the key choice is the recorded
+  identity rule, enforced by review and the type (a row without an
+  `id` fails typecheck — the compile-time pin).
+- **P3-1 TAKEN** — the scheme C test's name now states it guards the
+  SERVED contract (the conversion lives in the preview command the
+  mock stands for; the component renders `target_path` verbatim) —
+  honest about what can go red.
+- **P3-2 TAKEN** — the one-shot burst gate could flash "Everything is
+  synced." on a post-burst empty→non-empty transition (the reviewer's
+  exact scenario). The gate is now per-transition: the list shows
+  while any row renders honestly, the empty state only when every
+  CURRENT dirty id is known (fetched or benignly dropped) and none
+  renders. New pin: the clean-world window admits a row with a HELD
+  read — neither the empty state nor a row renders during the hold.
+- **P3-3 TAKEN as a follow-up note** — one full §9.2/§9.3 build per
+  dirty project just to read a path; the existing projects_list
+  widening follow-up should mention serving the path alone (the
+  orchestrator carries it; recorded in the final report).
+- **P3-4 DECLINED** — no in-flight indication while the list is held
+  out: the honest-absence posture is deliberate, the reads are local
+  and sub-second, and a pending line is new UI vocabulary the
+  mock-up's pending view does not have. Revisit if the real backend
+  ever proves slow (follow-up candidate, not a defect).
+- **P3-5 DECLINED (no action, already tracked)** — the dialog's start
+  discards a `needsConfirmation` outcome exactly as the panel's own
+  button does (verified by the reviewer) — the inherited D-339
+  reading 6 gap; the asking-window follow-up is already reported to
+  the orchestrator (repeated in the final report).
+
+ROUND-1 FIX BATTERY — each fix's mutant red at its named pin(s),
+every restore cmp-verified from pristine copies:
+
+- R1-M1 the catch narrowing reverted (the bare drop) → the
+  non-benign pin (1 red).
+- R1-M2 the run gate keyed on the fetched rows again → the
+  non-benign pin's enabled arm (1 red).
+- R1-M3 the list's key back on the name → NO red (investigated:
+  the suggested oracle is unreachable — see the P2 disposition; the
+  fix's pins are the type (compile-time) and review).
+- R1-M4 the gate back to one-shot → the P3-2 transition pin and the
+  reading-7 no-flash pin (2 red).
+
+CHECKS re-run all exit 0 on the fixed tree: lint (0 errors, the same
+22 pre-existing warnings), format:check, typecheck, pnpm test (2035
+passed / 81 files — +3 pins: the non-benign arm, the transition, the
+same-named rows). Review round 2 appends below.
+
+REVIEW ROUND 2 (opencode-go/hy4-flash-free, ACCEPT WITH FIXES — 0×P0,
+0×P1, 1×P2, 1×P3; the reviewer verified the round-1 fixes landed and
+correct against the sources (the narrowed catch's predicate, the
+error region's announcement, the dirty-set run gate, the
+per-transition gate, the id keying end to end, the seed ids'
+uniqueness, the one-entry chain, the labelled-by pairing), the frozen
+zones clean, the store untouched, and audited the tests — all four
+checks PASS with the all-benign boundary named as the gap; report
+/tmp/opencode/t-200/review-r2.md). DISPOSITIONS — both TAKEN:
+
+- **P2-1 TAKEN** — `benignDrops` was a PLAIN `Set`: `allKnown`/
+  `showList` read it, but a plain-Set `.add()` never invalidates a
+  computed (the reviewer verified against the installed Vue runtime —
+  and this executor re-verified the shape: the only reactive writes
+  on the benign path were none). When the ONLY/last preview read of
+  an opening took the benign arm, the gates stayed stale on their
+  cached false and the window rendered neither rows nor the empty
+  state — a permanent blank, with Round 1's benign pin masked by its
+  second SUCCESSFUL read whose reactive `Map.set` incidentally
+  refreshed the computeds. Fix: the drop set is `ref(new Set)` — the
+  benign settlement now reaches the gates; new pin stages the
+  ALL-benign opening and pins "the empty state renders, never a
+  blank window" (plus the run gate staying enabled).
+- **P3-1 TAKEN (comment, rule 11)** — the watcher's header claimed
+  "the drops … make repeats no-ops" while the guard never checked
+  them: benign-dropped ids ARE deliberately re-read on later events
+  (the reconcile path — a project restored after the drop gets its
+  fresh read there). The comment now states the real posture
+  (concurrent repeats are no-ops; drops re-read by design); the
+  guard stays as-is.
+
+ROUND-2 FIX BATTERY — the fix's mutant red at its named pin, the
+restore cmp-verified:
+
+- R2-M1 the drop set back to a plain `Set` (all three use sites, the
+  exact original shape) → the all-benign pin (1 red; the other nine
+  tests stay green — the reviewer's masking diagnosis reproduced:
+  every other pin's world has a successful read whose reactive write
+  refreshes the computeds).
+
+CHECKS re-run all exit 0 on the final tree: lint (0 errors, the same
+22 pre-existing warnings), format:check, typecheck, pnpm test (2036
+passed / 81 files — +1 pin, the all-benign opening). The cycle is
+complete: ONE commit, TWO review rounds on two different models,
+every finding dispositioned (round 1: 3 TAKEN + 1 TAKEN-as-note +
+2 DECLINED; round 2: 2 TAKEN), no open findings. (T-200, D-342 — the
+record is closed.)
+
 ### D-343 — the lint baseline drops the spec-harness warnings: `vue/one-component-per-file` is disabled for `**/*.spec.ts` — 2026-11-30
 
 Sources: eslint.config.js (the new scoped block beside the `.d.ts`

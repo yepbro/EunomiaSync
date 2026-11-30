@@ -84,11 +84,25 @@ export const syncSummaryRows: readonly SyncSummaryRow[] = [
 /**
  * The pending list (MAIN-026): the demo's dirty columns (the seed
  * projects whose status is `dirty` — EunomiaSync, task-id-mcp,
- * docktree, moli) with their target files.
+ * docktree, moli) with their target files. The `id` members are the
+ * seed projects' own ids (the row identity everywhere since T-200 —
+ * names are legally non-unique, §6.9).
  */
 export const syncPendingRows: readonly SyncPendingRow[] = [
-  { project: 'EunomiaSync', targetFile: '~/projects/business/EunomiaSync/AGENTS.md' },
-  { project: 'task-id-mcp', targetFile: '~/projects/utils/task-id-mcp/AGENTS.md' },
-  { project: 'docktree', targetFile: '~/projects/tools/docktree/AGENTS.project.md' },
-  { project: 'moli', targetFile: '~/projects/apps/moli/AGENTS.md' },
+  {
+    id: 'seed-pending-eunomiasync',
+    project: 'EunomiaSync',
+    targetFile: '~/projects/business/EunomiaSync/AGENTS.md',
+  },
+  {
+    id: 'seed-pending-task-id-mcp',
+    project: 'task-id-mcp',
+    targetFile: '~/projects/utils/task-id-mcp/AGENTS.md',
+  },
+  {
+    id: 'seed-pending-docktree',
+    project: 'docktree',
+    targetFile: '~/projects/tools/docktree/AGENTS.project.md',
+  },
+  { id: 'seed-pending-moli', project: 'moli', targetFile: '~/projects/apps/moli/AGENTS.md' },
 ]

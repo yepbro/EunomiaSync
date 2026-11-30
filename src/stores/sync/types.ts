@@ -67,8 +67,13 @@ export type SyncSummaryRow =
 /**
  * One row of the "Unsynced changes" view (MAIN-026): the dirty project
  * and its target file (scheme C writes `<STEM>.project.md`, §9.4).
+ * `id` is the project row id — the row identity everywhere (the T-155
+ * boundary rule): project NAMES are legally non-unique (§6.9 saves a
+ * duplicate; the dirty join keeps same-named rows distinct by id
+ * alone), so the render keys on the id, never on the name.
  */
 export type SyncPendingRow = {
+  readonly id: string
   readonly project: string
   readonly targetFile: string
 }

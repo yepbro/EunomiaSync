@@ -30,7 +30,10 @@
 //   the same number by construction. The badge is the raw count
 //   (decorative); the words render the catalog's three plural forms
 //   with the count interpolated through `n()` (D-339 reading 7). The
-//   click is T-200's dialog — the button stays inert here.
+//   click opens T-200's live dialog (the window is this panel's
+//   local owner per the T-149 owner rule; reading 3: it opens
+//   mid-run too, the spec's unconditional sentence over the demo's
+//   gate).
 //
 // The facts render only once the store's load has settled, and a
 // failed read hides them behind the panel's error surface (D-339
@@ -52,6 +55,9 @@ import { useI18n } from 'vue-i18n'
 import AppErrorAlert from '../AppErrorAlert.vue'
 import type { AppErrorWire } from '../../ipc'
 import { useSyncStore, type RunOutcome } from '../../stores/sync/store'
+import UnsyncedChangesDialog from '../sync/UnsyncedChangesDialog.vue'
+import type { UnsyncedChangesResult } from '../sync/UnsyncedChangesDialog.vue'
+import { useDialog } from '../ui/useDialog'
 
 const sync = useSyncStore()
 const { t, n } = useI18n()
@@ -60,6 +66,30 @@ const { t, n } = useI18n()
 onMounted(() => {
   void sync.load()
 })
+
+/**
+ * The "Unsynced changes" window's state (T-200, MAIN-026): this panel
+ * is the owner (the component the pill lives in — the T-149 owner
+ * rule), the window mounts only while open and reads the store's
+ * facts itself.
+ */
+const unsyncedDialog = useDialog<void, UnsyncedChangesResult>()
+
+/** The pill's click (MAIN-026): opens the dialog over the store's live facts. */
+function openUnsynced(): void {
+  unsyncedDialog.show(undefined)
+}
+
+/**
+ * The dialog's run emit (reading 4): the window closes and the run
+ * starts through THIS panel's `run()` — the same entry the button and
+ * the §11.3 shortcut use (T-199's expose idiom), so the error surface
+ * and the D-25 passthrough stay single.
+ */
+function onDialogRun(): void {
+  unsyncedDialog.hide('close')
+  void run()
+}
 
 /** The last attempt's refusal (the run's own §7.10 envelope); null at rest. */
 const runError = ref<AppErrorWire | null>(null)
@@ -162,10 +192,24 @@ const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.join
 
     <!-- The unsynced-changes counter (MAIN-024/026, reading 7): the
          badge is the raw count, the words the catalog's plural forms.
-         The click opens the "Unsynced changes" dialog — T-200's. -->
-    <button v-if="showCounter" type="button" class="sync-counter" :title="t('sync.counterTitle')">
+         The click opens the live "Unsynced changes" dialog (T-200,
+         MAIN-026; reading 3 — it opens mid-run too, the spec's
+         unconditional sentence over the demo's gate). -->
+    <button
+      v-if="showCounter"
+      type="button"
+      class="sync-counter"
+      :title="t('sync.counterTitle')"
+      @click="openUnsynced()"
+    >
       <span class="badge" aria-hidden="true">{{ sync.dirtyCount }}</span>
       <span>{{ t('sync.counter', { count: n(sync.dirtyCount) }, sync.dirtyCount) }}</span>
     </button>
   </footer>
+
+  <!-- The "Unsynced changes" window (T-200, MAIN-026): the panel is
+       the local owner (the T-149 owner rule) — mounted only while
+       open, reading the store's facts itself. The `run` emit closes
+       the window and lands in this panel's ONE run entry (reading 4). -->
+  <UnsyncedChangesDialog v-if="unsyncedDialog.open" :dialog="unsyncedDialog" @run="onDialogRun()" />
 </template>
