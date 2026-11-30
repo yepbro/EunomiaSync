@@ -10,6 +10,16 @@
 // inert while unfed and loud when half-wired; the flow's refusals stay
 // quiet (the family's recorded posture). The pure arms behind these
 // pins are table-tested in column-bulk.spec.ts.
+//
+// The header states battery (T-176, D-338) rides in the same file —
+// one header, one battery: the seed world's five states distinguish
+// themselves without color (MAIN-028/NFR-020's acceptance), the dirty
+// dot carries its fixed tooltip, the "⋮" is pinned to the cell's
+// right edge at every label width (UI-023, the css fact source-pinned
+// — happy-dom has no layout), and the served seam renders the
+// projects store's live column (the store's Intl stamp, the raw
+// instant's day-month sub-line, the never-synced note, the live-wins
+// rule, the stale-id fallback).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -17,14 +27,19 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, nextTick, provide } from 'vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import { i18n } from '../../i18n'
+import { formatDateTime, formatDayMonth } from '../../date'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import { mockState, resetMockState, type MockAssignmentRow } from '../../ipc/mock/state'
-import type { MockLibraryRow } from '../../ipc/mock/state'
+import type { MockLibraryRow, MockProjectRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import type { Project } from '../../stores/projects/types'
+// @ts-expect-error node builtins are not part of the src tsconfig
+// project (it declares no node types; the floating-owner.spec
+// pattern). At runtime vitest runs in Node, so the import resolves.
+import { readFileSync } from 'node:fs'
 
 /** The assignment target in the mock's own vocabulary — the seeded
  *  rows use the mock's shapes (the §5.7 posture). */
@@ -665,5 +680,278 @@ describe('the unrouted menu ids keep the skeleton posture', () => {
     expect(spy).not.toHaveBeenCalled()
     expect(wrapper.find('.column-menu').exists()).toBe(false)
     expect(wrapper.find('.modal-text').exists()).toBe(false)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The header states battery (T-176, D-338): MAIN-028's states and    *
+ * UI-023's anatomy, seed world first, then the served store world.   *
+ * ------------------------------------------------------------------ */
+
+// The catalog is the oracle: the component must render exactly the
+// spec's wording (MAIN-028: icon + visible short text), read through
+// the same i18n the mounted component uses.
+const headerText = (key: string, params: Record<string, unknown> = {}): string =>
+  i18n.global.t(key, params)
+
+/**
+ * The seed world mount: no projectId, no providers, no Pinia — the
+ * DEV-showcase posture (the floating layer falls back to the module
+ * singleton; nothing opens here).
+ */
+const mountSeed = (project: Project): VueWrapper =>
+  track(
+    mount(ProjectColumnHeader, {
+      props: { project },
+      global: { plugins: [i18n] },
+    }),
+  )
+
+const subLine = (wrapper: VueWrapper): string => wrapper.get('.proj-sub').text().trim()
+
+describe('the header states tell themselves apart without color (MAIN-028, NFR-020)', () => {
+  it('a clean column shows the short last-sync stamp, no icon', () => {
+    const wrapper = mountSeed(project())
+    expect(subLine(wrapper)).toBe('19 Nov, 09:14')
+    expect(wrapper.find('.proj-sub .dot').exists()).toBe(false)
+    expect(wrapper.find('.proj-sub svg').exists()).toBe(false)
+  })
+
+  it('a dirty column shows the dot WITH the unsynced tooltip beside its text (DB-021)', () => {
+    const wrapper = mountSeed({ ...project(), status: 'dirty' })
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
+    const dot = wrapper.get('.proj-sub.st-dirty .dot')
+    expect(dot.attributes('title')).toBe(headerText('matrix.header.dirtyHint'))
+  })
+
+  it('external and deleted columns show the warning triangle, each its own text', () => {
+    const external = mountSeed({ ...project(), status: 'external' })
+    expect(external.find('.proj-sub.st-warn svg').exists()).toBe(true)
+    expect(subLine(external)).toBe(headerText('matrix.header.subExternal'))
+    const deleted = mountSeed({ ...project(), status: 'deleted' })
+    expect(deleted.find('.proj-sub.st-warn svg').exists()).toBe(true)
+    expect(subLine(deleted)).toBe(headerText('matrix.header.subDeleted'))
+  })
+
+  it('an unavailable column shows the circle-slash with its own text (D-09)', () => {
+    const wrapper = mountSeed({ ...project(), status: 'unavailable' })
+    expect(wrapper.find('.proj-sub.st-off svg').exists()).toBe(true)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
+  })
+
+  it('the five state texts are pairwise distinct and non-empty — color is never the only signal', () => {
+    const statuses = ['ok', 'dirty', 'external', 'unavailable', 'deleted'] as const
+    const texts = statuses.map((status) => subLine(mountSeed({ ...project(), status })))
+    for (const text of texts) expect(text.length).toBeGreaterThan(0)
+    expect(new Set(texts).size).toBe(statuses.length)
+  })
+})
+
+describe('the "⋮" anatomy (UI-023, the source-pinned layout facts)', () => {
+  // The readSource indirection is load-bearing (the MatrixGrid.spec
+  // pattern): vite statically rewrites a literal `new URL('<literal>',
+  // import.meta.url)` into an asset reference.
+  const readSource = (relative: string): string =>
+    readFileSync(new URL(relative, import.meta.url), 'utf8')
+
+  it('the "⋮" is the line\'s last element at a short and at the 6-character label', () => {
+    for (const label of ['AB', 'ABCDEF']) {
+      const wrapper = mountSeed({ ...project(), label })
+      const children = Array.from(wrapper.get('.proj-line').element.children)
+      const last = children[children.length - 1]
+      expect(last?.classList.contains('col-menu-btn')).toBe(true)
+    }
+  })
+
+  it('the right-edge rule and the header-row-only divider exist at the source', () => {
+    // happy-dom has no layout: the "same spot in every column" fact is
+    // the auto start margin inside the fixed-width cell, pinned where
+    // the EFFECTIVE rule is declared — matrix-popover.css, the T-364
+    // landing (round-1 P2-1: this card's matrix-columns.css copy was a
+    // byte-identical duplicate and is withdrawn; a pin on the duplicate
+    // guarded its own copy, not the behavior). The real geometry is the
+    // e2e suite's.
+    const css = readSource('./matrix-popover.css')
+    expect(/\.proj-line \.col-menu-btn \{[^}]*margin-inline-start: auto/.test(css)).toBe(true)
+    // The divider (UI-023's other half) landed in the grid scaffolding
+    // css — scoped to .grid-head, so body cells stay borderless.
+    const frameCss = readSource('../shell/matrix-frame.css')
+    expect(
+      /\.grid-head \.c-proj \+ \.c-proj \{[^}]*border-inline-start: 1px solid var\(--line\)/.test(
+        frameCss,
+      ),
+    ).toBe(true)
+  })
+})
+
+describe('the served column facts (T-176, D-338): the header renders the store', () => {
+  // The raw instant the staged rows carry (DB-002 UTC ISO-8601).
+  const SYNCED_AT = '2026-11-19T06:14:00.000Z' /**
+   * Stages ONE active project row by direct mutation (the §5.7
+   * posture — the mock rows are the tests' world), loads both stores,
+   * and answers the row's identity and display facts. The row starts
+   * from the clean-active base (the generator seeds the §5.7 flags
+   * deterministically; each test states exactly the facts it pins),
+   * then the test's mutate applies.
+   */
+  const stageProject = async (
+    mutate: (row: MockProjectRow) => void,
+  ): Promise<{ readonly id: string; readonly name: string; readonly label: string }> => {
+    resetMockState(TINY_PROFILE)
+    const row = mockState().projects.find((candidate) => candidate.state === 'active')
+    if (row === undefined) throw new Error('world has no active project row')
+    row.available = true
+    row.dirty = false
+    row.externalChanged = false
+    row.fileDeleted = false
+    mutate(row)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    return { id: row.id, name: row.name, label: row.label }
+  }
+
+  it("the tooltip names the served project and the store's Intl stamp — never the prop's demo string", async () => {
+    const world = await stageProject((row) => {
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(wrapper.find('.c-proj').attributes('title')).toBe(
+      `${world.name} — last successful sync: ${formatDateTime(SYNCED_AT)}`,
+    )
+  })
+
+  it("the served facts win over the seed prop: a dirty store row renders unsynced with the store's label", async () => {
+    const world = await stageProject((row) => {
+      row.dirty = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    // The prop carries a clean project with a different label — the
+    // header must render the store's truth, not the prop's.
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
+    expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(wrapper.get('.proj-label').text()).toBe(world.label)
+  })
+
+  it('a clean served column shows the Intl day-month form of the raw instant', async () => {
+    const world = await stageProject((row) => {
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(formatDayMonth(SYNCED_AT))
+  })
+
+  it('a served column that never synced renders "no sync yet" and the never-synced tooltip (OUT-020)', async () => {
+    const world = await stageProject((row) => {
+      row.lastSyncedAt = null
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subNeverSynced'))
+    expect(wrapper.find('.c-proj').attributes('title')).toBe(
+      headerText('matrix.header.titleNeverSynced', { project: world.name }),
+    )
+  })
+
+  it('a served target-deleted column renders the file-less sentence — the seed baseFile is demo data', async () => {
+    const world = await stageProject((row) => {
+      row.fileDeleted = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    const title = wrapper.find('.c-proj').attributes('title') ?? ''
+    expect(title).toBe(
+      `${world.name} — the target file was not found. Last successful sync: ${formatDateTime(SYNCED_AT)}`,
+    )
+    // The prop's demo file name must not leak into a live tooltip.
+    expect(title).not.toContain('AGENTS.md')
+  })
+
+  it('a lookup miss renders the seed prop (the stale-id posture, D-324)', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const { wrapper } = mountHeader(BulkHarness, 'no-such-project-id')
+    expect(wrapper.get('.proj-label').text()).toBe(project().label)
+    expect(subLine(wrapper)).toBe('19 Nov, 09:14')
+  })
+
+  // --- Round-1 fixes (P1-1, P3-1, P3-3). ---
+
+  it('a served palette member crosses the isProjectColor boundary into its theme token; the seed hex stays raw (P1-1)', async () => {
+    const world = await stageProject((row) => {
+      row.color = 'red'
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    // The wire's stored spelling is the MEMBER string: a raw `--c: red`
+    // would invalidate the declaration (amber/slate) or collide with
+    // legacy named colors (red) — the DB-040 token is the only honest
+    // binding.
+    expect(wrapper.get('.proj-color').attributes('style')).toContain('var(--proj-red)')
+    // The seed world speaks hex — untouched by the guard.
+    const seed = mountSeed(project())
+    expect(seed.get('.proj-color').attributes('style')).toContain('--c: #2563eb')
+  })
+
+  it('a served externally-modified column renders its own state (P3-3: the state set, served world)', async () => {
+    const world = await stageProject((row) => {
+      row.externalChanged = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subExternal'))
+    expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
+    expect(wrapper.find('.c-proj').attributes('title')).toBe(
+      `${world.name} — target file changed outside the app (see 5.7). Last successful sync: ${formatDateTime(SYNCED_AT)}`,
+    )
+  })
+
+  it('a served unavailable column renders the circle-slash and its state (P3-3)', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
+    expect(wrapper.find('.proj-sub.st-off svg').exists()).toBe(true)
+    const title = wrapper.find('.c-proj').attributes('title') ?? ''
+    expect(title).toContain('folder unavailable')
+    expect(title.length).toBeGreaterThan(0)
+  })
+
+  it('a never-synced UNAVAILABLE column keeps its state sentence — the never word rides as the stamp (P3-1, round-2 P3-2)', async () => {
+    // The fixture gives every unavailable row a null stamp (the generator
+    // syncs available rows only) — the tooltip must not shadow the
+    // actionable state sentence behind the never-synced one, and the
+    // stamp slot reads the catalog's never word (round-2 P3-2), not the
+    // sub-line's "no sync yet" note.
+    const world = await stageProject((row) => {
+      row.available = false
+      row.lastSyncedAt = null
+    })
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    const title = wrapper.find('.c-proj').attributes('title') ?? ''
+    expect(title).toContain('folder unavailable')
+    expect(title).toContain('never')
+    expect(title).not.toContain('no sync yet')
+  })
+
+  it('an availability event folding AFTER mount re-renders the header — the store is the truth (P3-3: reactivity)', async () => {
+    const world = await stageProject((row) => {
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const projects = useProjectsStore()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(formatDayMonth(SYNCED_AT))
+    // The D-112 fold lands post-mount: the computed chain (byId → view →
+    // sub-line) must re-render, not snapshot.
+    projects.applyAvailability({
+      changes: [{ project_id: world.id, available: false, unavailable_reason: 'missing' }],
+    })
+    await nextTick()
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
+    expect(wrapper.find('.proj-sub.st-off svg').exists()).toBe(true)
   })
 })

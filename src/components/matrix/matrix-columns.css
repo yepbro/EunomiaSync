@@ -86,3 +86,10 @@
   background: currentColor;
   flex: none;
 }
+
+/* The column "⋮" rides at the header cell's RIGHT edge (UI-023) by the
+   `.proj-line .col-menu-btn { margin-inline-start: auto }` rule that
+   ALREADY lives in matrix-popover.css (the T-364 landing, styles.css
+   739–744) — round-1 P2-1: this file's copy was a byte-identical
+   duplicate and is withdrawn; the component battery source-pins the
+   effective rule where it is declared. */

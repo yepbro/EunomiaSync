@@ -53892,6 +53892,381 @@ cycle is complete: ONE commit, TWO review rounds on two different
 models, every finding dispositioned (round 1: 5 TAKEN; round 2: 2
 TAKEN), no open findings. (T-355, D-337 — the record is closed.)
 
+### D-338 — T-176: the project column header goes live — the served seam adopts the projects store's ProjectColumn, the dirty dot gains its tooltip, the tooltip stamp rides the store's Intl display form, and the "⋮" pins to the cell's right edge — 2026-11-30
+
+(Readings recorded before implementation, rule 1, on 2026-11-29; the
+tests, the mutation battery, the checks and the review rounds append
+below. The entry landed a day after the readings — a process incident
+interrupted the night, recorded in the Process incident paragraph
+below; the readings themselves never changed.)
+
+The card: the project column header's behavior and data (MAIN-028,
+DB-041, DB-042, §11.2, UI-023, NFR-020). The skeleton (T-364) already
+renders label/color/name-tooltip/status-sub-line; T-368/D-294 landed
+the ONE floating owner (the "⋮" opens the menu through it — the header
+holds no layer state); T-184/D-324 landed the bulk pair and the served
+`projectId` seam; T-169 re-hosted the header as the grid's flow-placed
+`div[role="columnheader"]`. This card adds what was still missing:
+live facts, the dirty dot's tooltip, the tooltip's Intl stamp, the
+right-edge "⋮" and the AC's component battery.
+
+**Verified facts (house rule 2).** The grid feeds headers the seed
+`Project` and NO `projectId` today (MatrixGrid.vue:886-891 — the
+store-fed matrix is the conversion card's); the projects store serves
+`ProjectColumn` view-models keyed by row id with `byId` (store.ts:105),
+the raw `lastSyncedAt` riding beside the mapper's Intl display stamp
+`syncedAt` (mappers.ts:86-93 — `formatDateTime` inside the mapper, the
+boundary rule "whatever renders it, only src/date formats", types.ts
+112-128); src/date carries `formatDayMonth` (day+month, T-171) and
+`formatDateTime` (long, zone-included) but NO time-bearing short form
+(index.ts — read in full); the mock's rows carry mutable
+`dirty`/`lastSyncedAt`/`lastSyncedAt = null` facts the carrier maps
+verbatim (state.ts toColumnEntry); the header-row divider
+`.grid-head .c-proj + .c-proj { border-inline-start: 1px solid var(--line) }`
+already landed in matrix-frame.css:183-185 (T-363/T-169 — header row
+only, the pinned pair keeps its own edges); the "⋮" right edge —
+CORRECTED by review round 1 (P2-1): the original entry claimed "no
+right-edge rule anywhere — grep over src css", and the claim was
+FALSE — `.proj-line .col-menu-btn { margin-inline-start: auto }` has
+lived in matrix-popover.css:74 (imported into main.css AFTER
+matrix-columns.css, so it is the effective rule) since the T-364
+landing, whose own comment names styles.css 739–744 and UI-023; the
+card's grep was truncated at 30 matches and the match in
+matrix-popover.css fell beyond the cut — the lesson (rule 2: a
+truncated grep is not a survey) is recorded here; bare mounts (the DEV
+showcases, floating-layers/floating-owner specs) have NO active Pinia
+(grep: no createPinia in those files), so a setup-time store call must
+stay conditional on the served id (the `injectMatrixActions`
+precedent, header lines 97-103).
+
+**Readings (pinned before implementation).**
+
+1. **The live-data seam is the existing optional `projectId` prop plus
+   a store lookup — no new prop, the frozen grid untouched.** When the
+   prop is carried, the header calls `useProjectsStore()` at setup
+   (conditional, so bare mounts stay Pinia-free) and resolves
+   `store.byId.get(projectId)` reactively. When the column exists, its
+   facts WIN for rendering (name, label, color, status, the stamps) —
+   the store is the truth the availability events fold into; the prop
+   renders otherwise (no id — the demo world; or a lookup miss — the
+   D-324 stale-id posture: no live truth is available, the header
+   renders the prop's facts and the grid's window-vs-store consistency
+   is the feeding card's). Rationale: D-324's seam posture (consumers
+   read stores by the served id); when the conversion card feeds ids,
+   live data flows without touching this header again.
+
+2. **The tooltip's last-sync stamp is the store's Intl display form,
+   verbatim.** A served column's tooltip interpolates `column.syncedAt`
+   — the mapper's `formatDateTime` output (UI-020's local time with the
+   zone) — never a header-side re-format; the seed world keeps the
+   demo's pre-rendered string (the seed has no raw instant). This IS
+   the card's "last sync time in the tooltip (Intl format)": the
+   formatter lives in src/date (via the mapper), the header renders a
+   display form only.
+
+3. **A served clean column's sub-line renders `formatDayMonth(lastSyncedAt)`;
+   the example's time half is a recorded follow-up.** MAIN-028's
+   example ("19 Nov, 09:14") needs a day-month-plus-time form; src/date
+   carries no such formatter and is a FROZEN zone in this window
+   (read-only for T-176). Chosen: the served sub-line shows the Intl
+   day-month form ("Nov 19" in en — the module's own locale shape; the
+   spec's example is illustrative, UI-020's system-locale Intl rule
+   governs), and the tooltip (reading 2) carries the full stamp. The
+   seed world keeps the skeleton's demo-string shortening ("19 Nov,
+   09:14" — the mock-up's format fact, pinned). Rejected: rendering the
+   long display stamp on the sub-line (overflows the fixed 150 px
+   cell — a known-broken rendering), hand-formatting the time in the
+   header (violates the only-src/date-formats boundary). FOLLOW-UP
+   (for the src/date owner together with the conversion adoption): add
+   a short date-time form; the header then restores the example's
+   "19 Nov, 09:14" shape for served columns.
+
+4. **The dirty dot gains a fixed catalog tooltip.** The dot is
+   aria-hidden decoration; the tooltip (a `title`) carries the static
+   DB-021 explanation ("unsynced changes — written on the next sync"
+   sentence, the §11.2 cell-changed tooltip's project-level idiom,
+   NFR-021's static-localization pattern — no dynamic facts: the store
+   serves no per-project change count). The visible "unsynced changes"
+   text stays the state's text label — text + dot is the non-color
+   signal (NFR-020).
+
+5. **A never-synced clean column renders "no sync yet".** status ok +
+   `lastSyncedAt: null` is reachable (OUT-020/DB-024: the first sync
+   writes the stamp; a fresh project is not dirty, DB-021) and the
+   spec's "shows the short time" has no time to show. The sub-line
+   renders a fixed muted note (matrix.header.subNeverSynced); the
+   tooltip renders the never-synced sentence (matrix.header.
+   titleNeverSynced) instead of interpolating an absent stamp — no
+   fabricated date, the mapper's own honesty (mappers.ts:67-69).
+
+6. **`unavailableReason` stays unconsumed (a stated non-goal).** The
+   served column carries the D-084 verdict spelling, but no spec
+   sentence renders it in the header (D-09/MAIN-028: icon + "unavailable"
+   text; the "Set new path/Archive" actions are the settings card's
+   surface) — the skeleton's generic sentence stays in both worlds.
+   Adding a reason sentence would be this card inventing UI text the
+   spec does not name.
+
+7. **UI-023's two halves land as: divider source-pin + right-edge PIN
+   - DOM pins.** (Re-trued by review round 1, P2-1.) The divider
+     exists (matrix-frame.css — NOT this card's file); this card PINS it
+     at the source from the component battery (happy-dom has no layout —
+     the MatrixGrid.spec source-pin pattern): the selector is
+     `.grid-head .c-proj + .c-proj` scoped to the header row, so body
+     cells stay borderless. The "⋮" right edge was ALREADY LANDED — the
+     effective rule lives in matrix-popover.css (the T-364 landing); the
+     card's original matrix-columns.css copy was a byte-identical
+     duplicate WITHDRAWN in the round-1 fix, and this card's deliverable
+     is the PIN (the rule source-pinned where it is declared — a pin on
+     a duplicate guarded its own copy, not the behavior) plus the DOM
+     fact the rule acts on: the "⋮" is the last element child of
+     `.proj-line`, mounted at a short and the 6-character-max label — in
+     the fixed-width cell (`--w-proj`) the auto margin absorbs the free
+     space, so the button lands at the same x in every column regardless
+     of the label width. The menu itself (markup, owner, bulk pair) is
+     landed (T-364/T-368/D-294, T-184/D-324) — this card adds no menu
+     behavior; the move items stay PRJ-019/020's and "Preview file…"
+     the preview card's.
+
+The state-distinctness AC ("states can be told apart without color",
+NFR-020/MAIN-028's acceptance) is pinned by the battery: each of the
+five statuses renders its own visible text (four catalog sentences and
+the stamp) and its own icon marker (dot / triangle / circle-slash),
+color never consulted.
+
+8. **The served target-deleted tooltip is the file-less sentence.**
+   (Added during implementation, before any test ran.) The column
+   view-model carries no target-file name (the wire's `projects_list`
+   serves no scheme/base name — the sync types' recorded gap), and the
+   seed prop's `baseFile` is demo data that must not leak into a live
+   project's tooltip; the mock-up's exact "target file AGENTS.md not
+   found" wording stays the SEED world's (matrix.header.titleDeleted,
+   byte-identical), the served world renders matrix.header.
+   titleDeletedNoFile — "{project} — the target file was not found.
+   …". A lookup miss renders the seed sentence with it (reading 1's
+   fallback rule, pinned).
+
+**Tests.** ProjectColumnHeader.spec.ts grows 17 → 30 tests (the
+pre-round-1 snapshot; the round-1 fixes land 30 → 35 — the round-1
+appendix below), one file
+one battery: the seed world's state pins (the clean column's shortened
+demo stamp and the absence of any icon; the dirty dot WITH its fixed
+tooltip beside the visible text; the warning triangle with its own
+text on the external and deleted columns; the circle-slash with its
+own text on the unavailable one; the five texts' pairwise-distinctness
+pin — the AC's "states can be told apart without color", the oracle
+the catalog's spec wording read through the same i18n), the UI-023
+pins (the "⋮" is the line's LAST element at a 2-character and the
+6-character-max label — the DOM fact the css acts on — plus the two
+source pins: matrix-columns.css's `.proj-line .col-menu-btn` auto
+margin and matrix-frame.css's `.grid-head .c-proj + .c-proj`
+border-inline-start, the header-row-only scoping read from the
+selector itself; happy-dom has no layout — the MatrixGrid.spec
+metric-pin posture, the real geometry the e2e suite's), and the
+served-world pins over the REAL mock IPC (the staged-row §5.7
+posture): the tooltip names the served project and the store's Intl
+stamp (formatDateTime's output — the mapper's display form, equality-
+pinned, the prop's demo string nowhere in it), the served facts WIN
+over an ok-labeled prop (a dirty store row renders unsynced under the
+prop's clean status, the store's label renders), the clean served
+sub-line is formatDayMonth of the RAW instant (the date module's
+public form — the record's reading-3 shape), the never-synced column
+renders "no sync yet" and the never-synced tooltip (OUT-020's no
+fabricated date), the served target-deleted column renders the
+file-less sentence and the seed's "AGENTS.md" never leaks into a live
+tooltip, and a lookup miss renders the seed prop (the D-324 stale-id
+posture).
+
+**Mutation battery M1–M8** (each applied to the implementation, the
+named pin red, the restore cmp-verified byte-identical via the
+sha256sum manifest):
+
+- M1 — the dot's `:title` dropped → reds exactly the dirty-tooltip
+  seed pin.
+- M2 — the served clean sub-line renders the long display form
+  instead of formatDayMonth → reds exactly the day-month pin.
+- M3 — the never-synced note → empty string → reds exactly the
+  never-synced sub-line pin.
+- M4 — the never-synced tooltip arm folded away → reds exactly the
+  never-synced tooltip pin.
+- M5 — the served branch killed (`view` always prop facts) → reds the
+  four served-world pins the view drives (tooltip stamp, live-wins,
+  never-synced tooltip, deleted file-less); the clean sub-line pin
+  stays green by construction — cleanSubLine carries its own lookup,
+  M2's territory (recorded honestly: the two computed split the
+  served surface, each mutant's blast radius matches its half).
+- M6 — the css rule dropped → reds exactly the right-edge source pin.
+- M7 — the served deleted arm forced to the seed sentence → reds
+  exactly the file-less pin (the AGENTS.md-leak assertion fires).
+- M8 — the seed shortening killed → reds the seed stamp pin AND the
+  lookup-miss pin (both assert the shortened demo form).
+
+**Process incident and recovery (recorded per the D-294 posture).**
+After the checks ran green on the t-176 worktree (2026-11-30 00:16,
+before any commit — the tree held the whole task's work uncommitted),
+the card took a pristine-base measurement through a stash cycle
+(`git stash push -u` → vitest → `git stash pop`). During the run's
+three-minute window a SECOND executor's session was live in the same
+worktree (the one-executor-per-worktree rule violated from outside —
+T-196's session operating in t-176, not its own tree): its stash
+operations interleave with this card's (fsck's dangling-commit list
+shows both sessions' stash commits at 00:13:20, 00:17:14 and
+00:20:25/38), the pop restored the foreign stash instead of this
+card's, the foreign session wrote its files into the tree at 00:23:40
+(no reflog entry — a direct write), and the stash list ended empty —
+the card's uncommitted work lost from the working tree. Consequences
+and the recovery, verified at every step:
+
+- The mutation-battery discipline SAVED the code: the two most-edited
+  files survived as cmp-verified snapshots (the battery's own
+  .opencode/t-176-battery/ manifest, sha256sum-checked), copied first
+  to /tmp/opencode/t-176/recovery/ against further tree writes.
+- The FULL work — all six files, the D-338 entry included, exactly the
+  state the green checks ran on — was recovered from the stash commit
+  the fsck sweep found still in the object database (890a5be, "On
+  t-176: t-176-wip", 00:20:25), unreachable but uncollected.
+- The task resumed in a FRESH worktree (t-176-recovery, same base
+  d8d3dbd, pnpm install per the bootstrap rule) so the foreign
+  session's uncommitted work in t-176 stays untouched — rule 10, its
+  files are its own; the recovery worktree restores exactly the six
+  files from 890a5be, and the two snapshotted ones cmp-match the
+  battery manifest byte-identically (the restore is provably the
+  checked state).
+- Follow-ups for the orchestrator: the t-176 worktree holds T-196's
+  uncommitted diff (their D-341 appended to DECISIONS.md) — their
+  session must finish or be re-homed; the t-176-recovery branch (one
+  commit above d8d3dbd) is THIS card's landing; a stale branch/worktree
+  of it may be deleted after the merge per the standing rule.
+- Lesson for the record: never stash in a window where another
+  executor may be live (the one-executor rule cuts both ways); the
+  battery's snapshot discipline is what turned a total loss into a
+  byte-identical recovery.
+
+**Checks (the recovery worktree, all exit 0).** pnpm lint (0 errors;
+the 22 pre-existing warnings — the same set the base carries, none
+introduced), pnpm format:check, pnpm typecheck, pnpm test (2017
+passed / 80 files — the PRE-ROUND-1 snapshot, the fix tree measures
+2022/80, the round-1 appendix below; the pristine base d8d3dbd
+measures 2004/80 — the
+card's +13 in ProjectColumnHeader.spec.ts, 17 → 30; D-337's recorded
+"1972/79" is stale on the base's file count — the main tree at the
+same commit carries 80 spec files, and 2004 + 13 = 2017 reconciles
+exactly). No cargo — no Rust file touched. The first full-suite run
+on the CONTAMINATED t-176 tree measured the same 2017/80 green (the
+foreign diff rode along uncommitted — the file sets are byte-equal
+since their spec file carries no tests yet) and its "pristine-base"
+attempt measured 2004 with 1 failed — the failure is the foreign
+stash yanking files mid-run (their push at 00:17:14, inside the
+suite's window), not a base defect; the clean recovery tree is the
+record's source of truth.
+
+**Review round 1** (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 1×P1, 1×P2, 3×P3; the reviewer verified the wire color
+vocabularies against bindings.ts/project-palette.css/lib/
+project-colors.ts and the mock carrier, compared both css copies at
+base and HEAD with the import order, checked the fixture's
+null-stamp-for-unavailable fact, and audited the tests — the four
+checks PASS with real-coverage narrowed narrowly; report
+/tmp/opencode/t-176/review-r1.md). Dispositions — ALL FIVE TAKEN:
+
+- P1-1 TAKEN — the served color chip bound the palette MEMBER string
+  as raw CSS (the served `ProjectColumn.color` is the DB-040 member,
+  the seed `Project.color` is hex): `amber`/`slate` invalidate the
+  declaration at computed-value time (the `var()` fallback does not
+  fire — two members render no chip at all), the other ten collide
+  with legacy named colors. The `colorStyle` computed now crosses the
+  `isProjectColor` boundary into `var(--proj-<member>)` (the row dot's
+  exact idiom, MatrixInstructionRow/D-307 reading 5), hex binds as-is;
+  the served color pin lands (a staged `red` row renders
+  `var(--proj-red)`, the seed hex stays raw). R1-M1 (the guard
+  dropped) reds exactly it.
+- P2-1 TAKEN (the record + the pin re-homed) — the css duplicate is
+  withdrawn (the rule lines deleted from matrix-columns.css), the
+  source pin reads matrix-popover.css (the effective rule's home), the
+  false verified fact above is corrected in place, reading 7 is
+  re-trued (the right edge is a PIN of the T-364 landing, not this
+  card's css), and the commit message is amended. Two stale spots in
+  THIS entry are corrected by reference rather than rewrite: the
+  Tests paragraph's "matrix-columns.css's auto margin" and M6's
+  "the css rule" describe the pre-review tree the battery ran on
+  (historically true); the round-1 state supersedes them — the pin
+  reads matrix-popover.css, the matrix-columns.css copy no longer
+  exists.
+- P3-1 TAKEN with the interpolation form — the never-synced early
+  return shadowed the three STATE sentences (every unavailable row is
+  never-synced by the fixture's `synced = available && rng.bool()`;
+  a real fresh project can go unavailable before its first sync).
+  Now: ok/dirty render the never-synced sentence; external/
+  unavailable/deleted keep their status sentence with the never-synced
+  note interpolated AS the stamp — no fabricated date, no actionable
+  fact dropped, no new catalog keys. The never-synced-unavailable pin
+  lands. R1-M2 (the status branch collapsed back) reds exactly it.
+- P3-2 TAKEN — the dead `HeaderView.lastSyncedAt` member dropped (the
+  clean sub-line's two-lookup shape is now stated in the type's doc:
+  only `servedColumn` answers the WORLD question the sub-line needs —
+  a null means different things in the two worlds).
+- P3-3 TAKEN — three served-world pins land: the externally-modified
+  state (text + triangle + the exact title), the unavailable state
+  (circle-slash + text + title), and the post-mount D-112 fold
+  (applyAvailability flips the rendered sub-line — the store-is-the-
+  truth claim made observable). The reviewer's two "weaker test"
+  notes are recorded without action: the AGENTS.md-leak assertion
+  guards the equality's future split, and the two-label DOM loop
+  documents the invariant at both widths (order is label-independent
+  BY CONSTRUCTION — that is the claim).
+
+**Round-1 fix battery R1-M1…M3** each red at exactly its named pin,
+restores cmp-verified (the r1 sha256 manifest). Tests 30 → 35.
+
+**Checks re-run all exit 0 on the fix tree** (the t-176-recovery
+worktree): pnpm lint (0 errors; the same 22 pre-existing warnings),
+pnpm format:check, pnpm typecheck, pnpm test (2022 passed / 80 files
+— base 2004 + this card's 18). No cargo — no Rust file touched.
+Review round 2 appends below.
+
+**Review round 2** (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 3×P3; the reviewer verified every round-1
+fix against the sources — the 12-member guard against DB-040 and all
+twelve --proj-* tokens in every theme block, the withdrawn duplicate
+and the repointed pin with the import order, the interpolation through
+vue-i18n's named params, the reactivity chain against the store's
+computed byId — and audited the tests, all four checks PASS, re-running
+the subject spec 35/35 green; report /tmp/opencode/t-176/review-r2.md).
+Dispositions:
+
+- P3-1 TAKEN — the entry's Tests and pre-review Checks paragraphs
+  carried the pre-fix counts without a by-reference note (two OTHER
+  spots had one; these two did not — rule 11); both now carry the same
+  by-reference shape the css correction used. Doc-only; the code pins
+  untouched (the doc-reflow precedent).
+- P3-2 TAKEN — the interpolated stamp slot read "Last successful
+  sync: no sync yet", a contradiction in one sentence; the three state
+  arms now interpolate the catalog's never word (matrix.header.
+  stampNever, "never" — one key, the slot's own copy), the
+  never-synced-unavailable pin extended (the title contains the never
+  word and NOT the sub-line note). R2-M1 (the old note value restored)
+  reds exactly it.
+- P3-3 TAKEN in the note form — the colorStyle else arm's contract
+  assumption (an out-of-contract served color would invalidate the
+  declaration; DB-040 makes the wire a member, so the path is
+  unreachable with a contract-honoring wire) stated in the comment;
+  the color-shape-heuristic guard declined with cause — validating a
+  value the wire contract already guarantees is scope invention for an
+  unreachable path, the reviewer's own reachability is low.
+
+**Round-2 fix battery R2-M1** (the never word reverted to the sub-line
+note in the three arms) reds exactly the extended never-synced-
+unavailable pin; the restore cmp-verified. Tests 35 (the count holds —
+the pin's assertions changed, no test added or removed).
+
+**Checks re-run all exit 0 on the final tree** (the t-176-recovery
+worktree): pnpm lint (0 errors; the same 22 pre-existing warnings),
+pnpm format:check, pnpm typecheck, pnpm test (2022 passed / 80 files).
+No cargo — no Rust file touched. The cycle is complete: ONE commit,
+TWO review rounds on two different models, every finding dispositioned
+(round 1: five TAKEN; round 2: three TAKEN, one of them in the note
+form), no open findings. (T-176, D-338 — the record is closed.)
+
 ### D-339 — T-199: the sync panel goes live — the Run sync button and the §11.3 shortcut share the panel's one run entry, the last-success stamp and the partial note share one slot, the dirty counter renders the store's lockstep count with the three plural forms, and the panel's error surface presents the run's refusals and a failed read — 2026-11-29
 
 Sources: card T-199; docs/spec.md MAIN-024…027/030/031, UI-001, UI-022,

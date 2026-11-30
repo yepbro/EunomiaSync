@@ -30,6 +30,19 @@
 // the outcome is fire-and-forget (the family's quiet posture, D-314
 // P2-5). The other menu ids keep the skeleton posture — this flow
 // never routes them at their loud stubs.
+// THE LIVE COLUMN FACTS (T-176, MAIN-028, D-338): the same served seam
+// now feeds the header's DATA — when the store holds the id, the
+// `ProjectColumn` view-model wins for every display fact (name, label,
+// color, status, the stamps); without it the seed `Project` prop
+// renders unchanged (the demo world, and the D-324 lookup-miss
+// posture). The tooltip's stamp is the store's Intl display form (the
+// mapper's formatDateTime — the boundary rule: only src/date formats);
+// a clean served column's sub-line is src/date's Intl day-month form
+// of the raw instant, and a never-synced one renders the fixed "no
+// sync yet" note (no fabricated date). The dirty dot carries the fixed
+// unsynced-changes tooltip. The "⋮" is pinned to the cell's right edge
+// by css (UI-023) — the same spot in every column regardless of the
+// label width.
 // CONTAINER-AGNOSTIC: props in, one header cell out — no DOM-order
 // traversal. SINCE T-169 the header renders the grid's header cell —
 // a `div[role="columnheader"]`, the ARIA-grid twin of the old `<th>`
@@ -52,8 +65,11 @@ import { FloatingLayerKey, useFloatingLayer, type ColumnMenuAction } from './flo
 import { injectMatrixActions } from '../../stores/matrix/actions'
 import { matrixUiKey } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
+import { useProjectsStore } from '../../stores/projects/store'
 import { useDialog } from '../ui/useDialog'
-import type { Project, ProjectStatus } from '../../stores/projects/types'
+import { formatDayMonth } from '../../date'
+import { isProjectColor } from '../../lib/project-colors'
+import type { Project, ProjectColumn, ProjectStatus } from '../../stores/projects/types'
 
 const props = defineProps<{
   /** The column's project (the header shows its label, color, status). */
@@ -101,6 +117,93 @@ if (props.projectId !== undefined && providedUi === undefined) {
   )
 }
 const actions = props.projectId === undefined ? undefined : injectMatrixActions()
+
+// --- The live column facts (T-176, D-338 reading 1): the served seam
+// --- adopts the projects store's ProjectColumn by id.
+// Conditional on the served id exactly like the actions lookup above:
+// bare mounts — the DEV showcases and the floating specs — run without
+// an active Pinia, and an unfed header reads the seed prop only.
+const projectsStore = props.projectId === undefined ? undefined : useProjectsStore()
+
+/**
+ * One header's display facts: what the template renders, whichever
+ * world feeds it. `stamp` is the tooltip's last-sync display form
+ * (the seed's pre-rendered string, or the store's Intl form) — null
+ * only in the served before-first-sync world (OUT-020: no fabricated
+ * date). (Round-1 P3-2: the raw `lastSyncedAt` is NOT carried here —
+ * only the clean sub-line consumes it, and that arm must know the
+ * WORLD (seed shortening vs Intl form), which only `servedColumn`
+ * answers; a null means different things in the two worlds.)
+ */
+type HeaderView = {
+  readonly name: string
+  readonly label: string
+  readonly color: string
+  readonly status: ProjectStatus
+  readonly stamp: string | null
+}
+
+/**
+ * The column's live view-model, resolved by the served id (D-338
+ * reading 1): the projects store's row for the carried id, undefined
+ * when the seam is unfed (no id — the demo world) or the store does
+ * not hold the id (the D-324 stale-id posture). Conditional store
+ * adoption — bare mounts run without an active Pinia.
+ */
+const servedColumn = computed<ProjectColumn | undefined>(() =>
+  projectsStore === undefined || props.projectId === undefined
+    ? undefined
+    : projectsStore.byId.get(props.projectId),
+)
+
+/**
+ * The display facts (D-338 reading 1): the served column's when the
+ * store holds the id — the store is the truth the availability events
+ * fold into — the seed prop's otherwise.
+ */
+const view = computed<HeaderView>(() => {
+  const col = servedColumn.value
+  if (col === undefined) {
+    return {
+      name: props.project.name,
+      label: props.project.label,
+      color: props.project.color,
+      status: props.project.status,
+      stamp: props.project.syncedAt,
+    }
+  }
+  return {
+    name: col.name,
+    label: col.label,
+    color: col.color,
+    status: col.status,
+    stamp: col.syncedAt,
+  }
+})
+
+/**
+ * The color chip's binding (round-1 P1-1): the two worlds speak
+ * different vocabularies in the same field — the seed's `Project.color`
+ * is 6-digit hex, the served `ProjectColumn.color` is the DB-040 palette
+ * MEMBER string (the wire's stored spelling). A raw member name is not
+ * a CSS color (`amber`/`slate` invalidate the declaration at
+ * computed-value time and the `var()` fallback does not fire; the other
+ * ten collide with legacy named colors), so a member crosses the
+ * `isProjectColor` boundary into its theme token `--proj-<member>` —
+ * the row dot's exact idiom (MatrixInstructionRow, D-307 reading 5);
+ * anything else (the seed hex) binds as-is. CONTRACT NOTE (round-2
+ * P3-3): the else arm does not reproduce the row idiom's `undefined`
+ * fallback — the seed world REQUIRES the raw binding, and an
+ * out-of-contract served value (DB-040 makes the wire a member) would
+ * invalidate the declaration; the assumption is the wire contract
+ * itself, recorded here rather than guarded with a color-shape
+ * heuristic.
+ */
+const colorStyle = computed<CSSProperties>(() =>
+  isProjectColor(view.value.color)
+    ? { '--c': `var(--proj-${view.value.color})` }
+    : { '--c': view.value.color },
+)
 
 /**
  * The flow's confirmation dialog (the T-149 owner rule — the header
@@ -186,21 +289,65 @@ watch(
 )
 
 /**
- * The short last-sync stamp of a clean column (MAIN-028: "19 Nov,
- * 09:14") derived from the seed's long display stamp ("19 Nov 2026,
- * 09:14 (UTC+3)") — the demo's format fact; the real-data card
- * (T-169's family) formats with Intl per UI-020 and replaces this.
+ * The clean column's short last-sync sub-line (MAIN-028). SERVED WORLD
+ * (D-338 readings 3 and 5): the Intl day-month form of the RAW instant
+ * through src/date (`formatDayMonth` — the only short form the module
+ * carries; the spec example's time half is the recorded follow-up for
+ * the src/date owner), and before the first sync the fixed "no sync
+ * yet" note — no fabricated date. SEED WORLD: the mock-up's
+ * shortening of the demo's long display stamp ("19 Nov, 09:14" — the
+ * demo format fact, pinned by the battery).
  */
-const shortSyncStamp = computed(() => {
+const cleanSubLine = computed<string>(() => {
+  const col = servedColumn.value
+  if (col !== undefined) {
+    return col.lastSyncedAt === null
+      ? t('matrix.header.subNeverSynced')
+      : formatDayMonth(col.lastSyncedAt)
+  }
   const match = /^(\d{1,2} [A-Za-z]{3}) \d{4}, (\d{2}:\d{2})/.exec(props.project.syncedAt)
   return match === null ? props.project.syncedAt : `${match[1]}, ${match[2]}`
 })
 
-/** The header tooltip: the full name, the status sentence, the stamp. */
+/**
+ * The header tooltip: the full name, the status sentence, the stamp
+ * (D-338 reading 2 — the served stamp is the store's Intl display
+ * form, never a header-side re-format). Before the first sync there is
+ * no stamp: for the ok/dirty sentences (whose only content beyond the
+ * name IS the stamp) the never-synced sentence renders; for the three
+ * state sentences (external/unavailable/deleted — actionable facts the
+ * tooltip must not drop, round-1 P3-1: the fixture gives every
+ * unavailable row a null stamp, and a real fresh project can go
+ * unavailable before its first sync) the status sentence stays and the
+ * catalog's never word rides as the stamp (round-2 P3-2: "Last
+ * successful sync: never" — the sub-line's "no sync yet" note read as
+ * a contradiction in that slot) — no fabricated date, nothing
+ * lost. The deleted arm's served sentence is the file-less one — the
+ * column view-model carries no file name (the wire serves none), and
+ * the seed prop's baseFile would be demo data next to a live project.
+ */
 const headerTitle = computed(() => {
-  const name = props.project.name
-  const stamp = props.project.syncedAt
-  switch (props.project.status) {
+  const name = view.value.name
+  const stamp = view.value.stamp
+  if (stamp === null) {
+    const note = t('matrix.header.stampNever')
+    switch (view.value.status) {
+      case 'ok':
+      case 'dirty':
+        return t('matrix.header.titleNeverSynced', { project: name })
+      case 'external':
+        return t('matrix.header.titleExternal', { project: name, stamp: note })
+      case 'unavailable':
+        return t('matrix.header.titleUnavailable', { project: name, stamp: note })
+      case 'deleted':
+        return t('matrix.header.titleDeletedNoFile', { project: name, stamp: note })
+      default: {
+        const exhaustive: never = view.value.status
+        throw new Error(`unknown project status: ${String(exhaustive)}`)
+      }
+    }
+  }
+  switch (view.value.status) {
     case 'ok':
     case 'dirty':
       return t('matrix.header.titleOk', { project: name, stamp })
@@ -209,24 +356,26 @@ const headerTitle = computed(() => {
     case 'unavailable':
       return t('matrix.header.titleUnavailable', { project: name, stamp })
     case 'deleted':
-      return t('matrix.header.titleDeleted', {
-        project: name,
-        file: props.project.baseFile,
-        stamp,
-      })
+      return servedColumn.value !== undefined
+        ? t('matrix.header.titleDeletedNoFile', { project: name, stamp })
+        : t('matrix.header.titleDeleted', {
+            project: name,
+            file: props.project.baseFile,
+            stamp,
+          })
     default: {
-      const exhaustive: never = props.project.status
+      const exhaustive: never = view.value.status
       throw new Error(`unknown project status: ${String(exhaustive)}`)
     }
   }
 })
 
 /** The sub-line: a clean column shows the short last-sync stamp. */
-const isOk = computed(() => props.project.status === 'ok')
+const isOk = computed(() => view.value.status === 'ok')
 
 /** The sub-line text per status (MAIN-028: icon + visible short text). */
 const statusText = computed(() => {
-  switch (props.project.status) {
+  switch (view.value.status) {
     case 'dirty':
       return t('matrix.header.subDirty')
     case 'external':
@@ -236,9 +385,9 @@ const statusText = computed(() => {
     case 'deleted':
       return t('matrix.header.subDeleted')
     case 'ok':
-      return shortSyncStamp.value
+      return cleanSubLine.value
     default: {
-      const exhaustive: never = props.project.status
+      const exhaustive: never = view.value.status
       throw new Error(`unknown project status: ${String(exhaustive)}`)
     }
   }
@@ -321,15 +470,15 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
     :title="headerTitle"
   >
     <span class="proj-line">
-      <span class="proj-color" :style="{ '--c': project.color }" aria-hidden="true"></span>
-      <span class="proj-label">{{ project.label }}</span>
-      <span class="proj-name visually-hidden">{{ project.name }}</span>
+      <span class="proj-color" :style="colorStyle" aria-hidden="true"></span>
+      <span class="proj-label">{{ view.label }}</span>
+      <span class="proj-name visually-hidden">{{ view.name }}</span>
       <!-- Edit project (PRJ-008) — the settings-modal card's behavior. -->
       <button
         type="button"
         class="cell-icon cell-icon--edit proj-edit"
-        :title="t('matrix.header.editProject', { project: project.name })"
-        :aria-label="t('matrix.header.editProject', { project: project.name })"
+        :title="t('matrix.header.editProject', { project: view.name })"
+        :aria-label="t('matrix.header.editProject', { project: view.name })"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
@@ -341,8 +490,8 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
       <button
         type="button"
         class="cell-icon proj-preview"
-        :title="t('matrix.header.previewFile', { project: project.name })"
-        :aria-label="t('matrix.header.previewFile', { project: project.name })"
+        :title="t('matrix.header.previewFile', { project: view.name })"
+        :aria-label="t('matrix.header.previewFile', { project: view.name })"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
@@ -350,15 +499,17 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
           />
         </svg>
       </button>
-      <!-- Column actions menu, at the cell's right edge (UI-023). -->
+      <!-- Column actions menu, at the cell's right edge (UI-023): the
+           auto margin pins it there in every column, regardless of the
+           label width (matrix-columns.css). -->
       <button
         ref="menuBtn"
         type="button"
         class="cell-icon col-menu-btn"
         :aria-haspopup="true"
         :aria-expanded="menuOpen"
-        :title="t('matrix.header.columnActions', { project: project.name })"
-        :aria-label="t('matrix.header.columnActions', { project: project.name })"
+        :title="t('matrix.header.columnActions', { project: view.name })"
+        :aria-label="t('matrix.header.columnActions', { project: view.name })"
         @click="toggleMenu()"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -369,14 +520,15 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
       </button>
     </span>
     <span v-if="isOk" class="proj-sub">{{ statusText }}</span>
-    <!-- Dirty: the dot, then the text (the mock-up's st-dirty line). -->
-    <span v-else-if="project.status === 'dirty'" class="proj-sub st-dirty">
-      <span class="dot" aria-hidden="true"></span>
+    <!-- Dirty: the dot with its fixed unsynced-changes tooltip (DB-021,
+         D-338 reading 4), then the text (the mock-up's st-dirty line). -->
+    <span v-else-if="view.status === 'dirty'" class="proj-sub st-dirty">
+      <span class="dot" aria-hidden="true" :title="t('matrix.header.dirtyHint')"></span>
       {{ statusText }}
     </span>
     <!-- External / deleted: the warning triangle (the mock-up's
          st-warn line). -->
-    <span v-else-if="hasWarningIcon(project.status)" class="proj-sub st-warn">
+    <span v-else-if="hasWarningIcon(view.status)" class="proj-sub st-warn">
       <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
         <path
           d="M8 2.6 14.4 13.4H1.6Z"

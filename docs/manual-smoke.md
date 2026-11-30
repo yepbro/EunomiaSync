@@ -271,8 +271,12 @@ editor, another tool.
 
 Pending: the matrix column headers (MAIN-028) — spec §16 M3. The
 watching backend is landed (§5.7: the debounced watcher, the re-check,
-`state://file-changed`); the column state icon and text are not. Until
-the matrix lands, the item waits.
+`state://file-changed`); the header renders the state icon and text
+since the T-364 skeleton (the component battery pins the states, and
+since T-176 the header renders the served store's column facts) — but
+the grid still renders the DEV seed, so a real external edit cannot
+flip a real project's header until the store-fed matrix lands. Until
+then, the item waits.
 
 **Prepare.** One throwaway scheme-A repo (the scenario section's common
 preparation: `git init` plus one commit — never a live repository),
