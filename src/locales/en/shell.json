@@ -3,6 +3,11 @@
     "rootWarning": {
       "message": "EunomiaSync is running as root — created files will be owned by root."
     },
+    "freshDb": {
+      "message": "The database was created from scratch at this launch — EunomiaSync starts with an empty database.",
+      "dataDir": "Data folder: {path}",
+      "backups": "Backups are not picked up without the database."
+    },
     "toolbar": {
       "searchLabel": "Search by instruction name",
       "searchPlaceholder": "Search instructions…",

@@ -1,0 +1,49 @@
+/*
+ * The §5.5 fresh-database notice (T-221, D-335): the informational
+ * strip App.vue mounts above the toolbar while this launch created the
+ * database from scratch — the root banner's strip shape in the accent
+ * tone.
+ *
+ * Theme tokens only: accent-on-surface-2 is contrast-pinned in BOTH
+ * themes by src/assets/theme.spec.ts, so the notice is covered
+ * wherever it renders, and the component spec pins that no hex palette
+ * literal slips in. No authored motion: motion.css's universal reduce
+ * gate is the single motion switch (D-257), and a standing notice has
+ * none.
+ */
+
+.fresh-db-notice {
+  /* The .app column scrolls the matrix between the fixed rows
+     (MAIN-025): the notice keeps the banner's standing posture —
+     flex: none, the strip stays above the scrolling body. */
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border-block-end: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fresh-db-notice-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.fresh-db-notice-path {
+  /* The data-folder line is secondary detail under the main sentence
+     (ink-muted is contrast-pinned on surface-2 as well). */
+  margin: 0;
+  padding-inline-start: 21px;
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+.fresh-db-notice-icon {
+  flex: none;
+}

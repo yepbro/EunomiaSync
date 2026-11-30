@@ -70,6 +70,10 @@ import RecoveryShowcase from './showcases/RecoveryShowcase.vue'
    shell mounts on the too-new gate and the migration failure — one
    showcase, both arms over the producers' envelope fixtures. */
 import StartupErrorShowcase from './showcases/StartupErrorShowcase.vue'
+/* The §5.5 fresh-database notice (T-221): the healthy shell's
+   informational strip — a forced-true fixture, the flag is never true
+   in the DEV mock world. */
+import FreshDbNoticeShowcase from './showcases/FreshDbNoticeShowcase.vue'
 /* The ui family (T-150): the shared confirmation renderer's two arms —
    the plain mode and the name-confirmation mode (one showcase each,
    the established pattern). */
@@ -246,6 +250,15 @@ export const screens: readonly Screen[] = [
     id: 'startup-errors',
     title: 'Startup refusals (§10 E_DB_TOO_NEW, UPD-004)',
     component: StartupErrorShowcase,
+  },
+  /* The §5.5 fresh-database notice (T-221): the healthy shell's
+     informational strip over a forced-true fixture — the gallery is
+     the only place it is visible without a real fresh launch (the
+     mock's flag is fixed false). */
+  {
+    id: 'fresh-db-notice',
+    title: 'Fresh-database notice (§5.5)',
+    component: FreshDbNoticeShowcase,
   },
   /* The ui family (T-150): the shared confirmation renderer (M1) —
      both arms, the gallery's demo copy over the payload. */

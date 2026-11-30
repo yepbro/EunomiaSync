@@ -25,11 +25,14 @@
 // is statically false, the import is dead code, and the whole
 // src/dev/ tree stays out of the bundle (the build's dist/ grep is
 // the standing proof; T-212 wires the real `projects_list` data
-// later). The ONE landed IPC consumption is the NFR-023 root
-// warning's fact (T-168): app_info's `running_as_root` read once on
-// mount — the backend owns the Linux-only gate (the flag is false off
-// Linux, D-266 reading 1), so the shell renders the banner purely on
-// the flag.
+// later). The ONE landed command read is `app_info` on mount (T-168,
+// extended by T-219 and T-221): one answer, three facts — the NFR-023
+// root warning's `running_as_root`, the recovery screen's and notice's
+// `data_dir`, and the §5.5 fresh-database flag `db_created_fresh`.
+// The backend owns the platform gate (the flag is false off Linux,
+// D-266 reading 1) and the fresh-database fact (it degrades to false
+// without a running database), so the shell renders both strips
+// purely on the flags.
 //
 // All user-visible strings come from the i18n catalog (UI-020); the
 // shell's copy lives in src/locales/en/shell.json and the matrix's in
@@ -116,6 +119,7 @@ import {
 import AppToolbar from './components/shell/AppToolbar.vue'
 import MatrixFrame from './components/shell/MatrixFrame.vue'
 import RootWarningBanner from './components/shell/RootWarningBanner.vue'
+import FreshDbNotice from './components/shell/FreshDbNotice.vue'
 import SyncPanel from './components/shell/SyncPanel.vue'
 import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
 import StartupErrorScreen from './components/startup/StartupErrorScreen.vue'
@@ -331,6 +335,16 @@ const runningAsRoot = ref(false)
  */
 const dataDir = ref('')
 
+/**
+ * The §5.5 fresh-database fact (T-221): this launch created the
+ * database from scratch. The same mount read carries it (one read,
+ * one owner — the third fact of the answer); false until it resolves,
+ * on every already-existing-database launch, in recovery mode (the
+ * backend degrades it), and on a failed read — the notice renders
+ * nothing.
+ */
+const dbCreatedFresh = ref(false)
+
 // The projects store (T-153): its landed load() is the startup probe's
 // read — `projects_list(null)`, a database-backed read whose refusal
 // is the verdict the three facade predicates classify (the recovery
@@ -369,15 +383,17 @@ async function loadSeed(): Promise<void> {
 }
 
 onMounted(async () => {
-  // The root warning's fact (T-168, NFR-023) and the recovery
-  // screen's path fact (T-219): one read, both facts. A failed fetch
-  // keeps both hidden — the shell must not break over a warning's
-  // fact, and the region-level error surface is T-157's wiring, not
-  // this card's.
+  // The root warning's fact (T-168, NFR-023), the recovery screen's
+  // path fact (T-219) and the fresh-database fact (T-221, §5.5): one
+  // read, three facts. A failed fetch keeps all three at their hidden
+  // defaults — the shell must not break over a warning's fact, and
+  // the region-level error surface is T-157's wiring, not this
+  // card's.
   try {
     const info = await ipc.commands.appInfo()
     runningAsRoot.value = info.running_as_root
     dataDir.value = info.data_dir
+    dbCreatedFresh.value = info.db_created_fresh
   } catch {
     // Hidden stays the honest state: no fact, no warning.
   }
@@ -463,6 +479,15 @@ const SELECTED_ROWS = 0
          app_info flag carries the platform gate (D-266), the banner
          renders nothing while the flag is false. -->
     <RootWarningBanner :running-as-root="runningAsRoot" />
+
+    <!-- The §5.5 fresh-database notice (T-221): the launch created the
+         database from scratch — the spec tip's "the app starts with an
+         empty DB and says so" half, an informational strip in the
+         banner region (role="status"; no dismissal — the spec names
+         none, D-335 reading 4). The backend degrades the flag to false
+         in every other world (an existing database, the mode screens),
+         so only the silent fresh start renders it. -->
+    <FreshDbNotice :db-created-fresh="dbCreatedFresh" :data-dir="dataDir" />
 
     <AppToolbar
       ref="toolbar"

@@ -171,6 +171,111 @@ describe('App (the main-window shell, T-363)', () => {
   })
 })
 
+// The §5.5 fresh-database notice (T-221, D-335): the healthy shell's
+// informational strip for a launch that created the database from
+// scratch — the flag's third fact of the ONE app_info mount read (the
+// composition reading: no second read, no mock driver — the T-168
+// frozen-mock posture extends). The mock serves a fixed
+// db_created_fresh: false, so the true arm rides the facade's runtime
+// stub seam (the banner-pin posture), and the mode-screen composition
+// pin proves the notice rides ONLY the healthy branch (the startup
+// refusals replace the shell, notice included).
+describe('App — the §5.5 fresh-database notice (T-221)', () => {
+  it('shows no notice on the mock app_info arm (an existing database)', async () => {
+    // The mock serves a fixed db_created_fresh: false (the frozen
+    // layer, the D-335 posture) — the dev-mock world never shows the
+    // notice.
+    const wrapper = await mountApp()
+    expect(wrapper.find('.fresh-db-notice').exists()).toBe(false)
+  })
+
+  it('shows the notice between the root warning and the toolbar when app_info reports a fresh database', async () => {
+    // The true arm through the facade's own seam (the banner-pin
+    // posture: a runtime stub of the commands object, both flags
+    // flipped, restored in finally — the mock's canned shape keeps
+    // every other field).
+    const real = ipc.commands.appInfo
+    const freshInfo = { ...(await real()), db_created_fresh: true, running_as_root: true }
+    ipc.commands.appInfo = async () => freshInfo
+    try {
+      const wrapper = await mountApp()
+      const notice = wrapper.find('.fresh-db-notice')
+      expect(notice.exists()).toBe(true)
+      // §5.5's tip substance, on the rendered text (the catalog keys
+      // serve it; the i18n coverage test pins the keys' existence).
+      const text = notice.text()
+      expect(text).toMatch(/created from scratch/i)
+      expect(text).toMatch(/starts with an empty database/i)
+      expect(text).toMatch(/backups are not picked up without the database/i)
+      // The data-folder line interpolates the mock's own data_dir (the
+      // same read serves it — one answer, the facts compose).
+      expect(wrapper.find('.fresh-db-notice-path').text()).toBe(
+        `Data folder: ${freshInfo.data_dir}`,
+      )
+      // The banner-region composition: the notice stands between the
+      // root warning (this stub's launch runs as root too) and the
+      // toolbar — the family DOM order of the healthy branch.
+      const before = notice.element.previousElementSibling
+      expect(before?.classList.contains('root-warning')).toBe(true)
+      const after = notice.element.nextElementSibling
+      expect(after?.classList.contains('toolbar')).toBe(true)
+    } finally {
+      ipc.commands.appInfo = real
+    }
+  })
+
+  it('keeps the notice hidden when app_info fails: the third fact joins the hidden pair', async () => {
+    // The failed read hides ALL its facts (the T-168 posture's third
+    // member): no notice, and the shell's three regions still render.
+    const real = ipc.commands.appInfo
+    ipc.commands.appInfo = async () => {
+      throw new Error('app_info failed')
+    }
+    try {
+      const wrapper = await mountApp()
+      expect(wrapper.find('.fresh-db-notice').exists()).toBe(false)
+      expect(wrapper.find('header.toolbar').exists()).toBe(true)
+      expect(wrapper.find('main.matrix-wrap').exists()).toBe(true)
+      expect(wrapper.find('footer.syncbar').exists()).toBe(true)
+    } finally {
+      ipc.commands.appInfo = real
+    }
+  })
+
+  it('never rides a startup-refusal mode screen even with the flag true', async () => {
+    // The composition reading's falsifiable half (D-335): the mode
+    // screens REPLACE the shell — the notice lives in the healthy
+    // branch alone, so a fresh-database flag beside a refusing probe
+    // renders the screen, not the strip (and the real backend agrees:
+    // the flag degrades to false without a managed database).
+    const realInfo = ipc.commands.appInfo
+    const realList = ipc.commands.projectsList
+    ipc.commands.appInfo = async () => {
+      return { ...(await realInfo()), db_created_fresh: true }
+    }
+    ipc.commands.projectsList = async () => {
+      throw {
+        code: 'E_DB_TOO_NEW',
+        message_key: 'errors.db_too_new',
+        params: {
+          path: '/home/dev/.local/share/eunomiasync/db/eunomiasync.sqlite3',
+          database_schema_version: '7',
+          app_schema_version: '6',
+        },
+        details: null,
+      }
+    }
+    try {
+      const shell = await mountApp()
+      expect(shell.find('.startup-error').exists()).toBe(true)
+      expect(shell.find('.fresh-db-notice').exists()).toBe(false)
+    } finally {
+      ipc.commands.appInfo = realInfo
+      ipc.commands.projectsList = realList
+    }
+  })
+})
+
 // The flows' region (T-157/T-158, UI-011) — the cross-flow precedence
 // pins (review r1 P2): the facts are per-flow but the region is ONE,
 // so EITHER flow's start clears BOTH facts — a stale refusal can

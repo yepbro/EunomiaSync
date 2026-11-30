@@ -52916,3 +52916,217 @@ reflow of the new pin), pnpm typecheck, pnpm test (1927 passed /
 complete: ONE commit, TWO review rounds on two different models,
 every finding dispositioned (round 1: 13 TAKEN; round 2: 3 TAKEN),
 no open findings. (T-210, D-333 — the record is closed.)
+
+### D-335 — T-221: the §5.5 fresh-database notice joins the healthy shell — the app_info single read grows its third fact, the notice rides the banner region on `db_created_fresh`, the §5.5 tip transcribed verbatim — 2026-11-29
+
+Problem: spec §5.5's tip (docs/spec.md:190) — "if the user deletes
+the data, the app starts with an empty DB and says so (question 31);
+backups are not picked up without the DB" — has its backend fact
+landed (T-031: `AppInfo.db_created_fresh`, the launch-time fact
+`Db::open` observes, src-tauri/src/commands.rs:5801, db.rs:242/340/
+385/412-413; the wire member `db_created_fresh`, src/bindings.ts:2080)
+but no frontend consumer: nothing "says so". The card: when app_info
+reports the database was created at this launch, show a notification
+(the §5.5 hint); the done-when is a component test of showing by the
+flag.
+
+Solution, readings taken before implementation (rule 1), each verified
+against the installed sources:
+
+- _Region and shape — an informational strip in the HEALTHY shell's
+  banner region, not a mode screen._ The fresh database is a healthy
+  state (§5.5's own word is "Tip"), so the startup-refusal mode-screen
+  stack does not apply; the notice composes with the healthy arm
+  exactly where T-168's root warning already stands: a
+  pure-presentational, prop-driven strip mounted above the toolbar,
+  the RootWarningBanner shape (AppErrorAlert posture — no IPC in the
+  component, the shell feeds the fact down). The new component
+  `FreshDbNotice.vue` (src/components/shell/) mounts UNCONDITIONALLY
+  in the healthy branch right below the root banner and renders iff
+  its flag prop is true — the landed banner DOM posture byte-extended
+  (one more strip, the same region), so every landed banner-position
+  pin keeps its exact DOM. The startup modes' templates stay
+  untouched: their screens replace the shell and never carry the
+  notice (and the contract agrees — the flag degrades to `false`
+  without a running database, bindings.ts:2064-2069).
+- _The app_info composition — ONE read, one owner; no second read, no
+  mock driver._ The shell's mount read (App.vue, the T-168 consumption
+  that T-219 extended with `data_dir`) grows its third fact:
+  `db_created_fresh` joins `running_as_root` and `data_dir` from the
+  same answer. The AboutDialog keeps its own on-open read (a separate
+  window, D-326 reading 1). The mock's `app_info` arm stays FIXED
+  `db_created_fresh: false` (src/ipc/mock/commands.ts:2618 — the
+  T-168/D-266 "frozen mock's fixed value" posture extends verbatim:
+  DEV-mock never shows the notice, the component spec drives both arms
+  with controlled prop fixtures, the App spec takes the mock's false
+  arm naturally and its true arm through the runtime stub of
+  `ipc.commands.appInfo` on the facade object — no module mocks, the
+  house has none; no `setMockDbCreatedFresh` driver is added because
+  the flag's test needs are fully served by the stub seam, unlike
+  `db_backups_list` whose list content is the test's DATA).
+- _The copy — the §5.5 tip transcribed, never invented._ Three lines,
+  all keyed (`shell.freshDb.*`, the shell family — the banner's own
+  catalog file, D-207 ruling 3): the fresh-start sentence ("the
+  database was created from scratch at this launch — the app starts
+  with an empty database"), the data-folder line interpolating
+  `data_dir` (§5.5 IS the Data Directory section; the recovery
+  screen's "Data folder" label posture, recovery.json's
+  `dataDirLabel`), and the backups clause verbatim in substance
+  ("backups are not picked up without the database" — the tip's second
+  half). The path line renders only when the read answered non-empty —
+  the honest-unavailable posture of the recovery screen inverted (the
+  notice's other lines do not depend on the path).
+- _The dismissal posture — NO dismissal control._ The spec names none
+  (neither §5.5 nor the card); the notice is a launch fact like the
+  root banner — a standing strip for the session, gone at the next
+  launch's own verdict. A dismissable-hint reading would be an
+  invented surface; declined before review (a follow-up card if the
+  owner wants one).
+- _The announcement semantics — `role="status"` (polite)._ An
+  informational hint is not an alert; the root banner's `role="alert"`
+  is NFR-023's warning posture and is not copied. The same
+  first-paint-insertion honesty applies (D-266 reading 4): the mount
+  lands after the read settles, so the insertion may be treated as
+  initial content by some assistive technology — the standing-region
+  half holds unconditionally.
+- _The recovered world — the notice stays absent, deliberately._
+  After the recovery screen's recreate the shell re-probes healthy
+  WITHOUT re-reading app_info (D-330 reading 6's shape unchanged): the
+  mount read's flag stands, and the recreate was already ANNOUNCED by
+  the recovery flow itself (the confirmation copy names the fresh
+  empty database) — a second §5.5 announcement would be redundant
+  noise. The §5.5 notice serves the SILENT fresh start (the first
+  launch ever, or externally deleted data) — exactly the tip's own
+  "if the user deletes the data" world.
+- _Styling — the accent tone, theme tokens only._ `--accent` text on
+  `--surface-2` with the family's strip shape: the pairs are already
+  contrast-pinned in both themes (theme.spec.ts's accent-on-surface-2),
+  no new token, no new pair — and the informational tone is visibly
+  distinct from the warning's `--warning`. A decorative `ℹ` glyph,
+  `aria-hidden` (the banner icon's rule). No authored motion (D-257).
+  The stylesheet `src/components/shell/fresh-db-notice.css` joins
+  main.css's shell family block after the banner's import line (the
+  DOM-order convention).
+- _DEV showcase — one new gallery entry._ The flag is never true in
+  the DEV mock world (the frozen-false arm), so the gallery is the
+  only place the notice is visible without a real fresh launch:
+  `FreshDbNoticeShowcase.vue` renders the component over forced-true
+  props (the parity posture of T-219/T-220's showcases; the spirit of
+  T-168's recorded follow-up candidate, landed for THIS component).
+  No existing showcase needs a truthing edit — the banner family has
+  none.
+
+Tests, battery, checks and the review rounds append to this entry and
+the commit message by amend. (T-221, D-335)
+
+THE BATTERY (append, pre-commit): +11 over the base at 056d561 —
+`src/components/shell/FreshDbNotice.spec.ts` NEW (7 pins, the AC's
+falsifiable oracles over controlled prop fixtures, the T-168
+component-spec posture: the flag's true arm with role="status", the
+aria-hidden glyph and all three §5.5 substance lines; the data-folder
+line interpolating the path; the empty-path arm — the notice stands on
+the flag alone, only the path line hides; the flag's false arm renders
+nothing; the live-flip reactivity arms) plus 2 source pins (main.css
+ships the stylesheet in the shell family block; theme tokens only —
+no hex literal, no CSS color function, no authored motion) — and
+`src/App.spec.ts` +4 over the facade seam (the mock's fixed-false arm
+shows no notice; the true arm through the runtime stub shows the
+notice BETWEEN the root warning and the toolbar — the family DOM
+order — with the mock's own data_dir interpolated and the §5.5
+substance pinned; the failed read hides the third fact with the shell
+regions intact; a fresh flag beside a refusing probe renders the mode
+screen and NO notice — the notice rides only the healthy branch).
+Mutation battery M1–M7 each red at exactly its named oracles, every
+restore cmp-verified from pristine snapshots (cp-from-pristine):
+M1 the flag read dropped from the shell's mount → the App true-arm
+pin alone; M2 the notice element dropped from the healthy branch →
+the same true-arm pin alone (the mock-false and mode-composition pins
+stayed green — the honest asymmetry); M3 the component's v-if
+inverted → all flag-arm pins on both files (the component's true/false/
+flip pins, the App mock-false, true-arm and failed-read pins, and the
+landed T-168 banner-order pin — the inverted strip changes the
+banner's nextElementSibling; the composition's collateral, honest);
+M4 the path line's empty-guard dropped → the empty-path arm pin alone;
+M5 the backups line dropped → the component's substance pins and the
+App true-arm pin's backups assertion; M6 role="status" flipped to
+role="alert" → the component's role pin alone; M7 the main.css import
+dropped → the route source pin alone. M7's restore went to HEAD
+(git checkout — the pristine snapshot missed main.css), reverting the
+card's own import line; caught by the immediate grep check and
+re-applied byte-identical before any further run — the lesson: every
+file a mutation touches gets a pristine snapshot FIRST (main.css
+snapshotted after). Checks all exit 0 on the final tree, gated on the
+real exit codes: pnpm lint (0 errors; 22 warnings, all the tolerated
+class in the parallel zones' files — none in this diff), pnpm
+format:check (one prettier reflow of the showcase's single-line
+element), pnpm typecheck, pnpm test 1930 passed / 77 files. One
+full-suite run mid-cycle failed two pins of the known-slow flake class
+under parallel-executor load (the T-181 toggle pin at 5984ms, the
+MatrixGrid leftward-jump pin at 30578ms); both suites re-ran green in
+isolation (App.spec 35/35, MatrixGrid 69/69) and the final full run
+passed clean — the recorded flake class, not a regression. The lint
+finding in the battery: the first icon glyph U+2139 INFORMATION SOURCE
+is a Unicode LETTER (Ll) and the no-raw-ui-text gate correctly refused
+it; the landed glyph is U+24D8 CIRCLED INFORMATION SOURCE —
+symbol-class, the ⚠ family (verified with the rule's own
+letter-or-digit predicate). No cargo — the diff touches no Rust file.
+Docs re-trued (rule 11): ARCHITECTURE.md's components tree (the count
+61 by the family-folder measure) and its App.vue line; App.vue's
+header comment (the ONE command read now names its three facts);
+manual-smoke.md needs no edit (no existing claim invalidated; the
+notice is component-tested, a manual fresh-launch scenario is not a
+§15.5 release condition).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — 0×P0, 0×P1,
+0×P2, 4×P3; the reviewer verified the scope — clean tree, exactly one
+commit above the base, DECISIONS.md a single append-only hunk, no
+Rust and no mock-layer file in the diff — re-ran the checks read-only
+(lint 0 errors/the tolerated class, format:check, typecheck) and
+performed its own verification: the single-read grep (App.vue + the
+AboutDialog only), the mock untouched, the mode branches' templates,
+the copy vs spec line-by-line, the backend producer anchors, the
+contrast-pin coverage of both text pairs, the docs counts, the landed
+pins untouched, the glyph predicate executed; report
+/tmp/opencode/t-221/review-r1.md). The test audit: all four checks
+PASS. DISPOSITIONS: P3-1 (the post-recreate world — the flag would be
+true but the shell's single read predates it) DECLINED with cause —
+the reviewer's own proposed fix is "none required — keep the recorded
+reading": D-335 reading 6 IS the explicit acceptance (the recovery
+confirmation copy announces the recreate, recovery.json:19
+reviewer-verified; a re-read would contradict the one-read posture;
+manual-smoke stays scoped to the §15.5 release conditions). P3-2 (the
+stale bindings.ts:2070 citation — the member is at :2080) TAKEN — the
+citation corrected in this entry and in the commit message by amend;
+a record-text-only fix, no mutation (nothing but prose moved). P3-3
+(the data-folder line sits outside the tip's two sentences) DECLINED
+with cause — keep as is (the reviewer's own leaning): the line is
+truthful §5.5 section context and D-335 reading 3 records exactly
+that scope; "transcribe, never invent" applies to the two tip facts,
+which are verbatim-faithful. P3-4 (role="status" late insertion is a
+best-effort announcement) DECLINED with cause — "none for this card"
+(the reviewer's own words): the limit is recorded in reading 5, the
+standing-region half holds unconditionally, and the persistent-live-
+region split (T-152's pattern) is the stronger AT shape only if this
+ever becomes a re-announced state. Review round 2 appends to this
+entry and the commit message by amend. (T-221, D-335)
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash-free,
+ACCEPT — 0×P0, 0×P1, 0×P2, 0×P3, NO findings; the reviewer verified
+the scope — clean tree, exactly one commit above the base, no Rust,
+no bindings.ts, no mock-layer file in the diff — re-ran the checks
+read-only all exit 0 (lint 0 errors/22 tolerated, format:check,
+typecheck, 1930/77, no timeout), verified the round-1 TAKEN fix
+landed AND correct in all three places (the member at
+src/bindings.ts:2080; DECISIONS.md and the commit message cite :2080;
+the only remaining :2070 strings are the fix's own record), verified
+every round-1 fix present against the sources, confirmed the declined
+items carry no new evidence (onRecovered's no-re-read re-verified;
+the two tip facts verbatim-faithful; the role limit recorded), and
+checked the key-to-t() wiring, the theme pins covering both text
+pairs, the append-only DECISIONS hunk; report
+/tmp/opencode/t-221/review-r2.md). The test audit: all four checks
+PASS. No round-2 fixes — the reviewed tree stands as the final tree;
+the checks chain re-runs exit 0 as the closing record. The cycle is
+complete: ONE commit, TWO review rounds on two different models,
+every finding dispositioned (round 1: 1 TAKEN, 3 DECLINED with cause;
+round 2: zero findings). (T-221, D-335 — the record is closed.)
