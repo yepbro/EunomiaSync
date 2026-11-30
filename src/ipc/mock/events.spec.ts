@@ -1031,11 +1031,12 @@ describe('the file-changed injection seam', () => {
 
   it('serves the watchX options idiom end to end: the injected subscription folds the diffs', async () => {
     // D-137's follow-up 7, the frontend half: the consumer tests'
-    // deliverable. A consumer stands in for T-178's column header — it
-    // takes the subscription seam as an options field (the
-    // `onAvailabilityChange`/`onDirtyChange` shape), folds the diff
-    // entries into its own state, and the world moves through the
-    // Backend-side seam (`applyMockFileWatch`).
+    // deliverable. The consumer has landed since (T-178: the projects
+    // store's `watchFileChanges` — the same options field, folding the
+    // diff entries into the columns); this test keeps pinning the
+    // seam's end-to-end shape over the REAL mock: subscribe by the
+    // accessor, and the world moves through the Backend-side seam
+    // (`applyMockFileWatch`).
     const seen: ProjectFileChangeWire[] = []
     const consumerEvents = { onFileChanged: mockEvents.stateFileChanged.on }
     const stop = consumerEvents.onFileChanged((payload) => seen.push(...payload.changes))

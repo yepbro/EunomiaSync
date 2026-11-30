@@ -158,8 +158,9 @@ const servedColumn = computed<ProjectColumn | undefined>(() =>
 
 /**
  * The display facts (D-338 reading 1): the served column's when the
- * store holds the id — the store is the truth the availability events
- * fold into — the seed prop's otherwise.
+ * store holds the id — the store is the truth the availability and
+ * file-changed events fold into (T-153's subscriptions; T-178's seam) —
+ * the seed prop's otherwise.
  */
 const view = computed<HeaderView>(() => {
   const col = servedColumn.value

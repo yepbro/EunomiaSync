@@ -5,14 +5,15 @@
 // against UI-020 (local wall time + the zone, en/UTC), and the order
 // pin is ALG-001's read-order rule — none of them mirror the code.
 //
-// The identity rule's negative is pinned here too: the availability
-// fold is keyed by the wire's `project_id` and nothing in this module
-// ever compares display names.
+// The identity rule's negative is pinned here too: both event folds
+// (availability, and T-178's file-changed) are keyed by the wire's
+// `project_id` and nothing in this module ever compares display names.
 
 import { describe, expect, it } from 'vitest'
-import type { ProjectColumnEntryWire } from '../../ipc/contract'
+import type { ProjectColumnEntryWire, ProjectFileChangeWire } from '../../ipc/contract'
 import {
   applyAvailabilityChange,
+  applyProjectFileChange,
   toColumnStatus,
   toProjectColumn,
   toProjectList,
@@ -257,3 +258,76 @@ function change(
 ): AvailabilityChangeWire {
   return { project_id: projectId, available, unavailable_reason: unavailableReason }
 }
+
+// ---------------------------------------------------------------------------
+// applyProjectFileChange — the state://file-changed fold, by id (T-178)
+// ---------------------------------------------------------------------------
+
+/** A wire change entry of the file-changed diff (the §5.7 flag pair). */
+function fileChange(
+  projectId: string,
+  externalChanged: boolean,
+  fileDeleted: boolean,
+): ProjectFileChangeWire {
+  return { project_id: projectId, external_changed: externalChanged, file_deleted: fileDeleted }
+}
+
+describe('applyProjectFileChange (T-178: the §5.7 pair alone moves)', () => {
+  it('flips a dirty column to external and KEEPS the dirty flag (SYS-008: the states never mix)', () => {
+    const column = cleanColumn()
+    const result = applyProjectFileChange(column, fileChange(column.id, true, false))
+    expect(result.status).toBe('external')
+    expect(result.externalChanged).toBe(true)
+    expect(result.fileDeleted).toBe(false)
+    expect(result.dirty).toBe(true)
+    // The stamp and the identity survive the fold untouched.
+    expect(result.syncedAt).toBe(column.syncedAt)
+    expect(result.id).toBe(column.id)
+    expect(result.name).toBe(column.name)
+  })
+
+  it('a cleared external verdict falls back to dirty — never to ok blindly', () => {
+    const column = cleanColumn()
+    const marked = applyProjectFileChange(column, fileChange(column.id, true, false))
+    expect(marked.status).toBe('external')
+    const cleared = applyProjectFileChange(marked, fileChange(column.id, false, false))
+    expect(cleared.status).toBe('dirty')
+    expect(cleared.externalChanged).toBe(false)
+  })
+
+  it('a deleted target outranks the held flags (the MAIN-028 precedence)', () => {
+    const column = cleanColumn()
+    const result = applyProjectFileChange(column, fileChange(column.id, true, true))
+    expect(result.status).toBe('deleted')
+    expect(result.fileDeleted).toBe(true)
+    expect(result.dirty).toBe(true)
+  })
+
+  it('an unavailable column stays unavailable — the flags record, the precedence holds', () => {
+    const column = toProjectColumn(
+      wireEntry({ id: 'id-off', name: 'docs', available: false, unavailable_reason: 'missing' }),
+    )
+    const result = applyProjectFileChange(column, fileChange('id-off', true, false))
+    expect(result.status).toBe('unavailable')
+    expect(result.unavailableReason).toBe('missing')
+    expect(result.externalChanged).toBe(true)
+  })
+
+  it('a clean column recovers to ok when both flags clear', () => {
+    const column = toProjectColumn(wireEntry({ id: 'id-ok', name: 'docs' }))
+    expect(column.status).toBe('ok')
+    const cleared = applyProjectFileChange(column, fileChange('id-ok', false, false))
+    expect(cleared.status).toBe('ok')
+    expect(cleared.externalChanged).toBe(false)
+    expect(cleared.fileDeleted).toBe(false)
+  })
+
+  it('is pure: the input column is not mutated', () => {
+    const column = cleanColumn()
+    const result = applyProjectFileChange(column, fileChange(column.id, true, false))
+    expect(result).not.toBe(column)
+    expect(column.status).toBe('dirty')
+    expect(column.externalChanged).toBe(false)
+    expect(column.fileDeleted).toBe(false)
+  })
+})

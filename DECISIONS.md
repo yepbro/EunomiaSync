@@ -55555,3 +55555,127 @@ rev-list pairs of the backup vs the rewritten branch).
 - The old chain stays resolvable at `main-backup-20261130-msg` (and
   `main-backup-20261130-full`, which adds t-403): the historical
   citations inside the rewritten commits keep their contemporary hashes.
+
+### D-348 — T-178: the project columns follow `state://file-changed` — the store's second event seam (the availability twin's third instance), the §5.7 pair's id-keyed fold that never writes the other services' truths, and the after-sync update riding the same event — 2026-11-30
+
+Sources: card T-178; docs/spec.md §5.7 (SYS-008/SYS-009), MAIN-028,
+§11.2 (NFR-020's without-color rule); D-112's diff contract, D-137's
+follow-up 7 and D-298's readings 4–6 (the recorded consumer idiom and
+the mock injection seams); the landed display half (T-176/T-364,
+D-338 — the warning icons, the distinct texts, the tooltip chain and
+their component battery were already in place; this card's delta is
+the LIVE update path).
+
+READINGS (rule 1):
+
+1. **The display half was already landed; the card's delta is the
+   fold.** The header battery (ProjectColumnHeader.spec.ts, the
+   D-338 record) already pins external vs deleted as distinct visible
+   texts over the same warning glyph and the five states' pairwise
+   distinctness — the card's done-when sentence ("компонентный тест:
+   оба состояния различимы без цвета и не смешиваются с dirty") reads
+   against that battery plus the LIVE-world tests this card adds (the
+   fold-through-reactivity pins below). Re-rendering or re-wording
+   the header was declined: frozen-zone discipline and the D-338
+   record stand.
+2. **One subscription covers both triggers.** SYS-008 computes the
+   state "right after a sync" and "sends [it] as the
+   `state://file-changed` event": the backend's after-sync pass rides
+   the SAME wire event as the debounced watch deliveries (the real
+   pipeline's `refresh_after_sync` serves the one `Refresh` command —
+   bindings.ts's `project_add_manual` doc states the seam), so the
+   store needs no sync-completion hook. Declined: a second seam or a
+   post-run `load()` call in the sync store — the latter would belong
+   to the sync/dirty family's card and would duplicate the event's
+   work.
+3. **The fold mirrors `applyAvailabilityChange` exactly, minus the
+   fields the event does not carry.** Id-keyed, unknown ids dropped
+   (the benign race, reconciled by the next `projects_list` — whose
+   read serves the same watch-cache snapshot, so the read is the
+   truth), duplicate id keeps the last pair, empty payload a no-op;
+   only `externalChanged`/`fileDeleted` move and the status recomputes
+   through the pinned `toColumnStatus` precedence. The dirty flag is
+   DB-021's and availability is D-112's — never this event's writes:
+   a cleared external verdict over a dirty row falls back to
+   `dirty`, never to `ok` blindly (SYS-008's independence sentence).
+   `available` is derived as `unavailableReason === null` — the
+   wire's stated pairing invariant (D-084: an unavailable verdict
+   always carries a recorded reason; `watch_verdict` serves clean
+   flags for an unavailable row), now stated in the mapper doc
+   (round-1 P3-2).
+4. **Two buffers, one gate.** The file-changed family gets its own
+   `pendingFileChanges` (typed per payload family) drained in the
+   SAME generation-gated `finally` as the availability diffs: the
+   gate is per-read, not per-family, and cross-family drain order
+   carries no spec meaning. The availability battery's two
+   hard-won traps carry over: the mid-load replay and the two-gate
+   overlap now both have file-changed twins (round-1 P2-1), and the
+   failed-read replay folds over the kept list.
+5. **The wiring order is now stated, not implied.** With the facade
+   still unlanded (the D-112/D-295/D-298 6a line — `src/ipc` serves
+   commands only), the app cannot subscribe yet; the store header now
+   records the order the facade card must keep — SUBSCRIBE BEFORE THE
+   FIRST LOAD (neither event family re-emits on unchanged, so a diff
+   landing between the read's snapshot and the subscription would be
+   lost, not replayed) — and the buffering covers only the window
+   after `watchX` while a read is in flight (round-1 P3-4).
+
+Solution: src/stores/projects/mappers.ts gains the pure
+`applyProjectFileChange` (reading 3, with a mapper-spec battery of
+its own — round-1 P3-1); src/stores/projects/store.ts gains the
+`FileChangedEvents` seam type (`onFileChanged`, D-298's recorded
+field idiom), the `applyFileChange` fold, `watchFileChanges`/
+`stopFileChangesWatching` (replace-first, idempotent stop), the
+`pendingFileChanges` buffer (readings 4–5), and the header comment
+updates; the component gains two live-world tests only
+(ProjectColumnHeader.spec.ts — a fold after mount re-rendering
+through clean → external → deleted → clean, and the dirty-mixing pin:
+external shows over a dirty column, dirty re-surfaces after the
+clearing); src/ipc/mock/events.spec.ts's "a consumer stands in for
+T-178's column header" note is refreshed — the consumer has landed
+(rule 11). No frozen-zone file was touched.
+
+Testing: 23 new tests (store.spec.ts ×15: the fold battery ×7 — dirty
+independence, fallback-to-dirty, deleted precedence, unknown-id drop,
+unavailable precedence, the empty-payload outcome pin, the
+duplicate-id last-wins (round-1 P3-3); the seam battery ×7 — apply,
+no-ghost unsubscribe, second-watch replace, the REAL mock bus accessor
+driven through `applyMockFileWatch`, the mid-load replay, the
+two-gate overlap, the failed-read kept-list replay; the after-sync
+full pass ×1 through `runMockFileWatchRefresh` — the D-298 6b
+documented stand-in — recovering to dirty, not ok blindly;
+mappers.spec.ts ×6: the table-plus-purity battery (round-1 P3-1);
+the header spec ×2: the live reactivity and the dirty-mixing pins).
+Falsification, mutation-verified with sha256-checked reverts (the
+pins are named, not counted: vitest's raw per-run totals additionally
+include the afterEach bus-leak cascade and the type-level wire pin —
+a leaked listener reddens neighboring tests — and vary with the
+runner's dedup, so a reproducer should read the pin list, not a
+number): breaking the mapper's dirty carry (`dirty: column.dirty` →
+`dirty: false` in `applyProjectFileChange`) reddens the
+fallback-to-dirty pin, the after-sync recovery pin and the header's
+dirty-mixing pin; moving the file-changed drain OUT of the
+generation-gated block (to the top of the `finally`, before the
+`generation === loadGeneration` check — the exact refactor a careless
+edit could make) reddens the mid-load replay pin and the two-gate
+overlap pin; a no-op `stopFileChangesWatching` (dropping the handle
+without calling it) reddens the no-ghost, second-watch-replace,
+real-bus and mid-load pins. Round-1's P2-1 landed WITH its own
+falsification: the drain-out-of-gate mutation above is exactly the
+refactor that used to stay green and now reddens.
+
+Review round 1. opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0xP0, 0xP1, 1xP2, 5xP3 (report /tmp/opencode/reviews/t-178/
+round-1.md). Dispositions: P2-1 TAKEN (the two-gate and failed-read
+file-changed twins, falsified as above); P3-1 TAKEN (the mapper
+battery); P3-2 TAKEN (the pairing invariant stated in the mapper
+doc); P3-3 TAKEN (the duplicate-id test added; the empty-payload
+comment reworded to name the outcome pin, not the guard); P3-4 TAKEN
+(readings 5); P3-5 TAKEN (this entry).
+
+Review round 2. opencode-go/hy4-flash-free, ACCEPT — 0xP0, 0xP1,
+0xP2, 1xP3 (report /tmp/opencode/reviews/t-178/round-2.md; the
+reviewer re-ran the three mutations in a copy of the tree and the
+full suite, 2124 green). Disposition: P3-1 TAKEN (this paragraph's
+falsification record now names the pins instead of raw counts and
+states the exact drain placement). No code or test change.

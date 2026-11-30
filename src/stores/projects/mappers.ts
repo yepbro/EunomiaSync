@@ -1,8 +1,9 @@
 // The wire → view-model mappers of the projects domain (T-153, the
 // boundary rule of the 2026-11-26 architecture review).
 //
-// PURE functions, one direction: a `projects_list` wire entry (or an
-// availability event change) in, a view-model out. The store serves
+// PURE functions, one direction: a `projects_list` wire entry (or one
+// change of the `state://project-availability` / `state://file-changed`
+// diff) in, a view-model out. The store serves
 // ONLY these view-models — raw wire shapes never leak past this module,
 // and no field the wire does not serve is fabricated here (the demo
 // fields of the UI's full `Project` model — description, path, scheme,
@@ -20,7 +21,11 @@
 // carries no name), and no mapper here ever matches by a display name.
 
 import { formatDateTime, type FormatDateOptions } from '../../date'
-import type { ProjectAvailabilityEventWire, ProjectColumnEntryWire } from '../../ipc/contract'
+import type {
+  ProjectAvailabilityEventWire,
+  ProjectColumnEntryWire,
+  ProjectFileChangeWire,
+} from '../../ipc/contract'
 import type { ProjectColumn, ProjectStatus } from './types'
 
 /** One change entry of the `state://project-availability` diff. */
@@ -132,6 +137,48 @@ export function applyAvailabilityChange(
       dirty: column.dirty,
       external_changed: column.externalChanged,
       file_deleted: column.fileDeleted,
+    }),
+  }
+}
+
+/**
+ * Applies one `state://file-changed` change to a column view-model,
+ * returning the updated row (pure — the store folds the event's changes
+ * over its list with this). Only the §5.7 watch pair moves: the event's
+ * payload is the flag pair alone (the wire carries no name, no dirty
+ * half), and the status is recomputed from the row's OTHER verdicts
+ * plus the new pair. The dirty flag is DB-021's, a different service's
+ * truth — the fold never writes it, so a file that turns up modified
+ * over a dirty project reads `external` while the flag stays, and a
+ * cleared external verdict falls back to `dirty`, never to `ok` blindly
+ * (SYS-008's independence, MAIN-028's one-visible-state precedence).
+ * Availability is likewise not the event's to move: the column's own
+ * `unavailableReason` is the recorded verdict, and the fold reads
+ * `available` as `unavailableReason === null` — the wire's stated
+ * pairing invariant (D-084: an unavailable verdict always carries one
+ * of the recorded reason spellings; `projects_list` serves the pair,
+ * and `watch_verdict` serves clean flags for an unavailable row), so
+ * the derivation cannot flip an unavailable column on a served shape.
+ * An unavailable folder also outranks every §5.7 flag in the
+ * precedence.
+ * A change for an id the store does not hold is the caller's concern
+ * (the store drops it: a benign race under the event's at-least-once
+ * delivery, reconciled by the next read).
+ */
+export function applyProjectFileChange(
+  column: ProjectColumn,
+  change: ProjectFileChangeWire,
+): ProjectColumn {
+  return {
+    ...column,
+    externalChanged: change.external_changed,
+    fileDeleted: change.file_deleted,
+    status: toColumnStatus({
+      available: column.unavailableReason === null,
+      unavailable_reason: column.unavailableReason,
+      dirty: column.dirty,
+      external_changed: change.external_changed,
+      file_deleted: change.file_deleted,
     }),
   }
 }

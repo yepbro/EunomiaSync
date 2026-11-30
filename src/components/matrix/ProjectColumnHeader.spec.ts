@@ -955,4 +955,64 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
     expect(wrapper.find('.proj-sub.st-off svg').exists()).toBe(true)
   })
+
+  it('a file-changed event folding AFTER mount re-renders the header through all three §5.7 arms (T-178, SYS-008)', async () => {
+    const world = await stageProject((row) => {
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const projects = useProjectsStore()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(formatDayMonth(SYNCED_AT))
+    // The watch delivery lands post-mount (T-102's event through the
+    // store's fold): the warning triangle with its own text.
+    projects.applyFileChange({
+      changes: [{ project_id: world.id, external_changed: true, file_deleted: false }],
+    })
+    await nextTick()
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subExternal'))
+    expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
+    // The file goes missing next: the SAME warning glyph, its OWN text
+    // — the two states tell themselves apart by the words, never by
+    // color (NFR-020, the card's AC).
+    projects.applyFileChange({
+      changes: [{ project_id: world.id, external_changed: false, file_deleted: true }],
+    })
+    await nextTick()
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDeleted'))
+    expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
+    // The after-sync clearing lands last: the clean stamp returns.
+    projects.applyFileChange({
+      changes: [{ project_id: world.id, external_changed: false, file_deleted: false }],
+    })
+    await nextTick()
+    expect(subLine(wrapper)).toBe(formatDayMonth(SYNCED_AT))
+    expect(wrapper.find('.proj-sub svg').exists()).toBe(false)
+  })
+
+  it('a file-changed fold never mixes with dirty: external shows over it, and dirty re-surfaces after the clearing (SYS-008)', async () => {
+    const world = await stageProject((row) => {
+      row.dirty = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const projects = useProjectsStore()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
+    projects.applyFileChange({
+      changes: [{ project_id: world.id, external_changed: true, file_deleted: false }],
+    })
+    await nextTick()
+    // The §5.7 state wins the header's ONE visible line; the dirty
+    // line is gone, not blended.
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subExternal'))
+    expect(wrapper.find('.proj-sub.st-dirty').exists()).toBe(false)
+    expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
+    projects.applyFileChange({
+      changes: [{ project_id: world.id, external_changed: false, file_deleted: false }],
+    })
+    await nextTick()
+    // The DB-021 truth survived the fold: dirty re-surfaces, never a
+    // blind clean stamp.
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
+    expect(wrapper.find('.proj-sub.st-warn').exists()).toBe(false)
+  })
 })

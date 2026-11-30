@@ -1,26 +1,34 @@
 // The projects store's unit spec (T-153; the card's done-when: "юнит-
 // тесты store на моках"). Vitest runs against the mock IPC backend
-// (vite.config.ts's env), so `ipc.commands` IS the mock here; the
-// availability subscription is driven through the mock bus's accessor
-// — the same payload type the facade's future `ipc.events` seam will
-// carry — plus a hand-rolled bus for the unsubscribe semantics.
+// (vite.config.ts's env), so `ipc.commands` IS the mock here; the two
+// event subscriptions (availability, and T-178's file-changed) are
+// driven through the mock bus's accessors — the same payload types the
+// facade's future `ipc.events` seam will carry — plus a hand-rolled
+// bus for the unsubscribe semantics.
 //
 // The oracles: the mock world's rows (the tests set the verdict facts
 // on them directly — the §5.7-marking posture mock/state.ts documents),
 // the D-112 fold semantics (id-keyed, unknown ids dropped, the read is
-// the truth), and the mapper spec's already-pinned precedence table.
+// the truth), the D-298 diff contract (the file-changed family's third
+// instance), and the mapper spec's already-pinned precedence table.
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { ipc } from '../../ipc'
 import { formatDateTime } from '../../date'
-import type { ProjectColumnEntryWire } from '../../ipc/contract'
+import type { FileChangedEventWire, ProjectColumnEntryWire } from '../../ipc/contract'
 import { mockCommands } from '../../ipc/mock/commands'
 import { mockEventBus, mockEvents } from '../../ipc/mock/events'
 import { mockAppError } from '../../ipc/mock/errors'
-import { mockState, resetMockState, type MockProjectRow } from '../../ipc/mock/state'
+import {
+  applyMockFileWatch,
+  mockState,
+  resetMockState,
+  runMockFileWatchRefresh,
+  type MockProjectRow,
+} from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
-import { useProjectsStore, type AvailabilityEvents } from './store'
+import { useProjectsStore, type AvailabilityEvents, type FileChangedEvents } from './store'
 import type { ProjectAvailabilityEventWire } from '../../ipc/contract'
 
 /** A small pinned world: 4 projects (last one archived), 3 instructions. */
@@ -415,6 +423,351 @@ describe('useProjectsStore.watchAvailability (the subscription seam)', () => {
       changes: [{ project_id: target.id, available: true, unavailable_reason: null }],
     })
     expect(store.byId.get(target.id)?.status).toBe('unavailable')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The state://file-changed family (T-178, §5.7 SYS-008): the fold, the
+// seam, and the after-sync pass. The oracles: the D-298 diff contract
+// (id-keyed, unknown ids dropped, the read is the truth) and SYS-008's
+// independence sentence — the §5.7 pair and the dirty flag are
+// different services' truths, and the header shows ONE state by the
+// MAIN-028 precedence.
+// ---------------------------------------------------------------------------
+
+describe('useProjectsStore.applyFileChange (the §5.7 fold)', () => {
+  it('flips a named project to external by id and keeps the dirty flag — the states never mix (SYS-008)', async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    rows[0].dirty = true
+    const store = useProjectsStore()
+    await store.load()
+    const target = store.columns[0]
+    expect(target.status).toBe('dirty')
+
+    store.applyFileChange({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+
+    const flipped = store.byId.get(target.id)
+    // The header shows the §5.7 state (MAIN-028's precedence: external
+    // outranks dirty) while the DB-021 truth stays recorded.
+    expect(flipped?.status).toBe('external')
+    expect(flipped?.externalChanged).toBe(true)
+    expect(flipped?.dirty).toBe(true)
+    // The rest of the list is untouched.
+    expect(store.columns).toHaveLength(3)
+    expect(store.columns[1].status).toBe('ok')
+  })
+
+  it('a cleared external verdict falls back to dirty, never to ok blindly', async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    rows[0].dirty = true
+    const store = useProjectsStore()
+    await store.load()
+    const target = store.columns[0]
+    store.applyFileChange({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('external')
+
+    store.applyFileChange({
+      changes: [{ project_id: target.id, external_changed: false, file_deleted: false }],
+    })
+    // The dirty truth re-surfaces once the §5.7 marking clears — a
+    // clean-looking column over a dirty project would be the mix lie.
+    expect(store.byId.get(target.id)?.status).toBe('dirty')
+    expect(store.byId.get(target.id)?.externalChanged).toBe(false)
+  })
+
+  it('a deleted target shows deleted and outranks the held flags (the precedence)', async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    rows[0].dirty = true
+    const store = useProjectsStore()
+    await store.load()
+    const target = store.columns[0]
+    store.applyFileChange({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: true }],
+    })
+    const flipped = store.byId.get(target.id)
+    expect(flipped?.status).toBe('deleted')
+    expect(flipped?.fileDeleted).toBe(true)
+    expect(flipped?.externalChanged).toBe(true)
+    expect(flipped?.dirty).toBe(true)
+  })
+
+  it('drops changes for unknown ids — the columns untouched (the benign race)', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const before = store.columns
+    store.applyFileChange({
+      changes: [{ project_id: 'no-such-id', external_changed: true, file_deleted: false }],
+    })
+    expect(store.columns).toBe(before)
+    expect(store.columns).toHaveLength(3)
+  })
+
+  it('an unavailable row keeps its precedence: the pair records, the status stays unavailable', async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    rows[0].available = false
+    rows[0].unavailableReason = 'missing'
+    const store = useProjectsStore()
+    await store.load()
+    const target = store.columns[0]
+    expect(target.status).toBe('unavailable')
+
+    store.applyFileChange({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    const folded = store.byId.get(target.id)
+    expect(folded?.status).toBe('unavailable')
+    expect(folded?.externalChanged).toBe(true)
+  })
+
+  it('an empty changes payload is a no-op — the outcome pin, not the guard', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const before = store.columns
+    store.applyFileChange({ changes: [] })
+    // The required outcome holds even without the early return (the
+    // touched-flag rule assigns nothing): this pins the OBSERVABLE —
+    // an empty diff never touches the columns.
+    expect(store.columns).toBe(before)
+  })
+
+  it('a duplicate id inside one payload keeps the LAST pair — one pass net effect', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const target = store.columns[0]
+    store.applyFileChange({
+      changes: [
+        { project_id: target.id, external_changed: true, file_deleted: false },
+        { project_id: target.id, external_changed: false, file_deleted: true },
+      ],
+    })
+    const folded = store.byId.get(target.id)
+    expect(folded?.externalChanged).toBe(false)
+    expect(folded?.fileDeleted).toBe(true)
+    expect(folded?.status).toBe('deleted')
+  })
+})
+
+describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
+  /** A minimal controllable bus standing in for the future ipc.events. */
+  function fakeBus(): FileChangedEvents & {
+    emit: (payload: FileChangedEventWire) => void
+  } {
+    let listener: ((payload: FileChangedEventWire) => void) | null = null
+    return {
+      onFileChanged: (next) => {
+        listener = next
+        return () => {
+          listener = null
+        }
+      },
+      emit: (payload) => listener?.(payload),
+    }
+  }
+
+  it('applies event payloads that arrive through the seam', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const bus = fakeBus()
+    store.watchFileChanges(bus)
+    const target = store.columns[0]
+    bus.emit({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('external')
+  })
+
+  it('stops applying after the unsubscribe — no ghost listener', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const bus = fakeBus()
+    store.watchFileChanges(bus)
+    store.stopFileChangesWatching()
+    const target = store.columns[0]
+    bus.emit({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('ok')
+  })
+
+  it('replaces the previous subscription on a second watch', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const first = fakeBus()
+    const second = fakeBus()
+    store.watchFileChanges(first)
+    store.watchFileChanges(second)
+    const target = store.columns[0]
+    first.emit({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('ok')
+    second.emit({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('external')
+  })
+
+  it('subscribes the REAL mock bus accessor — the world moves through the Backend-side seam (D-298)', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    const target = store.columns[0]
+    // The debounced watch delivery twin moves the world: the row is
+    // flagged, the diff emits, the store folds it.
+    applyMockFileWatch([{ projectId: target.id, externalChanged: true, fileDeleted: false }])
+    expect(store.byId.get(target.id)?.status).toBe('external')
+
+    // The contradicting delivery clears it through the same seam.
+    applyMockFileWatch([{ projectId: target.id, externalChanged: false, fileDeleted: false }])
+    expect(store.byId.get(target.id)?.status).toBe('ok')
+
+    // Unsubscribed: the next diff does not reach the columns.
+    store.stopFileChangesWatching()
+    applyMockFileWatch([{ projectId: target.id, externalChanged: true, fileDeleted: false }])
+    expect(store.byId.get(target.id)?.status).toBe('ok')
+  })
+
+  it('replays a file-changed diff that arrives mid-load over the installed list — never lost to the install', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    // The REAL wiring path: the store watches the bus, then a read
+    // starts, then the event fires — the buffering must hold it.
+    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    // The availability battery's trap: the ORIGINAL is captured BEFORE
+    // the spy, so the gate's continuation calls the real read.
+    const realProjectsList = mockCommands.projectsList
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(
+      () => gate.then(() => realProjectsList(null)) as Promise<ProjectColumnEntryWire[]>,
+    )
+    const loadPromise = store.load()
+    const target = activeRowsInOrder()[0]
+    mockEvents.stateFileChanged.emit({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    expect(store.columns).toHaveLength(0)
+    release()
+    await loadPromise
+    expect(store.columns).toHaveLength(3)
+    expect(store.byId.get(target.id)?.status).toBe('external')
+    store.stopFileChangesWatching()
+  })
+
+  it('gates overlapping reads: a file-changed diff mid-flight survives both installs (round-1 P2-1)', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    let releaseA!: () => void
+    let releaseB!: () => void
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    const gateB = new Promise<void>((resolve) => {
+      releaseB = resolve
+    })
+    // The availability battery's two-gate trap: each continuation calls
+    // the ORIGINAL, first call → A, second → B. A read is superseded by
+    // any later start; only the NEWEST generation may drain the buffer.
+    const realProjectsList = mockCommands.projectsList
+    let call = 0
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(() => {
+      call += 1
+      const gate = call === 1 ? gateA : gateB
+      return gate.then(() => realProjectsList(null)) as Promise<ProjectColumnEntryWire[]>
+    })
+    const loadA = store.load()
+    const loadB = store.load()
+    const target = activeRowsInOrder()[0]
+    mockEvents.stateFileChanged.emit({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    // A settles first: superseded — it must NOT drain the buffer onto
+    // its own snapshot, because B's newer install would bury the fold.
+    releaseA()
+    await loadA
+    releaseB()
+    await loadB
+    expect(store.columns).toHaveLength(3)
+    expect(store.byId.get(target.id)?.status).toBe('external')
+    store.stopFileChangesWatching()
+  })
+
+  it('replays a mid-flight file-changed diff over the KEPT list when the read fails (round-1 P2-1)', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const keptIds = store.columns.map((column) => column.id)
+    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const rejection = mockAppError('E_DB_CORRUPT', 'error.db.corrupt', {})
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(
+      () => gate.then(() => Promise.reject(rejection)) as Promise<never>,
+    )
+    const loadPromise = store.load()
+    const target = store.columns[0]
+    mockEvents.stateFileChanged.emit({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    release()
+    await loadPromise
+    // The failed read's aftermath: the envelope recorded, the last
+    // good list kept, and the buffered diff still folded over it.
+    expect(store.loadFailed).toBe(true)
+    expect(store.loadError).toStrictEqual(rejection)
+    expect(store.columns.map((column) => column.id)).toEqual(keptIds)
+    expect(store.byId.get(target.id)?.status).toBe('external')
+    store.stopFileChangesWatching()
+  })
+})
+
+describe('the after-sync update (SYS-008: the §5.7 state is recomputed right after a sync)', () => {
+  it("the after-sync full pass publishes the written row's clearing and the column recovers — to dirty, not ok blindly", async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    rows[0].dirty = true
+    const store = useProjectsStore()
+    await store.load()
+    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    const target = store.columns[0]
+    // Before the sync the watcher saw the external edit.
+    applyMockFileWatch([{ projectId: target.id, externalChanged: true, fileDeleted: false }])
+    expect(store.byId.get(target.id)?.status).toBe('external')
+
+    // The write half, in the mock's documented posture (D-298 reading
+    // 6b): the mock syncRun clears a written row's §5.7 flags directly
+    // and silently — the wire half of the after-sync pass is the FULL
+    // pass below, the seam the real pipeline's Refresh serves ("the
+    // service cannot tell the triggers apart").
+    const row = rows[0]
+    row.externalChanged = false
+    row.fileDeleted = false
+    runMockFileWatchRefresh()
+
+    // The event folded: the external marking cleared, and the still-
+    // recorded dirty truth re-surfaces — never a blind ok.
+    const recovered = store.byId.get(target.id)
+    expect(recovered?.status).toBe('dirty')
+    expect(recovered?.externalChanged).toBe(false)
+    store.stopFileChangesWatching()
   })
 })
 
