@@ -18,7 +18,10 @@
 // anywhere in src/ reddens it, and so does removing this one —
 // D-265 reading 2).
 // The markdown styling of the rendered elements is the shared
-// `.ie-preview`/`.fp-body` ruleset (instruction-editor.css).
+// `.ie-preview` ruleset (instruction-editor.css); the file-preview
+// window (T-359) renders this same root as its body (the mock-up's
+// `fp-body` twin class retired with its block renderer — the T-359
+// D-entry).
 //
 // The wire type is DERIVED through the IPC facade (D-003: components
 // never import the generated bindings; src/ipc/** is a frozen zone,

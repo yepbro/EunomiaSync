@@ -29,6 +29,8 @@ import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
 import { formatDateTime, formatDayMonthTime } from '../../date'
+import { appDialogComponents, appDialogsKey, type AppDialogs } from '../ui/app-dialogs'
+import { useDialogs, type Dialogs } from '../ui/useDialogs'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
@@ -89,9 +91,13 @@ const project = (): Project => ({
   status: 'ok',
 })
 
-/** The bulk-flow harness: the App.vue posture — the ONE actions owner
- *  and the ONE ui owner provided, the header mounted with the served
- *  id. The ui is exposed for the search/show-hidden arms. */
+/** The bulk-flow harness: the App.vue posture — the ONE actions owner,
+ *  the ONE ui owner and the ONE app-dialogs owner provided (T-359: the
+ *  preview entry requires the registry too — a carried id without it
+ *  is the loud wiring bug), the header mounted with the served id, and
+ *  the registry's render point below the header (App.vue's stack
+ *  markup). The ui is exposed for the search/show-hidden arms, the
+ *  dialogs owner for the preview-entry assertions. */
 const BulkHarness = defineComponent({
   components: { ProjectColumnHeader },
   props: {
@@ -100,12 +106,23 @@ const BulkHarness = defineComponent({
   },
   setup(_, { expose }) {
     const ui = useMatrixUi()
+    const dialogs = useDialogs<AppDialogs>(appDialogComponents)
+    const openDialogs = dialogs.current
     provide(matrixActionsKey, createMatrixActions())
     provide(matrixUiKey, ui)
-    expose({ ui })
-    return {}
+    provide(appDialogsKey, dialogs)
+    expose({ ui, dialogs })
+    return { openDialogs }
   },
-  template: '<div><ProjectColumnHeader :project="project" :project-id="projectId" /></div>',
+  template: `<div>
+    <ProjectColumnHeader :project="project" :project-id="projectId" />
+    <component
+      :is="entry.component"
+      v-for="entry in openDialogs"
+      :key="entry.uid"
+      :dialog="entry.dialog"
+    />
+  </div>`,
 })
 
 /** Half-wired mounts for the loudness pins: each provides exactly one
@@ -138,7 +155,7 @@ const ActionsOnlyHarness = defineComponent({
 const mountHeader = (
   harness: typeof BulkHarness = BulkHarness,
   projectId?: string,
-): { wrapper: VueWrapper; ui: MatrixUi } => {
+): { wrapper: VueWrapper; ui: MatrixUi; dialogs: Dialogs<AppDialogs> } => {
   const wrapper = track(
     mount(harness, {
       props: { project: project(), projectId },
@@ -148,10 +165,14 @@ const mountHeader = (
   )
   // The harness exposes the ui owner it provides (the search and
   // Show-hidden arms write through it — the owner's refs, never a
-  // fork).
-  const ui = (wrapper.vm as unknown as { ui: MatrixUi }).ui
+  // fork) and the app-dialogs owner (the preview-entry assertions
+  // read the registry's stack).
+  const exposed = wrapper.vm as unknown as { ui: MatrixUi; dialogs: Dialogs<AppDialogs> }
+  const ui = exposed.ui
+  const dialogs = exposed.dialogs
   if (ui === undefined) throw new Error('the harness did not expose the ui owner')
-  return { wrapper, ui }
+  if (dialogs === undefined) throw new Error('the harness did not expose the dialogs owner')
+  return { wrapper, ui, dialogs }
 }
 
 // --- The world's facts (ids, never names).
@@ -674,20 +695,145 @@ describe('the served seam (D-324 reading 4)', () => {
   })
 })
 
-describe('the unrouted menu ids keep the skeleton posture', () => {
-  it('"Preview file…" closes the menu and never reaches its loud stub', async () => {
+describe('the file-preview entry points (T-359, MAIN-033, UI-002, D-203)', () => {
+  // The wire-as-oracle posture (the dialog battery's): the window's
+  // path/content expectations are read from the mock commands BEFORE
+  // the entry is driven, so the pin fails on either side's drift.
+  const stageAssignedWorld = async (): Promise<{
+    projectId: string
+    targetPath: string
+  }> => {
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const projectId = projectIdOf()
+    const instruction = instructionRows()[0] as MockLibraryRow & { kind: 'instruction' }
+    const main = instruction.variants.find(
+      (variant) => variant.isMain && variant.state === 'active',
+    )
+    if (main === undefined) throw new Error('world instruction has no active main')
+    const STAMP = '2026-11-29T00:00:00.000Z'
+    mockState().assignments.push({
+      projectId,
+      instructionId: instruction.id,
+      target: { kind: 'variant', value: main.id },
+      createdAt: STAMP,
+      updatedAt: STAMP,
+    })
+    const build = await ipc.commands.projectBuildPreview(projectId)
+    expect(build.text).not.toBe('')
+    return { projectId, targetPath: build.target_path }
+  }
+
+  it('the header icon opens the ONE preview window over the served id', async () => {
+    const { projectId, targetPath } = await stageAssignedWorld()
+    const { wrapper, dialogs } = mountHeader(BulkHarness, projectId)
+
+    await wrapper.get('.proj-preview').trigger('click')
+    await flushPromises()
+
+    // The registry holds exactly the preview kind, addressed by the
+    // carried id (D-203: the icon is one of the two entry points).
+    expect(dialogs.current.value.map((entry) => entry.kind)).toEqual(['projects.preview'])
+    expect(dialogs.current.value[0]?.dialog.payload).toEqual({ projectId })
+    // The window rendered (the stack's render point in the harness,
+    // App.vue's markup) and the path is the wire's own answer.
+    expect(wrapper.get('.fp-path').text()).toBe(targetPath)
+    expect(wrapper.find('.ie-preview').exists()).toBe(true)
+  })
+
+  it('the menu\'s FIRST item ("Preview file…") opens the same window', async () => {
+    const { projectId, targetPath } = await stageAssignedWorld()
+    const { wrapper, dialogs } = mountHeader(BulkHarness, projectId)
+    // The replaced skeleton test's surviving intent (the round-2
+    // P3-1): the preview entry must not ALSO drive the bulk flow —
+    // the confirmation dialog and the send are the bulk items' own
+    // path, never the preview's side effect.
+    const bulkSpy = vi.spyOn(useLibraryStore(), 'assignmentsBulk')
+
+    // The order pin (MAIN-033): the preview item is the menu's FIRST.
+    await wrapper.find('.col-menu-btn').trigger('click')
+    await nextTick()
+    const menuButtons = wrapper.findAll('.column-menu button')
+    expect(menuButtons[0]?.text()).toBe('Preview file…')
+    await menuButtons[0]?.trigger('click')
+    await nextTick()
+    await flushPromises()
+
+    expect(dialogs.current.value.map((entry) => entry.kind)).toEqual(['projects.preview'])
+    expect(dialogs.current.value[0]?.dialog.payload).toEqual({ projectId })
+    expect(wrapper.get('.fp-path').text()).toBe(targetPath)
+    expect(bulkSpy).not.toHaveBeenCalled()
+    // The menu closed with the select (the floating owner's flow).
+    expect(wrapper.find('.column-menu').exists()).toBe(false)
+  })
+
+  it('unfed, neither entry opens anything — the demo world stays inert', async () => {
     resetMockState(TINY_PROFILE)
     const store = useLibraryStore()
     const projects = useProjectsStore()
     await Promise.all([store.load(), projects.load()])
-    const spy = vi.spyOn(store, 'assignmentsBulk')
-    const { wrapper } = mountHeader(BulkHarness, projectIdOf())
+    // The inertness is pinned POSITIVELY and NEGATIVELY (the round-2
+    // P3-2): the registry stays empty, AND no handler error escapes —
+    // a removed guard would throw a TypeError inside the click
+    // handlers (post-mount handler errors bypass VTU's mount-scoped
+    // handler), so the collector is what reddens that mutant.
+    const handled: string[] = []
+    const wrapper = track(
+      mount(BulkHarness, {
+        props: { project: project(), projectId: undefined },
+        global: {
+          plugins: [i18n],
+          config: {
+            errorHandler(_err: unknown, _instance: unknown, info: string) {
+              handled.push(info)
+            },
+          },
+        },
+        attachTo: document.body,
+      }),
+    )
 
-    // No throw: the preview stub (a loud wiring alarm) was not called.
-    await clickMenuItem(wrapper, 'Preview file…')
-    expect(spy).not.toHaveBeenCalled()
+    // The icon: nothing opens.
+    await wrapper.get('.proj-preview').trigger('click')
+    await flushPromises()
+    // The menu item: the menu closes, nothing opens.
+    await wrapper.find('.col-menu-btn').trigger('click')
+    await nextTick()
+    await wrapper.findAll('.column-menu button')[0]?.trigger('click')
+    await nextTick()
+    await flushPromises()
+
     expect(wrapper.find('.column-menu').exists()).toBe(false)
-    expect(wrapper.find('.modal-text').exists()).toBe(false)
+    expect(handled).toEqual([])
+    const dialogs = (wrapper.vm as unknown as { dialogs: Dialogs<AppDialogs> }).dialogs
+    expect(dialogs?.current.value).toEqual([])
+  })
+
+  it('a carried id without the app-dialogs provider throws at mount (the wiring is loud)', () => {
+    // The full matrix wiring minus the registry — the preview entry's
+    // own provider requirement (the bulk arm's loudness rule, T-359).
+    resetMockState(TINY_PROFILE)
+    const FullMinusDialogs = defineComponent({
+      components: { ProjectColumnHeader },
+      props: {
+        project: { type: Object, required: true },
+        projectId: { type: String, default: undefined },
+      },
+      setup() {
+        provide(matrixActionsKey, createMatrixActions())
+        provide(matrixUiKey, useMatrixUi())
+        return {}
+      },
+      template: '<div><ProjectColumnHeader :project="project" :project-id="projectId" /></div>',
+    })
+    setActivePinia(createPinia())
+    expect(() =>
+      mount(FullMinusDialogs, {
+        props: { project: project(), projectId: 'project-1' },
+        global: { plugins: [i18n] },
+      }),
+    ).toThrow('outside the App-level dialog provider')
   })
 })
 
@@ -734,6 +880,9 @@ const DragHarness = defineComponent({
   setup() {
     provide(matrixActionsKey, createMatrixActions())
     provide(matrixUiKey, useMatrixUi())
+    // The App.vue posture (T-359): a carried id requires the app
+    // dialogs registry too — the preview entry's provider.
+    provide(appDialogsKey, useDialogs<AppDialogs>(appDialogComponents))
     return {}
   },
   template:

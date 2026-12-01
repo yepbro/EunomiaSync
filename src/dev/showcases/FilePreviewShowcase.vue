@@ -1,30 +1,42 @@
 <script setup lang="ts">
-// DEV showcase (T-366): the file preview dialog (MAIN-033) on the
-// seed's scheme-A project — the target path monospace and the managed
-// content built by the spec's contract (ALG-020 headings, ALG-022 no
-// instruction names), not the demo's rendering (D-203 (5)).
-import { computed } from 'vue'
+// DEV showcase (T-366; live over the mock IPC since T-359): the file
+// preview dialog (MAIN-033) on the mock backend's fixture state —
+// the payload names the project's id and the window reads its own
+// `project_build_preview`, rendering the answer through
+// `markdown_preview`/MarkdownPreview (SEC-005, the M2 pipeline
+// ruling). The static seed sample (the ALG-020/022 typed blocks)
+// retired with T-359 — the demo rendering it documented is not
+// followed (D-203 (5)).
+import { onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FilePreviewDialog from '../../components/projects/FilePreviewDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
-import type {
-  FilePreviewPayload,
-  FilePreviewResult,
-} from '../../components/projects/FilePreviewDialog.vue'
-import { filePreviewBlocks, filePreviewProjectName, projects } from '../seed'
+import type { AppDialogs } from '../../components/ui/app-dialogs'
+import { useProjectsStore } from '../../stores/projects/store'
 
+// The gallery binds the dialog controller on every mounted screen;
+// these roots are not dialogs and declare no such prop, so drop the
+// attribute fallthrough (otherwise the binding lands as a stray
+// dialog="…" attr).
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const project = projects.find((p) => p.name === filePreviewProjectName) ?? projects[0]
+const projects = useProjectsStore()
 
-/** The target path the dialog's monospace line shows: the project's
- * path and base file (the demo's fp-path composition, app.js ~1193). */
-const targetPath = computed(() => `${project.path}/${project.baseFile}`)
+const dialog = useDialog<
+  AppDialogs['projects.preview']['payload'],
+  AppDialogs['projects.preview']['result']
+>()
 
-const dialog = useDialog<FilePreviewPayload, FilePreviewResult>()
-dialog.show({ path: targetPath.value, blocks: filePreviewBlocks })
+onMounted(async () => {
+  await projects.load()
+  const id = projects.columns[0]?.id
+  if (id === undefined) {
+    throw new Error('showcase fixture drift: the world holds no project')
+  }
+  dialog.show({ projectId: id })
+})
 </script>
 
 <template>

@@ -3,12 +3,14 @@
 // windows invoked from window regions and from OTHER families:
 // settings → archived projects / excluded paths / About, the "+"
 // cell → the instruction editor in its custom mode, the header pencil
-// → project settings. The editor's INTERNAL chain (History,
+// → project settings, the header's file-preview icon and its "⋮"
+// menu's first item → the file-preview window (T-359). The editor's
+// INTERNAL chain (History,
 // VariantDelete, RestoreVariant, UnsavedChanges) deliberately stays
 // OFF this registry: those windows' owner is the component that opens
 // them (the editor), through the local useDialog primitive.
 //
-// The contract (`AppDialogs`) is the single source of the five kinds'
+// The contract (`AppDialogs`) is the single source of the six kinds'
 // payload/result types: the dialog components type their `dialog` prop
 // through `AppDialogOf` (a type-only import — no runtime cycle), the
 // owner's `useDialogs<AppDialogs>(appDialogComponents)` checks the
@@ -17,7 +19,7 @@
 // result unions carry each dialog's form-submit values plus the
 // canonical `'close'` (see ./useDialog.ts `toResult`).
 //
-// The runtime imports are the five components themselves; the seed
+// The runtime imports are the six components themselves; the seed
 // types are TYPE-ONLY (they vanish from the production bundle — the
 // payload shapes describe real IPC data as their cards wire them:
 // the settings kind carries the T-160 settings view-model, the
@@ -31,13 +33,14 @@ import AboutDialog from '../about/AboutDialog.vue'
 import InstructionEditorDialog from '../library/InstructionEditorDialog.vue'
 import ArchivedProjectsDialog from '../projects/ArchivedProjectsDialog.vue'
 import ExcludedPathsDialog from '../projects/ExcludedPathsDialog.vue'
+import FilePreviewDialog from '../projects/FilePreviewDialog.vue'
 import ProjectSettingsDialog from '../projects/ProjectSettingsDialog.vue'
 import type { Dialog } from './useDialog'
 import type { Dialogs } from './useDialogs'
 import type { ArchivedProject } from '../../dev/seed'
 import type { ProjectSettingsFacts } from '../projects/settings-facts'
 
-/** The five windows' payload→result contracts, keyed by kind. */
+/** The six windows' payload→result contracts, keyed by kind. */
 export interface AppDialogs {
   /** "Archived projects" — the settings link (PRJ-013…018). */
   'projects.archived': {
@@ -94,6 +97,20 @@ export interface AppDialogs {
     }
     result: 'save' | 'cancel' | 'close'
   }
+  /** "File preview" — the column header's file-preview icon and the
+   *  column menu's first "Preview file…" item (MAIN-033, UI-002; both
+   *  entry points open this ONE window until the owner picks one,
+   *  D-203). The window is self-contained since T-359 (the
+   *  ExcludedPathsDialog posture): the payload carries only the
+   *  project id — the address — and the window reads its own
+   *  `project_build_preview` on mount, rendering the answer through
+   *  `markdown_preview`/MarkdownPreview (SEC-005, the M2 ruling). */
+  'projects.preview': {
+    payload: {
+      readonly projectId: string
+    }
+    result: 'close'
+  }
   /** "Project settings" — the column header pencil (PRJ-008…012).
    * The project facts are the settings view-model
    * (./projects/settings-facts — T-160's real-IPC payload: the stored
@@ -128,6 +145,7 @@ export const appDialogComponents = {
   'help.about': AboutDialog,
   'library.editor': InstructionEditorDialog,
   'projects.settings': ProjectSettingsDialog,
+  'projects.preview': FilePreviewDialog,
 } as const satisfies Record<keyof AppDialogs & string, Component>
 
 /** The typed InjectionKey the owner travels down through. */

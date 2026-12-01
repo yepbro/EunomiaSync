@@ -43,7 +43,10 @@ export * from './assignments'
    live in stores/sync/types (the seed re-export left with them —
    nothing in the seed reads the shapes anymore). */
 export * from './archived'
-export * from './file-preview'
+/* The file-preview sample left with T-359: the window reads its own
+   `project_build_preview` and renders markdown_preview's real output
+   (MAIN-033, the M2 pipeline ruling) — the static ALG-020/022 blocks
+   had no renderer left (the editor Preview sample's T-190 precedent). */
 /* The service screens' additions (T-367): the sync summary's demo rows
    left with T-203 (see the note above — the windows are live over the
    stores). (The activity log's seed left with T-213: the live window

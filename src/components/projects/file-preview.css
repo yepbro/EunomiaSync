@@ -1,18 +1,23 @@
 /*
- * File preview modal (T-366, MAIN-033, UI-002): the mock-up's section
- * (docs/prototype/styles.css 1494–1542) ported with the theme-token
- * swap applied (the swap table lives in DECISIONS.md, D-206/D-211;
- * the reference's muted text token maps to `--ink-muted`). Of the
- * reference's range only the two rules below remain in this slot: the
- * markdown body styles of the same range (`.ie-warnings`,
+ * File preview modal (T-366/T-359, MAIN-033, UI-002): the mock-up's
+ * section (docs/prototype/styles.css 1494–1542) ported with the
+ * theme-token swap applied (the swap table lives in DECISIONS.md,
+ * D-206/D-211; the reference's muted text token maps to `--ink-muted`).
+ * Of the reference's range only the two rules below remain in this
+ * slot: the markdown body styles of the same range (`.ie-warnings`,
  * `.ie-warnings-list` and the 760px media query) style #edit-dialog's
  * markup and were ported with the instruction editor (T-365, D-213
- * point 5), and the `.fp-body` base + the markdown selector groups
- * ride the same file (src/components/library/instruction-editor.css).
+ * point 5), and the reference's `.fp-body` base + markdown selector
+ * groups lived in instruction-editor.css until T-359 — the window now
+ * renders through MarkdownPreview's own `.ie-preview` root (the M2
+ * pipeline ruling; no dialog-side block renderer), so the demo twin
+ * class has no consumer and the rules that carried `.fp-body` were
+ * dropped.
  * The empty-column note (`.fp-note`, MAIN-033's no-assignments state)
  * is rendered by FilePreviewDialog.vue.
  *
- * The mock-up's class names are kept (the porting rule).
+ * The mock-up's class names are kept (the porting rule) — `.fp-body`
+ * is the recorded T-359 deviation.
  */
 
 .modal-lg .fp-path {

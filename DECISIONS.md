@@ -62746,6 +62746,91 @@ Review round 2 (opencode-go/hy4-flash, ACCEPT WITH FIXES — 0×P0/P1,
   (`variant.restored` → the changed key) reddens exactly the
   `variant.restored` pin (M6, byte-identical revert).
 
+### D-384 — T-359: the File-preview modal goes live — the T-366 skeleton reworked onto the real pipeline, the MarkdownPreview reuse (no second v-html, no own renderer), the `fp-body` twin class retired, and the served-id loudness for the registry seam — 2026-12-01
+
+Problem: MAIN-033's two entry points (the header icon, the column
+menu's first item) stood as placeholders — the icon had no handler
+and the menu's preview id was unrouted ("the skeleton posture") —
+while the T-366 skeleton window rendered the seed's static typed
+blocks through template markup, and the card's fact sheet denied a
+MarkdownPreview component existed under that name.
+
+Readings chosen (before implementation, rule 1):
+
+- **The T-366 component is reworked IN PLACE, not paralleled.**
+  `src/components/projects/FilePreviewDialog.vue` keeps its name and
+  home (the projects family's window set); its payload changes from
+  the seed-shaped `{ path, blocks }` to the address-only
+  `{ projectId }` — the self-contained posture (the
+  ExcludedPathsDialog/AboutDialog precedent, D-310 reading 1/D-326
+  reading 1): the window reads its own `project_build_preview` on
+  mount and renders the answer through `markdown_preview`
+  (MAIN-033's own sentence). No second skeleton remains.
+- **The card's "MarkdownPreview.vue (T-190)" names a REAL, existing
+  component** — `src/components/ui/MarkdownPreview.vue`, the
+  presentational composite (sanitized html + warnings, the ONE v-html
+  surface, source-scan-pinned both directions, D-265 reading 2). The
+  fact sheet's denial was stale. The dialog reuses it verbatim: the
+  render path is `projectBuildPreview` → `markdownPreview` →
+  `<MarkdownPreview>`, the M2 ruling honored with zero new rendering
+  code; the dialog carries no block markup of its own.
+- **The mock-up's `fp-body` class retires.** The prototype's body is
+  ONE div (`fp-body ie-preview`) filled by app.js; the modern twin is
+  MarkdownPreview's own `.ie-preview` root. A wrapper div would
+  double-frame the box, a second v-html is forbidden by the
+  confinement pin, and a multi-root component does not fall through
+  the `class` attr — so the dialog renders the composite bare and
+  `.fp-body` is dropped from instruction-editor.css's selector groups
+  (rule 11: a selector with no consumer is a lie). Recorded as the
+  demo-class deviation of D-125/D-203's list; the visual rules are
+  unchanged (the same selector group styled both spellings).
+- **Both entry points live exactly when the served id is carried**
+  (the T-184 family posture): unfed, the icon click and the menu item
+  close the menu and write nothing (the demo grid is seed-fed until
+  the T-212 conversion). A carried id REQUIRES the app-dialogs
+  provider — `useAppDialogs()` throws at mount without it (the bulk
+  arm's loudness rule extended to the registry seam; the existing
+  bulk/drag harnesses gained the provider, the App.vue posture).
+- **The header calls `useAppDialogs()` directly**, not through the
+  matrix actions' `MatrixDialogOpener`: `stores/matrix/**` is a
+  frozen zone this window (T-428's neighborhood). The actions'
+  `previewFile(projectId)` EXISTS but is still the throwing stub
+  (`actions.ts` — the interface member and the `stub(...)` body,
+  pinned loud by the actions spec's unwired walk), so the frozen
+  zone blocks both the re-route and the stub's retirement; its doc
+  comment already names the `projects.preview` surface this window
+  now serves. Follow-up card: re-route the header's entry through
+  `actions.header.previewFile` (and retire the stub's loudness pin
+  with the wiring) when the freeze lifts — the observable behavior
+  is identical today.
+- **The warnings show** (MarkdownPreview's default): the build text
+  is composed from the library's user-authored variant texts, so a
+  D-15 warning is reader-adjacent fact — the editor Preview tab's
+  own posture for the same texts, unlike the shipped help corpus
+  (D-306 reading 4).
+
+Landing: `FilePreviewDialog.vue` (the real read: build → render, the
+D-308 envelope split — the error region speaks on a refusal and the
+body claims nothing; the empty-column note instead of an empty
+document, the path still answered — D-240), `app-dialogs.ts` (the
+sixth kind `'projects.preview'`), `ProjectColumnHeader.vue` (both
+entry points routed; the skeleton-posture comments corrected),
+`instruction-editor.css`/`file-preview.css`/`MarkdownPreview.vue`
+comments (the `.fp-body` retirement), the seed (file-preview.ts and
+`PreviewBlock` deleted with the death notes, the T-190 precedent),
+`FilePreviewShowcase.vue` (the store-backed id, the
+InstructionEditorShowcase posture), the dialog battery
+(FilePreviewDialog.spec.ts — the wire-as-oracle: path and innerHTML
+read from the mock commands BEFORE the mount; the note arm; the
+refusal arm; the D-15 warnings arm; the monospace css source-pin),
+and the header battery's preview describe (both entry points, the
+menu's FIRST-item order pin, the unfed inert arm, the registry
+loudness arm).
+
+The battery's mutations (rule 4): raw-text render instead of the
+pipeline → the innerHTML pin red; the note branch dropped → the
+empty-column pin red; `startPreview` no-op'd → both entry pins red.
+
 ### D-385 — T-197: the manual re-leveling commands land as direct ±1 row sends, branch facts as grid-derived props — 2026-12-01
 
 Problem: LIB-032/ALG-062's manual commands — "Change level" and

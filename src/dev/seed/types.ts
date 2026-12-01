@@ -71,26 +71,14 @@ import type { ProjectColor } from '../../lib/project-colors'
  * D-303 reading 1).
  */
 
-/**
- * One typed block of the file-preview dialog's static sample
- * (T-366): the dialog renders template markup shaped like
- * markdown_preview's output (headings, paragraphs, lists, a code
- * block) without any renderer here — the real rendering is
- * markdown_preview's (7.10, SEC-005), T-359's behavior card. The
- * EDITOR's Preview tab no longer rides this type: it renders
- * markdown_preview's real output since T-190 (D-265), and the
- * editor's own sample (preview.ts) was removed with it; this type
- * dies together with the seed when the remaining skeleton surfaces
- * convert (HelpBlock/HelpArticle left with T-214 — the help
- * articles are app-resources Markdown now, D-306 reading 2). The
- * seed data rides the same DEV-only branch as the rest of the
- * bundle.
+/*
+ * The file-preview sample's typed block (PreviewBlock, T-366) died
+ * with T-359: the window renders `project_build_preview`'s real text
+ * through `markdown_preview`/MarkdownPreview (MAIN-033, the M2
+ * pipeline ruling), so the static ALG-020/022 sample and its block
+ * vocabulary had no renderer left — the editor's own sample
+ * (preview.ts) left the same way with T-190 (D-265).
  */
-export type PreviewBlock =
-  | { readonly kind: 'heading'; readonly level: 2 | 3 | 4; readonly text: string }
-  | { readonly kind: 'paragraph'; readonly text: string }
-  | { readonly kind: 'code'; readonly text: string }
-  | { readonly kind: 'list'; readonly items: readonly string[] }
 
 /*
  * The projects family's shapes (T-366): the archived projects — all

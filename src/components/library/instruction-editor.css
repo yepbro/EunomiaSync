@@ -6,10 +6,14 @@
  * rule (styles.css 1167–1169) landed with the Modal base port
  * (src/styles/modal.css — the BaseModal size props' widths, not ported
  * twice), the `.extend-mark` chip (styles.css 1250–1265) landed with
- * T-364's matrix cells, and the shared markdown-selector groups below
- * carry `.fp-body` (the file-preview modal body) because the group is
- * a single ruleset inside this section — its own section
- * (styles.css 1494–1542) stays T-366's. Three editor rules physically
+ * T-364's matrix cells, and the markdown-selector groups below styled
+ * `.fp-body` (the file-preview modal body) while that window rendered
+ * its own blocks — since T-359 the window renders through
+ * MarkdownPreview's `.ie-preview` root (the M2 pipeline ruling), the
+ * demo twin class is retired, and the file-preview section
+ * (styles.css 1494–1542) keeps only the rules src still consumes
+ * (src/components/projects/file-preview.css). Three editor rules
+ * physically
  * sit past that boundary (styles.css 1513–1540: .ie-warnings,
  * .ie-warnings-list, the narrow-window media query) and are ported
  * here — they style #edit-dialog's markup. The `.ps-input`,
@@ -273,10 +277,10 @@
 }
 
 /* Preview (D-15): sanitized renderer output + non-blocking warnings.
-   The same markdown styles serve the file-preview modal body (.fp-body)
-   — its own section stays T-366's, see the file header. */
-.ie-preview,
-.fp-body {
+   The file-preview modal body (T-359) is MarkdownPreview's own
+   `.ie-preview` root — the mock-up's `fp-body` twin class retired
+   with the T-366 block renderer it styled. */
+.ie-preview {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
@@ -286,44 +290,44 @@
   padding: 10px 14px;
 }
 
-:is(.ie-preview, .fp-body) p {
+.ie-preview p {
   margin: 0 0 8px;
 }
 
-:is(.ie-preview, .fp-body) h2,
-:is(.ie-preview, .fp-body) h3,
-:is(.ie-preview, .fp-body) h4,
-:is(.ie-preview, .fp-body) h5,
-:is(.ie-preview, .fp-body) h6 {
+.ie-preview h2,
+.ie-preview h3,
+.ie-preview h4,
+.ie-preview h5,
+.ie-preview h6 {
   margin: 12px 0 6px;
   line-height: 1.3;
 }
 
-:is(.ie-preview, .fp-body) h2 {
+.ie-preview h2 {
   font-size: 15px;
 }
-:is(.ie-preview, .fp-body) h3 {
+.ie-preview h3 {
   font-size: 14px;
 }
-:is(.ie-preview, .fp-body) h4 {
+.ie-preview h4 {
   font-size: 13px;
 }
-:is(.ie-preview, .fp-body) h5,
-:is(.ie-preview, .fp-body) h6 {
+.ie-preview h5,
+.ie-preview h6 {
   font-size: 12.5px;
 }
 
-:is(.ie-preview, .fp-body) ul,
-:is(.ie-preview, .fp-body) ol {
+.ie-preview ul,
+.ie-preview ol {
   margin: 0 0 8px;
   padding-inline-start: 22px;
 }
 
-:is(.ie-preview, .fp-body) li {
+.ie-preview li {
   margin: 2px 0;
 }
 
-:is(.ie-preview, .fp-body) pre {
+.ie-preview pre {
   margin: 0 0 8px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -332,12 +336,12 @@
   overflow-x: auto;
 }
 
-:is(.ie-preview, .fp-body) code {
+.ie-preview code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
 }
 
-:is(.ie-preview, .fp-body) :not(pre) > code {
+.ie-preview :not(pre) > code {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

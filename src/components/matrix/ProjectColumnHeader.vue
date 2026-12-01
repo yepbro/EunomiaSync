@@ -17,8 +17,8 @@
 // stays dormant and the frame's single host renders the layer. The
 // menu's select actions travel through the payload's onSelect seam;
 // the routed ones write (the bulk pair, T-184; the column-order pair,
-// T-179) — "Preview file…" alone keeps the skeleton posture (the
-// preview card's unrouted id).
+// T-179) or read (the file-preview window, T-359 — the app-level
+// registry's 'projects.preview' kind, live with the served id).
 // THE COLUMN BULK PAIR (T-184, §7.4/UI-010/MAIN-007, D-324): the two
 // items' flow is HERE — the header is the flow's owner. The served
 // seam is the optional `projectId` prop (the cell's exact posture):
@@ -30,8 +30,8 @@
 // the ONE MatrixActions object — the send's ids are the confirmed
 // snapshot. Custom cells (replace or extend) enter NO arm (MAIN-007);
 // the outcome is fire-and-forget (the family's quiet posture, D-314
-// P2-5). "Preview file…" keeps the skeleton posture — the preview
-// card's unrouted id.
+// P2-5). "Preview file…" routes through the app dialogs (T-359) —
+// the read window both entry points share.
 // THE COLUMN ORDER (T-179, PRJ-019/020, D-366): the "Move left /
 // Move right" menu pair routes to `header.move`, and the header cell
 // itself is the drag source — native HTML5 drag (no dependency),
@@ -109,6 +109,7 @@ import { injectMatrixActions } from '../../stores/matrix/actions'
 import { matrixUiKey } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
+import { useAppDialogs } from '../ui/app-dialogs'
 import { useDialog } from '../ui/useDialog'
 import { formatDayMonthTime } from '../../date'
 import { isProjectColor } from '../../lib/project-colors'
@@ -160,6 +161,29 @@ if (props.projectId !== undefined && providedUi === undefined) {
   )
 }
 const actions = props.projectId === undefined ? undefined : injectMatrixActions()
+
+// --- The file-preview window seam (T-359, MAIN-033): both entry
+// --- points (the icon, the menu's first item) open the ONE app-level
+// --- 'projects.preview' window over the served id.
+// Live exactly when the served id is carried, like the actions lookup
+// above: `useAppDialogs()` throws outside the App-level provider, so
+// a carried id without it is loud at mount (the bulk arm's wiring
+// rule — never half-inert); bare mounts (no id — the showcases, the
+// specs) run without the provider and stay inert.
+const dialogs = props.projectId === undefined ? undefined : useAppDialogs()
+
+/**
+ * The preview arm: the window is the registry's (App.vue renders the
+ * stack); the id is the payload's whole fact — the window reads its
+ * own preview (the self-contained posture). The promise is
+ * unconsumed: the window resolves itself on close, and a refusal
+ * never leaves this call site (the fetch happens inside the window).
+ */
+const startPreview = (): void => {
+  const projectId = props.projectId
+  if (projectId === undefined || dialogs === undefined) return
+  void dialogs.open('projects.preview', { projectId })
+}
 
 // --- The live column facts (T-176, D-338 reading 1): the served seam
 // --- adopts the projects store's ProjectColumn by id.
@@ -527,13 +551,13 @@ const menuOpen = computed(
 )
 
 /**
- * This card routes ONLY its items: the two bulk ids (T-184), the
+ * This card routes ONLY its items: the preview id (T-359 — the read
+ * window both entry points share), the two bulk ids (T-184), the
  * column-order pair (T-179 — the menu is the drag's keyboard
- * alternative, PRJ-019/020's own sentence). "Preview file…" keeps the
- * skeleton posture — the preview card's unrouted id, never its loud
- * stub through this flow.
+ * alternative, PRJ-019/020's own sentence).
  */
 const onColumnAction = (action: ColumnMenuAction): void => {
+  if (action === 'preview') startPreview()
   if (action === 'assign' || action === 'clear') startColumnBulk(action)
   if (action === 'moveLeft' || action === 'moveRight') {
     const projectId = props.projectId
@@ -664,12 +688,17 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
           />
         </svg>
       </button>
-      <!-- File preview (MAIN-033) — the preview card's behavior. -->
+      <!-- File preview (MAIN-033, T-359): opens the app-level
+           'projects.preview' window over the served id — the same
+           window the "⋮" menu's first item opens (D-203: both entry
+           points stand). Unfed, the click writes nothing (the
+           T-184 posture). -->
       <button
         type="button"
         class="cell-icon proj-preview"
         :title="t('matrix.header.previewFile', { project: view.name })"
         :aria-label="t('matrix.header.previewFile', { project: view.name })"
+        @click="startPreview()"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
