@@ -10,8 +10,9 @@
 //    or a stamp before any read would claim facts nobody served,
 //    D-339 reading 3), the counter's lockstep with the world's dirty
 //    set through the catalog's THREE plural forms (0 | 1 | n —
-//    MAIN-026's singular/plural wording; the badge stays the raw
-//    decorative number, reading 7), the stamp rendering the store's
+//    MAIN-026's singular/plural wording; the badge renders the same
+//    locale-formatted number the words interpolate — reading 7,
+//    T-437's T-181 chip parity), the stamp rendering the store's
 //    display form (mapped through src/date — the wiring pin; the
 //    form's own contract is date/index.spec's and mappers.spec's),
 //    and the partial arm: "Last attempt: partial" REPLACES the stamp
@@ -297,12 +298,13 @@ describe('SyncPanel facts (MAIN-024/026/027)', () => {
     expect(wrapper.find('.sync-last').exists()).toBe(false)
   })
 
-  it('counter: 2 dirty projects — plural words and the raw badge', async () => {
+  it('counter: 2 dirty projects — plural words and the badge beside them', async () => {
     stageDirty(2)
     const wrapper = await mountPanel()
     expect(counterTextOf(wrapper)).toContain('2 projects with unsynced changes')
-    // The badge is the raw decorative number (reading 7); the words
-    // beside it carry the information.
+    // The badge is the decorative number (reading 7) in the locale's
+    // form — at these small counts the same digits; the words beside
+    // it carry the information.
     expect(wrapper.find('.sync-counter .badge').text()).toBe('2')
   })
 
@@ -319,6 +321,23 @@ describe('SyncPanel facts (MAIN-024/026/027)', () => {
     const wrapper = await mountPanel()
     expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')
     expect(wrapper.find('.sync-counter .badge').text()).toBe('0')
+  })
+
+  it('counter: the badge renders the LOCALE-formatted number — the same n() the words use (T-437)', async () => {
+    // A 4+ digit world: the raw number ('1234') and its locale form
+    // ('1,234') differ — the falsifiable arm, the T-181 chip pin's
+    // shape (AppToolbar.spec's 1234 arm). The staged world rides the
+    // REAL load path (resetMockState + stageDirty — the bigger-profile
+    // per-test reset the gate test uses), so the store's own count
+    // feeds the badge.
+    resetMockState({ ...PROFILE, projects: 1235, archivedProjects: 1 })
+    stageDirty(1234)
+    const wrapper = await mountPanel()
+    expect(wrapper.find('.sync-counter .badge').text()).toBe('1,234')
+    // The words interpolate the same n(): the plural form carries the
+    // locale-formatted count, so the badge and the words cannot
+    // disagree at 4+ digits (the chip parity).
+    expect(counterTextOf(wrapper)).toContain('1,234 projects with unsynced changes')
   })
 
   it('stamp: the store display form with the zone, not the raw instant', async () => {

@@ -28,9 +28,13 @@
 //   moves the derived time back in (the D-339 reading 1 XOR slot).
 // - The unsynced-changes counter (MAIN-024/026): the store's
 //   dirty-row count — the pill and the "Unsynced changes" dialog are
-//   the same number by construction. The badge is the raw count
-//   (decorative); the words render the catalog's three plural forms
-//   with the count interpolated through `n()` (D-339 reading 7). The
+//   the same number by construction. The badge is the count through
+//   the locale's `n()` (decorative; T-437 — the T-181 chip parity, so
+//   badge and words cannot disagree at 4+ digits; T-437 supersedes
+//   D-339 reading 7's raw-badge clause — the record's correction is a
+//   follow-up); the words render the catalog's three plural forms
+//   with the count interpolated through `n()` (D-339 reading 7, the
+//   words clause this card keeps). The
 //   click opens T-200's live dialog (the window is this panel's
 //   local owner per the T-149 owner rule; reading 3: it opens
 //   mid-run too, the spec's unconditional sentence over the demo's
@@ -211,6 +215,15 @@ const showStamp = computed(
  * the projects region's error surface owns the story).
  */
 const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.joinFailed)
+
+/**
+ * The badge's number (T-437, the T-181 chip idiom — the Show hidden
+ * chip's round-1 P3-1 fix): the store's count through the locale's
+ * `n()`, composed once — the badge and the words (whose `{count}`
+ * rides the same `n()` inside the plural form) cannot disagree at 4+
+ * digits.
+ */
+const dirtyCountText = computed(() => n(sync.dirtyCount))
 </script>
 
 <template>
@@ -258,8 +271,9 @@ const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.join
     <span class="spacer"></span>
 
     <!-- The unsynced-changes counter (MAIN-024/026, reading 7): the
-         badge is the raw count, the words the catalog's plural forms.
-         The click opens the live "Unsynced changes" dialog (T-200,
+         badge is the locale-formatted count (the same `n()` the words
+         interpolate), the words the catalog's plural forms. The click
+         opens the live "Unsynced changes" dialog (T-200,
          MAIN-026; reading 3 — it opens mid-run too, the spec's
          unconditional sentence over the demo's gate). -->
     <button
@@ -269,7 +283,7 @@ const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.join
       :title="t('sync.counterTitle')"
       @click="openUnsynced()"
     >
-      <span class="badge" aria-hidden="true">{{ sync.dirtyCount }}</span>
+      <span class="badge" aria-hidden="true">{{ dirtyCountText }}</span>
       <span>{{ t('sync.counter', { count: n(sync.dirtyCount) }, sync.dirtyCount) }}</span>
     </button>
   </footer>
