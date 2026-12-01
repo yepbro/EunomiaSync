@@ -7,8 +7,12 @@
 // ONLY these view-models — raw wire shapes never leak past this module,
 // and no field the wire does not serve is fabricated here (the demo
 // fields of the UI's full `Project` model — description, path, scheme,
-// baseFile, runs — belong to the project-settings read surface, a
-// future card's).
+// baseFile, runs — never appear in a column). The read for an
+// ARBITRARY project's settings EXISTS on the wire since T-382
+// (`project_get`, D-293 — the prefill field set); what still waits is
+// only its CALLER: the column-header pencil's payload construction,
+// whose call site sits in the matrix header / App.vue (the recorded
+// follow-up, D-304 reading 6).
 //
 // Timestamps: the display stamp is formatted HERE and only through
 // src/date (`formatDateTime`, UI-020's local time with the zone) — no
