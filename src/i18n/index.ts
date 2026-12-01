@@ -34,9 +34,10 @@
 // `eunomia/no-raw-ui-text` ESLint rule (see `./no-raw-ui-text.ts` and
 // eslint.config.js) — every UI string goes through a key here. Key
 // typos are caught on two independent gates: the catalog-coverage test
-// in `./i18n.spec.ts` checks every `t('…')` LITERAL in `.vue` files
-// against the MERGED catalog this module builds, and the `CatalogKey`
-// type below turns any TABLE-passed key (`t(table[member])`, invisible
+// in `./i18n.spec.ts` checks every `t('…')` LITERAL and every static
+// `context-key="…"` ATTRIBUTE literal in `.vue` files against the
+// MERGED catalog this module builds, and the `CatalogKey` type below
+// turns any TABLE-passed key (`t(table[member])`, invisible
 // to a literal scan) into a `vue-tsc` error when it does not exist.
 // The `MessageSchema` generic feeds vue-i18n's key AUTOCOMPLETE only —
 // its `t()` accepts any string, so the generic alone rejects nothing.

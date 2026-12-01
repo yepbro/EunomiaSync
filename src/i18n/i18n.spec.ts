@@ -49,6 +49,29 @@ describe('i18n message catalog (en)', () => {
 // `t('…')` is caught by this scan either way.
 const T_CALL_LITERAL = /\bt\(\s*(['"])([^'"\n]+)\1/g
 
+// The same blind spot in attribute form: AppErrorAlert's `contextKey`
+// prop carries a catalog key (`context-key="…"` in templates — the
+// error-context line under the alert), and the prop is typed plain
+// `string`, not `CatalogKey`, so vue-tsc cannot reject a typo there.
+// The scan lifts the attribute's string literal with the same
+// raw-source pass (comments stripped first) and checks it against the
+// catalog. The lookbehind keeps non-literal forms out:
+// `:context-key="expr"` / `v-bind:context-key="expr"` carry an
+// expression, not a key literal, and `data-context-key` is a different
+// attribute — matching either would flag non-keys as missing.
+// Expression-valued bindings stay the same accepted false-negative
+// class as the `t()` scan above; every context-key site in the tree
+// today is a static literal (grep-verified, T-441). One more accepted
+// false negative, review round 1 (T-441): the camelCase prop spelling
+// `contextKey="…"` is a legal attribute (Vue's compiler preserves the
+// name, the runtime camelizes it into the prop) and the scan sees only
+// the kebab spelling — repo style is kebab (`vue/attribute-hyphenation`
+// warns) and no such site exists (grep-verified); extending the regex
+// to the camelCase form is not possible without a parser (inside
+// `<script setup>` `contextKey` is an ordinary identifier), so a
+// dynamic `:context-key` binding stays the general escape hatch.
+const CONTEXT_KEY_ATTR = /(?<![\w:.-])context-key\s*=\s*(['"])([^'"\n]+)\1/g
+
 /** Line/block/HTML comments, where a `t('…')` mention is not a usage. */
 const COMMENTS = /<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm
 
@@ -60,11 +83,20 @@ const VUE_SOURCES: Record<string, string> = import.meta.glob('../**/*.vue', {
   eager: true,
 })
 
-function tLiteralsIn(source: string): string[] {
+// Both literal patterns capture the key as match group 2.
+function literalsIn(source: string, pattern: RegExp): string[] {
   const keys: string[] = []
   const withoutComments = source.replace(COMMENTS, '')
-  for (const match of withoutComments.matchAll(T_CALL_LITERAL)) keys.push(match[2])
+  for (const match of withoutComments.matchAll(pattern)) keys.push(match[2])
   return keys
+}
+
+function tLiteralsIn(source: string): string[] {
+  return literalsIn(source, T_CALL_LITERAL)
+}
+
+function contextKeyLiteralsIn(source: string): string[] {
+  return literalsIn(source, CONTEXT_KEY_ATTR)
 }
 
 describe('catalog coverage (every t() literal in .vue templates exists)', () => {
@@ -82,5 +114,44 @@ describe('catalog coverage (every t() literal in .vue templates exists)', () => 
       }
     }
     expect(missing).toEqual([])
+  })
+})
+
+describe('catalog coverage (every context-key literal in .vue templates exists)', () => {
+  it('scans the .vue templates and finds at least one context-key literal', () => {
+    const keys = Object.values(VUE_SOURCES).flatMap((source) => contextKeyLiteralsIn(source))
+    expect(keys.length).toBeGreaterThan(0)
+  })
+
+  it('resolves every context-key literal against the catalog', () => {
+    const missing: string[] = []
+    for (const [file, source] of Object.entries(VUE_SOURCES)) {
+      for (const key of contextKeyLiteralsIn(source)) {
+        if (!te(key)) missing.push(`${key} (used in ${file})`)
+      }
+    }
+    expect(missing).toEqual([])
+  })
+
+  // Falsifiability pin: a planted nonexistent key in a fixture source
+  // must be extracted by the scan AND rejected by the same catalog
+  // oracle the coverage loop applies — a break in either the regex or
+  // the oracle turns this test red.
+  it('flags a planted nonexistent context-key (mutation pin)', () => {
+    const planted = '<AppErrorAlert :error="e" context-key="test.plantedTypo" />'
+    const keys = contextKeyLiteralsIn(planted)
+    expect(keys).toEqual(['test.plantedTypo'])
+    expect(keys.filter((key) => !te(key))).toEqual(['test.plantedTypo'])
+  })
+
+  // Dynamic bindings carry an expression, not a key literal: they must
+  // not be flagged (the lookbehind excludes them from the scan), and
+  // the same holds for the explicit v-bind spelling and for the
+  // different `data-context-key` attribute.
+  it('ignores expression-valued context-key bindings', () => {
+    const dynamic = '<AppErrorAlert :error="e" :context-key="expr" />'
+    expect(contextKeyLiteralsIn(dynamic)).toEqual([])
+    expect(contextKeyLiteralsIn('<A v-bind:context-key="expr" />')).toEqual([])
+    expect(contextKeyLiteralsIn('<A data-context-key="x" />')).toEqual([])
   })
 })
