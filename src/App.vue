@@ -277,12 +277,13 @@ const openCreateInstruction = (): void => createDialog.show(undefined)
 
 // The Settings window (T-206, DEF-001…005): the same shell-local
 // owner posture (the T-149 owner rule — the ActivityDialog/Help
-// precedent). The §11.3 Ctrl/Cmd+, row lands here (the row is
-// UNGATED: it opens on top of an open dialog, the spec's own
-// sentence); the toolbar's Settings button stays inert — its file is
-// the t-180 frozen zone, its wiring is that owner's follow-up. The
-// window is self-contained (the void payload): it loads the settings
-// store on mount and applies every control change (D-317 reading 1).
+// precedent). Both entries land here: the §11.3
+// Ctrl/Cmd+, row (UNGATED: it opens on top of an open dialog, the
+// spec's own sentence) and the toolbar's Settings button (its wire
+// is T-435 — the D-317 forced-deviation follow-up; one handler, this
+// seam). The window is self-contained (the void payload): it loads
+// the settings store on mount and applies every control change
+// (D-317 reading 1).
 const settingsDialog = useDialog<void, AppSettingsResult>()
 const openSettings = (): void => settingsDialog.show(undefined)
 
@@ -630,6 +631,7 @@ watch(library, (rows) => {
       :selected-count="selectedCount"
       @add-project="startAddEntry"
       @open-activity="openActivity"
+      @open-settings="openSettings"
       @open-help="openHelp"
       @new-instruction="openCreateInstruction"
       @bulk-assign="startBulkAssign"

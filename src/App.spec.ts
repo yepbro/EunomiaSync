@@ -622,6 +622,54 @@ describe('App — the Help window opens from F1 and the toolbar (T-214)', () => 
   })
 })
 
+// The Settings window's toolbar seam (T-435, the D-317 forced-
+// deviation follow-up): the §11.3 Ctrl/Cmd+, row's dispatch is
+// useShortcuts.spec.ts's pin (the table's home); the SHELL wiring —
+// the toolbar button's emit reaches the same openSettings handler and
+// the window mounts with its opening read — is the feature's only
+// road to the user (the T-213 shell-pin idiom).
+describe('App — the Settings window opens from the toolbar (T-435)', () => {
+  const attached: VueWrapper[] = []
+
+  afterEach(() => {
+    for (const shell of attached.splice(0)) shell.unmount()
+  })
+
+  it('the Settings button opens the live window and its read lands', async () => {
+    const shell = await mountApp({ attach: true })
+    attached.push(shell)
+    expect(shell.find('.set-body').exists(), 'the window must not be open before the click').toBe(
+      false,
+    )
+    const settings = shell
+      .findAll('header.toolbar button')
+      .find((button) => button.attributes('aria-label') === 'Settings')
+    expect(settings, 'the toolbar Settings button must exist').toBeDefined()
+    await settings!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    // The window mounted and served its opening read over the mock:
+    // the envelope is up and the drafts seeded (the loading hint
+    // retired — the D-317 self-contained posture's read-on-mount).
+    expect(shell.get('h2').text()).toBe('Settings')
+    expect(shell.find('.set-body').exists()).toBe(true)
+    // The drafts seeded: the window's sections render over the
+    // opening read (the settings spec's own idiom — round-1 P3-4).
+    expect(shell.find('.set-body > .ps-section').exists()).toBe(true)
+    expect(shell.get('.set-loading').attributes('hidden')).toBeDefined()
+    expect(shell.get('.set-status').text()).toContain('applied immediately')
+  })
+
+  it('the toolbar wire is the ONE shared openSettings seam (the source pin, round-1 P3-3)', () => {
+    const source = APP_SOURCES['./App.vue']
+    expect(source, 'App.vue must be in the raw scan').toBeDefined()
+    // Exactly one binding, and it names the shared handler — a forked
+    // second settings seam or a renamed handler reddens this.
+    const hits = source!.match(/@open-settings="openSettings"/g) ?? []
+    expect(hits).toHaveLength(1)
+  })
+})
+
 // The §11.3 Run sync row's shell seam (T-199): the row's combo-table
 // pin lives in useShortcuts.spec.ts (the table's home); the SHELL
 // wiring — the dispatch reaches the sync panel's exposed `run()` and a

@@ -11,10 +11,13 @@
 // shell owns the flow), the Activity button emits `open-activity`
 // (T-213), since T-214 the "?" button emits `open-help` (the shell
 // owns the window — the UI-001 entry; F1 is the §11.3 second
-// entry, the same shell binding), and since T-185 the "+ New
+// entry, the same shell binding), since T-185 the "+ New
 // instruction" button emits `new-instruction` (the shell owns the
 // create window — the UI-012/§11.3 entry; Ctrl/Cmd+N is the §11.3
-// second entry, the same shell binding). Since T-151 the search input
+// second entry, the same shell binding), and since T-435 the
+// Settings button emits `open-settings` (the shell owns T-206's
+// window, D-317 — the §11.3 Ctrl/Cmd+, row is the second entry, the
+// same shell binding). Since T-151 the search input
 // exposes its focus (`focusSearch`, the §11.3 Ctrl/Cmd+F seam — the
 // shell's shortcut layer focuses this real input). Since T-180/D-316
 // the search input and the project filter are LIVE over the matrix's
@@ -45,13 +48,16 @@ const props = defineProps<{
   readonly selectedCount: number
 }>()
 
-// The wired controls (T-157, T-213, T-214, T-185): "+ Add project"
-// emits (the shell owns the manual-add flow — the pick, the command,
-// the offers), the Activity button emits `open-activity` and the "?"
-// Help button emits `open-help` (the shell owns those windows' dialog
-// state — the T-149 owner rule, D-302 reading 1 / D-306 reading 1),
-// and "+ New instruction" emits `new-instruction` (the shell owns the
-// create window the same way — T-185, D-309 reading 10). The search
+// The wired controls (T-157, T-213, T-214, T-185, T-435): "+ Add
+// project" emits (the shell owns the manual-add flow — the pick, the
+// command, the offers), the Activity button emits `open-activity`,
+// the "?" Help button emits `open-help` (the shell owns those
+// windows' dialog state — the T-149 owner rule, D-302 reading 1 /
+// D-306 reading 1), the Settings button emits `open-settings` (the
+// same owner posture over T-206's window, D-317 — the button's wire
+// is the D-317 forced-deviation follow-up), and "+ New instruction"
+// emits `new-instruction` (the shell owns the create window the same
+// way — T-185, D-309 reading 10). The search
 // input exposes its focus for the shell's shortcut layer (T-151) and,
 // since T-180/D-316, binds the owner's `searchQuery` — the filtering
 // behavior landed with that card. The filter select binds the owner's
@@ -62,6 +68,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'add-project': []
   'open-activity': []
+  'open-settings': []
   'open-help': []
   'new-instruction': []
   'bulk-assign': []
@@ -239,9 +246,10 @@ const hiddenCountText = computed(() =>
     <!-- Activity (§7.7 UI row) and Settings (DEF-001…004): icon ghost
          buttons in the right cluster, per the spec toolbar sketch.
          Icon-only keeps the cluster inside the UI-001 minimum width of
-         960px. The other Settings entry point is Ctrl/Cmd + , (§11.3) —
-         that row is an unserved seam pending the settings window card
-         (D-288): the combo dispatches nothing today. -->
+         960px. Both Settings entries land in the shell's window owner:
+         this button (its wire is T-435 — the D-317 forced-deviation
+         follow-up) and the §11.3 Ctrl/Cmd + , row; the window went
+         live with T-206 (D-317). -->
     <button
       type="button"
       class="btn btn-ghost btn-icon"
@@ -261,6 +269,7 @@ const hiddenCountText = computed(() =>
       class="btn btn-ghost btn-icon"
       :title="t('shell.toolbar.settingsTitle')"
       :aria-label="t('shell.toolbar.settingsLabel')"
+      @click="emit('open-settings')"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path

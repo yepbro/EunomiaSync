@@ -268,3 +268,21 @@ describe('AppToolbar: the selection cluster (T-183, D-347)', () => {
     expect(wrapper.emitted('bulk-assign')![0]).toEqual([])
   })
 })
+
+// The Settings button's emit (T-435, the D-317 forced-deviation
+// follow-up): the Activity button's idiom — the click emits, the
+// shell owns the window (App.vue's openSettings seam, the same entry
+// the §11.3 Ctrl/Cmd+, row dispatches to). The mounted-shell pin —
+// the click opens the live window — lives in App.spec.ts.
+describe('AppToolbar: the Settings button (T-435)', () => {
+  it('the Settings click emits open-settings — the shell owns the window (the entry pin)', async () => {
+    const wrapper = mountToolbar([project('alpha')])
+    const settings = wrapper
+      .findAll('button')
+      .find((button) => button.attributes('aria-label') === 'Settings')
+    expect(settings, 'the toolbar Settings button must exist').toBeDefined()
+    await settings!.trigger('click')
+    expect(wrapper.emitted('open-settings')).toHaveLength(1)
+    expect(wrapper.emitted('open-settings')![0]).toEqual([])
+  })
+})

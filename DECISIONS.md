@@ -47686,7 +47686,8 @@ Readings (each a Rule-1 resolution, stated before the code):
   from it, never from the DEV seed"; this card is that converting
   card for the window level. The toolbar's Settings button stays
   inert: its file is the t-180 frozen zone, its emit-and-wire is a
-  follow-up for that file's owner (recorded, not done here).
+  follow-up for that file's owner (recorded, not done here;
+  resolved: T-435/D-391 — the emit-and-wire landed).
 - **The Defaults section mounts the M3 SHARED block; no second
   copy, no widening.** The section renders SchemeFields.vue
   (T-161/D-304) — the 2026-11-26 architecture review's M3 ruling —
@@ -63386,3 +63387,39 @@ paragraph. The S1–S11 entries' own Landed/Pending lines are outside
 its zone; the recorded stale locations there (S3a's level-surface
 wording, superseded by T-197/D-385) stay the freeze owner's, as
 D-385 already ruled.
+
+### D-391 — T-435: the toolbar's Settings button goes live — the Activity button's emit idiom over the ONE openSettings seam (the D-317 forced-deviation follow-up), the lying "unserved seam" comments re-truthed — 2026-12-01
+
+Problem: D-317 landed the Settings window (T-206) with the toolbar's
+Settings button left inert — its file was the t-180 frozen zone, and
+rule 10's forced deviation recorded the emit-and-wire as that file
+owner's follow-up. Two documents lied by then (rule 11): the button's
+own toolbar comment claimed the §11.3 Ctrl/Cmd+, row was "an unserved
+seam pending the settings window card (D-288)" — the window had gone
+live and the combo dispatched to App.vue's `openSettings` — and
+App.vue's owner comment claimed the button "stays inert".
+
+Solution: the follow-up lands as the Activity button's idiom in the
+same file — the button emits `open-settings` (the typed emit beside
+`open-activity`), and App.vue's template binds the listener to the
+EXISTING `openSettings` seam (the same handler the §11.3 combo row
+dispatches to, D-317 reading 1's shell-local owner): one entry point,
+no second seam grown. All three comments are re-truthed: the toolbar
+comment (both entries land in the shell's window owner; the window
+went live with T-206/D-317), the wired-controls list and the App.vue
+owner comment. No locale keys (the button's labels existed), no
+dependencies, frozen zones untouched. Pins (rule 4): the component
+pin — the Settings click emits `open-settings` (AppToolbar.spec.ts,
+the bulk-assign idiom); the mounted-shell pin — the click opens the
+live window over its opening read (App.spec.ts, the T-213 shell-pin
+idiom). Mutation check: unwiring the template listener reddens the
+mounted-shell pin; stripping the `@click` reddens the component pin.
+
+Review round 1 (deepseek-v4.1-flash: approve-with-nits, no P0–P2)
+folded four P3s into the amended commit: the file header's
+wired-controls enumeration gained the Settings clause (P3-1), D-317's
+superseded sentence gained the in-place resolution pointer, the
+D-389 pattern (P3-2), the ONE-seam property got the APP_SOURCES
+source-scan pin — exactly one `@open-settings="openSettings"` binding
+(P3-3) — and the shell pin's seed claim got the settings spec's own
+`.ps-section` idiom (P3-4).
