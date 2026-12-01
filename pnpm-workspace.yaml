@@ -19,6 +19,21 @@
 # carries minimatch 11.0.9 only.) No `glob>minimatch` entry is needed:
 # glob 14 depends on minimatch ^11 itself. Removable once js-beautify and
 # editorconfig declare the patched majors.
+#
+# cross-spawn, version-scoped (CI 46588833821, D-378): the floor over
+# GHSA-ghv9-86vm-4v8m ("command injection on Windows when spawning
+# batch files", vulnerable >=7.0.0 <7.1.0, patched >=7.1.0) — the 19
+# audit paths are all dev-side, every one through eslint's chain; no
+# production code spawns through it. The consumers' ranges already
+# admit the patched line (eslint 10.15.0 declares ^7.0.6): the
+# vulnerable 7.0.6 was the STALE LOCK's resolution, so a plain lock
+# refresh lands 7.1.x — the floor's job is keeping every FUTURE
+# resolution inside the advisory's vulnerable range off the tree,
+# which is what the CI audit gate demands (the rule-9 exception: a
+# security patch of a transitive dev dependency, not a dependency
+# decision). Removable once a lock refresh demonstrably holds the
+# patched line without the rule (or eslint declares ^7.1.0 itself).
 overrides:
   'js-beautify>glob': '^14.0.2'
   'editorconfig>minimatch': '^11.0.1'
+  'cross-spawn@>=7.0.0 <7.1.0': '^7.1.0'
