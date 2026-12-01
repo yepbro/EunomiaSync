@@ -28,20 +28,21 @@
 //
 // The events seams: `src/ipc` serves commands only — one `ipc.events`
 // serving both backends is the facade task's recorded line (the
-// D-112 follow-up). This domain has THREE event sources, so the store
-// takes THREE seams as parameters (the T-153 idiom, one per source):
-// `SyncProgressEvents` (sync://progress — the mock bus's accessor
-// exists, no runtime source: the emitting backend is the Rust
-// pipeline's), `DirtyEvents` (state://dirty — T-101's event is
-// generated and registered but has no mock accessor yet, the T-261
-// card), and `CloseConfirmationEvents` (sync://close-confirmation —
-// the mock bus's accessor exists, no runtime source: the emitting
+// D-112 follow-up; T-417's card). This domain has THREE event
+// sources, so the store takes THREE seams as parameters (the T-153
+// idiom, one per source): `SyncProgressEvents` (sync://progress — the
+// mock bus's accessor exists, no runtime source: the emitting backend
+// is the Rust pipeline's), `DirtyEvents` (state://dirty — T-101's
+// event is generated and registered but has no mock accessor: the
+// D-298 mock mirrors closed without a dirty source, deliberately —
+// the source stays with the dirty family's own card, D-121's
+// lineage), and `CloseConfirmationEvents` (sync://close-confirmation
+// — the mock bus's accessor exists, no runtime source: the emitting
 // backend is the close interception, D-219; T-205/D-369). The app
-// passes the real-backend seams once the facade lands
-// `ipc.events`; the tests pass the mock bus's accessor and a hand-
-// rolled typed bus respectively. The store itself imports no bindings
-// and no mock module (the mock layer must stay out of the production
-// bundle).
+// passes the real-backend seams once the facade lands `ipc.events`;
+// the tests pass the mock bus's accessor and a hand-rolled typed bus
+// respectively. The store itself imports no bindings and no mock
+// module (the mock layer must stay out of the production bundle).
 //
 // The dirty rows cross stores: the dirty id set is THIS store's (the
 // event diffs fold into it), but the rows are the set JOINED with the
@@ -126,8 +127,10 @@ export type SyncProgressEvents = {
 
 /**
  * The `state://dirty` subscription, as the store consumes it — the
- * same minimal shape (no mock accessor exists yet, the T-261 card;
- * tests hand-roll a typed bus with the same payload type).
+ * same minimal shape (no mock accessor exists: the D-298 mock mirrors
+ * closed without a dirty source, deliberately — the source stays with
+ * the dirty family's own card; tests hand-roll a typed bus with the
+ * same payload type).
  */
 export type DirtyEvents = {
   readonly onDirtyChange: (listener: (payload: DirtyEventWire) => void) => () => void

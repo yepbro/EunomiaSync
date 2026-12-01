@@ -5,9 +5,11 @@
 // (the T-153 idiom): `sync://progress` through the real mock bus's
 // accessor (the accessor exists, no runtime source emits — the
 // audit's recorded posture), `state://dirty` through a hand-rolled
-// strictly-typed bus over the SAME payload type (no mock accessor yet
-// — the T-261 card; the events module's own documented pattern for
-// source-less events), and `sync://close-confirmation` (T-205/D-369)
+// strictly-typed bus over the SAME payload type (no mock accessor
+// exists — the D-298 mock mirrors closed without a dirty source,
+// deliberately, and the source stays with the dirty family's own
+// card; the events module's own documented pattern for source-less
+// events), and `sync://close-confirmation` (T-205/D-369)
 // through the real mock bus's accessor (the accessor exists, no
 // runtime source: the emitting backend is the close interception,
 // D-219).
