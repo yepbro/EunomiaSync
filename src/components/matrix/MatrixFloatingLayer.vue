@@ -8,12 +8,14 @@
 // floating.ts), so the box stays glued to its trigger (the card's
 // acceptance: the layer stays attached to its trigger on scroll).
 //
-// THE PARALLEL CARDS' SEAM (D-294 reading 7): the 'tooltip' kind has
-// no branch here yet — its renderer lands with T-187 (MAIN-006's
-// delay/hover/focus wiring is that card's; a tooltip branch built now
-// would be an unpositioned div); T-169 may re-provide a scoped owner
-// and re-host this component; T-184/T-355 feed payloads through
-// open(), not through this file.
+// THE PARALLEL CARDS' SEAM (D-294 reading 7): the 'tooltip' kind's
+// renderer is T-187's branch below — the mounted box
+// (InstructionTextTooltip) positions itself from the live anchor and
+// fetches its own text when the payload carries the served id (the
+// T-355 posture); MAIN-006's delay/hover/focus wiring is the opening
+// ROW's. T-169 may re-provide a scoped owner and re-host this
+// component; T-184/T-355 feed payloads through open(), not through
+// this file.
 //
 // BARE-MOUNT FALLBACK (D-294 reading 3): without a provider this
 // component injects the same module singleton, so a cell or header
@@ -33,6 +35,7 @@
 // handle only the scroll/resize policies.
 import { computed, inject } from 'vue'
 import ColumnMenu from './ColumnMenu.vue'
+import InstructionTextTooltip from './InstructionTextTooltip.vue'
 import VariantPopover from './VariantPopover.vue'
 import { FloatingLayerKey, useFloatingLayer, type ColumnMenuAction } from './floating'
 
@@ -69,6 +72,20 @@ const onMenuSelect = (action: ColumnMenuAction): void => {
     @select="onMenuSelect"
     @close="(trigger) => owner.close(trigger)"
   />
-  <!-- The 'tooltip' branch is T-187's (the comment above): a tooltip
-       state cannot exist until that card opens one. -->
+  <!-- The 'tooltip' branch (T-187, MAIN-006): the one reusable box,
+       remounted per open (the seq key — each open re-runs the box's
+       own variant_get read, the T-355 posture). No dismissal wiring
+       here: the tooltip kind's scroll/resize close is the OWNER's
+       own policy (floating.ts CLOSE_POLICIES); Escape and the
+       mouse/focus leaves are the opening row's armed triggers, and
+       their close names the layer's trigger for the owner's
+       stale-dismiss guard. -->
+  <InstructionTextTooltip
+    v-else-if="current !== null && current.kind === 'tooltip'"
+    :key="current.seq"
+    :text="current.text"
+    :variant-id="current.variantId"
+    :anchor="current.anchor"
+    :open="true"
+  />
 </template>

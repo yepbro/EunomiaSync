@@ -54,12 +54,22 @@
 // leaves the row and the count untouched, the surface is the recorded
 // follow-up's. The confirmed id snapshots at ask time
 // (confirm-what-you-saw — the header's pendingBulk posture).
-import { computed, type CSSProperties, watch } from 'vue'
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  ref,
+  watch,
+  type CSSProperties,
+  useTemplateRef,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 import MatrixCell from './MatrixCell.vue'
+import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
 import HideInstructionDialog from './HideInstructionDialog.vue'
 import type { HideInstructionResult } from './HideInstructionDialog.vue'
 import { injectMatrixActions } from '../../stores/matrix/actions'
+import { FloatingLayerKey, useFloatingLayer } from './floating'
 import { useDialog } from '../ui/useDialog'
 import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
@@ -251,6 +261,152 @@ watch(
     void rowActions.row.hide(id)
   },
 )
+
+// --- The edit pencil (T-187, MAIN-006 "the icon next to the name
+// --- opens the editor"): the row.openEditor send through the ONE
+// --- actions object — live exactly when the row carries the served
+// --- id (the eye's exact T-182 seam; the seed rows' pencil renders
+// --- but stays inert — the D-334 unfed-seam posture, the demo
+// --- world's markup unchanged).
+const onEditClick = (): void => {
+  // The reading posture ends at the click on EVERY arm: a pending
+  // request dies and an open tooltip closes — the pencil's focus
+  // (focusin fires before activation) armed one, and the editor
+  // opening over a live tooltip would keep a key listener armed
+  // behind the modal. The seam guard comes after the hide.
+  hideTooltip()
+  const id = props.row.id
+  if (id === undefined || rowActions === undefined) return
+  rowActions.row.openEditor(id)
+}
+
+// --- The name tooltip's request arm (T-187, MAIN-006/008): the
+// --- layer rides the ONE floating-layer owner (the cell's exact
+// --- posture — the row holds the REQUEST state only, never layer
+// --- state); the box renders through the single host. ---
+// Bare mounts (no provider — the showcases, the component specs) fall
+// back to the same module singleton and render their own host
+// instance; provided rows render nothing here (the frame's host does).
+const providedLayer = inject(FloatingLayerKey)
+const layer = providedLayer ?? useFloatingLayer()
+const bareHost = providedLayer === undefined
+
+/**
+ * The name cell element — the tooltip layer's trigger. The demo
+ * positions at the CELL's rect (app.js 540–548: the cell's left
+ * edge, below its bottom) and identifies the row by it, so the
+ * anchor fact and the stale-dismiss identity are one element.
+ */
+const nameCell = useTemplateRef<Element>('nameCell')
+
+/** True while THIS row's name cell is the open tooltip's trigger. */
+const tooltipOpen = computed(
+  () =>
+    layer.state.value !== null &&
+    layer.state.value.kind === 'tooltip' &&
+    layer.state.value.trigger === nameCell.value,
+)
+
+/**
+ * The row's main variant id — the served mapping's optional
+ * `mainVariantId` fact, read structurally like MatrixCell's own
+ * in-narrowing (the seed rows carry none; the served rows will —
+ * the payload's variantId is what makes the mounted box read the
+ * main variant's text through `variant_get`, §7.10).
+ */
+const mainVariantId = computed(() =>
+  'mainVariantId' in props.row && typeof props.row.mainVariantId === 'string'
+    ? props.row.mainVariantId
+    : undefined,
+)
+
+/** MAIN-006's literal delay (the demo's TOOLTIP_DELAY_MS, app.js 526). */
+const TOOLTIP_DELAY_MS = 400
+
+/** The pending request's timer — one per row, a re-request
+ *  reschedules (the demo clears before setting, app.js 555–556). */
+let tooltipTimer: ReturnType<typeof setTimeout> | null = null
+const tooltipPending = ref(false)
+
+/** Cancels the pending request (the demo's hideTextTooltip clear half). */
+const cancelTooltipRequest = (): void => {
+  if (tooltipTimer !== null) {
+    clearTimeout(tooltipTimer)
+    tooltipTimer = null
+  }
+  tooltipPending.value = false
+}
+
+/**
+ * Arms the request (mouseenter on the name span, focusin in the name
+ * cell — the demo's two triggers, app.js 549–570: the name span is
+ * not focusable itself, so the keyboard path fires when focus ENTERS
+ * the cell — its edit button is what is tabbable there). An empty
+ * instruction (the text fact null — the demo's missing data-text,
+ * app.js 1964–1968) never requests: MAIN-009 gives it no text
+ * tooltip, and the layer's is_empty arm holds the same verdict
+ * served-side.
+ */
+const requestTooltip = (): void => {
+  const text = props.row.text
+  if (text === null) return
+  cancelTooltipRequest()
+  tooltipPending.value = true
+  tooltipTimer = setTimeout(() => {
+    tooltipTimer = null
+    tooltipPending.value = false
+    const cell = nameCell.value
+    if (cell === null) return
+    layer.open({ kind: 'tooltip', text, variantId: mainVariantId.value }, cell)
+  }, TOOLTIP_DELAY_MS)
+}
+
+/**
+ * Hides (MAIN-006's literal pair — mouse leaving the name span,
+ * focus leaving the name cell): cancels a pending request and closes
+ * the layer this row opened. The close names the layer's trigger —
+ * the owner's stale-dismiss guard ignores it when a later open
+ * already replaced this row's layer (D-294 reading 5).
+ */
+const hideTooltip = (): void => {
+  cancelTooltipRequest()
+  if (tooltipOpen.value) layer.close(nameCell.value)
+}
+
+/**
+ * Escape (MAIN-006's literal): cancels a pending request and closes
+ * the open tooltip layer — WHOSEVER it is, the demo's one global
+ * handler (app.js 576–578): a request armed on this row while
+ * another row's tooltip stands open must not keep that box alive
+ * past the key. Only tooltip layers answer here — a popover or a
+ * menu carries its own Escape dismissal wiring (the shared
+ * dismissal helper).
+ */
+const onTooltipEscape = (event: KeyboardEvent): void => {
+  if (event.key !== 'Escape') return
+  cancelTooltipRequest()
+  const s = layer.state.value
+  if (s !== null && s.kind === 'tooltip') layer.close(s.trigger)
+}
+
+/**
+ * The Escape listener lives exactly while this row holds a stake — a
+ * pending request or its own open layer — so the virtualized window
+ * carries a one-key listener only for the rows with a live stake
+ * (none otherwise; the demo's one global listener, spread per armed
+ * row). A close through the owner's guard stays safe after another
+ * cause closed the layer — the extra removeEventListener is the
+ * no-op tail.
+ */
+const tooltipStake = computed(() => tooltipPending.value || tooltipOpen.value)
+watch(tooltipStake, (stake) => {
+  if (stake) document.addEventListener('keydown', onTooltipEscape)
+  else document.removeEventListener('keydown', onTooltipEscape)
+})
+onBeforeUnmount(() => {
+  cancelTooltipRequest()
+  document.removeEventListener('keydown', onTooltipEscape)
+})
 </script>
 
 <template>
@@ -269,7 +425,15 @@ watch(
       @change="onSelectChange"
     />
   </div>
-  <div role="rowheader" class="c-name" aria-colindex="2" :style="{ '--depth': row.depth }">
+  <div
+    ref="nameCell"
+    role="rowheader"
+    class="c-name"
+    aria-colindex="2"
+    :style="{ '--depth': row.depth }"
+    @focusin="requestTooltip"
+    @focusout="hideTooltip"
+  >
     <!-- The merged name-wrap (D-307 reading 4): the empty arm's title,
          mark and sr text ride their own conditional pieces; the count
          chip and the LIB-001 facts render on both arms. -->
@@ -278,6 +442,7 @@ watch(
         type="button"
         class="edit-btn"
         :aria-label="t('matrix.row.editInstruction', { name: row.name })"
+        @click="onEditClick"
       ></button>
       <!-- The hide/restore eye (T-182, MAIN-012…014): the demo's own
            slot — immediately after the edit pencil — with the glyph
@@ -309,7 +474,13 @@ watch(
         </svg>
       </button>
       <span v-if="row.text === null" class="empty-mark" aria-hidden="true"></span>
-      <span class="name" :class="{ 'name-empty': row.text === null }">{{ row.name }}</span>
+      <span
+        class="name"
+        :class="{ 'name-empty': row.text === null }"
+        @mouseenter="requestTooltip"
+        @mouseleave="hideTooltip"
+        >{{ row.name }}</span
+      >
       <span v-if="row.text === null" class="visually-hidden">{{ t('matrix.row.emptyMark') }}</span>
       <span
         v-if="variantCount > 0"
@@ -384,4 +555,9 @@ watch(
        header's exact posture). BaseModal is a native top-layer
        <dialog> — the row-fragment mount point is position-safe. -->
   <HideInstructionDialog v-if="hideAsk.open" :dialog="hideAsk" />
+  <!-- The name tooltip's bare-mount host (T-187, D-294 reading 3):
+       without a provider this row renders its own host instance for
+       ITS open tooltip (the cell's exact posture); provided rows
+       render nothing — the frame's single host does. -->
+  <MatrixFloatingLayer v-if="bareHost && tooltipOpen" />
 </template>

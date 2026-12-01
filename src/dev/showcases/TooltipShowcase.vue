@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // DEV showcase (T-364): the instruction text tooltip, visible, fed
-// with a seed instruction's text (MAIN-006). The component takes only
-// `text` and `open` — the 400 ms delay, the hover/focus triggers and
-// the viewport clamping are T-187's, so the showcase shows the box at
-// its natural position.
+// with a seed instruction's text (MAIN-006). The bare form — only
+// `text` and `open` — renders the box at its natural position: the
+// `anchor` prop is what positions it (T-187's wiring feeds the live
+// one), so without it the showcase shows the unpositioned box.
 import { useI18n } from 'vue-i18n'
 import InstructionTextTooltip from '../../components/matrix/InstructionTextTooltip.vue'
 import { library } from '../seed'

@@ -63423,3 +63423,271 @@ D-389 pattern (P3-2), the ONE-seam property got the APP_SOURCES
 source-scan pin — exactly one `@open-settings="openSettings"` binding
 (P3-3) — and the shell pin's seed claim got the settings spec's own
 `.ps-section` idiom (P3-4).
+
+### D-393 — T-187: the name tooltip rides the ONE floating-layer owner as its third renderer branch, the mounted box reads the main variant through `variant_get`, and the row's edit pencil sends `row.openEditor` (the stub replaced out-of-zone, recorded) — 2026-12-01
+
+Problem: MAIN-006/008/009 needed behavior and data only — the edit
+pencil's send, the 400 ms delayed text tooltip with its trigger and
+hide set, and the empty instruction's no-tooltip arm — but the three
+facts split across seams the card had to place: who holds the 400 ms
+timer (the row's request arm, or the owner?), where the served text
+comes from (`library_get` serves no content, D-187; the tree's `text`
+fact is the seed's empty-main marker), and what to do about
+`row.openEditor` — a throwing stub in src/stores/matrix/actions.ts,
+whose own module contract says the stub is replaced "in the same
+change that first calls it", while the card's zone froze src/stores/**.
+
+Sources: card T-187; architecture review H2 (the single floating-layer
+owner, T-368/D-294); spec MAIN-006, MAIN-008, MAIN-009, §7.10's
+`variant_get` paragraph (the tooltip reads the instruction's main
+variant, the one a row is guaranteed to have, DB-010; "first 600
+characters, 400 ms delay" is the UI's own clamp); demo facts
+docs/prototype/app.js 516–579 (the tooltip mechanics), 1964–1968 (the
+empty main's missing data-text); MatrixCell.vue's in-narrowing and
+open() posture; T-355's mounted-layer fetch (VariantPopover.vue);
+D-294 readings 1–7; D-334 (the unfed-seam posture); D-308/D-310 (the
+fetch-own-facts and loaded-fact postures); the rule-10 forced-deviation
+record below.
+
+1. **The row is the request arm, the owner stays the only layer
+   state.** MatrixInstructionRow holds the 400 ms timer, the name-span
+   mouseenter/mouseleave pair and the name-cell focusin/focusout pair
+   (the demo's own two trigger paths — the name span is not focusable,
+   the keyboard path fires when focus ENTERS the cell whose edit
+   button is what is tabbable there) — request state, not layer state:
+   the open() call at the timer's fire hands the layer to the owner
+   exactly like the cell's eye click, and the trigger element is the
+   NAME CELL (the demo positions at the cell's rect, app.js 540–548),
+   so the anchor fact and the stale-dismiss identity are one element.
+   The open() replaces whatever layer stands (the H2 invariant,
+   global), scroll/resize close rides the owner's declared tooltip
+   policies (floating.ts CLOSE_POLICIES, D-294 reading 2 — no new
+   wiring), and the box renders through the single host's third
+   branch, keyed by the owner's seq (each open remounts the box — the
+   D-308 fresh-read posture). Bare mounts fall back to the module
+   singleton and render their own host instance (the cell's exact
+   posture, D-294 reading 3).
+
+2. **Escape is a per-row armed document listener acting on any open
+   tooltip layer.** The demo has one global Escape handler
+   (app.js 576–578) that cancels a pending request AND hides the
+   shown box. A row cannot hold a permanent document listener (the
+   virtualized window would carry one per row), so the listener
+   attaches exactly while the row holds a stake — a pending request or
+   its own open layer (`tooltipStake` computed, watch attaches and
+   detaches; onBeforeUnmount detaches) — and its handler cancels the
+   row's pending request and closes WHOSEVER tooltip layer is open
+   through `owner.close(state.trigger)` (a request armed on row A
+   while row B's tooltip stands open must not keep B's box alive past
+   the key, the demo's own behavior). Only tooltip layers answer: a
+   popover or a menu carries its own Escape dismissal (useDismiss).
+   Mouse/focus leaves close through `close(rowTrigger)` — the owner's
+   stale-dismiss guard (D-294 reading 5) ignores the close when a
+   later open replaced this row's layer.
+
+3. **The tooltip's text: the mounted box reads the main variant
+   itself — the T-355 posture verbatim.** The payload widened with
+   `variantId?: string` (the row's optional `mainVariantId` fact, read
+   structurally by the same `'mainVariantId' in row` in-narrowing
+   MatrixCell uses — no tree.ts change; the seed rows carry none and
+   render the snapshot text, no IPC). The mounted InstructionTextTooltip
+   fetches `variant_get` at its mount — which IS at open (the seq key
+   remounts per open) — renders the ANSWER's `content` (the full text;
+   the 600-character ellipsis clamp is the box's own computed, never a
+   wire fact), honors the answer's `is_empty` as the D-13 oracle (an
+   empty main renders NO box — MAIN-009's "gets no text tooltip" held
+   at the layer even if an upstream mapping forgot the null text
+   fact), claims nothing while the read is out (a pending read renders
+   no box — the D-310 loaded-fact posture) and leaves no box on a
+   refusal (MAIN-006 names no failure surface; the quiet posture —
+   the console keeps the diagnostic, the id only, house rule 8). The
+   seed snapshot arm is byte-compatible with T-364's presentation
+   (the DEV showcase untouched: no `anchor` prop → no inline
+   position; an id-less EMPTY-STRING snapshot renders no box too —
+   the demo's falsy guard, app.js 554, the showcase's
+   `row.text ?? ''` arm). Positioning is the demo's own formula
+   through the shared helper — placeFloating with align 'start',
+   gap 6 IS app.js 540–548 verbatim — and needs NO settle re-clamp
+   (the popover's tick has no counterpart here): under an id the box
+   renders only once the answer has landed (the display is null
+   before it), so the position is first computed against the settled
+   content — the template-ref binding itself triggers the render
+   that reads it. The real-geometry half of the clamp (a box with
+   actual size flipping at the viewport edges) is beyond happy-dom's
+   zero-layout reach; it stays with the manual-smoke owner
+   (docs/manual-smoke.md is frozen for this card — the T-424 owner
+   carries the entry; the D-337 P3-5 degradation precedent). The
+   row guards `text === null` (the
+   seed's empty-main marker — the demo's missing data-text): an empty
+   instruction never OPENS a layer at all, so the owner's one-open
+   slot is never occupied by an invisible box (pinned through the
+   owner's state, not just the DOM). ADOPTION OBLIGATION (the
+   conversion card's, D-337 reading 7's class): the tree shape was
+   deliberately NOT widened, so the served mapping MUST supply the
+   `mainVariantId` fact on every instruction row — a mapping that
+   forgets it silently degrades the tooltip to the snapshot `text`,
+   which per D-187 cannot be the stored main text (the popover's
+   loud arm is the cell's own; the tooltip's degradation is silent —
+   recorded here as load-bearing).
+
+4. **The pencil click ends the reading posture.** The click handler
+   hides first (a pending request dies, an open tooltip closes — the
+   pencil's focus armed one, focusin precedes activation), then sends
+   `row.openEditor(id)` — live exactly when the row carries the
+   served id (the eye's exact T-182 seam; the seed rows' pencil
+   renders but stays inert, the D-334 unfed-seam posture).
+
+5. **FORCED DEVIATION, rule 10: the stub replacement landed
+   out-of-zone.** src/stores/matrix/actions.ts (+ its spec) is in the
+   card's frozen list, but the actions module's own header binds the
+   stub's replacement to "the same change that first calls it" and the
+   card's acceptance is "the icon opens the editor" — leaving a live-
+   called stub throwing would have violated the module contract and
+   left MAIN-006's first sentence unmet. `row.openEditor` now opens
+   the app-level `library.editor` dialog in its instruction mode —
+   `dialogs.open('library.editor', { instructionId, mode:
+'instruction' })`, the `openCustomEditor`'s exact posture (the
+   dialogs owner resolves lazily at fire time, the no-provider call
+   is the loud wiring throw naming the path, the open is
+   fire-and-forget; App.vue already passes the dialogs owner). The
+   actions.spec loudness walk stays green on the same mechanism
+   openCustomEditor uses (the bare throw names the path prefix), and
+   the wiring gained its own pins (the payload carries the id alone in
+   the instruction mode; the no-provider throw). No other out-of-zone
+   file was touched; the frozen zones named by parallel cards were not
+   entered.
+
+**Tests.** MatrixTreeRows.spec.ts gains three describes: the delay and
+triggers battery (fake timers — nothing at 399 ms and the box at the
+400th; a re-request reschedules one timer; mouse-leave cancels a
+pending request and hides the open box; keyboard focusin opens and
+focusout hides; Escape cancels pending and hides open — dispatched on
+document; one scroll integration through the owner; the empty
+instruction never opens a layer — the owner's state asserted null, the
+stronger half of MAIN-009's literal; 700 characters render the first
+600 plus an ellipsis through the real row), the served-row battery
+(the payload carries the row's mainVariantId and the box renders
+variant_get's answer — the snapshot text never renders), and the
+pencil battery (a served row's click sends openEditor with exactly the
+row's id through the app's own actions owner, a spy observing only —
+the D-272 trap rule; a seed row's pencil stays inert). New
+InstructionTextTooltip.spec.ts pins the box's own halves: the snapshot
+arm verbatim (and closed renders nothing; no IPC on the id-less box),
+the 600/601 clamp at the exact boundary (the AC's truncation oracle),
+the fetch arms over the REAL mock IPC (the answer's content renders,
+the empty main renders no box, a pending read claims nothing, a
+refused read leaves no box and reports the id only — the message never
+carries the stored text), and the position (the demo's arithmetic
+transcribed into the assertions against a stubbed viewport — below
+left, the bottom-overflow flip, no anchor → no inline style; the
+empty-snapshot '' arm). The floating-owner/layers specs stay
+byte-identical green (the owner and its policies are T-368's,
+untouched) — with ONE deliberate addition: the structural
+"no layer state" scan extends to the third opener (the row) — the
+same inject/singleton/bare-host posture, its request-flag ref
+stripped by name like the cell's toggle latch.
+
+**Mutation battery** (rule 4; each applied, run red, restored
+byte-identical — sha256-verified against the cp snapshot, the
+D-304/D-381 lesson; the git-checkout restore is forbidden over
+unsaved edits; RED SETS RECORDED FROM FULL UNFILTERED RUNS — the
+round-1 review's P2-2 correction, the earlier "exactly" claims were
+sub-set runs): M1 the delay stretched 400→5000 reddens EIGHT pins —
+the 399/400 boundary, the re-request reschedule, the mouse-leave
+hide, the focusin/focusout pair, the Escape hide, the scroll
+integration, the row truncation pin and the served-row variant_get
+pin (the survivors are exactly the three no-box pins: cancel,
+Escape-cancels, empty — the behavior those pins claim is
+delay-independent); M2 the clamp loosened 600→700 reddens both
+truncation pins (the component boundary and the row integration);
+M3 the empty guard dropped reddens the strengthened no-layer pin
+(the DOM-only pin stayed green — the box's own null-display masks a
+missing row guard, which is why the pin asserts the OWNER's state);
+M4 the mouse-leave binding dropped reddens both leave pins (cancel
+and hide); M5 the Escape handler no-op'd reddens both Escape pins;
+M6 the id-less display arm replaced by the raw snapshot (the
+precedence and the '' guard dropped) reddens SIX pins across both
+spec files — the '' no-box pin, the answer-content pin, the is_empty
+pin, the pending pin, the refused pin and the row's served pin; M7
+the pencil send dropped reddens the served-row
+pencil pin. Round-1 additions: M8 the is_empty verdict ignored
+reddens exactly the is_empty pin; M9 the focusin binding dropped
+reddens exactly the keyboard pin; M10 the clamp boundary moved
+600→599 reddens both boundary pins (600-whole and 601-truncated);
+M11 a pending read made to claim the snapshot reddens the four
+fetch-arm pins (pending, answer-content, is_empty, refused); M12
+the anchor ignored reddens the two placement pins (below and flip;
+the no-anchor pin stays green — correctly).
+
+**Round-1 review (opencode-go/deepseek-v4.1-flash, REQUEST_CHANGES:
+3×P2, 9×P3) — dispositions.**
+
+- P2-1 TAKEN (the settle tick was inert code with an unfalsifiable
+  pin): under an id the box renders only after the answer lands, so
+  the popover's tick idiom had no work to do here — the tick, its
+  bump and the "settle re-clamp" test are REMOVED; the position
+  comment and this record state why no re-clamp exists (reading 3).
+- P2-2 TAKEN (rule 2/record integrity): the battery above is re-run
+  FULL and UNFILTERED, the actual red sets recorded (M1 reddens 8,
+  M6 reddens 6 — the earlier "exactly one / five" claims came from
+  filtered sub-set runs); five mutants added for the pins that had
+  none (M8–M12).
+- P2-3 TAKEN: the Checks paragraph appended below (the house
+  convention every sibling entry carries).
+- P3-1 TAKEN: floating.ts's module comments re-trued to the landed
+  truth (the renderer branch, the third kind, the close policies —
+  the owner's listeners alone; no per-row scroll/resize wiring).
+- P3-2 TAKEN: the real-geometry clamp's manual-smoke home recorded
+  in reading 3 (the T-424 owner carries the entry; this card cannot
+  touch the frozen file).
+- P3-3 TAKEN: the vacuous "not SNAPSHOT" assertion replaced by the
+  diagnostic's SHAPE pin (the fixed prefix + the id as the message
+  tail — an interpolated stored text would break the shape).
+- P3-4 TAKEN: the id-less empty-string snapshot renders no box (the
+  demo's falsy guard, app.js 554) — reachable through the
+  reused component's showcase arm (`row.text ?? ''`); pinned.
+- P3-5 TAKEN: the row scroll test re-worded — it is the integration
+  leg (a scroll reaches the owner); the close POLICY stays pinned at
+  the owner level, and the bare row's zero rect flows through the
+  visibility rule exactly as the owner spec's own caveat says.
+- P3-6 TAKEN: the adoption obligation recorded (reading 3's tail):
+  the served mapping MUST supply `mainVariantId` — a forgotten fact
+  degrades the tooltip to the snapshot text silently (D-187: the
+  snapshot cannot be the stored text).
+- P3-7 TAKEN: the citations re-checked against the prototype and
+  fixed (the delay is app.js 526; the position formula 540–548; the
+  triggers 549–570; the Escape handler 576–578) — in the code
+  comments and in this record.
+- P3-8 TAKEN: the pencil's click hides BEFORE the seam guard — the
+  reading posture ends on every arm, the seed row included.
+- P3-9 TAKEN: the structural "no layer state" pin extended to the
+  third opener (the row); the scan's latch-strip generalized to the
+  two name-anchored latches (the cell's toggle latch, the row's
+  request flag — both request/write-in-flight gates, no layer
+  facts), the header's scan untouched at zero.
+- One collateral comment re-trueing (rule 11): the DEV showcase's
+  header comment still claimed the component "takes only text and
+  open" — re-worded to the landed prop set.
+
+**Checks** (the exit-code-gated runs over the amended tree, the real
+statuses): `pnpm run lint` — 0 errors (3 pre-existing frozen-zone
+warnings in MatrixCell.vue), exit 0; `pnpm run format:check` — clean,
+exit 0; `pnpm run typecheck` (vue-tsc --noEmit) — clean, exit 0;
+`pnpm run test` (vitest run) — 94 files, 2538 tests, all passing,
+exit 0 (the full-suite wall-clock timeouts seen under an external
+machine load of 37–56 — different heavy tests each run, each green
+in isolation and green on the base commit's own full run under the
+same load class — are the recorded environmental flake class, the
+App.spec 5 s / MatrixGrid.spec 30 s wall clocks; the gate run itself
+passed clean). The pre-commit hook (prettier --check + vue-tsc)
+gates the commit itself.
+
+**Round-2 review (opencode-go/hy4-flash, APPROVE: 0×P0/P1/P2, 3×P3)
+— dispositions.** P3-1 TAKEN (the fetched-state comment said
+`shallowRef`, the code is a plain `ref` — the word re-trued, the
+wholesale-replace claim kept); P3-2 TAKEN (the duplicated battery
+tail line dropped); P3-3 TAKEN (the residual citation drift fixed:
+the falsy guard is app.js 554 — in the component comment, the test
+name/comment and this record; the position arithmetic cited as
+540–548 in the spec's header and describe title). No declined
+findings in either round.

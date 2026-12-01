@@ -95,7 +95,9 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
  *  list. `openCustomEditor` stays IN the walk deliberately (T-188):
  *  its no-provider throw carries the same path prefix, so the walk
  *  stays green while still pinning the loudness rule at both layers —
- *  wired, it throws only outside the dialogs provider.
+ *  wired, it throws only outside the dialogs provider. `openEditor`
+ *  stays IN the walk for the same reason (T-187 — the same dialogs
+ *  provider posture; its wiring pins live in the T-187 describe).
  */
 const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'assignVariant',
@@ -361,6 +363,39 @@ describe('the wired cell custom pair (T-188, D-355 reading 3)', () => {
     // test's own — not duplicated here, the round-1 P3-6 disposition;
     // the constant self-check is the landed D-341 idiom.)
     expect(WIRED_ACTIONS.has('clearCustomText')).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The row editor entry's wiring (T-187, MAIN-006): the pencil opens the
+// app-level `library.editor` dialog's instruction mode through the
+// dialogs owner `createMatrixActions` takes — the payload carries the
+// instruction id alone (the row comes from the library store, the
+// dialog's own contract; no project and no custom facts ride an
+// instruction-mode open). Fire-and-forget; the openCustomEditor
+// comment's provider posture applies verbatim — bare creation stays
+// possible, a call without the owner is the loud wiring throw (which
+// is also why `openEditor` stays IN the loudness walk: the bare throw
+// names the same path prefix).
+// ---------------------------------------------------------------------------
+
+describe('the wired row editor entry (T-187, MAIN-006)', () => {
+  it('openEditor opens library.editor in the instruction mode — the payload carries the id alone', () => {
+    const dialogs = fakeDialogs()
+    const wired = createMatrixActions(dialogs)
+    wired.row.openEditor('instruction-9')
+    expect(dialogs.open).toHaveBeenCalledTimes(1)
+    expect(dialogs.open).toHaveBeenCalledWith('library.editor', {
+      instructionId: 'instruction-9',
+      mode: 'instruction',
+    })
+  })
+
+  it('openEditor without the dialogs owner is a loud wiring throw', () => {
+    const actions = createMatrixActions()
+    expect(() => actions.row.openEditor('instruction-1')).toThrow(
+      'MatrixActions.row.openEditor outside the app dialogs provider',
+    )
   })
 })
 

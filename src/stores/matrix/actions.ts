@@ -15,9 +15,9 @@
 // (D-341), the heading level commands (`heading.changeLevel`/
 // `heading.shiftBranch`) with T-197, the cell custom pair
 // (`openCustomEditor`/`clearCustomText`) with T-188 (D-355), the
-// header's D-09 pair (`locate`/`archive`) with T-177 (D-360), and
-// the header's column-order pair (`move`/`moveTo`) with T-179
-// (D-366).
+// header's D-09 pair (`locate`/`archive`) with T-177 (D-360), the
+// header's column-order pair (`move`/`moveTo`) with T-179 (D-366),
+// and the row's editor entry (`row.openEditor`) with T-187.
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -309,9 +309,10 @@ function stub(action: string): never {
  * `assignment_set_custom`'s clear arm, the header's D-09 pair (T-177)
  * runs the Locate flow (pick → `project_relink`) and the confirmed
  * `project_archive` send, and the header's column-order pair (T-179)
- * composes the complete active list and sends `projects_reorder`; the
- * rest are still unwired shapes whose behavior cards own them (see the
- * module notes).
+ * composes the complete active list and sends `projects_reorder`, and
+ * the row's editor entry (T-187) opens the `library.editor` dialog's
+ * instruction mode; the rest are still unwired shapes whose behavior
+ * cards own them (see the module notes).
  */
 export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions {
   return {
@@ -382,7 +383,22 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
           .then(() => undefined),
     },
     row: {
-      openEditor: () => stub('row.openEditor'),
+      // The row's editor entry (T-187, MAIN-006): the app-level
+      // `library.editor` dialog in its instruction mode, payload built
+      // from the id at fire time — the openCustomEditor's exact
+      // posture (the dialogs owner resolves LAZILY: creation stays
+      // possible without one — the shape contract's bare-mount
+      // posture — and a call reaching here without one is a loud
+      // wiring bug, never an inert click). The open is
+      // fire-and-forget: the dialog owns its save flow (the empty
+      // instruction is assignable — LIB-015 — the editor handles the
+      // empty-main arm itself).
+      openEditor: (instructionId) => {
+        if (dialogs === undefined) {
+          throw new Error('MatrixActions.row.openEditor outside the app dialogs provider')
+        }
+        void dialogs.open('library.editor', { instructionId, mode: 'instruction' })
+      },
       // The row's hide/restore sends (T-182, D-334): instruction_hide
       // and instruction_restore right away — the CONFIRMATION lives at
       // the row fragment (the flow's owner; the T-184 header posture:

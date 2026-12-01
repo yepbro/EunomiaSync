@@ -28,9 +28,9 @@
  *     T-355's own record: the remount would reset the box's internal
  *     scroll position mid-read; the texts patch in place instead);
  *   - T-184 owns the menu items and passes onSelect in the payload;
- *   - T-187 adds the tooltip RENDERER to the host — the 'tooltip'
- *     kind and its MAIN-006 close policies are declared here already
- *     (close on scroll and on resize, the spec literal);
+ *   - T-187's tooltip renderer IS the host's third branch (landed):
+ *     the 'tooltip' kind and its MAIN-006 close policies — close on
+ *     scroll and on resize, the spec literal — live here;
  *   - T-169 virtualizes the container freely: the owner and the host
  *     sit outside the rows, and a scroll that carries a layer's
  *     trigger out of the viewport (or out of the document) closes the
@@ -91,9 +91,8 @@ export function placeFloating(
  * MAIN-033 — the demo has one #variants-popover and one #column-menu,
  * and its handlers close the popover when a menu button is clicked,
  * app.js 1291): the T-368 owner enforces this globally across kinds.
- * 'tooltip' is the third kind T-187 wires (the state and its MAIN-006
- * policies exist here now; the renderer branch is T-187's — D-294
- * reading 4).
+ * 'tooltip' is the third kind — its state, its MAIN-006 policies and
+ * the renderer branch (T-187's, D-294 reading 4) are all landed;
  */
 export type FloatingLayerKind = 'popover' | 'menu' | 'tooltip'
 
@@ -197,7 +196,22 @@ export type ColumnMenuAction = 'preview' | 'assign' | 'clear' | 'moveLeft' | 'mo
 export type FloatingLayerOpen =
   | { readonly kind: 'popover'; readonly entries: readonly VariantEntry[] }
   | { readonly kind: 'menu'; readonly onSelect?: (action: ColumnMenuAction) => void }
-  | { readonly kind: 'tooltip'; readonly text: string }
+  | {
+      readonly kind: 'tooltip'
+      readonly text: string
+      /**
+       * The main variant's served id (the row's optional
+       * mainVariantId fact, T-187): present, the mounted tooltip
+       * fetches its own text through `variant_get` at its mount —
+       * which IS at open (the seq key remounts per open) — and
+       * renders the ANSWER's content (§7.10: the full text; the 600
+       * clamp is the box's own), the T-355 posture. Absent (the seed
+       * world), the snapshot text renders untouched. The empty-main
+       * verdict rides the answer's `is_empty` (MAIN-009's no-text-
+       * tooltip held at the layer).
+       */
+      readonly variantId?: string
+    }
 
 /** The open layer's live state: the payload plus its anchor facts. */
 export type FloatingLayerState = FloatingLayerOpen & {
@@ -222,8 +236,10 @@ export type FloatingLayerState = FloatingLayerOpen & {
  * handling at all) — while the trigger stays visible: a resize that
  * pushes the trigger out of the viewport closes the layer through
  * the same visibility rule (the caveat the round-2 review's P3-2
- * asked to be stated). The tooltip declares MAIN-006's literal close
- * on scroll and resize — T-187 wires its triggers.
+ * asked to be stated). The tooltip closes on scroll and resize —
+ * MAIN-006's literals — through THIS owner's listeners alone: no
+ * per-row trigger wiring exists (the opening row's Escape and the
+ * mouse/focus leaves are its own dismissal paths; D-393 reading 1).
  */
 const CLOSE_POLICIES: Readonly<
   Record<

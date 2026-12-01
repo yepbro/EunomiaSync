@@ -62,6 +62,7 @@ import { mockAppError } from '../../ipc/mock/errors'
 import { mockState, resetMockState, type MockLibraryRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
+import { useFloatingLayer } from './floating'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 import type { MatrixHeadingTree, MatrixInstructionTree, MatrixProjectChip } from './tree'
@@ -2112,3 +2113,291 @@ describe("the header '+' adds a root section (T-196, MAIN-015, over the REAL moc
 function seedHeadingRow(name: string, depth: 0 | 1): LibraryRow {
   return { kind: 'heading', name, depth }
 }
+
+// ---------------------------------------------------------------------------
+// The name tooltip (T-187, MAIN-006/008/009): the request arm's own
+// battery — the 400 ms delay (the literal, pinned at the boundary:
+// nothing at 399 ms, the box at the 400th), the mouse and the
+// keyboard triggers (hover on the name span; focus entering the name
+// cell — its edit button is what is tabbable there, the demo's
+// focusin fact), the hides (mouse leave, focus leave, Escape, and one
+// scroll integration through the ONE floating-layer owner — whose
+// scroll/resize POLICIES the floating-owner.spec pins at the owner
+// level), the empty instruction's no-tooltip arm (MAIN-009 — the
+// dashed mark, the dimmed name and the sr text are the T-364 pins
+// above), the pencil opening the editor (the row.openEditor send; the
+// seed rows' pencil stays inert — the D-334 unfed-seam posture), and
+// the served row reading the MAIN variant through `variant_get` (the
+// T-355 posture; the answer's content renders). Over the REAL mock
+// IPC where a read runs.
+// ---------------------------------------------------------------------------
+
+/** A small world: two variants per instruction (the main plus one
+ *  alternative) — the fetch test stages its own content. */
+const TOOLTIP_PROFILE: FixtureProfile = {
+  seed: 35,
+  projects: 2,
+  instructions: 2,
+  headings: 1,
+  assignments: 0,
+  archivedProjects: 0,
+  variantsPerInstruction: 2,
+  exclusions: 0,
+}
+
+/** The staged world's fact: the first instruction's active main id. */
+function tooltipMainVariantId(): string {
+  const row = mockState().library.find((item) => item.kind === 'instruction')
+  if (row === undefined || row.kind !== 'instruction') {
+    throw new Error('the tooltip world has no instruction row')
+  }
+  const main = row.variants.find((variant) => variant.isMain && variant.state === 'active')
+  if (main === undefined) throw new Error('the tooltip world has no active main')
+  return main.id
+}
+
+/** Stage the main variant's stored content (the in-memory mock state
+ *  mutates directly, the REAL commands run over it). */
+function stageTooltipContent(id: string, content: string): void {
+  const state = mockState()
+  for (const item of state.library) {
+    if (item.kind !== 'instruction') continue
+    const variant = item.variants.find((candidate) => candidate.id === id)
+    if (variant !== undefined) {
+      variant.content = content
+      return
+    }
+  }
+  throw new Error(`staging missed the variant ${id}`)
+}
+
+describe('the row name tooltip: the delay and the triggers (T-187, MAIN-006/008)', () => {
+  beforeEach(() => {
+    resetMockState(TOOLTIP_PROFILE)
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('hover arms a request: nothing at 399 ms, the box with the row text at the 400th', async () => {
+    const wrapper = mountInstruction(instructionAt(0))
+    await wrapper.find('.name').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(399)
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await nextTick()
+    const box = wrapper.get('.text-tooltip')
+    expect(box.attributes('role')).toBe('tooltip')
+    expect(box.text()).toBe("Always answer in the user's language.")
+  })
+
+  it('a re-request reschedules — one timer per row (the demo clears before setting)', async () => {
+    const wrapper = mountInstruction(instructionAt(0))
+    await wrapper.find('.name').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(250)
+    await wrapper.find('.name').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(250)
+    // 250 + 250 = 500 since the FIRST hover, but only 250 since the
+    // second — the box must not be there yet.
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(150)
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(true)
+  })
+
+  it('the mouse leaving the name span cancels a pending request', async () => {
+    const wrapper = mountInstruction(instructionAt(0))
+    await wrapper.find('.name').trigger('mouseenter')
+    await wrapper.find('.name').trigger('mouseleave')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+  })
+
+  it('the mouse leaving the name span hides the open box (MAIN-006\u2019s literal)', async () => {
+    const wrapper = mountInstruction(instructionAt(0))
+    await wrapper.find('.name').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(true)
+    await wrapper.find('.name').trigger('mouseleave')
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+  })
+
+  it('keyboard focus entering the name cell opens it; focus leaving hides (MAIN-006\u2019s literal)', async () => {
+    const wrapper = mountInstruction(instructionAt(0))
+    await wrapper.find('.c-name').trigger('focusin')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(true)
+    await wrapper.find('.c-name').trigger('focusout')
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+  })
+
+  it('Escape cancels a pending request — no box ever appears', async () => {
+    const wrapper = mountInstruction(instructionAt(0))
+    await wrapper.find('.name').trigger('mouseenter')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await vi.advanceTimersByTimeAsync(400)
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+  })
+
+  it('Escape hides the open box (MAIN-006\u2019s literal)', async () => {
+    const wrapper = mountInstruction(instructionAt(0))
+    await wrapper.find('.name').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+  })
+
+  it('a scroll reaches the ONE owner and closes the open box (the integration leg — the close POLICY itself is pinned at the owner level, whose zero-rect caveat this bare row shares)', async () => {
+    const wrapper = mountInstruction(instructionAt(0))
+    await wrapper.find('.name').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(true)
+    document.body.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+  })
+
+  it('the empty instruction never requests a tooltip (MAIN-009\u2019s literal)', async () => {
+    // The bare rows share the module-singleton owner across this
+    // file's tests (D-294 reading 3) and a previous test's open
+    // layer survives its unmount (the D-294 trade-off 6) — the pin
+    // starts from a closed owner so its null assertion reads THIS
+    // row's behavior only.
+    useFloatingLayer().close()
+    const wrapper = mountInstruction({ ...instructionAt(0), text: null })
+    await wrapper.find('.name').trigger('mouseenter')
+    await wrapper.find('.c-name').trigger('focusin')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+    expect(document.querySelector('.text-tooltip')).toBeNull()
+    // The stronger half of the literal: no LAYER opens at all — the
+    // invisible occupant would hold the owner's one-open slot (the
+    // D-294 invariant) behind a box that never renders. The bare
+    // row's owner IS the module singleton (D-294 reading 3).
+    expect(useFloatingLayer().state.value).toBeNull()
+  })
+
+  it('the truncation rides the box: 700 characters render the first 600 plus an ellipsis', async () => {
+    const wrapper = mountInstruction({ ...instructionAt(0), text: 'x'.repeat(700) })
+    await wrapper.find('.name').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    const rendered = wrapper.get('.text-tooltip').text()
+    expect(rendered).toBe(`${'x'.repeat(600)}\u2026`)
+    expect(rendered).toHaveLength(601)
+  })
+})
+
+describe('the row name tooltip: the served row reads the MAIN variant (T-187, §7.10)', () => {
+  beforeEach(() => {
+    resetMockState(TOOLTIP_PROFILE)
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('the payload carries the row\u2019s mainVariantId and the box renders variant_get\u2019s answer', async () => {
+    const id = tooltipMainVariantId()
+    stageTooltipContent(id, 'The fetched main body.')
+    const real = ipc.commands.variantGet.bind(ipc.commands)
+    const wire = vi
+      .spyOn(ipc.commands, 'variantGet')
+      .mockImplementation((called, options) => real(called, options))
+    // The served row in miniature: the id seam plus the optional
+    // main fact the conversion mapping supplies (MatrixCell's own
+    // in-narrowing; a typed variable defeats the excess property
+    // check without a cast — the MatrixCell.spec posture). The id
+    // seam turns the row's actions inject live — the provider rides
+    // the mount (the eye battery's loudness posture).
+    const row = { ...instructionAt(0), id: 'row-1', mainVariantId: id }
+    const projects = [project('p0')]
+    const wrapper = mount(MatrixInstructionRow, {
+      global: {
+        plugins: [i18n],
+        provide: { [matrixActionsKey]: createMatrixActions() },
+      },
+      props: {
+        row,
+        columns: projects.map((column, index) => ({ project: column, index, x: 340 })),
+        rowAssignments: assignmentsFor([row as unknown as LibraryRow], projects)[row.name] ?? {},
+      },
+    })
+    mounted.push(wrapper)
+    await wrapper.find('.name').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(wire).toHaveBeenCalledTimes(1)
+    expect(wire).toHaveBeenCalledWith(id)
+    // The ANSWER's content renders — the snapshot text never does.
+    const box = wrapper.get('.text-tooltip')
+    expect(box.text()).toBe('The fetched main body.')
+    expect(box.text()).not.toContain('Always answer')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The edit pencil (T-187, MAIN-006): the row.openEditor send — live
+// exactly when the row carries the served id (the eye's exact seam;
+// the harness provides the app's own actions owner and the spy only
+// observes, the D-272 trap rule).
+// ---------------------------------------------------------------------------
+
+describe('the row edit pencil opens the editor (T-187, MAIN-006)', () => {
+  beforeEach(() => {
+    resetMockState(TOOLTIP_PROFILE)
+  })
+
+  it('a served row\u2019s click sends openEditor with exactly the row\u2019s id', async () => {
+    const actions = createMatrixActions()
+    const spy = vi.spyOn(actions.row, 'openEditor').mockImplementation(() => {})
+    const row = { ...instructionAt(0), id: 'row-1' }
+    const wrapper = mount(MatrixInstructionRow, {
+      global: { plugins: [i18n], provide: { [matrixActionsKey]: actions } },
+      props: {
+        row,
+        columns: [project('p0')].map((column, index) => ({
+          project: column,
+          index,
+          x: 340,
+        })),
+        rowAssignments:
+          assignmentsFor([row as unknown as LibraryRow], [project('p0')])[row.name] ?? {},
+      },
+    })
+    mounted.push(wrapper)
+    await wrapper.get('button.edit-btn').trigger('click')
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy).toHaveBeenCalledWith('row-1')
+  })
+
+  it('a seed row\u2019s pencil stays inert — no send without the served id', async () => {
+    const actions = createMatrixActions()
+    const spy = vi.spyOn(actions.row, 'openEditor').mockImplementation(() => {})
+    const row = instructionAt(0)
+    const projects = [project('p0')]
+    const wrapper = mount(MatrixInstructionRow, {
+      global: { plugins: [i18n], provide: { [matrixActionsKey]: actions } },
+      props: {
+        row,
+        columns: projects.map((column, index) => ({ project: column, index, x: 340 })),
+        rowAssignments: assignmentsFor([row as unknown as LibraryRow], projects)[row.name] ?? {},
+      },
+    })
+    mounted.push(wrapper)
+    await wrapper.get('button.edit-btn').trigger('click')
+    expect(spy).not.toHaveBeenCalled()
+  })
+})
