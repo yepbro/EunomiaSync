@@ -154,7 +154,7 @@
       "subtitle": "Archived projects keep their assignments, do not take part in syncs, and their folders are not touched.",
       "empty": "No archived projects.",
       "hint": "If you add the folder of an archived project again, or relink a project to that path, the app offers to restore the archived project.",
-      "archivedAt": "Archived {date}",
+      "archivedStamp": "Archived",
       "restore": "Restore",
       "restoreAria": "Restore {name}",
       "close": "Close"

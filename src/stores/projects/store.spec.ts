@@ -991,3 +991,166 @@ describe('the write family (T-177, D-360)', () => {
     expect(store.writeError).toBeNull()
   })
 })
+
+describe('useProjectsStore.loadArchived (the include_archived read, T-439/D-396 reading 1)', () => {
+  it('folds the archived rows in wire order with the three served identity facts', async () => {
+    const store = useProjectsStore()
+    await store.loadArchived()
+
+    const mocks = mockState()
+      .projects.filter((row) => row.state === 'archived')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    expect(store.archivedLoaded).toBe(true)
+    expect(store.archivedFailed).toBe(false)
+    expect(store.archivedError).toBeNull()
+    expect(store.archived.map((row) => row.id)).toEqual(mocks.map((row) => row.id))
+    expect(store.archived.map((row) => row.name)).toEqual(mocks.map((row) => row.name))
+    expect(store.archived.map((row) => row.color)).toEqual(mocks.map((row) => row.color))
+    // The wire order IS the answer order (ALG-001) — the read sorts
+    // nothing client-side.
+    const wire = await ipc.commands.projectsList(true)
+    expect(store.archived.map((row) => row.id)).toEqual(
+      wire.filter((entry) => entry.state === 'archived').map((entry) => entry.id),
+    )
+  })
+
+  it('the active columns are not this read concern — load() and loadArchived() install independently', async () => {
+    const store = useProjectsStore()
+    await store.load()
+    const activeIds = store.columns.map((column) => column.id)
+    expect(activeIds.length).toBeGreaterThan(0)
+
+    await store.loadArchived()
+    expect(store.columns.map((column) => column.id)).toEqual(activeIds)
+    // The archived list holds only rows the ACTIVE list does not.
+    const archivedIds = new Set(store.archived.map((row) => row.id))
+    expect(store.columns.every((column) => !archivedIds.has(column.id))).toBe(true)
+  })
+
+  it('a failed read keeps the last good list and records the envelope (the load posture)', async () => {
+    const store = useProjectsStore()
+    await store.loadArchived()
+    const good = store.archived.map((row) => row.id)
+    expect(good.length).toBeGreaterThan(0)
+
+    vi.spyOn(ipc.commands, 'projectsList').mockRejectedValueOnce(
+      mockAppError('E_DB_CORRUPT', 'error.db.corrupt', {}),
+    )
+    await store.loadArchived()
+
+    expect(store.archived.map((row) => row.id)).toEqual(good)
+    expect(store.archivedError?.code).toBe('E_DB_CORRUPT')
+    expect(store.archivedFailed).toBe(true)
+    expect(store.archivedLoaded).toBe(true)
+  })
+
+  it('a rejection that is not the envelope marks the failure and records nothing (the quiet posture)', async () => {
+    const store = useProjectsStore()
+    vi.spyOn(ipc.commands, 'projectsList').mockRejectedValueOnce(new Error('wiring bug'))
+    await store.loadArchived()
+
+    expect(store.archivedError).toBeNull()
+    expect(store.archivedFailed).toBe(true)
+  })
+
+  it('an overlapping read is generation-gated: the stale answer cannot bury the fresh one', async () => {
+    const store = useProjectsStore()
+    const real = ipc.commands.projectsList
+    // The world BEFORE the mutation: the snapshot the stale read will
+    // replay.
+    const stale = await real(true)
+    // The world moves under the reads: one more project archives.
+    const extra = mockState().projects.find((row) => row.state === 'active')
+    if (extra === undefined) throw new Error('fixture drift: no active row')
+    extra.state = 'archived'
+    // The FIRST read's answer is held until AFTER the second read has
+    // settled — the exact interleaving the gate exists for: the stale
+    // answer lands last.
+    let release!: () => void
+    const hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(ipc.commands, 'projectsList')
+      .mockImplementationOnce(() => hold.then(() => stale))
+      .mockImplementationOnce((includeArchived: boolean | null) => real(includeArchived))
+
+    const first = store.loadArchived()
+    const second = store.loadArchived()
+    await second
+    release()
+    await first
+
+    // The installed list is the NEWEST read's world — the extra
+    // archived row present — never the stale answer's replay.
+    const mocks = mockState()
+      .projects.filter((row) => row.state === 'archived')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    expect(store.archived.map((row) => row.id)).toEqual(mocks.map((row) => row.id))
+    expect(store.archivedFailed).toBe(false)
+  })
+})
+
+describe('useProjectsStore.restoreProject (T-439/D-396 reading 2)', () => {
+  it('a committed restore drops the row from the archived list and reloads the active columns', async () => {
+    const store = useProjectsStore()
+    await store.loadArchived()
+    const mock = mockState().projects.find((row) => row.state === 'archived')
+    if (mock === undefined) throw new Error('fixture drift: no archived row')
+
+    const outcome = await store.restoreProject(mock.id)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(store.archived.some((row) => row.id === mock.id)).toBe(false)
+    // The matrix regains the row through the fresh ACTIVE read (the
+    // read is the truth, never an optimistic splice).
+    expect(store.loaded).toBe(true)
+    expect(store.columns.some((column) => column.id === mock.id)).toBe(true)
+    // The mock world moved with the command.
+    expect(mockState().projects.find((candidate) => candidate.id === mock.id)?.state).toBe('active')
+    // The restore records NOTHING into the matrix's flows region (the
+    // refusal surface is the archived window's own, D-396 reading 2).
+    expect(store.writeError).toBeNull()
+  })
+
+  it('a refusal answers the envelope in the outcome and keeps the row', async () => {
+    const store = useProjectsStore()
+    await store.loadArchived()
+    const before = store.archived.map((row) => row.id)
+
+    // The real mock command refuses the unknown id (the wire's own
+    // refusal arm; a UI cannot address it, the action's contract pin
+    // can).
+    const outcome = await store.restoreProject('no-such-project-id')
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) throw new Error('the unknown id must refuse')
+    expect(outcome.error?.code).toBe('E_VALIDATION')
+    expect(outcome.error?.params.field).toBe('project_id')
+    expect(store.archived.map((row) => row.id)).toEqual(before)
+    expect(store.writeError).toBeNull()
+  })
+
+  it('a rejection that is not the envelope answers a null error and keeps the row (the quiet posture)', async () => {
+    const store = useProjectsStore()
+    await store.loadArchived()
+    const before = store.archived.map((row) => row.id)
+    vi.spyOn(ipc.commands, 'projectRestore').mockRejectedValueOnce(new Error('wiring bug'))
+
+    const outcome = await store.restoreProject(before[0] ?? '')
+
+    expect(outcome).toEqual({ ok: false, error: null })
+    expect(store.archived.map((row) => row.id)).toEqual(before)
+  })
+
+  it('a re-send on an already-active id converges (the command no-op)', async () => {
+    const store = useProjectsStore()
+    await store.loadArchived()
+    const mock = mockState().projects.find((row) => row.state === 'archived')
+    if (mock === undefined) throw new Error('fixture drift: no archived row')
+
+    expect(await store.restoreProject(mock.id)).toEqual({ ok: true })
+    // The row is active; the re-send is the wire's verified no-op.
+    expect(await store.restoreProject(mock.id)).toEqual({ ok: true })
+    expect(store.columns.some((column) => column.id === mock.id)).toBe(true)
+  })
+})

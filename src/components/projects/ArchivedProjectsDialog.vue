@@ -4,62 +4,92 @@
 // the T-149 dialog contract — BaseModal (size lg, the
 // `.archived-dialog` class hooking the section's auto height) driven
 // by the owner's Dialog object (the app-level registry's
-// 'projects.archived' kind: the settings link opens it).
+// 'projects.archived' kind: the settings link opens it — T-439's
+// wiring; the DEV gallery drove it until then).
+//
+// The list is the window's OWN fact now (T-439/D-396 readings 1 and
+// 3, the D-310 posture): the registry payload is void — the window
+// reads the projects store's include_archived list on mount (one
+// `loadArchived()` fetch per opening; the dialog is mount-on-demand,
+// T-149) and renders its `ArchivedRow`s — the identity facts
+// the column form serves (DB-014: an archived id is a first-class
+// identity). The re-fetch-per-opening is the fresh truth; the store
+// keeps the last good list and the read's envelope (archivedError),
+// which lands in this window's error region.
+//
+// The rows' display facts (path, origin) are NOT the column form's —
+// the wire serves them only per row (D-396 reading 4): the window
+// fetches each row's `project_get` on mount (the FilePreviewDialog
+// self-contained posture — the store's map serves the column facts
+// and this window is the only consumer) and holds them id-keyed. The
+// rows render immediately with the identity facts; the path and the
+// origin wording fill in as the gets settle (no path element renders
+// over absent facts — nothing fabricated). A refused get keeps the
+// row (projects_list served it — the truth) and lands the envelope
+// in the window's one error region — the region is shared by the
+// list read, the facts fetch and the restore refusal (the
+// ExcludedPathsDialog's one-surface shape): the newest ask wins, and
+// the next ask clears it.
+//
+// The "Archived" stamp is date-less (D-396 reading 5): `archived_at`
+// lives in the DB but no wire command serves it (the bindings are
+// frozen — the widening is the backend card's), so the row renders
+// the fact it has; the dated wording returns with that card.
 //
 // One row per archived project in the scan-results row idiom: the
-// color dot, the name, the path, the "Archived <date>" stamp and the
-// origin wording (the same words the settings modal's "Added" row
-// uses). The color dot is the demo's `--c` variable fed with the
-// DB-040 member's palette token (T-146) — `var(--proj-<member>)`,
-// theme-aware like every palette consumer; the bg utilities are not
-// bound on this element because the unlayered `.proj-color` rule
+// color dot, the name, the path, the stamp and the origin wording
+// (the same words the settings modal's "Added" row uses; a foreign
+// origin literal renders verbatim — the D-310 reading 4 degrade for
+// the same closed-vocabulary family). The color dot goes through the
+// `isProjectColor` boundary into the member's palette token (the
+// ProjectColumnHeader posture) — `var(--proj-<member>)`, theme-aware
+// like every palette consumer; the bg utilities are not bound on this
+// element because the unlayered `.proj-color` rule
 // (matrix-columns.css, a plain main.css import) beats the layered
 // utilities in the cascade. The Restore button repeats the project
 // name for screen readers (the demo's aria-label fact, app.js ~4207).
 //
-// The restore flow (this card's behavior, PRJ-018/UI-010): Restore
-// opens the local RestoreProjectDialog naming the row's project — the
-// window is that dialog's owner (the T-149 owner rule), and it mounts
-// inside this window's default slot AFTER the form (a dialog is flow
+// The restore flow (PRJ-018/UI-010, D-282's shape): Restore opens the
+// local RestoreProjectDialog naming the row's project — the window is
+// that dialog's owner (the T-149 owner rule), and it mounts inside
+// this window's default slot AFTER the form (a dialog is flow
 // content; nesting it in the form would nest forms). BaseModal's
 // stacked registry gives the topmost-owns-Esc semantics for free.
 // Only the confirmation's 'restore' result sends the command — the
-// window calls `ipc.commands.projectRestore` through the facade (the
-// seam reading is D-282's: the rows are the OWNER's payload data, not
-// store state, so no store action is extended for them yet). A
-// confirmed restore removes the row from the local list — keyed by id
-// (D-112), the removal filters by id — and hands focus to the first
-// remaining Restore button, or to Close when the list emptied (the
-// demo's rule, app.js ~4255; PRJ-013…018's "after a row is deleted,
-// focus stays inside the dialog"). Cancel/Esc send nothing; BaseModal
-// returns focus to the row's Restore button on its own. A refused
-// restore keeps the row and renders the §7.10 envelope in the
-// window's error region (BaseModal's `error` prop — UI-011), cleared
-// by the next ask; a rejection that is not the wire envelope is a
-// wiring bug and marks nothing (the projects store's quiet posture).
+// confirmed send goes through the store's `restoreProject` action now
+// (the rows are store state, so the action joined them — D-396
+// reading 2): a success drops the row from the store's list and
+// reloads the ACTIVE columns (the matrix regains the project through
+// the fresh read), and the window hands focus to the first remaining
+// Restore button, or to Close when the list emptied (the demo's rule,
+// app.js ~4255; PRJ-013…018's "after a row is deleted, focus stays
+// inside the dialog"). Cancel/Esc send nothing; BaseModal returns
+// focus to the row's Restore button on its own. A refusal keeps the
+// row and renders the outcome's §7.10 envelope in the error region
+// (UI-011), cleared by the next ask.
 //
-// The list is the window's LOCAL state, initialized from the opening
-// payload (every opening is a fresh mount — the T-149 mount-on-demand;
-// the demo's re-render-on-open falls out of that). The rows' display
-// facts (path, stamp, origin) are the owner's; the payload shape
-// describes the real wire facts where the wire serves them (the id,
-// the name, the DB-040 color member). The list and the empty
-// paragraph both stay in the DOM with the mock-up's hidden toggling
-// (UI-012). Close is the form's method="dialog" return value,
-// re-emitted as the typed result.
-import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+// The list and the empty paragraph both stay in the DOM with the
+// mock-up's hidden toggling (UI-012); the empty sentence needs a
+// settled, successful, zero-row read of THIS opening (the window's
+// opening-scoped `settled` flag beside the store's `archivedFailed` —
+// the store's `archivedLoaded` is app-scoped and stays set across
+// openings, so it cannot gate the claim; the round-1 P2-1; the
+// D-308 reading 6 gate). Close is the form's method="dialog" return
+// value, re-emitted as the typed result.
+import { computed, nextTick, onMounted, ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ipc, type AppErrorWire } from '../../ipc'
-import type { ProjectColor } from '../../lib/project-colors'
-import type { ArchivedProject } from '../../dev/seed'
+import { asAppErrorWire, ipc, type AppErrorWire } from '../../ipc'
+import { isProjectColor } from '../../lib/project-colors'
+import { useProjectsStore } from '../../stores/projects/store'
+import type { ArchivedRow } from '../../stores/projects/types'
 import BaseModal from '../ui/BaseModal.vue'
 import RestoreProjectDialog from './RestoreProjectDialog.vue'
 import type { RestoreProjectPayload, RestoreProjectResult } from './RestoreProjectDialog.vue'
 import { toResult, useDialog } from '../ui/useDialog'
-import type { AppDialogOf, AppDialogs } from '../ui/app-dialogs'
+import type { AppDialogOf } from '../ui/app-dialogs'
 
 const props = defineProps<{
-  /** The owner's dialog state (T-149): open flag, payload, hide(). */
+  /** The owner's dialog state (T-149): open flag, void payload, hide(). */
   readonly dialog: AppDialogOf<'projects.archived'>
 }>()
 
@@ -67,91 +97,130 @@ const { t } = useI18n()
 
 const titleId = useId()
 
-/** The window's payload (the dialog is mounted only while open). */
-const payload = computed((): AppDialogs['projects.archived']['payload'] => {
-  const value = props.dialog.payload
-  if (value === null) throw new Error('ArchivedProjectsDialog mounted while not open')
-  return value
-})
+const store = useProjectsStore()
+
+// --- The list read (the store's include_archived read, one fetch per
+// opening) and the per-row display facts (D-396 reading 4) ----------
+
+/** One row's display facts, fetched per row through `project_get` —
+ * the wire's own per-entity read (the origin kept in its stored
+ * spelling; the wording maps at render). */
+type RowFacts = { readonly path: string; readonly origin: string }
+
+/** A row plus its facts, when they have settled (the render model). */
+type RowView = { readonly row: ArchivedRow; readonly facts: RowFacts | null }
+
+/** The fetched display facts, keyed by the row id (the identity rule).
+ * The map is per-instance state and the fetch runs once per mount (the
+ * restore only removes rows), so there is no overlapping-fetch hazard
+ * to token-guard — a previous window instance's answers cannot reach
+ * this instance's map. */
+const facts = ref(new Map<string, RowFacts>())
+
+/** The window's one error surface (UI-011): the read's, the facts
+ * fetch's and the restore refusal's §7.10 envelopes — the newest ask
+ * wins, the next ask clears. */
+const error = ref<AppErrorWire | null>(null)
 
 /**
- * The live row list — the opening payload's rows, minus the ones a
- * confirmed restore has already brought back. Replaced wholesale on a
- * removal; keyed and filtered by the row id (D-112).
+ * The mount read plus the facts fan-out. The list lands first (the
+ * store's read), its envelope — when the read failed — joins the
+ * region, then each row's facts fetch runs. A refused get records the
+ * envelope and the remaining rows still fetch (each row's facts are
+ * its own read); a rejection that is not the wire envelope is a
+ * wiring bug and records nothing — it must not clear a genuine
+ * envelope already in the region (the quiet posture, the store's
+ * own).
  */
-const rows = ref<readonly ArchivedProject[]>([...payload.value.rows])
+async function fetchFacts(): Promise<void> {
+  for (const row of store.archived) {
+    if (facts.value.has(row.id)) continue
+    let answer: Awaited<ReturnType<typeof ipc.commands.projectGet>>
+    try {
+      answer = await ipc.commands.projectGet(row.id)
+    } catch (caught: unknown) {
+      const envelope = asAppErrorWire(caught)
+      if (envelope !== null) error.value = envelope
+      continue
+    }
+    facts.value.set(row.id, { path: answer.path, origin: answer.added_via })
+  }
+}
 
-const hasRows = computed(() => rows.value.length > 0)
+/** The opening-scoped settle flag: the empty claim never renders
+ * before THIS opening's wire has spoken (the store's `archivedLoaded`
+ * is app-scoped and stays set across openings — the excluded
+ * window's window-local `listLoaded` shape, the round-1 P2-1). */
+const settled = ref(false)
+
+onMounted(() => {
+  void store.loadArchived().then(() => {
+    error.value = store.archivedError
+    settled.value = true
+    return fetchFacts()
+  })
+})
+
+/** The render model: the store's rows beside their settled facts. */
+const rowViews = computed<readonly RowView[]>(() =>
+  store.archived.map((row) => ({ row, facts: facts.value.get(row.id) ?? null })),
+)
+
+const hasRows = computed(() => store.archived.length > 0)
+
+/**
+ * The empty claim's gate: a settled, successful, zero-row read of
+ * THIS opening — the claim never renders before the wire has spoken
+ * (the opening-scoped `settled`) or over a failed read
+ * (`archivedFailed`).
+ */
+const showEmpty = computed(() => settled.value && !store.archivedFailed && !hasRows.value)
 
 // --- The restore flow (PRJ-018, UI-010) ------------------------------------
 
 /** The row whose confirmation is (or was last) open; a pure marker. */
-const pending = ref<ArchivedProject | null>(null)
-
-/** The last restore refusal's envelope, rendered in the error region. */
-const restoreError = ref<AppErrorWire | null>(null)
+const pending = ref<ArchivedRow | null>(null)
 
 /** The confirm dialog this window owns (the T-149 local owner rule). */
 const restoreConfirm = useDialog<RestoreProjectPayload, RestoreProjectResult>()
 
-/** The row's color dot value: the member's palette token (T-146). */
-const dotStyle = (color: ProjectColor): Record<string, string> => ({
-  '--c': `var(--proj-${color})`,
-})
+/** The row's color dot value: the member's palette token through the
+ * `isProjectColor` boundary (the ProjectColumnHeader posture), the
+ * raw value otherwise. */
+const dotStyle = (color: string): Record<string, string> =>
+  isProjectColor(color) ? { '--c': `var(--proj-${color})` } : { '--c': color }
 
 /** The origin wording (the demo's "Manual" / "Found by scan" — the
- * settings modal's "Added" wording). */
-const originText = (origin: ArchivedProject['origin']): string =>
-  origin === 'manual' ? t('projects.settings.originManual') : t('projects.settings.originScan')
+ * settings modal's "Added" wording); a foreign literal renders
+ * verbatim (the D-310 reading 4 degrade). */
+const originText = (origin: string): string =>
+  origin === 'manual'
+    ? t('projects.settings.originManual')
+    : origin === 'scan'
+      ? t('projects.settings.originScan')
+      : origin
 
-/** Opens the confirmation for one row; no command leaves here. */
-function askRestore(row: ArchivedProject): void {
-  restoreError.value = null
+/** Opens the confirmation for one row; no command leaves here — the
+ * ask also clears the region (the next ask's rule). */
+function askRestore(row: ArchivedRow): void {
+  error.value = null
   pending.value = row
   restoreConfirm.show({ projectName: row.name })
 }
 
 /**
- * Is this rejection the §7.10 envelope the contract promises? The
- * projects store's `asAppErrorWire` twin (the third copy of the same
- * guard line — lifted into the facade when a fourth caller lands):
- * a non-envelope rejection is a wiring bug, not a presentable error.
+ * Runs the confirmed restore through the store action (D-396 reading
+ * 2): a success has already dropped the row from the store's list and
+ * reloaded the active columns — the window shifts the focus inside;
+ * a refusal keeps the row and records the outcome's envelope.
  */
-function asRestoreError(value: unknown): AppErrorWire | null {
-  if (typeof value !== 'object' || value === null) return null
-  const candidate = value as { code?: unknown; message_key?: unknown; params?: unknown }
-  const paramsIsRecord =
-    typeof candidate.params === 'object' &&
-    candidate.params !== null &&
-    !Array.isArray(candidate.params)
-  return typeof candidate.code === 'string' &&
-    typeof candidate.message_key === 'string' &&
-    paramsIsRecord
-    ? (value as AppErrorWire)
-    : null
-}
-
-/** Runs the confirmed restore; a success removes the row, a refusal
- * keeps it and records the envelope. */
-async function runRestore(row: ArchivedProject): Promise<void> {
-  restoreError.value = null
-  try {
-    await ipc.commands.projectRestore(row.id)
-  } catch (caught: unknown) {
-    restoreError.value = asRestoreError(caught)
+async function runRestore(row: ArchivedRow): Promise<void> {
+  const outcome = await store.restoreProject(row.id)
+  if (!outcome.ok) {
+    error.value = outcome.error
     return
   }
-  removeRestoredRow(row)
-}
-
-/**
- * Removes the restored row and keeps the keyboard inside the window:
- * the first remaining Restore button takes focus, or Close when the
- * list emptied (the demo's rule, app.js ~4255). The DOM must carry
- * the removal before the target is looked up — hence the tick.
- */
-async function removeRestoredRow(row: ArchivedProject): Promise<void> {
-  rows.value = rows.value.filter((candidate) => candidate.id !== row.id)
+  facts.value.delete(row.id)
   await nextTick()
   const next = listEl.value?.querySelector<HTMLButtonElement>('.ar-restore') ?? closeEl.value
   next?.focus()
@@ -185,7 +254,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
     size="lg"
     class="archived-dialog"
     :labelled-by="titleId"
-    :error="restoreError"
+    :error="error"
     @close="onClose"
   >
     <form method="dialog">
@@ -194,14 +263,12 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
 
       <div class="ar-body">
         <ul ref="listEl" class="ar-list" :hidden="!hasRows">
-          <li v-for="row in rows" :key="row.id" class="scan-row">
+          <li v-for="{ row, facts: rowFacts } in rowViews" :key="row.id" class="scan-row">
             <span class="proj-color" :style="dotStyle(row.color)" aria-hidden="true"></span>
             <span class="scan-row-name">{{ row.name }}</span>
-            <code class="scan-row-path">{{ row.path }}</code>
-            <span class="ar-meta">{{
-              t('projects.archived.archivedAt', { date: row.archivedAt })
-            }}</span>
-            <span class="ar-meta">{{ originText(row.origin) }}</span>
+            <code v-if="rowFacts !== null" class="scan-row-path">{{ rowFacts.path }}</code>
+            <span class="ar-meta">{{ t('projects.archived.archivedStamp') }}</span>
+            <span v-if="rowFacts !== null" class="ar-meta">{{ originText(rowFacts.origin) }}</span>
             <button
               type="button"
               class="btn btn-ghost ar-restore"
@@ -212,7 +279,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
             </button>
           </li>
         </ul>
-        <p class="hist-empty" :hidden="hasRows">{{ t('projects.archived.empty') }}</p>
+        <p class="hist-empty" :hidden="!showEmpty">{{ t('projects.archived.empty') }}</p>
         <p class="ps-hint">{{ t('projects.archived.hint') }}</p>
       </div>
 

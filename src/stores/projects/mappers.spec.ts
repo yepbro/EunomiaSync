@@ -14,6 +14,7 @@ import type { ProjectColumnEntryWire, ProjectFileChangeWire } from '../../ipc/co
 import {
   applyAvailabilityChange,
   applyProjectFileChange,
+  toArchivedRows,
   toColumnStatus,
   toProjectColumn,
   toProjectList,
@@ -200,6 +201,36 @@ describe('toProjectList (ALG-001: the wire order is the contract)', () => {
 
   it('maps an empty answer to an empty list', () => {
     expect(toProjectList([])).toEqual([])
+  })
+})
+
+describe('toArchivedRows (T-439/D-396 reading 1: the include_archived fold)', () => {
+  it('keeps the archived rows only, in the served order, with the three identity facts', () => {
+    const active = wireEntry({ id: 'id-a', name: 'active-one', color: '#1e6b52' })
+    const archivedFirst = wireEntry({
+      id: 'id-b',
+      name: 'old-one',
+      color: '#8b5cf6',
+      state: 'archived',
+    })
+    const archivedSecond = wireEntry({
+      id: 'id-c',
+      name: 'older-two',
+      color: '#f59e0b',
+      state: 'archived',
+      dirty: true,
+      available: false,
+    })
+    const rows = toArchivedRows([active, archivedFirst, archivedSecond])
+    expect(rows).toEqual([
+      { id: 'id-b', name: 'old-one', color: '#8b5cf6' },
+      { id: 'id-c', name: 'older-two', color: '#f59e0b' },
+    ])
+  })
+
+  it('maps an answer with no archived rows to an empty list', () => {
+    expect(toArchivedRows([wireEntry({ id: 'id-a', name: 'active-one' })])).toEqual([])
+    expect(toArchivedRows([])).toEqual([])
   })
 })
 

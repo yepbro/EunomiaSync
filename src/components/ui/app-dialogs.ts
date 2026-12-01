@@ -19,15 +19,15 @@
 // result unions carry each dialog's form-submit values plus the
 // canonical `'close'` (see ./useDialog.ts `toResult`).
 //
-// The runtime imports are the six components themselves; the seed
-// types are TYPE-ONLY (they vanish from the production bundle — the
-// payload shapes describe real IPC data as their cards wire them:
-// the settings kind carries the T-160 settings view-model, the
-// archived kind still carries the skeleton's seed stand-in until its
-// backend gap closes; the excluded kind went void with T-167 — the
-// window reads its own `exclusions_list`, D-310 reading 1; the about
-// kind carries only the T-209 opening intent — the window reads its
-// own `app_info`, D-326 reading 1).
+// The runtime imports are the six components themselves; the payload
+// shapes describe real IPC/store data as their cards wire them: the
+// settings kind carries the T-160 settings view-model, the archived
+// kind went void with T-439 — the window reads the projects store's
+// include_archived list (D-396 readings 1/3, the excluded kind's
+// posture; the seed stand-in retired with it); the excluded kind went
+// void with T-167 — the window reads its own `exclusions_list`, D-310
+// reading 1; the about kind carries only the T-209 opening intent —
+// the window reads its own `app_info`, D-326 reading 1).
 import { inject, type Component, type InjectionKey } from 'vue'
 import AboutDialog from '../about/AboutDialog.vue'
 import InstructionEditorDialog from '../library/InstructionEditorDialog.vue'
@@ -37,14 +37,18 @@ import FilePreviewDialog from '../projects/FilePreviewDialog.vue'
 import ProjectSettingsDialog from '../projects/ProjectSettingsDialog.vue'
 import type { Dialog } from './useDialog'
 import type { Dialogs } from './useDialogs'
-import type { ArchivedProject } from '../../dev/seed'
 import type { ProjectSettingsFacts } from '../projects/settings-facts'
 
 /** The six windows' payload→result contracts, keyed by kind. */
 export interface AppDialogs {
-  /** "Archived projects" — the settings link (PRJ-013…018). */
+  /** "Archived projects" — the settings link (PRJ-013…018). The
+   * window is self-contained since T-439 (D-396 reading 3, the
+   * ExcludedPathsDialog posture): it reads the projects store's
+   * include_archived list on mount (D-10's assigned widening), so the
+   * opening carries no data — the former seed-stand-in `rows` payload
+   * retired with the store read. */
   'projects.archived': {
-    payload: { readonly rows: readonly ArchivedProject[] }
+    payload: void
     result: 'close'
   }
   /** "Excluded paths" — the settings link (§6.2 project_exclusions).

@@ -26,9 +26,9 @@
 // the REAL app-level registry through a harness that renders the open
 // stack (the App.vue posture) — the AC's oracle is the end-to-end
 // click → the About window mounted → `update_check` called (the real
-// mock IPC), with the bare "About…" and "Excluded paths…" openings
-// carrying no check and "Archived projects…" staying inert (the
-// recorded seed-stand-in reading).
+// mock IPC), with the bare "About…", "Excluded paths…" and — since
+// T-439 — "Archived projects…" openings carrying no check (each
+// window is self-contained over its own read).
 //
 // The oracles are the REAL mock backend world (every save drives the
 // real `settings_set` unless the pin's arm needs a canned answer), the
@@ -229,6 +229,14 @@ const excludedOf = (wrapper: VueWrapper): DOMWrapper<Element> => {
     .find((node) => node.find('h2').text() === 'Excluded paths')
   if (excluded === undefined) throw new Error('the Excluded paths window is not open')
   return excluded
+}
+
+const archivedOf = (wrapper: VueWrapper): DOMWrapper<Element> => {
+  const archived = wrapper
+    .findAll('dialog')
+    .find((node) => node.find('h2').text() === 'Archived projects')
+  if (archived === undefined) throw new Error('the Archived projects window is not open')
+  return archived
 }
 
 /** The update card's live area inside the mounted About window. */
@@ -1399,17 +1407,21 @@ describe('the Updates section goes live (T-209: the §6.5 flag and the openings)
     expect(dialogs.current.value.some((entry) => entry.kind === 'help.about')).toBe(false)
   })
 
-  it('Archived projects… stays inert: the stack stays empty (the recorded seed-stand-in reading)', async () => {
+  it('Archived projects… opens the D-10 window (the store-fed world, T-439)', async () => {
+    const checkSpy = vi.spyOn(ipc.commands, 'updateCheck')
     const { wrapper, dialogs } = mountWindow()
     await flushPromises()
 
     updatesButton(wrapper, 'Archived projects…').click()
     await flushPromises()
-    // No window opens: the archived kind's payload is the DEV seed
-    // stand-in (the backend gap), so the Settings opening waits for
-    // the archived-list card — the recorded reading, pinned.
-    expect(dialogs.current.value).toHaveLength(0)
-    expect(wrapper.findAll('dialog')).toHaveLength(1) // the Settings window alone
+    // The real archived window mounts (self-contained since T-439 —
+    // the projects store's include_archived read; this spec's profile
+    // has no archived rows, so the window shows its empty line). The
+    // D-331 recorded-inert reading retired with the seed stand-in.
+    expect(archivedOf(wrapper).find('h2').text()).toBe('Archived projects')
+    expect(wrapper.find('.set-body').exists()).toBe(true) // Settings stays mounted underneath
+    expect(dialogs.current.value.some((entry) => entry.kind === 'projects.archived')).toBe(true)
+    expect(checkSpy).not.toHaveBeenCalled()
   })
 
   it("the flag OFF composes with About's disabled literal: the unchecked checkbox beside the settings-off line", async () => {

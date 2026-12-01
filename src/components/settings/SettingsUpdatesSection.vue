@@ -18,11 +18,11 @@
 // bare (UPD-005's entry — the registry's recorded owner; without the
 // wiring the window has no production opener), "Excluded paths…"
 // opens the D-10 exclusions window (D-310's recorded deferral: the
-// window is self-contained since T-167). "Archived projects…" stays
-// the mock-up's inert control: its window's payload is the DEV seed
-// stand-in (app-dialogs.ts — the backend gap), and a Settings opening
-// would feed seed rows in production; the wiring waits for the
-// archived-list backend card (the recorded follow-up).
+// window is self-contained since T-167), and "Archived projects…"
+// opens the D-10 archived window — LIVE since T-439 (D-396 reading 6:
+// the window reads the projects store's include_archived list, so the
+// opening carries no data; D-331's recorded-inert reading retired —
+// the seed stand-in it rested on is gone).
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -40,6 +40,8 @@ const emit = defineEmits<{
   'open-about-check': []
   /** Opens the Excluded paths window (D-10, §6.2). */
   'open-excluded': []
+  /** Opens the Archived projects window (D-10, PRJ-013…018). */
+  'open-archived': []
 }>()
 
 const { t } = useI18n()
@@ -62,9 +64,9 @@ const titleId = useId()
       </label>
       <p class="ps-hint">{{ t('settings.updatesHint') }}</p>
       <div class="set-buttons">
-        <!-- DEF-001's archived link: inert — the archived window's
-             payload is the DEV seed stand-in until its backend card. -->
-        <button type="button" class="btn btn-ghost">{{ t('settings.openArchived') }}</button>
+        <button type="button" class="btn btn-ghost" @click="emit('open-archived')">
+          {{ t('settings.openArchived') }}
+        </button>
         <button type="button" class="btn btn-ghost" @click="emit('open-excluded')">
           {{ t('settings.openExclusions') }}
         </button>

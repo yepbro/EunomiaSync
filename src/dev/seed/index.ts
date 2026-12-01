@@ -33,7 +33,11 @@ export * from './assignments'
    through the paged `backups_list` (D-308), so the demo display
    strings had no renderer left. The exclusions left with T-167: the
    window reads its own `exclusions_list` (D-310 reading 1), and the
-   confirm's showcase names a literal demo path. */
+   confirm's showcase names a literal demo path. The archived projects
+   left with T-439: the window reads the projects store's
+   include_archived list (D-396 readings 1/3 — the ExcludedShowcase
+   posture; the gallery stages the fixture world), and the confirm's
+   showcase names a literal demo name. */
 /* The sync summary/pending demo rows left with T-203: the summary
    window is live over the sync store's `lastRun` (the run's own answer
    and the `sync_last_result` fold — D-357 reading 1), and the pending
@@ -42,7 +46,6 @@ export * from './assignments'
    posture), so the static rows had no renderer left. The row TYPES
    live in stores/sync/types (the seed re-export left with them —
    nothing in the seed reads the shapes anymore). */
-export * from './archived'
 /* The file-preview sample left with T-359: the window reads its own
    `project_build_preview` and renders markdown_preview's real output
    (MAIN-033, the M2 pipeline ruling) — the static ALG-020/022 blocks

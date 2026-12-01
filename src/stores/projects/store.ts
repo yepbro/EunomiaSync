@@ -37,21 +37,27 @@
 // it marks the failure without pretending to be a presentable error.
 //
 // The store loads the ACTIVE columns only (`projects_list(null)`, the
-// wire's default read — ALG-001's order): the matrix's need. The
-// `include_archived` widening belongs to the "Archived projects"
-// screen's card (D-10); the store extends then, not now.
+// wire's default read — ALG-001's order): the matrix's need. SINCE
+// T-439 (D-396 reading 1) it also serves the include_archived read
+// (`loadArchived`, D-10's assigned widening): the archived window's
+// rows, folded by `toArchivedRows` — DB-014's first-class identity.
 
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { ipc } from '../../ipc'
+import { asAppErrorWire, ipc } from '../../ipc'
 import type { AppErrorWire } from '../../ipc'
 import type {
   FileChangedEventWire,
   ProjectAvailabilityEventWire,
   ProjectColumnEntryWire,
 } from '../../ipc/contract'
-import { applyAvailabilityChange, applyProjectFileChange, toProjectList } from './mappers'
-import type { ProjectColumn } from './types'
+import {
+  applyAvailabilityChange,
+  applyProjectFileChange,
+  toArchivedRows,
+  toProjectList,
+} from './mappers'
+import type { ArchivedRow, ProjectColumn } from './types'
 
 /**
  * The `state://project-availability` subscription, as the store
@@ -76,32 +82,16 @@ export type FileChangedEvents = {
 }
 
 /**
- * Is this rejection the §7.10 envelope the contract promises? The
- * discriminative fields all must hold — an envelope without its params
- * record is not one either (a future AppErrorAlert consumer would
- * render `params` as undefined).
- */
-function asAppErrorWire(value: unknown): AppErrorWire | null {
-  if (typeof value !== 'object' || value === null) return null
-  const candidate = value as { code?: unknown; message_key?: unknown; params?: unknown }
-  const paramsIsRecord =
-    typeof candidate.params === 'object' &&
-    candidate.params !== null &&
-    !Array.isArray(candidate.params)
-  return typeof candidate.code === 'string' &&
-    typeof candidate.message_key === 'string' &&
-    paramsIsRecord
-    ? (value as AppErrorWire)
-    : null
-}
-
-/**
  * A write command's outcome, as the calling card consumes it — the
  * library store's `WriteOutcome` twin (the fourth copied shape of the
  * same family; the domains stay decoupled, the stores share only the
  * posture): `{ ok: true }` on a committed write, the §7.10 envelope
  * (or null — a non-envelope rejection is a wiring bug, not a
  * presentable error) otherwise.
+ *
+ * The envelope guard is the FACADE's canonical `asAppErrorWire`
+ * (src/ipc/index.ts — the D-282 lift's own note: the local twins
+ * re-point in their own cards' pass; T-439 is this store's).
  */
 export type WriteOutcome =
   { readonly ok: true } | { readonly ok: false; readonly error: AppErrorWire | null }
@@ -110,6 +100,29 @@ export type WriteOutcome =
 export const useProjectsStore = defineStore('projects', () => {
   /** The active columns, in wire order (`sort_order`, ALG-001). */
   const columns = ref<readonly ProjectColumn[]>([])
+  /**
+   * The archived rows, in wire order (T-439/D-396 reading 1 — the
+   * include_archived read's fold, DB-014's first-class identity). The
+   * identity facts only: the column form serves nothing else for an
+   * archived row (no path, no origin, no stamp — the archived window
+   * fetches the display facts itself, per row).
+   */
+  const archived = ref<readonly ArchivedRow[]>([])
+  /**
+   * The archived read has settled (successfully or not) — the store
+   * read's own settled marker. App-scoped: it stays set across
+   * openings, so it gates nothing on its own — the archived window's
+   * empty claim is the window's opening-scoped `settled` flag beside
+   * `archivedFailed` (the round-1 P2-1).
+   */
+  const archivedLoaded = ref(false)
+  /** The failed archived read's §7.10 envelope, when the contract held. */
+  const archivedError = ref<AppErrorWire | null>(null)
+  /**
+   * The archived read failed — set even when the rejection was not an
+   * envelope (the empty claim never renders over a failed read).
+   */
+  const archivedFailed = ref(false)
   /** A load() call has settled (successfully or not). */
   const loaded = ref(false)
   /** The failed read's §7.10 envelope, when the contract held. */
@@ -349,6 +362,73 @@ export const useProjectsStore = defineStore('projects', () => {
   }
 
   /**
+   * The include_archived read (§7.10, T-439/D-396 reading 1 — D-10's
+   * assigned widening, DB-014): loads the archived rows through
+   * `projects_list(true)` — one fetch per opening (the window is
+   * mount-on-demand, T-149), the active rows of the same answer
+   * ignored (the ACTIVE columns' truth is `load()`'s, never this
+   * read's). The failure posture is `load`'s minus the event
+   * machinery (no event family serves archived rows — both
+   * subscriptions fold into the active columns only): the last good
+   * list is kept, the §7.10 envelope recorded when the contract held,
+   * the failed flag set whatever the rejection was. Overlapping reads
+   * are generation-gated (the `load` lesson): only the newest read
+   * installs, so a stale answer cannot bury a fresh one.
+   */
+  let archivedGeneration = 0
+
+  async function loadArchived(): Promise<void> {
+    const generation = ++archivedGeneration
+    try {
+      const entries = await ipc.commands.projectsList(true)
+      if (generation !== archivedGeneration) return
+      archived.value = toArchivedRows(entries)
+      archivedError.value = null
+      archivedFailed.value = false
+    } catch (caught: unknown) {
+      if (generation !== archivedGeneration) return
+      archivedError.value = asAppErrorWire(caught)
+      archivedFailed.value = true
+      return
+    } finally {
+      if (generation === archivedGeneration) archivedLoaded.value = true
+    }
+  }
+
+  /**
+   * `project_restore` (§7.10, PRJ-013…018 — T-439/D-396 reading 2):
+   * brings the archived project with this id back. The UI-010
+   * confirmation lives at the caller (the archived window's
+   * RestoreProjectDialog ask, D-282), this is the confirmed send. The
+   * posture is `archiveProject`'s MINUS the `writeError` recording:
+   * the action's only caller is the archived window, whose error
+   * region is the refusal's surface (D-282/UI-011), and recording
+   * into `writeError` would flash the same envelope in the matrix's
+   * flows region behind the window stack and leave it there after the
+   * stack closes (a matrix flow start clears it only on the next
+   * ask). The outcome carries the envelope; the window renders it. A
+   * committed restore RELOADS the ACTIVE columns through `load()`
+   * first and drops the row from `archived` second — the order keeps
+   * the focused row's button attached while the reload runs (the
+   * window's focus hand-off needs the removal and the focus move in
+   * one flush; a mid-read detach would drop the focus to the body for
+   * the whole read, the round-1 P2-2), and the matrix regains the row
+   * through the fresh read, never through an optimistic splice (the
+   * read is the truth). The command converges (an already-active id
+   * writes nothing), so a re-send is safe.
+   */
+  async function restoreProject(projectId: string): Promise<WriteOutcome> {
+    try {
+      await ipc.commands.projectRestore(projectId)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    await load()
+    archived.value = archived.value.filter((row) => row.id !== projectId)
+    return { ok: true }
+  }
+
+  /**
    * `projects_reorder` (§7.10, T-080 — PRJ-019/020's "saved right
    * away"; T-179, D-366 reading 3): persists the new column order.
    * The complete active id list arrives ALREADY COMPOSED (the caller
@@ -422,13 +502,19 @@ export const useProjectsStore = defineStore('projects', () => {
     loadError,
     loadFailed,
     writeError,
+    archived,
+    archivedLoaded,
+    archivedError,
+    archivedFailed,
     byId,
     load,
+    loadArchived,
     applyAvailability,
     applyFileChange,
     pickProjectFolder,
     relinkProject,
     archiveProject,
+    restoreProject,
     reorderProjects,
     watchAvailability,
     stopAvailabilityWatching,

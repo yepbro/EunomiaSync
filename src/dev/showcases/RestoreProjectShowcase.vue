@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// DEV showcase (T-149): the restore-project confirmation (UI-010) on
-// the seed's first archived demo project — the name arrives through
-// the payload (the Placeholder fallback is gone).
+// DEV showcase (T-149): the restore-project confirmation (UI-010) on a
+// literal demo name (the seed's archived rows retired with T-439 — the
+// D-310 precedent for its confirm twin). The name arrives through the
+// payload (the Placeholder fallback is gone).
 import { useI18n } from 'vue-i18n'
 import RestoreProjectDialog from '../../components/projects/RestoreProjectDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
@@ -9,19 +10,13 @@ import type {
   RestoreProjectPayload,
   RestoreProjectResult,
 } from '../../components/projects/RestoreProjectDialog.vue'
-import { archivedProjects } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
 
-const seedArchived = archivedProjects[0]
-if (seedArchived === undefined) {
-  throw new Error('showcase seed drift: no archived projects')
-}
-
 const dialog = useDialog<RestoreProjectPayload, RestoreProjectResult>()
-dialog.show({ projectName: seedArchived.name })
+dialog.show({ projectName: 'old-crm' })
 </script>
 
 <template>

@@ -128,9 +128,33 @@ export type ProjectColumn = {
   readonly syncedAt: string | null
 }
 
+/**
+ * One archived row, as the projects store's include_archived read
+ * serves it (T-439, D-396 reading 1 — D-10's assigned widening): the
+ * identity facts the `projects_list` column entry carries for an
+ * archived row (DB-014: an archived id is a first-class identity) —
+ * id, name and the DB-040 color member the archived window's dot
+ * renders. Nothing else is carried because nothing else is SERVED:
+ * the column form has no path, no origin and no `archived_at` (the
+ * display facts ride the window's own per-row `project_get` reads —
+ * D-396 reading 4; the stamp has no wire source at all, D-396
+ * reading 5).
+ */
+export type ArchivedRow = {
+  /** The row id — the identity `project_restore` addresses (D-112). */
+  readonly id: string
+  /** The display name (§6.9). */
+  readonly name: string
+  /** The palette color (DB-040), the wire's stored member string. */
+  readonly color: string
+}
+
 /*
- * Note on the wire's `state` field: deliberately unmodeled — the store
- * serves the default ACTIVE read, where the wire itself documents the
- * field as always `"active"`; the "Archived projects" card (D-10) widens
- * the read and the type together.
+ * Note on the wire's `state` field: the store's active read
+ * (`projects_list(null)`) cannot model it — the wire itself documents
+ * the field as always `"active"` there. The include_archived read
+ * (D-396) models it as the filter it is: `toArchivedRows` keeps the
+ * `state === 'archived'` rows only, so `ArchivedRow` carries no
+ * state field of its own — every row it produces is archived by
+ * construction.
  */

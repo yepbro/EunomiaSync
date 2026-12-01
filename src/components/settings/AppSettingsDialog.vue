@@ -88,10 +88,11 @@ export type AppSettingsResult = 'close'
 //   absorbed), "About…" opens it bare (UPD-005 — the window's one
 //   production opener), "Excluded paths…" opens the D-10 exclusions
 //   window (D-310's recorded deferral: the wiring lands here, the
-//   window is self-contained since T-167). "Archived projects…" stays
-//   inert: its window's payload is the DEV seed stand-in (a
-//   production opening would feed seed rows — the backend gap; the
-//   recorded follow-up). The openings go through the app-level owner
+//   window is self-contained since T-167), and "Archived projects…"
+//   opens the D-10 archived window (T-439/D-396 reading 6: the window
+//   reads the projects store's include_archived list, so the opening
+//   carries no data — the D-331 recorded-inert reading retired with
+//   the seed stand-in). The openings go through the app-level owner
 //   (useAppDialogs — the T-149 registry; the About window STACKS on
 //   top per BaseModal's native order, the Settings window stays
 //   mounted underneath and About's close returns to it).
@@ -359,6 +360,15 @@ function openExcluded(): void {
   void appDialogs.open('projects.excluded', undefined)
 }
 
+/** Opens the Archived projects window (D-10 — the section's
+ * "Archived projects…"): the window is self-contained since T-439 (the
+ * void payload, D-396 reading 3 — it reads the projects store's
+ * include_archived list on mount; the seed stand-in the D-331 inert
+ * reading rested on is gone, so the link dials the registry). */
+function openArchived(): void {
+  void appDialogs.open('projects.archived', undefined)
+}
+
 /** The error region's one envelope: a save refusal, else the opening
  * read's failure. With a cached map both can coexist (a refused edit
  * over a failed reopen read) — the save refusal wins, it is the
@@ -431,6 +441,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<AppSettingsRes
             @open-about="openAbout"
             @open-about-check="openAboutCheck"
             @open-excluded="openExcluded"
+            @open-archived="openArchived"
           />
           <!-- The Diagnostics section (T-210, D-333): read-only — no
                draft, no commit emit; it rides the settled gate like

@@ -1,17 +1,17 @@
 <script setup lang="ts">
-// DEV showcase (T-366, T-166): the archived-projects window (PRJ-013…018)
-// with the seed's demo list — color dot, name, path, "Archived <date>"
-// and the origin wording, each row ending in the live Restore action:
-// confirm, then project_restore — a confirmed restore removes the row
-// and keeps the focus inside. The demo ids name no mock fixture row, so
-// IN THIS GALLERY every restore lands the mock's typed unknown-id
-// refusal in the window's error region (the refusal surface is part of
-// the behavior; with real ids the happy path runs unchanged).
+// DEV showcase (T-439 re-worlding): the archived-projects window
+// (PRJ-013…018) LIVE over the mock — the window reads the projects
+// store's include_archived list on mount (D-396 readings 1/3), so the
+// gallery stages no rows: the fixture world's archived rows are the
+// demo list (the ExcludedShowcase/T-214 parity posture — profiles
+// S/M/L all seed archived rows). Restore is the real flow: the
+// confirm, then the store's project_restore — a confirmed restore
+// removes the row, reloads the active columns and keeps the focus
+// inside.
 import { useI18n } from 'vue-i18n'
 import ArchivedProjectsDialog from '../../components/projects/ArchivedProjectsDialog.vue'
 import { useDialog } from '../../components/ui/useDialog'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
-import { archivedProjects } from '../seed'
 
 defineOptions({ inheritAttrs: false })
 
@@ -21,7 +21,7 @@ const dialog = useDialog<
   AppDialogs['projects.archived']['payload'],
   AppDialogs['projects.archived']['result']
 >()
-dialog.show({ rows: archivedProjects })
+dialog.show(undefined)
 </script>
 
 <template>

@@ -56,12 +56,13 @@ export type {
    store module's own (D-317). */
 export type { SettingNumberField, SettingNumberRange, Settings } from '../../stores/settings/types'
 
-/* The seed's own shapes below still build on the moved families'
-   vocabularies (ArchivedProject's origin) — the names come from the
-   store modules now. */
-import type { ProjectOrigin } from '../../stores/projects/types'
-/* ArchivedProject's `color` is the DB-040 member vocabulary (T-146). */
-import type { ProjectColor } from '../../lib/project-colors'
+/* The archived shapes (ArchivedProject + the demo data module)
+   retired with T-439: the window reads the projects store's
+   include_archived list (D-396 readings 1/3 — the seed stand-in the
+   payload contract carried had no renderer left, the D-310 precedent),
+   and the gallery stages the fixture world (the ExcludedShowcase
+   posture; profiles S/M/L all seed archived rows). The restore
+   confirm's showcase names a literal demo name. */
 
 /*
  * The history panel's demo shapes (HistoryOp/HistorySnapshot/
@@ -81,44 +82,19 @@ import type { ProjectColor } from '../../lib/project-colors'
  */
 
 /*
- * The projects family's shapes (T-366): the archived projects — all
- * DATA shapes for the seed only (the real wire types arrive through
- * src/bindings.ts). The scan walk's end-state stand-ins left with
- * T-158: the live window's rows are mapped from the wire
- * (./../../components/projects/scan-mappers), and the demo-walk data
- * has no consumer (D-295 reading 10). The Backups-tab row shape
- * (BackupRow, below) left its demo data with T-164: the tab reads its
- * own page through the paged `backups_list` (D-308); the type stays
- * only for the payload contract's legacy field. The exclusions shapes
- * (ExcludedPath/ExclusionReason) left with T-167: the window reads
- * its own `exclusions_list` (D-310 reading 1) and the wire's
- * `ExclusionEntry` is the row shape.
+ * The projects family's shapes (T-366): all DATA shapes for the seed
+ * only (the real wire types arrive through src/bindings.ts). The scan
+ * walk's end-state stand-ins left with T-158: the live window's rows
+ * are mapped from the wire (./../../components/projects/scan-mappers),
+ * and the demo-walk data has no consumer (D-295 reading 10). The
+ * Backups-tab row shape (BackupRow, below) left its demo data with
+ * T-164: the tab reads its own page through the paged `backups_list`
+ * (D-308); the type stays only for the payload contract's legacy
+ * field. The exclusions shapes (ExcludedPath/ExclusionReason) left
+ * with T-167: the window reads its own `exclusions_list` (D-310
+ * reading 1) and the wire's `ExclusionEntry` is the row shape. The
+ * archived shapes left with T-439 (see the note above).
  */
-
-/**
- * One archived-project row of the Archived-projects screen (demo
- * ARCHIVED, app.js ~4164). T-166 widened the stand-in onto the facts
- * the window's behavior consumes: `id` is the row identity
- * `project_restore` addresses (D-112 — every project command rides the
- * row id, DB-002 UUIDv7), and `color` is the DB-040 palette MEMBER the
- * wire serves (the demo's raw hex left with T-146's palette). `origin`
- * drives the same wording the settings modal's "Added" row uses;
- * `path`/`archivedAt` stay the owner's display facts — the widened
- * `projects_list` read serves neither yet (no `path`/`archived_at`/
- * `added_via` on the wire entry), so the owner supplies them until the
- * backend gap closes.
- */
-export type ArchivedProject = {
-  /** The row id — `project_restore`'s address (D-112). */
-  readonly id: string
-  readonly name: string
-  readonly path: string
-  /** The palette color (DB-040), the stored member string. */
-  readonly color: ProjectColor
-  /** The "Archived <date>" display stamp (the demo's rendered string). */
-  readonly archivedAt: string
-  readonly origin: ProjectOrigin
-}
 
 /**
  * The settings payload's legacy `backups` field shape (D-308 reading

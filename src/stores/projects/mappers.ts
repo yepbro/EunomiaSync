@@ -30,7 +30,7 @@ import type {
   ProjectColumnEntryWire,
   ProjectFileChangeWire,
 } from '../../ipc/contract'
-import type { ProjectColumn, ProjectStatus } from './types'
+import type { ArchivedRow, ProjectColumn, ProjectStatus } from './types'
 
 /** One change entry of the `state://project-availability` diff. */
 export type AvailabilityChangeWire = ProjectAvailabilityEventWire['changes'][number]
@@ -185,4 +185,22 @@ export function applyProjectFileChange(
       file_deleted: change.file_deleted,
     }),
   }
+}
+
+/**
+ * Folds an include_archived `projects_list` answer into the archived
+ * view-models (T-439, D-396 reading 1 — DB-014: an archived id is a
+ * first-class identity, so the widened read serves both states and
+ * the filter is the mapper's): the `state === 'archived'` rows keep
+ * their served order (ALG-001's `sort_order`, §6.4 "archiving keeps
+ * their place") and map the three served identity facts — nothing
+ * else is carried because the column form serves nothing else (the
+ * display facts are the archived window's own per-row `project_get`
+ * reads, D-396 reading 4). The active rows of the same answer are the
+ * caller's concern (the store's ACTIVE columns never re-read here).
+ */
+export function toArchivedRows(entries: readonly ProjectColumnEntryWire[]): ArchivedRow[] {
+  return entries
+    .filter((entry) => entry.state === 'archived')
+    .map((entry) => ({ id: entry.id, name: entry.name, color: entry.color }))
 }

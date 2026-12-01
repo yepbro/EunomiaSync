@@ -90,9 +90,8 @@ export type { AppErrorWire, ErrorCode, DbBackupInfo } from './contract'
  * The D-282 follow-up's lift: the guard had two local twins (the
  * projects store's and the Archived-projects window's) with the rule
  * "lifts into the facade when a fourth caller lands" — T-157's
- * manual-add flow is that caller, so this copy is canonical for new
- * consumers; the two older twins re-point in their own cards' pass
- * (their files are landed dependencies, not this flow's zone).
+ * manual-add flow is that caller, so this copy is canonical; the two
+ * older twins re-pointed here with T-439 (their cards' pass).
  */
 export function asAppErrorWire(value: unknown): AppErrorWire | null {
   if (typeof value !== 'object' || value === null) return null

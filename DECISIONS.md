@@ -64213,6 +64213,308 @@ cycle is complete: ONE commit, TWO review rounds on two different
 models, every finding dispositioned. (T-438, D-395 — the record is
 closed.)
 
+### D-396 — T-439: the Archived-projects window goes live over the store — the include_archived read lands in the projects store (D-10's assigned widening), the payload goes void (the D-310 posture), per-row `project_get` serves the display facts, and the Settings "Archived projects…" link dials the registry — 2026-12-01
+
+Problem: the archived-projects window (T-166, D-282) rendered the
+OWNER-supplied seed rows (`app-dialogs.ts`'s payload carried
+`ArchivedProject[]` from `src/dev/seed` — the recorded stand-in), and
+the Settings "Archived projects…" link stayed deliberately inert
+(D-331 reading 3): a Settings opening would have fed seed rows in
+production — a lie. The include_archived widening was assigned to
+this card all along (the store header's own note, D-10).
+
+Verified facts (rule 2, the installed sources): `projectsList` takes
+the flag (bindings.ts:794 — `include_archived: boolean | null`), the
+mock filters on it (commands.ts:1576–1580), and `ProjectColumnEntry`
+serves id/name/label/color/state plus the verdict flags and
+`last_synced_at` — NO `path`, NO origin, NO `archived_at`
+(bindings.ts:3609–3692). `project_get` (bindings.ts:498, the D-293
+per-entity read) serves `path` and `added_via` and answers an
+archived row AS STORED (`state` says which — DB-014's first-class
+identity, the variant_get reading); it too carries no `archived_at`.
+`archived_at` exists in the DB (migration 0001_init.sql:67) but NO
+wire command serves it, and this card's zone guard freezes the
+bindings (no new wire members — the T-430 note). The mock's
+`projectRestore` flips the fixture row and drops the path's exclusion
+(commands.ts:2136–2162); the fixture profiles S/M/L all seed
+`archivedProjects > 0` (generator.ts:66/78/90), so the gallery world
+has archived rows without the seed.
+
+Readings chosen before implementation (rule 1):
+
+1. **The rows' source is the STORE — D-282's recorded follow-up
+   lands.** The store gains the include_archived read:
+   `archived` (view-models keyed by id), `archivedError`,
+   `archivedFailed`, `archivedLoaded`, and `loadArchived()` over
+   `projects_list(true)` — one fetch per opening (the window is
+   mount-on-demand), the `load()` failure posture mirrored (the last
+   good list kept, the §7.10 envelope recorded, the failed flag set)
+   minus the event buffering (no event family serves archived rows —
+   both subscriptions fold into the ACTIVE columns only). The mapper
+   `toArchivedRows` filters `state === 'archived'` and maps the three
+   served facts (id/name/color) — nothing fabricated (rule 2); the
+   row's `label` and the verdict flags are not rendered here and are
+   not carried. The store header's "extends then, not now" note and
+   types.ts's "deliberately unmodeled state" note re-true (rule 11).
+2. **The restore action joins the rows.** With the rows in the store,
+   D-282's seam reading inverts: the confirmed send goes through the
+   store's `restoreProject(id)` (its own recorded line: "when the
+   backend widens the read, the store gains the widened read + the
+   restore action and this window switches to it" — the widening
+   precondition never landed, but the rows moving into the store is
+   the part that mattered). Posture: `archiveProject`'s minus the
+   `writeError` recording — the restore's only caller is the archived
+   window, whose error region is the refusal's surface (D-282/UI-011),
+   and recording into `writeError` would flash the same envelope in
+   the matrix's flows region behind two windows and leave it there
+   after the stack closes (a flow start clears it only on the NEXT
+   matrix flow). The action returns the `WriteOutcome`; a committed
+   restore drops the row from `archived` (the id filter, D-112) and
+   reloads the ACTIVE columns through `load()` — the matrix regains
+   the row through the fresh read, never through an optimistic splice
+   (the archive twin's posture; the read is the truth).
+3. **The payload goes void — the D-310 posture.**
+   `'projects.archived': { payload: void; result: 'close' }`: the
+   window is self-contained (the store is the list's owner, the
+   window triggers the mount read), the seed type import dies from
+   `app-dialogs.ts`, and the seed's archived module retires
+   entirely (the D-310 precedent: the exclusions module left with
+   T-167). The showcase follows the ExcludedShowcase posture — the
+   gallery stages no rows, the fixture world is the demo list (the
+   T-214/D-303 parity posture); the restore-confirmation showcase
+   names a literal demo name (D-310's own precedent for its confirm
+   twin). The seed's `ArchivedProject` type and `archivedProjects`
+   data have no renderer left.
+4. **The display facts are a per-row `project_get` fan-out, done by
+   the WINDOW.** The column form cannot carry path/origin (rule 2 —
+   they are not served), so the ruling is the ТЗ's second arm:
+   per-row `project_get` по образцу. The window fetches each row's
+   facts on mount (the FilePreviewDialog self-contained posture — the
+   store's map serves only the column facts and the window is the
+   only consumer; a store-side fan-out would make the thin relay
+   orchestrate N reads for one consumer). The fetch is
+   generation-guarded (the D-310 token lesson: only the latest
+   mount's answers may land); the facts land id-keyed beside the
+   store rows, which render immediately with the identity facts (dot,
+   name, Restore) — the path and origin wording fill in as the gets
+   settle, and no path element renders over absent facts (no
+   fabricated display). A refused get keeps the row (projects_list
+   served it — the truth) and lands the envelope in the window's one
+   error region, shared by the list read and the restore refusal (the
+   ExcludedPathsDialog's one-surface shape; priority: the newest ask).
+5. **The stamp is date-less until the wire serves it.** PRJ-013…018's
+   "Archived <date>" has no wire source (`archived_at` is DB-only),
+   so the row renders the new date-less `projects.archived.archivedStamp`
+   ("Archived") and the dated `projects.archived.archivedAt` key
+   retires with the seed stand-in — a key no renderer reads is dead
+   code. The dated wording returns with the backend widening card
+   (archived_at on a wire read — the owner's call; the bindings are
+   frozen here). Spec PRJ-013…018's sentence is the owner's to
+   re-true with that card (docs/spec.md is outside this card's zone);
+   until then the window renders the fact it has.
+6. **The Settings link dials the registry — D-331 reading 3's
+   recorded-inert half retires.** The section gains the
+   `open-archived` emit (the skeleton's recorded openings posture —
+   the section only emits); AppSettingsDialog's handler opens
+   `'projects.archived'` with `undefined`, the excluded twin's exact
+   shape. The D-331 recorded reading ("the wiring waits for the
+   archived-list backend card") is superseded by this card, not
+   silently deleted: the backend LIST gap closed with the store read
+   (reading 1), and the display-facts gap closed with reading 4's
+   per-row fetch — the two facts the inertness rested on.
+7. **The opening-focus reading re-trues with the async list.** D-282
+   recorded the opening focus as "the first row's Restore — the
+   markup's first focusable"; that outcome rode on the owner payload
+   (rows present at mount). The store-fed list fills one read later,
+   so BaseModal's uniform opening hand-over lands on the first
+   focusable PRESENT at open — Close — and the window adds no focus
+   theft on data arrival (a scripted focus jump after paint would
+   fork the landed BaseModal contract — D-282's own posture). The
+   pin asserts the new outcome and the reading is re-trued, not
+   deleted. The confirm's Esc-opener-restore pin needed the D-299
+   explicit-focus lesson the excluded window's spec already carries
+   (a programmatic click() does not focus, so the opener would have
+   been whatever BaseModal handed the focus to at open).
+8. **The envelope guard's twins re-point (the facade lift's own
+   note).** src/ipc/index.ts's canonical `asAppErrorWire` says "the
+   two older twins re-point in their own cards' pass" — both twins'
+   files (this store, this window) are this card's zone, so both
+   copies are deleted: the store imports the facade's guard, and the
+   window's local `asRestoreError` copy dies with the store action
+   (the refusal arrives as the `WriteOutcome`'s already-guarded
+   envelope). The window's facts fetch guards through the facade's
+   copy too.
+
+Tests (+20 net, tree 94 files / 2570 — zero new files; the round-1
+corrected arithmetic — the first record said +28/2566 from a
+pre-fix tree, P3-1):
+
+- `mappers.spec.ts` +2: `toArchivedRows`'s table — the filter keeps
+  the archived rows only, in the served order, with the three
+  identity facts (the actives and the verdict flags never cross);
+  the empty answers.
+- `store.spec.ts` +9 (45→54): the `loadArchived` describe (the fold
+  in wire order against the mock rows AND the raw wire answer — the
+  read sorts nothing client-side; the active columns untouched and
+  disjoint from the archived list; the failed read keeps the last
+  good list and records the envelope; the non-envelope rejection
+  marks the failure and records nothing — the quiet posture; the
+  generation gate — the stale answer held until AFTER the fresh read
+  settles cannot bury it), and the `restoreProject` describe (the
+  committed restore drops the row, reloads the active columns — the
+  matrix regains the row through the fresh read — and records
+  NOTHING into `writeError`; the real mock's unknown-id refusal
+  answers the envelope and keeps the row; the non-envelope rejection
+  answers a null error; the re-send on an already-active id
+  converges).
+- `ArchivedProjectsDialog.spec.ts` rewritten over the store-fed world
+  (24 pins, window 15→24; the payload-fed 15 re-worlded plus the
+  round-1 pins): the row facts (the palette-token dot through the
+  `isProjectColor` boundary, the name, the fetched path, the
+  date-less stamp, the manual/scan wordings, the foreign-origin
+  verbatim degrade, the aria-label; the mid-flight pin — the row
+  renders the identity facts alone while its `project_get` is held,
+  no fabricated path; the refused-facts pin — the envelope lands,
+  the row stays with its identity facts), the list read (the
+  rendered rows ARE the store list in its order, the failed read's
+  envelope with no empty claim over it, the empty claim's
+  settled-successful-zero-row gate with the in-flight phase, the
+  opening-scoped gate — a re-open never claims empty before its own
+  read speaks, the non-envelope facts rejection cannot clear a
+  genuine list-read envelope), the confirm gate (Restore names THAT
+  row — pinned on the second of two rows; Esc sends nothing and the
+  focus returns to the row's button, the D-299 explicit-focus
+  posture; cancel keeps the list), the restore results (the
+  confirmed send carries the row id, the row leaves the store list,
+  the mock world flips and the store's ACTIVE columns regain the
+  row; two same-named rows lose exactly the addressed id's row — the
+  D-112 pin; the spied E_SYNC_RUNNING refusal renders the envelope,
+  the focus is back on the row's button, and the next ask clears the
+  region; the non-envelope rejection renders nothing and keeps the
+  row), the focus rule (the first remaining Restore after a removal;
+  the focus stays attached while the active-columns reload runs and
+  the hand-off lands when it settles — the held-read pin; the
+  last-row restore hands focus to Close and shows the empty state;
+  the opening hand-over lands on Close over the async-filled list —
+  reading 7's re-true), and the close contract. The seed-era
+  unknown-id refusal pin is gone with the payload rows: the store's
+  list is the backend's own answer, so the arm is no longer
+  reachable from this UI (the header records why).
+- `AppSettingsDialog.spec.ts`: the D-331 inert pin flips —
+  "Archived projects…" opens the real window (the stack gains
+  `projects.archived`, the h2 reads "Archived projects", the
+  Settings window stays mounted underneath, no check dialed). 41→41
+  pins (one flipped, none added).
+- The grep oracle: `grep -rn "ArchivedProject" src --include=*.ts
+--include=*.vue | grep -v ArchivedProjectsDialog | grep -v src/dev/`
+  is EMPTY — the seed type and its data import are gone from the
+  production path; the store's view-model is `ArchivedRow` (renamed
+  off the `ArchivedProjectRow` draft so the oracle stays literally
+  green).
+
+Mutation battery (each planted on the cp-snapshot, run, restored
+byte-for-byte — `cmp` verified after every restore; NEVER
+`git checkout --`, the D-381 lesson; RE-RUN on the final tree where
+the round-1 fixes touched the code, the round-1 P2-3):
+
+First-pass battery (the 20-pin window tree, before the round-1
+fixes): (M1) the mapper filter dropped → 5 red; (M2) the restore
+skips the archived drop → 5 red; (M3) the restore skips the reload →
+3 red; (M4) the generation gate dropped → 1 red — AFTER the
+battery's self-catch (the first pin shape was VACUOUS: both answers
+serving the same world ends at the fresh list under the mutant too;
+reworked to the discriminating interleaving — the stale answer held
+until AFTER the fresh read settles — the D-331 M6 lesson again);
+(M5) the path code renders over absent facts → 1 red (the first
+plant attempt MISSED — prettier had rewrapped the one-line computed,
+the python assert refused, and the suite ran UNMUTATED at 20 green;
+redone against the real text); (M6) the empty gate drops the failed
+guard → 1 red; (M7) the ask stops clearing the region → 1 red; (M8)
+`openArchived` dials the wrong kind → 1 red.
+
+Final-tree battery (24-pin window / 54-pin store, after the round-1
+fixes): (M2r) the restore skips the drop → 6 red across both suites;
+(M3r) the OLD drop-before-load order → exactly 1 red — the held-read
+focus pin alone (the reorder keeps the reload and the drop, so only
+the ordering differs and only that pin observes it); (M5r) the path
+renders over absent facts → 3 red (the mid-flight pin, the
+refused-facts pin, the non-envelope-clears pin's path-absence arm);
+(M6r) the empty gate drops the failed guard → 1 red; (M7r) the ask
+stops clearing → 1 red; (M9) a refused get clears the region even
+when the guard answers null → exactly 1 red (the
+non-envelope-clears pin); (M10) `showEmpty` reads the store-lifetime
+`archivedLoaded` instead of the opening-scoped `settled` → exactly 1
+red (the re-open pin). M1/M4/M8 stand from the first pass — their
+code is untouched by the round-1 fixes.
+
+Checks (exit-code-gated, synchronous, logs on file; the FINAL tree):
+`pnpm run lint` — 0 errors (3 pre-existing frozen-zone warnings in
+MatrixCell.vue, the T-430 zone), exit 0; `pnpm run format:check` —
+clean, exit 0; `pnpm run typecheck` (vue-tsc --noEmit) — clean,
+exit 0; `pnpm run test` (vitest run) — 94 files, 2570 tests, all
+passing, exit 0 (free-before-run: 15–16 GiB available, over the
+6 GiB gate; three full-suite runs across the card, all green). The
+pre-commit hook (prettier --check + vue-tsc) gates the commit.
+
+Round-1 review (opencode-go/deepseek-v4.1-flash, APPROVE: 0×P0/P1,
+3×P2, 7×P3) — dispositions:
+
+- P2-1 TAKEN (the empty gate was store-lifetime: `archivedLoaded`
+  stays set across openings, so a re-open could claim "No archived
+  projects" before its own read spoke; the gate is now the
+  opening-scoped `settled` flag — the excluded window's window-local
+  `listLoaded` shape — and the re-open pin pins the staged world:
+  settle empty → gain a row → re-open with a held read → the claim
+  stays hidden, the row lands).
+- P2-2 TAKEN (the store dropped the row BEFORE `await load()`, so
+  the focused row's button detached mid-read and the focus fell to
+  the body for the whole reload; the order flipped — reload first,
+  drop second — and the held-read pin pins the mid-read attachment
+  plus the same-flush hand-off; M3r is the mutant evidence).
+- P2-3 TAKEN (the battery was re-run on the final tree and the
+  record now carries both passes with the corrected itemizations:
+  M2r 6 red, M3r 1 red with the why, M5r 3 red, and M9 added for the
+  landed refused-facts pin; the 21-vs-20 and +28/2566 arithmetic
+  corrected — P3-1's numbers).
+- P3-1 TAKEN (the numbers: window 15→24 = +9, store 45→54 = +9,
+  mappers +2, settings 41→41 — +20 net, tree 94 files / 2570).
+- P3-2 TAKEN (the facade's guard note re-trued: the twins re-pointed
+  with T-439 — a comment-only edit in a non-frozen file, the
+  collateral re-trueing precedent).
+- P3-3 DECLINED as an edit — `src/components/activity/
+useActivityWindow.ts` is the T-430 frozen zone ("src/components/
+  {matrix,about,activity,library}/**"); the stale pointer to the
+  deleted twin is recorded here as the zone owner's one-line
+  follow-up (re-point the comment at src/ipc/index.ts's canonical
+  `asAppErrorWire`). Not silent: this is the recorded deviation.
+- P3-4 TAKEN (the seed index's projects-family note restored to the
+  historical additions list — "the archived projects and the
+  file-preview sample" — the retirement sentences carry the exits).
+- P3-5 TAKEN (the window's setup-scoped `mountGeneration` was
+  structurally dead — one increment per instance, every check always
+  false; deleted, and the facts map's comment states the real
+  protection: per-instance state, one fetch per mount, the restore
+  only removes rows).
+- P3-6 TAKEN (the E_SYNC_RUNNING pin carries the focus-back
+  assertion again — the HEAD^ unknown-id pin's arm, with the D-299
+  explicit focus as the asker).
+- P3-7 TAKEN (a non-envelope get rejection no longer overwrites the
+  region with null — the guard answers and only a real envelope
+  assigns; the staged-world pin pins the surviving list-read
+  envelope beside fact-less stale rows; M9 is the mutant evidence).
+
+Round-2 review (opencode-go/hy4-flash, APPROVE: 0×P0/P1/P2, 1×P3)
+— dispositions. P3-1 TAKEN (the rule-11 drift the P2-1 fix pass
+introduced: the window's header comment and the store's
+`archivedLoaded` comment still attributed the empty-claim guarantee
+to the app-scoped store flag; both re-trued to the opening-scoped
+`settled` + `archivedFailed` split and the marker-only role —
+comment-only, no behavior change). P3-3's decline explicitly
+confirmed sound by the reviewer (the frozen-zone deferral). The
+reviewer's two timeout flakes in untouched files (App.spec,
+MatrixGrid.spec — the D-319/D-393 load class) passed solo; the
+author's gate runs were clean.
+
 ### D-399 — the owner's ruling on the "T-212" numbering collision: the issued number stays with the closed About-window card (D-326), the matrix conversion never carried a number and takes a fresh one at its card's creation, the conversion-meaning mentions stand as recorded anticipations, and the re-pointing rides the conversion card's own readings (no advance sweep) — 2026-12-01
 
 **The collision** (reported by D-344; the owner ruled it 2026-11-30,
