@@ -63883,3 +63883,129 @@ the falsy guard is app.js 554 — in the component comment, the test
 name/comment and this record; the position arithmetic cited as
 540–548 in the spec's header and describe title). No declined
 findings in either round.
+
+### D-395 — T-438: the recovery-surface action override — an E_VALIDATION refusal rendered on the recovery screen answers §10's own recovery remedy instead of the main-window "fix the field", through a caller-supplied `recoveryMode` prop on AppErrorAlert threaded into the catalog's lookup — 2026-12-01
+
+Problem: on the recovery screen (E_DB_CORRUPT mode, the P0 path,
+D-330) a refused `db_restore_backup` renders the shared alert whose
+"what to do" row says the code's §10 group — for the real
+stale-screen refusal (the mock arm's typed `errors.validation`
+envelope naming `name`) that is `fixField`'s "Fix the invalid field,
+then save again." — on a screen with NO input fields. The §10 rows
+carry their own recovery remedy (E_DB_CORRUPT's user action "Pick a
+copy or an empty database", already in the catalog as
+`errors.actions.dbRecovery`). T-219 round-1 P2-3's redesign half was
+declined to this card (D-330). The card offered two override forms:
+(а) map by code in the actions catalog — the recovery family of
+codes/refusals gets recovery-specific actions globally; (б) a context
+prop on AppErrorAlert — recovery mode replaces the action only on the
+recovery screen.
+
+Reading (rule 1, each fact verified against the installed tree): the
+refused restore's envelope is `E_VALIDATION`/`errors.validation`
+(recovery.rs:158-167's variant doc — "Wire form: E_VALIDATION" — and
+:208-215's `app_error`, `ErrorCode::Validation` with `params.name`;
+the mock arm mock/commands.ts:2682-2693 stages the same envelope,
+D-330's posture; RecoveryScreen.spec.ts:269's pin renders it) — the
+SHARED
+validation family every form surface produces; neither the code nor
+the message_key is an unambiguous recovery marker, so reading (а)
+would flip the action on every non-recovery surface rendering the
+same envelope — exactly what the card forbids ("остальные
+поверхности не меняются"). The knowledge "this is the recovery
+context" exists exactly once in the tree: RecoveryScreen, which the
+shell mounts only on the startup probe's NoDatabase recovery verdict
+(D-330 reading 1) — the screen is the sole consumer. The landed
+shapes already split the concerns this way: AppErrorAlert is a pure
+renderer taking caller context as props (`contextKey`,
+AppErrorAlert.vue:83-88), and ALL §10 action knowledge lives in the
+catalog module (app-error-actions.ts, ERROR_ACTION_GROUPS /
+ERROR_ACTION_OVERRIDES + errorActionKey; other non-alert consumers
+call errorActionKey directly — SyncSummaryTable.vue:96,
+SyncSummaryDialog.vue:193, both two-arg).
+
+RULING — reading (б), split along the landed boundary: the CONTEXT
+is caller knowledge (a `recoveryMode` prop on AppErrorAlert, passed
+by RecoveryScreen's two alerts); the §10 knowledge stays in the
+catalog (a new `ERROR_RECOVERY_ACTION_OVERRIDES` table consulted by
+`errorActionKey(code, messageKey, { recoverySurface })` — the third
+parameter optional, the two-arg callers unchanged). Scope: exactly
+the codes whose §10 user action is undoable on the recovery screen —
+today exactly E_VALIDATION ("fix the field" presumes a form; the
+named P2-3 case). The replacement is the §10 E_DB_CORRUPT row's own
+remedy — the catalog's EXISTING `dbRecovery` group text, T-143's §10
+transcription (src/locales/en.json `errors.actions.dbRecovery`:
+"Pick a database copy on the recovery screen, or start with an empty
+database.") — no text invented, and NO new locale keys: the card
+anticipated new recovery.json keys, but the §10 recovery action
+already lives in the shared errors catalog and duplicating it in
+recovery.json would fork the §10 text (recovery.json stays
+untouched; recorded). Deliberately NOT joined: E_DB_LOCKED ("try
+again" — doable on the screen), E_DISK_FULL ("free up space" —
+doable), E_RESTORE_SOURCE_MISSING ("pick another copy" —
+recovery-native everywhere, its own §10 row), and every unreachable
+form-presuming code (E_MARKERS_INVALID, E_CONTENT_RESERVED — no such
+surface here). Precedence: the family-key override (UPD-004) FIRST —
+its instruction is the producer's documented "not the §10 row's
+prose" and stays honest in any mode — then the recovery override,
+then the code group; pinned.
+
+Tests (the AC's oracle, behavior-only): the screen-level pin rides
+the REAL stale-screen refusal — the rendered alert's "What to do" row
+is the dbRecovery text (mutation: dropping the prop or the catalog
+branch reddens exactly it); the screen-level non-inflation pin — the
+failed-list envelope (E_DISK_FULL, the wire shape the list-read stub
+stages) keeps "Free up space…" under the same prop; the
+component-level pairing — the SAME E_VALIDATION envelope mounts to
+fixField without the prop and to dbRecovery with it (the flag, not
+the envelope, decides; a default mount is every other surface's
+render — the twelve AppErrorAlert consumers, none passing the prop);
+the catalog battery pins the exact recovery table
+({E_VALIDATION: 'dbRecovery'}), the untouched two-arg results, the
+precedence order, and that every recovery value resolves real
+catalog copy. Mutations: M1 the catalog branch dropped → the screen
+recovery pin red; M2 the prop dropped on the screen → the same pin
+red; M3 the override widened (E_DISK_FULL joins the table) → the
+catalog exact-set pin and the screen non-inflation pin red. Checks,
+review rounds and dispositions append here. (T-438, D-395)
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 2×P3; the reviewer verified the clean tree and the
+single commit above ec4f0f4, re-read §10's rows and the Rust
+producers (recovery.rs) and the mock arm, audited the tests against
+the mutation logs — report .opencode/reviews/t438-r1.md).
+DISPOSITIONS — all three findings TAKEN:
+
+- P2 TAKEN — AppErrorAlert.vue's header still said "the component is
+  pure: `error` (+ the optional `contextKey`) in": the same commit
+  adds the second optional input, the claim about the component's own
+  API was stale (rule 11). Re-trued to `contextKey` / `recoveryMode`.
+- P3 TAKEN — the errorActionKey jsdoc claimed "the overrides do —
+  the backup path, the recovery screen's own remedy" interpolate
+  params: `errors.actions.dbRecovery` carries no placeholder (verified
+  en.json), the plural was wrong. The parenthetical now names the
+  UPD-004 override alone and states the recovery remedy's
+  placeholder-free form; AppErrorAlert.vue's header bullet mirrors it.
+- P3 TAKEN — D-395's reading cited "bindings.ts:70's doc" for the
+  E_VALIDATION wire form; that doc block names no error code (rule 2's
+  citation duty). Re-cited to the checked sources: recovery.rs:158-167
+  (the variant doc's "Wire form: E_VALIDATION") and :208-215
+  (`app_error`, `ErrorCode::Validation` with `params.name`), plus the
+  mock arm (mock/commands.ts:2682-2693).
+
+Fixes amended into the single task commit; the targeted battery
+re-run green after the comment/citation edits (they touch no
+behavior; the full chain re-runs before the next round). Review
+round 2 appends to D-395 and the commit message by amend.
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, ACCEPT — 0×P0, 0×P1, 0×P2,
+0×P3; the reviewer verified the clean tree and the single commit
+above ec4f0f4, re-checked the §10 rows, the Rust producers, the mock
+arm, the mutation logs, and EVERY round-1 fix landed AND correct
+against the sources — report .opencode/reviews/t438-r2.md). No new
+findings; the round-1 observation about the inert-today list-error
+prop was weighed and the D-395 boundary (the context belongs to the
+screen, applied uniformly to both alerts) accepted as sound. The
+cycle is complete: ONE commit, TWO review rounds on two different
+models, every finding dispositioned. (T-438, D-395 — the record is
+closed.)

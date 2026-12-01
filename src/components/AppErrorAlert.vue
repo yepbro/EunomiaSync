@@ -27,10 +27,14 @@
 //     envelope-only rule).
 //   - **What to do** — the §10 user action for the code, grouped in
 //     `./app-error-actions.ts` (keyed by the closed ErrorCode union;
-//     message-family keys ride their code's group, with the one
-//     sanctioned family-key override — UPD-004's rolled-back
-//     migration). The action message may interpolate `params` (the
-//     override names the pre-migration backup path).
+//     message-family keys ride their code's group, with the sanctioned
+//     family-key override — UPD-004's rolled-back migration — and, on
+//     a recovery surface (`recoveryMode`, set only by RecoveryScreen,
+//     T-438/D-395), the recovery-surface override: codes whose §10
+//     action presumes the main window's context — today E_VALIDATION's
+//     "fix the field" — answer the §10 recovery remedy instead). The
+//     action message may interpolate `params` (the UPD-004 override
+//     does — the pre-migration backup path).
 //   - **The no-write reassurance** (T-204, BKP-005/S10, D-363) — for a
 //     code whose failure contractually guarantees no project file was
 //     changed (`errorNoChangesKey`), a calm line inside the alert
@@ -62,11 +66,11 @@
 // button label flips to "Copied" or "Copy failed", reverting after
 // 2.5 s.
 //
-// The component is pure: `error` (+ the optional `contextKey`) in, no
-// IPC, no store. Callers catch the rejected `ipc.commands.*` promise
-// and pass the wire payload; wiring it into screens is the screens'
-// tasks (the same tested-today/consumed-later shape as the T-013
-// registry itself).
+// The component is pure: `error` (+ the optional `contextKey` /
+// `recoveryMode`) in, no IPC, no store. Callers catch the rejected
+// `ipc.commands.*` promise and pass the wire payload; wiring it into
+// screens is the screens' tasks (the same tested-today/consumed-later
+// shape as the T-013 registry itself).
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AppErrorWire } from '../ipc'
@@ -85,6 +89,16 @@ const props = defineProps<{
   error: AppErrorWire
   /** Optional i18n key naming the operation that failed. */
   contextKey?: string
+  /**
+   * The caller renders on the recovery screen (the E_DB_CORRUPT mode
+   * screen, D-330): codes whose §10 user action presumes the main
+   * window's context (today E_VALIDATION's "fix the field" — the
+   * screen has no fields) answer §10's own recovery remedy instead
+   * (T-438/D-395, the catalog's ERROR_RECOVERY_ACTION_OVERRIDES).
+   * RecoveryScreen is the sole caller that sets this — the context
+   * fact lives with the screen, the §10 mapping with the catalog.
+   */
+  recoveryMode?: boolean
 }>()
 
 const { t, te } = useI18n()
@@ -139,9 +153,16 @@ const causeText = computed(() => {
 /** The no-write reassurance's key, when the code guarantees it (D-363). */
 const noChangesKey = computed(() => errorNoChangesKey(props.error.code))
 
-/** "What to do": the §10 user action group (or the family-key override). */
+/** "What to do": the §10 user action group (or an override — the
+ * family-key one, or the recovery-surface one when the caller declared
+ * the recovery screen, T-438/D-395). */
 const actionText = computed(() =>
-  t(errorActionKey(props.error.code, props.error.message_key), props.error.params),
+  t(
+    errorActionKey(props.error.code, props.error.message_key, {
+      recoverySurface: props.recoveryMode ?? false,
+    }),
+    props.error.params,
+  ),
 )
 
 /** The copyable §7.10 envelope, stable field order, 2-space JSON. */

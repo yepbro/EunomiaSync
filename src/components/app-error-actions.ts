@@ -35,6 +35,25 @@
 // vocabulary, D-034): a typo'd key simply never matches and the code's
 // group applies — the pin test walks the values into the catalog.
 //
+// The second override is `ERROR_RECOVERY_ACTION_OVERRIDES` (T-438,
+// D-395): codes whose §10 user action presumes the main window's
+// context and is UNDOABLE on the recovery screen (the E_DB_CORRUPT
+// mode screen, D-330). Today exactly one — `E_VALIDATION` ("fix the
+// field"): the recovery screen has no input fields, and a refused
+// `db_restore_backup` answers the shared `errors.validation` family,
+// so the §10 form advice renders there as dead text. On a recovery
+// surface such a code answers §10's own E_DB_CORRUPT remedy — the
+// existing `dbRecovery` group ("Pick a database copy on the recovery
+// screen, or start with an empty database."). The CONTEXT ("this is a
+// recovery surface") is caller knowledge — AppErrorAlert's
+// `recoveryMode` prop, set only by RecoveryScreen (the screen is the
+// sole owner of that fact, D-395) — while the code→remedy mapping
+// stays here with the rest of the §10 table. Codes whose §10 action
+// stays doable on the screen (`E_DB_LOCKED` "retry", `E_DISK_FULL`
+// "free up space") and the recovery-native `E_RESTORE_SOURCE_MISSING`
+// ("pick another copy") deliberately do not join: the override must
+// not blanket-replace every code rendered there.
+//
 // The module also carries the §10-code-keyed display facts beyond the
 // action column: `ERROR_NO_CHANGES`/`errorNoChangesKey` (T-204, D-363)
 // answers "was anything written?" for the codes whose failure
@@ -88,6 +107,22 @@ export const ERROR_ACTION_OVERRIDES = {
   'errors.update_migration_failed': 'installPreviousVersion',
 } as const
 
+/**
+ * Codes whose §10 user action presumes the main window's context —
+ * undoable on the recovery screen — mapped to the replacement action
+ * group (the module docs' E_VALIDATION case, T-438/D-395). Consulted
+ * only when the caller declared a recovery surface (the
+ * `recoverySurface` option), after the family-key override and before
+ * the code's §10 group. Deliberately PARTIAL, the ERROR_NO_CHANGES
+ * pattern: only a code whose §10 action is undoable there joins, and
+ * the `Partial<Record<ErrorCode, ErrorActionGroupId>>` annotation
+ * keeps a typo'd key — no union member — and a non-catalog value
+ * compile errors.
+ */
+export const ERROR_RECOVERY_ACTION_OVERRIDES: Partial<Record<ErrorCode, ErrorActionGroupId>> = {
+  E_VALIDATION: 'dbRecovery',
+}
+
 // The no-write half (T-204, BKP-005/S10): codes whose failure
 // CONTRACTUALLY guarantees no project file was changed. BKP-005
 // ("There is no forced write without a backup") and S10's success line
@@ -115,13 +150,17 @@ export function errorNoChangesKey(code: ErrorCode): CatalogKey | null {
 
 /**
  * The catalog key of the user action for an error: the family-key
- * override when one matches `messageKey` exactly, else the §10 group
- * of the code. Action messages may interpolate the error's `params`
- * (the override's does — the backup path).
+ * override when one matches `messageKey` exactly, else — on a recovery
+ * surface (`options.recoverySurface`, T-438/D-395) — the recovery
+ * override of the code when one exists, else the §10 group of the
+ * code. Action messages may interpolate the error's `params` (the
+ * UPD-004 override does — the backup path; the recovery remedy carries
+ * no placeholder).
  */
 export function errorActionKey(
   code: ErrorCode,
   messageKey: string,
+  options?: { recoverySurface?: boolean },
 ): `errors.actions.${ErrorActionGroupId}` {
   // Own-property lookup, not `in`: an inherited Object.prototype name
   // ("toString", …) must fall through to the code's group, not read a
@@ -130,5 +169,13 @@ export function errorActionKey(
     ? ERROR_ACTION_OVERRIDES[messageKey as keyof typeof ERROR_ACTION_OVERRIDES]
     : undefined
   if (overridden !== undefined) return `errors.actions.${overridden}`
+  // The recovery-surface override (D-395): a code whose §10 action
+  // presumes a form answers the screen's own §10 remedy there. Off a
+  // recovery surface the table is never consulted — the same envelope
+  // keeps the code's §10 group everywhere else.
+  if (options?.recoverySurface === true) {
+    const recovery = ERROR_RECOVERY_ACTION_OVERRIDES[code]
+    if (recovery !== undefined) return `errors.actions.${recovery}`
+  }
   return `errors.actions.${ERROR_ACTION_GROUPS[code]}`
 }

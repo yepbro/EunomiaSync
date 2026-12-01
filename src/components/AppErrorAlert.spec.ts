@@ -7,6 +7,7 @@ import {
   ERROR_ACTION_GROUPS,
   ERROR_ACTION_OVERRIDES,
   ERROR_NO_CHANGES,
+  ERROR_RECOVERY_ACTION_OVERRIDES,
   errorActionKey,
   errorNoChangesKey,
 } from './app-error-actions'
@@ -51,9 +52,12 @@ const WRITE_FAILED_ENVELOPE = JSON.stringify(
   2,
 )
 
-function mountAlert(error: AppErrorWire, contextKey?: string): VueWrapper {
+function mountAlert(error: AppErrorWire, contextKey?: string, recoveryMode?: boolean): VueWrapper {
+  const props: { error: AppErrorWire; contextKey?: string; recoveryMode?: boolean } = { error }
+  if (contextKey !== undefined) props.contextKey = contextKey
+  if (recoveryMode === true) props.recoveryMode = true
   return mount(AppErrorAlert, {
-    props: contextKey === undefined ? { error } : { error, contextKey },
+    props,
     global: { plugins: [i18n] },
   })
 }
@@ -181,6 +185,50 @@ describe('AppErrorAlert', () => {
       expect(rowValue(wrapper, 'What to do')).toBe(
         'Install the previous app version, or update to a fixed release. The pre-migration copy of the database is at /data/db-backups/pre-migration-v1-20261118T101500123Z.sqlite3.',
       )
+    })
+  })
+
+  describe('the recovery-surface override (T-438, D-395)', () => {
+    // The REAL refused-restore envelope (the recovery mock arm's typed
+    // unknown-name refusal — the stale-screen world of
+    // RecoveryScreen.spec.ts): the shared `errors.validation` family,
+    // the exact envelope every form surface produces. The FLAG — not
+    // the envelope — decides: the same wire renders §10's form advice
+    // on any other surface and §10's own recovery remedy on the
+    // recovery screen.
+    const refusedRestore: AppErrorWire = {
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: { name: 'daily-20261130.sqlite3' },
+      details: null,
+    }
+
+    it('answers the §10 recovery remedy for a form-presuming code on the recovery screen', () => {
+      const wrapper = mountAlert(refusedRestore, undefined, true)
+      expect(rowValue(wrapper, 'What to do')).toBe(
+        'Pick a database copy on the recovery screen, or start with an empty database.',
+      )
+    })
+
+    it('keeps the §10 form advice for the same envelope without the flag', () => {
+      // The non-inflation pin: every other surface (the twelve
+      // consumers, none passing recoveryMode) keeps the code's §10
+      // group — a mutant keying the override on the envelope alone,
+      // with no surface flag, reds here.
+      const wrapper = mountAlert(refusedRestore)
+      expect(rowValue(wrapper, 'What to do')).toBe('Fix the invalid field, then save again.')
+    })
+
+    it('keeps a doable §10 action under the flag (the override does not blanket the screen)', () => {
+      // E_DISK_FULL's "free up space" stays doable on the recovery
+      // screen: the same prop replaces only the form-presuming codes
+      // (the D-395 partial table), never every code rendered there.
+      const wrapper = mountAlert(
+        { ...refusedRestore, code: 'E_DISK_FULL', message_key: 'errors.disk_full' },
+        undefined,
+        true,
+      )
+      expect(rowValue(wrapper, 'What to do')).toBe('Free up space on the volume, then try again.')
     })
   })
 
@@ -506,6 +554,35 @@ describe('errors catalog (en)', () => {
     })
   })
 
+  it('overrides the form-presuming codes on a recovery surface only (T-438, D-395)', () => {
+    // The exact-set pin: today exactly the form-presuming code joins
+    // (the D-395 ruling) — a mutant widening the table or remapping
+    // the group fails here.
+    expect(ERROR_RECOVERY_ACTION_OVERRIDES).toEqual({ E_VALIDATION: 'dbRecovery' })
+    expect(errorActionKey('E_VALIDATION', 'errors.validation', { recoverySurface: true })).toBe(
+      'errors.actions.dbRecovery',
+    )
+    // Off a recovery surface — the two-arg callers' contract — the
+    // same envelope keeps the §10 group.
+    expect(errorActionKey('E_VALIDATION', 'errors.validation')).toBe('errors.actions.fixField')
+    // A doable code stays on its own §10 row even on a recovery
+    // surface (the table is partial by ruling).
+    expect(errorActionKey('E_DISK_FULL', 'errors.disk_full', { recoverySurface: true })).toBe(
+      'errors.actions.freeSpace',
+    )
+  })
+
+  it('keeps the family-key override ahead of the recovery surface', () => {
+    // UPD-004's instruction is the producer's documented "not the §10
+    // row's prose" and stays honest in any mode (the D-395
+    // precedence: family key, then recovery surface, then code group).
+    expect(
+      errorActionKey('E_UPDATE_FAILED', 'errors.update_migration_failed', {
+        recoverySurface: true,
+      }),
+    ).toBe('errors.actions.installPreviousVersion')
+  })
+
   it('ignores prototype-named message keys (own-property lookup only)', () => {
     // "toString" is inherited from Object.prototype: the override
     // lookup must miss it and fall back to the code's §10 group.
@@ -516,6 +593,7 @@ describe('errors catalog (en)', () => {
     const groups = new Set([
       ...Object.values(ERROR_ACTION_GROUPS),
       ...Object.values(ERROR_ACTION_OVERRIDES),
+      ...Object.values(ERROR_RECOVERY_ACTION_OVERRIDES),
     ])
     const missing = [...groups].filter((group) => !te(`errors.actions.${group}`))
     expect(missing).toEqual([])

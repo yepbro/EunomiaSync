@@ -305,6 +305,7 @@ async function runConfirmed(action: 'restore' | 'recreate'): Promise<void> {
           v-if="listError !== null"
           :error="listError"
           context-key="recovery.listContext"
+          recovery-mode
         />
         <p v-else class="recovery-note" role="alert">{{ t('recovery.listFailed') }}</p>
       </div>
@@ -330,13 +331,17 @@ async function runConfirmed(action: 'restore' | 'recreate'): Promise<void> {
            bounded, D-049's validation paragraph) — the screen-local
            line answers UI-018's "where" beside the shared alert, whose
            where-row knows only path/project params (the round-1 P2-3
-           fix; the alert's §10 action row stays the shared MVP
-           posture, NFR-018's what-to-do rides the envelope). -->
+           fix). This screen owns the recovery-context fact (D-395):
+           the recoveryMode prop makes the alert answer §10's own
+           recovery remedy for codes whose §10 action presumes the main
+           window's fields (a refused restore's E_VALIDATION no longer
+           says "fix the field" on a screen without fields), while
+           doable advice (retry, free up space) keeps its §10 row. -->
       <div v-if="actionError !== null" class="recovery-region">
         <p v-if="refusedCopy !== null" class="recovery-refused" role="alert">
           {{ t('recovery.copyRefused', { name: refusedCopy }) }}
         </p>
-        <AppErrorAlert :error="actionError" context-key="recovery.actionContext" />
+        <AppErrorAlert :error="actionError" context-key="recovery.actionContext" recovery-mode />
       </div>
 
       <div class="recovery-actions">

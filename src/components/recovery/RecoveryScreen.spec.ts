@@ -9,13 +9,15 @@
 // the empty-copies world; the failed restore's §7.10 envelope — the
 // REAL stale-screen refusal (a served copy removed from the mock
 // state between render and send, the E_VALIDATION envelope naming
-// `name`), the screen staying, a fresh ask clearing the stale
-// envelope; the failed-list envelope; a non-envelope rejection marking
-// nothing. The oracles are the spec's literals (§10's button names),
-// the wire values themselves and the envelope's contract — not the
-// component's internals.
+// `name`) answering §10's own recovery remedy in the action row (the
+// T-438/D-395 recovery-surface override), the screen staying, a fresh
+// ask clearing the stale envelope; the failed-list envelope (its
+// doable §10 action kept — the override does not blanket the screen);
+// a non-envelope rejection marking nothing. The oracles are the
+// spec's literals (§10's button names), the wire values themselves
+// and the envelope's contract — not the component's internals.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import RecoveryScreen from './RecoveryScreen.vue'
 import { i18n } from '../../i18n'
 import { ipc, type DbBackupInfo } from '../../ipc'
@@ -69,6 +71,15 @@ const copyRows = (wrapper: VueWrapper) => wrapper.findAll('.recovery-copy')
 
 const findButton = (wrapper: VueWrapper, label: string) =>
   wrapper.findAll('button').find((button) => button.text() === label)
+
+/** The rendered text of the alert's labeled fact row (a dt/dd pair),
+ * scoped to the rendered AppErrorAlert (the UI-011 row oracle). */
+function alertRow(scope: VueWrapper | DOMWrapper<Element>, label: string): string {
+  const dts = scope.findAll('dt')
+  const index = dts.findIndex((dt) => dt.text() === label)
+  if (index === -1) throw new Error(`no row labeled "${label}"`)
+  return scope.findAll('dd')[index]?.text() ?? ''
+}
 
 /** The open confirmation dialog, when one is open. */
 const openDialog = (wrapper: VueWrapper) => wrapper.find('dialog[open]')
@@ -289,6 +300,13 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
     expect(region.exists()).toBe(true)
     expect(region.find('.title').text()).toContain('A field or value failed validation')
     expect(region.text()).toContain('E_VALIDATION')
+    // The recovery-surface override (T-438/D-395): the same envelope
+    // on a form surface says "Fix the invalid field…" — here the alert
+    // answers §10's own E_DB_CORRUPT remedy, pinned verbatim from the
+    // catalog (the text §10's row carries, T-143's transcription).
+    expect(alertRow(region, 'What to do')).toBe(
+      'Pick a database copy on the recovery screen, or start with an empty database.',
+    )
     expect(wrapper.find('.recovery-refused').text()).toContain(chosen.name)
     // The refused name rides the copyable envelope (params echo).
     expect(region.find('pre').text()).toContain(chosen.name)
@@ -482,6 +500,10 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
       const region = wrapper.find('.recovery-copies .app-error')
       expect(region.find('.title').text()).toContain('There is no space left on the volume')
       expect(region.text()).toContain('E_DISK_FULL')
+      // The recovery override does not blanket the screen (T-438/D-395):
+      // under the same recoveryMode prop a doable §10 action keeps its
+      // own row — only the form-presuming codes are replaced.
+      expect(alertRow(region, 'What to do')).toBe('Free up space on the volume, then try again.')
       expect(copyRows(wrapper).length).toBe(0)
       // No healthy list, no restore — the other actions stay.
       expect(findButton(wrapper, 'Restore the selected copy')?.attributes('disabled')).toBeDefined()
