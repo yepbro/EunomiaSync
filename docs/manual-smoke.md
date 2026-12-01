@@ -1424,28 +1424,67 @@ backend half is covered by the automated battery (the real-command
 cancel test in `ipc_tests.rs` pins the entry's shape); this line
 waits with the panel.
 
-**§9.4's "Closing the window during a sync" — the dialog half landed
-(T-205/D-369); the line stays pending end-to-end.** The backend half
-is registered (the `sync://close-confirmation` ask, the
-`sync_confirm_exit` command, the write-in-flight wait and the exit);
-the confirmation dialog is landed too — the shell's local
-ConfirmDialog (the primary tone; confirm sends `sync_confirm_exit`,
-cancel/Esc sends nothing) over the sync store's seam. The REAL-backend
-wiring of that seam waits for the sync store's production subscription
-(the facade seam exists since T-417/D-373; the store wiring is the
-consumer cards' line), so the flow is still not
-exercisable end-to-end by hand (the app exposes no dev-tools event
-hook — `window.__TAURI__` is not injected, `withGlobalTauri` is off):
-the automated battery pins the behavior at the component level (the
-store seam's specs drive the mock bus accessor; App.spec opens the ask
-from the mock event and pins both answer arms). The manual check this
-scenario gains when that subscription lands: start a sync over a slow volume
-(or a large project), close the window mid-run — the close is
-intercepted and the dialog appears; confirm — the app exits only after
-the current project's file and its row are written (the run row becomes
-`interrupted` at the next startup, §9.4's recovery paragraph); cancel —
-the window stays and the run finishes. With no sync running, closing
-the window exits the app as usual (no dialog).
+**§9.4's "Closing the window or exiting the app during a sync" — the
+dialog half landed (T-205/D-369); the line stays pending
+end-to-end.** The backend half is registered (the
+`sync://close-confirmation` ask, the `sync_confirm_exit` command, the
+write-in-flight wait and the exit); the confirmation dialog is landed
+too — the shell's local ConfirmDialog (the primary tone; confirm
+sends `sync_confirm_exit`, cancel/Esc sends nothing) over the sync
+store's seam. The REAL-backend wiring of that seam waits for the sync
+store's production subscription (the facade seam exists since
+T-417/D-373; the store wiring is the consumer cards' line), so the
+flow is still not exercisable end-to-end by hand (the app exposes no
+dev-tools event hook — `window.__TAURI__` is not injected,
+`withGlobalTauri` is off): the automated battery pins the behavior at
+the component level (the store seam's specs drive the mock bus
+accessor; App.spec opens the ask from the mock event and pins both
+answer arms). The manual check this scenario gains when that
+subscription lands: start a sync over a slow volume (or a large
+project), close the window mid-run — the close is intercepted and the
+dialog appears; confirm — the app exits only after the current
+project's file and its row are written (the run row becomes
+`interrupted` at the next startup, §9.4's recovery paragraph); cancel
+— the window stays and the run finishes. With no sync running,
+closing the window exits the app as usual (no dialog).
+
+**macOS: the quit gestures ride the same machine (T-402/D-380).** On
+macOS the menubar's Quit item is the app's OWN custom item (the
+default menu's app submenu is rebuilt at startup with the custom Quit
+in the predefined one's place, accelerator Cmd+Q), so both the menu
+item and its Cmd+Q key equivalent route through the §9.4 machine
+instead of the native `terminate:` that used to kill a live run
+silently (D-275): with a sync live, Cmd+Q emits the same
+`sync://close-confirmation` ask the window close does (the dialog's
+own end-to-end pending line above applies here verbatim — the
+automated seam battery pins the road: the ask is emitted and held, no
+exit until the dialog answers); with no sync live, Cmd+Q exits
+immediately; after a confirmed exit a second Cmd+Q is absorbed
+silently while the current write finishes. The manual check when the
+subscription lands is the S7 run with Cmd+Q in the window close's
+place.
+
+**macOS today, no dialog needed (the menu surgery's own oracles —
+the automated battery pins the seam and source-scans the wiring, so
+the menubar's real shape is checkable only by hand):** the app menu
+lists About, Services, Hide, Hide Others and Quit (Cmd+Q) — and the
+File/Edit/View/Window/Help menus are exactly the default's own (the
+rebuild copies tauri's recipe, so a tauri bump that adds a standard
+app-menu item would silently drop it from OUR copy — this check is
+the detector); with no sync running, Cmd+Q and the menu's Quit exit
+the app immediately.
+
+**Known residual, do not "fix" by hand:** the DOCK's Quit
+(right-click on the Dock icon → Quit, and the Dock menu's quit) still
+terminates through the native path — it bypasses every §9.4 seam, so
+during a live sync a Dock Quit kills the process mid-write (the next
+startup's recovery sweep marks the run `interrupted`, §9.4's recovery
+paragraph); covering it needs an upstream fix (tauri
+#13778/#9198/#12978 — the INBOX control card tracks it), not a
+workaround. Windows and Linux carry no app menu at all (tauri
+installs its default menu on macOS alone) — the custom item is
+absent there a fortiori, and their quit roads are unchanged (the
+window close's last-window exit).
 
 **Prepare.** Four projects, each assigned an instruction of its own
 (shared instructions would couple their dirty states): (a) a healthy

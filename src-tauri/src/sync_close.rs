@@ -1,10 +1,10 @@
 //! The §9.4 "Closing the window or exiting the app during a sync"
 //! machinery (spec §9.4's own paragraph, §9.4 phase 3, §9.5, §7.10's
-//! events line and Sync row, §10's pointer; T-123, T-387; the
-//! contract's resolved readings live in DECISIONS.md D-219 and
-//! D-275).
+//! events line and Sync row, §10's pointer; T-123, T-387, T-402; the
+//! contract's resolved readings live in DECISIONS.md D-219, D-275 and
+//! D-380).
 //!
-//! §9.4's confirmation guards TWO termination roads, each behind its
+//! §9.4's confirmation guards THREE termination roads, each behind its
 //! own interception seam over ONE shared machine (the decision core,
 //! the latch, the ask event, the confirm command — T-387's ruling:
 //! reuse, never duplicate):
@@ -47,17 +47,42 @@
 //!   `app_delegate.rs:62,131-133` — the delegate implements NO
 //!   `applicationShouldTerminate:`) straight into
 //!   `LoopDestroyed`/`RunEvent::Exit` (`app_state.rs:271-273`),
-//!   bypassing this seam entirely. That half of the widened §9.4 is
-//!   recorded UNMET and escalated (a real fix — a Quit menu item
-//!   wired to `app.exit()`, which still leaves Dock Quit unguarded,
-//!   or a delegate override — is an owner decision; upstream tracks
-//!   it as tauri #13778/#9198/#12978). What this seam guards is the
+//!   bypassing this seam entirely. That half of the widened §9.4 was
+//!   recorded UNMET and escalated in D-275, and the owner's ruling
+//!   (2026-11-30, option (i)) landed it as the custom Quit-menu road
+//!   below — the menu's Cmd+Q and the menu's Quit item now take that
+//!   road, while the DOCK's Quit stays on the native `terminate:`
+//!   path (the residual this module's docs and the manual smoke list
+//!   carry; upstream tracks it as tauri #13778/#9198/#12978). What
+//!   this seam guards is the
 //!   exit road tauri actually delivers: the belt-and-suspenders
 //!   `code: None` arm for a window set emptied by any path (during a
 //!   live run the close road holds `main` open, so the common road
 //!   into it is an exotic destroy, not a user close — exactly the
 //!   case the close seam cannot see), plus the programmatic
 //!   discrimination the machine's own ending depends on.
+//! - **The custom macOS Quit-menu road** ([`on_quit_menu_item`],
+//!   T-402) — the custom Quit item the macOS menu carries in the
+//!   native one's place (the wiring builds it in `lib.rs` behind a
+//!   `cfg(target_os = "macos")` gate, D-275's owner ruling (i)):
+//!   a click or its Cmd+Q key equivalent routes to the seam, which
+//!   answers to the SAME shared core — no run and no pending exit
+//!   exits immediately through the road's own
+//!   [`AppHandle::exit`](tauri::AppHandle::exit) (a `code: Some`
+//!   programmatic exit, so it passes the exit road's discrimination
+//!   untouched), a live run gets the SAME ask emitted (one dialog,
+//!   one confirm command), and a pending exit is absorbed silently
+//!   (the confirmed flow owns the ending). The exit is the road's
+//!   LAST act, never its first: calling `app_handle.exit()`
+//!   unconditionally from the item's handler would race past the
+//!   machine — `exit()` arrives as `ExitRequested { code: Some }`,
+//!   which the D-275 discrimination ALWAYS lets through, so a
+//!   live-sync click would die silently, the very bug the card
+//!   names. The residual gap, stated honestly: the DOCK's Quit
+//!   (and any other native `terminate:` caller) still bypasses
+//!   every seam — upstream tauri #13778/#9198/#12978; the manual
+//!   smoke list carries it, and the close/exit roads' pins are
+//!   untouched.
 //! - **The ask** ([`SyncCloseConfirmationEvent`]) — the spec names
 //!   no event (the card: "предложить"); `sync://close-confirmation`
 //!   is the proposal, EMPTY payload (`null` on the wire): §9.4,
@@ -101,7 +126,19 @@
 //! marker-pinned by source scans, and the real `AppHandle::exit` is
 //! impossible under the mock harness (its `request_exit` is
 //! `unimplemented!()`), so the exit is an injected seam the tests
-//! record, never a real process exit.
+//! record, never a real process exit. The same boundary holds for the
+//! quit-menu road, triply (T-402): the mock runtime delivers no menu
+//! events either (muda events reach the loop through the proxy
+//! `muda::MenuEvent::set_event_handler` installs at build time, tauri
+//! 2.12.6 `app.rs:2513-2521`), the menu construction runs through
+//! main-thread dispatch the mock loop never serves, and the real exit
+//! stays impossible — so the seam is DECISION-driven (the tests drive
+//! the states the click reads), the menu build and the run-call arm
+//! are marker-pinned by source scans, and the road's exit is the same
+//! injected seam the confirm flow's battery records. The quit-menu
+//! road adds no IPC surface (no command, no event, no binding — the
+//! D-275 zero-surface posture held); `ipc_tests.rs` owns nothing of
+//! it, which is why its battery lives here beside the exit road's.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -125,6 +162,22 @@ use crate::sync_running::SyncRunning;
 /// run and no other window can become the last one during it — a
 /// non-`main` label (future UI-002 windows) is returned untouched.
 const MAIN_WINDOW_LABEL: &str = "main";
+
+/// The id of the custom macOS Quit menu item (T-402, D-275's owner
+/// ruling (i)) — the wiring's match key for the item's menu event and
+/// the id the item itself is constructed with, ONE constant for both
+/// spellings so they cannot drift. Tauri's own internal menu ids
+/// carry a `__tauri_` prefix (`WINDOW_SUBMENU_ID`,
+/// `HELP_SUBMENU_ID`, tauri 2.12.6 `menu/menu.rs:18-21`); this one
+/// carries the app's own prefix instead, namespaced the same way.
+/// Every other item of the served menu is either tauri's default
+/// (auto-generated muda ids, `util::next_id`, muda
+/// `items/predefined.rs:303`) or a predefined item (which emits no
+/// event at all, muda `items/predefined.rs:316`), so the id's only
+/// event matches are this item's own clicks. Pinned against the
+/// recorded literal below, the
+/// `the_event_name_is_the_proposed_wire_literal` shape.
+pub(crate) const QUIT_MENU_ITEM_ID: &str = "eunomiasync-quit";
 
 /// What the two interception seams decided — the observable seam of
 /// the §9.4 guard (the `availability::WindowEventReaction` shape:
@@ -296,10 +349,11 @@ pub(crate) fn on_close_requested<R: Runtime>(app: &AppHandle<R>, label: &str) ->
 /// (`code: None` — a belt-and-suspenders case while a run holds
 /// `main` open, reachable through an exotic destroy the close road
 /// cannot see) and programmatic exits (`code: Some`). macOS's
-/// Cmd+Q — the card's motivating gesture — is NOT on this road (the
-/// native `terminate:` path bypasses `ExitRequested`; the verified
-/// chain and the escalation live in D-275), and this module's docs
-/// say so rather than claim the gesture is covered.
+/// Cmd+Q is not on THIS road (the native `terminate:` path bypasses
+/// `ExitRequested`; the verified chain lives in D-275) — it is on
+/// the custom quit-menu road ([`on_quit_menu_item`], T-402), and
+/// the Dock Quit residual stays off every road, stated honestly in
+/// the module docs.
 ///
 /// The decision table (the rows after the code check are the SHARED
 /// [`confirmation_decision`] — identical to the close road's; each
@@ -330,6 +384,68 @@ pub(crate) fn on_exit_requested<R: Runtime>(app: &AppHandle<R>, code: Option<i32
     confirmation_decision(app)
 }
 
+/// Routes one custom Quit-menu click to the §9.4 decision (T-402, the
+/// owner ruling of 2026-11-30 over D-275's escalation): the seam
+/// `lib.rs`'s run-call callback matches `RunEvent::MenuEvent` for and
+/// the item's id hands here — decision-driven because the mock
+/// runtime delivers no menu events (the module docs' boundary
+/// paragraph), so the tests drive this function with the states the
+/// click reads and the wiring's match plus the item's construction
+/// are pinned by source scans.
+///
+/// The road's own act: unlike the close and exit roads — whose
+/// "prevent" is an event API only the wiring can call — this road's
+/// gesture is prevented STRUCTURALLY (the custom item never triggers
+/// the native `terminate:`), so what the seam owns is the road's
+/// EXIT, and the design trap the card names is that the exit must be
+/// the road's LAST act: `AppHandle::exit` arrives back through the
+/// loop as `ExitRequested { code: Some }`, which the D-275
+/// discrimination lets through UNCONDITIONALLY (holding the machine's
+/// own confirmed exit would wedge it forever) — so an exit called
+/// ahead of the decision would sail past the guard and kill a live
+/// run silently, the very bug this road exists to close. The seam
+/// therefore routes FIRST and exits only on the shared core's
+/// `Proceed` answer, through the same injected operation the confirm
+/// flow's battery records (the real exit is impossible under the mock
+/// harness).
+///
+/// The decision table (the rows are the SHARED
+/// [`confirmation_decision`] verbatim — the menu road has NO
+/// discrimination of its own; each row pinned by the seam's suite):
+///
+/// | exit pending | flag | decision | the road's own act |
+/// | ------------ | ---- | -------- | ------------------ |
+/// | yes | — | [`ExitPending`] | none — the pending programmatic exit owns the ending |
+/// | no | down | [`Proceed`] (§9.4's case is "during a sync") | [`AppHandle::exit`](tauri::AppHandle::exit) — the user asked to quit and nothing holds it |
+/// | no | up | [`ConfirmationRequested`] | none — the ask was emitted, the dialog answers |
+///
+/// The latch is READ here, never taken: taking it would make the
+/// dialog's own `sync_confirm_exit` converge as a "repeat" and never
+/// exit — the same wedge the trap paragraph describes, reached from
+/// the other side. A confirmed exit's own `app.exit(0)` then arrives
+/// as `code: Some` and passes the exit road untouched (the
+/// `a_programmatic_exit_always_proceeds` pin holds — this road
+/// depends on it, and adds no exception to it).
+pub(crate) fn on_quit_menu_item<R: Runtime>(app: &AppHandle<R>) -> CloseDecision {
+    on_quit_menu_item_with(app, production_exit())
+}
+
+/// The body of [`on_quit_menu_item`], split the
+/// `sync_confirm_exit`/`sync_confirm_exit_with` way: the tests drive
+/// the road's exit with a recording operation — the real
+/// `AppHandle::exit` is impossible under the mock harness (its
+/// `request_exit` is `unimplemented!()`, the same mock-runtime
+/// boundary the confirm flow records). Private on purpose: the menu
+/// road has no IPC surface (no command, no event — the module docs'
+/// zero-surface note), so only this module's own battery drives it.
+fn on_quit_menu_item_with<R: Runtime>(app: &AppHandle<R>, exit: ExitOp<R>) -> CloseDecision {
+    let decision = confirmation_decision(app);
+    if decision == CloseDecision::Proceed {
+        exit(app);
+    }
+    decision
+}
+
 /// The two roads' shared decision core — the §9.4 table after each
 /// road's own discrimination (the close road's label, the exit
 /// road's code): a pending exit is held silently (the confirmed
@@ -356,6 +472,22 @@ fn confirmation_decision<R: Runtime>(app: &AppHandle<R>) -> CloseDecision {
 /// seam struct's alias — the `SyncRunSeams` `WriteOp`/`AbortClock`
 /// shape, generic over the runtime).
 type ExitOp<R> = std::sync::Arc<dyn Fn(&AppHandle<R>) + Send + Sync>;
+
+/// The machine's ONE production exit operation — the same
+/// [`AppHandle::exit`](tauri::AppHandle::exit) with code 0 for the
+/// confirmed flow ([`ConfirmExitSeams::production`]) and for the
+/// quit-menu road's `Proceed` row (T-402): one spelling, so the two
+/// roads cannot drift apart on WHAT an exit is. The exit is the
+/// event-loop path (`RunEvent::ExitRequested { code: Some }` →
+/// `RunEvent::Exit`, the discrimination's unconditional-pass road —
+/// holding it would wedge the machine's own ending), and it is
+/// queue-safe from the main thread: wry's `request_exit` forwards
+/// through the event-loop proxy (tauri-runtime-wry 2.12.4
+/// `lib.rs:2603-2606`), never the inline main-thread message path
+/// that panics on `RequestExit` (`lib.rs:3192`).
+fn production_exit<R: Runtime>() -> ExitOp<R> {
+    std::sync::Arc::new(|app: &AppHandle<R>| app.exit(0))
+}
 
 /// The injected wait operation of [`sync_confirm_exit_with`] (the
 /// same alias family).
@@ -386,10 +518,11 @@ impl<R: Runtime> ConfirmExitSeams<R> {
     /// The production seams: the gate's own condvar wait, and
     /// [`AppHandle::exit`] with code 0 — the graceful path
     /// (`RunEvent::ExitRequested` → `RunEvent::Exit`, the event
-    /// loop's own cleanup, tauri 2.12.6 `app.rs`).
+    /// loop's own cleanup, tauri 2.12.6 `app.rs`), the same operation
+    /// [`production_exit`] spells for the quit-menu road (T-402).
     pub(crate) fn production() -> Self {
         Self {
-            exit: std::sync::Arc::new(|app: &AppHandle<R>| app.exit(0)),
+            exit: production_exit(),
             wait: std::sync::Arc::new(|gate: &SyncWriteGate| gate.wait_quiet()),
         }
     }
@@ -854,6 +987,278 @@ mod tests {
             lib.matches("!= sync_close::ExitDecision::Proceed").count(),
             1,
             "the exit prevent must sit behind the non-Proceed decision (§9.4, T-387)"
+        );
+    }
+
+    // -- The custom macOS Quit-menu road (T-402): the same table,
+    //    state-driven, plus the road's own exit-only-on-Proceed act.
+
+    #[test]
+    fn the_quit_menu_item_id_is_the_recorded_literal() {
+        // The id is the wiring's whole match key (the run call's
+        // `MenuEvent` arm and the item's construction share the ONE
+        // constant, so they cannot drift) — pinned here against the
+        // recorded spelling, the `the_event_name_is_the_
+        // proposed_wire_literal` shape.
+        assert_eq!(
+            QUIT_MENU_ITEM_ID, "eunomiasync-quit",
+            "the custom Quit menu item's id (T-402, D-380)"
+        );
+    }
+
+    /// The quit-menu road's recording exit operation: counts its
+    /// calls instead of exiting — the observable the road's
+    /// exit-only-on-Proceed pin reads (a real exit is impossible
+    /// under the mock harness, the same boundary the confirm flow's
+    /// battery records).
+    fn counting_exit() -> (
+        ExitOp<tauri::test::MockRuntime>,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = std::sync::Arc::clone(&calls);
+        let exit: ExitOp<tauri::test::MockRuntime> =
+            std::sync::Arc::new(move |_app: &AppHandle<tauri::test::MockRuntime>| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            });
+        (exit, calls)
+    }
+
+    #[test]
+    fn a_quit_menu_item_with_no_sync_exits_immediately() {
+        // §9.4's paragraph begins "during a sync": with the flag down
+        // and no exit pending, the custom Quit item's answer is the
+        // immediate exit — the road's OWN act, through the same
+        // production exit operation the confirm flow ends with. The
+        // exit arrives as `ExitRequested { code: Some }` and passes
+        // the exit road untouched (the `a_programmatic_exit_always_
+        // proceeds` pin). (Mutation target: dropping the road's exit
+        // call turns this row into a dead item — THIS test reddens.)
+        let (app, asks) = close_app();
+        let (exit, calls) = counting_exit();
+        assert_eq!(
+            on_quit_menu_item_with(app.handle(), exit),
+            CloseDecision::Proceed,
+            "no sync, no pending exit — the menu item's answer is the exit itself"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the exit fired exactly once — the road's own act"
+        );
+        assert!(
+            asks.try_recv().is_err(),
+            "no confirmation was requested, so no event exists"
+        );
+        drop(app);
+    }
+
+    #[test]
+    fn a_quit_menu_item_during_a_sync_asks_and_holds_the_exit() {
+        // The §9.4 case on the menu road (the card's oracle): the
+        // flag is up, the click asks — the SAME ask event the close
+        // and exit roads emit (one dialog, one answer command; the
+        // reuse ruling) with the EMPTY payload — and the road's exit
+        // DOES NOT fire: nothing ends the process until the dialog
+        // answers, which is the whole point of the fix (the naive
+        // handler-exit would sail past the guard — `exit()` is
+        // `code: Some`, the always-pass road). A second click on the
+        // SAME state asks again: the interception is stateless per
+        // event, the close road's re-ask reading. (Mutation target:
+        // making the exit unconditional — the trap — reddens HERE
+        // twice: the exit count and the ask's delivery.)
+        let (app, asks) = close_app();
+        let (exit, calls) = counting_exit();
+        let _guard = app
+            .state::<SyncRunning>()
+            .try_acquire()
+            .expect("the flag is free before the run-shaped hold");
+        assert_eq!(
+            on_quit_menu_item_with(app.handle(), std::sync::Arc::clone(&exit)),
+            CloseDecision::ConfirmationRequested,
+            "a sync runs — the click asks and the exit is held"
+        );
+        assert_eq!(
+            asks.recv_timeout(std::time::Duration::from_secs(30))
+                .expect("the ask must be delivered"),
+            SyncCloseConfirmationEvent,
+            "the ask carries the empty payload"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "the road's exit did NOT fire — no exit until the dialog answers"
+        );
+        // Retry without confirming: nothing latched, the ask repeats,
+        // and the exit is still held.
+        assert_eq!(
+            on_quit_menu_item_with(app.handle(), std::sync::Arc::clone(&exit)),
+            CloseDecision::ConfirmationRequested
+        );
+        assert!(
+            asks.recv_timeout(std::time::Duration::from_secs(30))
+                .is_ok(),
+            "the retry asks again — the interception is stateless per event"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "the retry still holds the exit"
+        );
+        drop(_guard);
+        drop(app);
+    }
+
+    #[test]
+    fn a_quit_menu_item_after_a_confirmed_exit_is_absorbed_silently() {
+        // The pending-exit arm on the menu road: a click arriving
+        // while the confirmed exit waits for its write is absorbed —
+        // no second ask, no road exit — the pending programmatic exit
+        // owns the ending. The flag is UP here on purpose (the
+        // strongest world, the `a_programmatic_exit_always_proceeds`
+        // posture): the shared core checks the latch BEFORE the run
+        // flag, so the click under both up cannot re-ask either —
+        // pinning that order through this road as well.
+        let (app, asks) = close_app();
+        let (exit, calls) = counting_exit();
+        let _guard = app
+            .state::<SyncRunning>()
+            .try_acquire()
+            .expect("the flag is free before the run-shaped hold");
+        assert!(
+            app.state::<SyncCloseState>().confirm_exit(),
+            "the first confirm takes the latch (the command's own act)"
+        );
+        assert_eq!(
+            on_quit_menu_item_with(app.handle(), exit),
+            CloseDecision::ExitPending,
+            "the confirmed exit owns the ending — the click is absorbed silently"
+        );
+        assert!(
+            asks.try_recv().is_err(),
+            "no second ask exists for the pending exit"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "the road's exit did not fire — the pending programmatic exit is the exit"
+        );
+        drop(_guard);
+        drop(app);
+    }
+
+    #[test]
+    fn the_quit_menu_road_is_registered_and_wired() {
+        // The structural pin (the D-034 census shape, the D-219
+        // point-1 posture the mock runtime forces): the mock runtime
+        // delivers no menu events and no menu construction runs under
+        // it, so the run-call arm, the item's construction, the
+        // accelerator and the macOS gate are pinned as
+        // stripped-comment source scans of `lib.rs` — the close and
+        // exit roads' census shape (this file owns the exit road's
+        // census; this is the menu road's). The pins are the card's
+        // mutation oracles: unwiring the arm, un-gating the install,
+        // mistyping the accelerator or swapping the custom item back
+        // to the predefined one each redden HERE — the seam tests
+        // cannot see the wiring, by the same boundary the other roads
+        // recorded.
+        let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
+        assert_eq!(
+            lib.matches("RunEvent::MenuEvent").count(),
+            1,
+            "lib.rs must match the menu event exactly once (§9.4, T-402)"
+        );
+        assert_eq!(
+            lib.matches("sync_close::on_quit_menu_item").count(),
+            1,
+            "lib.rs must route the custom Quit item's click to the seam exactly once (§9.4, T-402)"
+        );
+        // The route's CONDITION, not just its tokens (the D-219
+        // round-1 P3-3 posture, the exit road's `!= …Proceed` pin's
+        // shape): an INVERTED comparison routes every other menu
+        // event into the machine — a click on any standard item with
+        // no sync running would answer `Proceed` and quit the app —
+        // while leaving every token count above identical. The
+        // comparison is pinned as a source scan because the mock
+        // runtime cannot deliver the event to a behavioral test.
+        assert_eq!(
+            lib.matches("menu_event.id() == sync_close::QUIT_MENU_ITEM_ID")
+                .count(),
+            1,
+            "the route must match the item's id — an inverted comparison would \
+             route every menu event into the machine (§9.4, T-402)"
+        );
+        assert_eq!(
+            lib.matches("sync_close::QUIT_MENU_ITEM_ID").count(),
+            2,
+            "the item id must serve the route's match and the item's construction (§9.4, T-402)"
+        );
+        // The platform fact (rule 3): the install is macOS-only —
+        // exactly two gates, the function's and the setup call's.
+        // Windows and Linux carry no app menu at all (tauri installs
+        // its default menu on macOS alone, tauri 2.12.6
+        // `app.rs:2409-2414`, and this app never sets
+        // `Builder::menu`) — the custom item is absent there a
+        // fortiori, and the routing arm is inert off macOS (no
+        // custom item exists there). The file-wide count is the
+        // census discipline itself: a future macOS gate in `lib.rs`
+        // reddens HERE and forces this pin's conscious update — the
+        // other roads' count pins work the same way.
+        assert_eq!(
+            lib.matches("#[cfg(target_os = \"macos\")]").count(),
+            2,
+            "the quit-menu install must sit behind the macOS gate, twice — the function and the setup call (§9.4, T-402)"
+        );
+        // The key equivalent: tauri's constructor SWALLOWS an
+        // unparseable accelerator (`menu/normal.rs:34,65`), so the
+        // literal is the only guard — Cmd+Q is the modifier spelling
+        // muda maps to META on macOS (`accelerator/mod.rs:251`).
+        assert_eq!(
+            lib.matches("\"Cmd+Q\"").count(),
+            1,
+            "the custom Quit item must carry the Cmd+Q key equivalent (§9.4, T-402)"
+        );
+        // The fix's core: the served menu's Quit is OURS — this
+        // wiring never constructs the predefined one (the NATIVE
+        // `terminate:` that bypasses every seam). The default menu's
+        // own predefined Quit leaves the menubar with the replaced
+        // app submenu, never re-added.
+        assert_eq!(
+            lib.matches("PredefinedMenuItem::quit").count(),
+            0,
+            "lib.rs must never construct the predefined Quit — the native terminate path is the bug this road closes (§9.4, T-402)"
+        );
+        // The base menu stays tauri's default: the other submenus
+        // (File/Edit/View/Window/Help — About, Edit, Window included)
+        // are the default recipe's own, so the standard items cannot
+        // regress by construction.
+        assert_eq!(
+            lib.matches("Menu::default").count(),
+            1,
+            "the quit-menu rebuild must start from tauri's default menu — the standard submenus stay the recipe's own (§9.4, T-402)"
+        );
+        // The road's own three ACTS (the round-2 P2-1 fix): building
+        // the item and the replacement submenu pins nothing by
+        // itself — a dropped install (or a dropped swap) would leave
+        // every token above green and every seam test passing while
+        // the SERVED menubar kept the native Quit, silently
+        // restoring the D-275 bug. The swap and the install are
+        // pinned as source scans the same way (the mock runtime
+        // cannot construct the menu, so no behavioral oracle exists).
+        assert_eq!(
+            lib.matches("menu.remove(&default_app_menu)").count(),
+            1,
+            "the default's app submenu — the native-Quit carrier — must leave the menubar (§9.4, T-402)"
+        );
+        assert_eq!(
+            lib.matches("menu.prepend(&app_menu)").count(),
+            1,
+            "the rebuilt app submenu must take the first position (§9.4, T-402)"
+        );
+        assert_eq!(
+            lib.matches("app.set_menu(menu)").count(),
+            1,
+            "the rebuilt menu must actually be installed — set_menu is the road's install act (§9.4, T-402)"
         );
     }
 }

@@ -176,19 +176,27 @@ pub(crate) mod sync_reads;
 
 // The §9.4 "Closing the window or exiting the app during a sync"
 // machinery (spec §9.4's closing paragraph, §7.10's events line and
-// Sync row; T-123, T-387, D-219/D-275): the
+// Sync row; T-123, T-387, T-402, D-219/D-275/D-380): the
 // `main` window's `CloseRequested` interception (the
 // `on_close_requested` seam this file's `on_window_event` wiring
 // routes to — prevented while the flag is up, untouched while it is
-// down, silent once an exit is pending), the `sync://close-
-// confirmation` ask (empty payload — the dialog is the unlanded UI
-// wave's half), and the `sync_confirm_exit` command: latch, wait for
-// the current write unit through the managed `commands::
+// down, silent once an exit is pending), the event loop's
+// `ExitRequested` interception (the `on_exit_requested` seam the run
+// call below routes to — held for every answer but the programmatic
+// one), the custom macOS Quit menu item (T-402, D-380: the
+// `on_quit_menu_item` seam the run call's `MenuEvent` arm routes to —
+// `install_macos_quit_menu` below replaces the default menu's app
+// submenu so the menubar's Quit and its Cmd+Q take this road instead
+// of the native `terminate:` that bypasses every seam; the Dock's
+// Quit stays native — the D-275/D-380 residual), the
+// `sync://close-confirmation` ask (empty payload — the dialog is the
+// UI wave's half), and the `sync_confirm_exit` command: latch, wait
+// for the current write unit through the managed `commands::
 // SyncWriteGate` (phase 3's per-project guard announces each unit),
 // then exit through the event-loop path. The mock runtime drives no
-// real window events and its `request_exit` is unimplemented, so the
-// wiring is pinned by source scans and the seam is tested directly —
-// the D-025 posture.
+// real window events, no menu events and its `request_exit` is
+// unimplemented, so the wiring is pinned by source scans and the
+// seams are tested directly — the D-025 posture.
 pub(crate) mod sync_close;
 
 // The target-file watch service (spec §5.7, SYS-007…009, OUT-014,
@@ -755,6 +763,35 @@ pub fn run() {
             // down — no dialog exists to confirm).
             app.manage(sync_close::SyncCloseState::new());
 
+            // The custom macOS Quit menu item (T-402, D-380 — D-275's
+            // owner ruling (i) of 2026-11-30): the default menu's app
+            // submenu, whose tail item is the predefined Quit (the
+            // NATIVE `terminate:` that bypasses every §9.4 seam), is
+            // replaced by a rebuilt submenu carrying OUR item with
+            // the Cmd+Q accelerator, so the menubar's Quit and its
+            // key equivalent route through the run call's
+            // `MenuEvent` arm into `sync_close::on_quit_menu_item`
+            // and the shared §9.4 machine. Installed here — after the
+            // machine's states are managed above (the item's handler
+            // reads them at click time) and before the corrupt-
+            // database recovery return below, so every mode keeps the
+            // same menubar (in recovery mode no sync can run, so the
+            // item's answer is always the immediate exit — the flag
+            // is down by construction). macOS only (rule 3): Windows
+            // and Linux carry no app menu at all — tauri installs
+            // its default menu on macOS alone (tauri 2.12.6
+            // `app.rs:2409-2414`, and this app never sets
+            // `Builder::menu`) — so the custom item is absent there a
+            // fortiori, and their quit roads are unchanged (the
+            // window close's last-window `ExitRequested { code:
+            // None }`). A construction refusal
+            // aborts the launch through this hook's `Err` — the same
+            // failure class tauri's own build treats as fatal (the
+            // documented "the app menu ... cannot be created" build
+            // error, tauri 2.12.6 `app.rs:2389-2390`).
+            #[cfg(target_os = "macos")]
+            install_macos_quit_menu(app)?;
+
             // The live scan's published cancel token (§7.10's
             // `scan_cancel`, T-076): `scan_start` publishes the token
             // it drives the walk with for the scan's lifetime and
@@ -961,6 +998,32 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app_handle, event| {
+            // The custom macOS Quit menu item's click (T-402, D-380):
+            // the event loop's `RunEvent::MenuEvent` — muda forwards
+            // every menu event through the proxy its global handler
+            // installs at build time (tauri 2.12.6 `app.rs:
+            // 2513-2521`) and the loop hands it to this callback
+            // (`app.rs:2755-2775`) — is matched by the item's id
+            // and routed to the `sync_close::on_quit_menu_item` seam,
+            // the third §9.4 road: the shared decision core answers,
+            // and only its `Proceed` row exits (`app.exit(0)` inside
+            // the seam — a `code: Some` programmatic exit the
+            // `ExitRequested` arm below lets through by design), a
+            // live run gets the same `sync://close-confirmation` ask
+            // the close road emits, and a pending exit is absorbed
+            // silently. The arm is compiled for every DESKTOP
+            // platform (the compile coverage the macOS-only install
+            // cannot give) and is inert off macOS: the item exists
+            // only there, and muda's predefined items emit no menu
+            // events at all (muda `items/predefined.rs:316`), so no
+            // event this arm could match exists on Windows or Linux.
+            #[cfg(desktop)]
+            if let tauri::RunEvent::MenuEvent(menu_event) = &event
+                && menu_event.id() == sync_close::QUIT_MENU_ITEM_ID
+            {
+                sync_close::on_quit_menu_item(app_handle);
+            }
+
             // §9.4's other termination road (T-387): the event loop's
             // `RunEvent::ExitRequested` is routed to the
             // `sync_close::on_exit_requested` seam, and every
@@ -978,14 +1041,14 @@ pub fn run() {
             // tauri ignores prevention for restarts (tauri 2.12.6
             // `app.rs:88-96`, `ExitRequestApi::prevent_exit`).
             // macOS's Cmd+Q/Dock Quit is NOT on this road — the
-            // native `terminate:` path (the default menu's Quit
-            // item) runs tao's `applicationWillTerminate:` straight
-            // into `LoopDestroyed`/`RunEvent::Exit`, bypassing this
-            // arm; that half of §9.4's widened sentence is recorded
-            // UNMET and escalated in D-275 (an owner decision — a
-            // Quit menu item wired to `app.exit()` leaves Dock Quit
-            // unguarded; a delegate override is unsafe territory;
-            // upstream: tauri #13778/#9198/#12978). The seam is
+            // native `terminate:` path runs tao's
+            // `applicationWillTerminate:` straight into
+            // `LoopDestroyed`/`RunEvent::Exit`, bypassing this arm.
+            // The menubar's Cmd+Q and Quit item take the custom-item
+            // road above instead (T-402, D-275's owner ruling (i));
+            // the DOCK's Quit stays on the native path — the
+            // recorded residual (D-275/D-380; upstream:
+            // tauri #13778/#9198/#12978). The seam is
             // code-driven and the wiring source-scan pinned
             // (`sync_close.rs`'s census) because the mock runtime
             // drives no `RunEvent` loop — its `request_exit`, the
@@ -1001,6 +1064,136 @@ pub fn run() {
                 api.prevent_exit();
             }
         });
+}
+
+/// Installs the custom macOS Quit menu item (T-402, D-380) — D-275's
+/// owner ruling (i) of 2026-11-30: the default menu's app submenu,
+/// whose tail item is the predefined Quit (the NATIVE `terminate:`
+/// that bypasses every §9.4 seam), is REPLACED by a rebuilt submenu
+/// whose last item is OURS — id [`sync_close::QUIT_MENU_ITEM_ID`],
+/// the Cmd+Q key equivalent the native item carried (muda's
+/// predefined Quit pins `CMD_OR_CTRL+KeyQ`, muda
+/// `items/predefined.rs:669`; the custom spelling `Cmd+Q` parses to
+/// the same `Modifiers::META`, muda `accelerator/mod.rs:251`) — so
+/// the menubar's Quit and its key equivalent route through the run
+/// call's `MenuEvent` arm into [`sync_close::on_quit_menu_item`] and
+/// the shared §9.4 machine, never the native terminate path.
+///
+/// The rebuild, not item surgery: a predefined item's public `kind()`
+/// names only its CLASS (`MenuItemKind::Predefined`, muda
+/// `items/predefined.rs:31-33`) — WHICH predefined item it is (Quit
+/// vs About) lives in muda-internal state (`pub(crate)
+/// PredefinedMenuItemState.predefined_item_type`, `:22-27`) and its
+/// id is auto-generated (`:303`), so the native Quit among the
+/// default's items cannot be identified in place except by position
+/// or title — both recipe accidents (positional `remove_at` exists,
+/// tauri `submenu.rs:333`, but couples the fix to the recipe's item
+/// order). The app submenu is instead rebuilt from the SAME public
+/// constructors the default recipe uses (tauri 2.12.6
+/// `menu/menu.rs:176-194`), with
+/// our item in the predefined one's place: the native quit simply
+/// never lands in the served menu. The remaining submenus
+/// (File/Edit/View/Window/Help) stay `Menu::default`'s own — About,
+/// Edit and Window cannot regress by construction. The first
+/// menubar menu is the app menu (AppKit's convention, the default
+/// recipe's own construction), so the replacement is a
+/// remove-and-prepend on position 0.
+///
+/// `set_menu` installs the result the documented way: it removes the
+/// previous menu and re-runs tauri's own `init_app_menu`
+/// (`init_for_nsapp` plus the Window/Help submenu roles, tauri
+/// 2.12.6 `app.rs:1005-1010, 2654-2669`), and every menu operation
+/// here runs synchronously on the main thread the loop is already
+/// serving (setup runs inside `Ready`, tauri 2.12.6 `app.rs:1443`;
+/// main-thread messages dispatch inline, tauri-runtime-wry 2.12.4
+/// `lib.rs:259-269`). A refusal aborts the launch through `setup`'s
+/// `Err` — the same failure class tauri's own build treats as fatal
+/// ("the app menu ... cannot be created", `app.rs:2389-2390`): the
+/// logging facade has no menu event, and a silent fallback to the
+/// unguarded native Quit would hide the D-275 gap instead of closing
+/// it.
+///
+/// macOS only (rule 3): Windows and Linux carry no app menu at all —
+/// tauri installs its default menu on macOS alone (tauri 2.12.6
+/// `app.rs:2409-2414`; this app never sets `Builder::menu`) — so the
+/// item is absent there a fortiori, and the run call's `MenuEvent`
+/// arm (compiled for every desktop) is inert without it (muda's
+/// predefined items emit no menu events, muda
+/// `items/predefined.rs:316`).
+#[cfg(target_os = "macos")]
+fn install_macos_quit_menu<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+    let handle = app.handle();
+    let menu = tauri::menu::Menu::default(handle)?;
+    // The app submenu — the menubar's first menu on macOS, the
+    // default recipe's own construction. `Menu::default` builds it
+    // with the predefined Quit as its last item; the replacement
+    // below carries every default item but that one, ours in its
+    // place. A first menubar item that is not a submenu is a
+    // default-recipe break upstream; the honest answer is the abort
+    // documented above, not a silently unguarded menubar.
+    let Some(default_app_menu) = menu
+        .items()?
+        .first()
+        .and_then(|kind| kind.as_submenu())
+        .cloned()
+    else {
+        return Err(tauri::Error::UnexpectedMenuKind);
+    };
+    // The About metadata, rebuilt exactly as `Menu::default` builds
+    // it (tauri 2.12.6 `menu/menu.rs:144-150`): the item the recipe
+    // would have served, minus the recipe's Quit.
+    let about_metadata = tauri::menu::AboutMetadata {
+        name: Some(handle.package_info().name.clone()),
+        version: Some(handle.package_info().version.to_string()),
+        copyright: handle.config().bundle.copyright.clone(),
+        authors: handle.config().bundle.publisher.clone().map(|p| vec![p]),
+        ..Default::default()
+    };
+    // The custom Quit item: the id the run call's `MenuEvent` arm
+    // matches, the Cmd+Q key equivalent, and the title in the native
+    // item's own macOS form ("Quit <name>", muda
+    // `items/predefined.rs:479`) — spelled from the tauri-side
+    // package name (the same name the recipe's submenu title uses; a
+    // localized or renamed bundle could show a different app name in
+    // the native form — cosmetic, and the manual smoke list checks
+    // the shape by hand). A parse failure of the accelerator is
+    // silently swallowed by tauri's constructor (`menu/normal.rs:
+    // 34,65`), so the literal is pinned by the wiring census in
+    // `sync_close.rs`.
+    let quit = tauri::menu::MenuItem::with_id(
+        handle,
+        sync_close::QUIT_MENU_ITEM_ID,
+        format!("Quit {}", handle.package_info().name),
+        true,
+        Some("Cmd+Q"),
+    )?;
+    // The replacement app submenu: the default recipe's item list
+    // with the predefined Quit swapped for ours — every standard
+    // item (About, Services, Hide, Hide Others) kept in place.
+    let app_menu = tauri::menu::Submenu::with_items(
+        handle,
+        handle.package_info().name.clone(),
+        true,
+        &[
+            &tauri::menu::PredefinedMenuItem::about(handle, None, Some(about_metadata))?,
+            &tauri::menu::PredefinedMenuItem::separator(handle)?,
+            &tauri::menu::PredefinedMenuItem::services(handle, None)?,
+            &tauri::menu::PredefinedMenuItem::separator(handle)?,
+            &tauri::menu::PredefinedMenuItem::hide(handle, None)?,
+            &tauri::menu::PredefinedMenuItem::hide_others(handle, None)?,
+            &tauri::menu::PredefinedMenuItem::separator(handle)?,
+            &quit,
+        ],
+    )?;
+    // The swap: the default's app submenu (native Quit included)
+    // leaves the menubar, ours takes its first position — the app
+    // menu is positional on macOS, AppKit's own convention.
+    menu.remove(&default_app_menu)?;
+    menu.prepend(&app_menu)?;
+    // The install: `set_menu` removes the default menu tauri's build
+    // installed and runs its own `init_app_menu` over the new one —
+    // the documented replacement path (tauri 2.12.6 `app.rs:981-1010`).
+    app.set_menu(menu).map(|_| ())
 }
 
 /// The session's state services — the dirty recalculation, the

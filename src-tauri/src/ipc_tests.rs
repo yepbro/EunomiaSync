@@ -15456,9 +15456,10 @@ fn the_sync_read_commands_are_registered_with_the_specta_builder() {
 }
 
 // ---------------------------------------------------------------------------
-// The §9.4 "Closing the window during a sync" machinery (T-123,
-// §7.10's `sync://close-confirmation` event and `sync_confirm_exit`
-// command, D-219): the close seam's decision table over the real
+// The §9.4 "Closing the window or exiting the app during a sync"
+// machinery (T-123, §7.10's `sync://close-confirmation` event and
+// `sync_confirm_exit` command, D-219): the close seam's decision
+// table over the real
 // sync states, and the confirmed exit's wait-and-exit ordering. The
 // close seam itself is label-driven (the mock runtime cannot
 // construct a `CloseRequested` — its `CloseRequestApi` field is

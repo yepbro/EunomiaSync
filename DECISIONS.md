@@ -61704,6 +61704,297 @@ prune-without-emit, active-only), rule 7 and the production-bundle
 posture verified, zone compliance confirmed, and five of the mutation
 red-counts independently reproduced on a copy.
 
+### D-380 — T-402: the macOS custom Quit menu item — the third §9.4 road over the shared T-123/T-387 machine, the exit-behind-the-decision reading the card's trap names, and the rebuilt app submenu (the predefined Quit unidentifiable in place) — 2026-12-01
+
+Problem: D-275's round-1 addendum recorded the macOS half of the
+widened §9.4 sentence UNMET — Cmd+Q, the menu's Quit and the Dock's
+Quit all run the native `terminate:` selector (muda 0.20.0
+`platform_impl/macos/mod.rs:944`, installed with the default menu)
+into tao's `applicationWillTerminate:`, straight past every seam, so
+a live run died silently under the system exit gesture. The owner's
+ruling of 2026-11-30 (the escalation's option (i)) fixed the menu
+half: a CUSTOM Quit item with the Cmd+Q accelerator, routed into the
+shared T-123/T-387 machine, with the upstream gap (tauri
+#13778/#9198/#12978) left to an INBOX control card.
+
+Verified facts before design (Rule 2, installed sources): tauri
+2.12.6 `menu/menu.rs:141-236` — the default macOS menu is the App
+submenu `[about, sep, services, sep, hide, hide_others, sep, quit]`
+(tail = the predefined Quit), then File/Edit/View/Window/Help, all
+from public constructors; `menu.rs:296/352/392` — `Menu`'s
+`prepend`/`remove`/`items`; `submenu.rs:219/259/317` —
+`Submenu::with_items`/`append`/`remove`; `normal.rs:53-64` —
+`MenuItem::with_id(manager, id, text, enabled, accelerator)`; muda
+`accelerator/mod.rs:251` — `"CMD"` is a META modifier spelling, so
+`"Cmd+Q"` parses (the constructor SWALLOWS a parse failure,
+`normal.rs:34,65` — the literal is the only guard, hence a census pin);
+muda `items/predefined.rs:31/303/22-27` — a predefined item's
+public `kind()` names only its CLASS (`MenuItemKind::Predefined`),
+WHICH predefined item it is (Quit vs About) lives in muda-internal
+`pub(crate)` state and its id is auto-generated, so the native Quit
+among the default's items is unidentifiable in place except by
+position or title — both recipe accidents (the fact behind the
+rebuild reading); `items/predefined.rs:316/669` —
+predefined items emit no menu events, and the Quit's own key
+equivalent is `CMD_OR_CTRL+KeyQ`; tauri `app.rs:981-1010, 2654-2669`
+— `set_menu` on macOS removes the previous menu and re-runs
+`init_app_menu` (`init_for_nsapp` + the Window/Help roles);
+`app.rs:1443/2513-2521/2755-2775` — setup runs inside `Ready` (the
+loop is live, main-thread menu calls dispatch inline, tauri-runtime-
+wry `lib.rs:259-269`), muda events reach the run callback as
+`RunEvent::MenuEvent` through the build-time proxy; wry
+`lib.rs:2603-2606/3192` — `AppHandle::exit` goes through the event-
+loop proxy (queue-safe from the main thread; only the inline
+main-thread path panics on `RequestExit`); `menu/mod.rs:179-235` —
+`AboutMetadata`'s public fields.
+
+Readings (recorded per Rule 1 before the code):
+
+1. **The exit is the road's LAST act (the card's trap, taken
+   literally).** The menu handler never calls `app_handle.exit()`
+   ahead of the decision: `exit()` returns as
+   `RunEvent::ExitRequested { code: Some }`, which the D-275
+   discrimination lets through UNCONDITIONALLY (holding the
+   machine's own confirmed exit would wedge it) — so a naive
+   handler-exit would race past the guard and kill a live run
+   silently, the very bug this road closes. The seam
+   `on_quit_menu_item` routes FIRST, into the shared core, and exits
+   only on the `Proceed` answer (no run, no pending exit). The
+   alternative — the wiring calling `app.exit(0)` under its own
+   condition — was rejected: the conditional and the act belong to
+   the machine where the discrimination lives, and the seam-level
+   "exit fires iff Proceed" pin (a recording exit op) is falsifiable
+   by mutation, which a wiring source scan is not.
+2. **The latch is READ, never taken, by the menu road.** Taking
+   `SyncCloseState`'s confirm latch in the click handler (a literal
+   reading of the card's "latch pending-exit" phrase) would make the
+   dialog's own `sync_confirm_exit` converge as a "repeat" and never
+   exit — the trap's wedge reached from the other side. The reading
+   recorded: the phrase names the shared core's pending-exit arm —
+   the latch is consulted (an `ExitPending` answer absorbs a second
+   click silently, the strongest world flag-up-latch-up pinned), and
+   no new latch exists: the ask is stateless per event (the re-ask
+   row), the confirm command latches, one machine stays one machine.
+3. **The rebuild, not item surgery.** The native Quit cannot be
+   found among the default's items except by position or title (the
+   public `kind()` names only the CLASS — the sub-kind is
+   muda-internal, the id auto-generated; positional `remove_at`
+   exists, tauri `submenu.rs:333`, but couples the fix to the
+   recipe's item order), so the whole FIRST submenu (the app menu,
+   positional on macOS by AppKit's own convention) is rebuilt from
+   the same public constructors the recipe uses, with the custom
+   item in the predefined one's place: the native quit never lands
+   in the served menu. The other submenus stay `Menu::default`'s
+   own, so About/Edit/Window cannot regress by construction (the
+   card's non-regression clause holds structurally, not by test).
+   `PredefinedMenuItem::quit` count 0 in `lib.rs` is the census pin
+   of exactly this.
+4. **The exit operation is one spelling, injected.** The private
+   `production_exit<R>()` (`|app| app.exit(0)`) now serves BOTH
+   `ConfirmExitSeams::production()` and the menu road's `Proceed`
+   row — the two roads cannot drift on what an exit is — and the
+   menu seam splits the `sync_confirm_exit`/`_with` way
+   (`on_quit_menu_item_with` takes the `ExitOp`), because the real
+   exit is impossible under the mock harness (`request_exit` is
+   `unimplemented!()`, the boundary D-275 recorded).
+5. **macOS install, desktop routing.** The install (and its setup
+   call) sit behind `#[cfg(target_os = "macos")]` — the platform
+   fact (rule 3); Windows/Linux carry no app menu at all (tauri
+   installs its default menu on macOS alone, `app.rs:2409-2414`,
+   and this app never sets `Builder::menu`) — the custom item is
+   absent there a fortiori, and their quit roads are unchanged (the
+   window close's last-window `ExitRequested { code: None }`). The
+   run-call `MenuEvent` arm is
+   `#[cfg(desktop)]` instead: compiled (and clippy'd) on every
+   desktop platform — the only compile coverage the macOS-only
+   install can get — and inert off macOS (the item does not exist
+   there and predefined items emit no events, cited above). The
+   install refusal aborts the launch through `setup`'s `Err`: the
+   same failure class tauri's own build treats as fatal (the
+   documented "the app menu … cannot be created" error), the honest
+   channel available in zone (the logging facade has no menu event
+   and `logging.rs` is frozen), and a silent fallback would hide the
+   D-275 gap rather than close it.
+6. **The residual, stated honestly.** The Dock's Quit (and any
+   other native `terminate:` caller) still bypasses every seam:
+   D-275's facts stand for it. The docs (module docs, run-call
+   comment, `docs/manual-smoke.md`'s S7 §9.4 paragraph — its macOS
+   quit-gestures block names the residual and forbids hand
+   "fixing" it) carry it; the upstream control is the INBOX card
+   the orchestrator owns.
+
+Tests: the menu road's suite in `sync_close.rs`'s own module (the
+T-387 shape — the road adds NO IPC surface: no command, no event,
+no binding, so `ipc_tests.rs` owns nothing of it; the existing ipc
+census and parked-write battery are untouched and unweakened): the
+three-row table over the mock app with the recording exit op —
+no-sync `Proceed` with the exit fired exactly once and no ask;
+during-run `ConfirmationRequested` with the EMPTY ask payload
+observed, the exit NOT fired, and the stateless re-ask (exit still
+held); pending (flag UP and latch UP — the strongest world, the
+`a_programmatic_exit_always_proceeds` posture) `ExitPending` with
+no ask and no exit (also pinning the shared core's
+latch-before-flag order through this road) — plus the id literal
+pin and the wiring census `the_quit_menu_road_is_registered_and_
+wired` (stripped-comment source scans of `lib.rs`: the
+`RunEvent::MenuEvent` match, the `sync_close::on_quit_menu_item`
+route, the id const serving route and construction (2), the
+`#[cfg(target_os = "macos")]` gates (2), the `"Cmd+Q"` literal, the
+`PredefinedMenuItem::quit` ban (0) and the `Menu::default` base
+(1)). The trap's own pin: the exit-count asserts in the two hold
+rows — the naive handler-exit reddens both.
+
+Mutations (all red as predicted, restored byte-for-byte,
+sha1-verified against the pre-mutation snapshot; restores were
+inverse replacements, never `git checkout --` — D-275's method
+note): M1 drop the road's exit call → the no-sync row red (the item
+would be dead); M2 make the exit unconditional (THE trap) → both
+hold/absorb rows red; M3 remove the run-call `MenuEvent` arm → the
+census red; M4 mistype the accelerator (`Cmd+Q`→`Cmd+W`) → the
+census red (the parse failure is swallowed by tauri's constructor,
+so the source scan is the only oracle — the pin's reason); M5
+re-add a predefined Quit to the served submenu → the census red
+(the fix's core); M6 strip both macOS gates → the census red (the
+platform fact's pin — and the ungated fn compiles on Linux, so the
+red is the census, not a build failure).
+
+Checks (exit-code gated, CARGO_BUILD_JOBS=2): `cargo fmt --all --
+--check` (one formatting rejoin in the new id-literal test applied
+first), `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run --no-fail-fast --test-threads=4` (2291 run, 2291
+passed), `cargo test --doc --workspace` (88 + 12, D-195), `cargo
+deny check` — all exit 0 pre-review.
+
+Out-of-zone stale §9.4-title quotes (the D-275 P3-1 sites still
+open, re-verified present for their owners):
+`src-tauri/src/sync_phase3.rs:80`, `src-tauri/src/logging.rs:2177`
+(frozen for this task), `docs/spec.md:594` (T-377's), and
+`ARCHITECTURE.md:453`; the two in-zone ones —
+`src-tauri/src/ipc_tests.rs` (the §9.4 battery header) and
+`docs/manual-smoke.md` (the S7 paragraph) — were trued up by this
+task.
+
+Round-1 review addendum (D-380, same task; report
+`.opencode/reviews/t402-r1.md`, opencode-go/deepseek-v4.1-flash —
+VERDICT: REQUEST CHANGES; 0×P0, 0×P1, 1×P2, 5×P3): every finding
+re-verified independently against the installed sources before the
+amend (Rule 2), and the load-bearing one is TRUE:
+
+- **P2 (taken — five sites reworded).** "Windows and Linux keep the
+  default menus" was FALSE: tauri 2.12.6 installs its default menu
+  on macOS ALONE (`app.rs:2409-2414` — `#[cfg(target_os = "macos")]
+if self.menu.is_none() && self.enable_macos_default_menu {…}`),
+  and this app never sets `Builder::menu`, so Windows/Linux carry no
+  app menu at all — the custom item is absent there a fortiori and
+  their quit roads are the window close's last-window
+  `ExitRequested { code: None }` (the part of the sentence that was
+  right). The setup comment, the install fn's docs, the census
+  comment, the manual-smoke block and this entry's reading 5 now all
+  state the no-menu fact.
+- **P3-1 (taken — six citation windows corrected).** The build-time
+  muda handler is `app.rs:2513-2521` (not `2508-2512`), the loop
+  delivery `app.rs:2755-2775`; the swallowed accelerator parse is
+  `normal.rs:34,65` (not `:46` — a doc line); the `__tauri_` id
+  consts are `menu/menu.rs:18-21` (not `:25-28`); the auto-id call
+  is `items/predefined.rs:303` (not `:304`).
+- **P3-2 (taken — the fact reworded, the conclusion unchanged).**
+  `items/predefined.rs:31` IS a public trait method — the public
+  `kind()` names the CLASS (`MenuItemKind::Predefined`), and WHICH
+  predefined item it is lives in muda-internal `pub(crate)` state
+  (`:22-27`) — so the honest statement is "no SUB-KIND accessor",
+  not "no kind accessor". The rebuild reading stands (the sub-kind
+  plus the auto id make the Quit unidentifiable in place except by
+  position or title — both recipe accidents; positional `remove_at`
+  EXISTS, tauri `submenu.rs:333`, and is rejected for the recipe
+  coupling, now recorded as the real reason).
+- **P3-3 (taken — the census condition pin, plus M7).** The quit
+  census pinned token counts but not the match CONDITION: an
+  inverted comparison (`!=`) would route every other menu event
+  into the machine (a standard-item click with no sync would answer
+  `Proceed` and quit the app) while leaving every count green. The
+  census now pins `menu_event.id() == sync_close::QUIT_MENU_ITEM_ID`
+  exactly once — the exit road's `!= …Proceed` pin's shape (the
+  D-219 round-1 P3-3 posture). Mutation M7: inverting the comparison
+  reddens the new pin, restored byte-for-byte. The secondary note
+  (the file-wide `#[cfg(target_os = "macos")]` == 2 count is
+  brittle) is REJECTED with argument: the file-wide count is the
+  census discipline itself — a future macOS gate in `lib.rs`
+  reddens the pin and forces its conscious update, exactly how the
+  other roads' count pins behave (`RunEvent::ExitRequested` == 1 is
+  the same class); the census comment now states this explicitly.
+- **P3-4 (taken — the "today" smoke line).** The macOS block deferred
+  everything to the dialog's pending line, but two deliverables are
+  exercisable TODAY: Cmd+Q with no sync exits immediately (the
+  `Proceed` row needs no UI), and the rebuilt app submenu's shape
+  (About/Services/Hide/Hide Others/Quit ⌘Q, the other menus the
+  default's own) is visible — the only oracles for the menu surgery
+  itself, and the detector for the rebuild's one silent failure mode
+  (a tauri bump adding a standard app-menu item would drop it from
+  OUR copy). A "macOS today, no dialog needed" paragraph carries
+  both.
+- **P3-5 (no action, the reviewer's own note).** The id literal pin
+  is self-referential — documentation value, not an observable
+  contract; kept as the `the_event_name_is_the_proposed_wire_
+literal` house shape.
+- **Open-1 (folded as a docs fix).** The Quit-title comment
+  claimed "the title the native item would have shown" — the native
+  form uses `NSRunningApplication.localizedName` (muda
+  `platform_impl/macos/util.rs:9-13`), ours the tauri-side package
+  name; a localized/renamed bundle could differ (cosmetic). The
+  comment now says exactly that. Open-2 (the interim invisible hold
+  until the dialog lands) is the close road's own recorded posture;
+  Open-3 (the launch abort on install refusal) is reading 5; Open-4
+  (the `#[cfg(desktop)]` arm not itself source-pinned) is out of
+  scope by the reviewer's own note.
+
+Post-amend checks (all exit-code gated, CARGO_BUILD_JOBS=2, on the
+amended tree): `cargo fmt --all -- --check`; `cargo clippy
+--workspace --all-targets -- -D warnings`; `cargo nextest run
+--no-fail-fast --test-threads=4`; `cargo test --doc --workspace`
+(D-195). The P2/P3-1/P3-2/P3-4 fixes are documentation-accuracy
+changes with no mutation oracle of their own (nothing executable
+changed) — their falsifiable anchor is M7's new condition pin and
+the unchanged census; P3-3's pin is mutation-verified above.
+
+Round-2 review addendum (D-380, same task; report
+`.opencode/reviews/t402-r2.md`, opencode-go/hy4-flash — VERDICT:
+APPROVE; 0×P0, 0×P1, 1×P2, 0×P3): the round-1 fixes were
+re-verified independently against the installed sources (the
+reviewer's log: the no-menu fact, every corrected citation window,
+the kind/sub-kind fact, the condition pin, the smoke-block claims,
+the accelerator's physical equivalence with the native Quit's
+`CMD_OR_CTRL+KeyQ`, the title's `localizedName` divergence) and
+found TRUE without over-correction. The one finding, TAKEN:
+
+- **P2 (taken — the census now pins the road's own three ACTS).**
+  The census pinned the wiring's TOKENS but not the operations that
+  actually serve the rebuilt menu: nothing anywhere pinned
+  `app.set_menu`, `menu.remove(&default_app_menu)` or
+  `menu.prepend(&app_menu)` — a future edit that builds the item and
+  the replacement submenu but returns without installing them would
+  leave every pin and every seam test green while the served
+  menubar kept the NATIVE Quit, silently restoring the D-275
+  silent-death bug (the same class of gap round 1 closed for the
+  comparison, one layer earlier in the road). The census now pins
+  the swap (`remove` == 1, `prepend` == 1) and the install
+  (`app.set_menu(menu)` == 1). Mutation M8: dropping the
+  `set_menu` install reddens the new pin — verified red, restored
+  byte-for-byte (the source scan is the only oracle for this layer:
+  the operation lives in the macOS-only fn the Linux test build
+  never compiles, which is exactly why the pin had to exist). The
+  reviewer's open notes: the doc-only fixes' claims are
+  review-time-verifiable only (accepted — the claims are true and
+  the D-380 record says so plainly), M1–M7 were inspected not
+  re-executed in the review (they were executed and recorded by the
+  task itself), and the Dock Quit residual stays as dispositioned.
+
+Post-round-2 checks (all exit-code gated, CARGO_BUILD_JOBS=2, on the
+final amended tree): `cargo fmt --all -- --check`; `cargo clippy
+--workspace --all-targets -- -D warnings`; `cargo nextest run
+--no-fail-fast --test-threads=4`; `cargo test --doc --workspace`
+(D-195); `cargo deny check`. Review phase closed after round 2 (two
+rounds, the session rule; the third is forbidden).
+
 ### D-381 — T-357: the custom editor's MAIN-034 mode pair — the stored mode restoring on reopen, the untouched draft being the base variant's copy, the swap, the ALG-023 Preview, and the dead checkbox's aria-disabled ruling — 2026-12-01
 
 Problem: MAIN-034's UI half was the prototype's unlanded surface
