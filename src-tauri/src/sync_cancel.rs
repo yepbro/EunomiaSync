@@ -28,7 +28,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::commands::SyncCancelSlot;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, d037_fallback};
 use crate::logging;
 
 /// The `sync_cancel` command's wire answer (§7.10 Sync module, §9.4
@@ -162,11 +162,8 @@ async fn sync_cancel_impl<R: Runtime>(app: AppHandle<R>) -> Result<SyncCancelOut
 /// `scan_cancel` shape): the D-037 fallback with the class-only
 /// diagnostic naming the state.
 fn sync_cancel_slot_missing() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("SyncCancelSlotMissing".to_owned()),
-        os_message: Some("the sync cancel slot was not managed at startup".to_owned()),
-    });
-    error
+    d037_fallback(
+        "SyncCancelSlotMissing",
+        "the sync cancel slot was not managed at startup",
+    )
 }

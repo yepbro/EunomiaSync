@@ -117,7 +117,7 @@ use eunomia_store::sync_runs::{NewSyncRunProject, SyncRun};
 use crate::commands::{begin_sync, managed_db};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::dirty_recalc::build_snapshot_to_app_error;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, d037_fallback};
 use crate::sync_running::SyncGuard;
 
 /// One active project's phase-0 product: the content the pipeline
@@ -330,17 +330,11 @@ pub(crate) fn target_path_text(path: &std::path::Path) -> Result<String, AppErro
     path.to_str().map(str::to_owned).ok_or_else(|| {
         // Class-only diagnostics (SEC-008): the bytes of a broken
         // path never enter the message.
-        let mut app_error = AppError::new(ErrorCode::DbLocked);
-        app_error.details = Some(ErrorDetails {
-            os_code: None,
-            os_kind: Some("TargetPathNotUtf8".to_owned()),
-            os_message: Some(
-                "a built target path is not valid UTF-8 — the stored \
-                 project path and the file name are UTF-8 by construction"
-                    .to_owned(),
-            ),
-        });
-        app_error
+        d037_fallback(
+            "TargetPathNotUtf8",
+            "a built target path is not valid UTF-8 — the stored \
+             project path and the file name are UTF-8 by construction",
+        )
     })
 }
 

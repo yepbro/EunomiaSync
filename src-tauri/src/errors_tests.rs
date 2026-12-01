@@ -198,9 +198,15 @@ fn the_d037_fallback_builder_has_one_spelling_in_the_workspace() {
     // parameters would slip a signature needle, and that residual is
     // D-274's recorded boundary (round-1 P2-3); the kind-line needle
     // narrows it to copies that also kept the helper's exact body
-    // spelling. Type or arity drift (`&'static str`, a fixed-label
-    // builder) is a different shape the deliberate non-copies use
-    // (D-274 rules them real), not a copy of this one.
+    // spelling. Type or arity drift is a different shape entirely:
+    // D-388 folded the fixed-label inline constructions of this
+    // envelope into the helper. What remains outside it is kept by
+    // RULING, not by shape — the no-message `SyncRunsJournalWrite` arm
+    // and the variable-code classifier are shape-different;
+    // `retention.rs`'s single instance and the frozen-window /
+    // out-of-zone residuals D-388 records are the SAME shape, kept by
+    // D-274's single-instance ruling and rule 10 (zone) — fold
+    // candidates for their own cards, not copies of this one.
     let files = crate::config_tests::workspace_rust_sources();
     assert!(
         !files.is_empty(),

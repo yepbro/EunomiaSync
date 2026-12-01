@@ -54,7 +54,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::commands::managed_db;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, d037_fallback};
 
 /// The "picked in this session" half of SEC-003: the canonical forms
 /// of the folders the user chose in the system dialog during this app
@@ -237,13 +237,10 @@ fn managed_session<'a, R: Runtime>(
     app: &'a AppHandle<R>,
 ) -> Result<tauri::State<'a, SessionPaths>, AppError> {
     app.try_state::<SessionPaths>().ok_or_else(|| {
-        let mut error = AppError::new(ErrorCode::DbLocked);
-        error.details = Some(ErrorDetails {
-            os_code: None,
-            os_kind: Some("SessionPathsMissing".to_owned()),
-            os_message: Some("the session path allowlist was not managed at startup".to_owned()),
-        });
-        error
+        d037_fallback(
+            "SessionPathsMissing",
+            "the session path allowlist was not managed at startup",
+        )
     })
 }
 

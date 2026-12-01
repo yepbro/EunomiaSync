@@ -206,7 +206,7 @@ use crate::commands::{
     repo_lookup_failed, settings_cell_to_app_error, sync_running_refusal, write_access_warning,
 };
 use crate::db;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, d037_fallback};
 use crate::file_watch;
 use crate::logging;
 use crate::session_paths;
@@ -910,13 +910,10 @@ pub(crate) async fn scan_cancel<R: Runtime>(app: AppHandle<R>) -> Result<(), App
 /// `managed_session` shape): the D-037 fallback with the class-only
 /// diagnostic naming the state.
 fn scan_slot_missing() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("ScanCancelSlotMissing".to_owned()),
-        os_message: Some("the scan cancel slot was not managed at startup".to_owned()),
-    });
-    error
+    d037_fallback(
+        "ScanCancelSlotMissing",
+        "the scan cancel slot was not managed at startup",
+    )
 }
 
 /// Serves PRJ-002's "Add selected" (§7.10 `scan_commit`, T-077, D-179):
@@ -1430,13 +1427,10 @@ fn managed_findings<'a, R: Runtime>(
     app: &'a AppHandle<R>,
 ) -> Result<tauri::State<'a, ScanFindings>, AppError> {
     app.try_state::<ScanFindings>().ok_or_else(|| {
-        let mut error = AppError::new(ErrorCode::DbLocked);
-        error.details = Some(ErrorDetails {
-            os_code: None,
-            os_kind: Some("ScanFindingsMissing".to_owned()),
-            os_message: Some("the scan findings set was not managed at startup".to_owned()),
-        });
-        error
+        d037_fallback(
+            "ScanFindingsMissing",
+            "the scan findings set was not managed at startup",
+        )
     })
 }
 
@@ -1552,13 +1546,7 @@ fn scan_options(
 /// `settings_cell_to_app_error` corruption posture; the rendered
 /// message carries the kind and range, never a stored path or name).
 fn scan_settings_shape(message: String) -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("ScanSettingsShape".to_owned()),
-        os_message: Some(message),
-    });
-    error
+    d037_fallback("ScanSettingsShape", &message)
 }
 
 /// The value-kind name for the [`scan_options`] diagnostic — the
@@ -1586,6 +1574,7 @@ mod tests {
     //! windows of simulated time, never wall seconds.
 
     use super::*;
+    use crate::errors::ErrorCode;
 
     /// A path of the simulated walk (distinct strings so the
     /// coalescing assertions can tell events apart).
@@ -1931,5 +1920,44 @@ mod tests {
                 from.duration_since(start)
             );
         }
+    }
+
+    /// The cancel-slot refusal (the honest missing-state answer of
+    /// `scan_cancel`, the `managed_session` shape): the recorded
+    /// D-037 fallback envelope with its own class-only label —
+    /// every oracle a literal, never derived from the code (the
+    /// suite's mutation honesty).
+    #[test]
+    fn the_cancel_slot_refusal_is_the_d037_envelope_with_its_own_label() {
+        let error = scan_slot_missing();
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        let details = error.details.expect("the refusal carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("ScanCancelSlotMissing"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("the scan cancel slot was not managed at startup")
+        );
+    }
+
+    /// The settings-shape refusal: the D-037 envelope with the
+    /// `ScanSettingsShape` label — the independent oracle — and the
+    /// caller's class-only diagnostic carried verbatim (the rendered
+    /// kind and range, never a stored path or name — the arm's own
+    /// doc). The message half is a pass-through contract: the site
+    /// forwards what `scan_options` rendered, so the pin feeds a
+    /// realistic sentence and asserts it survives untouched.
+    #[test]
+    fn the_settings_shape_refusal_carries_its_label_and_the_diagnostic_verbatim() {
+        let error =
+            scan_settings_shape("scan.max_depth answered the wrong value kind: number".to_owned());
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        let details = error.details.expect("the refusal carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("ScanSettingsShape"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("scan.max_depth answered the wrong value kind: number")
+        );
     }
 }

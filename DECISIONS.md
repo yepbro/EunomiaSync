@@ -63084,6 +63084,236 @@ arm unfalsifiable without its own pin) reddens the in-flight
 no-guard pin; M7 the focus seam restricted to the 'keep' verdict
 reddens the guard-Esc focus pin.
 
+### D-388 — T-413: the remaining D-037 fallback spellings folded into `d037_fallback` — the fixed-label inline constructions (the missing-state family and its kin), the inline `RevisionCorrupt`, and the `db.rs` join tail — every arm re-pinned — 2026-12-01
+
+Problem: T-413's card (the T-378 follow-up D-274's final report
+recorded). D-274 closed the `(kind, message)`-builder family with one
+`errors.rs::d037_fallback`, but its honest boundaries kept three
+subclasses as "deliberate non-copies": the missing-state family (a
+dozen fixed-label inline sites), `revisions.rs`'s inline
+`RevisionCorrupt`, and `db.rs`'s join-mapper tail. The card names the
+drift class: the copies multiply in another form — every kept site is
+a local repetition of the envelope body (`AppError::new(ErrorCode::
+DbLocked)` + the `ErrorDetails` literal), so an envelope-shape change
+would have to be edited in ~30 places, and an audit half a year later
+would find more of them.
+
+Audit (grep over `AppError::new(ErrorCode::DbLocked)` at the task's
+base b9b43e2, production sources only): THIRTY inline constructions of
+the D-037 envelope outside `errors.rs`, not D-274's "a dozen" — the
+missing-state/invariant-refusal sites had grown (commands.rs ×8:
+`opener_error_to_app_error`, the `data_root`/`managed_db`/
+`managed_sync_flag` inlines, `run_row_missing_refusal`, the
+`ActionLogCorrupt` and `SettingsCorrupt` mapper arms,
+`dialog_error_to_app_error`; db.rs ×4: the join tail, the
+`SyncRunsCorrupt` and `BackupRecordsCorrupt` Member arms, the
+`SyncRunsJournalWrite` arm; scan.rs ×3; sync_phase0–4 ×10;
+updater.rs ×2: `updater_state_missing`, `startup_gate_unreadable`;
+revisions.rs ×1; session_paths.rs ×1; sync_cancel.rs ×1). The audit
+also found the same form OUTSIDE the task's named zone (backups.rs's
+`backup_name_to_app_error`, recovery.rs's `DbInitError` closure —
+single instances, not this task's files to edit) and INSIDE the
+frozen window (sync_close.rs's `SyncCloseStateMissing`,
+file_watch.rs's `send_error`/`mutation_refresh_timeout`) — recorded
+below as residuals, not edited (rule 10).
+
+Rulings, recorded before the code (rule 1):
+
+- _The missing-state family folds into `d037_fallback`, no second
+  builder._ The envelope is byte-identical to what `d037_fallback`
+  builds (the label and message are `&'static str`/derived text
+  either side), and every site's own doc already names the lineage
+  ("the D-037 fallback with a class-only diagnostic naming the
+  state") — the family self-identifies as the D-037 fallback. This
+  is D-274's own `storage_fallback` precedent verbatim (same
+  envelope, the label pre-bound → folded, not annotated): a
+  `missing_state_fallback` builder would be a wrapper spelling of
+  the same construction, the exact drift class D-274 closed (the
+  D-149 one-spelling law), and the card's "своим строителем" option
+  loses to "форма совпадает → сворачиваем" by the card's own
+  RevisionCorrupt logic. The label+message pair stays at each site
+  (it is the site's own oracle data); what folds is the envelope
+  BODY, so the construction has one home. The local named builders
+  stay as one-line delegations — the `revision_fallback` shape
+  D-274 kept ("a one-line member-shaped wrapper, not a D-037
+  builder"): the names and their docs carry the refusal semantics
+  (which state, which broken invariant), the inline arms
+  (`data_root`, `managed_db`, `managed_sync_flag`,
+  `managed_findings`, `managed_session`, `target_path_text`,
+  `path_text`) call the helper inside their existing closures.
+  `updater_state_missing` — the card's anchor, six call sites over
+  two label+message pairs — keeps its name and signature for the
+  same reason. The audit's Display-mapper arms
+  (`opener_error_to_app_error`, `dialog_error_to_app_error`) and
+  diagnostic-helper arms (`ActionLogCorrupt`, `SettingsCorrupt`)
+  are the same fixed-label form and fold the same way (the
+  `storage_fallback` shape exactly: pre-bound label + derived
+  message).
+- _`RevisionCorrupt` folds._ `revisions.rs`'s `revision_error` Member
+  arm builds the byte-identical envelope
+  (`d037_fallback("RevisionCorrupt", &format!("a stored {column} cell
+is outside its vocabulary"))`) that `commands.rs`'s
+  `revision_store_to_app_error` already spells through the helper —
+  the same hands (D-274's follow-up suspected as much; the code
+  confirms it: one family label, one column-naming class-only
+  diagnostic). The audit's other Member arms (`db.rs`'s
+  `SyncRunsCorrupt`/`BackupRecordsCorrupt`) are the same fixed-label
+  form in a zone file and fold with the family.
+- _The `db.rs` join tail delegates._ D-274 declined this as
+  out-of-zone ("an owner decision — the file is outside this task's
+  zone"); this card opens the zone, so the tail of
+  `join_failure_to_app_error` — the `(os_kind, os_message)` pair is
+  the mapper's own logic and stays — becomes
+  `d037_fallback(os_kind, &os_message)`.
+- _Kept non-copies, re-ruled._ `db.rs`'s `SyncRunsJournalWrite` arm:
+  `os_message: None` by its own recorded reasoning (a storage
+  error's `Display` can embed stored text — SEC-008), so folding
+  would CHANGE the envelope (the helper always writes
+  `Some(message)`) and the byte-identity requirement forbids it —
+  a deliberate no-message shape, pinned by db_tests.rs:706.
+  `sqlite_error_to_app_error` keeps its construction: its code is
+  VARIABLE (the classifier's verdict, not the fallback), a
+  different envelope family. `retention.rs`'s
+  `unclassified_storage_shape` keeps D-274's ruling (a single
+  instance, out of this task's zone anyway). The frozen-window and
+  out-of-zone sites stay untouched (rule 10) and are this entry's
+  residuals: a follow-up card can fold them when the window closes.
+
+Migration map: 29 envelope constructions re-pointed through
+`d037_fallback` (the 30-site audit minus the kept Journal arm) —
+commands.rs ×8 (opener/dialog Display arms, the three managed-state
+inlines, `run_row_missing_refusal`, the two corrupt-cell arms),
+db.rs ×3, scan.rs ×3, sync_phase0–4 ×10, updater.rs ×2, revisions.rs
+×1, session_paths.rs ×1, sync_cancel.rs ×1. No label or message
+string changed anywhere — the diff at every site is the envelope
+body replaced by the helper call; the envelopes are byte-identical
+and every pre-existing pin stays the oracle. Doc updates (rule 11):
+`d037_fallback`'s non-copies paragraph and the unity pin's comment
+now name the D-388 boundary (the fixed-label constructions folded;
+the kept non-copies are the no-message Journal arm, the
+variable-code classifier, and `retention.rs`'s shape); the site docs
+were written against the semantics (which state is missing, which
+invariant broke), not the construction, and stay as written.
+
+Tests: the unpinned arms the audit found gained their pins (the
+D-274 rule — every fallback arm is an oracle): scan.rs's inline
+suite drives `scan_slot_missing` and `scan_settings_shape` (label
+literals + the message's verbatim travel); sync_phase1's invariant
+test now asserts the two refusal labels (the phase-4 twin's shape);
+sync_phase2's inline suite drives `path_text` and
+`project_missing_refusal`; commands.rs's suite drives
+`run_row_missing_refusal`; updater.rs grew a small inline suite for
+`startup_gate_unreadable` (the D-274 variants.rs precedent,
+child-mod access, no visibility widened); revisions.rs grew the same
+shape for `revision_error`'s Member arm (label, the column travels,
+the stored value never does); db_tests.rs drives the join mapper's
+three arms directly (a real panicking blocking task — the
+logging.rs vector — for `OperationPanicked`, an aborted spawn for
+`OperationCancelled`, a non-`JoinError` `tauri::Error` for
+`OperationFailed`). Every pin asserts independent literals, never
+values derived from the code under test.
+
+Mutations, each red at exactly its own pin (or the family), each
+reverted byte-identical (cp-snapshot/restore, `cmp`-verified — the
+D-381 rule): M1 — the migrated `scan_slot_missing` label flipped to
+`"ScanCancelSlotGone"` (addressed to the production line only: the
+pin's needle is the same literal in the same file, a whole-file sed
+would have mutated the oracle with it and stayed green — the trap is
+recorded here) → the scan pin red at the label; M2 — the shared
+builder's own code flipped to `Validation` → FOUR pins red at once
+(errors.rs's wire envelope, scan, sync_phase1, commands — one
+mutation reddening the whole consolidated family is the direct proof
+the envelope now has a single construction home); M3 — the phase-1
+setting-shape message word mutated → the strengthened phase-1 pin red
+at the exact sentence, phase-4's same-named twin green (the red is
+site-precise); M4 — the join mapper's `OperationCancelled` label →
+the new db_tests arm table red. Byte-identity verified mechanically
+the way D-274's round-1 review did it: every label and every message
+string extracted from the base's thirty sites is present verbatim in
+the migrated tree (0 missing on both sweeps).
+
+Battery, all green by real exit code, CARGO_BUILD_JOBS=2: `cargo fmt
+--all -- --check` (after one rustfmt application — the multi-line
+`ok_or_else` closure collapsed to one line at `managed_db`),
+`cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run --no-fail-fast --test-threads=4` (2303/2303,
+4 slow: the startup budget/memory pins), `cargo test --doc
+--workspace` (D-195, 0 doc tests), `cargo deny check`. The
+sweep-oracle: `grep AppError::new(ErrorCode::DbLocked)` over the
+twelve migrated files is empty except `db.rs`'s Journal arm — the
+kept no-message non-copy — and `errors.rs`'s builder home.
+
+Honest boundaries: the frozen-window sites (sync_close.rs's
+`SyncCloseStateMissing`, file_watch.rs's `send_error`/
+`mutation_refresh_timeout`) and the out-of-zone sites (backups.rs's
+`backup_name_to_app_error`, recovery.rs's `DbInitError` closure) keep
+their inline spellings — same envelope, not this task's files (rule
+10; backups.rs/recovery.rs are outside the card's named zone,
+sync_close/file_watch carry the parallel window's merged work). The
+different-code envelopes (updater's `E_UPDATE_FAILED` trio,
+phase-1's `NotEnoughSpace`, phase-2's backup envelope, the
+`E_VERIFY_FAILED`/`E_RESTORE_SOURCE_MISSING` refusals) are not the
+D-037 family and were never candidates. The unity pin's blind spot
+stands as D-274 recorded it (a renamed-AND-reworded copy would
+slip), and no structural pin now guards the inline fixed-label FORM
+itself — the sweep is this task's oracle; a structural pin over the
+constructor spelling becomes possible only when the frozen and
+out-of-zone residuals fold (their files would redden it today).
+
+Follow-ups for the board: (1) fold the frozen-window and
+out-of-zone residuals when their zones open — one card, same
+pattern, and then a structural "no inline D-037 envelope outside
+errors.rs/db.rs-Journal" pin becomes writable; (2) the inline
+envelope constructions inside `logging.rs`'s `mod tests` (the
+facade's log-line fixtures) and `sync_phase2_tests.rs`'s ad-hoc
+seed mappers are test code, unaffected by this consolidation — the
+unity pin already exempts the `*_tests.rs` files, and a structural
+pin over the constructor spelling would have to keep that exemption.
+
+Round-1 review addendum (D-388, same task; report
+`.opencode/reviews/t413-r1.md`, opencode-go/deepseek-v4.1-flash —
+verdict CLEAN, no P0/P1/P2; 6×P3): the round verified the
+byte-identity claim mechanically and independently (every label and
+message of the 30 base sites parsed from `b9b43e2` and compared
+character-for-character against HEAD's `d037_fallback` calls, the
+continuation strings included), re-ran the audit greps (the zone's
+production sweep is empty outside the Journal arm; the residuals are
+exactly the recorded five), checked rule 8 (no new interpolation),
+and audited the tests for weakened assertions (exactly one removed
+line — phase-1's `is_some`, replaced by label+message equality).
+Findings fixed here, all by amend —
+
+- P3-1 (taken): the helper doc and the unity pin's comment called
+  ALL kept spellings "shape-different"; the frozen-window,
+  out-of-zone and `retention.rs` residuals are the SAME shape, kept
+  by ruling (rule 10, zone, D-274's single instance), not by shape.
+  Both comments now draw the line where it is: two spellings are
+  shape-different (the no-message Journal arm, the variable-code
+  classifier); the rest are same-shaped fold candidates for their
+  own cards.
+- P3-2 (taken): the entry's sweep-oracle said "eleven migrated
+  files"; the map itself names twelve. Corrected.
+- P3-3 (taken): the follow-up's "the two hand-migrated-if-ever
+  sites in `logging.rs`'s test pins" matched no reproducible count
+  (the facade's test module builds the envelope at 23 fixture
+  sites; `sync_phase2_tests.rs` has ad-hoc seed mappers too).
+  Reworded to what is true: test-module constructions, exempt from
+  the unity pin by design, and any future structural pin over the
+  constructor spelling must keep that exemption.
+- P3-4 (taken): the join-mapper pin promised "the join's own text"
+  but asserted only `is_some`. The panic arm now also asserts the
+  payload travels (`.contains("operation bug")`, the executor-level
+  panic pin's twin check at the mapper boundary).
+- P3-5 (taken, the stronger half): phase-1's strengthened test
+  cited "the phase-4 twin's table, at message granularity" — the
+  twin was label-only. The phase-4 table is now extended to message
+  literals (its four fixed sentences pinned, the phase-1 shape), and
+  the phase-1 comment names its model correctly.
+- P3-6 (taken as the comment fix): `scan_settings_shape`'s message
+  half is a pass-through contract (the site forwards what
+  `scan_options` rendered), not a production-message oracle; the
+  pin's comment now says so.
+
 ### D-389 — T-429: the owner's placement ruling — D-302 reading 3's two flagged placements stand (`settings.changed` → projects, `error.reported` → sync), the owner-review flag retires — 2026-12-01
 
 Problem: D-302 reading 3 landed the two members no §7.7 group names

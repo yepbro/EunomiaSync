@@ -142,7 +142,7 @@ use eunomia_store::sync_runs::{list_projects, mark_project_failed, mark_project_
 
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict, WritePlan};
 
 /// The phase's product for one written or failed project.
@@ -540,16 +540,10 @@ fn db002_stamp(now: Timestamp) -> String {
 /// and the FK keeps the row alive, so a miss names a broken invariant
 /// of that chain (the phase-1 `project_missing_refusal` family).
 fn fingerprint_missing_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("Phase3FingerprintMissing".to_owned()),
-        os_message: Some(
-            "a project readied by the run has no build hash in its sync_run_projects row"
-                .to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "Phase3FingerprintMissing",
+        "a project readied by the run has no build hash in its sync_run_projects row",
+    )
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::commands::managed_db;
 use crate::db;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
 
 /// One History-list row: time, operation and entity are explicit, while the
@@ -126,15 +126,10 @@ fn revision_error(error: RevisionError, field: &str) -> AppError {
             );
             refusal
         }
-        RevisionError::Member { column, .. } => {
-            let mut fallback = AppError::new(ErrorCode::DbLocked);
-            fallback.details = Some(ErrorDetails {
-                os_code: None,
-                os_kind: Some("RevisionCorrupt".to_owned()),
-                os_message: Some(format!("a stored {column} cell is outside its vocabulary")),
-            });
-            fallback
-        }
+        RevisionError::Member { column, .. } => d037_fallback(
+            "RevisionCorrupt",
+            &format!("a stored {column} cell is outside its vocabulary"),
+        ),
     }
 }
 
@@ -202,4 +197,49 @@ async fn revision_get_impl<R: Runtime>(
                 })
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    //! The corrupt-cell arm pin (the D-274 `variants.rs` precedent,
+    //! child-mod access to the private mapper): `revision_error`'s
+    //! `Member` arm — the byte-identical twin of the `commands.rs`
+    //! revision mapper's arm — driven with a synthetic corrupt cell.
+    //! Every oracle a literal; the stored value never travels
+    //! (SEC-008).
+    use super::*;
+
+    #[test]
+    fn a_corrupt_member_cell_maps_to_the_fallback_class_only() {
+        // Arrange: a vocabulary cell outside its closed set — the
+        // D-039 corruption posture, with the offending value along
+        // (the pin proves it stays out of the wire).
+        let corrupt = RevisionError::Member {
+            column: "kind",
+            found: "subsection".to_owned(),
+        };
+
+        // Act
+        let error = revision_error(corrupt, "instruction_id");
+
+        // Assert: the recorded D-037 fallback with the family's own
+        // label, the column named in the diagnostic, the stored value
+        // never present, nothing in params.
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        assert!(error.params.is_empty());
+        let details = error.details.expect("the details carry the cause");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("RevisionCorrupt"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a stored kind cell is outside its vocabulary")
+        );
+        assert!(
+            !details
+                .os_message
+                .as_deref()
+                .is_some_and(|message| message.contains("subsection")),
+            "the stored value never travels"
+        );
+    }
 }

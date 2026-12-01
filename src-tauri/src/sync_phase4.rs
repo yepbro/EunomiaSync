@@ -155,7 +155,7 @@ use eunomia_store::sync_runs::{SyncRun, SyncRunProjectStatus, finish_run};
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::sync_runs_to_app_error;
 use crate::dirty_recalc::ProjectDirtyChange;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, d037_fallback};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
 use crate::sync_phase3::{Phase3Outcome, WriteOutcome};
 
@@ -665,17 +665,11 @@ fn transaction_alive(tx: &rusqlite::Connection) -> Result<(), AppError> {
 /// probe catches): the run row stays `running` with everything this
 /// phase wrote, and the crash-recovery rule owns the corpse.
 fn transaction_lost_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("Phase4TransactionLost".to_owned()),
-        os_message: Some(
-            "a fatal database error ended the finish transaction mid-phase; everything \
-             the phase wrote is rolled back and the run stays running"
-                .to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "Phase4TransactionLost",
+        "a fatal database error ended the finish transaction mid-phase; everything \
+         the phase wrote is rolled back and the run stays running",
+    )
 }
 
 /// The class-only refusal for a run row phase 4 may not finish: the
@@ -685,17 +679,11 @@ fn transaction_lost_refusal() -> AppError {
 /// over such a run (the round-1 P3-4 containment): the store's own
 /// zero-row refusal would come only after them.
 fn run_not_running_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("Phase4RunNotRunning".to_owned()),
-        os_message: Some(
-            "the run phase 4 was asked to finish is not in the running state — a \
-             second finish of one run is a caller bug"
-                .to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "Phase4RunNotRunning",
+        "the run phase 4 was asked to finish is not in the running state — a \
+         second finish of one run is a caller bug",
+    )
 }
 
 /// The class-only refusal for a run with an unsettled row at finish
@@ -703,17 +691,11 @@ fn run_not_running_refusal() -> AppError {
 /// `not_started` row here names a broken phase chain (the phase-1
 /// `project_missing_refusal` family).
 fn unsettled_row_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("Phase4RowUnsettled".to_owned()),
-        os_message: Some(
-            "a project row of the run is still not_started at the finish — a phase of the \
-             pipeline did not settle its verdict"
-                .to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "Phase4RowUnsettled",
+        "a project row of the run is still not_started at the finish — a phase of the \
+         pipeline did not settle its verdict",
+    )
 }
 
 /// The class-only refusal for an `unchanged` row whose run row holds
@@ -722,17 +704,11 @@ fn unsettled_row_refusal() -> AppError {
 /// invariant of that chain (the phase-3 `fingerprint_missing_refusal`
 /// twin).
 fn fingerprint_missing_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("Phase4FingerprintMissing".to_owned()),
-        os_message: Some(
-            "an unchanged project of the run has no build hash in its sync_run_projects \
-             row"
-            .to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "Phase4FingerprintMissing",
+        "an unchanged project of the run has no build hash in its sync_run_projects \
+         row",
+    )
 }
 
 #[cfg(test)]
@@ -746,6 +722,7 @@ mod tests {
     use eunomia_store::sync_runs::{SyncRunProject, SyncRunStatus};
 
     use super::*;
+    use crate::errors::ErrorCode;
 
     /// The journal shape table for one project's entry: the level
     /// and result members per status — the Activity window's ok/
@@ -919,20 +896,40 @@ mod tests {
 
     /// The invariant refusals are class-only (SEC-008's shape
     /// check): the label and a fixed sentence, no bytes of any path
-    /// or stored value.
+    /// or stored value — both pinned as literals (the phase-1
+    /// twin's table shape).
     #[test]
     fn the_invariant_refusals_are_class_only() {
-        for (error, kind) in [
-            (unsettled_row_refusal(), "Phase4RowUnsettled"),
-            (fingerprint_missing_refusal(), "Phase4FingerprintMissing"),
-            (run_not_running_refusal(), "Phase4RunNotRunning"),
-            (transaction_lost_refusal(), "Phase4TransactionLost"),
+        for (error, kind, message) in [
+            (
+                unsettled_row_refusal(),
+                "Phase4RowUnsettled",
+                "a project row of the run is still not_started at the finish — a phase of the \
+                 pipeline did not settle its verdict",
+            ),
+            (
+                fingerprint_missing_refusal(),
+                "Phase4FingerprintMissing",
+                "an unchanged project of the run has no build hash in its sync_run_projects row",
+            ),
+            (
+                run_not_running_refusal(),
+                "Phase4RunNotRunning",
+                "the run phase 4 was asked to finish is not in the running state — a second \
+                 finish of one run is a caller bug",
+            ),
+            (
+                transaction_lost_refusal(),
+                "Phase4TransactionLost",
+                "a fatal database error ended the finish transaction mid-phase; everything the \
+                 phase wrote is rolled back and the run stays running",
+            ),
         ] {
             assert_eq!(error.code, ErrorCode::DbLocked);
             let details = error.details.expect("the refusal carries details");
             assert_eq!(details.os_code, None);
             assert_eq!(details.os_kind.as_deref(), Some(kind));
-            assert!(details.os_message.is_some());
+            assert_eq!(details.os_message.as_deref(), Some(message));
         }
     }
 

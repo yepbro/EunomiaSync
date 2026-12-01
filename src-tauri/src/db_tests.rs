@@ -71,8 +71,8 @@ use std::time::{Duration, Instant};
 use tauri::async_runtime;
 
 use crate::db::{
-    Db, backup_records_to_app_error, sqlite_error_to_app_error, sync_runs_app_error_for_tests,
-    sync_runs_to_app_error,
+    Db, backup_records_to_app_error, join_failure_to_app_error, sqlite_error_to_app_error,
+    sync_runs_app_error_for_tests, sync_runs_to_app_error,
 };
 use crate::errors::AppError;
 
@@ -451,6 +451,70 @@ fn a_panicking_operation_rolls_back_and_the_next_one_still_works() {
     }))
     .expect("the next operation must run on the recovered connection");
     assert_eq!(names_in_probe(&db), vec!["after-recovery".to_owned()]);
+}
+
+#[test]
+fn the_join_failure_mapper_labels_each_arm_class_only() {
+    // Arrange: the join mapper's three arms, staged the way the
+    // executor's own joins fail — a REAL panicking blocking task
+    // (the vector `logging.rs`'s degraded-probe pin uses), a
+    // cancelled spawn (the runtime-shutdown cancellation D-037
+    // names), and a non-`JoinError` `tauri::Error` for the total
+    // `other` arm (the mapper keeps it rather than unwrapping).
+    let panicked = async_runtime::block_on(async {
+        tauri::async_runtime::spawn_blocking(|| -> () {
+            panic!("operation bug");
+        })
+        .await
+        .expect_err("a panicked task's join fails")
+    });
+    let cancelled = async_runtime::block_on(async {
+        let handle = tauri::async_runtime::spawn(std::future::pending::<()>());
+        handle.abort();
+        handle.await.expect_err("an aborted task's join fails")
+    });
+    let other = tauri::Error::FailedToReceiveMessage;
+
+    // Act
+    let panicked = join_failure_to_app_error(panicked);
+    let cancelled = join_failure_to_app_error(cancelled);
+    let other = join_failure_to_app_error(other);
+
+    // Assert: every arm lands on the recorded D-037 fallback with
+    // its OWN class-only label — literal oracles — and the join's
+    // own text in the message.
+    for (error, kind) in [
+        (&panicked, "OperationPanicked"),
+        (&cancelled, "OperationCancelled"),
+        (&other, "OperationFailed"),
+    ] {
+        assert_eq!(error.code, crate::errors::ErrorCode::DbLocked, "{kind}");
+        assert!(error.params.is_empty());
+        let details = error
+            .details
+            .as_ref()
+            .expect("the fallback carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some(kind), "{kind}");
+        assert!(
+            details.os_message.is_some(),
+            "{kind}: the join's own text travels"
+        );
+    }
+
+    // The panic's own payload is the message (D-037: the panic
+    // surfaces with its payload's own text, "a cancelled task is
+    // reported as cancelled, not panicked") — the executor-level
+    // panic pin's twin check, at the mapper's own boundary.
+    assert!(
+        panicked
+            .details
+            .as_ref()
+            .and_then(|details| details.os_message.as_deref())
+            .is_some_and(|message| message.contains("operation bug")),
+        "the panic's own text travels as the diagnostic, got: {:?}",
+        panicked.details
+    );
 }
 
 #[test]

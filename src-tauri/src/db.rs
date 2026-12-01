@@ -176,7 +176,7 @@ use tauri::async_runtime;
 // `ErrorCode` (crate::errors) the classifier maps onto.
 use rusqlite::ErrorCode as SqliteCode;
 
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use eunomia_store::backup_records::BackupRecordsError;
 use eunomia_store::storage::{DailyBackupOutcome, StorageError};
 use eunomia_store::sync_runs::SyncRunsError;
@@ -1160,13 +1160,7 @@ pub(crate) fn join_failure_to_app_error(error: tauri::Error) -> AppError {
         // the arm total rather than unwrapping.
         other => ("OperationFailed", other.to_string()),
     };
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some(os_kind.to_owned()),
-        os_message: Some(os_message),
-    });
-    app_error
+    d037_fallback(os_kind, &os_message)
 }
 
 /// The base-layer classifier from SQLite failures to the §10 wire
@@ -1243,15 +1237,10 @@ pub(crate) fn sqlite_error_to_app_error(error: rusqlite::Error) -> AppError {
 pub(crate) fn sync_runs_to_app_error(error: SyncRunsError) -> AppError {
     match error {
         SyncRunsError::Sql(source) => sqlite_error_to_app_error(source),
-        SyncRunsError::Member { column, .. } => {
-            let mut app_error = AppError::new(ErrorCode::DbLocked);
-            app_error.details = Some(ErrorDetails {
-                os_code: None,
-                os_kind: Some("SyncRunsCorrupt".to_owned()),
-                os_message: Some(format!("a stored {column} cell is outside its vocabulary")),
-            });
-            app_error
-        }
+        SyncRunsError::Member { column, .. } => d037_fallback(
+            "SyncRunsCorrupt",
+            &format!("a stored {column} cell is outside its vocabulary"),
+        ),
         // The sweep's journal entry failed to insert (T-371/D-244):
         // the journal's `insert` has one write-side failure — the
         // statement (its doc) — so the `Sql` member is the reachable
@@ -1287,15 +1276,10 @@ pub(crate) fn sync_runs_to_app_error(error: SyncRunsError) -> AppError {
 pub(crate) fn backup_records_to_app_error(error: BackupRecordsError) -> AppError {
     match error {
         BackupRecordsError::Sql(source) => sqlite_error_to_app_error(source),
-        BackupRecordsError::Member { column, .. } => {
-            let mut app_error = AppError::new(ErrorCode::DbLocked);
-            app_error.details = Some(ErrorDetails {
-                os_code: None,
-                os_kind: Some("BackupRecordsCorrupt".to_owned()),
-                os_message: Some(format!("a stored {column} cell is outside its vocabulary")),
-            });
-            app_error
-        }
+        BackupRecordsError::Member { column, .. } => d037_fallback(
+            "BackupRecordsCorrupt",
+            &format!("a stored {column} cell is outside its vocabulary"),
+        ),
     }
 }
 

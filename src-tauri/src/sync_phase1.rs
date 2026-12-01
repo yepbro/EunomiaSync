@@ -166,7 +166,7 @@ use eunomia_store::{projects, settings};
 
 use crate::commands::{managed_db, projects_store_to_app_error, settings_cell_to_app_error};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::sync_phase0::{Phase0Outcome, PreparedProject};
 
 /// The phase's product for one project: what §9.4 phase 1 decided and
@@ -869,30 +869,20 @@ fn count_breaks(bytes: &[u8]) -> (usize, usize) {
 /// The class-only refusal for a `sync.skip_identical` cell the
 /// settings read cannot shape (the D-037 fallback family).
 fn setting_shape_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("PreflightSettingShape".to_owned()),
-        os_message: Some(
-            "the sync.skip_identical setting did not read back as a boolean".to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "PreflightSettingShape",
+        "the sync.skip_identical setting did not read back as a boolean",
+    )
 }
 
 /// The class-only refusal for a project row phase 0 recorded that the
 /// projects table no longer backs (structurally unreachable through
 /// the FK; the reasoned-posture spelling as an error).
 fn project_missing_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("PreflightProjectMissing".to_owned()),
-        os_message: Some(
-            "a project recorded by the run is missing from the projects table".to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "PreflightProjectMissing",
+        "a project recorded by the run is missing from the projects table",
+    )
 }
 
 #[cfg(test)]
@@ -1030,15 +1020,29 @@ mod tests {
         }
     }
 
-    /// The class-only refusals carry labels and fixed sentences,
-    /// never user content (SEC-008's shape check).
+    /// The class-only refusals carry their family labels and fixed
+    /// sentences, never user content (SEC-008's shape check): each
+    /// label and sentence is an independent literal oracle (the
+    /// phase-4 twin's table shape, with the sentences pinned too).
     #[test]
     fn the_invariant_refusals_are_class_only() {
-        for error in [setting_shape_refusal(), project_missing_refusal()] {
+        for (error, kind, message) in [
+            (
+                setting_shape_refusal(),
+                "PreflightSettingShape",
+                "the sync.skip_identical setting did not read back as a boolean",
+            ),
+            (
+                project_missing_refusal(),
+                "PreflightProjectMissing",
+                "a project recorded by the run is missing from the projects table",
+            ),
+        ] {
             assert_eq!(error.code, ErrorCode::DbLocked);
             let details = error.details.expect("the refusal carries details");
             assert_eq!(details.os_code, None);
-            assert!(details.os_message.is_some());
+            assert_eq!(details.os_kind.as_deref(), Some(kind));
+            assert_eq!(details.os_message.as_deref(), Some(message));
         }
     }
 }

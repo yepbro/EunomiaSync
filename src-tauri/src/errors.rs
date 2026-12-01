@@ -349,12 +349,26 @@ impl AppError {
 /// `dirty_fallback`) were byte-identical and drifted only by naming,
 /// and the `storage_fallback` mapper folded beside them — the same
 /// envelope with the `"StorageError"` label pre-bound and the message
-/// taken from the error's `Display`. The structural unity pin in
-/// `errors_tests.rs` keeps it that way by scanning the workspace for
-/// a second copy of the signature or the exact kind line. The
-/// zero-parameter fixed-label constructions elsewhere in the binary
-/// (`retention.rs`'s shape, the missing-state family, `db.rs`'s join
-/// tail) are the deliberate non-copies D-274 rules real.
+/// taken from the error's `Display`. D-388 folded the remaining
+/// fixed-label inline constructions of the same envelope (the
+/// missing-state family and its kin across the sync phases, scan,
+/// session, updater and command layers; the inline `RevisionCorrupt`
+/// and its corrupt-cell cousins; `db.rs`'s join tail) — every
+/// production site of the envelope now routes through this helper
+/// with its own label and diagnostic, except the residuals D-388
+/// records (the frozen-window and out-of-zone sites, `retention.rs`'s
+/// D-274 shape). The structural unity pin in `errors_tests.rs` keeps
+/// it that way by scanning the workspace for a second copy of the
+/// signature or the exact kind line. What remains outside the helper
+/// is kept by RULING, not by shape: `db.rs`'s `SyncRunsJournalWrite`
+/// arm writes no `os_message` (a storage error's `Display` can embed
+/// stored text — SEC-008, and this helper always writes
+/// `Some(message)`) and `sqlite_error_to_app_error` carries the
+/// classifier's variable code verdict — those two are shape-different;
+/// `retention.rs`'s `unclassified_storage_shape` and the
+/// frozen-window/out-of-zone residuals D-388 records are the SAME
+/// shape, kept by D-274's single-instance ruling and rule 10 (zone),
+/// fold candidates for their own cards — not copies of this one.
 ///
 /// The class-only diagnostic discipline (rule 8) lives at the CALL
 /// sites: the kind labels the producing family (`"ProjectsCorrupt"`,

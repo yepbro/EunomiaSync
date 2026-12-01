@@ -172,7 +172,7 @@ use eunomia_store::sync_runs::{abort_run, reset_projects_not_started};
 
 use crate::commands::{activity_log_to_app_error, managed_db, projects_store_to_app_error};
 use crate::db::{backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error};
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
 
 /// The §5.5 `backups` root — the folder half of BKP-005's message
@@ -935,17 +935,11 @@ fn backup_time_of(now: Timestamp) -> BackupTime {
 /// the record must never guess around.
 fn path_text(path: &Path) -> Result<String, AppError> {
     path.to_str().map(str::to_owned).ok_or_else(|| {
-        let mut error = AppError::new(ErrorCode::DbLocked);
-        error.details = Some(ErrorDetails {
-            os_code: None,
-            os_kind: Some("ResolvedPathNotUtf8".to_owned()),
-            os_message: Some(
-                "a resolved target path is not valid UTF-8 — the stored \
-                 project path and the file name are UTF-8 by construction"
-                    .to_owned(),
-            ),
-        });
-        error
+        d037_fallback(
+            "ResolvedPathNotUtf8",
+            "a resolved target path is not valid UTF-8 — the stored \
+             project path and the file name are UTF-8 by construction",
+        )
     })
 }
 
@@ -973,15 +967,10 @@ fn core_base_name(base_name: eunomia_store::settings::BaseName) -> BaseName {
 /// projects table no longer backs (the phase-1 refusal family, each
 /// phase naming its own refusal).
 fn project_missing_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("Phase2ProjectMissing".to_owned()),
-        os_message: Some(
-            "a project recorded by the run is missing from the projects table".to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "Phase2ProjectMissing",
+        "a project recorded by the run is missing from the projects table",
+    )
 }
 
 /// The typed `E_BACKUP_FAILED` envelope with BKP-005's field list,
@@ -1192,5 +1181,51 @@ mod tests {
         ] {
             assert_eq!(error_kind(&error), kind, "error={error:?}");
         }
+    }
+
+    /// The resolved-path refusal (`path_text`): the ordinary path
+    /// reads back; a non-UTF-8 path on Unix answers the recorded
+    /// D-037 fallback with the class-only label and fixed sentence —
+    /// no bytes of the broken path enter the diagnostic (SEC-008,
+    /// the phase-0 `target_path_text` twin).
+    #[test]
+    fn the_resolved_path_text_reads_or_refuses_class_only() {
+        assert_eq!(
+            path_text(Path::new("/repos/demo/AGENTS.md")),
+            Ok("/repos/demo/AGENTS.md".to_owned())
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let broken = Path::new(std::ffi::OsStr::from_bytes(b"/repos/\xff\xfe.md"));
+            let error = path_text(broken).expect_err("the broken path must be refused");
+            assert_eq!(error.code, ErrorCode::DbLocked);
+            let details = error.details.expect("the refusal carries details");
+            assert_eq!(details.os_code, None);
+            assert_eq!(details.os_kind.as_deref(), Some("ResolvedPathNotUtf8"));
+            assert_eq!(
+                details.os_message.as_deref(),
+                Some(
+                    "a resolved target path is not valid UTF-8 — the stored \
+                     project path and the file name are UTF-8 by construction"
+                )
+            );
+        }
+    }
+
+    /// The missing-project refusal: the D-037 envelope with the
+    /// phase-2 family label and its fixed sentence (the phase-1
+    /// twin's oracle shape).
+    #[test]
+    fn the_project_missing_refusal_is_the_d037_envelope_with_its_own_label() {
+        let error = project_missing_refusal();
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        let details = error.details.expect("the refusal carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("Phase2ProjectMissing"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a project recorded by the run is missing from the projects table")
+        );
     }
 }

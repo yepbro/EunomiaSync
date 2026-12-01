@@ -107,7 +107,7 @@ use crate::availability;
 use crate::data_dirs;
 use crate::db::{self, Db};
 use crate::dirty_recalc::DirtyState;
-use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
+use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::file_watch;
 use crate::logging;
 use crate::markdown;
@@ -387,13 +387,7 @@ fn open_data_folder<R: Runtime>(
 /// or opens the folder by hand) with the opener's own text in
 /// `details`; the mapping is pub(crate) for the seam's tests.
 pub(crate) fn opener_error_to_app_error(error: &tauri_plugin_opener::Error) -> AppError {
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("OpenerError".to_owned()),
-        os_message: Some(error.to_string()),
-    });
-    app_error
+    d037_fallback("OpenerError", &error.to_string())
 }
 
 /// The data-directory root as resolved at startup. The state is
@@ -411,13 +405,10 @@ pub(crate) fn data_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, AppEr
     app.try_state::<data_dirs::DataRoot>()
         .map(|root| root.0.clone())
         .ok_or_else(|| {
-            let mut error = AppError::new(ErrorCode::DbLocked);
-            error.details = Some(ErrorDetails {
-                os_code: None,
-                os_kind: Some("DataRootMissing".to_owned()),
-                os_message: Some("the data directory was not resolved at startup".to_owned()),
-            });
-            error
+            d037_fallback(
+                "DataRootMissing",
+                "the data directory was not resolved at startup",
+            )
         })
 }
 
@@ -607,15 +598,7 @@ pub(crate) async fn activity_list<R: Runtime>(
 pub(crate) fn managed_db<R: Runtime>(app: &AppHandle<R>) -> Result<Db, AppError> {
     app.try_state::<Db>()
         .map(|state| state.inner().clone())
-        .ok_or_else(|| {
-            let mut error = AppError::new(ErrorCode::DbLocked);
-            error.details = Some(ErrorDetails {
-                os_code: None,
-                os_kind: Some("NoDatabase".to_owned()),
-                os_message: Some("no database is running (recovery mode?)".to_owned()),
-            });
-            error
-        })
+        .ok_or_else(|| d037_fallback("NoDatabase", "no database is running (recovery mode?)"))
 }
 
 /// The §7.10 envelope of the `E_SYNC_RUNNING` refusal (§10's row:
@@ -645,13 +628,10 @@ pub(crate) fn managed_sync_flag<'a, R: Runtime>(
     app: &'a AppHandle<R>,
 ) -> Result<tauri::State<'a, sync_running::SyncRunning>, AppError> {
     app.try_state::<sync_running::SyncRunning>().ok_or_else(|| {
-        let mut error = AppError::new(ErrorCode::DbLocked);
-        error.details = Some(ErrorDetails {
-            os_code: None,
-            os_kind: Some("SyncRunningMissing".to_owned()),
-            os_message: Some("the sync-running flag was not managed at startup".to_owned()),
-        });
-        error
+        d037_fallback(
+            "SyncRunningMissing",
+            "the sync-running flag was not managed at startup",
+        )
     })
 }
 
@@ -2256,15 +2236,10 @@ pub(crate) async fn summary_of<R: Runtime>(
 /// a miss names a broken invariant — the phase-1
 /// `project_missing_refusal` family).
 fn run_row_missing_refusal() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("SyncRunRowMissing".to_owned()),
-        os_message: Some(
-            "the run row the summary was about is missing from the sync_runs table".to_owned(),
-        ),
-    });
-    error
+    d037_fallback(
+        "SyncRunRowMissing",
+        "the run row the summary was about is missing from the sync_runs table",
+    )
 }
 
 /// The body of [`activity_list`], split from the command wrapper the
@@ -2497,15 +2472,7 @@ pub(crate) fn activity_log_to_app_error(error: StorageError) -> AppError {
             // two. The diagnostic names the column and the failure
             // class only; whoever debugs a tampered database reads the
             // cell from the database.
-            corrupt => {
-                let mut app_error = AppError::new(ErrorCode::DbLocked);
-                app_error.details = Some(ErrorDetails {
-                    os_code: None,
-                    os_kind: Some("ActionLogCorrupt".to_owned()),
-                    os_message: Some(corrupt_cell_diagnostic(&corrupt)),
-                });
-                app_error
-            }
+            corrupt => d037_fallback("ActionLogCorrupt", &corrupt_cell_diagnostic(&corrupt)),
         },
         StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
         other => d037_fallback("StorageError", &other.to_string()),
@@ -2824,13 +2791,7 @@ pub(crate) fn settings_write_to_app_error(error: StorageError) -> AppError {
 pub(crate) fn settings_cell_to_app_error(error: StorageError) -> AppError {
     match error {
         StorageError::Settings { source, .. } => {
-            let mut app_error = AppError::new(ErrorCode::DbLocked);
-            app_error.details = Some(ErrorDetails {
-                os_code: None,
-                os_kind: Some("SettingsCorrupt".to_owned()),
-                os_message: Some(settings_corrupt_diagnostic(&source)),
-            });
-            app_error
+            d037_fallback("SettingsCorrupt", &settings_corrupt_diagnostic(&source))
         }
         StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
         other => d037_fallback("StorageError", &other.to_string()),
@@ -6003,13 +5964,7 @@ fn plugin_pick_folder<R: Runtime>(_app: &AppHandle<R>) -> Result<Option<PathBuf>
 /// `tauri-plugin-fs` edge this command does not need.
 /// `pub(crate)` for the seam's tests, the opener mapping's shape.
 pub(crate) fn dialog_error_to_app_error(error_text: &str) -> AppError {
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("DialogError".to_owned()),
-        os_message: Some(error_text.to_owned()),
-    });
-    app_error
+    d037_fallback("DialogError", error_text)
 }
 
 /// The §10 mapping for a pick whose folder cannot be RESOLVED by the
@@ -6733,6 +6688,27 @@ mod tests {
         assert_eq!(
             details.os_message.as_deref(),
             Some("failed to convert file URL to path")
+        );
+    }
+
+    #[test]
+    fn the_run_row_missing_refusal_is_the_d037_envelope_with_its_own_label() {
+        // Arrange & Act: the invariant refusal a vanished run row
+        // answers `sync_run_summary` with (the FK keeps the row
+        // alive, so the arm names a broken invariant).
+        let error = run_row_missing_refusal();
+
+        // Assert: the recorded D-037 fallback with the arm's own
+        // class-only label and fixed sentence — literal oracles.
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        assert_eq!(error.message_key, "errors.db_locked");
+        assert!(error.params.is_empty());
+        let details = error.details.expect("the refusal carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("SyncRunRowMissing"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("the run row the summary was about is missing from the sync_runs table")
         );
     }
 
