@@ -832,38 +832,54 @@ changes, folder renames) are only means to reach the spec's own
 states, never new claims.
 
 **Pending surfaces.** The entries are written against the spec's
-surfaces (§7, §8, §11), because the main-window UI has not landed:
-as of 2026-11-24, `src/App.vue` renders the shell only — no toolbar
-buttons, library, matrix, scan modal or sync panel. The
-scenario-relevant backend commands (`project_add_manual`,
-`project_archive` (T-108), `project_restore` (T-109),
-`project_relink` (T-110),
-`project_update` (T-106),
-`scan_start`/`scan_cancel`/`scan_commit`, `sync_run`,
-`sync_cancel` (T-120),
-`sync_confirm_exit` (T-123),
-`sync_status`/`sync_last_result` (T-121),
-`settings_get`/`settings_set`, the library read `library_get`, the
-instruction lifecycle
-`instruction_create`/`instruction_update`/`instruction_hide`/
-`instruction_restore`, the variant commands
-`variant_create`/`variant_update`/`variant_set_main`/
-`variant_delete`/`variant_restore`, the structure commands
-`heading_create`/`heading_update`/`heading_delete`/`items_move`, the
-assignment commands `assignment_set`/`assignment_set_custom`/
-`assignments_bulk` (T-331), the history reads
-`revisions_list`/`revision_get` (T-331), the Backups read
-`backups_list` (T-125), the Backups export
-`backup_save` (T-353), and the update commands
-`update_check` (T-134) / `update_install` (T-135)) are registered
-(`src-tauri/src/lib.rs`). No entry below is executable until its surfaces
-land; each entry's Pending line names them, with the spec §16
-milestone that owns them (the milestone table maps S1/S2 → M1,
-S3/S5 → M2, S4–S6 → M3, S9 → M4, S7/S10 → M5). An entry may name a
-surface another milestone owns — the Activity window is M6 ("Service
-features"), the matrix columns are M3 even to S1/S2 — so an entry
-becomes executable when every surface it names has landed; the Pending
-line names the entry's own milestone, not every one it touches.
+surfaces (§7, §8, §11). The summary below is the state as of
+2026-12-01; each entry's own Landed/Pending line is the finer
+per-surface truth, and the summary follows it sentence for sentence
+except where a note is itself recorded stale — S3a's level-surface
+line, superseded by T-197/D-385, the case D-390's scope note owns. The main-window surfaces have landed window by window
+since this section was first written: the "+ Add project" flow and
+the settings window it opens (T-157, T-160) with the Backups tab's
+read and OS save-dialog export (T-164, T-354), the scan window
+behind the empty state's "Scan folder" button (T-158, T-159,
+T-417), the instruction create dialog (T-185) and the heading
+lifecycle with its header-add dialog (T-196), the matrix grid's row
+facts, inline variant select and re-leveling sends (T-171, T-174,
+T-197), the instruction editor's save, variant add/delete and
+History panel (T-192, T-193, T-194, T-195) with the per-project
+custom mode opening from the cells (T-188, T-357), the column
+menu's bulk pair (T-184), the bulk-assign selection and dialog
+(T-183), the sync panel with its counter pill (T-199) and the live
+"Unsynced changes" dialog (T-200), and the sync summary window, the
+backup-failure error alert and the §9.4 close-confirmation dialog
+with the macOS Quit surgery (T-203, T-204, T-205, T-402).
+
+A landed window is not a finished scenario: the matrix grid still
+renders the DEV seed — the store-adoption card (T-212) feeds it the
+served tree — so the grid-visible halves of S1/S2, the row-fed
+flows of S3/S3a and the real-data runs of S4–S6 wait fed-side until
+then. The other pending halves their entries name: the settings
+read surface behind the column-header pencil (S1), the editor's
+plain-library shell entry (S3) and the drag card (S3a), the sync
+store's production subscription over the T-417/D-373 facade seam —
+the real-backend event wiring (S7/S9), which gates the "k of N"
+region text (S7) — the post-run summary opening (S7/S10), a mid-run
+Cancel control and the per-column state icons (S7), and the
+real-IPC-mode runs for the surfaces proven so far over the real
+mock IPC (S3b/S4). Each entry below names its surfaces and their
+state in its own line — the Landed note lists the live halves, the
+Pending line names what keeps the remaining steps unexercisable;
+where such a line names a spec §16 milestone, it names the entry's
+own (the milestone table maps S1/S2 → M1, S3/S5 → M2, S4–S6 → M3,
+S9 → M4, S7/S10 → M5). An entry may name a surface another
+milestone owns — the Activity window is M6 ("Service features"),
+the matrix columns are M3 even to S1/S2 — so an entry becomes
+executable when every surface it names has landed, whether or not
+its own line names each milestone involved. The backend commands
+are not enumerated here any more: the source of truth is the
+`collect_commands!` block in `src-tauri/src/lib.rs`, and the
+entries name the commands their steps turn on where a step does
+(the no-duplicate ruling, D-390 — the inline list had already
+drifted behind lib.rs and any re-listing would drift again).
 
 **S8 and S11 are deliberately absent** — P1, post-1.0 (spec §15.1's
 e2e row, §16's next stage), not in §15.5's list.

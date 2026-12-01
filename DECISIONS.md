@@ -63117,3 +63117,42 @@ code are untouched — the placements were already in the table, and
 activity-catalog.spec.ts remains the oracle. Comment-only diff
 (DECISIONS.md, the activity-catalog.ts comment); suites not run per
 the card's discipline, prettier green over both files.
+
+### D-390 — T-424: the Pending-surfaces preamble stops duplicating the command registry; lib.rs's `collect_commands!` block is the source of truth — 2026-12-01
+
+Problem: docs/manual-smoke.md's Pending-surfaces preamble (dated
+2026-11-24) claimed the main window renders the shell only and
+enumerated the scenario-relevant registered commands inline. Both
+claims drifted. The live windows have landed since (the project add
+flow and settings T-157/T-160, the scan window T-158/T-159/T-417,
+the library create/editor/history surfaces T-185/T-192–T-195 and
+the heading lifecycle T-196, the matrix behaviors
+T-171/T-174/T-197, the sync family
+T-199/T-200/T-203–T-205, the macOS Quit machine T-402), and the
+inline list was already behind `src-tauri/src/lib.rs`'s
+`collect_commands!` block — it lacked `project_get` (T-382),
+`db_verify`, `variant_get`, `projects_list`/`projects_reorder`,
+`project_build_preview`, `project_target_path`,
+`db_backups_list`/`db_restore_backup`/`db_recreate`,
+`exclusions_list`/`exclusion_remove`, `markdown_preview`,
+`dialog_pick_folder`, `app_info`, `app_open_data_folder`,
+`activity_list`, `update_cancel`/`update_startup_status` — and
+every future command task would drift it further.
+
+Ruling: the preamble names the `collect_commands!` block in
+`src-tauri/src/lib.rs` as the single source of truth for the
+registered commands and lists no command inline itself; the
+manual-smoke entries keep naming the commands their steps turn on
+where a step does (those names are tied to the entry's own steps
+and are re-checked when that entry is re-trued). Re-listing the
+registry in prose is a permanently losing race against lib.rs; the
+drift the inline list had already suffered is the evidence. The §16
+S→M milestone mapping in the preamble was re-checked against spec
+§16's table (S1/S2 → M1, S3/S5 → M2, S4–S6 → M3, S9 → M4, S7/S10 →
+M5) — current, kept.
+
+Scope note: T-424 is md-only and re-trues ONLY the preamble
+paragraph. The S1–S11 entries' own Landed/Pending lines are outside
+its zone; the recorded stale locations there (S3a's level-surface
+wording, superseded by T-197/D-385) stay the freeze owner's, as
+D-385 already ruled.
