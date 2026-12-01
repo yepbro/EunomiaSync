@@ -4388,9 +4388,10 @@ pub(crate) fn rejected_non_utf8_path(path: &str) -> AppError {
 
 /// Maps the root-lookup failure onto §10 (the PRJ-003 half of the
 /// flow): the negative lookup (`NoGitEntry` — every ancestor probed,
-/// no `.git` anywhere) is `E_NOT_A_REPO`, §10's row for "a folder
-/// without `.git` is being added"; a refused probe or a refused
-/// canonicalization is `E_PROJECT_UNAVAILABLE` — "could not check" is
+/// no `.git` anywhere) is `E_NOT_A_REPO`, §10's row for "A
+/// folder without `.git` is being added or relinked as a project
+/// path"; a refused probe or a refused canonicalization is
+/// `E_PROJECT_UNAVAILABLE` — "could not check" is
 /// not "checked and absent" (the D-090 split; §10 keeps the two
 /// apart, and the user actions differ: retry or fix access vs. pick
 /// the repository root). The one exception inside the refusal bucket
@@ -7305,8 +7306,8 @@ mod tests {
     fn a_negative_root_lookup_is_e_not_a_repo_with_the_picked_path() {
         // Arrange: the walk's negative verdict — every ancestor probed,
         // no `.git` anywhere (PRJ-003/D-08). No OS call failed, so the
-        // §10 row's own situation: "Project not added … Pick the
-        // repository root".
+        // §10 row's own effect and action: "Command rejected … Pick
+        // the repository root".
         let source = NotARepoError::NoGitEntry {
             path: "/home/user/plain".to_owned(),
         };

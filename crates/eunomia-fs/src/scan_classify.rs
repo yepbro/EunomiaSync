@@ -204,7 +204,7 @@ pub enum ScanClass {
     Known,
     /// The key is an ARCHIVED project. The scan window shows it in
     /// "Skipped" with the reason "archived or in exclusions"
-    /// (PRJ-002); DB-015's restore offer is the add flow's.
+    /// (PRJ-002); DB-015's restore offer is the add and relink flows'.
     Archived,
     /// The key is in `project_exclusions` with NO project row
     /// (`removed_scanned` or `manual`): the user told the scan to

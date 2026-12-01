@@ -60239,6 +60239,112 @@ Checks re-run green after the fixes (all exit 0): `pnpm lint`,
 (90 files, 2357 passed). The fixes amended into the task's single
 commit.
 
+### D-374 — T-426: the T-385 sweep's frozen-zone quotes true up — the §10 `E_NOT_A_REPO` row and the DB-015 carrier counts in the five comment sites the sweep could not touch — 2026-11-30
+
+The lineage is D-301's sweep map: T-385 reworded the §10
+Situation/Effect cells and DB-015's producer sentence, but five comment
+sites sat in files frozen by the window's parallel tasks and were
+recorded as follow-up material. T-426 is that follow-up executed — comment-only
+quote sync, behavior untouched. The target
+wordings, recorded BEFORE the edit (rule 1), each verified against the
+current spec or D-301's recorded targets (items 1–3 quote spec cells
+verbatim; items 4–5 are the recorded target forms):
+
+1. `crates/eunomia-fs/src/paths.rs`, the `NotARepoError` type doc: the
+   quoted Situation "A folder without `.git` is being added" becomes
+   the current cell verbatim — "A folder without `.git` is being added
+   or relinked as a project path" (§10's `E_NOT_A_REPO` row). The same
+   citation sentence's producer phrase widens with it: "the §10 code
+   the add-project flow raises" → "the add and relink flows raise" —
+   the relink's root probe answering `E_NOT_A_REPO` is D-208 point 2's
+   fact (`project_relink.rs` maps through `repo_lookup_failed`), and
+   the sentence would have read add-only beside the widened quote
+   (rule 11).
+2. `src-tauri/src/commands.rs`, the `repo_lookup_failed` doc: the same
+   old Situation quote becomes the same current cell, verbatim (the
+   sentence-internal capital "A" is the spec's own).
+3. `src-tauri/src/commands.rs`, the `a_negative_root_lookup_...` test
+   comment: the only tree-wide quote of the OLD Effect cell — "Project
+   not added … Pick the repository root" — becomes "Command rejected …
+   Pick the repository root" (the Effect cell moved, the User action
+   cell did not). The mislabel "the §10 row's own situation" becomes
+   "effect and action": the quoted ellipsis pair IS the Effect and
+   User action cells, so the old label named cells it did not quote.
+4. `crates/eunomia-fs/src/scan_classify.rs`, the `Archived` variant
+   doc: "DB-015's restore offer is the add flow's" → "the add and
+   relink flows'" — D-301's recorded intended spelling, verbatim.
+5. `src-tauri/src/project_restore.rs`, the command doc: "the two DB-015
+   offer carriers" → three — the manual add's `archived_duplicate`
+   arm, `scan_commit`'s `"archived"` outcome, and `project_relink`'s
+   archived collision refusal. The shapes are named per code, not
+   uniformly: the two add flows name the row through their `existing`
+   answer (`ProjectAddResult.existing`, and the scan commit result's
+   own `existing` field), while the relink names it through its
+   refusal's `existing_project_id` param (D-208 point 5's cross-link) —
+   the old "through their `existing` answer" was false for a
+   refusal-shaped third carrier.
+
+Verified TRUE, no edit: `project_relink_tests.rs`'s module doc counts
+"the two DB-015 collision refusals" — the relink's DB-015 collision has
+exactly two refusal arms (active, archived), both pinned
+(`a_path_key_collision_with_an_active_project_is_refused` — the
+`existing_project_id` param asserted absent;
+`a_path_key_collision_with_an_archived_project_carries_the_restore_offer`
+— asserted present). The card's "fix if lying" does not fire.
+
+No hand-written test expectation pins a doc sentence; the suites pin
+the serialized wire literals, which do not change (D-301's pin sweep
+carries over), and the one doc-sensitive check is the D-034 export
+pin, which regenerates the file before comparing. The diff is
+comments only — behavior untouched — so the
+full check chain still runs (the .rs doc comments make this NOT the
+md-only exception): fmt, clippy `-D warnings`, nextest, the doc-tests
+(D-195), `pnpm format:check`, plus the card's grep oracle.
+
+Checks green (all exit 0): `cargo fmt --all -- --check`; `cargo clippy
+--workspace --all-targets -- -D warnings`; nextest 2281/2281
+(`--test-threads=4`); `cargo test --doc --workspace` (D-195);
+`pnpm format:check`. The grep oracle holds: every surviving "is being
+added" match is followed by the current " or relinked as a project
+path", the sole surviving "the two DB-015" is the verified-true
+collision count, and the "the add flow's" possessives outside the five
+sites are the add flows' own mechanics (the gate order, the identity
+half), not §10/DB-015 quotes. One first-run red was the documented
+D-034 export pin, not a regression: the `project_restore` doc comment
+IS the source of the bindings doc line (D-301 point 3's principle), so
+the pin regenerated `src/bindings.ts` — a doc-comment-only hunk — and
+went green from run 2; the regenerated file is part of the task's
+commit.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0 P0, 0 P1, 0 P2, 4 P3; report /tmp/opencode/reviews/t-426/round-1.md;
+the reviewer verified the five sites against D-301's list, the quotes
+letter-for-letter against the spec, the carrier/refusal counts against
+the code, the export pin green with the bindings hash unchanged, and
+the test audit passed with pins intact): all four taken, amended into
+the task's single commit.
+
+- _P3 TAKEN (dangling clause)_ — "the D-208 cross-link" trailed the
+  `through …` series as a verbless fragment; the cite now rides the
+  carrier itself ("…archived collision refusal (the D-208
+  cross-link) —"), and the parenthetical closes after the `param`
+  clause.
+- _P3 TAKEN (ragged reflow, three sites)_ — the stub lines the
+  re-wrap left (`repository root and retries) — but`, `refused probe
+or a refused`, `through the already-landed`) re-filled to the
+  paragraphs' column width; `project_restore.rs`'s paragraph re-flowed
+  whole.
+- _P3 TAKEN (the pin sentence self-contradicted)_ — "no test asserts
+  a comment sentence" denied the very pin the next paragraph
+  described; reworded: no hand-written expectation pins a doc
+  sentence, and the D-034 export pin is the one doc-sensitive check
+  (it regenerates before comparing). The "verbatim against the
+  current spec" umbrella narrowed to items 1–3; items 4–5 are the
+  recorded target forms.
+- _P3 TAKEN (the unverifiable T-412 cite)_ — the precedent was a
+  board card, unlanded and unfindable in the repository; the clause
+  dropped, the lineage stays with D-301's own frozen-zone list.
+
 ### D-375 — T-425: the two matrix DEV showcases ride the div-grid semantics — the D-300 P3-8 degradation closed in the wrappers' scoped styles over the components' own real classes, the gallery structure smoke-pinned and the css facts source-pinned — 2026-11-30
 
 Sources: card T-425 (the T-169 follow-up — D-300's round-1 P3-8);

@@ -904,9 +904,10 @@ pub fn find_git_root(path: &Path) -> Result<std::path::PathBuf, NotARepoError> {
 
 /// Why [`find_git_root`] said no.
 ///
-/// The type is named for the §10 code the add-project flow raises on
-/// the negative lookup — `E_NOT_A_REPO` ("A folder without `.git` is
-/// being added"; the user picks the repository root and retries) — but
+/// The type is named for the §10 code the add and relink flows
+/// raise on the negative lookup — `E_NOT_A_REPO` ("A folder without
+/// `.git` is being added or relinked as a project path"; the user
+/// picks the repository root and retries) — but
 /// the variants keep the failure modes distinguishable, because a
 /// refused probe is not a missing repository: `NoGitEntry` is the
 /// variant that maps to `E_NOT_A_REPO`, while the io-backed variants

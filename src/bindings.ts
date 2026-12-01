@@ -580,12 +580,15 @@ export const commands = {
 	 * 
 	 *  Id-addressed like `project_archive` (the id comes from
 	 *  `projects_list`'s widened read, the D-10 "Archived projects"
-	 *  screen's own rows; the two DB-015 offer carriers — the manual
-	 *  add's `archived_duplicate` arm and `scan_commit`'s `"archived"`
-	 *  outcome — name the same row through their `existing` answer), and
-	 *  the answer is `()` — the screens re-read through the already-landed
-	 *  `projects_list` and `exclusions_list`. An id no row matches is the
-	 *  typed `E_VALIDATION` refusal naming `project_id` (a stale screen's
+	 *  screen's own rows; the three DB-015 offer carriers — the manual
+	 *  add's `archived_duplicate` arm, `scan_commit`'s `"archived"`
+	 *  outcome, and `project_relink`'s archived collision refusal (the
+	 *  D-208 cross-link) — name the same row: the two add flows through
+	 *  their `existing` answer, the relink through its refusal's
+	 *  `existing_project_id` param), and the answer is `()` — the
+	 *  screens re-read through the already-landed `projects_list` and
+	 *  `exclusions_list`. An id no row matches is the typed
+	 *  `E_VALIDATION` refusal naming `project_id` (a stale screen's
 	 *  re-send); nothing was written.
 	 * 
 	 *  The exclusion deletion is keyed by the row's `path_key` and is
