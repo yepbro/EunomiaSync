@@ -124,6 +124,7 @@
 // region itself.
 import {
   computed,
+  inject,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -134,6 +135,7 @@ import {
 } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVirtualizer, type VirtualItem } from '@tanstack/vue-virtual'
+import AppErrorAlert from '../AppErrorAlert.vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import MatrixHeadingRow from './MatrixHeadingRow.vue'
 import MatrixInstructionRow from './MatrixInstructionRow.vue'
@@ -141,6 +143,7 @@ import MatrixFloatingLayer from './MatrixFloatingLayer.vue'
 import HeadingDialog from '../library/HeadingDialog.vue'
 import type { HeadingPayload, HeadingResult } from '../library/HeadingDialog.vue'
 import { createFloatingLayer, FloatingLayerKey } from './floating'
+import { createRowDrag, dispatchRowDrop, type RowDropSite } from './row-drag'
 import { deriveCellState } from './cell-state'
 import {
   FALLBACK_COLS,
@@ -157,6 +160,7 @@ import {
 import {
   headingBranchLevelBounds,
   headingSectionsWithItems,
+  matrixRowId,
   type HeadingBranchLevelBounds,
 } from './tree'
 import type {
@@ -165,8 +169,10 @@ import type {
   LibraryInstruction,
   LibraryRow,
 } from '../../stores/library/types'
+import type { AppErrorWire } from '../../ipc'
 import type { Project } from '../../stores/projects/types'
 import type { GridColumn } from './MatrixInstructionRow.vue'
+import { matrixActionsKey } from '../../stores/matrix/actions'
 import { injectMatrixUi } from '../../stores/matrix/ui'
 import { useDialog } from '../ui/useDialog'
 
@@ -465,12 +471,17 @@ watch(
  * The row element's classes: the kind classes the row-family styles
  * key on, plus the hidden flag (was MatrixInstructionRow's own
  * `row-hidden` on the old <tr> — the row element belongs to the grid
- * now; the `.row-hidden .name` rule still matches through it).
+ * now; the `.row-hidden .name` rule still matches through it), plus
+ * the drag gate (T-198, D-398 reading 2): `row-draggable` marks the
+ * rows that carry the served id — sortablejs's item selector — so the
+ * seed world renders zero draggable items and every drag flow stays
+ * inert (the D-334 unfed-seam posture).
  */
 const rowClass = (row: LibraryRow): Record<string, boolean> => ({
   'row-heading': isHeading(row),
   'row-instruction': isInstruction(row),
   'row-hidden': row.kind === 'instruction' && row.hidden,
+  'row-draggable': matrixRowId(row) !== undefined,
 })
 
 /** The grid's full scrollable geometry (uniform sizes — plain
@@ -914,6 +925,92 @@ function branchBoundsOf(row: LibraryRow): HeadingBranchLevelBounds {
   return bounds
 }
 
+// --- THE LIBRARY ROW DRAG (T-198, LIB-003/004, LIB-032/034,
+// --- MAIN-018/019, ALG-060/062, D-398): the sortablejs instance on
+// --- the grid body (`sort: false` — the dragged element never leaves
+// --- this Vue-owned list; the drop resolves from the pointer
+// --- coordinates, the mechanics live in row-drag.ts). The identity
+// --- law: only rows carrying the served id are draggable items (the
+// --- `row-draggable` class below — the seed world renders none, the
+// --- D-334 unfed-seam posture), and the drop dispatch sends through
+// --- the matrix actions pair (`row.move`/`heading.move`).
+
+/**
+ * The actions owner — the NULLABLE inject (deliberately not
+ * injectMatrixActions()): the grid mounts bare in the showcases and
+ * component specs, and `injectMatrixActions` would throw at mount.
+ * The loudness lives where the unfed seam would matter — the drop
+ * dispatch throws on a served drop without the provider (the T-173
+ * rule at the seam, not at the mount; a seed row never dispatches
+ * because it is never a draggable item).
+ */
+const matrixActions = inject(matrixActionsKey)
+
+/** The drag-refusal surface's state (D-398 reading 4): the §7.10
+ *  envelope the alert renders — a wire refusal verbatim, or the
+ *  pre-send ALG-062 refusal composed in the wire's own shape. Null at
+ *  rest; the next drop attempt replaces or clears it (the SyncPanel
+ *  reading: the last refusal stands until the next attempt). */
+const dragRefusal = ref<AppErrorWire | null>(null)
+
+/** The drop dispatch (the factory's onEnd lands here): clears the
+ *  refusal at the attempt, plans and sends through the actions pair,
+ *  shows a refusal envelope through the alert. */
+const onRowDrop = (draggedId: string, site: RowDropSite): void => {
+  dragRefusal.value = null
+  void dispatchRowDrop(
+    props.rows,
+    matrixActions,
+    (error) => {
+      dragRefusal.value = error
+    },
+    draggedId,
+    site,
+  )
+}
+
+/** The body row element → the full row (the grid's own resolution
+ *  law — the aria-rowindex − 2 index into the visible list; the same
+ *  read the focusin and click handlers make). */
+const dragHost = {
+  rowAt: (element: Element): LibraryRow | undefined => {
+    const rowEl = element.closest('.grid-body [role="row"]')
+    const index = rowEl === null ? null : rowEl.getAttribute('aria-rowindex')
+    return index === null ? undefined : visibleRows.value[Number(index) - 2]
+  },
+  isLibraryHeader: (element: Element): boolean => element.closest('#instruction-header') !== null,
+}
+
+/** The instance — created with the body, destroyed with the grid (the
+ *  instance-ownership rule; a torn-down grid leaves no listeners). */
+let rowDrag: { destroy(): void; isDragging(): boolean } | null = null
+const gridBody = useTemplateRef<HTMLElement>('gridBody')
+onMounted(() => {
+  const el = gridBody.value
+  if (el === null) return
+  rowDrag = createRowDrag(el, dragHost, onRowDrop)
+})
+onBeforeUnmount(() => {
+  rowDrag?.destroy()
+  rowDrag = null
+})
+
+/**
+ * The library header's drop arm (T-198 round-1 P2-1): preventDefault
+ * over the header — the ONE surface LIB-032's fourth outcome names —
+ * while a row drag is live. sortable binds `dragover` on its container
+ * (the body) alone, so without this arm the browser refuses drops over
+ * the header (the "no drop" paint), the drop never fires there, and
+ * sortable's end event falls back to the `dragend` coordinates a
+ * runtime may zero — the root outcome would hang on that fallback.
+ * The gate is the live ROW drag (the factory's isDragging fact): a
+ * project-column drag or an OS file drag keeps the header's default
+ * refusal.
+ */
+const onHeaderDragover = (event: DragEvent): void => {
+  if (rowDrag?.isDragging()) event.preventDefault()
+}
+
 /**
  * The header "+" add flow (MAIN-015, T-196/D-341 reading 1): the
  * grid is the component the flow starts from, so it owns the window
@@ -1004,15 +1101,22 @@ const liveMessage = computed(() => {
             @change="onSelectAllChange"
           />
         </div>
-        <div id="instruction-header" role="columnheader" class="c-name" aria-colindex="2">
+        <div
+          id="instruction-header"
+          role="columnheader"
+          class="c-name"
+          aria-colindex="2"
+          @dragover="onHeaderDragover"
+        >
           {{ t('shell.matrix.instructionHeader') }}
           <!-- "+" adds a top-level section (MAIN-015, T-196/D-341):
                the click opens the grid-owned HeadingDialog over the
                root payload (level 2, parent null — the table end;
                the dialog itself sends, the CreateInstructionDialog
                posture). The button stays the section drop target —
-               the header's drag arm is the drag card's; the behavior
-               here is only the add flow. -->
+               the header's drag arm is the rows' drag card's (the
+               @dragover above arms the surface, T-198 round-1 P2-1);
+               the behavior here is only the add flow. -->
           <button
             type="button"
             class="hbtn hbtn--add"
@@ -1036,8 +1140,11 @@ const liveMessage = computed(() => {
 
     <!-- The body spacer: the full logical size (uniform rows/columns
          — plain arithmetic), the rows absolutely placed at their
-         offsets inside it. -->
+         offsets inside it. This element is also the rows' sortable
+         container (T-198, D-398 reading 2): `sort: false` keeps every
+         element Vue-owned, only the drop semantics travel. -->
     <div
+      ref="gridBody"
       role="rowgroup"
       class="grid-body"
       :style="{ blockSize: `${gridHeight}px`, inlineSize: `${gridWidth}px` }"
@@ -1082,6 +1189,15 @@ const liveMessage = computed(() => {
        scroller and the virtual windows — virtualization cannot
        unmount an open layer (the T-368/D-294 contract). -->
   <MatrixFloatingLayer />
+
+  <!-- The drag-refusal surface (T-198, LIB-032/ALG-062, D-398
+       reading 4): the ONE house alert over the grid-local refusal —
+       a wire refusal verbatim, or the pre-send ALG-062 refusal
+       composed in the wire's own shape (the settings store's
+       EMPTY_CHANGES_ERROR precedent). Mounted only while a refusal
+       stands — zero DOM cost at rest (the §12.2 budget) — and flows
+       below the grid like the empty states. -->
+  <AppErrorAlert v-if="dragRefusal !== null" :error="dragRefusal" />
 
   <!-- The header "+" add flow's window (T-196, MAIN-015): the
        grid-owned HeadingDialog over the root payload, mounted while

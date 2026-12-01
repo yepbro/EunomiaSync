@@ -2,15 +2,15 @@
 // joined in T-193, the editor's save commands in T-192, the delete in
 // T-194, the History panel's reads and the restore in T-195, the
 // create command in T-185, the row's hide/restore in T-182, the
-// heading trio in T-196, the level commands in T-197): the library
-// tree, its inline variants and labels, and the command calls —
-// `library_get`, `assignment_set`, `assignment_set_custom`,
-// `assignments_bulk`, `variant_create`, `variant_set_main`,
-// `variant_delete`, `instruction_update`, `variant_update`,
-// `instruction_create`, `instruction_hide`, `instruction_restore`,
-// `heading_create`, `heading_update` (rename, change_level,
-// shift_branch), `heading_delete`, `revisions_list`, `revision_get`,
-// `variant_restore` (§7.10).
+// heading trio in T-196, the level commands in T-197, the move in
+// T-198): the library tree, its inline variants and labels, and the
+// command calls — `library_get`, `assignment_set`,
+// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
+// `variant_set_main`, `variant_delete`, `instruction_update`,
+// `variant_update`, `instruction_create`, `instruction_hide`,
+// `instruction_restore`, `heading_create`, `heading_update` (rename,
+// change_level, shift_branch), `heading_delete`, `items_move`,
+// `revisions_list`, `revision_get`, `variant_restore` (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -74,6 +74,7 @@ import type {
   CustomTextModeWire,
   HeadingRecordWire,
   LibraryGetResultWire,
+  MoveTarget,
   VariantRecordWire,
   VariantSource,
 } from '../../ipc/contract'
@@ -960,6 +961,37 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
+   * `items_move` (§7.10, ALG-060/061; the library rows' drag, T-198,
+   * D-398 reading 5): moves one instruction or a whole heading branch
+   * to the semantic drop target — the REAL contract (bindings.ts,
+   * T-330/D-191): `after_item` (the original-list gap right after the
+   * named row), `into_heading` (a heading's section end; a moved
+   * branch also aligns its root to the target heading's level + 1) or
+   * `root` (the first root position; a moved branch aligns to level
+   * 2). The core resolves the gap inside its own transaction — the
+   * frontend never sends positions — and runs the ALG-062 whole-branch
+   * level alignment before any write. The command answers nothing
+   * (the `headingDelete` shape), so the state update is the GATED
+   * RELOAD outright: a move re-serves order, levels and the LIB-032
+   * skip facts, none of which a fold could carry (the
+   * `changeHeadingLevel` posture). The identity move (a no-op drop)
+   * writes and journals nothing on the wire; the reload converges on
+   * the same tree. A refusal — the ALG-060 self-range, the ALG-062
+   * 2–6 rule, an unknown id or target — returns the envelope to the
+   * caller (the grid's alert shows it, D-398 reading 4) and touches
+   * nothing.
+   */
+  async function moveItems(id: string, target: MoveTarget): Promise<WriteOutcome> {
+    try {
+      await ipc.commands.itemsMove(id, target)
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
    * `revisions_list` (§7.10, the History panel's list, T-195/D-303
    * reading 2): the instruction's versions plus every variant's —
    * including soft-deleted variants — newest first, mapped to the
@@ -1055,6 +1087,7 @@ export const useLibraryStore = defineStore('library', () => {
     deleteHeading,
     changeHeadingLevel,
     shiftHeadingBranch,
+    moveItems,
     loadRevisions,
     loadRevision,
     restoreVariant,

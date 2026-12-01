@@ -2385,6 +2385,150 @@ describe('useLibraryStore.changeHeadingLevel / shiftHeadingBranch (T-197)', () =
   })
 })
 
+// ---------------------------------------------------------------------------
+// items_move (T-198, §7.10, LIB-003/004, LIB-032/034, MAIN-018/019,
+// ALG-060…062, D-398 reading 5): the rows' drag send — the semantic
+// MoveTarget (bindings.ts, T-330/D-191), the gated reload (the command
+// answers nothing and a move re-serves order, levels and skip facts),
+// and the refusal envelope with the tree untouched. The auto-shift AC
+// (a section dropped on a heading and on the header re-serves with the
+// whole branch's levels shifted) is proven HERE through the REAL
+// mock's `items_move` — the frontend never applies the shift itself
+// (D-398 reading 3).
+// ---------------------------------------------------------------------------
+describe('useLibraryStore.moveItems (T-198)', () => {
+  /** The move world: H_A(2) ⊃ I_A; H_B(3) ⊃ I_B; H_C(2) ⊃ I_C — the
+   *  commands.spec seed's shape (T-330's battery drives the same
+   *  union). */
+  const seedMoveLibrary = (): void => {
+    const instructionRow = (id: string, position: number): MockLibraryRow => ({
+      kind: 'instruction',
+      id,
+      position,
+      title: id.toUpperCase(),
+      state: 'active',
+      variants: [
+        {
+          id: `${id}-main`,
+          name: 'Main',
+          content: `${id} text`,
+          isMain: true,
+          state: 'active',
+          createdAt: TS,
+          updatedAt: TS,
+          deletedAt: null,
+        },
+      ],
+      createdAt: TS,
+      updatedAt: TS,
+    })
+    mockState().library = [
+      {
+        kind: 'heading',
+        id: 'h-a',
+        position: 1,
+        headingLevel: 2 as const,
+        title: 'Alpha',
+        state: 'active',
+        createdAt: TS,
+        updatedAt: TS,
+      },
+      instructionRow('i-a', 2),
+      {
+        kind: 'heading',
+        id: 'h-b',
+        position: 3,
+        headingLevel: 3 as const,
+        title: 'Beta',
+        state: 'active',
+        createdAt: TS,
+        updatedAt: TS,
+      },
+      instructionRow('i-b', 4),
+      {
+        kind: 'heading',
+        id: 'h-c',
+        position: 5,
+        headingLevel: 2 as const,
+        title: 'Gamma',
+        state: 'active',
+        createdAt: TS,
+        updatedAt: TS,
+      },
+      instructionRow('i-c', 6),
+    ]
+  }
+
+  it('an instruction drop on a row sends the semantic target and the reload re-serves the order', async () => {
+    seedMoveLibrary()
+    const store = useLibraryStore()
+    await store.load()
+    const wire = vi.spyOn(ipc.commands, 'itemsMove')
+
+    const outcome = await store.moveItems('i-c', { mode: 'after_item', id: 'i-a' })
+
+    // The REAL contract's literal shape — the wire call the AC pins.
+    expect(wire).toHaveBeenCalledTimes(1)
+    expect(wire.mock.calls[0]).toEqual(['i-c', { mode: 'after_item', id: 'i-a' }])
+    expect(outcome).toEqual({ ok: true })
+    // The read is the truth: the mock applied ALG-061's move (the
+    // instruction right after the target) and the reload serves it.
+    expect(store.rows.map((row) => row.id)).toEqual(['h-a', 'i-a', 'i-c', 'h-b', 'i-b', 'h-c'])
+  })
+
+  it('a section dropped on a heading re-serves with the WHOLE branch shifted (ALG-062)', async () => {
+    seedMoveLibrary()
+    const store = useLibraryStore()
+    await store.load()
+
+    const outcome = await store.moveItems('h-c', { mode: 'into_heading', id: 'h-a' })
+
+    expect(outcome).toEqual({ ok: true })
+    // H_C's branch [H_C, I_C] became H_A's last child: the order
+    // keeps the nested items' relative order (the AC) and the branch
+    // root aligned to H_A's level + 1 (3) — the shift is the wire's,
+    // served by the reload.
+    expect(store.rows.map((row) => row.id)).toEqual(['h-a', 'i-a', 'h-b', 'i-b', 'h-c', 'i-c'])
+    const moved = store.byId.get('h-c')
+    expect(moved?.kind === 'heading' && moved.level).toBe(3)
+  })
+
+  it('a section dropped on the header re-serves as the FIRST root at level 2', async () => {
+    seedMoveLibrary()
+    const store = useLibraryStore()
+    await store.load()
+
+    const outcome = await store.moveItems('h-b', { mode: 'root' })
+
+    expect(outcome).toEqual({ ok: true })
+    // H_B's branch [H_B, I_B] (H_C at level 2 closes it) moved to the
+    // first root position and aligned to level 2 (ALG-062's header
+    // arm; the −1 delta).
+    expect(store.rows.map((row) => row.id)).toEqual(['h-b', 'i-b', 'h-a', 'i-a', 'h-c', 'i-c'])
+    const moved = store.byId.get('h-b')
+    expect(moved?.kind === 'heading' && moved.level).toBe(2)
+  })
+
+  it('an invalid target — the branch into its own range — refuses with the wire envelope and touches nothing', async () => {
+    seedMoveLibrary()
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.moveItems('h-a', { mode: 'into_heading', id: 'h-b' })
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    // The ALG-060 self-range refusal — the typed E_VALIDATION naming
+    // `target` (the mock twin of the Rust battery's arm).
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'target' }),
+    })
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
 /** One hand-built heading row for the trio's worlds (module scope —
  *  the describe-local builders above shadow it where they need
  *  narrower level unions). */

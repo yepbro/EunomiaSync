@@ -71,8 +71,8 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
     'openCustomEditor',
     'clearCustomText',
   ],
-  row: ['openEditor', 'hide', 'restore', 'assignToProjects'],
-  heading: ['deleteHeading', 'changeLevel', 'shiftBranch'],
+  row: ['openEditor', 'hide', 'restore', 'move', 'assignToProjects'],
+  heading: ['deleteHeading', 'changeLevel', 'shiftBranch', 'move'],
   header: [
     'openSettings',
     'previewFile',
@@ -89,10 +89,14 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
  *  T-184's column bulk pair, D-324; T-182's row hide/restore pair,
  *  D-334; T-196's heading delete, D-341; T-197's heading level
  *  commands; T-188's custom-text clear, D-355; T-177's header D-09
- *  pair, D-360) — live sends, no longer
- *  stubs; the loudness walk skips them. Action names are unique across
- *  sections (the SECTIONS listing above), so the flat set is the skip
- *  list. `openCustomEditor` stays IN the walk deliberately (T-188):
+ *  pair, D-360; T-198's rows' drag move pair, D-398) — live sends, no
+ *  longer stubs; the loudness walk skips them. The keys are
+ *  SECTION-SCOPED (`section.action`): action names are NOT unique
+ *  across sections since T-198 — `move` names header.move's column
+ *  reorder AND row.move/heading.move's items_move pair — so the flat
+ *  name set would silently skip the new pair (the round-1 P2-2; a
+ *  scoped key skips exactly the one method it names).
+ *  `openCustomEditor` stays IN the walk deliberately (T-188):
  *  its no-provider throw carries the same path prefix, so the walk
  *  stays green while still pinning the loudness rule at both layers —
  *  wired, it throws only outside the dialogs provider. `openEditor`
@@ -100,20 +104,22 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
  *  provider posture; its wiring pins live in the T-187 describe).
  */
 const WIRED_ACTIONS: ReadonlySet<string> = new Set([
-  'assignVariant',
-  'removeAssignment',
-  'assignAllVisible',
-  'clearColumn',
-  'hide',
-  'restore',
-  'deleteHeading',
-  'changeLevel',
-  'shiftBranch',
-  'clearCustomText',
-  'locate',
-  'archive',
-  'move',
-  'moveTo',
+  'cell.assignVariant',
+  'cell.removeAssignment',
+  'cell.clearCustomText',
+  'row.hide',
+  'row.restore',
+  'row.move',
+  'heading.deleteHeading',
+  'heading.changeLevel',
+  'heading.shiftBranch',
+  'heading.move',
+  'header.assignAllVisible',
+  'header.clearColumn',
+  'header.locate',
+  'header.archive',
+  'header.move',
+  'header.moveTo',
 ])
 
 describe('createMatrixActions (the shape)', () => {
@@ -133,7 +139,7 @@ describe('createMatrixActions (the shape)', () => {
     const actions = createMatrixActions()
     for (const section of Object.keys(SECTIONS) as (keyof MatrixActions)[]) {
       for (const action of SECTIONS[section]) {
-        if (WIRED_ACTIONS.has(action)) continue
+        if (WIRED_ACTIONS.has(`${section}.${action}`)) continue
         const method = actions[section][action as keyof (typeof actions)[typeof section]]
         expect(() => (method as (...args: unknown[]) => void)(idArgs(section, action))).toThrow(
           `MatrixActions.${section}.${action}`,
@@ -362,7 +368,7 @@ describe('the wired cell custom pair (T-188, D-355 reading 3)', () => {
     // throws at it again. (The provider-throw arm is the previous
     // test's own — not duplicated here, the round-1 P3-6 disposition;
     // the constant self-check is the landed D-341 idiom.)
-    expect(WIRED_ACTIONS.has('clearCustomText')).toBe(true)
+    expect(WIRED_ACTIONS.has('cell.clearCustomText')).toBe(true)
   })
 })
 
@@ -497,8 +503,8 @@ describe('the wired header D-09 pair (T-177, D-360) sends through the projects s
     // stay in the wired set the loudness walk skips, or the walk
     // throws at them again. (The constant self-check is the landed
     // D-341 idiom.)
-    expect(WIRED_ACTIONS.has('locate')).toBe(true)
-    expect(WIRED_ACTIONS.has('archive')).toBe(true)
+    expect(WIRED_ACTIONS.has('header.locate')).toBe(true)
+    expect(WIRED_ACTIONS.has('header.archive')).toBe(true)
   })
 })
 
@@ -628,8 +634,8 @@ describe('the wired header column-order pair (T-179, D-366) sends through the pr
     // the wired set the loudness walk skips, or the walk throws at
     // them again. (The constant self-check is the landed D-341
     // idiom.)
-    expect(WIRED_ACTIONS.has('move')).toBe(true)
-    expect(WIRED_ACTIONS.has('moveTo')).toBe(true)
+    expect(WIRED_ACTIONS.has('header.move')).toBe(true)
+    expect(WIRED_ACTIONS.has('header.moveTo')).toBe(true)
   })
 })
 
@@ -724,9 +730,63 @@ describe('the wired heading actions send through the library store', () => {
     // contract their comment describes — the three heading actions
     // must stay in the wired set the loudness walk skips, or the
     // walk throws at them again.
-    expect(WIRED_ACTIONS.has('deleteHeading')).toBe(true)
-    expect(WIRED_ACTIONS.has('changeLevel')).toBe(true)
-    expect(WIRED_ACTIONS.has('shiftBranch')).toBe(true)
+    expect(WIRED_ACTIONS.has('heading.deleteHeading')).toBe(true)
+    expect(WIRED_ACTIONS.has('heading.changeLevel')).toBe(true)
+    expect(WIRED_ACTIONS.has('heading.shiftBranch')).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The rows' drag move pair (T-198, §7.10 items_move, D-398 reading 5):
+// row.move/heading.move send through the store's moveItems — the
+// semantic MoveTarget rides as-is, and the answer is the FULL
+// WriteOutcome PASSED THROUGH (the one deviation from the family's
+// fire-and-forget posture: the grid's drop dispatch shows the refusal,
+// so this pair does not discard the envelope).
+// ---------------------------------------------------------------------------
+
+describe('the wired drag move pair sends through the library store (T-198)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('heading.move → moveItems(headingId, target) — the target rides as-is', async () => {
+    const store = useLibraryStore()
+    const outcome = { ok: true as const }
+    const spy = vi.spyOn(store, 'moveItems').mockResolvedValue(outcome)
+    const actions = createMatrixActions()
+    await expect(actions.heading.move('heading-9', { mode: 'root' })).resolves.toBe(outcome)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['heading-9', { mode: 'root' }])
+  })
+
+  it('row.move → moveItems(instructionId, target) — the target rides as-is', async () => {
+    const store = useLibraryStore()
+    const outcome = { ok: true as const }
+    const spy = vi.spyOn(store, 'moveItems').mockResolvedValue(outcome)
+    const actions = createMatrixActions()
+    await expect(
+      actions.row.move('instruction-9', { mode: 'after_item', id: 'row-2' }),
+    ).resolves.toBe(outcome)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['instruction-9', { mode: 'after_item', id: 'row-2' }])
+  })
+
+  it('the answer is the FULL WriteOutcome — a wire refusal is not discarded (the caller shows it)', async () => {
+    const store = useLibraryStore()
+    const envelope = mockAppError('E_VALIDATION', 'errors.validation')
+    const refused = { ok: false as const, error: envelope }
+    vi.spyOn(store, 'moveItems').mockResolvedValue(refused)
+    const actions = createMatrixActions()
+    await expect(actions.heading.move('heading-9', { mode: 'root' })).resolves.toBe(refused)
+  })
+
+  it('the pair sits in the section-scoped skip list — the restored-stub drift pins', () => {
+    // Section-scoped keys (the round-1 P2-2): a flat 'move' pin would
+    // be satisfied by header.move alone — the pair names its own
+    // sections.
+    expect(WIRED_ACTIONS.has('row.move')).toBe(true)
+    expect(WIRED_ACTIONS.has('heading.move')).toBe(true)
   })
 })
 

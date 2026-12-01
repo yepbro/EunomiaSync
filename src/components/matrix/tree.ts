@@ -293,6 +293,23 @@ export const headingSectionsWithItems = (rows: readonly LibraryRow[]): ReadonlyS
  */
 export type HeadingBranchLevelBounds = { readonly min: number; readonly max: number }
 
+/**
+ * The row's served identity — the optional DB-002 id fact (T-196's
+ * `id?` posture, D-341) read off either row kind. The grid's row props
+ * are the seed's structural shapes (`LibraryRow` carries no `id`), so
+ * the read goes through the tree shapes that DECLARE the fact
+ * (`MatrixHeadingTree`/`MatrixInstructionTree` — the conversion
+ * mapping's rows carry it verbatim; the seed rows omit it and every
+ * consumer answers `undefined`). One cast, one place: this module owns
+ * the row shapes, and the two consumers reading a `LibraryRow`'s
+ * identity through it are the grid (the drag gate's class) and the
+ * drag (`row-drag.ts`); the row fragments read their OWN narrowed
+ * prop's `id` directly — their prop types already declare the fact
+ * (the round-1 P3-3's exact claim).
+ */
+export const matrixRowId = (row: LibraryRow): string | undefined =>
+  row.kind === 'heading' ? (row as MatrixHeadingTree).id : (row as MatrixInstructionTree).id
+
 export const headingBranchLevelBounds = (
   rows: readonly LibraryRow[],
 ): ReadonlyMap<LibraryRow, HeadingBranchLevelBounds> => {

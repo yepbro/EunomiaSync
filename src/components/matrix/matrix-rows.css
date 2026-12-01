@@ -9,8 +9,11 @@
  * no skip case). T-171 adds the instruction row's own LIB-001 facts
  * (the creation/change dates, the project chips — the mock-up shows
  * neither; the spec wins) as the shrinkable .row-facts line that
- * clips inside the pinned strip. Rendered by MatrixHeadingRow.vue /
- * MatrixInstructionRow.vue.
+ * clips inside the pinned strip. T-198 adds the rows' drag
+ * affordances (the grab cursor on the served rows' name cells and the
+ * sortablejs drag classes — D-398 reading 2). Rendered by
+ * MatrixHeadingRow.vue / MatrixInstructionRow.vue; the drag mechanics
+ * live in row-drag.ts.
  */
 
 /* ----- Tree rows: headings (MAIN-015…023: nesting via indents) ---------- */
@@ -278,4 +281,32 @@
 #instruction-header .hbtn {
   margin-inline-start: 4px;
   vertical-align: middle;
+}
+
+/* ----- The rows' drag affordances (T-198, LIB-003/004, D-398
+   reading 2): sortablejs toggles these classes on the dragged row —
+   the reference shows no drag styles (the mock-up has no drag case;
+   the spec wins), so the treatment is the family's own: the grab
+   cursor marks the draggable rows' name cells (the handle — the
+   project cells are assignment controls), the drag dims the source.
+   The handle class is the row fragments' own `.c-name`; row-drag.ts's
+   ROW_DRAG_HANDLE constant is the one cross-module contract naming it
+   (the round-1 P3-4) — a rename in the fragments must move that
+   constant and this rule together.
+   All theme-token rules — no state-specific colors, both themes and
+   the motion gate need no rules here. The ghost class also keeps the
+   row's own opacity so the snap-back (sort: false) reads as "the row
+   never left". */
+
+.row-draggable .c-name {
+  cursor: grab;
+}
+
+.row-drag-ghost,
+.row-drag-chosen {
+  opacity: 0.5;
+}
+
+.row-dragging {
+  cursor: grabbing;
 }

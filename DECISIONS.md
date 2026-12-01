@@ -64901,6 +64901,240 @@ decline), every finding dispositioned (round 1: 6/6 TAKEN; round 2:
 3/3 TAKEN, the P2's family bounded by the recorded precision
 argument). (T-440, D-397 — the record is closed.)
 
+### D-398 — T-198: the library rows' drag-and-drop rides sortablejs with `sort: false` and coordinate-resolved drop sites, the four LIB-032 outcomes planned pre-send from the full row list, and the refusal renders through the ONE house alert — 2026-12-01
+
+Problem: LIB-003/004 (order changed by drag-and-drop and saved right
+away), LIB-032/034/MAIN-018/019 (the four drop outcomes, the ALG-060
+self-drop block, the ALG-062 whole-branch auto-leveling with the 2–6
+refusal) had no UI. The card fixes the library as sortablejs; the AC
+fixes the testable surface (a correct `items_move` target, an invalid
+target refused before the call, the auto-shift verified after a drop
+on a heading and on the header, the out-of-2–6 refusal shown). Five
+readings were open; taken before the code:
+
+1. **sortablejs, per the owner ruling; the native-DnD precedent is
+   not the rule here.** The matrix already carries a native
+   drag-and-drop precedent (column-drag.ts, T-179/D-366) — the card
+   overrides it for the rows: the card's own title names sortablejs
+   and the brief's zone list mandates the install (rule 9's owner
+   ruling = the card + the brief). sortablejs 1.15.7 (MIT; verified
+   against the installed sources, `modular/sortable.esm.js` — the
+   build `import Sortable from 'sortablejs'` resolves): the AutoScroll
+   plugin mounts globally with `scroll: true` (needed to reach rows
+   outside the virtual window on the L set); `onEnd`'s event carries
+   `originalEvent` (line 801) whose clientX/clientY (touch:
+   `changedTouches[0]`) locate the drop; the fallback clone gets
+   `pointer-events: none` (line 1549) so `document.elementFromPoint`
+   hit-testing is not blocked by the drag image — the same technique
+   sortable's own `drop()` helper uses (line 2629).
+2. **`sort: false` + coordinate-resolved drop sites — the
+   virtualization compatibility answer.** sortablejs's inline
+   insertion model (reordering DOM nodes, index bookkeeping) is
+   hostile to the virtualized grid twice over: the rows are
+   absolutely positioned (insertion previews would misplace them),
+   the DOM list is the virtualizer's window (a sortable reorder
+   fights Vue's keyed patch), and — decisive — the semantic outcomes
+   do not map to insertion gaps at all (an instruction dropped ON a
+   heading goes to that section's END, which is a different row than
+   the insertion point). The instance therefore runs `sort: false`
+   (verified: `canSort = options.sort`, line 1632 — insertions inside
+   the list are refused, the dragged element never leaves Vue's
+   control, the snap-back is free) and the drop target resolves from
+   the drop coordinates through `document.elementFromPoint`, hidden
+   artifacts notwithstanding: the element walks up to the row
+   (`[role="row"]` → `aria-rowindex` − 2 → the grid's `visibleRows`,
+   the exact resolution law the grid's focusin/click handlers already
+   use) or to the library column header (`#instruction-header`). The
+   drag carries IDS, never indices (the D-366 reading-5 rule); the
+   move is planned against the FULL `props.rows` list (the T-197
+   discipline: tree facts from the full list, never the
+   search/collapse window). The mid-drag unmount edge (auto-scroll
+   slides the dragged row out of the virtual window; Vue unmounts the
+   element sortable holds) was traced through the native-drag drop
+   path: nothing re-appends the detached node, `onEnd` still fires,
+   and the state truth is the store's gated reload — the drop either
+   lands through the reload or silently snaps back; no stale DOM node
+   is ever re-inserted. The grid rows carry the served id as an
+   OPTIONAL fact (tree.ts's `matrixRowId`, the T-171 posture): only
+   rows carrying it get the `row-draggable` class and are sortable
+   items, so the seed world (App.vue still feeds the demo rows, the
+   conversion card's seam unfed) renders zero draggable rows — the
+   D-334 unfed-seam posture, verbatim.
+3. **The plan runs BEFORE the send — the four outcomes, the self-drop
+   block and the ALG-062 bounds are pre-send facts.** row-drag.ts's
+   `planRowMove(rows, draggedId, site)` returns the semantic
+   `MoveTarget` (bindings.ts:3365 — `{ after_item | into_heading |
+root }`, the REAL contract, T-330/D-191) or refuses: an
+   instruction dropped on an instruction row → `after_item` (the
+   self-row arm blocked — the wire's identity no-op never takes the
+   round trip); an instruction on a heading → `into_heading`; a
+   section on a heading → `into_heading` unless the target heading is
+   the dragged branch's own root or descendant (the ALG-060 range
+   walk — the branch ends before the next same-or-shallower heading);
+   a section on the library column header → `root`. Everything else
+   (a section on an instruction row, an instruction on the header) is
+   not one of LIB-032's four outcomes and refuses as `invalid-target`.
+   The ALG-062 alignment is VERIFIED, never applied, client-side: the
+   branch's depth bounds come from tree.ts's
+   `headingBranchLevelBounds` (T-197's walk, over the full list), the
+   target's depth + 1 (or 0 for the header) fixes the branch root's
+   new depth, the same delta moves every branch heading, and any new
+   depth outside 0–4 (levels 2–6) refuses pre-send with
+   `level-bounds`. The wire does the real shift (ALG-062 on the
+   backend, ALG-061's renumber) and the reload serves the truth — the
+   frontend computes the bounds only to refuse before the call (the
+   T-197 posture: the pre-send check is the seat, the backend's
+   E_VALIDATION the defensive backstop for stale data).
+4. **The refusal renders through the ONE house alert (AppErrorAlert,
+   T-143) — zero new catalog keys.** The grid holds a grid-local
+   `dragRefusal` ref and mounts `AppErrorAlert` over it (the
+   SyncPanel posture: the caller owns the wiring, the component is
+   pure). Two arms feed it: a backend refusal passes the store's
+   `WriteOutcome.error` envelope VERBATIM; a pre-send `level-bounds`
+   refusal composes the EXACT envelope the wire answers for this
+   rule — `E_VALIDATION` / `errors.validation` /
+   `{ field: 'heading_level', reason … }` / `details: null` — the
+   settings store's `EMPTY_CHANGES_ERROR` precedent (a pre-empted
+   refusal composed at the seam in the producer's own shape, its mock
+   twin pinned side by side); the params carry class-level facts
+   only, no user content (rule 8). Both arms render through the
+   catalog's existing `errors.*` texts — the brief's "check the
+   existing surfaces first" resolves to zero new keys. The alert
+   stands until the next drop attempt replaces or clears it (the
+   SyncPanel reading: the last refusal stands until the next
+   attempt); self-drop and invalid-target refusals stay SILENT — the
+   snap-back is the rejection feedback, and the AC's shown refusal is
+   the out-of-2–6 one.
+5. **The actions pair answers `Promise<WriteOutcome>` — the one
+   deliberate deviation from the fire-and-forget family posture.**
+   `row.move(instructionId, target)` and `heading.move(headingId,
+target)` send through the library store's `moveItems`
+   (`items_move` + the gated reload — the `deleteHeading` posture:
+   the command answers nothing and a move re-serves order, levels and
+   skip facts, no fold). The grid needs the envelope to feed the
+   alert, so this pair does NOT discard the outcome: the caller shows
+   the refusal (the AC), and the family's "no error region yet"
+   follow-up (the D-314 record) is satisfied for THIS pair by the
+   grid's alert. The store and its spec, the grid and tree.ts join
+   the edited set as the precedent-mandated carriers (the T-197/D-385
+   landing touched the same set for the same reason); the frozen
+   zones are untouched — Rust, `src/i18n/**`, App.vue and
+   app-dialogs.ts were not entered.
+
+Tests lead: the planner battery over hand-built rows (all four
+outcomes with the exact MoveTarget literals; instruction-self and
+branch-self blocks; section-on-row and instruction-on-header invalid;
+the ALG-062 refusals — a deep target pushing a level-6 descendant out
+of range, the sibling-closure arm, the header arm's always-legal
+shift), the composed refusal-envelope shape pin (the exact wire
+shape), the sortable factory's options pin (sort:false, animation 0,
+handle/filter/preventOnFilter:false, draggable '.row-draggable') and
+destroy, the drop-site resolution over a fabricated DOM with a
+stubbed `elementFromPoint` (happy-dom has no layout), the grid
+dispatch battery through the mocked sortable's onEnd (spy actions:
+the exact `row.move`/`heading.move` args; the refusal envelope shown;
+the silent arms send nothing; the drag gate's class pin; the unmount
+teardown), the store battery against the REAL mock (`moveItems` sends
+the literal target and reloads; a refusal leaves the tree untouched),
+and the auto-shift AC through store + mock (a section dropped on a
+heading and on the header re-serves with the whole branch's levels
+shifted). Mutation battery M1–M10 (cp-snapshot/restore only,
+D-381's rule; each red at its named pin, restores cmp-verified): M1
+the ALG-060 pop-law `<=`→`<` (the follower test reddened — the walk
+swallowed the branch's closer), M2 the alignment delta's sign (the
+legal drops reddened alongside the refusals), M3 the ceiling
+`<= 4`→`<= 5` (exactly the sibling-closure arm reddened — the
+deep-target arm survives it, the two refusal fixtures pin different
+boundaries), M4 the `after_item` id swapped to the dragged id (the
+exact-target pins at all three boundaries reddened — the "правильный
+диапазон ломается" minimum), M5 both self-drop blocks removed (five
+tests reddened — the "недопустимая цель проходит" minimum), M6 the
+dispatch's kind split swapped (the pair assignments reddened), M7 the
+`level-bounds` show arm disabled (both AC refusal tests reddened), M8
+the store's gated reload dropped (the three order/level pins
+reddened), M9 the drag gate forced true (the class pin reddened), M10
+`sort: false`→`true` (the options pin reddened).
+
+Records the sortablejs ruling's source (reading 1) and the readings
+above; the follow-ups (keyboard-accessible drag reordering — outside
+this card's scope per the brief, and the manual-smoke rows for the
+drag flows) ride the report. (T-198, D-398 — the record is closed.)
+
+Round 1 (deepseek-v4.1-flash): no P0/P1; two P2s TAKEN — P2-1 (the
+library column header was never armed as a drop surface: sortable
+binds `dragover` on its container alone, so the browser refused drops
+over the header — the one surface LIB-032's fourth outcome names — and
+the `root` outcome hung on sortable's `dragend` fallback coordinates,
+which a runtime may zero): the grid now preventDefaults header
+dragovers exactly while a row drag is live (the factory's new
+`isDragging` fact, set at `onStart`, cleared at `onEnd`; a
+project-column or OS drag keeps the header's default refusal), with
+the arm's gate test; P2-2 (the new pair's store wiring was unpinned,
+and the Actions spec's flat `WIRED_ACTIONS` skip list was silently
+disabled by the `move` name collision with `header.move`): the skip
+list is SECTION-SCOPED now (`section.action` keys — a scoped key
+skips exactly the one method it names, the comment's uniqueness claim
+corrected), and the pair's wiring battery landed (the exact
+`moveItems` args, the FULL WriteOutcome pass-through — the
+not-discarded envelope pinned, the scoped membership pins). M11–M13
+mutation-pin the fixes (the arm removed → the gate test red; the
+dispatch fed `visibleRows` instead of `props.rows` → the new full-list
+pin red — a collapsed branch's level-6 leaf leaves the window while
+its bounds still refuse; the pair's outcome discarded → the
+pass-through pin red). P3s TAKEN: P3-1 (the planner's doc comment
+still described the pre-fix instruction arms — reworded), P3-2 (the
+.d.ts line citations re-verified against the installed source — sort
+1066, handle 1069, draggable 1070, classes 1081–1083, filter 1085,
+preventOnFilter 1086, animation 1087, destroy 2148 — and `onStart`
+joined the declared surface), P3-3 (tree.ts's identity comment
+narrowed — the fragments read their own prop's `id`), P3-4 (the
+handle class contract is now a named constant, `ROW_DRAG_HANDLE`, the
+spec pins it against the rendered markup), P3-5 (the full-list
+discipline pinned by the collapse test). P3-6/P3-7 RECORDED for the
+freeze owner (docs/ frozen this window, the D-385 posture): spec.md's
+stack row says "sortablejs (Vue wrapper)" — the card uses the CORE
+library (the row's re-truing rides the freeze owner; D-398 reading 2
+is the deviation record), and manual-smoke S3a's "no UI yet" sentence
+is stale in both halves (the level UI landed in T-197, the drag
+mechanics here; the rows unfed until the T-212 conversion) — the
+smoke rows (drag image, Escape cancel, the header drop's real-pointer
+check) ride the report's follow-ups. P3-8 DECLINED (the generic
+E_VALIDATION copy for the shown refusal): D-398 reading 4 chose zero
+new catalog keys, the presentation is identical to every other
+E_VALIDATION surface in the app (the HeadingDialog region shows the
+same generic title), and a dedicated `heading_level` key is the
+follow-up's move across ALL such surfaces at once — not one surface's
+special case.
+
+Round 2 (hy4-flash TIMED OUT at 3600 s mid-exploration — no report;
+the chain's fallback took the round) — glm-5.3#max: no P0/P1; the
+round-1 fixes verified sound against the installed sources (the
+header arm's document-level `drop` path, the scoped skip list skipping
+exactly the 16 wired methods, M1–M13's pins each traced), the
+acceptance criteria re-verified, the test audit clean (no weakening;
+`store.spec.ts` pure additions; `actions.spec.ts`'s deletions are the
+flat→scoped key rewrites). TAKEN: P2-1 (a canceled drag still
+dispatched the move — sortable routes BOTH the accepted `drop` and
+the canceled `dragend` into the same `_onDrop`
+(`handleEvent`, sortable.esm.js 2048–2053) and dispatches `end` with
+that native event, whose coordinates a Chromium-class runtime (Tauri's
+WebView2) reports as the live pointer position — an Escape over a
+valid row would land the write): the onEnd gates on the original
+event's type now — the `dragend`/`pointercancel`/`touchcancel` class
+returns before any resolution, the accepted arms (the native `drop`,
+the fallback paths' pointerup/touchend/mouseup) dispatch as before;
+the spec arm drives all three cancel types to no-dispatch and the
+`drop` type to a dispatch (the contrast arm), mutation-pinned (M14:
+the gate removed → the cancel test red). TAKEN: P3-1 (the legal-drop
+fixture's comment said "the leaf at level 4"; the arithmetic gives
+depth 4 = level 6, the exact ceiling — corrected). UPHELD: the
+round-1 recorded dispositions (the frozen-docs pair and the generic
+E_VALIDATION copy) re-verified sound. The reviewer's environment
+notes (worker-teardown timeouts on their overlapping full runs, every
+file green in isolation; the pre-existing bare-mount inject warning
+from T-173's idiom) are not commit facts — the card's own full runs
+passed clean twice.
+
 ### D-399 — the owner's ruling on the "T-212" numbering collision: the issued number stays with the closed About-window card (D-326), the matrix conversion never carried a number and takes a fresh one at its card's creation, the conversion-meaning mentions stand as recorded anticipations, and the re-pointing rides the conversion card's own readings (no advance sweep) — 2026-12-01
 
 **The collision** (reported by D-344; the owner ruled it 2026-11-30,

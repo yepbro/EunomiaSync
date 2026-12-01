@@ -17,7 +17,9 @@
 // (`openCustomEditor`/`clearCustomText`) with T-188 (D-355), the
 // header's D-09 pair (`locate`/`archive`) with T-177 (D-360), the
 // header's column-order pair (`move`/`moveTo`) with T-179 (D-366),
-// and the row's editor entry (`row.openEditor`) with T-187.
+// the row's editor entry (`row.openEditor`) with T-187, and the
+// rows' drag move pair (`row.move`/`heading.move` — `items_move`
+// behind both) with T-198 (D-398).
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -34,9 +36,10 @@
 // durable references (specs, dialogs, rulings).
 
 import { inject, type InjectionKey } from 'vue'
-import { useLibraryStore } from '../library/store'
+import { useLibraryStore, type WriteOutcome } from '../library/store'
 import { useProjectsStore } from '../projects/store'
 import { reorderedActiveIds, type ColumnDropSide } from '../projects/reorder'
+import type { MoveTarget } from '../../ipc/contract'
 import type { Dialogs } from '../../components/ui/useDialogs'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
 
@@ -136,6 +139,19 @@ export interface MatrixRowActions {
   restore(instructionId: string): Promise<void>
   /** Opens "Assign to projects…" for the row (§7.4, scenario S6). */
   assignToProjects(instructionId: string): void
+  /**
+   * Moves the instruction to a semantic drop target (§7.10
+   * `items_move`, LIB-003/032; T-198, D-398 reading 5): the drag's
+   * `after_item` arm — the row the instruction was dropped on —
+   * planned pre-send by row-drag.ts (the drop's seat; the backend's
+   * E_VALIDATION the stale-data backstop). The one deliberate
+   * deviation from the family's fire-and-forget posture: the answer
+   * is the full WriteOutcome, because the CALLER shows the refusal —
+   * the grid's AppErrorAlert (the AC's "the out-of-2–6 refusal is
+   * shown"; this arm can still meet a stale-data envelope from the
+   * wire). The store reloads on success (the move re-serves order).
+   */
+  move(instructionId: string, target: MoveTarget): Promise<WriteOutcome>
 }
 
 /**
@@ -184,6 +200,21 @@ export interface MatrixHeadingActions {
    * E_VALIDATION only stale.
    */
   shiftBranch(headingId: string, delta: -1 | 1): Promise<void>
+  /**
+   * Moves the heading's WHOLE ALG-060 branch to a semantic drop
+   * target (§7.10 `items_move`, LIB-032/034, MAIN-018/019; T-198,
+   * D-398 reading 5): the drag's `into_heading` (the last child of
+   * the target — the wire aligns every branch level to the target
+   * level + 1 through ALG-062) and `root` (the first root section —
+   * aligned to level 2) arms, planned pre-send by row-drag.ts (the
+   * ALG-060 self-range block and the ALG-062 2–6 bounds are the
+   * caller's seat; the backend's E_VALIDATION the stale-data
+   * backstop). The same WriteOutcome-answer deviation as `row.move`:
+   * the caller shows the refusal (the grid's AppErrorAlert). The
+   * store reloads on success — the move re-serves order, levels and
+   * the LIB-032 skip facts.
+   */
+  move(headingId: string, target: MoveTarget): Promise<WriteOutcome>
 }
 
 /** The header's actions: the column's own surfaces, D-09's pair included. */
@@ -421,6 +452,16 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
         useLibraryStore()
           .restoreInstruction(instructionId)
           .then(() => undefined),
+      // The row's move send (T-198, LIB-003/032, D-398 reading 5):
+      // items_move right away — the drop's CONFIRMATION does not
+      // exist (the drag gesture itself is the intent; a move keeps
+      // every record, the rename/move class of NFR-021). The store
+      // resolves lazily at fire time (the shape contract's bare-mount
+      // posture) and answers the FULL WriteOutcome — the grid's drop
+      // dispatch shows the refusal envelope (the AC's shown refusal;
+      // the one deviation from the fire-and-forget family posture,
+      // documented on the interface above).
+      move: (instructionId, target) => useLibraryStore().moveItems(instructionId, target),
       assignToProjects: () => stub('row.assignToProjects'),
     },
     heading: {
@@ -456,6 +497,15 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
         useLibraryStore()
           .shiftHeadingBranch(headingId, delta)
           .then(() => undefined),
+      // The heading branch's move send (T-198, LIB-032/034,
+      // MAIN-018/019, D-398 reading 5): items_move with the semantic
+      // target — the wire resolves the insertion gap, moves the whole
+      // ALG-060 branch and runs the ALG-062 alignment inside its own
+      // transaction; the command answers nothing and the state update
+      // is the store's gated reload. No confirmation (the drag is the
+      // intent; a move keeps every record). The FULL WriteOutcome
+      // answer — the grid shows the refusal (row.move's posture).
+      move: (headingId, target) => useLibraryStore().moveItems(headingId, target),
     },
     header: {
       openSettings: () => stub('header.openSettings'),
