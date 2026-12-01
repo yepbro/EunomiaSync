@@ -64689,3 +64689,125 @@ file zone). P3-3 TAKEN: the commit carries three files. Fixes amended
 into the single task commit.
 
 (T-449, D-400 — the record is closed.)
+
+### D-401 — T-281: the projects store re-reads `projects_list` when the `state://file-changed` listener registers — D-144's round-1 P3-5 window closed — 2026-12-01
+
+Problem: D-144's round-1 P3-5 (recorded): the `projects_list` column
+carrier fixes cold-start only for reads that happen after the first
+watch pass, and Tauri does not replay events emitted before the
+frontend registers its listener — a §5.7 verdict recorded between the
+store's last load and the `watchFileChanges` registration would keep
+the column's stale marking until some NEXT event. The card's brief:
+re-read `projects_list` at listener registration (MAIN-028's UI card
+owns the wiring; the store owns the subscription seam).
+
+Solution — the registration re-read lives in the store:
+
+- _`watchFileChanges` subscribes, then re-reads._ The store is where
+  the subscription seam already lives (the options idiom, D-298's
+  recorded consumer shape) and where the load/buffering machinery
+  keeps the invariants — a re-read at the future wiring card would
+  leave the register-before-read order unenforced for every caller.
+  The registration is one operation: the listener is live BEFORE the
+  read starts (the header's SUBSCRIBE-BEFORE-LOAD invariant, enforced
+  by construction — a diff emitted during the registration read
+  buffers and replays over the installed snapshot), and the guard
+  (the unsubscribe handle) is held across the whole region, the
+  `await` included (rule 7).
+- _Awaited, not fire-and-forget._ `watchFileChanges` returns the
+  read's promise: a caller that awaits it knows the fresh verdicts
+  are in (the MAIN-028 wiring's first-paint claim rests on the
+  resolve), and the tests stay deterministic — no flush choreography,
+  the D-319/D-393 flake class stays out. `load()` itself never throws
+  a wire failure (the envelope posture); a mapper throw propagates
+  loudly WITH the subscription already live (a contract bug is never
+  disguised, and the listener is not lost to it).
+- _Only the file-changed family re-reads._ `watchAvailability` keeps
+  its passive shape: the D-144 window is the watch cache's recorded
+  §5.7 verdicts, while every `projects_list` read re-probes
+  availability fresh at command time — and the registration re-read
+  is such a read, so it refreshes BOTH families' columns anyway (one
+  read serves the whole column list). The signature change (void →
+  Promise<void>) has exactly one consumer today (the store spec); the
+  wiring card does not exist yet.
+- _Overlap is the generation gate's._ A re-read racing the startup
+  probe or a prior registration collapses by the documented
+  generation rule (only the newest read installs and drains the
+  buffers). No skip-if-loading state is added — one more superseded
+  read costs less than a second truth about when re-reading happens.
+- _Failure posture is `load`'s own._ A failed re-read records the
+  §7.10 envelope, keeps the last good list, and the subscription
+  stays live (a later event still folds) — the stale marking
+  survives until the next anchor, honestly, exactly like any failed
+  load.
+
+Tests: the falsifiable pin (the world's verdict flag moves silently —
+no event, no cache write — after the store's last load; the
+registration re-read surfaces the marking with NO event delivered;
+mutation: the re-read removed → the pin red), and the three
+mid-flight pins re-anchored on the registration's own read (a diff
+during the registration read replays over the installed list; the
+overlapping-reads gate — the registration read is the superseded #1;
+a failed registration read replays the buffer over the kept list and
+the listener survives it). The synchronous-seam tests await the
+registration (the async signature). Mutation checks red-then-green:
+M1 the re-read call dropped → the silent-verdict pin red; M2 the
+registration moved after the read (read-then-subscribe) → the
+mid-flight pins red (the diff hits no listener and is lost to the
+install).
+
+Honest boundaries: the re-read reports the watch cache's LAST
+RECORDED verdicts — a pass landing right after the registration read
+still needs its event (the reconciliation rule: the read corrects,
+the event updates, D-144). The re-read narrows the window to
+"recorded before the registration read's snapshot" — the narrowest a
+read can serve. The pre-registration AVAILABILITY window (a folder
+died before the availability listener registered) is closed by the
+same token whenever the wiring subscribes both families; the
+availability family alone still wants SUBSCRIBE BEFORE THE FIRST
+LOAD — the wiring card's documented order, unchanged.
+
+Follow-ups for the board: the MAIN-028 UI wiring card calls
+`await projectsStore.watchFileChanges(ipc.events.stateFileChanged.on)`
+— the store's contract now carries the fresh verdicts on resolve.
+
+Round-1 review addendum (D-401, same task; report
+`.opencode/reviews/t281-r1.md` with the reviewer's own report beside it
+(`t281-review.md`), deepseek-v4.1-flash — verdict approve-with-fixes:
+0×P0, 0×P1, 1×P2, 2×P3): findings processed here —
+
+- P2-1 (taken): this record's parenthetical "only the newest read
+  installs and drains the buffers" was false about the code it
+  recorded — `load()` installed unconditionally (the generation gate
+  covered the drain alone), so in the REVERSE resolution order (the
+  newest read settling first, the superseded one last — nothing
+  forbids it for two independent invokes) the stale snapshot landed
+  after the fresh install and buried it with the just-drained diffs.
+  The new unconditional registration read made the overlap routine,
+  and the archived sibling (`loadArchived`) already gated both arms.
+  Fixed by mirroring `loadArchived` in `load()`: the install AND the
+  failure record are generation-gated now (a superseded read records
+  nothing), `load`'s doc states the rule, and the reverse-order pin
+  (A's wire answer materialized at call time — genuinely stale; B
+  settles first; A lands last; the marking must stand) is red without
+  the gate. The shape was pre-existing (any `load()` pair raced it);
+  the registration read only made it routine — the record now tells
+  the truth about the gate it names.
+- P3-1 (taken): the failed-registration-read test's "the listener
+  survived" claim was unasserted — the buffered drain folds whether
+  or not a subscription is live — so the test now delivers one
+  POST-failure diff and asserts the fold (`file_deleted` →
+  'deleted'); a registration that dropped the listener on the failure
+  path is red.
+- P3-2 (taken as wording): the header's "the app passes the facade's
+  `ipc.events` accessors" named wiring that does not exist yet
+  (App.vue's `load()` is the only store consumer today) beside the
+  re-trued facade claim, and the `AvailabilityEvents` doc still said
+  "the facade's `ipc.events` line tomorrow" — both now say the
+  MAIN-028 wiring card passes the landed facade's accessors.
+
+Mutation checks (red-then-green): the P2-1 pin with the install gate
+dropped — A's stale clean snapshot lands last, the marking reads 'ok',
+pin red; the P3-1 delivery with the registration moved after the read
+(the listener never live before the failure) — the post-failure
+delivery folds nothing, pin red.

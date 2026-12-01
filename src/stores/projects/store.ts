@@ -14,19 +14,24 @@
 // - Stamps leave only in display form, formatted by src/date inside the
 //   mapper; the raw DB-002 strings stay on the wire side.
 //
-// The events seam: `src/ipc` serves commands only today — one
-// `ipc.events` serving both backends is the facade task's recorded line
-// (the D-112 follow-up). The store therefore takes each subscription as
-// a parameter (`watchAvailability`, `watchFileChanges`): the app passes
-// the real-backend seam once the facade lands it, and the tests pass
-// the mock bus's accessors (`mockEvents.stateProjectAvailability`,
-// `mockEvents.stateFileChanged`) — the same payload types either way.
+// The events seam: the store takes each subscription as a parameter
+// (`watchAvailability`, `watchFileChanges`): the MAIN-028 wiring card
+// passes the facade's `ipc.events` accessors (`src/ipc/events`,
+// T-417/D-373 — serving both backends), and the tests pass the mock
+// bus's accessors
+// (`mockEvents.stateProjectAvailability`, `mockEvents.stateFileChanged`)
+// — the same payload types either way.
 // The wiring order the facade card must keep: SUBSCRIBE BEFORE THE
 // FIRST LOAD — neither event family re-emits on unchanged (D-112;
 // D-298's diff contract), so a diff landing between the read's
-// snapshot and the subscription would be lost, not replayed. The
-// buffering below covers only the window AFTER `watchX` and while a
-// read is in flight. The store itself imports no bindings and no mock
+// snapshot and the subscription would be lost, not replayed. SINCE
+// T-281 (D-401) the file-changed registration also RE-READS the
+// columns (D-144's round-1 P3-5: events emitted before the listener
+// registered are not replayed by Tauri), so that family reconciles
+// its own pre-registration window; the availability subscription
+// still wants the subscribe-before-load order. The buffering below
+// covers only the window AFTER `watchX` and while a read is in
+// flight. The store itself imports no bindings and no mock
 // module (the mock layer must stay out of the production bundle).
 //
 // Failure posture: a failed `projects_list` keeps the last good list
@@ -62,7 +67,8 @@ import type { ArchivedRow, ProjectColumn } from './types'
 /**
  * The `state://project-availability` subscription, as the store
  * consumes it — the minimal shape both backends can provide (the mock
- * bus's accessor today, the facade's `ipc.events` line tomorrow).
+ * bus's accessor in the tests, the facade's `ipc.events` accessor in
+ * the app wiring — T-417/D-373 landed; the wiring card passes it).
  * `onAvailabilityChange` returns the unsubscribe handle.
  */
 export type AvailabilityEvents = {
@@ -176,11 +182,15 @@ export const useProjectsStore = defineStore('projects', () => {
    * post-read window needs the replay, and neither event re-emits on
    * unchanged, so a lost diff would otherwise stick). The replay runs
    * even on a failed read, over the kept list. Overlapping reads are
-   * the generation-gated case: a read is superseded by any later start,
-   * only the newest generation drains the buffers and drops `loading`,
-   * so a diff is never folded into a superseded snapshot for the newer
-   * install to bury. A mapper throw is a contract bug: it propagates
-   * loudly, never disguised as a read failure.
+   * the generation-gated case (the archived read's rule, `loadArchived`,
+   * mirrored here since the T-281 review's P2-1): a read is superseded
+   * by any later start, and only the newest generation installs its
+   * answer, drains the buffers and drops `loading` — a superseded read
+   * records nothing (its failure included), so a stale snapshot cannot
+   * land last and bury a fresh install, and a diff is never folded into
+   * a superseded snapshot for the newer install to bury. A mapper throw
+   * is a contract bug: it propagates loudly, never disguised as a read
+   * failure.
    */
   async function load(): Promise<void> {
     loading = true
@@ -190,10 +200,12 @@ export const useProjectsStore = defineStore('projects', () => {
       try {
         entries = await ipc.commands.projectsList(null)
       } catch (caught: unknown) {
+        if (generation !== loadGeneration) return
         loadError.value = asAppErrorWire(caught)
         loadFailed.value = true
         return
       }
+      if (generation !== loadGeneration) return
       columns.value = toProjectList(entries)
       loadError.value = null
       loadFailed.value = false
@@ -480,12 +492,29 @@ export const useProjectsStore = defineStore('projects', () => {
 
   /**
    * Subscribes the store to the file-changed event through the given
-   * seam. A second call replaces the previous subscription (the old
-   * handle is stopped first — one listener at a time).
+   * seam, then RE-READS the columns (T-281/D-401 — D-144's round-1
+   * P3-5): Tauri does not replay events emitted before the listener
+   * registered, so a §5.7 verdict recorded after this store's last
+   * load would keep its stale marking until some NEXT event — the
+   * registration's own `load()` reconciles everything recorded before
+   * its snapshot. The order inside is the wiring invariant made
+   * local: the listener is live BEFORE the read starts (a diff
+   * emitted during the registration read buffers and replays over the
+   * installed snapshot — see `load`), and the unsubscribe guard is
+   * held across the whole region, the `await` included (rule 7 —
+   * `stopFileChangesWatching` releases it, idempotently). The promise
+   * resolves with the fresh verdicts installed (`load`'s failure
+   * posture: the envelope recorded, the last good list kept, the
+   * subscription still live); a mapper throw propagates loudly with
+   * the subscription already live (a contract bug is never disguised).
+   * A second call replaces the previous subscription (the old handle
+   * is stopped first — one listener at a time) and re-reads again;
+   * overlapping reads collapse by the generation gate (`load`).
    */
-  function watchFileChanges(events: FileChangedEvents): void {
+  async function watchFileChanges(events: FileChangedEvents): Promise<void> {
     stopFileChangesWatching()
     fileChangeUnlisten = events.onFileChanged((payload) => applyFileChange(payload))
+    await load()
   }
 
   /** Stops the file-changed subscription (idempotent). */

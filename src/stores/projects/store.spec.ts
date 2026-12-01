@@ -3,7 +3,7 @@
 // (vite.config.ts's env), so `ipc.commands` IS the mock here; the two
 // event subscriptions (availability, and T-178's file-changed) are
 // driven through the mock bus's accessors — the same payload types the
-// facade's future `ipc.events` seam will carry — plus a hand-rolled
+// facade's `ipc.events` seam carries (T-417/D-373) — plus a hand-rolled
 // bus for the unsubscribe semantics.
 //
 // The oracles: the mock world's rows (the tests set the verdict facts
@@ -344,7 +344,7 @@ describe('useProjectsStore.applyAvailability (the D-112 fold)', () => {
 })
 
 describe('useProjectsStore.watchAvailability (the subscription seam)', () => {
-  /** A minimal controllable bus standing in for the future ipc.events. */
+  /** A minimal controllable bus standing in for the facade's ipc.events. */
   function fakeBus(): AvailabilityEvents & {
     emit: (payload: ProjectAvailabilityEventWire) => void
   } {
@@ -557,7 +557,7 @@ describe('useProjectsStore.applyFileChange (the §5.7 fold)', () => {
 })
 
 describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
-  /** A minimal controllable bus standing in for the future ipc.events. */
+  /** A minimal controllable bus standing in for the facade's ipc.events. */
   function fakeBus(): FileChangedEvents & {
     emit: (payload: FileChangedEventWire) => void
   } {
@@ -573,12 +573,33 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     }
   }
 
+  it('re-reads projects_list at registration — a verdict recorded before the listener surfaces without any event (T-281/D-401)', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    await store.load()
+    const target = store.columns[0]
+    expect(store.byId.get(target.id)?.status).toBe('ok')
+    // The D-144 P3-5 window, stated in the mock twin: the backend
+    // records the verdict BEFORE the frontend registers — the world's
+    // row flag moves silently (no bus emission, no cache write; the
+    // event family cannot carry this fact to a listener that does not
+    // exist yet — Tauri does not replay).
+    activeRowsInOrder()[0].externalChanged = true
+    // The registration reconciles: the re-read carries the fresh
+    // verdict — the marking surfaces WITHOUT any event delivered.
+    await store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    expect(store.byId.get(target.id)?.status).toBe('external')
+    expect(store.loadFailed).toBe(false)
+    expect(store.loadError).toBeNull()
+    store.stopFileChangesWatching()
+  })
+
   it('applies event payloads that arrive through the seam', async () => {
     cleanVerdicts()
     const store = useProjectsStore()
     await store.load()
     const bus = fakeBus()
-    store.watchFileChanges(bus)
+    await store.watchFileChanges(bus)
     const target = store.columns[0]
     bus.emit({
       changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
@@ -591,7 +612,7 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     const store = useProjectsStore()
     await store.load()
     const bus = fakeBus()
-    store.watchFileChanges(bus)
+    await store.watchFileChanges(bus)
     store.stopFileChangesWatching()
     const target = store.columns[0]
     bus.emit({
@@ -606,8 +627,8 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     await store.load()
     const first = fakeBus()
     const second = fakeBus()
-    store.watchFileChanges(first)
-    store.watchFileChanges(second)
+    await store.watchFileChanges(first)
+    await store.watchFileChanges(second)
     const target = store.columns[0]
     first.emit({
       changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
@@ -623,7 +644,7 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     cleanVerdicts()
     const store = useProjectsStore()
     await store.load()
-    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    await store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
     const target = store.columns[0]
     // The debounced watch delivery twin moves the world: the row is
     // flagged, the diff emits, the store folds it.
@@ -640,12 +661,9 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     expect(store.byId.get(target.id)?.status).toBe('ok')
   })
 
-  it('replays a file-changed diff that arrives mid-load over the installed list — never lost to the install', async () => {
+  it('replays a file-changed diff that arrives during the registration read over the installed list — never lost to the install', async () => {
     cleanVerdicts()
     const store = useProjectsStore()
-    // The REAL wiring path: the store watches the bus, then a read
-    // starts, then the event fires — the buffering must hold it.
-    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
       release = resolve
@@ -656,14 +674,17 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     vi.spyOn(ipc.commands, 'projectsList').mockImplementation(
       () => gate.then(() => realProjectsList(null)) as Promise<ProjectColumnEntryWire[]>,
     )
-    const loadPromise = store.load()
+    // The registration's OWN read, gated mid-flight (T-281/D-401): the
+    // listener is already live (registered BEFORE the read starts —
+    // the wiring invariant), the install has not happened.
+    const watchPromise = store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
     const target = activeRowsInOrder()[0]
     mockEvents.stateFileChanged.emit({
       changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
     })
     expect(store.columns).toHaveLength(0)
     release()
-    await loadPromise
+    await watchPromise
     expect(store.columns).toHaveLength(3)
     expect(store.byId.get(target.id)?.status).toBe('external')
     store.stopFileChangesWatching()
@@ -672,7 +693,6 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
   it('gates overlapping reads: a file-changed diff mid-flight survives both installs (round-1 P2-1)', async () => {
     cleanVerdicts()
     const store = useProjectsStore()
-    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
     let releaseA!: () => void
     let releaseB!: () => void
     const gateA = new Promise<void>((resolve) => {
@@ -691,7 +711,10 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
       const gate = call === 1 ? gateA : gateB
       return gate.then(() => realProjectsList(null)) as Promise<ProjectColumnEntryWire[]>
     })
-    const loadA = store.load()
+    // Call #1 is the registration's own read (T-281/D-401); the
+    // explicit load() is #2 — the registration read is the SUPERSEDED
+    // one here.
+    const watchPromise = store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
     const loadB = store.load()
     const target = activeRowsInOrder()[0]
     mockEvents.stateFileChanged.emit({
@@ -700,7 +723,7 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     // A settles first: superseded — it must NOT drain the buffer onto
     // its own snapshot, because B's newer install would bury the fold.
     releaseA()
-    await loadA
+    await watchPromise
     releaseB()
     await loadB
     expect(store.columns).toHaveLength(3)
@@ -708,12 +731,56 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     store.stopFileChangesWatching()
   })
 
-  it('replays a mid-flight file-changed diff over the KEPT list when the read fails (round-1 P2-1)', async () => {
+  it('gates overlapping reads in reverse resolution — the superseded snapshot cannot bury the fresh install (round-1 review P2-1)', async () => {
+    cleanVerdicts()
+    const store = useProjectsStore()
+    let releaseA!: () => void
+    let releaseB!: () => void
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    const gateB = new Promise<void>((resolve) => {
+      releaseB = resolve
+    })
+    const realProjectsList = mockCommands.projectsList
+    let call = 0
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(() => {
+      call += 1
+      if (call === 1) {
+        // A's wire answer materializes at CALL time — the world as of
+        // the registration's start — so it is genuinely stale by the
+        // time it lands (the mock reads the rows lazily at release
+        // time otherwise, and the bury would be invisible).
+        const stale = realProjectsList(null)
+        return gateA.then(() => stale) as Promise<ProjectColumnEntryWire[]>
+      }
+      return gateB.then(() => realProjectsList(null)) as Promise<ProjectColumnEntryWire[]>
+    })
+    // A = the registration's own read; the explicit load() is #2 (B).
+    const watchPromise = store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    const loadB = store.load()
+    // The world moves AFTER A's snapshot materialized: a marking lands.
+    const freshRow = activeRowsInOrder()[0]
+    freshRow.externalChanged = true
+    // The REVERSE resolution order: the NEWEST read settles first and
+    // installs the fresh world; the superseded A lands LAST.
+    releaseB()
+    await loadB
+    expect(store.byId.get(freshRow.id)?.status).toBe('external')
+    releaseA()
+    await watchPromise
+    // A's stale snapshot must not bury B's fresh install: the marking
+    // the world gained after A's snapshot still shows. Without the
+    // install gate A lands its clean, older list last — 'ok', red.
+    expect(store.byId.get(freshRow.id)?.status).toBe('external')
+    store.stopFileChangesWatching()
+  })
+
+  it('replays a mid-flight file-changed diff over the KEPT list when the registration read fails (round-1 P2-1)', async () => {
     cleanVerdicts()
     const store = useProjectsStore()
     await store.load()
     const keptIds = store.columns.map((column) => column.id)
-    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
       release = resolve
@@ -722,19 +789,29 @@ describe('useProjectsStore.watchFileChanges (the subscription seam)', () => {
     vi.spyOn(ipc.commands, 'projectsList').mockImplementation(
       () => gate.then(() => Promise.reject(rejection)) as Promise<never>,
     )
-    const loadPromise = store.load()
+    // The registration's OWN read is the failing one (T-281/D-401).
+    const watchPromise = store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
     const target = store.columns[0]
     mockEvents.stateFileChanged.emit({
       changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
     })
     release()
-    await loadPromise
+    await watchPromise
     // The failed read's aftermath: the envelope recorded, the last
     // good list kept, and the buffered diff still folded over it.
     expect(store.loadFailed).toBe(true)
     expect(store.loadError).toStrictEqual(rejection)
     expect(store.columns.map((column) => column.id)).toEqual(keptIds)
     expect(store.byId.get(target.id)?.status).toBe('external')
+    // The listener SURVIVED the failed registration read (round-1
+    // P3-1): a POST-failure delivery still folds — the buffered drain
+    // above runs whether or not a subscription is live, so only a
+    // fresh delivery proves the listener. A registration that dropped
+    // the listener on the failure path turns this red.
+    mockEvents.stateFileChanged.emit({
+      changes: [{ project_id: target.id, external_changed: false, file_deleted: true }],
+    })
+    expect(store.byId.get(target.id)?.status).toBe('deleted')
     store.stopFileChangesWatching()
   })
 })
@@ -746,9 +823,9 @@ describe('the after-sync update (SYS-008: the §5.7 state is recomputed right af
     rows[0].dirty = true
     const store = useProjectsStore()
     await store.load()
-    store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
-    const target = store.columns[0]
     // Before the sync the watcher saw the external edit.
+    await store.watchFileChanges({ onFileChanged: mockEvents.stateFileChanged.on })
+    const target = store.columns[0]
     applyMockFileWatch([{ projectId: target.id, externalChanged: true, fileDeleted: false }])
     expect(store.byId.get(target.id)?.status).toBe('external')
 
