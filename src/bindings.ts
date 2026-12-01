@@ -4606,7 +4606,7 @@ export type SettingChange = {
  *  `{"enabled":true,"position":"end"}`, `["node_modules","vendor"]`).
  * 
  *  The wire stays string-shaped on purpose — the D-052 `details`
- *  decision applied to the thirteen §6.5 keys: keys are parsed at this
+ *  decision applied to the fourteen §6.5 keys: keys are parsed at this
  *  boundary through the store's `SettingKey::from_key` and values
  *  through `SettingValue::from_json` (D-039's single validation path),
  *  so the store remains the one owner of the key list and the value

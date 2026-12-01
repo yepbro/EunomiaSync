@@ -110,6 +110,7 @@ fn a_fresh_database_reads_back_the_spec_defaults() {
             "log.max_entries",
             "log.max_days",
             "ui.language",
+            "ui.tree_collapse",
             "update.check_on_start",
         ],
         "every §6.5 key, in table order"
@@ -148,6 +149,11 @@ fn a_fresh_database_reads_back_the_spec_defaults() {
         SettingValue::Int(10000),
         SettingValue::Int(180),
         SettingValue::Str("en".to_owned()),
+        // UI-004's default: all sections expanded (D-394). The empty
+        // row-less read IS the migration arm: a pre-T-430 database has
+        // no `ui.tree_collapse` row and reads the default without any
+        // migration pass.
+        SettingValue::StrList(Vec::new()),
         SettingValue::Bool(true),
     ];
     for ((key, value), want) in all.iter().zip(expected) {
@@ -224,6 +230,11 @@ fn set_then_get_round_trips_and_stores_canonical_json() {
             "\"cs\"",
         ),
         (
+            SettingKey::UiTreeCollapse,
+            SettingValue::StrList(vec!["General".to_owned(), "Advanced".to_owned()]),
+            "[\"General\",\"Advanced\"]",
+        ),
+        (
             SettingKey::UpdateCheckOnStart,
             SettingValue::Bool(false),
             "false",
@@ -252,9 +263,45 @@ fn set_then_get_round_trips_and_stores_canonical_json() {
     let rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM settings", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(rows, 13, "one row per §6.5 key");
+    assert_eq!(rows, 14, "one row per §6.5 key");
 
     drop(conn);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn collapse_state_survives_a_reopen() {
+    // UI-004's persistence machinery (T-430/D-394): the launch-after
+    // restart scenario at the repository's own level — a save, the
+    // process's connection gone, the production open sequence
+    // (open_db + run_migrations, idempotent over the migrated file)
+    // again, and the stored collapse set reads back. SQLite's own
+    // durability is the carrier; this pin proves the app layers
+    // between the caret and the table add no forgetstep.
+    let (conn, dir) = settings_db("collapse-reopen");
+    let path = dir.join("db").join("eunomiasync.sqlite3");
+
+    let tokens = vec!["General".to_owned(), "Deployment".to_owned()];
+    set(
+        &conn,
+        SettingKey::UiTreeCollapse,
+        SettingValue::StrList(tokens.clone()),
+    )
+    .expect("the collapse set should be storable");
+    drop(conn);
+
+    let mut reopened = open_db(&path).expect("the reopen should succeed over the existing file");
+    run_migrations(&mut reopened, Path::new("unused-backup-dir"))
+        .expect("migrations should be a no-op over the migrated database");
+    let stored = get(&reopened, SettingKey::UiTreeCollapse)
+        .expect("the collapse read should succeed after the reopen");
+    assert_eq!(
+        stored,
+        SettingValue::StrList(tokens),
+        "the collapse set must survive the reopen verbatim"
+    );
+
+    drop(reopened);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

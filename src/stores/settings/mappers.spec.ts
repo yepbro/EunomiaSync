@@ -36,7 +36,7 @@ const SPEC_DEFAULTS: Settings = {
   },
   history: { maxRevisions: 200 },
   log: { maxEntries: 10000, maxDays: 180 },
-  ui: { language: 'en' },
+  ui: { language: 'en', treeCollapse: [] },
   update: { checkOnStart: true },
 }
 
@@ -54,6 +54,7 @@ const SPEC_KEY_ORDER: readonly string[] = [
   'log.max_entries',
   'log.max_days',
   'ui.language',
+  'ui.tree_collapse',
   'update.check_on_start',
 ]
 
@@ -68,12 +69,12 @@ const SPEC_RANGES: readonly { readonly key: string; readonly min: number; readon
     { key: 'log.max_days', min: 7, max: 3650 },
   ]
 
-/** A complete 13-key wire list with one key's value text replaced. */
+/** A complete 14-key wire list with one key's value text replaced. */
 function withValue(key: string, value: string): SettingItem[] {
   return DEFAULT_SETTINGS.map((item) => (item.key === key ? { key, value } : item))
 }
 
-/** A complete 13-key wire list without one key (the missing-key arm). */
+/** A complete 14-key wire list without one key (the missing-key arm). */
 function withoutKey(key: string): SettingItem[] {
   return DEFAULT_SETTINGS.filter((item) => item.key !== key)
 }
@@ -138,6 +139,7 @@ describe('toSettings — the full map', () => {
       { key: 'log.max_entries', value: '5000' },
       { key: 'log.max_days', value: '30' },
       { key: 'ui.language', value: '"ru"' },
+      { key: 'ui.tree_collapse', value: '["General","Deployment"]' },
       { key: 'update.check_on_start', value: 'false' },
     ]
     expect(toSettings(answer)).toEqual(
@@ -153,7 +155,7 @@ describe('toSettings — the full map', () => {
         scan: { maxDepth: 12, excludeNames: ['node_modules', '.venv'] },
         history: { maxRevisions: 999 },
         log: { maxEntries: 5000, maxDays: 30 },
-        ui: { language: 'ru' },
+        ui: { language: 'ru', treeCollapse: ['General', 'Deployment'] },
         update: { checkOnStart: false },
       }),
     )
@@ -277,6 +279,27 @@ describe('toSettings — the kinds', () => {
     expect(settings.scan.excludeNames).toEqual(['a very long user-shaped folder name', '.git'])
   })
 
+  it('refuses a non-list tree_collapse', () => {
+    expect(() => toSettings(withValue('ui.tree_collapse', '"General"'))).toThrow(
+      'setting ui.tree_collapse: expected array of strings, found string',
+    )
+  })
+
+  it('diagnoses a non-string collapse token by INDEX and kind, never by content', () => {
+    // The tokens are the serving layer's identity vocabulary —
+    // user-shaped (SEC-008): the throw names the position and the
+    // kind, and carries no token of it.
+    expect(() => toSettings(withValue('ui.tree_collapse', '["General",7]'))).toThrow(
+      'setting ui.tree_collapse: expected string array element at index 1, found integer',
+    )
+  })
+
+  it('accepts collapse tokens of any content and an empty list — the resting default', () => {
+    expect(toSettings(withValue('ui.tree_collapse', '[]')).ui.treeCollapse).toEqual([])
+    const settings = toSettings(withValue('ui.tree_collapse', '["heading-1","renamed §2"]'))
+    expect(settings.ui.treeCollapse).toEqual(['heading-1', 'renamed §2'])
+  })
+
   it('refuses a non-string language by kind only (the content is user-shaped)', () => {
     expect(() => toSettings(withValue('ui.language', '42'))).toThrow(
       'setting ui.language: expected string, found integer',
@@ -310,9 +333,9 @@ describe('toSettings — the kinds', () => {
 // ---------------------------------------------------------------------------
 
 describe('toSettings — the key set', () => {
-  it('knows exactly the thirteen §6.5 keys, in table order', () => {
+  it('knows exactly the fourteen §6.5 keys, in table order', () => {
     expect(WIRE_KEYS).toEqual(SPEC_KEY_ORDER)
-    expect(WIRE_KEYS).toHaveLength(13)
+    expect(WIRE_KEYS).toHaveLength(14)
   })
 
   it('throws on an unknown key', () => {
@@ -383,7 +406,7 @@ describe('toChanges', () => {
       scan: { maxDepth: 12, excludeNames: ['src'] },
       history: { maxRevisions: 300 },
       log: { maxEntries: 20000, maxDays: 90 },
-      ui: { language: 'ru' },
+      ui: { language: 'ru', treeCollapse: ['General'] },
       update: { checkOnStart: false },
     })
     expect(toChanges(SPEC_DEFAULTS, next)).toEqual([
@@ -398,6 +421,7 @@ describe('toChanges', () => {
       { key: 'log.max_entries', value: '20000' },
       { key: 'log.max_days', value: '90' },
       { key: 'ui.language', value: '"ru"' },
+      { key: 'ui.tree_collapse', value: '["General"]' },
       { key: 'update.check_on_start', value: 'false' },
     ])
   })
@@ -432,11 +456,24 @@ describe('toChanges', () => {
       scan: { maxDepth: SPEC_DEFAULTS.scan.maxDepth + 1, excludeNames: ['x'] },
       history: { maxRevisions: SPEC_DEFAULTS.history.maxRevisions + 1 },
       log: { maxEntries: SPEC_DEFAULTS.log.maxEntries + 1, maxDays: SPEC_DEFAULTS.log.maxDays + 1 },
-      ui: { language: 'de' },
+      ui: { language: 'de', treeCollapse: ['General'] },
       update: { checkOnStart: false },
     })
     const changes = toChanges(SPEC_DEFAULTS, everythingChanged)
     expect(changes.map((change) => change.key)).toEqual(SPEC_KEY_ORDER)
+  })
+
+  it('diffs the collapse list element-wise: equal is silent, changed is the one-key canonical delta', () => {
+    // The collapse list is compared element-wise like every list: an
+    // equal list under a new reference is unchanged (the same pin as
+    // exclude_names), and a changed list emits the one-key diff with
+    // the canonical JSON spelling.
+    const sameSet = withOverrides({ ui: { treeCollapse: [...SPEC_DEFAULTS.ui.treeCollapse] } })
+    expect(toChanges(SPEC_DEFAULTS, sameSet)).toEqual([])
+    const changed = withOverrides({ ui: { treeCollapse: ['General', 'Deployment'] } })
+    expect(toChanges(SPEC_DEFAULTS, changed)).toEqual([
+      { key: 'ui.tree_collapse', value: '["General","Deployment"]' },
+    ])
   })
 
   it('treats an equal list under a new reference as unchanged', () => {

@@ -9,6 +9,13 @@ import { useProjectsStore } from './stores/projects/store'
 import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
 import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
 
+// The file's timeout ceiling (T-430/D-394's harness note): the two
+// heavy mounted-shell pins (the D-14 battery, the T-181 toggle) swing
+// with machine load — measured 1–9 s in this window against the 5 s
+// default — so the file sets 15 s instead of re-rolling the flake
+// lottery. A ceiling, not an oracle: no assertion is touched.
+vi.setConfig({ testTimeout: 15000 })
+
 // The file-level shell teardown (the round-1 review P3-3): every
 // wrapper mountApp creates is per-test, so nothing may outlive its
 // test — the stale wrappers carried live §11.3 layers (and
@@ -815,10 +822,13 @@ describe('App — the create-instruction window opens from the toolbar (T-185)',
 // search input and project select, the grid's slice and the heading
 // carets, all over the mounted App (the DEV seed world). The AC's
 // oracle: the whole filtering session — a filter choice, a search
-// typed in, a caret toggled, a reset — calls NO change command and NO
-// read over the real mock (the filter is client-side over the served
-// rows; the vi.spyOn wrapping keeps every watched method's real
-// behavior and just counts).
+// typed in, a caret toggled, a reset — calls NO matrix-data change
+// command and NO read over the real mock (the filter is client-side
+// over the served rows; the vi.spyOn wrapping keeps every watched
+// method's real behavior and just counts). The caret's own
+// persistence dials `settings_set` since T-430/D-394 — that is
+// UI-004's feature, not the filter's, and it is why WATCHED does not
+// list it.
 // ---------------------------------------------------------------------------
 
 /** The mutation families the D-14 filter could plausibly leak into,
@@ -848,8 +858,8 @@ const WATCHED = [
   'libraryGet',
 ] as const
 
-describe('App: the D-14 filter rides zero commands (T-180, D-316)', () => {
-  it('a filter choice, a search and a caret toggle call no change command and no re-read', async () => {
+describe('App: the D-14 filter rides zero matrix-data commands (T-180, D-316; the caret persistence dials settings_set since T-430)', () => {
+  it('a filter choice, a search and a caret toggle call no matrix-data change command and no re-read', async () => {
     const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
     try {
       const shell = await mountApp()
@@ -944,6 +954,15 @@ describe('App: the D-14 filter rides zero commands (T-180, D-316)', () => {
 
 describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)', () => {
   it('the count equals the hidden number while they are concealed, the toggle reveals them marked, and zero commands ride it', async () => {
+    // The world's collapse row is back at its resting default (T-430/
+    // D-394): the persistence makes the mock world stateful across
+    // mounts — the earlier battery's caret toggles saved into the
+    // settings table, and a mount adopts what is stored. This pin owns
+    // the all-expanded resting fact its row counts stand on (the file
+    // owns its facts — mountApp resets no mock state).
+    const collapseRow = mockState().settings.find((item) => item.key === 'ui.tree_collapse')
+    if (!collapseRow) throw new Error('mock world has no ui.tree_collapse row')
+    collapseRow.value = '[]'
     const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
     try {
       const shell = await mountApp()

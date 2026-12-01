@@ -63884,6 +63884,209 @@ name/comment and this record; the position arithmetic cited as
 540–548 in the spec's header and describe title). No declined
 findings in either round.
 
+### D-394 — T-430: UI-004's collapse persistence lands through the §6.5 settings — the `ui.tree_collapse` key (scalar form), the store's fold composer with the save tail, the adopt-once bridge, and the readings taken before the code — 2026-12-01
+
+Problem: UI-004 (P1, spec.md:796) — "Collapsing sections in the tree
+and saving that state between launches" — had its caret behavior live
+since T-180/D-316, but the state died with the session: the
+`collapsedSectionIds` set is view state of one screen (ui.ts), so a
+restart restored the all-expanded resting default. The owner ruling
+(2026-11-30): the storage home is the §6.5 settings family through the
+settings store — a separate local store is rejected.
+
+Readings (each a Rule-1 resolution, stated before the code):
+
+- **Scope non-goals.** UI-004's letter is the COLLAPSE state only.
+  The search query and the project filter are NOT requirements across
+  launches: D-14's filter fact is the in-session window re-open (the
+  filter survives re-opening the window, not the app — the resting
+  defaults are pinned), and D-316's record says the same for the
+  session sets. No §6.5 keys for search/filter land here; widening is
+  the owner's ruling, not this card's.
+- **Key form: one scalar key.** `ui.tree_collapse` — a JSON string
+  list in the §6.5 `settings` table, default empty (the all-expanded
+  resting default, ui.ts's own default set). The scalar form is
+  honest while the collapse domain is one fact (the D-328
+  `historyDraft` precedent: a single-member group drafts as the
+  scalar, not a one-key wrapper object); a wrapper object
+  (`ui.tree: { collapse: … }`) would be shape without a second
+  member. The validator rides the existing string-list shape
+  (`scan.exclude_names`'s arm — §6.5 pins no content rules on list
+  elements, so empty lists and any tokens are valid; renames and
+  deletions leave stale tokens that are inert, the walk never matches
+  them, the same inertness `reconcileSelectedTokens` tolerates at
+  selection). **Identity:** the tokens are the serving layer's own
+  identity vocabulary — the demo heading NAME today (D-316's
+  transitional honesty; the seed rows carry no ids), the DB-002 row
+  id after the matrix conversion card re-points the set. The
+  persisted list carries that same vocabulary and, like the session
+  set, never migrates (D-316): the conversion card owns the meaning
+  change of the stored tokens.
+- **No schema migration.** Rule-2 verified from the sources: the
+  `settings` table is key/value (`settings.rs`; schema §6.2), reads
+  apply the §6.5 default when a key has no row
+  (`settings.rs` `get`/`get_all` — the default-on-read arm) and
+  ignore rows outside the known set (forward compat), so a
+  pre-T-430 database needs no migration pass — the new key simply
+  reads as empty until first saved. The fresh-database-over-IPC test
+  pins exactly this arm (the migration story's oracle); a reopen
+  after `settings_set` rides SQLite's own durability.
+- **Write posture: save-on-change, one-key diff.** The settings
+  idiom is DEF-001's "every control applies on change" (no Save
+  button anywhere in the family); the caret is a control of the ui.*
+  family, so each toggle dials one `settings_set` carrying only the
+  `ui.tree_collapse` diff (the store's `toChanges` — the window's
+  posture, shared). A refused or failed save is DROPPED by the
+  caller: the caret has no error region, the collapse set is
+  best-effort UI state, and the store's `values` stay untouched on a
+  refusal so the next toggle re-diffs from the truth and converges.
+  A save before the first successful load (the store's `values`
+  still null — the startup read failed) is skipped, not thrown: the
+  loud-throw twin stays `save()`'s own contract (a wiring bug there
+  is a calling card's bug); the matrix's save-on-change is a
+  background persistence with no error surface, and a dropped save
+  degrades to session-only collapse honestly.
+- **The whole-object hazard (D-304) becomes real — the fold
+  discipline.** With `ui.tree_collapse` the ui.* family has a second
+  member and the matrix is a second live writer beside the Settings
+  window. The D-304 async-twin hazard (D-328's M5 reproduction): a
+  composer that reads the store's map mid-flight reverts the sibling
+  an in-flight save carries. The discipline, recorded as the
+  OBLIGATION for every future ui.* writer: compose through a
+  store-level fold that reads `values` ONCE, spreads, and overrides
+  the one member (`saveTreeCollapse` — no component ever holds a
+  `Settings` copy across an await), exactly the window's draft-fold
+  posture. The generation gate keeps the installs honest (the last
+  started save owns the state; superseded saves install nothing).
+- **The save tail.** Two caret toggles in quick succession start two
+  saves; the backend may run concurrent invokes on its thread pool
+  and commit the EARLIER row after the LATER one, leaving an older
+  set stored while the frontend's fresh map says otherwise (the
+  next equal-diff save would then be refused at the seam and the
+  divergence would sit until the next real toggle). The store chains
+  collapse saves through a promise tail (each dial starts when the
+  previous settles), so the last composed state is the last wire
+  state; the serialization is pinned with a deferred-wire test. The
+  reorder itself cannot be staged honestly in the mock (its command
+  bodies run FIFO) — the recorded unpinnable note, D-332's P3-1
+  precedent.
+- **Load posture: adopt-once.** The bridge (App.vue's one line into
+  the composable; the composable composes the settings store, the
+  useScanFlow idiom — stores are composed by composables, never
+  imported by each other) loads the settings at startup (reads are
+  journal-free; the dialog's later load-on-open superseds through
+  the generation gate) and adopts the stored set into the owner
+  exactly once, on the first settled successful read — an
+  `immediate` watch over `values`, so a remount re-adopts from the
+  already-settled store. A caret toggle that lands DURING the load
+  flight wins: the touched owner keeps its session state and the
+  stored set is not re-applied over it (the user's live intent
+  outranks the flight; the next toggle persists over it). The
+  search interplay needs no new machinery: the bypass never reads
+  the set and clearing restores it (D-316's landed walk) — the
+  persisted set is the same set, so the restore-oracle carries over
+  unchanged.
+- **Forced deviation (rule 10), recorded.** The frontend mock twin
+  of the wire (`src/ipc/fixtures/settings.ts` — the §6.5 default
+  list `settings_get` serves in the mock world — and the mock's
+  validator table in `src/ipc/mock/commands.ts`, the consistent
+  twin the mappers' own comment names) sits under `src/ipc/**`, a
+  frozen zone of this window. Without the two ADDITIVE edits (one
+  fixture row, one validator entry) the mapper's missing-key rule
+  (D-284: a full answer or a loud throw) would fail every
+  mock-driven settings read in the suite — the frontend half is
+  unimplementable without them. The edits are additive-only, touch
+  no command arm, and no parallel task's files otherwise; recorded
+  here as the forced deviation. The wire SHAPE itself is unchanged
+  (`SettingItem`/`SettingChange` stay `{key, value}` strings — no
+  specta enum mirrors the key set), so no bindings shape change:
+  `src/bindings.ts` regenerates only its doc comments (the counts)
+  through the house `export_bindings_are_up_to_date` regenerator.
+
+Tests (the oracles): backend — the fresh-database read serves all
+fourteen §6.5 keys with `ui.tree_collapse` at its empty default in
+table order (the migration arm), `settings_set` stores and re-reads a
+token list, journals its one `settings.changed` entry (the dotted key
+as the setting entity id, no value travels), and a collapse list with
+a non-string element is the typed `E_VALIDATION`; store — the defaults
+oracle gains the empty list, the diff emits the one-key change only
+when the list differs, the empty diff stays a seam refusal,
+`saveTreeCollapse` skips before the first load and serializes through
+the tail; bridge — the adopt (stored set lands in the owner), the
+save-on-change round trip, the restart simulation (a fresh owner over
+a re-seeded world adopts), and the touched-wins arm over a deferred
+read. The MatrixGrid restore-oracle (collapse → search → clear →
+collapsed) stands unchanged from D-316 and is not duplicated.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0xP0, 0xP2, 1xP1, 5xP3; the test audit PASS; the reviewer re-ran the
+suites read-only, exit 0 across, and verified M3/M4 falsifiable by
+reading the pins). Dispositions:
+
+- P1 TAKEN — the fold composer held its `Settings` copy across the
+  tail await: a queued collapse save composed at CALL time would be
+  diffed at DIAL time against a fresher map, re-sending the old
+  sibling value and reverting a group the Settings window changed
+  while the queue held (the D-304 hazard's queue form — the blast
+  radius every group, wider than the entry's ui.*-writer wording; the
+  wording here is the record's correction too). The composition moved
+  INSIDE the tail (compose at dial time — the fold reads `values` once
+  at the moment the save runs; the before-load skip moved with it),
+  and the sibling-interleave pin lands (a window `save` between two
+  tail-queued collapse saves; the sibling's wire row must survive both
+  verbatim — the mutation M7: the composer reverted to call-time
+  composition reddens exactly it).
+- P3-1 TAKEN — the App.spec D-14 battery's prose and its test title
+  still claimed "NO change command" by letter; re-trued to "no
+  matrix-data change command and no re-read", with the comment naming
+  the caret's own `settings_set` dial as UI-004's feature (the reason
+  WATCHED does not list it).
+- P3-2 TAKEN AS THE RECORDED FOLLOW-UP, not edited — the manual smoke
+  entry ("collapsing sections survives a restart", pending the T-212
+  conversion caveat) belongs in docs/manual-smoke.md, a frozen zone of
+  this window (rule 10): the entry is the freeze owner's to land; this
+  card cannot truth the file without entering the zone.
+- P3-3 TAKEN — the IPC collapse round-trip test grew the journal
+  assertions (one `settings.changed` entry, entity
+  `("setting", "ui.tree_collapse")`, no details), making this entry's
+  tests paragraph true by code, not softened; the "non-list value"
+  wording corrected to the non-string element case here.
+- P3-4 TAKEN — the bridge's save watch is `flush: 'sync'`: `settled`
+  is raised at the WRITE, not at the next flush, so a set replacement
+  and the load's settlement sharing one flush cannot let the adoption
+  watcher (registered first) overwrite the user's toggle before the
+  gate stands (order independence; the comment names the mechanism).
+- P3-5 TAKEN — the bridge's composer call carries a `.catch` with the
+  recorded posture: `save`'s loud-throw arm is unreachable through the
+  command family (the wire refuses invalid writes), and the rejection
+  would surface unhandled — dropped under the same unobserved-outcome
+  posture instead.
+
+Fix battery: M7 (compose reverted to call time — the P1 bug shape
+rebuilt) reddens exactly the sibling-interleave pin (by assertion: the
+sibling row reverts to 10); the original M1…M6 re-run on the fixed
+tree and green-checked for the untouched pins (the full suites below
+are the fixed tree's green record).
+
+Harness note: the file-wide `vi.setConfig({ testTimeout: 15000 })` on
+App.spec (the two heavy mounted-shell pins swing 1–9 s under load
+against the 5 s default) — a ceiling, not an oracle: no assertion is
+touched; the raise ends the re-roll lottery.
+
+Review round 2 (opencode-go/hy4-flash, ACCEPT WITH FIXES — 0xP0,
+0xP1, 0xP2, 1xP3; the test audit PASS; the reviewer re-ran the suites
+read-only — the full vitest 2530/2530, the store and ipc suites, the
+three static checks, all exit 0 — and traced M7's falsifiability by
+value, "expected 10 to be 55", not by timeout). All six round-1 fixes
+verified present and correct; the P3-2 freeze-owner disposition
+verified honest (the parallel T-432 branch owns manual-smoke.md).
+Disposition:
+
+- R2-P3-1 TAKEN — ARCHITECTURE.md's settings-repository prose still
+  said "the thirteen §6.5 keys"; re-trued to fourteen in this commit
+  (the file is not a frozen zone; the D-332/D-333 precedents re-trued
+  it in-commit). No other findings; nothing re-raised.
+
 ### D-395 — T-438: the recovery-surface action override — an E_VALIDATION refusal rendered on the recovery screen answers §10's own recovery remedy instead of the main-window "fix the field", through a caller-supplied `recoveryMode` prop on AppErrorAlert threaded into the catalog's lookup — 2026-12-01
 
 Problem: on the recovery screen (E_DB_CORRUPT mode, the P0 path,

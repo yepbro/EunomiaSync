@@ -2546,7 +2546,7 @@ fn journal_entries(database: &crate::db::Db) -> Vec<eunomia_store::action_log::L
 }
 
 /// One setting's value from a settings map, panicking with the map on
-/// a missing key (the map always holds all thirteen).
+/// a missing key (the map always holds all fourteen).
 fn value_of<'a>(items: &'a [crate::commands::SettingItem], key: &str) -> &'a str {
     items
         .iter()
@@ -2566,11 +2566,13 @@ fn settings_get_serves_the_spec_defaults_in_table_order_over_ipc() {
     // Act
     let items = invoke_settings_get(&webview).expect("the read must succeed");
 
-    // Assert: all thirteen §6.5 keys, in table order, with their
+    // Assert: all fourteen §6.5 keys, in table order, with their
     // defaults as canonical JSON text — hardcoded spec literals, an
     // oracle independent of the production constants (the D-039 test
-    // split, applied to the wire).
-    let expected: [(&str, &str); 13] = [
+    // split, applied to the wire). The fresh database holds no
+    // `ui.tree_collapse` row — the default-on-read arm IS the
+    // migration story for a pre-T-430 database (D-394).
+    let expected: [(&str, &str); 14] = [
         ("default.scheme", "\"A\""),
         ("default.base_name", "\"AGENTS.md\""),
         (
@@ -2592,6 +2594,7 @@ fn settings_get_serves_the_spec_defaults_in_table_order_over_ipc() {
         ("log.max_entries", "10000"),
         ("log.max_days", "180"),
         ("ui.language", "\"en\""),
+        ("ui.tree_collapse", "[]"),
         ("update.check_on_start", "true"),
     ];
     assert_eq!(items.len(), expected.len());
@@ -2611,7 +2614,7 @@ fn settings_set_applies_without_a_restart_and_journals_each_changed_key() {
     let database = app.state::<crate::db::Db>().inner().clone();
     let webview = main_webview(&app);
 
-    // Act: a partial update — two of the thirteen keys.
+    // Act: a partial update — two of the fourteen keys.
     let applied = invoke_settings_set(
         &webview,
         serde_json::json!([
@@ -2623,7 +2626,7 @@ fn settings_set_applies_without_a_restart_and_journals_each_changed_key() {
 
     // Assert (1): the response is the fresh full map — the changed
     // keys applied, everything else at its default, §6.5 table order.
-    assert_eq!(applied.len(), 13);
+    assert_eq!(applied.len(), 14);
     assert_eq!(value_of(&applied, "scan.max_depth"), "9");
     assert_eq!(value_of(&applied, "ui.language"), "\"cs\"");
     assert_eq!(value_of(&applied, "backup.retention"), "10");
@@ -2671,6 +2674,69 @@ fn settings_set_applies_without_a_restart_and_journals_each_changed_key() {
 }
 
 #[test]
+fn settings_set_stores_and_rereads_the_collapse_list() {
+    // UI-004's persistence over the wire (T-430/D-394): the collapse
+    // set round-trips through `settings_set` — the stored canonical
+    // JSON, the fresh map's answer, and the NEXT command call's read
+    // (the launch-after-restart shape: every reader goes through the
+    // repository to the table, nothing caches in between). The empty
+    // list is a valid stored value too (§6.5 pins no content rules on
+    // list elements). LOG-001…004: the changed key journals its one
+    // `settings.changed` entry — the dotted key as the setting entity
+    // id, no details (no value travels).
+    let (temp, app) = settings_app();
+    let database = app.state::<crate::db::Db>().inner().clone();
+    let webview = main_webview(&app);
+
+    let applied = invoke_settings_set(
+        &webview,
+        serde_json::json!([
+            { "key": "ui.tree_collapse", "value": "[\"General\",\"Deployment\"]" },
+        ]),
+    )
+    .expect("the collapse save must succeed");
+    assert_eq!(
+        value_of(&applied, "ui.tree_collapse"),
+        "[\"General\",\"Deployment\"]"
+    );
+
+    let entries = journal_entries(&database);
+    assert_eq!(entries.len(), 1, "one entry for the changed key");
+    assert_eq!(entries[0].action.as_str(), "settings.changed");
+    assert_eq!(entries[0].result.as_str(), "ok");
+    assert_eq!(
+        entries[0]
+            .entity
+            .as_ref()
+            .map(|(kind, id)| (kind.as_str(), id.as_str())),
+        Some(("setting", "ui.tree_collapse")),
+        "the entry names the changed key through its entity"
+    );
+    assert!(
+        entries[0].details.is_none(),
+        "no setting value travels into the journal"
+    );
+
+    let reread = invoke_settings_get(&webview).expect("the read must succeed");
+    assert_eq!(
+        value_of(&reread, "ui.tree_collapse"),
+        "[\"General\",\"Deployment\"]",
+        "the next read (the restart's shape) returns the stored set"
+    );
+
+    let cleared = invoke_settings_set(
+        &webview,
+        serde_json::json!([{ "key": "ui.tree_collapse", "value": "[]" }]),
+    )
+    .expect("the empty collapse list must be a valid value");
+    assert_eq!(value_of(&cleared, "ui.tree_collapse"), "[]");
+
+    // Windows teardown rule: the app's managed `Db` closes first.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
 fn settings_set_accepts_the_inclusive_range_bounds_over_ipc() {
     // The §6.5 ranges are inclusive — both bounds of every ranged key
     // apply over the real command (the D-039 store suite pins the same
@@ -2705,10 +2771,11 @@ fn settings_set_rejects_invalid_changes_with_the_spec_ten_error_envelope() {
     // pin shape, applied to the settings contract: the §6.5 ranges
     // (one past each side of scan.max_depth), the types, the closed
     // vocabularies (case-sensitive), the extra-file shape, unknown
-    // keys, duplicates, non-JSON value text, and the empty list.
+    // keys, duplicates, non-JSON value text, a collapse list with a
+    // non-string element, and the empty list.
     let (temp, app) = settings_app();
     let webview = main_webview(&app);
-    let cases: [(&str, serde_json::Value); 9] = [
+    let cases: [(&str, serde_json::Value); 10] = [
         (
             "an unknown key",
             serde_json::json!([{ "key": "scan.depth", "value": "3" }]),
@@ -2743,6 +2810,10 @@ fn settings_set_rejects_invalid_changes_with_the_spec_ten_error_envelope() {
         (
             "an extra-file object missing a field",
             serde_json::json!([{ "key": "default.extra_local", "value": "{\"enabled\":true}" }]),
+        ),
+        (
+            "a collapse list with a non-string token",
+            serde_json::json!([{ "key": "ui.tree_collapse", "value": "[\"General\", 7]" }]),
         ),
         ("an empty changes list", serde_json::json!([])),
     ];
@@ -2900,7 +2971,7 @@ fn changing_default_settings_never_touches_existing_projects() {
     // exercises) survives a change of
     // all four `default.*` settings untouched. The second half of the
     // boundary is structural: `settings_set` only ever addresses the
-    // thirteen §6.5 keys (the unknown-key rejection), and the settings
+    // fourteen §6.5 keys (the unknown-key rejection), and the settings
     // path writes only `settings` and `action_log` rows.
     let (temp, app) = settings_app();
     let database = app.state::<crate::db::Db>().inner().clone();

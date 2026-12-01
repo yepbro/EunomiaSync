@@ -1100,7 +1100,7 @@ line and never fails the open; a project folder that cannot be listed
 is counted and the readable ones are still judged.
 
 The `settings` table has a typed repository, `eunomia_store::settings`
-(spec §6.5, DECISIONS.md D-039): the thirteen §6.5 keys as a
+(spec §6.5, DECISIONS.md D-039): the fourteen §6.5 keys as a
 `SettingKey` enum, values validated per key as JSON
 (`SettingValue::from_json` — one parse for reads, writes and the
 future IPC), §6.5 defaults applied by reads when a row is missing, and

@@ -2195,7 +2195,7 @@ describe('projectUpdate', () => {
 })
 
 describe('settingsGet / settingsSet', () => {
-  it('serves the thirteen §6.5 keys in table order with spec defaults', async () => {
+  it('serves the fourteen §6.5 keys in table order with spec defaults', async () => {
     const settings = await commands.settingsGet()
     expect(settings.map((s) => s.key)).toEqual([
       'default.scheme',
@@ -2210,6 +2210,7 @@ describe('settingsGet / settingsSet', () => {
       'log.max_entries',
       'log.max_days',
       'ui.language',
+      'ui.tree_collapse',
       'update.check_on_start',
     ])
     const byKey = new Map(settings.map((s) => [s.key, s.value] as const))
@@ -2219,6 +2220,7 @@ describe('settingsGet / settingsSet', () => {
       '["node_modules","vendor",".git","dist","build","target",".venv"]',
     )
     expect(byKey.get('ui.language')).toBe('"en"')
+    expect(byKey.get('ui.tree_collapse')).toBe('[]')
   })
 
   it('applies a valid change and answers the fresh full map', async () => {

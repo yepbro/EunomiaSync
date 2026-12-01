@@ -136,13 +136,19 @@ pub enum SettingKey {
     LogMaxDays,
     /// `ui.language` — the interface language.
     UiLanguage,
+    /// `ui.tree_collapse` — the identity tokens of the collapsed
+    /// section headings (UI-004's collapse state across launches;
+    /// T-430/D-394). The tokens are the serving layer's own identity
+    /// vocabulary; stale tokens (renamed or deleted headings) are
+    /// inert — the walk simply never matches them.
+    UiTreeCollapse,
     /// `update.check_on_start` — look for updates at launch.
     UpdateCheckOnStart,
 }
 
 impl SettingKey {
     /// Every §6.5 key, in table order.
-    pub const ALL: [SettingKey; 13] = [
+    pub const ALL: [SettingKey; 14] = [
         SettingKey::DefaultScheme,
         SettingKey::DefaultBaseName,
         SettingKey::DefaultExtraLocal,
@@ -155,6 +161,7 @@ impl SettingKey {
         SettingKey::LogMaxEntries,
         SettingKey::LogMaxDays,
         SettingKey::UiLanguage,
+        SettingKey::UiTreeCollapse,
         SettingKey::UpdateCheckOnStart,
     ];
 
@@ -174,6 +181,7 @@ impl SettingKey {
             SettingKey::LogMaxEntries => "log.max_entries",
             SettingKey::LogMaxDays => "log.max_days",
             SettingKey::UiLanguage => "ui.language",
+            SettingKey::UiTreeCollapse => "ui.tree_collapse",
             SettingKey::UpdateCheckOnStart => "update.check_on_start",
         }
     }
@@ -196,6 +204,7 @@ impl SettingKey {
             "log.max_entries" => SettingKey::LogMaxEntries,
             "log.max_days" => SettingKey::LogMaxDays,
             "ui.language" => SettingKey::UiLanguage,
+            "ui.tree_collapse" => SettingKey::UiTreeCollapse,
             "update.check_on_start" => SettingKey::UpdateCheckOnStart,
             _ => return None,
         })
@@ -217,7 +226,7 @@ impl SettingKey {
             | SettingKey::LogMaxEntries
             | SettingKey::LogMaxDays => ValueKind::Integer,
             SettingKey::SyncSkipIdentical | SettingKey::UpdateCheckOnStart => ValueKind::Boolean,
-            SettingKey::ScanExcludeNames => ValueKind::StrList,
+            SettingKey::ScanExcludeNames | SettingKey::UiTreeCollapse => ValueKind::StrList,
             SettingKey::UiLanguage => ValueKind::Str,
         }
     }
@@ -246,6 +255,11 @@ impl SettingKey {
             SettingKey::LogMaxEntries => SettingValue::Int(10000),
             SettingKey::LogMaxDays => SettingValue::Int(180),
             SettingKey::UiLanguage => SettingValue::Str("en".to_owned()),
+            // UI-004's resting default: all sections expanded (the
+            // empty set — D-394's reading; the key persists the
+            // collapse state across launches, starting collapsed at
+            // nothing).
+            SettingKey::UiTreeCollapse => SettingValue::StrList(Vec::new()),
             SettingKey::UpdateCheckOnStart => SettingValue::Bool(true),
         }
     }
@@ -456,6 +470,7 @@ impl SettingValue {
                 LOG_MAX_DAYS_RANGE,
             )?)),
             SettingKey::UiLanguage => Ok(SettingValue::Str(expect_string(json)?.to_owned())),
+            SettingKey::UiTreeCollapse => Ok(SettingValue::StrList(string_list(json)?)),
         }
     }
 
@@ -769,7 +784,7 @@ mod tests {
     use super::*;
 
     /// The §6.5 key literals, in table order.
-    const SPEC_KEYS: [&str; 13] = [
+    const SPEC_KEYS: [&str; 14] = [
         "default.scheme",
         "default.base_name",
         "default.extra_local",
@@ -782,6 +797,7 @@ mod tests {
         "log.max_entries",
         "log.max_days",
         "ui.language",
+        "ui.tree_collapse",
         "update.check_on_start",
     ];
 
@@ -865,6 +881,7 @@ mod tests {
                 SettingKey::LogMaxEntries => SettingValue::Int(10000),
                 SettingKey::LogMaxDays => SettingValue::Int(180),
                 SettingKey::UiLanguage => SettingValue::Str("en".to_owned()),
+                SettingKey::UiTreeCollapse => SettingValue::StrList(Vec::new()),
                 SettingKey::UpdateCheckOnStart => SettingValue::Bool(true),
             };
             assert_eq!(key.default_value(), expected, "default of {}", key.as_str());
@@ -931,6 +948,11 @@ mod tests {
                 SettingKey::UiLanguage,
                 SettingValue::Str("cs".to_owned()),
                 serde_json::json!("cs"),
+            ),
+            (
+                SettingKey::UiTreeCollapse,
+                SettingValue::StrList(vec!["General".to_owned(), "Advanced".to_owned()]),
+                serde_json::json!(["General", "Advanced"]),
             ),
             (
                 SettingKey::UpdateCheckOnStart,

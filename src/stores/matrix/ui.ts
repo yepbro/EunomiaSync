@@ -19,15 +19,25 @@
 // counts it, and the shell's bulk flow (useBulkAssignFlow) consumes
 // it behind the served seam.
 //
+// SINCE T-430/D-394 the COLLAPSE set persists between launches —
+// UI-004's second half: App.vue's one-line bridge
+// (collapse-persistence.ts) adopts the §6.5 `ui.tree_collapse` value
+// into `collapsedSectionIds` at startup and folds every caret toggle
+// back through the settings store. The other four members stay
+// session view state (D-14: the filters survive the window's re-open
+// in a session, never a launch).
+//
 // Identity: the sets hold the serving layer's row identity token —
 // the DB-002 row id once the matrix conversion card serves the store's
 // id-keyed view-models (the end state, D-112's posture), the demo data
 // model's own key (the name — the seed AssignmentMatrix's key) until
 // then. The writers and readers always face the SAME serving layer
-// (App.vue's single source), so the tokens cannot mix worlds; the sets
-// are session UI state and never migrate (D-316). Sets are replaced
-// wholesale (a new Set), never mutated in place, so the reactivity
-// edges stay obvious.
+// (App.vue's single source), so the tokens cannot mix worlds; the
+// session sets never migrate (D-316), and the persisted collapse list
+// carries the same vocabulary with no migration either — the
+// serving-world conversion card owns the meaning change of the stored
+// tokens (D-394). Sets are replaced wholesale (a new Set), never
+// mutated in place, so the reactivity edges stay obvious.
 //
 // The provide/inject idiom is app-dialogs.ts's (T-149): a typed
 // InjectionKey, a throwing injector (a call outside the provider scope

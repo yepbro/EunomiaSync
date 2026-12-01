@@ -140,7 +140,10 @@ const { t } = useI18n()
 // announced state. The key is the heading's identity token in the
 // serving layer's own vocabulary — the demo model's name today, the
 // DB-002 id when the conversion card serves the tree (ui.ts's
-// identity note, D-316).
+// identity note, D-316). The toggle's write persists through App.vue's
+// collapse bridge (the §6.5 `ui.tree_collapse` key — UI-004's
+// between-launches half, T-430/D-394); this row's own contract is
+// unchanged: a wholesale set replacement, never an in-place mutation.
 const ui = injectMatrixUi()
 
 /** The search bypass is in force while the query is non-blank (the

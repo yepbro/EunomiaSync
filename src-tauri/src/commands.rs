@@ -2508,7 +2508,7 @@ fn corrupt_cell_diagnostic(corrupt: &ActionLogError) -> String {
 /// `{"enabled":true,"position":"end"}`, `["node_modules","vendor"]`).
 ///
 /// The wire stays string-shaped on purpose — the D-052 `details`
-/// decision applied to the thirteen §6.5 keys: keys are parsed at this
+/// decision applied to the fourteen §6.5 keys: keys are parsed at this
 /// boundary through the store's `SettingKey::from_key` and values
 /// through `SettingValue::from_json` (D-039's single validation path),
 /// so the store remains the one owner of the key list and the value
@@ -2646,7 +2646,7 @@ async fn settings_set_impl<R: Runtime>(
                 // identifier — so no details. The store is frozen for
                 // this task's window (T-029 owns it), and per-key
                 // entries are bounded by the vocabulary itself
-                // (≤ 13), which is why no `Bulk` count is needed.
+                // (≤ 14), which is why no `Bulk` count is needed.
                 let mut entry = LogEntry::new(
                     Action::SettingsChanged,
                     Level::Info,
@@ -2684,7 +2684,7 @@ async fn settings_set_impl<R: Runtime>(
 /// reason, with nothing executed (the store's own `set` re-validation
 /// is the defense-in-depth twin — see
 /// [`settings_write_to_app_error`]). A valid list is bounded by the
-/// vocabulary: at most thirteen distinct keys, so nothing a caller
+/// vocabulary: at most fourteen distinct keys, so nothing a caller
 /// sends can make the write loop unbounded.
 fn validated_settings_changes(
     changes: Vec<SettingChange>,

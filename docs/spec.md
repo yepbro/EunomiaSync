@@ -388,9 +388,10 @@ All keys are in the `settings` table (values in JSON). Default values are listed
 | `history.max_revisions`                 | integer            | 200                                                                  | 10–1000                  |
 | `log.max_entries`, `log.max_days`       | integers           | 10000, 180                                                           | 1000–100000, 7–3650      |
 | `ui.language`                           | string             | `en`                                                                 |                          |
+| `ui.tree_collapse`                      | list of strings    | empty                                                                |                          |
 | `update.check_on_start`                 | boolean            | true                                                                 |                          |
 
-Changing `default.*` does not affect existing projects (DEF-005).
+Changing `default.*` does not affect existing projects (DEF-005). `ui.tree_collapse` holds the identity tokens of the collapsed section headings — UI-004's collapse state, saved between launches through the settings store; the tokens are the serving layer's own identity vocabulary, stale tokens (renamed or deleted headings) are inert, and the list never migrates (T-430/D-394).
 
 ### 6.6. Build Hash and the Dirty Flag
 

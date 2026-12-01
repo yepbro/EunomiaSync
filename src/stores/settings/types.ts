@@ -13,7 +13,7 @@
 // verbatim.
 //
 // The family IS the store's view-model: every demo fact is a wire fact.
-// `settings_get` serves the thirteen §6.5 keys as a FLAT list of
+// `settings_get` serves the fourteen §6.5 keys as a FLAT list of
 // `SettingItem { key, value }` (the value as canonical JSON text); the
 // pure mapper (./mappers) parses and range-checks that list into this
 // nested typed object — the components never see the wire shape.
@@ -57,7 +57,7 @@ export type Settings = {
   }
   readonly history: { readonly maxRevisions: number }
   readonly log: { readonly maxEntries: number; readonly maxDays: number }
-  readonly ui: { readonly language: string }
+  readonly ui: { readonly language: string; readonly treeCollapse: readonly string[] }
   readonly update: { readonly checkOnStart: boolean }
 }
 

@@ -151,6 +151,7 @@ import type { ConfirmPayload, ConfirmResult } from './components/ui/ConfirmDialo
 import { useShortcuts } from './components/shell/useShortcuts'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
 import { matrixUiKey, reconcileSelectedTokens, useMatrixUi } from './stores/matrix/ui'
+import { useCollapsePersistence } from './stores/matrix/collapse-persistence'
 import type { AssignmentMatrix, LibraryRow } from './stores/library/types'
 import type { Project } from './stores/projects/types'
 
@@ -410,6 +411,11 @@ useShortcuts({
 // the toolbar's chip and the bulk flow read the same owner.
 const matrixUi = useMatrixUi()
 provide(matrixUiKey, matrixUi)
+// UI-004's persistence half (T-430/D-394): the one bridge between the
+// owner's collapse set and the §6.5 `ui.tree_collapse` key — the
+// startup adoption and the save-on-change live in the composable (the
+// load/write postures and the D-304 fold discipline are its comments).
+useCollapsePersistence(matrixUi)
 
 // The bulk-assignment flow (T-183/D-347): the shell's composable owns
 // the machine (the served seam's guard, the fire-time derivation, the

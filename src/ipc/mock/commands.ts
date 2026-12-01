@@ -241,6 +241,7 @@ const SETTING_VALUE_VALIDATORS: Map<string, SettingValueValidator> = new Map([
   ['log.max_entries', intInRange(1000, 100000)],
   ['log.max_days', intInRange(7, 3650)],
   ['ui.language', (v) => (isString(v) ? null : typeError('string', v))],
+  ['ui.tree_collapse', stringListValue],
   ['update.check_on_start', boolValue],
 ])
 

@@ -60,7 +60,7 @@ const SPEC_DEFAULTS: Settings = {
   },
   history: { maxRevisions: 200 },
   log: { maxEntries: 10000, maxDays: 180 },
-  ui: { language: 'en' },
+  ui: { language: 'en', treeCollapse: [] },
   update: { checkOnStart: true },
 }
 
@@ -568,5 +568,170 @@ describe('useSettingsStore.save — the generation gate', () => {
     expect(outcomeB).toStrictEqual({ ok: true })
     expect(store.loadFailed).toBe(false)
     expect(store.loadError).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// saveTreeCollapse (T-430/D-394)
+// ---------------------------------------------------------------------------
+
+describe('useSettingsStore.saveTreeCollapse', () => {
+  it('persists the set as the one-key diff and converges on the next read', async () => {
+    const store = useSettingsStore()
+    await store.load()
+    const realSet = mockCommands.settingsSet
+    let captured: SettingChangeShape[] = []
+    vi.spyOn(ipc.commands, 'settingsSet').mockImplementation(async (changes) => {
+      captured = changes
+      return realSet(changes)
+    })
+    const outcome = await store.saveTreeCollapse(['General', 'Deployment'])
+    expect(outcome).toStrictEqual({ ok: true })
+    // The diff is the ONE key (the ui.language sibling rides along in
+    // the composed object but is not in the changes list — the D-304
+    // fold discipline's observable half).
+    expect(captured).toStrictEqual([{ key: 'ui.tree_collapse', value: '["General","Deployment"]' }])
+    // The fresh map installed (the composed ui group is the new truth).
+    expect(store.values?.ui.treeCollapse).toEqual(['General', 'Deployment'])
+    expect(store.values?.ui.language).toBe('en')
+    // The wire's own row moved (the mock's settings rows are the
+    // stand-in for the settings table).
+    const row = mockState().settings.find((item) => item.key === 'ui.tree_collapse')
+    expect(row?.value).toBe('["General","Deployment"]')
+    // And a fresh read confirms convergence (the restart's shape).
+    await store.load()
+    expect(store.values?.ui.treeCollapse).toEqual(['General', 'Deployment'])
+  })
+
+  it('refuses an unchanged set at the seam — no wire call', async () => {
+    // The adoption echo: the bridge's set replacement with the just-
+    // adopted list must not spend a round trip re-sending it.
+    const store = useSettingsStore()
+    await store.load()
+    const setSpy = vi.spyOn(ipc.commands, 'settingsSet')
+    const outcome = await store.saveTreeCollapse([])
+    expect(outcome).toStrictEqual({ ok: false, error: EMPTY_CHANGES_WIRE })
+    expect(setSpy.mock.calls).toHaveLength(0)
+  })
+
+  it('skips before the first successful load — no throw, no wire call', async () => {
+    // The settled-but-FAILED load leaves values null: the background
+    // composer SKIPS (the loud-throw twin stays save()'s own — D-394's
+    // write posture), and the set stays session-only.
+    const store = useSettingsStore()
+    vi.spyOn(ipc.commands, 'settingsGet').mockRejectedValueOnce(
+      mockAppError('E_DB_CORRUPT', 'error.db.corrupt', {}),
+    )
+    await store.load()
+    expect(store.values).toBeNull()
+    const setSpy = vi.spyOn(ipc.commands, 'settingsSet')
+    const outcome = await store.saveTreeCollapse(['General'])
+    expect(outcome).toStrictEqual({ ok: false, error: null })
+    expect(setSpy.mock.calls).toHaveLength(0)
+    expect(store.values).toBeNull()
+  })
+
+  it('serializes through the tail: the second dial starts when the first settles', async () => {
+    const store = useSettingsStore()
+    await store.load()
+    let releaseA!: () => void
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    const realSet = mockCommands.settingsSet
+    let dialCount = 0
+    vi.spyOn(ipc.commands, 'settingsSet').mockImplementation((changes) => {
+      dialCount += 1
+      if (dialCount === 1) {
+        return gateA.then(() => realSet(changes)) as Promise<SettingItem[]>
+      }
+      return realSet(changes)
+    })
+    const saveA = store.saveTreeCollapse(['General'])
+    const saveB = store.saveTreeCollapse(['General', 'Deployment'])
+    // A holds the tail: B is composed but not dialed yet.
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(dialCount).toBe(1)
+    releaseA()
+    await saveA
+    const outcomeB = await saveB
+    expect(outcomeB).toStrictEqual({ ok: true })
+    expect(dialCount).toBe(2)
+    // B's payload is the newest composed set (every save carries the
+    // full current set, never a delta against an in-flight sibling).
+    const bChanges = vi.mocked(ipc.commands.settingsSet).mock.calls[1]?.[0] ?? []
+    expect(bChanges).toStrictEqual([{ key: 'ui.tree_collapse', value: '["General","Deployment"]' }])
+    expect(store.values?.ui.treeCollapse).toEqual(['General', 'Deployment'])
+  })
+
+  it('a failed save in the tail does not poison the follower', async () => {
+    const store = useSettingsStore()
+    await store.load()
+    const realSet = mockCommands.settingsSet
+    let dialCount = 0
+    vi.spyOn(ipc.commands, 'settingsSet').mockImplementation((changes) => {
+      dialCount += 1
+      if (dialCount === 1) {
+        return Promise.reject(mockAppError('E_DB_LOCKED', 'error.db.locked', {}))
+      }
+      return realSet(changes)
+    })
+    const outcomeA = await store.saveTreeCollapse(['General'])
+    expect(outcomeA.ok).toBe(false)
+    const outcomeB = await store.saveTreeCollapse(['General', 'Deployment'])
+    expect(outcomeB).toStrictEqual({ ok: true })
+    expect(store.values?.ui.treeCollapse).toEqual(['General', 'Deployment'])
+  })
+
+  it('a queued collapse save never reverts a sibling the window saved while the queue held', async () => {
+    // The round-1 review's P1: composition at CALL time would hand
+    // save() a snapshot older than the map it diffs against — a queued
+    // collapse save would re-send the old sibling value and revert the
+    // window's change. The composer composes at DIAL time, so the
+    // window's sibling value must survive BOTH queued saves verbatim.
+    const store = useSettingsStore()
+    await store.load()
+    let releaseFirst!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    const realSet = mockCommands.settingsSet
+    let collapseDials = 0
+    vi.spyOn(ipc.commands, 'settingsSet').mockImplementation((changes) => {
+      // Only the FIRST COLLAPSE dial is held (gating by payload: the
+      // window's save starts synchronously, before the tail's first
+      // microtask — a call-count gate would hold the wrong dial).
+      if (changes.some((change) => change.key === 'ui.tree_collapse')) {
+        collapseDials += 1
+        if (collapseDials === 1) {
+          return gate.then(() => realSet(changes)) as Promise<SettingItem[]>
+        }
+      }
+      return realSet(changes)
+    })
+    // Two rapid toggles: #1 holds the tail, #2 queues behind it.
+    const first = store.saveTreeCollapse(['General'])
+    const second = store.saveTreeCollapse(['General', 'Deployment'])
+    // The Settings window saves a sibling while the tail is held (the
+    // window's save is not chained on the collapse tail — its own
+    // serialized ask is).
+    const windowOutcome = await store.save(
+      nextSettings(store.values as Settings, { backup: { retention: 55 } }),
+    )
+    expect(windowOutcome).toStrictEqual({ ok: true })
+    expect(collapseDials).toBe(1)
+    releaseFirst()
+    await first
+    const secondOutcome = await second
+    expect(secondOutcome).toStrictEqual({ ok: true })
+    // The collapse saves landed…
+    expect(store.values?.ui.treeCollapse).toEqual(['General', 'Deployment'])
+    // …and the window's sibling value is NOT reverted — neither in the
+    // store's map nor on the wire itself (the bug shape re-sent
+    // retention "10" and the mock row would show it).
+    expect(store.values?.backup.retention).toBe(55)
+    const row = mockState().settings.find((item) => item.key === 'backup.retention')
+    expect(row?.value).toBe('55')
   })
 })

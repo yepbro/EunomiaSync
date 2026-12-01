@@ -2,7 +2,7 @@
 // boundary rule of the 2026-11-26 architecture review, per the
 // T-153/T-154/T-155 precedents).
 //
-// PURE functions, one direction. The wire serves the thirteen §6.5
+// PURE functions, one direction. The wire serves the fourteen §6.5
 // settings as a FLAT list of `SettingItem { key, value }` — the value as
 // canonical JSON TEXT (`"C"`, `10`, `{"enabled":true,"position":"end"}`,
 // `["node_modules","vendor"]`), the D-052 wire rule (the string-shaped
@@ -20,9 +20,10 @@
 // naming the key and the fact. A wire lie never renders as garbage.
 // Key names and closed-vocabulary members are schema words (nameable);
 // user-shaped strings (the `ui.language` value, `scan.exclude_names`
-// elements) are diagnosed by KIND and INDEX only (SEC-008's class rule).
+// and `ui.tree_collapse` elements) are diagnosed by KIND and INDEX
+// only (SEC-008's class rule).
 //
-// The §6.5 table order (13 keys) is the module's canonical order: the
+// The §6.5 table order (14 keys) is the module's canonical order: the
 // validator map is built in it, so `WIRE_KEYS` reads in table order and
 // `toChanges` emits its diff in table order — the same order the
 // backend's `validated_settings_changes` walks.
@@ -165,6 +166,7 @@ const VALIDATOR_ENTRIES: readonly (readonly [string, Validator<unknown>])[] = [
   ['log.max_entries', intInRange(settingNumberRanges.logEntries)],
   ['log.max_days', intInRange(settingNumberRanges.logDays)],
   ['ui.language', plainString],
+  ['ui.tree_collapse', stringList],
   ['update.check_on_start', boolValue],
 ]
 
@@ -256,7 +258,10 @@ export function toSettings(items: readonly SettingItem[]): Settings {
       maxEntries: parsed.get('log.max_entries') as number,
       maxDays: parsed.get('log.max_days') as number,
     },
-    ui: { language: parsed.get('ui.language') as string },
+    ui: {
+      language: parsed.get('ui.language') as string,
+      treeCollapse: parsed.get('ui.tree_collapse') as string[],
+    },
     update: { checkOnStart: parsed.get('update.check_on_start') as boolean },
   }
 }
@@ -327,6 +332,9 @@ export function toChanges(current: Settings, next: Settings): SettingChange[] {
   }
   if (current.log.maxDays !== next.log.maxDays) add('log.max_days', next.log.maxDays)
   if (current.ui.language !== next.ui.language) add('ui.language', next.ui.language)
+  if (!listEqual(current.ui.treeCollapse, next.ui.treeCollapse)) {
+    add('ui.tree_collapse', next.ui.treeCollapse)
+  }
   if (current.update.checkOnStart !== next.update.checkOnStart) {
     add('update.check_on_start', next.update.checkOnStart)
   }

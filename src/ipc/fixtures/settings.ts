@@ -1,4 +1,4 @@
-// The thirteen §6.5 settings with their defaults, in spec table order —
+// The fourteen §6.5 settings with their defaults, in spec table order —
 // the exact list `settings_get` serves and the Settings window opens on
 // (the D-052 wire rule: values travel as canonical JSON text; keys are the
 // store's, not a frontend invention).
@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: readonly SettingItem[] = [
   { key: 'log.max_entries', value: '10000' },
   { key: 'log.max_days', value: '180' },
   { key: 'ui.language', value: '"en"' },
+  { key: 'ui.tree_collapse', value: '[]' },
   { key: 'update.check_on_start', value: 'true' },
 ]
 

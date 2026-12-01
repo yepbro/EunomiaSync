@@ -60,6 +60,26 @@
 // mirrored: the typed diff cannot produce duplicates (one check per
 // unique wire key), and the mock's arm stays contract-covered through
 // the seam test instead.
+//
+// The collapse composer (T-430/D-394): `saveTreeCollapse(ids)` is the
+// matrix's ONE writer for `ui.tree_collapse` — the D-304 async-twin
+// discipline for the ui.* family's second writer. It reads `values`
+// ONCE — at DIAL time, inside the tail — and spreads, overriding the
+// one member (no caller ever holds a `Settings` copy across an await,
+// and neither does the composer: a queued save composes from the map
+// it is about to diff against, so a sibling group the Settings window
+// changed while the queue held cannot be reverted by the diff — the
+// round-1 P1's queue form of the hazard). The write rides `save`'s own
+// diff and generation gate. Two guards of its own, both recorded in
+// D-394: before the first successful load (`values === null`) the save
+// is SKIPPED, not thrown — background persistence without an error
+// surface degrades to session-only honestly, where `save`'s loud-throw
+// stays the calling card's wiring-bug alarm; and the collapse saves
+// chain through a promise tail (each dial starts when the previous
+// settles) so the last composed state is the last wire state — the
+// backend's thread pool may commit concurrent invokes out of order,
+// and an earlier row landing after a later one would store a stale set
+// the next equal-diff save would never correct.
 
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
@@ -134,6 +154,15 @@ export const useSettingsStore = defineStore('settings', () => {
    * is a write newer than any snapshot an in-flight read can carry.
    */
   let loadGeneration = 0
+
+  /**
+   * The collapse saves' dial tail (T-430/D-394): `saveTreeCollapse`
+   * chains through it so its saves reach the wire strictly in
+   * composition order — the backend's thread pool may otherwise commit
+   * an earlier row after a later one and store a stale set. Store-local
+   * (per Pinia instance), never rejecting.
+   */
+  let collapseSaveTail: Promise<unknown> = Promise.resolve()
 
   /**
    * Loads the settings: `settings_get` under the generation gate,
@@ -229,6 +258,44 @@ export const useSettingsStore = defineStore('settings', () => {
     return { ok: true }
   }
 
+  /**
+   * The collapse-set writer (T-430/D-394): the matrix's save-on-change
+   * for `ui.tree_collapse`, composed through the D-304 fold discipline
+   * (see the module comment). The outcome follows `save`'s; the
+   * before-load skip answers the refused shape
+   * (`{ ok: false, error: null }`) — the one outcome the contract
+   * cannot present, here standing for "nothing to diff against yet".
+   */
+  async function saveTreeCollapse(treeCollapse: readonly string[]): Promise<SaveOutcome> {
+    // The tail (D-394): collapse saves dial strictly in composition
+    // order, and the COMPOSITION runs at dial time — inside the tail.
+    // A queued save must diff against the map the wire is about to
+    // receive, never against a snapshot an earlier save's flight has
+    // left stale: composing at call time would let a queued save
+    // re-send an old sibling value and revert a group the Settings
+    // window changed in the meantime (the round-1 review's P1 — the
+    // D-304 hazard's queue form; the sibling-interleave pin holds the
+    // fix). The fold still reads `values` ONCE — at the moment the
+    // save actually runs.
+    const dial = collapseSaveTail.then(async (): Promise<SaveOutcome> => {
+      const current = values.value
+      if (current === null) {
+        // No baseline — the startup read has not settled successfully.
+        // Skip: the collapse set stays session-only until a settled
+        // load, then the next toggle persists it.
+        return { ok: false, error: null }
+      }
+      return save({ ...current, ui: { ...current.ui, treeCollapse } })
+    })
+    // The tail itself never rejects — a failed save must not poison
+    // the followers.
+    collapseSaveTail = dial.then(
+      () => undefined,
+      () => undefined,
+    )
+    return dial
+  }
+
   return {
     values,
     loaded,
@@ -236,5 +303,6 @@ export const useSettingsStore = defineStore('settings', () => {
     loadFailed,
     load,
     save,
+    saveTreeCollapse,
   }
 })
