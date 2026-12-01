@@ -89,7 +89,7 @@ export type ActivityResult = 'ok' | 'skipped' | 'error'
  * makes a new wire member a compile error here until it lands); the
  * two members no group names carry D-302 reading 3's recorded
  * placements (`settings.changed` → projects, `error.reported` →
- * sync — flagged for owner review).
+ * sync — owner ruling D-389, 2026-11-30).
  */
 export const ACTION_GROUPS = {
   'project.added': 'projects',

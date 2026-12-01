@@ -43794,7 +43794,8 @@ or its gap list):
    in their groups (`sync.run_started/aborted/cancelled/interrupted`
    → sync; `exclusion.removed` → projects — the D-106 lineage frames
    exclusions as the project-paths domain). The two members no group
-   names get these placements, flagged for owner review:
+   names get these placements, flagged for owner review (resolved:
+   approved as placed, D-389):
    `settings.changed` → **projects** (LOG-001's own sentence lists
    settings changing in the projects half — "adding, changing,
    archiving, and restoring projects; changing settings" — and the
@@ -63082,3 +63083,37 @@ removed from `beforeClose` (the review round's finding — the rule-7
 arm unfalsifiable without its own pin) reddens the in-flight
 no-guard pin; M7 the focus seam restricted to the 'keep' verdict
 reddens the guard-Esc focus pin.
+
+### D-389 — T-429: the owner's placement ruling — D-302 reading 3's two flagged placements stand (`settings.changed` → projects, `error.reported` → sync), the owner-review flag retires — 2026-12-01
+
+Problem: D-302 reading 3 landed the two members no §7.7 group names
+(`settings.changed` → projects, `error.reported` → sync) with an
+explicit "flagged for owner review" marker — the reading's own
+sentence and the `ACTION_GROUPS` doc comment (activity-catalog.ts)
+both carry it — and the owner's verdict was pending. The DRAFT
+2026-11-30 triage's ruling card came back accepted as T-429: a
+comment-only record task (the T-419 discipline — one review round,
+no suites, the format check mandatory), so the verdict must be
+written down and the flag retired without touching the catalog's
+pins or code.
+
+Ruling (the owner, 2026-11-30, the DRAFT triage): D-302 reading 3's
+recorded placements are APPROVED as placed — `settings.changed` →
+projects (the reading's own justification: LOG-001's sentence lists
+settings changing in the projects half); `error.reported` → sync
+(the troubleshoot-here surface for app-wide failures, beside the
+sync failures). The alternative — a sixth group gathering the two —
+is REJECTED: a sixth option would deviate from the spec's own
+five-group UI row (§7.7), and Backups is semantically foreign to
+both members.
+
+Solution: the verdict is recorded here and the flag is retired — the
+`ACTION_GROUPS` doc comment cites this ruling (D-389, 2026-11-30) in
+place of the flag (rule 11: docs must not lie; the grep oracle over
+src for the flag phrase is empty), and D-302 reading 3's own sentence
+gains the resolution pointer "(resolved: approved as placed, D-389)"
+(the round-1 review's finding). The catalog's pins and executable
+code are untouched — the placements were already in the table, and
+activity-catalog.spec.ts remains the oracle. Comment-only diff
+(DECISIONS.md, the activity-catalog.ts comment); suites not run per
+the card's discipline, prettier green over both files.
