@@ -17,32 +17,40 @@
 //   backend").
 // - Unset (production build, `tauri dev`) — the real generated commands.
 //
-// Events: `src/bindings.ts` generates the §7.10 events too — all five
-// names, payload types and `listen`/`once` included (`sync://progress`
-// since T-119); on the real side subscription runs behind the
-// `core:event:allow-listen`/`-unlisten` grant (T-246/D-116). The same
-// generated objects carry `emit`/`emitTo`; those stay ACL-denied in
-// the webview — the grant covers the subscription pair only; emitting
-// events stays Rust-only (SEC-001). The facade still serves commands
-// only today: the mock-side seam is `./mock/events`
-// — it keys the events the mock's sources and tests drive
-// (`state://project-availability`, `scan://progress`,
-// `sync://progress`), typed over their generated payload types — and
-// one `ipc.events` serving both backends is still the facade task's
-// line.
+// Events: the same switch serves the §7.10 events — `ipc.events`
+// (T-417/D-373, the D-112 follow-up this module's header recorded as
+// the facade line). `src/bindings.ts` generates all six names with
+// their payload types and `listen`/`once` (`sync://progress` since
+// T-119); on the real side subscription runs behind the
+// `core:event:allow-listen`/`-unlisten` grant (T-246/D-116), while the
+// same generated objects carry `emit`/`emitTo` — ACL-denied in the
+// webview, emitting stays Rust-only (SEC-001) — and the facade lifts
+// the subscription half only (`./events`: the real arm wraps the
+// generated `listen`, the mock arm routes to the mock bus of
+// `./mock/events`, with `state://dirty` honest-empty until its mock
+// source lands, D-298). The contract is `on(listener) → unsubscribe`
+// with a synchronous handle on both sides (D-373 reading 2).
 
 import { realCommands, type IpcCommands } from './contract'
 import type { AppErrorWire } from './contract'
 import { mockCommands } from './mock/commands'
+import { mockIpcEvents, realIpcEvents, type IpcEvents } from './events'
 import type { IpcBackendKind } from './mode'
 
 // The selection is written INLINE (not through `mockEnabled()`) on purpose:
 // Vite replaces `import.meta.env.VITE_IPC_MOCK` with a literal at build
 // time, the comparison folds, and the bundler drops the entire mock layer
-// from the production bundle (verified: no mock strings in `dist/`). A
-// function call here would keep the branch opaque and ship ~5 kB gzip of
-// dead mock code. The accepted spellings must stay in sync with
-// `mockEnabled` in ./mode — its spec (mode.spec.ts) is the truth table.
+// from the production bundle (verified: no mock markers in `dist/` —
+// D-141's property, re-verified for the events seam by T-417's round 2).
+// The drop is a PROPERTY the mock modules must keep: their top level
+// stays side-effect-free — object literals with lazy arrows referencing
+// the mock internals inside the bodies (the mock/commands idiom; the
+// events arm in ./events is the same shape), `#__PURE__` on any
+// unavoidable construction (mock/events.ts's bus) — or the retained
+// dead arm ships the mock to production. A function call here would
+// keep the branch opaque and ship ~5 kB gzip of dead mock code. The
+// accepted spellings must stay in sync with `mockEnabled` in ./mode —
+// its spec (mode.spec.ts) is the truth table.
 const MOCK_FLAG = import.meta.env.VITE_IPC_MOCK
 const mocked = MOCK_FLAG === '1' || MOCK_FLAG === 'true'
 
@@ -52,11 +60,19 @@ export const backend: IpcBackendKind = mocked ? 'mock' : 'tauri'
 /** The app's commands: the generated surface, mock-backed when flagged. */
 export const commands: IpcCommands = mocked ? mockCommands : realCommands
 
+/**
+ * The app's §7.10 events (T-417/D-373): the unified `on` → unsubscribe
+ * surface, the mock bus under the flag, the wrapped generated events
+ * without it. The same inline fold as `commands` — see the header.
+ */
+export const events: IpcEvents = mocked ? mockIpcEvents : realIpcEvents
+
 /** The facade object — import this, not the internals above. */
-export const ipc = { backend, commands } as const
+export const ipc = { backend, commands, events } as const
 
 export { IPC_MOCK_ENV } from './mode'
 export type { IpcBackendKind }
+export type { IpcEvent, IpcEvents } from './events'
 // Wire types UI code may need (the AppError alert renders one; D-003:
 // components reach the contract through this facade, never bindings).
 // DbBackupInfo: the recovery screen's row type (T-219).

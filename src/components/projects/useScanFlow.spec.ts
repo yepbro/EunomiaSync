@@ -11,8 +11,9 @@
 // The tests drive the REAL flow (the composable App.vue owns) inside a
 // host component rendering the REAL ScanDialog, against the REAL mock
 // (VITE_IPC_MOCK is always on in Vitest). The progress seam gets the
-// mock bus's accessor — the same payload type the facade's
-// `ipc.events` line will serve (D-295 reading 2). Two needs the mock
+// mock bus's accessor — the same shape the facade's `ipc.events`
+// serves in this mock runtime (T-417/D-373: there the facade IS the
+// bus's function). Two needs the mock
 // cannot schedule on its own — a walk that waits for the test, and a
 // refusal — are synthesized at the facade seam (the AddProjectFlow
 // idiom: no module mocks; the captured original is captured before

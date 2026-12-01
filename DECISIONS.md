@@ -60239,6 +60239,202 @@ Checks re-run green after the fixes (all exit 0): `pnpm lint`,
 (90 files, 2357 passed). The fixes amended into the task's single
 commit.
 
+### D-373 — T-417: the `ipc.events` facade — the events half behind the same mode switch as the commands, the unified `on` → unsubscribe subscription contract over both backends, and the scan window's live progress wired in the shell — 2026-11-30
+
+Problem: the real scan window does not stream progress live (the
+counters move only on the `scan_start` answer) — App.vue passes no
+`events` into `useScanFlow` because there is no single `ipc.events`:
+`src/ipc` serves commands only (the D-112/D-288 line, restated by
+D-295 reading 2 and D-348 reading 5), the mock side sits behind
+`mockEvents` (`./mock/events`), the real side is the generated
+`events` object of `src/bindings.ts`, and no facade stands between
+them. The triage D-295 read 6 → follow-up T-158 → this card (branch
+(б): T-261 landed the mock mirrors, the facade is this card's).
+
+Readings (rule 1, resolved before code):
+
+1. **Facade form.** `ipc.events` beside `ipc.commands`, selected by
+   the SAME inline build-time switch (`MOCK_FLAG` fold — the
+   tree-shaking note in `./index` applies verbatim; the arms must
+   stay in sync with `mockEnabled`, mode.spec.ts the truth table).
+   ONE type serves both arms: `IpcEvents` — the six §7.10 accessors
+   named after the generated camelCase accessors (`scanProgress`,
+   `stateDirty`, `stateFileChanged`, `stateProjectAvailability`,
+   `syncCloseConfirmation`, `syncProgress`), each an `IpcEvent<P>` =
+   `{ on(listener: (payload: P) => void): Unsubscribe }`. The
+   contract is SUBSCRIPTION-ONLY: no `emit`/`emitTo` on the facade —
+   emitting stays Rust-only on the real side (SEC-001; the
+   `core:event:allow-listen`/`-unlisten` grant covers the pair the
+   facade consumes), and the mock's synchronous `emit` stays the
+   tests' convenience on `mockEvents` (tests drive the bus directly,
+   the existing idiom — no new emitting surface). The payload
+   arrives BARE (no Tauri `Event` wrapper): the mock bus already
+   delivers bare payloads, so that is the unified shape, valued with
+   the contract's `*Wire` listen halves (the `*_Serialize` halves
+   where the halves differ — `state://project-availability`; the
+   same rule mock/events.ts recorded).
+2. **The unsubscribe handle is SYNCHRONOUS on both sides.** The
+   consumers' idiom is the sync `on → () => void` shape
+   (`ScanProgressEvents`, `SyncProgressEvents`, `FileChangedEvents`
+   — D-295 reading 2, D-298's recorded field idiom), but the real
+   Tauri `listen` answers `Promise<UnlistenFn>`. The facade
+   flattens: subscribing returns the handle immediately; the async
+   unlisten is chained — a handle called before the promise settles
+   marks the subscription disposed and unlistens on settlement, a
+   handle called after settles calls the real unlisten directly. A
+   disposed listener never fires (the belt for a tick racing the
+   unsubscribe — the wrapped callback checks the flag). This keeps
+   the unified contract honest without re-shaping the consumers.
+3. **The real arm wraps the generated object; the mock arm re-points
+   to the bus.** contract.ts (D-003's only-bindings-importer)
+   re-exports the generated `events` as `realGeneratedEvents`; the
+   facade's real arm wraps each accessor's `listen` into `IpcEvent`
+   (the `emit`/`emitTo`/target-callable halves of the generated
+   accessors are simply not lifted). The mock arm references
+   `mockEvents.*.on` DIRECTLY (identity, not a wrapper) — the mode
+   pin can assert reference equality, and the mock bus's semantics
+   (delivery order, mid-delivery unsubscribe copy) are the mock
+   backend's own, not re-implemented.
+4. **`state://dirty` in mock mode is a never-firing accessor.** The
+   unified `IpcEvents` type carries all six names; the mock arm has
+   no bus behind `stateDirty` (D-298: the map carries the events the
+   mock's SOURCES emit — the dirty source is the deliberate
+   non-goal, joining when its mock source lands). So the mock arm
+   serves `stateDirty.on` as an accessor whose listener can never
+   fire and whose unsubscribe is an honest no-op — the
+   syncProgress/scanRun posture (the accessors are the mock
+   contract, the emitting backend is the Rust pipeline's). ONE type
+   for both arms beats a split surface: a consumer written against
+   `IpcEvents` compiles in either mode, and the typecheck enforces
+   the six-key completeness of BOTH arms at build time.
+   `mock/events.ts` stays untouched: `IpcEventMap` remains the mock
+   sources' map, `mockEvents` the five bus accessors.
+5. **The wiring is the shell's one line.** App.vue passes
+   `{ onScanProgress: ipc.events.scanProgress.on }` into
+   `useScanFlow` (the seam parameter D-295 landed — the composable
+   is unchanged); the DEV scan showcase re-points to the same
+   facade accessor for uniformity (in the DEV mock runtime it IS
+   the same bus function — behavior identical, the import of the
+   mock internals drops out of the showcase). The subscription
+   lifetime stays the composable's run-scoped pin (D-295 reading 2)
+   — untouched. The store consumers' subscribe-before-first-load
+   order (D-348 reading 5) is those cards' line, not this one.
+
+Solution: `src/ipc/contract.ts` re-exports `realGeneratedEvents`;
+new `src/ipc/events.ts` — `IpcEvent`/`IpcEvents`, the `fromGenerated`
+wrapper (reading 2's flatten), the `unsourced` never-firing accessor
+(reading 4), the two arms `realIpcEvents`/`mockIpcEvents` (readings
+3–4); `src/ipc/index.ts` selects `events` by the same inline fold and
+exposes it on `ipc`, its header's events paragraph brought to the
+T-417 truth (rule 11); App.vue's wiring + the seam comments in
+App.vue/ScanShowcase.vue/useScanFlow.ts updated; manual-smoke S2's
+honest deviation paragraph removed (the real window streams live
+now). Tests: `src/ipc/events.spec.ts` (the mode pin by reference
+identity — mutation: detach `events` from the switch reddens it; the
+wrapper's flatten battery over a fake listenable: bare payload, both
+dispose orders, no post-dispose tick; the mock arm drives the real
+bus both directions; the mock `stateDirty` honest-boundary pin) and
+an App.spec shell test — the scan window's counters move on a
+`scan://progress` tick while the run is in flight (mock mode, the
+bus driven through `mockEvents`). The composable's run-scoped
+subscription pins stay the lifetime oracles.
+
+Unblocks: T-178/T-200's line (the store seams' production wiring —
+state://dirty, state://file-changed; D-348 reading 5's order is
+theirs to keep) and any future §7.10 consumer.
+
+Addendum (the commit's own corrections, rule 11): the "the mock arm
+drives the real bus both directions" phrase in the Solution names a
+ONE-WAY delivery (the facade's `on` hears the bus's `emit`) plus the
+unsubscribe round trip — no second direction exists. The card scoped
+manual-smoke.md to the S2 entry, but the commit itself made three
+other "waits for the events facade" claims false (S7's k-of-N note,
+the close-confirmation paragraph, S9) — they were re-pointed to the
+store-consumer wiring in the same commit, rule 11 outranking the
+scoping.
+
+Round-1 forced deviations (rule 10): comments that still call the
+facade future work in files this card does not open are now stale,
+recorded here with their owners — `src/stores/sync/store.ts` (the
+header's events-seam paragraphs) and `src/stores/sync/store.spec.ts`
+are T-422's comment zone; `src/stores/projects/store.ts` (the header's
+seam paragraph and the `AvailabilityEvents` doc) and its spec ride the
+T-178/T-200 consumers' line. The non-frozen stale comments were
+re-pointed in this commit (`src/ipc/mock/events.ts` — the card's
+minimal-edit allowance; `SyncPanel.vue`; `useScanFlow.spec.ts`).
+
+Review round 1. opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 1×P1, 3×P2, 7×P3 (report
+/tmp/opencode/reviews/t-417/round-1.md; the reviewer re-ran the checks
+and mutation-tested the pins in a throwaway clone). Dispositions (all
+TAKEN, amended):
+
+- _P1-1 TAKEN_ — manual-smoke's three non-S2 facade attributions
+  (S7 k-of-N, the close-confirmation paragraph, S9) re-pointed to the
+  sync store's production subscription / the store consumers' line,
+  with the "when the facade lands" phrase following.
+- _P2-2 TAKEN_ — the useScanFlow header now says the shell AND the
+  DEV showcase pass the facade accessor, the tests the bus's.
+- _P2-3 TAKEN_ — two new flatten tests: a rejecting `listen` (the
+  fixed tag logged once, the reason uninterpreted, no unhandled
+  rejection, the handle a double-call no-op) and a rejecting
+  unlisten (the UNSUBSCRIPTION tag, exactly one line — the
+  `UnlistenLike` widening covers Tauri's async UnlistenFn).
+- _P2-4 TAKEN_ — the round-1 forced-deviations paragraph above; the
+  three non-frozen comment sites re-pointed.
+- _P3-5 TAKEN_ — `stopListening` runs every real unlisten with its
+  own promise handled at its own site/tag; the handle schedules the
+  stored unlisten through it.
+- _P3-6 TAKEN_ — the runtime-unfalsifiable arms test converted to
+  the `expectTypeOf` idiom.
+- _P3-7 TAKEN_ — the six-key pin compares sorted key sets.
+- _P3-8 TAKEN_ — the fake's docstring and the two test names now
+  describe the actual mechanism (the handler live at once, the
+  promise resolved, the `.then` bookkeeping behind a drain).
+- _P3-9 TAKEN_ — the catch comment cites the reason's source (the
+  `plugin:event|listen` rejection inside @tauri-apps/api/event.js)
+  and rule 8's class-only posture.
+- _P3-10 TAKEN_ — the shell pin asserts both counters exactly.
+- _P3-11 TAKEN_ — the mode-pin comment names the commands-side
+  canary by its file; the "both directions" phrase corrected in the
+  addendum above.
+
+Review round 2. opencode-go/hy4-flash, ACCEPT WITH FIXES — 0×P0,
+1×P1, 1×P2, 1×P3 (report /tmp/opencode/reviews/t-417/round-2.md; the
+reviewer re-ran the checks and mutations in throwaway copies). Every
+round-1 finding re-verified as fixed. Dispositions:
+
+- _P1 (round 2) TAKEN — the tree-shaking regression, confirmed and
+  fixed._ The events arm's static import of `./mock/events` plus
+  top-level `createEventBus()`/`busEvent()` calls kept the mock bus in
+  the production bundle (the round-2 reviewer measured +0.43 kB gzip
+  with bus markers present; my re-measure agreed), making index.ts's
+  "no mock strings in dist/" claim and D-373 reading 1's "applies
+  verbatim" false. Root cause found beyond the reviewer's sketch:
+  Rolldown does fold the ternary and drop the unused binding — but
+  NOT an initializer it cannot prove side-effect-free, and the mock
+  arm's bare `mockEvents.x.on` member chains are exactly that. The
+  fix mirrors the commands-side idiom: the mock arm's accessor values
+  are INLINE ARROWS deferring the member access to call time (events
+  .ts), the bus constructions carry `#__PURE__` (mock/events.ts, with
+  the load-bearing note), and index.ts's header now states the
+  property and its keepers. Re-verified: `pnpm build`, no
+  `listenerCount`/bus markers in `dist/assets/*.js`, the chunk back
+  to base size plus the facade's own code. Consequence recorded:
+  D-373 reading 3's "identity, not a wrapper" is AMENDED — the mock
+  arm routes through lazy arrows, the mode pin asserts the ARM's
+  object identity and the bus-routing test carries the behavioral
+  proof (an accessor-identity pin would have mirrored the
+  implementation shape the tree-shake forbids).
+- _P2 (round 2) TAKEN_ — the missed non-frozen sites re-pointed:
+  SyncPanel.vue's header battery line, SyncPanel.spec.ts's two
+  progress-seam comments; the D-373 round-1 "three non-frozen sites"
+  claim superseded by this paragraph's complete list (mock/events.ts
+  ×2, SyncPanel.vue ×2, SyncPanel.spec.ts ×2, useScanFlow.spec.ts).
+- _P3 (round 2) TAKEN_ — the mode-pin comment now says the
+  commands-side canary pins the mock selection behaviorally (it
+  never asserted command identity).
+
 ### D-374 — T-426: the T-385 sweep's frozen-zone quotes true up — the §10 `E_NOT_A_REPO` row and the DB-015 carrier counts in the five comment sites the sweep could not touch — 2026-11-30
 
 The lineage is D-301's sweep map: T-385 reworded the §10

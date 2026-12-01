@@ -11,8 +11,9 @@
 // D-003) — so mock emits and subscriptions are payload-typed against
 // the real wire, and `mockEvents` exposes one typed accessor per
 // event, named after the camelCase accessor the generated `events`
-// object uses (the facade task will serve the real and mock sides
-// behind one `ipc.events`). The map carries the events the mock's
+// object uses (the facade serves the real and mock sides behind one
+// `ipc.events` since T-417/D-373 — the mock arm references these
+// accessors directly). The map carries the events the mock's
 // sources emit or its tests drive (`state://project-availability`,
 // `scan://progress`, `sync://progress`, `sync://close-confirmation`,
 // and since T-261 `state://file-changed` — its source lives in
@@ -139,8 +140,18 @@ export function busEvent<
 /**
  * The bus the mock backend broadcasts §7.10 events on, keyed by
  * [`IpcEventMap`].
+ *
+ * The `#__PURE__` annotations below are load-bearing (T-417's
+ * round-2 P1): the facade's `src/ipc/events.ts` statically imports this
+ * module for its mock arm, and the production build keeps a statically
+ * imported module only if its top level is side-effect-free — these
+ * calls are (a Map closure and thin accessor objects, nothing
+ * observable), and the annotations say so, which is what lets the
+ * bundler drop the whole mock layer once `MOCK_FLAG` folds false (the
+ * D-141 property, re-verified for the events seam: no bus markers in
+ * `dist/`). Annotate any future top-level construction the same way.
  */
-export const mockEventBus: EventBus<IpcEventMap> = createEventBus()
+export const mockEventBus: EventBus<IpcEventMap> = /* #__PURE__ */ createEventBus()
 
 /**
  * The mock backend's typed event accessors — one per generated event,
@@ -150,14 +161,15 @@ export const mockEventBus: EventBus<IpcEventMap> = createEventBus()
  * webview — `listen`/`once` behind the `core:event:allow-listen`/
  * `-unlisten` grant — while the generated `emit`/`emitTo` stay denied
  * (SEC-001: the Rust side emits); this accessor's synchronous `emit` is
- * a mock-only convenience for driving the bus from tests. Bridging the
- * real and mock sides behind one `ipc.events` is the facade task's
- * line, not the mock's.
+ * a mock-only convenience for driving the bus from tests. The real and
+ * mock sides are bridged behind one `ipc.events` since T-417/D-373
+ * (`src/ipc/events.ts` — the mock arm references these accessors
+ * directly, identity not a wrapper).
  */
 export const mockEvents = {
-  stateProjectAvailability: busEvent(mockEventBus, 'state://project-availability'),
-  scanProgress: busEvent(mockEventBus, 'scan://progress'),
-  syncProgress: busEvent(mockEventBus, 'sync://progress'),
-  syncCloseConfirmation: busEvent(mockEventBus, 'sync://close-confirmation'),
-  stateFileChanged: busEvent(mockEventBus, 'state://file-changed'),
+  stateProjectAvailability: /* #__PURE__ */ busEvent(mockEventBus, 'state://project-availability'),
+  scanProgress: /* #__PURE__ */ busEvent(mockEventBus, 'scan://progress'),
+  syncProgress: /* #__PURE__ */ busEvent(mockEventBus, 'sync://progress'),
+  syncCloseConfirmation: /* #__PURE__ */ busEvent(mockEventBus, 'sync://close-confirmation'),
+  stateFileChanged: /* #__PURE__ */ busEvent(mockEventBus, 'state://file-changed'),
 } as const

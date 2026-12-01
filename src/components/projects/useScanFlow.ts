@@ -15,13 +15,14 @@
 // triple wholesale (the event is the wire's unit; no field-by-field
 // merging — a tick that does not carry a field is not a tick).
 //
-// The events seam: `src/ipc` serves commands only — one `ipc.events`
-// serving both backends is the facade task's recorded line (the D-112
-// follow-up). The flow takes the subscription as an optional `events`
-// parameter (the T-153/T-155 idiom): the app passes the real-backend
-// seam once the facade lands it, the tests and the DEV showcase pass
-// the mock bus's accessor. The subscription lives exactly while a run
-// is in flight — subscribed at run start, unsubscribed in the run's
+// The events seam: `ipc.events` (the facade, T-417/D-373) serves both
+// backends behind one `on(listener) → unsubscribe` contract. The flow
+// takes the subscription as an optional `events` parameter (the
+// T-153/T-155 idiom): the shell and the DEV showcase pass
+// `ipc.events.scanProgress.on`, the tests pass the mock bus's
+// accessor — the same shape, and in the mock runtime the facade IS
+// the bus's function. The subscription lives exactly while a run is in
+// flight — subscribed at run start, unsubscribed in the run's
 // `finally` — so the listener cannot outlive the window and a fresh
 // pass re-subscribes clean (reading 2).
 //
@@ -83,9 +84,9 @@ import { useDialog, type Dialog } from '../ui/useDialog'
 
 /**
  * The `scan://progress` subscription, as the flow consumes it — the
- * minimal shape both backends can provide (the mock bus's accessor
- * today, the facade's `ipc.events` line tomorrow). `onScanProgress`
- * returns the unsubscribe handle.
+ * minimal shape both backends provide (the facade's `ipc.events`
+ * accessor in production, the mock bus's in tests; D-373).
+ * `onScanProgress` returns the unsubscribe handle.
  */
 export type ScanProgressEvents = {
   readonly onScanProgress: (listener: (payload: ScanProgressEventWire) => void) => () => void
@@ -156,7 +157,7 @@ export type ScanFlow = {
  * watcher dies with the component's scope. `events` is the
  * `scan://progress` seam — absent, the window still runs and settles
  * (the answer's terminal counters carry the same facts) but nothing
- * streams live; the facade task wires the real seam into the shell.
+ * streams live (the shell passes the facade's accessor, D-373).
  */
 export function useScanFlow(options: { events?: ScanProgressEvents } = {}): ScanFlow {
   const settings = useSettingsStore()

@@ -93,11 +93,11 @@
 // the commit closes the window and refreshes the columns through the
 // store), and the flow's refusal envelope joins the manual-add flow's
 // in the one region alert (the outside-dialog surface, the point-3
-// note). The `scan://progress` seam stays unwired at this level:
-// `src/ipc` serves commands only, and one `ipc.events` serving both
-// backends is the facade task's recorded line (the D-112 follow-up;
-// D-295 reading 2) — the window runs and settles on the answer's
-// terminal counters until then.
+// note). The `scan://progress` seam rides the facade (`ipc.events`,
+// T-417/D-373): the shell passes the accessor in, and the flow's
+// run-scoped subscription (D-295 reading 2) folds every tick — the
+// window's counters move live, not only on the answer's terminal
+// values.
 import {
   computed,
   defineAsyncComponent,
@@ -219,7 +219,7 @@ const {
   rescan: rescanScan,
   commit: commitScan,
   committing: scanCommitting,
-} = useScanFlow()
+} = useScanFlow({ events: { onScanProgress: ipc.events.scanProgress.on } })
 
 // The region facts are PER-FLOW, but the region is ONE: either flow's
 // start clears BOTH facts, so a stale refusal can neither hide the
@@ -290,8 +290,9 @@ const openSettings = (): void => settingsDialog.show(undefined)
 // D-369): the shell-local owner (the posture above — the ask is a
 // window-level concern: the whole app exits). The TRIGGER is the sync
 // store's third seam's fact (`sync://close-confirmation`, the backend
-// interception's ask, D-219 — the production subscription waits for
-// the events facade like every seam, the D-112 follow-up); the
+// interception's ask, D-219 — the store's production subscription
+// over that seam is the consumer wiring's own follow-up; the facade
+// seam itself exists since T-417/D-373); the
 // renderer is the shared ConfirmDialog (the D-352 idiom: the payload
 // composed from the sync catalog at show() time, the primary tone —
 // confirming is the safe arm, the current write finishes before the

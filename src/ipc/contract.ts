@@ -8,10 +8,19 @@
 // the facade's contract — a mock backend is a drop-in replacement because
 // it is annotated with the very same type (every command, exact signature).
 
-import { commands } from '../bindings'
+import { commands, events } from '../bindings'
 
 /** The generated Tauri command surface, as the frontend must see it. */
 export type IpcCommands = typeof commands
+
+/**
+ * The real backend's generated §7.10 events (T-417/D-373), verbatim —
+ * `listen`/`once` with their generated payload types, plus the
+ * `emit`/`emitTo` halves the webview must not use (SEC-001: the Rust side
+ * emits; the facade lifts the subscription half only — see `./events`,
+ * which wraps `listen` into the unified `on` → unsubscribe contract).
+ */
+export const realGeneratedEvents = events
 
 /** A command's wire name in camelCase, e.g. `projectsList`. */
 export type CommandName = keyof IpcCommands

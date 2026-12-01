@@ -1381,8 +1381,9 @@ describe('App — the other §10 startup refusals (T-220)', () => {
 
 // The close-during-sync ask (T-205, §9.4's closing paragraph, D-369):
 // the shell-local ConfirmDialog over the sync store's third seam. The
-// production subscription waits for the events facade (the D-112
-// follow-up), so these specs are the wiring the app will get: the
+// store's production subscription over that seam is the consumer
+// wiring's follow-up (the facade seam itself exists since
+// T-417/D-373), so these specs are the wiring the app will get: the
 // store watches the REAL mock bus accessor, the test emits what the
 // backend's interception emits. Mid-file imports: the describe-local
 // dependencies join their describe (the MatrixFrame pattern above).
@@ -1547,6 +1548,87 @@ describe('App — the close-during-sync ask (T-205, D-369)', () => {
       expect(shell.find('dialog.modal[open]').exists()).toBe(true)
     } finally {
       ipc.commands.syncConfirmExit = real
+    }
+  })
+})
+
+// The scan window's live progress (T-417, D-373): the shell wires the
+// facade's scanProgress accessor into the flow, whose run-scoped
+// subscription folds every tick — the counters and the current path
+// move LIVE while the walk is in flight, not only on the answer's
+// terminal values (S2's manual liveness step, the component half).
+// The walk is held at the facade seam (the useScanFlow.spec idiom:
+// no module mocks, the captured original restored in finally); the
+// tick rides the mock bus, which in this mock runtime IS what
+// `ipc.events` serves. The post-answer silence pins the run-scoped
+// lifetime from the shell: a subscription wired outside the flow
+// (mount-scoped) would keep folding.
+import type { ScanRunOutcomeWire } from './ipc/contract'
+
+describe("App — the scan window's live progress (the events facade, T-417)", () => {
+  const attached: VueWrapper[] = []
+
+  afterEach(() => {
+    for (const shell of attached.splice(0)) shell.unmount()
+  })
+
+  it('the counters move on a scan://progress tick mid-walk, and the subscription dies with the answer', async () => {
+    const realPick = ipc.commands.dialogPickFolder
+    const realStart = ipc.commands.scanStart
+    let release!: (answer: ScanRunOutcomeWire) => void
+    const held = new Promise<ScanRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    ipc.commands.dialogPickFolder = () => Promise.resolve('/home/dev/repos/tick-pin')
+    ipc.commands.scanStart = () => held
+    try {
+      const shell = await mountApp({ attach: true })
+      attached.push(shell)
+      shell.getComponent(MatrixFrame).vm.$emit('scan-folder')
+      await flushPromises()
+      const dialog = shell
+        .findAll('dialog.modal')
+        .find((node) => node.find('h2').text().startsWith('Scan — '))
+      expect(dialog, 'the scan window must be open').toBeDefined()
+      // Held walk, phase 1: one tick through the seam folds live.
+      expect(dialog!.find('.scan-progress').attributes('hidden')).toBeUndefined()
+      mockEvents.scanProgress.emit({
+        checked: 7,
+        found: 1,
+        current_path: '/home/dev/repos/tick-pin/walking',
+      })
+      await flushPromises()
+      // Both counters exact (round-1 P3-10: a substring '7' would
+      // pass for 17/70) — checked then found, the render order.
+      expect(dialog!.findAll('.scan-counters strong').map((b) => b.text())).toEqual(['7', '1'])
+      expect(dialog!.get('.scan-path').text()).toBe('/home/dev/repos/tick-pin/walking')
+      // The answer lands: the terminal counters replace the tick's.
+      release({
+        outcome: 'completed',
+        checked: 9,
+        found: 2,
+        repositories: [
+          {
+            path: '/home/dev/repos/tick-pin/one',
+            path_key: '/home/dev/repos/tick-pin/one',
+            class: 'new',
+          },
+        ],
+        skipped: [],
+      })
+      await flushPromises()
+      await flushPromises()
+      expect(dialog!.get('.scan-results').attributes('hidden')).toBeUndefined()
+      expect(dialog!.findAll('.scan-counters strong').map((b) => b.text())).toEqual(['9', '2'])
+      // The subscription died with the run (D-295 reading 2, through
+      // the facade wiring): a post-answer tick moves nothing.
+      mockEvents.scanProgress.emit({ checked: 99, found: 9, current_path: '/after' })
+      await flushPromises()
+      expect(dialog!.findAll('.scan-counters strong').map((b) => b.text())).toEqual(['9', '2'])
+      expect(dialog!.get('.scan-path').text()).not.toBe('/after')
+    } finally {
+      ipc.commands.dialogPickFolder = realPick
+      ipc.commands.scanStart = realStart
     }
   })
 })

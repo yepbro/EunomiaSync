@@ -15,8 +15,9 @@
 //   throws loudly by its own contract.
 // - The run-progress region (MAIN-030): shown while a run ticks; the
 //   "k of N" text renders only while the store holds progress facts —
-//   without them (the optimistic start, or the events facade still
-//   pending — the D-112 follow-up) the region shows the animation
+//   without them (the optimistic start, or the sync store's
+//   production subscription — the facade seam exists since
+//   T-417/D-373) the region shows the animation
 //   alone. "k of N" is a polite live region, the spinner is
 //   decorative and drops its animation under reduced motion (UI-022,
 //   D-257 — the spec file keeps the motion battery).
@@ -236,7 +237,8 @@ const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.join
     </button>
 
     <!-- Run progress (MAIN-030): shown while a run ticks; the "k of N"
-         text waits for progress facts (the events facade's line), the
+         text waits for progress facts (the sync store's production
+         subscription — the facade seam exists since T-417/D-373), the
          spinner alone covers the optimistic start. -->
     <span class="sync-progress" aria-live="polite" :hidden="!sync.isRunning">
       <span class="sync-spinner" aria-hidden="true"></span>

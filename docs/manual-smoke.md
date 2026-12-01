@@ -995,16 +995,14 @@ or `chmod 755` the denied folder.
 Source: spec §8 S2; §7.1 PRJ-002, PRJ-005…007, NFR-015; §9.6
 ALG-051…055; §6.5 scan defaults.
 
-Landed (T-158, T-159): the scan window runs for real behind the empty
-state's "Scan folder" button (the spec's one scan entry) — the pick
-opens it, the walk runs and settles on `scan_start`'s answer,
-Cancel/closing cancels, "Scan again" re-runs, and "Add selected"
-commits exactly the checked rows through `scan_commit`, closes the
-window and refreshes the columns through the projects store. Still
-pending: until the `ipc.events` facade lands, the REAL-backend window
-does not stream ticks live (the counters move on the answer's terminal
-values; the component tests prove the stream over the mock bus, D-295
-reading 2). The steps below stay the manual proof of the real walk.
+Landed (T-158, T-159, T-417): the scan window runs for real behind the
+empty state's "Scan folder" button (the spec's one scan entry) — the
+pick opens it, the walk streams its progress LIVE over
+`scan://progress` through `ipc.events` (D-373), settles on
+`scan_start`'s answer, Cancel/closing cancels, "Scan again" re-runs,
+and "Add selected" commits exactly the checked rows through
+`scan_commit`, closes the window and refreshes the columns through the
+projects store. The steps below stay the manual proof of the real walk.
 
 **Prepare.** A scratch root containing: two plain repos; a repo nested
 one level inside another repo; a repo under a folder named
@@ -1410,9 +1408,10 @@ T-203/D-357 over the run's answer and the cold `sync_last_result`
 read. But nothing opens the summary after a completed run yet (the
 run entry's owner is the opener — the recorded follow-up), any
 Cancel control that would call `sync_cancel` mid-run is not landed
-(MAIN-024's row names none), and the run's "k of N" text waits for
-the events facade (the D-112 follow-up): the region shows the
-animation alone.)
+(MAIN-024's row names none), and the run's "k of N" text waits for the
+sync store's production subscription over the facade seam (the seam
+exists since T-417/D-373; the store wiring is the consumer cards'
+line): the region shows the animation alone.)
 
 The manual check a Cancel control gains when one lands
 (T-337/D-234): cancel a run mid-flight (before the backups) and open
@@ -1432,14 +1431,15 @@ is registered (the `sync://close-confirmation` ask, the
 the confirmation dialog is landed too — the shell's local
 ConfirmDialog (the primary tone; confirm sends `sync_confirm_exit`,
 cancel/Esc sends nothing) over the sync store's seam. The REAL-backend
-wiring of that seam waits for the events facade (the D-112 follow-up,
-the same line every event seam waits on), so the flow is still not
+wiring of that seam waits for the sync store's production subscription
+(the facade seam exists since T-417/D-373; the store wiring is the
+consumer cards' line), so the flow is still not
 exercisable end-to-end by hand (the app exposes no dev-tools event
 hook — `window.__TAURI__` is not injected, `withGlobalTauri` is off):
 the automated battery pins the behavior at the component level (the
 store seam's specs drive the mock bus accessor; App.spec opens the ask
 from the mock event and pins both answer arms). The manual check this
-scenario gains when the facade lands: start a sync over a slow volume
+scenario gains when that subscription lands: start a sync over a slow volume
 (or a large project), close the window mid-run — the close is
 intercepted and the dialog appears; confirm — the app exits only after
 the current project's file and its row are written (the run row becomes
@@ -1560,9 +1560,9 @@ sync store's dirty facts (one row per dirty project with its target
 file, fetched per project; the "Everything is synced." empty state and
 the "Run sync" start, which closes the window and runs through the
 panel's one entry). The dirty-recalc backend — DB-022,
-`state://dirty` — is landed; the real event wiring is the facade
-task's line (the D-112 follow-up), so between reads the dialog follows
-the world the way the pill does.
+`state://dirty` — is landed; the real event wiring is the store
+consumers' line (the facade seam exists since T-417/D-373), so between
+reads the dialog follows the world the way the pill does.
 
 **Prepare.** Two projects, one instruction assigned to both; one sync
 done — the pill is empty, the dialog's empty state is "Everything is

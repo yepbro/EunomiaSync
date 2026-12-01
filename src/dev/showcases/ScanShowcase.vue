@@ -4,12 +4,12 @@
 // App.vue owns, with the same region fact and window. The gallery
 // button plays the UI-012 empty-state entry: every click picks a fresh
 // mock path (the mock's dialogPickFolder suffixes the store size) and
-// the mock walk streams its six scan://progress ticks through the
-// bus accessor below (the mock backend IS the events source in the
-// DEV runtime; the real shell waits for the facade's ipc.events line,
-// D-295 reading 2).
+// the mock walk streams its six scan://progress ticks — through the
+// same `ipc.events` seam the shell wires (T-417/D-373; in this mock
+// runtime the facade IS the bus's function, so the accessor is the
+// same object either way).
 import { useI18n } from 'vue-i18n'
-import { mockEvents } from '../../ipc/mock/events'
+import { ipc } from '../../ipc'
 import AppErrorAlert from '../../components/AppErrorAlert.vue'
 import ScanDialog from '../../components/projects/ScanDialog.vue'
 import { useScanFlow } from '../../components/projects/useScanFlow'
@@ -19,7 +19,7 @@ defineOptions({ inheritAttrs: false })
 const { t } = useI18n()
 
 const { start, error, dialog, state, selection, rescan, commit, committing } = useScanFlow({
-  events: { onScanProgress: mockEvents.scanProgress.on },
+  events: { onScanProgress: ipc.events.scanProgress.on },
 })
 </script>
 
