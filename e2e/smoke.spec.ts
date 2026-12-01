@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test'
 
+declare global {
+  interface Window {
+    /** The run-flip record the completion observer installs (the MAIN-027 test). */
+    runFlip?: { started: boolean; returned: boolean }
+  }
+}
+
 // Spec §15.1 (D-007/D-108): e2e drives the UI against the Vite dev server
 // with a MOCKED IPC backend — playwright.config.ts passes VITE_IPC_MOCK to
 // the server, so this suite always runs on the mock layer (T-141).
@@ -43,6 +50,145 @@ test('the shell renders its seed content beside the live sync panel (mock cold s
   await expect(page.locator('.sync-counter')).toContainText('no projects with unsynced changes')
   await expect(page.locator('.sync-counter .badge')).toHaveText('0')
   await expect(page.locator('.sync-last')).toHaveCount(0)
+})
+
+/**
+ * The MAIN-027 stamp's display FORM through src/date's `formatDateTime`
+ * (the store passes no options, so the browser's own system locale and
+ * zone format the label — UI-020's "local time and time zone"): a short
+ * month, the day, the year, a clock time with seconds, the AM/PM marker
+ * and the explicit `GMT±hh:mm` offset — `Dec 1, 2026, 10:15:30 AM
+ * GMT-08:00`'s shape. This is a form pin, not a timestamp: the run's
+ * instant is the wall clock, so any date, time and zone half matches,
+ * while what must never render fails — the raw DB-002 wire string
+ * (`2026-11-30T18:00:00.123Z`), a zone-less time, a lost component.
+ * The suite's en posture is ambient (the vue-i18n catalog is pinned to
+ * 'en'; the Playwright context's Intl default is en-US), the same one
+ * every English-text pin here already rides.
+ */
+const MAIN_027_STAMP_FORM =
+  /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}, \d{1,2}:\d{2}:\d{2} (AM|PM) GMT[+-]\d{2}:\d{2}$/
+
+// MAIN-027's positive branch (T-446): the stamp AFTER a successful run —
+// the cold-start pin above holds the no-stamp half, this test drives the
+// run itself. The panel's Run sync button is the ONE run entry (the
+// store's optimistic start, MAIN-030): the mock `sync_run` walks set S's
+// active rows (all available, nothing dirty — every verdict `written`,
+// the run verdict `success`), and the store folds the answer's
+// `finished_at` into the display stamp through src/date. The pin rides
+// the FORM (the regex above), never a fixed timestamp.
+//
+// Isolation: the run warms only THIS page's world. The mock's in-memory
+// state is browser-realm state (src/ipc/index.ts wires the mock layer at
+// module load; the state lives in the page's JS realm), and Playwright
+// gives every test a fresh context, so each test re-seeds set S cold
+// whatever the file order — the run cannot leak into another test's
+// world, and the cold-start pins above keep their facts in any order.
+test('a successful run installs the formatted last-sync stamp (MAIN-027)', async ({ page }) => {
+  await page.goto('/')
+  // Settled load FIRST (the cold-start pin's order): the counter renders
+  // only once the store's load has settled, so the stamp below means the
+  // run's fact, not the pre-load skeleton — and the zero counter is the
+  // run's precondition (set S has nothing dirty to clean).
+  await expect(page.locator('.sync-counter')).toContainText('no projects with unsynced changes')
+  await expect(page.locator('.sync-counter .badge')).toHaveText('0')
+  // And no stamp slot before the run — the cold-start contract's fact,
+  // re-stated on this page so the test proves the APPEARANCE, not a
+  // pre-existing slot.
+  await expect(page.locator('.sync-last')).toHaveCount(0)
+
+  const runButton = page.getByRole('button', { name: 'Run sync' })
+  const progress = page.locator('.sync-progress')
+  // The progress region's accessibility contract (MAIN-030): a polite
+  // live region while the run ticks. The mock's run stand-in emits no
+  // `sync://progress` events (its write tail is two microtask yields),
+  // so the "k of N" text waits for facts the mock never serves — the
+  // region shows the animation alone; the k-of-N rendering belongs to
+  // the unit suite's driven events, this pin holds the region's shape.
+  await expect(progress).toHaveAttribute('aria-live', 'polite')
+  // The DEV-only screen gallery (T-363) is dev-server chrome, not app
+  // UI: its fixed launcher sits at the window's bottom-left, exactly
+  // over the footer's Run sync button, and intercepts the pointer
+  // (the first shell-driving click here — the recorded pattern for
+  // the next one). Removal, not a forced click: the click must land
+  // on the button itself (MAIN-024's control). The gallery is an
+  // async component (App.vue's DEV-guarded defineAsyncComponent), so
+  // the removal WAITS for the launcher to attach first — an immediate
+  // remove runs ahead of the mount and silently misses it.
+  const devGallery = page.locator('.dev-gallery')
+  await devGallery.waitFor({ state: 'attached' })
+  await devGallery.evaluate((element) => element.remove())
+  // The run-completion record (MAIN-030): the store's optimistic flip
+  // is too transient to paint — the whole run resolves inside
+  // microtasks, so post-click assertions would read the pre-click DOM
+  // (already enabled, already hidden) and pass vacuously (round-1 P2).
+  // A pre-installed observer RECORDS the flip instead, from the
+  // mutation records themselves (attributeOldValue — batching-proof):
+  // `started` — the disabled state was entered (the optimistic start);
+  // `returned` — it was left (the store reconciles the flag on every
+  // exit). Each half is falsifiable: a run that never went live
+  // records no start; a wedged run records no return.
+  await page.evaluate(() => {
+    const record: NonNullable<Window['runFlip']> = { started: false, returned: false }
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        const { attributeName, oldValue, target } = mutation
+        if (!(target instanceof HTMLElement)) continue
+        // The button's disable (the optimistic start) and its leave
+        // (the answer's reconciliation); old null = the attribute was
+        // absent before the change.
+        if (attributeName === 'disabled' && target.matches('footer.syncbar .btn-primary')) {
+          if (oldValue === null) record.started = true
+          else record.returned = true
+        }
+        // The progress region's hidden flips mirror the same flag.
+        if (attributeName === 'hidden' && target.matches('.sync-progress')) {
+          if (oldValue !== null) record.started = true
+          else record.returned = true
+        }
+      }
+    })
+    const footer = document.querySelector('footer.syncbar')
+    if (footer !== null) {
+      observer.observe(footer, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled', 'hidden'],
+        attributeOldValue: true,
+      })
+      Object.assign(window, { runFlip: record })
+    }
+  })
+  await runButton.click()
+
+  // The stamp (MAIN-027, §9.4 phase 4 step 4): the success arm renders
+  // the label plus the formatted time in the pinned form — the store
+  // folds the answer's `finished_at` directly, and the post-run refresh
+  // re-serves the same instant (the mock moved `lastSyncSuccessAt` to
+  // the same stamp), so the label cannot flicker to a different text.
+  // This is the settled gate: the slot renders only once the run's
+  // answer has folded into the store.
+  const stamp = page.locator('.sync-last')
+  await expect(stamp).toBeVisible()
+  await expect(stamp).toContainText('Last successful sync:')
+  await expect(stamp.locator('strong')).toHaveText(MAIN_027_STAMP_FORM)
+  // The recorded completion facts (the observer above — the record is
+  // complete once the answer has folded): the run went live AND came
+  // back — the button's return to enabled is real, not the pre-click
+  // state.
+  const flip = await page.evaluate(() => window.runFlip)
+  expect(flip?.started, 'the run went live (the optimistic flip entered the disabled state)').toBe(
+    true,
+  )
+  expect(flip?.returned, 'the run returned (the flag reconciled on the answer)').toBe(true)
+  // The steady state after a completed run: the button free, the
+  // region hidden — the same facts the record asserts, read at rest.
+  await expect(runButton).toBeEnabled()
+  await expect(progress).toBeHidden()
+  // The post-run refresh's settled fact: the world stays zero-dirty
+  // (the run had nothing to clean) — the counter re-renders beside the
+  // stamp, the panel's honest pair after one successful run.
+  await expect(page.locator('.sync-counter')).toContainText('no projects with unsynced changes')
 })
 
 // UI-021 (T-145): the theme follows the OS setting and switches LIVE —
