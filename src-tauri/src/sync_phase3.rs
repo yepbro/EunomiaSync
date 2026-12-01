@@ -77,12 +77,12 @@
 //!    transaction — is announced on the managed
 //!    [`crate::commands::SyncWriteGate`] (T-123, D-219 point 5): an
 //!    RAII guard opens at the unit's top and drops at its end, so the
-//!    §9.4 "Closing the window during a sync" flow's confirmed exit
-//!    can wait for exactly this unit ("The app finishes the current
-//!    atomic write and then exits"). The gate is read here through
-//!    the panicking `app.state` — `setup` manages it beside the
-//!    cancel slot in every mode, so a missing gate is an
-//!    uninitialized-app bug that must be loud.
+//!    §9.4 "Closing the window or exiting the app during a sync"
+//!    flow's confirmed exit can wait for exactly this unit ("The app
+//!    finishes the current atomic write and then exits"). The gate is
+//!    read here through the panicking `app.state` — `setup` manages
+//!    it beside the cancel slot in every mode, so a missing gate is
+//!    an uninitialized-app bug that must be loud.
 //!
 //! **The §10 code table.** [`write_code`] maps the atomic pipeline's
 //! typed verdicts arm by arm: `WriteFailed`/`NameFailed` →

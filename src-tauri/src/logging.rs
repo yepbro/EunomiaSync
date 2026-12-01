@@ -2173,16 +2173,16 @@ pub(crate) fn sync_progress_emit_failed(error: &tauri::Error) {
     );
 }
 
-/// Emitting the `sync://close-confirmation` ask failed (T-123, §9.4's
-/// "Closing the window during a sync"; D-219 point 2): the close was
-/// still PREVENTED (a sync runs — the process must survive to finish
-/// the current write), but the UI never learns it should ask, so the
-/// user sees the window stay open with no dialog and can retry the
-/// close. `warn`, not `error`, for the same reason as the progress
-/// twin: a missed UI update, not lost state — the run itself is
-/// unaffected and the retry re-asks. The tauri error is the whole
-/// payload — it carries no user paths (SEC-008's class-only
-/// posture).
+/// Emitting the `sync://close-confirmation` ask failed (T-123,
+/// §9.4's "Closing the window or exiting the app during a sync";
+/// D-219 point 2): the close was still PREVENTED (a sync runs — the
+/// process must survive to finish the current write), but the UI
+/// never learns it should ask, so the user sees the window stay open
+/// with no dialog and can retry the close. `warn`, not `error`, for
+/// the same reason as the progress twin: a missed UI update, not lost
+/// state — the run itself is unaffected and the retry re-asks. The
+/// tauri error is the whole payload — it carries no user paths
+/// (SEC-008's class-only posture).
 pub(crate) fn sync_close_confirmation_emit_failed(error: &tauri::Error) {
     tracing::warn!(
         target: "eunomia::sync",

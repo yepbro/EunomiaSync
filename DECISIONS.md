@@ -62745,3 +62745,29 @@ Review round 2 (opencode-go/hy4-flash, ACCEPT WITH FIXES — 0×P0/P1,
   extended to all sixteen members; the swap mutation
   (`variant.restored` → the changed key) reddens exactly the
   `variant.restored` pin (M6, byte-identical revert).
+
+### D-386 — T-412: stale §9.4 heading quotes swept; spec.md's descriptive mention kept — 2026-12-01
+
+Problem: the §9.4 heading was extended to "Closing the window or exiting
+the app during a sync" (spec.md:707), and the card listed six
+foreign-zone sites quoting the old heading "Closing the window during a
+sync" (rule 11: a quote names the current contract; card T-412); two of
+the six were already current at this task's start, leaving four.
+
+Solution: the four surviving sites were re-pointed by T-412 —
+`src-tauri/src/sync_phase3.rs` (the write-gate module doc),
+`src-tauri/src/logging.rs` (the close-confirmation emit-failure doc),
+spec.md §7.10's `sync_confirm_exit` command note, ARCHITECTURE.md's sync
+module map — grammar of each surrounding sentence preserved. Two card
+sites were already current before this task and were left untouched:
+`src-tauri/src/ipc_tests.rs` (updated in T-402's zone) and
+docs/manual-smoke.md (updated by T-402's mac-zone rewrite) — both
+verified by grep, not assumed.
+
+Ruling: the lowercase descriptive phrase in the spec's error-log
+paragraph ("closing the window during a sync has its own confirmation",
+§9.4 reference) stays as written — it is prose describing the behavior,
+not a quote of the section heading, so rule 11 does not reach it; the
+card's sweep oracle (grep `Closing the window during a sync`, capital C)
+does not match it either. Rewriting descriptive prose was outside the
+card's scope (only-quotes mandate).

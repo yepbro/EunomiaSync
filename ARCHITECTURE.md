@@ -450,8 +450,8 @@ Rust commands are registered through `tauri-specta`:
    the honest `NoDatabase` refusal in recovery mode — and the Sync
    module's `sync_confirm_exit` (T-123,
    `src-tauri/src/sync_close.rs`, DECISIONS.md D-219): the backend
-   half of §9.4's "Closing the window during a sync" — the `main`
-   window's `CloseRequested` routed from `lib.rs`'s
+   half of §9.4's "Closing the window or exiting the app during a
+   sync" — the `main` window's `CloseRequested` routed from `lib.rs`'s
    `on_window_event` wiring to the `sync_close::on_close_requested`
    seam (prevented + the `sync://close-confirmation` ask, an EMPTY
    payload, while the flag is up; untouched while it is down;
