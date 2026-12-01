@@ -169,3 +169,51 @@ export function findReservedLine(text: string): { line: number; marker: string }
   }
   return null
 }
+
+// ---------------------------------------------------------------------------
+// The ALG-023 composition twins (T-357, MAIN-034): the custom editor's
+// extend-mode Preview must show the EFFECTIVE cell output — exactly what
+// the build writes (the §11.2 chip's own claim), so the dialog composes
+// through the build's own rules, not a lookalike. The twins lift from
+// the mock layer BYTE-IDENTICALLY (the OUTPUTS_NO_TEXT lift above — a
+// source-scan pin in the dialog spec ties each lift to its mock twin,
+// so a drift edits the pin, not the semantics; the mock layer must not
+// enter the production graph).
+// ---------------------------------------------------------------------------
+
+/**
+ * ALG-002's twin (`eunomia_core::normalize::variant_text`): CRLF and a
+ * lone CR become LF, the leading BOM run and empty lines are dropped
+ * (interleaved — a BOM can hide behind an empty line), all trailing
+ * ASCII whitespace of the block goes, and everything inside the text
+ * survives untouched.
+ */
+export function normalizeVariantText(content: string): string {
+  const converted = content.replace(/\r\n|\r/g, '\n')
+  let text = converted.replace(/[ \t\n\f\r]+$/u, '')
+  // The leading-edge fixed point: {strip the BOM run, drop the empty
+  // lines} until neither consumes anything (an empty line is one whose
+  // characters are all ASCII whitespace).
+  for (;;) {
+    const withoutBom = text.replace(/^\u{FEFF}+/u, '')
+    const withoutEmptyLines = withoutBom.replace(/^(?:[ \t\f\r]*\n)*/u, '')
+    if (withoutEmptyLines === text) break
+    text = withoutEmptyLines
+  }
+  return text
+}
+
+/**
+ * ALG-023's twin (`body::compose_extend`): the non-empty halves of the
+ * normalized base and supplement joined by exactly one blank line; an
+ * empty half contributes nothing, both empty contribute nothing. The
+ * arguments are ALREADY-NORMALIZED halves — the caller normalizes
+ * (ALG-023 composes `normalize(base)` with `normalize(supplement)`),
+ * exactly the mock twin's contract.
+ */
+export function composeExtend(base: string, supplement: string): string {
+  if (base === '' && supplement === '') return ''
+  if (supplement === '') return base
+  if (base === '') return supplement
+  return `${base}\n\n${supplement}`
+}

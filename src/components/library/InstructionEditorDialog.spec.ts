@@ -503,7 +503,6 @@ describe('InstructionEditorDialog — the custom mode keeps its payload text (MA
       mode: 'custom',
       projectName: 'quotameter',
       customText: 'Stored per-project text.',
-      customBaseLabel: 'Fixture — Main',
     })
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
       'Stored per-project text.',
@@ -830,10 +829,11 @@ describe('InstructionEditorDialog — the save flow (T-192, D-296 reading 1)', (
     expect(dialog.result).toBe('save')
   })
 
-  it('the custom mode mounts a single text field — the TEXT-FIELD-ONLY shape (MAIN-007, D-355 reading 1)', async () => {
-    // The DOM says what the spec says: one textarea, no name fields,
-    // no variant list, no MAIN-034 radio pair (T-357's) — pinned
-    // without the stylesheet (the panes are v-if, not CSS-hidden).
+  it('the custom mode mounts the text field and the MAIN-034 pair — no instruction-mode panes (MAIN-007, D-355 reading 1, T-357)', async () => {
+    // The DOM says what the spec says: one textarea, the MAIN-034
+    // radio pair (T-357's — the replace/extend pair is the custom
+    // mode's own), no name fields, no variant list — pinned without
+    // the stylesheet (the panes are v-if, not CSS-hidden).
     const { wrapper } = await openEditor(undefined, {
       projectId: mockState().projects[0]!.id,
       mode: 'custom',
@@ -841,7 +841,7 @@ describe('InstructionEditorDialog — the save flow (T-192, D-296 reading 1)', (
     })
     expect(wrapper.findAll('textarea')).toHaveLength(1)
     expect(wrapper.findAll('input[type="text"]')).toHaveLength(0)
-    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0)
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(2)
     expect(wrapper.findAll('.ie-variant-item')).toHaveLength(0)
   })
 
@@ -2121,5 +2121,501 @@ describe('InstructionEditorDialog — the History flow (T-195, D-303 reading 5)'
     await flushPromises()
     expect(historyDialog(wrapper)).toBeUndefined()
     expect(wrapper.get('textarea').element.value).toBe('The unsaved draft.')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The custom mode's MAIN-034 pair (T-357): the mode radios (the stored
+// mode restoring on reopen, replace the default), the untouched-draft
+// swap (the base variant's copy clearing on extend and restoring back),
+// the ALG-023 Preview composition, and the mode riding the save. The
+// oracle for every arm is the spec literal / the mock's STORED facts
+// (variant_get's answer — the tree carries no content), never the
+// dialog's own derivation.
+// ---------------------------------------------------------------------------
+describe('InstructionEditorDialog — the custom mode pair (T-357, MAIN-034)', () => {
+  /** The two mode radios, in DOM order (replace first). */
+  const modeRadios = (wrapper: VueWrapper) => wrapper.findAll('input[type="radio"]')
+
+  /** The independent text oracle: the mock's STORED variant body. */
+  const storedBody = async (id: string): Promise<string> => {
+    const answer = await ipc.commands.variantGet(id)
+    return answer.content
+  }
+
+  /** The first instruction row's variant ids, narrowed. */
+  function variantIds(row: LibraryInstructionRow): {
+    main: LibraryVariantRow
+    alt: LibraryVariantRow
+  } {
+    const main = row.variants.find((variant) => variant.isMain)
+    const alt = row.variants.find((variant) => !variant.isMain)
+    if (main === undefined || alt === undefined) throw new Error('world lacks the variant pair')
+    return { main, alt }
+  }
+
+  it('opens on the replace default with the base variant copy as the untouched draft', async () => {
+    // MAIN-034's own parenthetical: "Fully replaces…" is the default.
+    // The fresh "+" draft IS the base variant's copy (the prototype's
+    // optionText opening — the untouched draft the swap speaks of):
+    // the oracle is the mock's stored main body, read past the dialog.
+    const pid = mockState().projects[0]!.id
+    const { wrapper, row } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const { main } = variantIds(row)
+    const radios = modeRadios(wrapper)
+    expect(radios).toHaveLength(2)
+    expect((radios[0]!.element as HTMLInputElement).checked).toBe(true)
+    expect((radios[1]!.element as HTMLInputElement).checked).toBe(false)
+    // The copy: the replace field holds the main variant's body.
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      await storedBody(main.id),
+    )
+    // The supplemented-pair hint is replace mode's absence (MAIN-034:
+    // "The supplement mode shows which instruction and variant…").
+    expect(wrapper.find('.ie-mode-base').exists()).toBe(false)
+    // A fresh cell holds no stored text — the invisibility note is
+    // the existing cell's own honesty marker, not the fresh world's.
+    expect(wrapper.find('.ie-custom-note').exists()).toBe(false)
+  })
+
+  it('on a variant-backed cell the copy is the ASSIGNED variant, not the main', async () => {
+    // The base is "the one assigned in the cell when '+' was pressed"
+    // (MAIN-034): a Spanish-… a variant-backed cell's copy comes from
+    // ITS variant. The oracle: the alternative's stored body.
+    const pid = mockState().projects[0]!.id
+    const { store, row } = await openEditor()
+    const { alt } = variantIds(row)
+    await store.setAssignment(pid, row.id, true, alt.id)
+    const { wrapper } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      await storedBody(alt.id),
+    )
+    expect((modeRadios(wrapper)[0]!.element as HTMLInputElement).checked).toBe(true)
+    // A variant assignment is a FRESH cell (no stored custom text):
+    // the invisibility note must NOT render here (round-2 review
+    // P2-1 — the label's own mode is 'variant', not a stored mode).
+    expect(wrapper.find('.ie-custom-note').exists()).toBe(false)
+    // The untouched replace close is the SILENT D-355 success here —
+    // the hint guard compares the NORMALIZED stored mode, never the
+    // raw label's 'variant' (round-2 review P2-2; the raw-mode
+    // mutant fires a false hint and holds the window open).
+    const wireSpy = vi.spyOn(ipc.commands, 'assignmentSetCustom')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+    expect(wireSpy).not.toHaveBeenCalled()
+    expect(wrapper.find('.ie-mode-notice').exists()).toBe(false)
+  })
+
+  it('the untouched copy clears on extend and restores on empty replace (the swap)', async () => {
+    // The spec's own sentence, both arms: "switching to extend clears
+    // an untouched draft (a supplement starts from empty), switching
+    // back to an empty replace restores it."
+    const pid = mockState().projects[0]!.id
+    const { wrapper, row } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const { main } = variantIds(row)
+    const copy = await storedBody(main.id)
+    const field = wrapper.get('textarea')
+    expect((field.element as HTMLTextAreaElement).value).toBe(copy)
+
+    await modeRadios(wrapper)[1]!.setValue(true)
+    expect((field.element as HTMLTextAreaElement).value).toBe('')
+
+    await modeRadios(wrapper)[0]!.setValue(true)
+    expect((field.element as HTMLTextAreaElement).value).toBe(copy)
+  })
+
+  it('a touched draft survives the switch both ways — a mode change never moves the user words', async () => {
+    // The swap arms fire on the UNTOUCHED copy and the EMPTY field
+    // only: a typed draft carries across both switches (the
+    // prototype's flow — the text survives unless the specific
+    // untouched/empty conditions hold).
+    const pid = mockState().projects[0]!.id
+    const { wrapper } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const field = wrapper.get('textarea')
+    await field.setValue('The user typed this.')
+    await modeRadios(wrapper)[1]!.setValue(true)
+    expect((field.element as HTMLTextAreaElement).value).toBe('The user typed this.')
+    await modeRadios(wrapper)[0]!.setValue(true)
+    expect((field.element as HTMLTextAreaElement).value).toBe('The user typed this.')
+  })
+
+  it('the extend hint names the appended-to pair and the placeholder switches', async () => {
+    // MAIN-034: "The supplement mode shows which instruction and
+    // variant it appends after." The pair comes from the store row's
+    // own names (title + the base variant's name).
+    const pid = mockState().projects[0]!.id
+    const { wrapper, row } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const { main } = variantIds(row)
+    expect(wrapper.get('textarea').attributes('placeholder')).toBe(
+      'Write the custom instruction text…',
+    )
+    await modeRadios(wrapper)[1]!.setValue(true)
+    expect(wrapper.get('.ie-mode-base').text()).toBe(`Appended after: ${row.title} — ${main.name}`)
+    expect(wrapper.get('textarea').attributes('placeholder')).toBe(
+      'Write the text to append to the library variant…',
+    )
+  })
+
+  it('the extend save carries extend and the fold lands the base beside the supplement', async () => {
+    // The mode rides the wire (§7.10's mode contract): the extend send
+    // stores the base variant BESIDE the supplement (§6.2's third
+    // shape, D-238) — the folded label names the base (an unassigned
+    // cell's "+" adopts the ACTIVE MAIN, D-238's resolution) and the
+    // extend mode.
+    const pid = mockState().projects[0]!.id
+    const { wrapper, store, row, dialog } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const { main } = variantIds(row)
+    const real = ipc.commands.assignmentSetCustom.bind(ipc.commands)
+    let wireSettled = false
+    const wireSpy = vi
+      .spyOn(ipc.commands, 'assignmentSetCustom')
+      .mockImplementation(async (projectId, instructionId, content, mode, options) => {
+        try {
+          return await real(projectId, instructionId, content, mode, options)
+        } finally {
+          wireSettled = true
+        }
+      })
+
+    await modeRadios(wrapper)[1]!.setValue(true) // the untouched copy clears
+    await wrapper.get('textarea').setValue('The supplement body.')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => wireSettled && dialog.result !== null)
+
+    expect(wireSpy).toHaveBeenCalledTimes(1)
+    expect(wireSpy.mock.calls[0]?.slice(0, 4)).toEqual([
+      pid,
+      row.id,
+      'The supplement body.',
+      'extend',
+    ])
+    const folded = store.byId.get(row.id)
+    if (folded === undefined || folded.kind !== 'instruction') throw new Error('row left')
+    const label = folded.labels.find((candidate) => candidate.projectId === pid)
+    expect(label).toMatchObject({ variantId: main.id, mode: 'extend' })
+    expect(dialog.result).toBe('save')
+  })
+
+  it('a mode-only switch cannot close as a success — the window stays with the hint (round-1 P2-2)', async () => {
+    // The dirty gate's mode arm: the radio flipped with nothing typed
+    // sends nothing (the stored text has no read command, D-187 — a
+    // text-preserving conversion cannot be composed, and the empty
+    // field would erase a stored replace text), but the old silent
+    // close-as-save lied — the user's expressed intent landed
+    // nowhere. The window STAYS OPEN with the fixed catalog hint;
+    // typing (the fix in motion) clears it, and the supplement draft
+    // is the send.
+    const pid = mockState().projects[0]!.id
+    const { store, row } = await openEditor()
+    await store.setAssignmentCustom(pid, row.id, 'Stored per-project text.', 'replace')
+    const real = ipc.commands.assignmentSetCustom.bind(ipc.commands)
+    let wireSettled = false
+    const wireSpy = vi
+      .spyOn(ipc.commands, 'assignmentSetCustom')
+      .mockImplementation(async (projectId, instructionId, content, mode, options) => {
+        try {
+          return await real(projectId, instructionId, content, mode, options)
+        } finally {
+          wireSettled = true
+        }
+      })
+
+    const { wrapper, dialog } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    await modeRadios(wrapper)[1]!.setValue(true)
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    expect(wireSpy).not.toHaveBeenCalled()
+    expect(dialog.result).toBeNull()
+    expect(wrapper.get('.ie-mode-notice').text()).toContain('stored together with the text')
+    // A mode move clears the hint too (round-2 review P3-2) — the
+    // stale hint must not outlive its arm.
+    await modeRadios(wrapper)[0]!.setValue(true)
+    expect(wrapper.find('.ie-mode-notice').exists()).toBe(false)
+    // The fix in motion clears the hint (typing); the supplement
+    // draft is the send — the window closes as the real save it now
+    // is. (The untouched same-mode close's silence is the neighboring
+    // test's own pin.)
+    await modeRadios(wrapper)[1]!.setValue(true)
+    await wrapper.get('textarea').setValue('The supplement body.')
+    expect(wrapper.find('.ie-mode-notice').exists()).toBe(false)
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await settleUntil(() => wireSettled && dialog.result !== null)
+    expect(dialog.result).toBe('save')
+  })
+
+  it('an untouched same-mode close stays the silent success (the D-355 posture, unbroken)', async () => {
+    // The mode-only arm must not catch the plain open-look-close: no
+    // radio moved — the checked mode IS the stored one — and the
+    // untouched close closes silently, the stored text intact.
+    const pid = mockState().projects[0]!.id
+    const { store, row } = await openEditor()
+    await store.setAssignmentCustom(pid, row.id, 'Stored per-project text.', 'replace')
+    const wireSpy = vi.spyOn(ipc.commands, 'assignmentSetCustom')
+
+    const { wrapper, dialog } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    expect(wireSpy).not.toHaveBeenCalled()
+    expect(dialog.result).toBe('save')
+    expect(wrapper.find('.ie-mode-notice').exists()).toBe(false)
+  })
+
+  it('the fresh swap round-trip re-keys the baseline — the restored copy saves nothing (round-1 P2-3)', async () => {
+    // The restore arm's CLEAN re-key is a behavior of its own: extend
+    // → replace on a fresh "+" puts the copy back AND re-keys the
+    // baseline (keyText) — the save must send nothing (the demo's
+    // freeze-the-copy behavior stays retired, D-381). A mutant that
+    // assigns the draft without re-keying reds here: the save would
+    // fire with the copy.
+    const pid = mockState().projects[0]!.id
+    const { wrapper, dialog } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const wireSpy = vi.spyOn(ipc.commands, 'assignmentSetCustom')
+
+    await modeRadios(wrapper)[1]!.setValue(true) // the copy clears
+    await modeRadios(wrapper)[0]!.setValue(true) // the copy restores
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    expect(wireSpy).not.toHaveBeenCalled()
+    expect(dialog.result).toBe('save')
+  })
+
+  it('the replace mode previews the draft alone — no composition outside extend (round-1 P2-4)', async () => {
+    // MAIN-034 composes "in extend mode": the fresh cell's replace
+    // preview is the DRAFT (the copy) alone. A mutant dropping the
+    // extend conjunct would hand compose(copy, copy) — two copies
+    // joined — and red here.
+    const pid = mockState().projects[0]!.id
+    const { wrapper, row } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const { main } = variantIds(row)
+    const copy = await storedBody(main.id)
+    const real = ipc.commands.markdownPreview.bind(ipc.commands)
+    const previewed: string[] = []
+    vi.spyOn(ipc.commands, 'markdownPreview').mockImplementation(async (text, options) => {
+      previewed.push(text)
+      return real(text, options)
+    })
+
+    expect((modeRadios(wrapper)[0]!.element as HTMLInputElement).checked).toBe(true)
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+    expect(previewed).toEqual([copy])
+  })
+
+  it('the base copy fetch surfaces an envelope refusal in the error region (the fetch-failed posture)', async () => {
+    // The copy's variant_get can refuse (§7.10 envelope): the error
+    // region renders it, the copy stays empty (the swap arms degrade
+    // to no-ops), and the window stands. A non-envelope rejection is
+    // a wiring bug and propagates — the fetchFailed posture the
+    // selection fetch already carries.
+    const pid = mockState().projects[0]!.id
+    vi.spyOn(ipc.commands, 'variantGet').mockRejectedValue({
+      code: 'E_VALIDATION',
+      message_key: 'error.validation',
+      params: { id: 'x' },
+    })
+    const { wrapper } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    expect(wrapper.find('.modal-error').exists()).toBe(true)
+    expect(wrapper.find('.modal-error').text()).toContain('E_VALIDATION')
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('an existing replace cell reopens empty with replace restored — an untouched close keeps the stored text', async () => {
+    // The stored text has no read command (D-187): the reopen seeds NO
+    // text (the honest posture — the field must not pretend to show
+    // the stored bytes), the radios restore the stored mode, and the
+    // untouched save sends nothing (D-355 reading 2's own pin, now
+    // over a REAL stored cell built through the mock).
+    const pid = mockState().projects[0]!.id
+    const { store, row } = await openEditor()
+    await store.setAssignmentCustom(pid, row.id, 'Stored per-project text.', 'replace')
+    const wireSpy = vi.spyOn(ipc.commands, 'assignmentSetCustom')
+
+    const { wrapper, dialog } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    expect((modeRadios(wrapper)[0]!.element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    // The stored text cannot be displayed (D-187) — the note says so
+    // (round-1 review P2-1).
+    expect(wrapper.get('.ie-custom-note').text()).toContain('cannot be displayed')
+
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+    expect(wireSpy).not.toHaveBeenCalled()
+    expect(dialog.result).toBe('save')
+  })
+
+  it('an extend cell reopens in extend — the mode restores, the stored text stays invisible (MAIN-034)', async () => {
+    // "The mode is stored per cell alongside the text … restored on
+    // reopen": the extend radio is CHECKED at reopen and the hint
+    // names the stored base pair. The supplement is unreadable
+    // (D-187) — the field opens empty, and the SWAP ARMS DO NOT FIRE
+    // on an existing cell (round-1 review P1-1): switching to replace
+    // must NOT fabricate the base copy into the field (the user would
+    // read it as their own stored text), and the stored-text note
+    // names the invisibility in both tabs' view.
+    const pid = mockState().projects[0]!.id
+    const { store, row } = await openEditor()
+    const { alt } = variantIds(row)
+    await store.setAssignment(pid, row.id, true, alt.id)
+    await store.setAssignmentCustom(pid, row.id, 'The stored supplement.', 'extend')
+
+    const { wrapper } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    expect((modeRadios(wrapper)[1]!.element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.get('.ie-mode-base').text()).toBe(`Appended after: ${row.title} — ${alt.name}`)
+    // The supplement is unreadable (D-187) — the field opens empty,
+    // and the stored-text note is the honesty marker (P2-1).
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    expect(wrapper.get('.ie-custom-note').text()).toContain('cannot be displayed')
+
+    // The swap does NOT fire on an existing cell: the field stays
+    // empty through a full mode round-trip — no fabricated copy.
+    await modeRadios(wrapper)[0]!.setValue(true)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    await modeRadios(wrapper)[1]!.setValue(true)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('the extend Preview composes the effective output — base, blank line, supplement (ALG-023)', async () => {
+    // MAIN-034: "in extend mode the Preview tab composes the effective
+    // cell output." The oracle is ALG-023's literal over the stored
+    // facts: the base variant's body and the typed supplement joined
+    // by exactly one blank line (the fixture bodies carry no BOM,
+    // blank leading lines or trailing whitespace — normalize is the
+    // identity on them, the composition is the join).
+    const pid = mockState().projects[0]!.id
+    const { wrapper, row } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const { main } = variantIds(row)
+    const copy = await storedBody(main.id)
+    const real = ipc.commands.markdownPreview.bind(ipc.commands)
+    const previewed: string[] = []
+    vi.spyOn(ipc.commands, 'markdownPreview').mockImplementation(async (text, options) => {
+      previewed.push(text)
+      return real(text, options)
+    })
+
+    await modeRadios(wrapper)[1]!.setValue(true) // the copy clears
+    await wrapper.get('textarea').setValue('The supplement body.')
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+
+    expect(previewed).toContain(`${copy}\n\nThe supplement body.`)
+    // The rendered panel shows the composition too — the user-visible
+    // half of the same fact.
+    expect(wrapper.get('.ie-preview').text()).toContain('The supplement body.')
+  })
+
+  it('the extend Preview on an empty supplement shows the base alone — the empty half contributes nothing', async () => {
+    // ALG-023's edge over a REAL extend cell: the stored supplement is
+    // unreadable (D-187), so the reopened extend field is empty — and
+    // the empty half contributes nothing: the preview is the bare base
+    // text (no dangling blank line), then follows the typed draft's
+    // composition live.
+    const pid = mockState().projects[0]!.id
+    const { store, row } = await openEditor()
+    await store.setAssignmentCustom(pid, row.id, 'The stored supplement.', 'extend')
+    const { wrapper, row: reopened } = await openEditor(undefined, {
+      projectId: pid,
+      mode: 'custom',
+      projectName: 'quotameter',
+    })
+    const { main } = variantIds(reopened)
+    const copy = await storedBody(main.id)
+    const real = ipc.commands.markdownPreview.bind(ipc.commands)
+    const previewed: string[] = []
+    vi.spyOn(ipc.commands, 'markdownPreview').mockImplementation(async (text, options) => {
+      previewed.push(text)
+      return real(text, options)
+    })
+
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+    expect(previewed).toEqual([copy])
+
+    await wrapper.get('textarea').setValue('More words.')
+    await flushPromises()
+    expect(previewed).toEqual([copy, `${copy}\n\nMore words.`])
+  })
+
+  it('the composition twins stay the mock layer twins (source pin)', () => {
+    // The ALG-023 lift (T-357) copied the mock's T-358 twins into the
+    // shared non-mock module byte-identically (the OUTPUTS_NO_TEXT
+    // pin's pattern); nothing at runtime ties the two — the source
+    // scan does. A future edit of either side drifts this pin instead
+    // of the semantics.
+    const readSource = (relative: string): string =>
+      readFileSync(new URL(relative, import.meta.url), 'utf8')
+    const mirror = readSource('./variant-text.ts')
+    const mock = readSource('../../ipc/mock/commands.ts')
+    const normalizeLiteral =
+      /function normalizeVariantText\(content: string\): string \{\n((?:.|\n)*?)\n\}/
+    const composeLiteral =
+      /function composeExtend\(base: string, supplement: string\): string \{\n((?:.|\n)*?)\n\}/
+    for (const [literal, shared, twin] of [
+      [normalizeLiteral, mirror.match(normalizeLiteral)?.[1], mock.match(normalizeLiteral)?.[1]],
+      [composeLiteral, mirror.match(composeLiteral)?.[1], mock.match(composeLiteral)?.[1]],
+    ] as const) {
+      void literal
+      expect(shared).toBeDefined()
+      expect(twin).toBeDefined()
+      expect(shared).toBe(twin)
+    }
   })
 })

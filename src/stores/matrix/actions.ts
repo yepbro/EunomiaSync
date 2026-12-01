@@ -78,16 +78,19 @@ export interface MatrixCellActions {
   removeAssignment(instructionId: string, projectId: string): Promise<void>
   /**
    * Opens the per-project custom editor (MAIN-007/MAIN-034; T-188,
-   * D-355 reading 3): the app-level `library.editor` dialog's custom
-   * mode. The payload builds from the ids — the project name from the
-   * projects store (identity by id; a missing column is a loud wiring
-   * bug), no `customText` (the store serves no custom text — the
-   * prefill read is T-357's own task). Live through the dialogs owner
+   * D-355 reading 3; the mode pair T-357's): the app-level
+   * `library.editor` dialog's custom mode. The payload builds from
+   * the ids — the project name from the projects store (identity by
+   * id; a missing column is a loud wiring bug), no `customText` (the
+   * store serves no custom text — the dialog's own opening derives
+   * the cell's stored mode and base variant from the label through
+   * the same instruction id, D-268's served pair, and fetches the
+   * base copy itself). Live through the dialogs owner
    * `createMatrixActions` takes (App.vue passes its own); a call
    * reaching the action without the owner throws — the loudness rule,
    * never an inert click. The open is fire-and-forget: the dialog
    * owns its save flow (the custom Send carries the
-   * `assignment_set_custom` itself).
+   * `assignment_set_custom` itself, mode included).
    */
   openCustomEditor(instructionId: string, projectId: string): void
   /**
@@ -306,17 +309,19 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
           .setAssignment(projectId, instructionId, false, null)
           .then(() => undefined),
       // The per-project custom editor's entry (T-188, D-355 reading
-      // 3): the app-level `library.editor` dialog in its custom mode,
-      // payload built from the ids at fire time — the project name
-      // from the projects store (a missing column is a wiring bug,
-      // thrown), no `customText` (the store serves no custom text,
-      // D-187; the prefill read is T-357's own task), no base label
-      // (the extend pair is T-357's). The dialogs owner resolves
-      // LAZILY (at fire time): creation stays possible without one —
-      // the shape contract's bare-mount posture — and a call reaching
-      // here without one is a loud wiring bug, never an inert click.
-      // The open is fire-and-forget: the dialog owns its save flow
-      // (the custom Save carries the `assignment_set_custom` itself).
+      // 3; the mode pair T-357's): the app-level `library.editor`
+      // dialog in its custom mode, payload built from the ids at fire
+      // time — the project name from the projects store (a missing
+      // column is a wiring bug, thrown), no `customText` (the store
+      // serves no custom text, D-187; the dialog derives the cell's
+      // stored mode and base variant from the label itself, T-357 —
+      // the label's served mode/variant pair, D-268). The dialogs
+      // owner resolves LAZILY (at fire time): creation stays possible
+      // without one — the shape contract's bare-mount posture — and a
+      // call reaching here without one is a loud wiring bug, never an
+      // inert click. The open is fire-and-forget: the dialog owns its
+      // save flow (the custom Save carries the `assignment_set_custom`
+      // itself, the checked mode included).
       openCustomEditor: (instructionId, projectId) => {
         if (dialogs === undefined) {
           throw new Error('MatrixActions.cell.openCustomEditor outside the app dialogs provider')

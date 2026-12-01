@@ -17,8 +17,13 @@
 // variant's text, then the LIVE draft: T-193 made the chain
 // controlled (the D-262 dialog-wiring follow-up), so the live-draft
 // preview landed here — an open Preview tab refreshes as the draft
-// types, through the same watch. Refresh policy: on every Preview
-// open and when the text changes while Preview is active (variant
+// types, through the same watch. SINCE T-357 (MAIN-034) the dialog
+// can hand a `previewText` — the custom mode's extend arm composes
+// the EFFECTIVE cell output (ALG-023: the base variant's text with
+// the supplement appended); when the prop is defined it — not the
+// raw draft — is what the preview renders, so the panel shows the
+// build's own composition. Refresh policy: on every Preview open and
+// when the previewed text changes while Preview is active (variant
 // selection is reachable while the tab shows); a request-token guard
 // keeps only the latest answer, so a stale response cannot land. No
 // loading surface (the bindings contract puts the render in the
@@ -48,6 +53,14 @@ const props = defineProps<{
   /** Rests the textarea while the dialog's save is in flight (the
    * rule 7 region — the whole editable surface freezes). */
   readonly fieldDisabled?: boolean
+  /**
+   * The text the PREVIEW renders, when it differs from the edited
+   * draft (T-357, MAIN-034: the extend mode's ALG-023 composition —
+   * the draft alone is the supplement, the preview must show the
+   * effective output). Undefined/null previews the draft itself (the
+   * instruction mode's and replace mode's own behavior — unchanged).
+   */
+  readonly previewText?: string | null
 }>()
 
 const { t } = useI18n()
@@ -99,11 +112,15 @@ const previewWarnings = ref<PreviewPayload['warnings']>([])
 /** The latest in-flight request; only its answer may land. */
 let previewRequest = 0
 
+/** The text the preview renders: the dialog's composition (the
+ * extend arm's effective output) when handed, the draft otherwise. */
+const previewedText = (): string => props.previewText ?? text.value
+
 const refreshPreview = async (): Promise<void> => {
   const request = ++previewRequest
   let answer: PreviewPayload
   try {
-    answer = await ipc.commands.markdownPreview(text.value)
+    answer = await ipc.commands.markdownPreview(previewedText())
   } catch {
     // Unreachable per the command's contract (the pipeline is
     // total); keeping the previous preview beats blanking the panel.
@@ -119,9 +136,12 @@ watch(activeTab, (tab) => {
   if (tab === 'preview') void refreshPreview()
 })
 
-watch(text, () => {
-  if (activeTab.value === 'preview') void refreshPreview()
-})
+watch(
+  () => previewedText(),
+  () => {
+    if (activeTab.value === 'preview') void refreshPreview()
+  },
+)
 </script>
 
 <template>

@@ -36,6 +36,10 @@ const mountTabs = (text: string): VueWrapper => {
 
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  // The preview spies must not leak into the next test (the D-272
+  // trap rule: a leaked mockImplementation keeps its closure alive
+  // and re-enters the next test's refresh chain).
+  vi.restoreAllMocks()
 })
 
 /** Clicks the Preview tab and lets the command's answer land. */
@@ -162,5 +166,74 @@ describe('EditorTextTabs — the Preview panel', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+describe('EditorTextTabs — the previewText seam (T-357, MAIN-034)', () => {
+  /** Mounts the tabs with the extend arm's composition handed in. */
+  const mountComposed = (text: string, previewText: string): VueWrapper => {
+    const wrapper = mount(EditorTextTabs, {
+      global: { plugins: [i18n] },
+      props: { text, placeholder: '…', previewText },
+    })
+    mounted.push(wrapper)
+    return wrapper
+  }
+
+  it('previews the handed composition, not the edited draft', async () => {
+    // MAIN-034: in extend mode the Preview tab composes the EFFECTIVE
+    // cell output — the dialog computes it (ALG-023 over the base copy
+    // and the live supplement) and hands it here; the panel renders
+    // THAT text, while the Edit panel keeps the draft itself.
+    const wrapper = mountComposed('Supplement only.', 'Base text.\n\nSupplement only.')
+    await openPreview(wrapper)
+    expect(previewBody(wrapper)?.text()).toContain('Base text.')
+    expect(previewBody(wrapper)?.text()).toContain('Supplement only.')
+  })
+
+  it('follows the composition live while the tab is open — each source on its own', async () => {
+    // The refresh watch reads the previewed text (the composition
+    // moves when the draft types — ALG-023's supplement half): the
+    // re-handed composition lands without reopening the tab. The two
+    // sources are pinned SEPARATELY (round-2 review P3-1): a
+    // previewText-only change (the dialog's base copy landing under
+    // an open Preview) must refresh even with the draft unchanged —
+    // a mutant reverting the watch to the text source reds here.
+    const real = ipc.commands.markdownPreview.bind(ipc.commands)
+    const previewed: string[] = []
+    vi.spyOn(ipc.commands, 'markdownPreview').mockImplementation(async (text, options) => {
+      previewed.push(text)
+      return real(text, options)
+    })
+    const wrapper = mountComposed('', 'Base only.')
+    await openPreview(wrapper)
+    expect(previewed).toEqual(['Base only.'])
+    // Composition-only: the draft stays ''.
+    await wrapper.setProps({ previewText: 'Base only.\n\nMore.' })
+    await flushPromises()
+    expect(previewed).toEqual(['Base only.', 'Base only.\n\nMore.'])
+    expect(previewBody(wrapper)?.text()).toContain('More.')
+    // Draft-only, composition handed: the PREVIEWED text is
+    // unchanged (the prop masks the draft) — no refresh fires. A
+    // text-source watch mutant would fire here and duplicate the
+    // entry (it previews the handed composition, not the draft).
+    await wrapper.setProps({ text: 'And more.' })
+    await flushPromises()
+    expect(previewed).toEqual(['Base only.', 'Base only.\n\nMore.'])
+  })
+
+  it('without the seam the preview stays the draft — the instruction mode unchanged', async () => {
+    // The prop is the extend arm's own: undefined previews the text
+    // model (T-190's contract, byte-identical posture).
+    const real = ipc.commands.markdownPreview.bind(ipc.commands)
+    const previewed: string[] = []
+    vi.spyOn(ipc.commands, 'markdownPreview').mockImplementation(async (text, options) => {
+      previewed.push(text)
+      return real(text, options)
+    })
+    const wrapper = mountTabs('The plain draft.')
+    await openPreview(wrapper)
+    expect(previewed).toEqual(['The plain draft.'])
+    expect(previewBody(wrapper)?.text()).toContain('The plain draft.')
   })
 })

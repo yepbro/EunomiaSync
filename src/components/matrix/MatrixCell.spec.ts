@@ -236,6 +236,48 @@ describe('every state is distinguishable without color (NFR-020, the AC)', () =>
   })
 })
 
+describe('the custom arms\u2019 checkbox announces its dead toggle (T-357, the triage ruling)', () => {
+  // The owner triage ruling of 2026-11-30 (the T-173 P3-5 follow-up):
+  // the custom arms' checkbox LOOKS enabled — the `disabled` attribute
+  // would grey a cell the user can still act on (its edit/delete/icons
+  // all work) — but its toggle is dead by D-314 reading 4 (unchecking
+  // would delete the custom text; UI-010 reserves that for the
+  // confirmed flow). The ruling: `aria-disabled` announces it, the
+  // fixed catalog tooltip explains WHY and names the removal path
+  // (the DB-021/D-338 reading-4 precedent: a fixed catalog text as the
+  // title tooltip).
+  it('a replace-custom cell carries aria-disabled and the fixed tooltip on the checkbox', () => {
+    const wrapper = mountCell(CUSTOM)
+    const checkbox = checkboxOf(wrapper)
+    expect(checkbox.getAttribute('aria-disabled')).toBe('true')
+    expect(checkbox.getAttribute('title')).toBe(
+      'This cell holds per-project custom text — unchecking would delete it. The delete icon removes it, after confirmation.',
+    )
+    // Visually enabled on purpose — the disabled attribute stays off.
+    expect(checkbox.disabled).toBe(false)
+  })
+
+  it('an extend cell announces the same facts — the chip arm is no exception', () => {
+    const wrapper = mountCell(EXTEND)
+    const checkbox = checkboxOf(wrapper)
+    expect(checkbox.getAttribute('aria-disabled')).toBe('true')
+    expect(checkbox.getAttribute('title')).toBe(
+      'This cell holds per-project custom text — unchecking would delete it. The delete icon removes it, after confirmation.',
+    )
+    expect(checkbox.disabled).toBe(false)
+  })
+
+  it('toggleable arms announce nothing — the attribute is the custom pair\u2019s alone', () => {
+    for (const assignment of [NONE, MAIN, SPANISH, SILENT]) {
+      const wrapper = mountCell(assignment)
+      const checkbox = checkboxOf(wrapper)
+      expect(checkbox.getAttribute('aria-disabled')).toBeNull()
+      expect(checkbox.getAttribute('title')).toBeNull()
+      wrapper.unmount()
+    }
+  })
+})
+
 describe('the accessible name is "instruction — project: state" (NFR-019)', () => {
   const NAMES: readonly {
     readonly name: string
@@ -1726,17 +1768,21 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
     const editor = document.querySelector('.modal.modal-xl')
     expect(editor).not.toBeNull()
     // The TEXT-FIELD-ONLY shape: one textarea, no name fields, no
-    // variant list, no MAIN-034 radio pair (T-357's).
+    // variant list, and the MAIN-034 radio pair (T-357's — the custom
+    // mode's own, two radios).
     expect(wrapper.findAll('textarea')).toHaveLength(1)
     expect(wrapper.findAll('input[type="text"]')).toHaveLength(0)
-    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0)
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(2)
     expect(wrapper.findAll('.ie-variant-item')).toHaveLength(0)
     // The payload's ids address the SERVED rows; the title names them.
     expect(wrapper.find('.modal-xl h2').text()).toContain(servedProjectName)
     expect(wrapper.find('.modal-xl h2').text()).toContain(servedInstructionName)
-    // An empty draft — no prefill (the store serves no custom text;
-    // D-355 reading 2).
-    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    // The untouched draft IS the base variant's copy (T-357, the
+    // prototype's opening): the unassigned cell's base is the ACTIVE
+    // MAIN (MAIN-034), and the field holds its stored body — the
+    // oracle is the mock's own answer, never the dialog's derivation.
+    const stored = await ipc.commands.variantGet(ids.mainVariantId)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(stored.content)
   })
 
   it('the edit icon on a custom cell opens the same editor (the custom pair arms)', async () => {
@@ -1750,9 +1796,15 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
 
     // The same CUSTOM window (the round-1 P3-4 fix: the shape alone
     // would pass an instruction-mode mutant — the title names the
-    // project, and the name fields are absent).
+    // project, and the name fields are absent). The radio pair is the
+    // custom mode's own (T-357); a stored replace cell reopens in
+    // replace — the checked radio IS the restored mode (T-357).
     expect(wrapper.findAll('textarea')).toHaveLength(1)
-    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0)
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(2)
+    const replaceRadio = document.querySelector(
+      '.modal-xl input[type="radio"][value="replace"]',
+    ) as HTMLInputElement | null
+    expect(replaceRadio?.checked).toBe(true)
     expect(wrapper.findAll('input[type="text"]')).toHaveLength(0)
     expect(wrapper.find('.modal-xl h2').text()).toContain(servedProjectName)
   })
@@ -1878,5 +1930,15 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
     // The discriminating arm: the extend's base (the alternative) did
     // NOT survive the clear — the wire assigns the ACTIVE MAIN.
     expect(cell.state === 'main' ? cell.variantId : null).not.toBe(alt.id)
+    // The cleared mode is the SERVED truth (the label fold): the
+    // chip and the aria-disabled announcement are renders OF that
+    // state — a main cell carries neither (the row-2 and T-357
+    // batteries pin the render), and re-serving it to the grid is
+    // the matrix conversion's own seam (T-212).
+    const foldedRow = store.byId.get(ids.instructionId)
+    if (foldedRow === undefined || foldedRow.kind !== 'instruction') throw new Error('row left')
+    expect(
+      foldedRow.labels.find((candidate) => candidate.projectId === ids.projectId),
+    ).toMatchObject({ variantId: ids.mainVariantId, mode: 'variant' })
   })
 })

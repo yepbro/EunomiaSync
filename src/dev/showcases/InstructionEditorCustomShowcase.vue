@@ -48,8 +48,10 @@ onMounted(async () => {
     projectId: project.id,
     mode: 'custom',
     projectName: project.name,
+    // The demo's "stored" text rides the dialog's own prefill seam
+    // (no read command serves a stored text, D-187); the mode and the
+    // base pair derive from the store row inside the dialog (T-357).
     customText: base.content,
-    customBaseLabel: `${row.title} — ${base.name}`,
   })
 })
 </script>

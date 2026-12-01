@@ -12,10 +12,40 @@
 // library edit, the full two-pane window; 'custom' — the per-project
 // custom editor of MAIN-007 (T-188), the TEXT-FIELD-ONLY shape the
 // requirement states: the variant list and the name fields do not
-// mount, and the MAIN-034 replace/extend radio group is T-357's
-// (D-355 reading 1 — the skeleton's static block was removed here;
-// leaving it visible while this card's send pins `replace` would let
-// the user pick extend and silently store a replace cell).
+// mount, and the MAIN-034 replace/extend radio group rides with them
+// since T-357 (D-355 reading 1 removed the prototype's static block;
+// T-357 lands the pair for real — the mode is the CELL's stored
+// label's `mode` fact at open, the swap below, and the save's wire
+// parameter).
+//
+// THE CUSTOM MODE'S MODE PAIR (T-357, MAIN-034, D-203 reading 4): the
+// opening reads the cell's stored facts from the library store (the
+// label's `mode` restores the radios on reopen; `undefined` — no
+// assignment — is the replace default) and resolves the base variant
+// (the label's variantId; the ACTIVE MAIN for an unassigned cell and
+// a replace cell — the store's own extend-write base resolution,
+// D-238). The base variant's text arrives through the editor's own
+// `variant_get` read and becomes the untouched draft: a fresh "+"
+// opens the replace field with the base variant's COPY (the
+// prototype's `optionText` opening — the draft the swap sentence
+// speaks of); an existing custom cell's field opens EMPTY (the
+// stored text has no read command, D-187 — the D-355 posture, the
+// dirty gate keeps it through an untouched close). THE SWAP (the
+// spec's own sentence, FRESH CELLS ONLY — round-1 P1-1): to extend,
+// an untouched draft — still the copy — clears (a supplement starts
+// from empty); back to replace with an empty field, the copy
+// restores; a touched draft survives both. An existing custom
+// cell's field is empty because the stored text is unreadable — the
+// swap must not fabricate the copy there, and the stored-text note
+// (storedTextHidden, above the tabs, both tabs' view) names the
+// invisibility. THE PREVIEW: extend mode composes the EFFECTIVE
+// output (ALG-023 over the fetched copy and the live draft, the
+// mock twins of the build's normalize+compose) and hands it to the
+// tabs' `previewText` seam. THE SAVE carries the checked mode —
+// `extend` stores the base beside the supplement (§6.2's third
+// shape, D-238); a mode-only switch with no typed text keeps the
+// window open with the fixed hint (modeNeedsText — closing as a
+// success would lie; the same-mode untouched close stays silent).
 //
 // The data source is the LIBRARY STORE (T-193, D-290 reading 1): the
 // payload names the instruction's id, the variant list derives from
@@ -44,18 +74,18 @@
 // BaseModal's error region (UI-011). A successful save re-keys the
 // drafts to the stored truth (the folded title; the variant's stored
 // body through the same `variant_get` read) and closes with 'save'.
-// THE CUSTOM MODE'S SAVE (T-188, MAIN-007, D-355 reading 2): the
-// dirty-gated `assignment_set_custom` through the store — the text
-// stored in the assignment itself, no variant reference (§6.2,
-// replace mode; the mode pair is T-357's) — closing with 'save' on
-// the fold; an untyped save (no dirty text) sends nothing (an
+// THE CUSTOM MODE'S SAVE (T-188, MAIN-007, D-355 reading 2; the mode
+// arm T-357's): the dirty-gated `assignment_set_custom` through the
+// store — the text stored in the assignment itself (§6.2; `extend`
+// keeps the base variant beside the supplement), the checked mode
+// riding the send — closing with 'save' on the fold; an untyped save
+// (no dirty text — a mode-only switch included) sends nothing (an
 // existing cell's stored text survives the open-and-close), a
 // refused send surfaces in the error region (the `custom_text`
 // vocabulary is unfielded, D-296 reading 3) and the window stays
-// open. The editor opens on an EMPTY draft: the store serves no
-// custom text (D-187; no read command exists), the prefill read is
-// T-357's own UI task (types.ts' recorded defer).
-//
+// open. The opening draft is the base variant's copy on a fresh "+"
+// and EMPTY on an existing custom cell (the stored text has no read
+// command, D-187 — the mode pair's block above carries the details).
 // Closing with unsaved changes confirms (UI-003): Esc runs BaseModal's
 // owned guard (`beforeClose`), the Cancel button the same flow with
 // its own origin; dirty, the editor's OWN UnsavedChanges dialog opens
@@ -130,6 +160,7 @@ import type { AppDialogOf, AppDialogs } from '../ui/app-dialogs'
 import EditorVariantList, { type VariantAddSource } from './EditorVariantList.vue'
 import type { EditorVariantRow } from './EditorVariantList.vue'
 import EditorFields from './EditorFields.vue'
+import EditorModeGroup from './EditorModeGroup.vue'
 import EditorTextTabs from './EditorTextTabs.vue'
 import UnsavedChangesDialog, {
   type UnsavedChangesPayload,
@@ -147,7 +178,7 @@ import {
   type FieldMessage,
 } from './useInstructionDraft'
 import { firstFreeVariantName } from './variant-names'
-import { outputsNoText } from './variant-text'
+import { composeExtend, normalizeVariantText, outputsNoText } from './variant-text'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -237,6 +268,18 @@ const validateDraft = draft.validate
 const error = ref<AppErrorWire | null>(null)
 
 /**
+ * The mode-only save's hint (round-1 review P2-2): the user flipped
+ * a radio but typed nothing — the dirty gate sends nothing, and
+ * closing as a success would lie (the mode is neither stored nor
+ * restorable: the stored text has no read command, so a
+ * text-preserving conversion cannot be composed). The window stays
+ * open with the fixed catalog hint naming the fix; the hint clears
+ * on any text edit (the fix in motion), any mode move, and a real
+ * send. Not an error envelope — a muted hint paragraph of its own.
+ */
+const modeHint = ref(false)
+
+/**
  * The selected variant's stored text, fetched per selection (the
  * editor's own variant_get read; §7.10) — the draft's seed on a
  * selection and the post-save re-key's source (the store serves no
@@ -318,9 +361,11 @@ function mapRefusal(failure: AppErrorWire | null): void {
   if (mapped.field === 'text') textTabsRef.value?.showEdit()
 }
 
-/** Any draft edit invalidates the mapped refusals. */
+/** Any draft edit invalidates the mapped refusals — and the
+ *  mode-only save's hint (its fix in motion). */
 watch([nameDraft, variantNameDraft, textDraft], () => {
   clearFieldRefusals()
+  modeHint.value = false
 })
 
 /**
@@ -346,7 +391,7 @@ watch(selectedId, (id) => seedDrafts(id))
 // The opening's keying: the instruction name from the store row (and
 // from every rename fold — a fold replaces the row object, the watch
 // keeps the baseline true); the variant drafts through seedDrafts, or
-// the payload's custom text in the custom mode (MAIN-007).
+// the custom mode's own opening below.
 keyInstruction(instructionRow.value.title)
 watch(
   () => instructionRow.value.title,
@@ -358,6 +403,176 @@ if (payload.value.mode === 'custom') {
 } else {
   seedDrafts(selectedId.value)
 }
+
+// --- The custom mode's mode pair (T-357, MAIN-034, D-203 reading 4):
+// --- the radios, the base variant's copy, the draft swap. ----------
+
+/**
+ * The cell's stored label (the assignment read side, D-268) — the
+ * mode and the named variant come from HERE, not the payload: the
+ * store is the variant and assignment facts' single owner (D-290
+ * reading 1), and the label's mode/variantId pair is derived on the
+ * wire read so they cannot disagree. `undefined` — no assignment
+ * stands on the cell (a fresh "+"): the default replace mode and the
+ * main variant as the base. The facts are captured ONCE at the
+ * opening (a plain value, the header's pendingBulk posture): the
+ * save closes the window on success, so no fold can re-open the
+ * derivation while it matters.
+ */
+const cellLabel =
+  payload.value.mode === 'custom'
+    ? instructionRow.value.labels.find((label) => label.projectId === payload.value.projectId)
+    : undefined
+
+/**
+ * The cell's text mode (MAIN-034): the stored mode restores on
+ * reopen ("The mode is stored per cell alongside the text… restored
+ * on reopen"), replace is the default everywhere else (the spec's
+ * own parenthetical). The radios read it; the swap and the save
+ * write it. The STORED baseline is normalized to the pair's
+ * vocabulary (round-2 review P2-2): a plain variant assignment's
+ * label mode is `'variant'` (D-268's three-form read) — no stored
+ * custom mode exists there, and both it and the no-label world are
+ * the replace default. The hint guard below compares against THIS
+ * value, never the raw label mode, or a variant-backed cell's
+ * untouched replace close would fire a false "mode needs text".
+ */
+const storedCustomMode: 'replace' | 'extend' = cellLabel?.mode === 'extend' ? 'extend' : 'replace'
+const customMode = ref<'replace' | 'extend'>(storedCustomMode)
+
+/**
+ * The base variant's id (MAIN-034: "the one assigned in the cell
+ * when '+' was pressed (the main variant for an unassigned cell)"):
+ * the label names it for a variant-backed or extend cell; a replace
+ * cell and an unassigned one take the instruction's ACTIVE MAIN —
+ * exactly the base the store's extend write resolves for those
+ * shapes (D-238's base resolution), so the extend hint names the
+ * pair the save will store. The row always carries a main (DB-010;
+ * the mount's initialVariantId already threw otherwise) — the
+ * fallback keeps the shape total.
+ */
+const baseVariantId =
+  cellLabel?.variantId ??
+  instructionRow.value.variants.find((variant) => variant.isMain)?.id ??
+  instructionRow.value.variants[0]?.id ??
+  ''
+
+/** The extend hint's pair ("instruction — variant"), the store row's
+ *  own names — never a payload copy (D-290 reading 1). */
+const baseLabel = computed(() => {
+  const name =
+    instructionRow.value.variants.find((variant) => variant.id === baseVariantId)?.name ??
+    t('library.editor.mainVariantName')
+  return `${instructionRow.value.title} — ${name}`
+})
+
+/**
+ * Whether the opened cell carries NO custom text yet — the
+ * fresh-"+" world where the replace draft IS the base variant's copy
+ * (the prototype's `text: optionText(row, variant)` opening, the
+ * untouched draft the swap sentence speaks of). A label whose mode
+ * is `replace`/`extend` marks an existing custom cell: the stored
+ * text has no read command (§7.10 — the store serves no custom text,
+ * D-187), so the field opens EMPTY (the honest posture the D-355
+ * ruling landed; the dirty gate keeps the stored text through an
+ * untouched close).
+ */
+const freshCustomCell = cellLabel === undefined || cellLabel.mode === 'variant'
+
+/**
+ * The base variant's text — the swap's untouched-draft baseline and
+ * the extend Preview's base half (ALG-023). Fetched per opening
+ * through the editor's own `variant_get` read (the same command the
+ * selection fetch uses; the tree carries no content, D-187),
+ * token-guarded: only the latest opening's answer may land.
+ */
+const customBaseText = ref('')
+let baseRequest = 0
+
+async function fetchBaseCopy(id: string): Promise<void> {
+  const request = ++baseRequest
+  let answer: Awaited<ReturnType<typeof ipc.commands.variantGet>>
+  try {
+    answer = await ipc.commands.variantGet(id)
+  } catch (caught: unknown) {
+    // The fetchFailed posture: the envelope surfaces in the error
+    // region (a copy-less swap degrades to no-op arms), a
+    // non-envelope rejection is a wiring bug and propagates.
+    const envelope = asAppError(caught)
+    if (envelope === null) throw caught
+    if (request === baseRequest) error.value = envelope
+    return
+  }
+  if (request !== baseRequest) return
+  customBaseText.value = answer.content
+  // The fresh cell's opening draft: the base variant's copy fills the
+  // replace field when it arrives — but only while the user has typed
+  // nothing (an empty field at the landing) and the checked mode IS
+  // replace: an extend draft starts from empty (MAIN-034), and a
+  // typed draft is the user's own, never a fetch's.
+  if (
+    freshCustomCell &&
+    payload.value.customText === undefined &&
+    customMode.value === 'replace' &&
+    textDraft.value === ''
+  ) {
+    keyText(answer.content)
+  }
+}
+
+if (payload.value.mode === 'custom' && baseVariantId !== '') {
+  void fetchBaseCopy(baseVariantId)
+}
+
+/**
+ * The mode switch's DRAFT SWAP (MAIN-034's own sentence, the
+ * prototype's flow): to extend, an UNTOUCHED draft — the field still
+ * holding the base variant's copy — clears ("a supplement starts
+ * from empty, not from a copy to remove"); back to replace with an
+ * EMPTY field, the copy restores. A touched draft survives both
+ * switches (the user's words are never moved by a mode change), and
+ * each swap re-keys the baseline with the draft (keyText) so the
+ * swapped state reads clean — the dirty gate judges real edits only.
+ *
+ * The arms fire on a FRESH cell only (round-1 review P1-1): on an
+ * existing custom cell the field is empty because the stored text is
+ * unreadable (D-187), not because the user emptied it — restoring
+ * the copy there would fabricate a filled, "clean" field the user
+ * would read as their own stored text (one edit later, Save destroys
+ * it). The stored text stays invisible; the note above the field
+ * says so (the storedTextHidden paragraph).
+ */
+function onCustomModeChange(next: 'replace' | 'extend'): void {
+  if (next === customMode.value) return
+  customMode.value = next
+  modeHint.value = false
+  if (!freshCustomCell) return
+  if (next === 'extend' && textDraft.value === customBaseText.value) {
+    keyText('')
+    return
+  }
+  if (next === 'replace' && textDraft.value === '') {
+    keyText(customBaseText.value)
+  }
+}
+
+/**
+ * The extend Preview's text (MAIN-034: "in extend mode the Preview
+ * tab composes the effective cell output"): ALG-023 over the base
+ * variant's CURRENT text (the copy the opening fetched — the build
+ * reads the same stored truth until its next edit) and the live
+ * supplement draft, through the mock twins of the build's own
+ * normalize + compose (variant-text.ts). Replace mode previews the
+ * draft alone — the tab's own behavior, unchanged.
+ */
+const previewText = computed(() =>
+  payload.value.mode === 'custom' && customMode.value === 'extend'
+    ? composeExtend(
+        normalizeVariantText(customBaseText.value),
+        normalizeVariantText(textDraft.value),
+      )
+    : null,
+)
 
 /**
  * The §6.9 live verdicts (LIB-002's "validation is inline and live"),
@@ -629,13 +844,18 @@ function onSelect(id: string): void {
  * saved even if a stale intent ever slipped through.
  *
  * The CUSTOM mode sends `assignment_set_custom` through the store —
- * the text draft stored in the assignment itself, no variant reference
- * (§6.2, replace mode; the mode pair is T-357's, D-355 reading 1) —
- * DIRTY-GATED: an untyped save sends nothing and closes (an existing
- * cell's stored text survives the open-and-close; there is no prefill
- * — the store serves no custom text — so an untyped draft IS the
- * stored text's silence, not an erasure). A refused send surfaces in
- * the error region (the `custom_text` vocabulary is unfielded at
+ * the text draft stored in the assignment itself, no variant
+ * reference in replace mode (§6.2); in extend mode the send carries
+ * `extend` and the store keeps the cell's base variant beside the
+ * supplement (§6.2's third shape, D-238 — the pair MAIN-034's
+ * radios chose). DIRTY-GATED (D-355 reading 2, the mode-only note
+ * in the guard above): an untyped save sends nothing and closes (an
+ * existing cell's stored text survives the open-and-close; the
+ * stored text has no read command — the fresh cell's draft is the
+ * base variant's copy, an existing custom cell's field opens empty
+ * — so an untouched draft IS the stored text's silence, not an
+ * erasure). A refused send surfaces in the error region (the
+ * `custom_text` vocabulary is unfielded at
  * `refusalToFieldError`, D-296 reading 3) and the window stays open;
  * a success closes with 'save'. (The payload's projectId is
  * mount-guarded above — this read cannot miss; the narrowing arm
@@ -652,6 +872,21 @@ async function onSave(): Promise<void> {
       throw new Error('InstructionEditorDialog custom save: the payload carries no projectId')
     }
     if (!dirtyFields.value.text) {
+      // The dirty gate (D-355 reading 2): an untouched draft sends
+      // nothing. A MODE-ONLY switch is the loud arm (round-1 review
+      // P2-2): the checked mode differs from the cell's stored one,
+      // and closing as a success would lie — the stored text has no
+      // read command (D-187), so a text-preserving conversion cannot
+      // be composed here (sending the empty field would clobber a
+      // stored replace text with an empty supplement). The window
+      // stays open with the fixed hint; the user types, and the
+      // supplement draft is the send. A same-mode untouched close
+      // (open, look, close) stays the silent success the D-355
+      // ruling landed.
+      if (customMode.value !== storedCustomMode) {
+        modeHint.value = true
+        return
+      }
       props.dialog.hide('save')
       return
     }
@@ -662,7 +897,7 @@ async function onSave(): Promise<void> {
         projectId,
         instructionRow.value.id,
         textDraft.value,
-        'replace',
+        customMode.value,
       )
       if (!outcome.ok) {
         mapRefusal(outcome.error)
@@ -839,13 +1074,14 @@ const title = computed(() =>
  * v-if, the D-355 reading-1 shape; the class keeps the grid one-pane). */
 const bodyClass = computed(() => (payload.value.mode === 'custom' ? 'ie-custom' : undefined))
 
-/** MAIN-007's custom editor: the field's own wording (the extend arm
- *  is T-357's — the mode pair does not exist in this mode yet). */
-const placeholder = computed(() =>
-  payload.value.mode === 'custom'
-    ? t('library.editor.placeholderCustom')
-    : t('library.editor.placeholder'),
-)
+/** MAIN-007's custom editor: the field's own wording — the extend
+ *  arm's "append" wording is MAIN-034's own sentence. */
+const placeholder = computed(() => {
+  if (payload.value.mode !== 'custom') return t('library.editor.placeholder')
+  return customMode.value === 'extend'
+    ? t('library.editor.placeholderExtend')
+    : t('library.editor.placeholderCustom')
+})
 
 /** The close event's raw result mapped onto the typed union. */
 const onClose = (raw: string): void => {
@@ -895,12 +1131,47 @@ const onClose = (raw: string): void => {
             :disabled="saving"
           />
 
+          <!-- The MAIN-034 mode pair (T-357): the radios mount ONLY in
+               the custom mode (the instruction mode renders none — the
+               D-355 reading-1 shape keeps its TEXT-FIELD-ONLY claim
+               for the instruction editor's own panes, the radios are
+               the custom mode's own). The dialog owns the mode state:
+               the swap lives in onCustomModeChange, the save reads
+               customMode. -->
+          <EditorModeGroup
+            v-if="payload.mode === 'custom'"
+            :model-value="customMode"
+            :base-label="baseLabel"
+            :disabled="saving"
+            @update:model-value="onCustomModeChange"
+          />
+
+          <!-- The stored-text notice (round-1 review P2-1/P2-5): an
+               EXISTING custom cell's text has no read command (D-187)
+               — the field and the Preview cannot show it, and a saved
+               edit replaces it wholesale. The fixed catalog line says
+               so in BOTH tabs' view (it sits above them), so neither
+               surface claims a truth it cannot know. The predicate is
+               freshCustomCell's negation (round-2 review P2-1): a
+               plain variant assignment also carries a label (mode
+               'variant', D-268) — but it is a FRESH cell, and the
+               line would lie on the most common "+" flow. -->
+          <p v-if="payload.mode === 'custom' && !freshCustomCell" class="ie-custom-note">
+            {{ t('library.editor.storedTextHidden') }}
+          </p>
+
+          <!-- The mode-only save's hint (round-1 review P2-2): the
+               radio flipped with no text — the save refused to close
+               as a success; the line names the fix. -->
+          <p v-if="modeHint" class="ie-mode-notice">{{ t('library.editor.modeNeedsText') }}</p>
+
           <EditorTextTabs
             ref="textTabs"
             v-model:text="textDraft"
             :placeholder="placeholder"
             :text-error="textError"
             :field-disabled="saving"
+            :preview-text="previewText"
           />
         </div>
       </div>

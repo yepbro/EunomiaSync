@@ -74,7 +74,16 @@ export interface AppDialogs {
    * T-188 the custom mode carries the cell's project id too — the
    * custom Save's `assignment_set_custom` target (the instruction
    * mode carries none; an absent id under the custom mode is the
-   * dialog's mount-time throw — the earliest observable moment). */
+   * dialog's mount-time throw — the earliest observable moment).
+   * SINCE T-357 the custom mode's stored facts derive from the store
+   * row THROUGH that id (the label's `mode` restores the radios, the
+   * label's variant names the extend pair — no payload copy, the
+   * same single-owner rule); `customText` stays the dialog's own
+   * prefill seam for a stored text a caller already holds (no read
+   * command exists today, D-187 — the real opener passes none; a
+   * future read-command card fills it). The former `customBaseLabel`
+   * member is gone: the dialog resolves the pair from the store row,
+   * so a payload copy could only lie. */
   'library.editor': {
     payload: {
       readonly instructionId: string
@@ -82,7 +91,6 @@ export interface AppDialogs {
       readonly mode?: 'instruction' | 'custom'
       readonly projectName?: string
       readonly customText?: string
-      readonly customBaseLabel?: string
     }
     result: 'save' | 'cancel' | 'close'
   }

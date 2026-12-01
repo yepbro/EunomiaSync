@@ -336,7 +336,14 @@ const toggleInFlight = ref(false)
  * unchecking would remove the whole assignment row — per-project
  * custom text included — and UI-010 reserves that deletion for the
  * cell's own confirmed flow below (the CustomDeleteDialog; the
- * confirmed result sends `clearCustomText`).
+ * confirmed result sends `clearCustomText`). The dead-lookout fix
+ * (T-357, the owner triage ruling of 2026-11-30, the T-173 P3-5
+ * follow-up): the custom arms' checkbox stays visually enabled (the
+ * `disabled` attribute would grey a cell the user can still act on)
+ * but announces `aria-disabled` and carries the fixed catalog tooltip
+ * naming WHY the toggle will not fire and that the delete icon's
+ * confirmed flow is the removal path (the DB-021/D-338 reading-4
+ * precedent: a fixed catalog text as the title tooltip).
  */
 const toggleArmed = computed(
   () =>
@@ -673,6 +680,8 @@ const cellTabindex = computed<number | undefined>(() => {
         class="assign"
         :checked="cell.kind !== 'none'"
         :disabled="cell.unavailable"
+        :aria-disabled="customText || undefined"
+        :title="customText ? t('matrix.cell.customToggleTitle') : undefined"
         :aria-label="accessibleName"
         @click="onAssignClick"
       />

@@ -41,10 +41,68 @@
 /* The custom mode's one-pane body (the variant list and the name
    fields are the instruction mode's panes — the template's v-if since
    T-188, D-355 reading 1; the grid keeps the mock-up's single
-   column). The MAIN-034 mode-radio styles (.ie-mode-*) return with
-   T-357's mode pair — removed here with the block they styled. */
+   column). */
 .ie-body.ie-custom {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* Custom-instruction mode radios (T-357, MAIN-034): the mock-up's
+   .ie-mode-* rules (styles.css 1210–1257) ported back — T-188 removed
+   them with the skeleton block they styled; the pair they return for
+   mounts ONLY in the custom mode (the dialog's v-if is the visibility
+   rule), so the mock-up's display:none/.ie-custom display:flex toggle
+   pair collapses to the flex layout itself. Token swap applied:
+   --text-muted → --ink-muted (the D-206/D-211 table). */
+.ie-mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-block-end: 2px;
+}
+
+.ie-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.ie-mode-option input {
+  margin-block-start: 2px;
+}
+
+.ie-mode-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ie-mode-text strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ie-mode-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.ie-mode-base {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+/* The custom mode's two catalog notes (T-357's round-1 fixes): the
+   stored-text notice (P2-1 — the cell holds text no read command can
+   serve) and the mode-only save's hint (P2-2 — the radio flipped
+   with nothing typed). Both muted one-liners, the .ie-mode-base
+   idiom. */
+.ie-custom-note,
+.ie-mode-notice {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
 }
 
 /* Left pane: variant list (LIB-009…016) */

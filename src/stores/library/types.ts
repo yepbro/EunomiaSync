@@ -244,8 +244,11 @@ export type AssignmentCell =
   | { readonly state: 'variant'; readonly variantId: string; readonly isEmpty: boolean }
   /** Replace-mode custom text (MAIN-007): the text is the whole cell
    * output, no variant named. The text itself stays off this surface
-   * — the editor's prefill read is MAIN-034's own UI task (D-238/D-268:
-   * the defer narrows to the supplement text, never to the mode). */
+   * — no read command serves it (D-238/D-268: the defer narrowed to
+   * the supplement text); the custom editor (T-357) opens an existing
+   * custom cell on an empty field and seeds a FRESH "+" with the base
+   * variant's copy fetched per opening, so the stored text survives
+   * an untouched close (the D-355 dirty gate). */
   | { readonly state: 'custom'; readonly mode: 'replace' }
   /** MAIN-034's extend cell: the base variant the cell keeps beside
    * the supplement (ALG-023 composes them), with its emptiness — the

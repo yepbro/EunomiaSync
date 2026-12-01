@@ -59,7 +59,8 @@
       "changedTitle": "Assignment changed — will be written on the next sync",
       "assignedText": "Assigned text — {instruction}",
       "mainVariant": "Main",
-      "customLabel": "Custom"
+      "customLabel": "Custom",
+      "customToggleTitle": "This cell holds per-project custom text — unchecking would delete it. The delete icon removes it, after confirmation."
     },
     "popover": {
       "label": "Variant texts",

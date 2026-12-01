@@ -26,6 +26,8 @@
       "modeExtend": "Supplements the library variant",
       "modeExtendHint": "This text is appended after the library variant's text.",
       "modeBase": "Appended after: {base}",
+      "storedTextHidden": "This cell already holds per-project custom text that cannot be displayed here — saving replaces it.",
+      "modeNeedsText": "The mode is stored together with the text — type the text, then save.",
       "tabsLabel": "Text editor views",
       "tabEdit": "Edit",
       "tabPreview": "Preview",

@@ -57102,7 +57102,11 @@ select, the active checkbox) is already the CellState view.
    field — and the component battery can pin it without loading the
    stylesheet. The `customBaseLabel` payload member STAYS in the
    contract (the showcase passes it; T-357's base hint consumes it)
-   and is unread by this card's markup.
+   and is unread by this card's markup. [SUPERSEDED by D-381
+   (T-357): the member is REMOVED — the dialog derives the base pair
+   from the store row through the payload's own ids, and a payload
+   copy could only lie; this paragraph is the historical ledger's,
+   kept verbatim for the diff trail.]
 2. **No prefill: the editor opens on an empty draft, and the send is
    dirty-gated so an untyped save can never clobber a stored text.**
    The store serves no custom text (reading-1's types fact; no read
@@ -61699,3 +61703,285 @@ Rust sources, the twin's diff contract checked against
 prune-without-emit, active-only), rule 7 and the production-bundle
 posture verified, zone compliance confirmed, and five of the mutation
 red-counts independently reproduced on a copy.
+
+### D-381 — T-357: the custom editor's MAIN-034 mode pair — the stored mode restoring on reopen, the untouched draft being the base variant's copy, the swap, the ALG-023 Preview, and the dead checkbox's aria-disabled ruling — 2026-12-01
+
+Problem: MAIN-034's UI half was the prototype's unlanded surface
+(D-238's closing note): `assignment_set_custom` carried the mode
+since T-356 and `library_get`'s label carried it since T-377/D-268,
+but the editor sent a hardcoded `replace`, rendered no radios, and
+the swap/Preview/chip UI terms existed only in the demo. The
+triage obligation (the owner's ruling of 2026-11-30, the T-173 P3-5
+follow-up) rode along: the custom arms' checkbox looked toggleable
+but its toggle is dead by D-314 reading 4.
+
+Readings chosen (before implementation, rule 1):
+
+- **The untouched draft IS the base variant's copy** — the
+  prototype's `optionText` opening (the "+" arm's `openEditModal`
+  call at app.js 2683–2692; the edit arm's at 2648–2658), the only
+  reading that makes the spec's swap sentence non-vacuous ("an
+  untouched draft" to clear must be non-empty at open). The base
+  variant is the label's `variantId` when the cell names one
+  (variant-backed, extend) and the instruction's ACTIVE MAIN
+  otherwise (unassigned cell, replace cell) — exactly D-238's own
+  extend-write base resolution, so the extend hint names the pair
+  the save will store. The copy arrives through the editor's own
+  `variant_get` read (the tree carries no content, D-187),
+  token-guarded, and fills the replace field only while the user
+  typed nothing and the checked mode is replace.
+- **An existing custom cell opens EMPTY.** The stored text has no
+  read command (D-187/D-268: the defer narrowed to the supplement
+  text; the backend is a frozen zone this window) — the field must
+  not pretend to show the stored bytes, and the D-355 dirty gate
+  keeps them through an untouched close. The stored MODE restores
+  (the label's `mode` — the served pair), the stored TEXT cannot.
+- **A mode-only switch sends nothing.** The dirty gate covers it:
+  the stored text being unreadable makes a text-preserving
+  conversion impossible here, and sending the empty field would
+  clobber a stored replace text with an empty supplement. The
+  conversion lands when the user types (the supplement draft is the
+  send). Deviation from the demo recorded: the prototype stores on
+  every save (no gate) — a fresh "+" plus Save with no edits lands
+  nothing in the app (the D-355 ruling governs), where the demo
+  would have frozen the variant's copy into the cell. AMENDED by
+  round 1 (P2-2, below): a mode-only switch can no longer close as
+  a silent success — the window stays open with the fixed catalog
+  hint; a same-mode untouched close keeps the D-355 silence.
+- **The stored-text note is the no-read-command posture's visible
+  half** (round 1, P2-1/P2-5): an existing custom cell renders the
+  fixed catalog line (`library.editor.storedTextHidden`) above the
+  tabs — in BOTH tabs' view, so the field and the Preview never
+  claim a truth they cannot know. A confirm-on-first-dirty-save was
+  considered and deferred (the note plus the existing unsaved-close
+  guard carry the honesty; the confirm is a follow-up candidate for
+  the read-command card).
+- **The extend hint's pair is a snapshot** (round 1, P3): the label
+  names the base at open; the extend WRITE resolves its own base
+  (D-238). In-app the pair cannot diverge (one modal, one store
+  owner); a second process on the same DB could — the write stays
+  authoritative, no corruption, the note recorded here rather than
+  coded against.
+- **The swap re-keys the baseline with the draft** (`keyText` on
+  both arms): the cleared extend field and the restored copy read
+  CLEAN — the dirty gate judges real edits only, and the prototype's
+  conditions survive verbatim (clear when the field still holds the
+  copy; restore when it is empty; a touched draft rides both
+  switches). AMENDED by round 1 (P1-1, below): both arms fire on a
+  FRESH cell only — on an existing custom cell the empty field means
+  "the stored text is unreadable", and restoring the copy there
+  would fabricate a filled, clean field the user would read as their
+  own stored text (one edit later, Save destroys the real one). The
+  prototype-parity note rides along (round 1 P3): a TOUCHED fresh
+  draft switched to extend carries `base + user edit` as the
+  supplement — the output then duplicates the base — exactly the
+  prototype's own flow, recorded here rather than "fixed" (stripping
+  a known copy prefix would invent behavior the spec does not name;
+  the Preview shows the result, so it is visible).
+- **The Preview composition lifts the mock's twins byte-identically**
+  (the OUTPUTS_NO_TEXT lift's pattern, D-290 reading 4):
+  `normalizeVariantText` + `composeExtend` into variant-text.ts, the
+  source-scan pin tying mirror to mock (a drift edits the pin, not
+  the semantics); the mock layer must not enter the production
+  graph. The dialog hands the composition to EditorTextTabs through
+  a new `previewText` prop — undefined previews the draft (the
+  instruction and replace arms unchanged).
+- **The payload loses `customBaseLabel`** (declared T-188, never
+  read): the dialog derives the pair from the store row through the
+  payload's own projectId — a payload copy could only lie (the
+  D-290 reading-1 single-owner rule). `customText` stays the
+  dialog's prefill seam for a stored text a caller already holds
+  (no read command exists; the real opener passes none).
+- **The dead checkbox announces itself** (the triage ruling):
+  `aria-disabled` + the fixed catalog tooltip
+  (`matrix.cell.customToggleTitle`) on the custom arms' checkbox —
+  why the toggle will not fire and that the delete icon's confirmed
+  flow is the removal path. The `disabled` attribute stays OFF
+  (greying a cell whose edit/delete/"+" all work would lie); the
+  precedent is DB-021/D-338 reading 4 (a fixed catalog text as the
+  title tooltip). New locale key, one fact one display.
+- **The cleared cell's DOM re-render rides T-212.** The delete flow's
+  store fold lands the main label (pinned replace+extend), but the
+  seed harness feeds the cell a static prop — the grid re-serving
+  the folded state is the matrix conversion's own seam; the
+  render-of-main facts (no chip, no announcement) are pinned by the
+  row batteries.
+
+Solution — the surfaces, each with its tests:
+
+1. **EditorModeGroup.vue** (new): the mock-up's radiogroup
+   (role=radiogroup, two options with their hint lines, the base
+   paragraph in extend only), the T-365 locale keys finally consumed
+   (modeLabel/modeReplace/modeReplaceHint/modeExtend/modeExtendHint/
+   modeBase); the `.ie-mode-*` styles ported back into
+   instruction-editor.css with the token swap (--text-muted →
+   --ink-muted; the T-188 removal note's promised return). The
+   interim radio-count pins (dialog spec, MatrixCell.spec) updated
+   0 → 2 — the shape change IS the deliverable.
+2. **InstructionEditorDialog.vue**: the opening derives
+   cellLabel/customMode/baseVariantId from the store row (captured
+   once — the save closes the window), fetches the base copy, runs
+   the swap, composes the preview, and sends the checked mode. The
+   extend placeholder arm uses `placeholderExtend`. Dialog-spec
+   battery grown: default replace + the copy at open; the
+   variant-backed cell copying ITS variant; both swap arms; the
+   touched draft surviving; the hint/placeholder switching; the
+   extend save carrying `extend` with the folded label naming the
+   base (the unassigned cell adopting the ACTIVE MAIN — D-238's
+   resolution over the real mock); the mode-only switch sending
+   nothing; the existing replace cell reopening empty with the
+   stored text surviving an untouched close; the extend cell
+   reopening in extend (mode + base pair restored, the swap's
+   baseline the SERVED base); the ALG-023 composition over the
+   stored facts (the join literal, then the empty-half edge over a
+   REAL extend cell); the twins' source pin.
+3. **EditorTextTabs.vue**: the `previewText` prop (the composition
+   seam); the refresh watch reads the previewed text. Spec pins:
+   the handed composition rendered while Edit keeps the draft, the
+   live follow while the tab is open, the undefined-prop posture
+   unchanged. The file's missing `vi.restoreAllMocks()` landed in
+   afterEach (a leaked preview spy double-wrapped the next test's
+   spy and looped its refresh — the D-272 trap rule's new
+   specimen).
+4. **MatrixCell.vue**: the custom arms' checkbox announces
+   `aria-disabled` and the fixed tooltip. MatrixCell.spec pins both
+   on the custom pair, their absence on the four toggleable arms,
+   and the extend-delete fold's label truth (mode `variant`,
+   variantId the active main).
+5. **variant-text.ts**: the two lifted twins; **app-dialogs.ts**:
+   the payload comment's landed-truth rewrite, `customBaseLabel`
+   dropped; **types.ts/actions.ts**: the D-238/D-268 defer notes
+   updated to the landed facts (rule 11).
+
+Mutation battery (rule 4; each red at exactly its own pins, each
+reverted byte-identical — the dialog/cell/vt files snapshotted to
+/tmp/opencode first, `git checkout` NEVER used on an uncommitted
+task file after the first two mutants cost a redo each):
+
+1. Default mode 'extend' → 7 red (the default pins and downstream).
+2. The extend arm never clears (`&& false`) → 2 red (the swap).
+3. The extend arm clears unconditionally → 1 red (the touched-draft
+   survival).
+4. `aria-disabled` dropped → 2 red (the two announcement pins).
+5. The save sends 'replace' always → 1 red (the extend send).
+6. `previewText` disabled (always null) → 2 red (the composition
+   and the empty-half edge).
+7. The stored mode ignored at open (always 'replace') → 2 red (the
+   extend reopen).
+8. `composeExtend` joins one '\n' → 3 red (the source pin + the two
+   composition pins).
+9. The base ignores the label's variantId (always the main) → 2 red
+   (the variant-backed copy, the extend reopen's base).
+
+Follow-ups: the stored custom text has NO read command — the editor
+cannot show a stored replace text or supplement on reopen (the
+empty-field posture above); a read command (`assignment_get` or a
+label-served text) is the backend owner's card and would retire the
+posture. The fresh-"+"-Save-stores-copy demo behavior stays retired
+(the D-355 gate governs); the owner may want the explicit "make this
+cell extend-the-variant" affordance someday — not this card.
+
+The review rounds and the checks append below.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, NOT READY AS-IS):
+1×P1, 5×P2, 6×P3; report .opencode/reviews/t357-r1.md.** Taken by
+amend (the fixes above carry the readings' amendments):
+
+- _P1-1 TAKEN_ — the swap's restore arm fabricated the base copy
+  into an existing custom cell (the empty field there means
+  "unreadable stored text", not "the user emptied it"): both swap
+  arms gated on `freshCustomCell`; the extend-reopen pin rewritten
+  (a full mode round-trip keeps the field empty).
+- _P2-1 TAKEN_ — the stored-text note (`storedTextHidden`) renders
+  on an existing custom cell, above the tabs, both tabs' view.
+  The reviewer's confirm-on-first-dirty-save idea DEFERRED (the
+  note + the existing UI-003 guard carry the honesty; a follow-up
+  candidate riding the read-command card).
+- _P2-2 TAKEN_ — a mode-only save keeps the window open with the
+  fixed hint (`modeNeedsText`), clearing on a text edit or a mode
+  move; the same-mode untouched close keeps the D-355 silence (its
+  own new pin). The reviewer's "or add a note next to the radios"
+  minimum superseded by the stay-open form (the expressed intent
+  that cannot land must not close as success).
+- _P2-3 TAKEN_ — the restore arm's clean re-key pinned (the fresh
+  round-trip saves nothing; a draft-without-re-key mutant reds).
+- _P2-4 TAKEN_ — the replace-mode preview guard pinned (the fresh
+  replace Preview receives the draft alone; a dropped-extend-conjunct
+  mutant reds).
+- _P2-5 TAKEN (reshaped)_ — the reopened extend cell's Preview
+  honesty carried by the always-visible stored-text note above the
+  tabs rather than a panel-inside note (the note qualifies both
+  surfaces with one fact, one display; a panel-inside duplicate
+  would render the same sentence twice on one screen).
+- _P3 (line range) TAKEN_ — the prototype citation fixed to the
+  true arms (2648–2658 edit, 2683–2692 "+"); the claim unchanged.
+- _P3 (unasserted claim) TAKEN_ — the MatrixCell.spec edit-icon
+  test now asserts the checked replace radio.
+- _P3 (base-hint snapshot) TAKEN_ — the divergence note in this
+  record (the reading above).
+- _P3 (fetch-error arm) TAKEN_ — the envelope-refusal pin (the
+  error region renders, the copy stays empty).
+- _P3 (base paragraph placement) TAKEN_ — the paragraph moved
+  outside `role="radiogroup"` (its owned children are the radios);
+  a recorded DOM deviation from the mock-up (which nests it
+  inside), the visual layout unchanged.
+- _P3 (radios' saving-disable pin, the name-fallback pin)
+  DECLINED_ — both are defensive arms in the house style ("the
+  defensive shape, never pinned through the component", the
+  MatrixCell precedent): the `saving` disable is the rule-7 region's
+  own freeze (the Save/Cancel pins cover the region's entry), the
+  fallback arm is unreachable through a row DB-010 guarantees.
+- _P3 (touched-draft base duplication) DECLINED (recorded)_ — the
+  prototype's own flow, parity is the endorsed reading; the note
+  sits in the swap reading above; stripping a copy prefix would
+  invent behavior.
+
+Not covered by any mutant (round 1's audit, addressed): the
+restore-arm re-key (new pin), the replace-preview guard (new pin),
+the fetch-error arm (new pin). The two declined pins ride the
+defensive-arm style above.
+
+Rule 11 sweep: the readings amended in place (the swap's fresh-only
+gate, the mode-only stay-open, the note, the snapshot note, the
+line range); the dialog's header comment and the save-flow comment
+rewritten to the landed behavior.
+
+**Review round 2 (opencode-go/hy4-flash — the corrected chain, NOT
+the brief's hy4-flash-free; NOT READY AS-IS): 0×P0, 0×P1, 2×P2,
+3×P3; report .opencode/reviews/t357-r2.md.** Both P2s were real
+defects in the round-1 honesty surfaces — the label's OWN
+three-form read (D-268: a plain variant assignment carries
+`mode: 'variant'`) was conflated with "a stored custom mode":
+
+- _P2-1 TAKEN_ — the stored-text note's predicate was
+  `cellLabel !== undefined`, which a plain variant assignment
+  satisfies: the "this cell already holds custom text" line rendered
+  FALSE on the most common "+" flow (a variant-backed cell is a
+  FRESH cell). The predicate is now `!freshCustomCell`; the
+  variant-backed pin asserts the note's absence.
+- _P2-2 TAKEN_ — the mode-only hint compared the checked mode
+  against the RAW label mode: on a variant-backed cell,
+  `'replace' !== 'variant'` fired a false hint and held the window
+  open on an untouched replace close. The stored baseline is
+  normalized once (`storedCustomMode`: extend only on a stored
+  extend; replace otherwise) and both the radios' init and the hint
+  guard read it; the mode-only pin grew the false-hint arm (the
+  variant-cell untouched close stays silent).
+- _P3 (EditorTextTabs watch) TAKEN_ — the live-follow pin now moves
+  each source on its own (a composition-only change refreshes under
+  an unchanged draft — the watch-source mutant reds).
+- _P3 (the hint's mode-move clear) TAKEN_ — the mode-only pin flips
+  the radio under a visible hint and asserts the clear.
+- _P3 (D-355's stale customBaseLabel claim) TAKEN_ — the historical
+  paragraph marked superseded by D-381 in place.
+
+Post-round-2 mutations (each red at exactly its own new pin, each
+reverted byte-identical): M14 — the note's predicate back to
+`cellLabel !== undefined` → the variant-backed pin red; M15 — the
+hint guard back to the raw label mode → the mode-only pin's
+silent-close arm red; M16 — the hint's mode-move clear dropped →
+the same pin's clear arm red; M17 — the EditorTextTabs watch back
+to the text source → the composition-only arm red.
+
+The review phase is closed (two rounds, the corrected model chain:
+deepseek-v4.1-flash, then hy4-flash).
