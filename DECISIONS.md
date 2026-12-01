@@ -61272,3 +61272,233 @@ REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, REQUEST CHANGES —
   runs). The shared-world persistence of the staged rows is the
   staging posture's own property (HistoryShowcase's staged deleted
   variant persists identically).
+
+### D-378 — CI 46588833821: the post-merge double red — the anchored guard's canonical-input contract restated on the T-400 Windows fixture, the spelling-duality pin the D-364 round never had, and cross-spawn floored over the injection advisory — 2026-12-01
+
+Sources: CI run 46588833821 (push 32f4214..d1813af — the run log
+`/tmp/opencode/ci-46588833821-failed.log`, two independent reds in an
+otherwise green run): the lint job's `pnpm audit` — cross-spawn
+GHSA-ghv9-86vm-4v8m, critical, "Command injection on Windows when
+spawning batch files", vulnerable >=7.0.0 <7.1.0, patched >=7.1.0, 19
+transitive paths, every one through eslint's chain (`.>`-rooted
+eslint/vue-eslint-parser chains — the audit's own list); and the
+windows-latest leg's T-400 test (module
+`windows_rights_and_long_path`)
+`a_target_beyond_max_path_writes_through_the_anchored_entry_twice`
+— the FIRST write's expect (atomic_platform.rs:481 in the pre-fix
+tree), refused as a `WriteFailed{step: Anchor}` whose path fact was
+the 8.3-spelled verbatim deep folder
+(`\\?\C:\Users\RUNNER~1\AppData\Local\Temp\.tmp…`)
+and whose source was the InvalidInput "the target's folder no longer
+resolves to the verified path".
+DECISIONS.md D-364 (reading 4 — the guard's input contract).
+
+FACTS (rule 2; verified 2026-12-01 against the installed sources):
+
+- std's Windows `canonicalize` rides `GetFinalPathNameByHandleW` with
+  `VOLUME_NAME_DOS` (rust 1.99.1 sources — the active `stable`
+  toolchain,
+  `library/std/src/sys/fs/windows.rs:1593-1612` — `canonicalize`
+  opens the handle with `FILE_FLAG_BACKUP_SEMANTICS` and `get_path`
+  calls `GetFinalPathNameByHandleW(handle, buf, sz, VOLUME_NAME_DOS)`),
+  and both `VOLUME_NAME_DOS` and `FILE_NAME_NORMALIZED` are 0x0 —
+  the default name mode (Microsoft Learn, GetFinalPathNameByHandleW:
+  FILE_NAME_NORMALIZED "Return the normalized drive name. This is the
+  default."). The page does NOT spell out the 8.3 expansion; the
+  expansion is the CI red's own empirical fact — the refused
+  comparison's two spellings differ in exactly the `RUNNER~1`
+  component (both verbatim: the deep folder is past the strip bound),
+  so the normalized answer expanded it
+  (`C:\Users\RUNNER~1` answered `C:\Users\runneradmin`).
+- dunce 1.0.5 (the canonicalizer engine D-092 wraps): `canonicalize`
+  is std's `fs::canonicalize` plus an optional `\\?\`-prefix strip
+  (src/lib.rs:65-86, `canonicalize_win`); `simplified` is a PURE
+  prefix transform (src/lib.rs:53-60, its own docs: "This function
+  does not perform any I/O") — it can strip the verbatim prefix but
+  can NEVER absorb a normalized-vs-8.3 component difference; and the
+  strip happens only under the 260-character bound
+  (src/lib.rs:151-182, `is_safe_to_strip_unc`).
+- The guard (atomic.rs `canonical_parent_chain_matches`, D-364
+  reading 4) compares `dunce::simplified(canonicalize_raw(folder))`
+  against `dunce::simplified(folder)` — and the handed form's
+  contract is the canonicalizer's own output: `resolve_target_path`
+  ENFORCES canonicality of its answer (paths.rs:1252-1268 — the root
+  resolves through `canonicalize_raw`, "the canonical posture
+  ENFORCED here rather than assumed of the caller"; the
+  absent-target answer is the canonical root plus the name, the doc
+  example at paths.rs:1233-1237).
+- The failing fixture handed the guard a HAND-JOINED spelling:
+  `deep_verbatim(dir.path(), 7)` concatenates `\\?\` + TEMP's own
+  spelling (tests/common/mod.rs:54-62), and on the hosted Windows
+  runner TEMP is 8.3-spelled (`RUNNER~1`) — a spelling the
+  canonicalizer never answers, so the guard saw a short-vs-long
+  component divergence and refused the first write typed at the
+  Anchor step. Production never hands that form (phase 1's answer is
+  canonical by construction) — the fixture alone was out of
+  contract.
+- cross-spawn: all 19 audit paths are dev-side and transitive, every
+  one through eslint's chain (the audit's own path list); the tree
+  carried exactly one resolution, 7.0.6 (the vulnerable line); no
+  workspace manifest declares cross-spawn — the production code
+  never reaches it (the runtime frontend tree has no cross-spawn;
+  the Rust crates have no node dependency at all). eslint 10.15.0
+  declares the range `^7.0.6` (its package.json:146) — the range
+  ALREADY admits the patched 7.1.x line, so the vulnerable 7.0.6 was
+  the STALE LOCK's resolution, not the consumers' demand.
+
+READINGS (rule 1, taken before the fixes):
+
+1. **The guard is right; the fixture was wrong. The fix hands the
+   guard the canonicalizer's own spelling — the comparison itself is
+   untouched.** The test's target is now built as
+   `eunomia_fs::paths::canonicalize(&deep).join("AGENTS.md")` —
+   exactly `resolve_target_path`'s absent-target answer (the
+   canonical root plus the name; the runner's 8.3 TEMP spelling
+   expanded to the long form by the canonicalizer itself), and the
+   second write keeps `canonicalize`'s verbatim answer for the
+   existing file, as before. A guard whose input contract is "both
+   sides canonical by construction" (D-364 reading 4) must not be
+   asked to tolerate spellings the canonicalizer never emits — that
+   is the guard's SECURITY half: a divergent spelling is a refusal,
+   and weakening the comparison to paper over a fixture bug would
+   blunt exactly the verdict D-364 built. The contract's force stays
+   on the caller: the fixture now plays the caller's role honestly.
+2. **The spelling-duality half of the guard now has the pin the
+   D-364 round never had.** The round-1 review of THIS fix found the
+   coverage hole the D-364 round left: the deep fixture's parent is
+   itself past the strip bound, so both of the guard's spellings
+   stay verbatim there — a byte comparison passes it, and the
+   mutation "delete `dunce::simplified` from the comparison"
+   reddened nothing (the D-364 record's "the second write is the
+   regression's exact shape" claim was wrong — the shape needs the
+   parent UNDER the bound while the target crosses it). That
+   end-to-end shape cannot ride the eunomia-fs platform suite: its
+   lib test exes carry no manifest (the CI stages app.manifest only
+   beside the eunomia-sync exes), so they are not longPathAware and
+   a stripped spelling past 260 fails at the probe and the create.
+   The pin therefore lands in the inline suite, the D-099 ladder's
+   platform arm: the cfg(windows) test
+   `the_windows_anchor_guard_absorbs_the_verbatim_stripped_duality`
+   (atomic.rs) drives the guard
+   directly with the verbatim twin of an under-the-bound folder's
+   stripped canonical answer — the asserted preconditions prove the
+   two forms distinct, so deleting `simplified` reddens it. The
+   platform test's doc now claims only what it pins (the
+   end-to-end long-path write on the canonicalizer's own answers);
+   the follow-up the shape leaves open — the two-spelling
+   end-to-end pin in the longPathAware sync crate — is recorded
+   here as a candidate.
+3. **The refusal is now self-explaining: both spellings ride the
+   error.** The `InvalidInput` message carries the handed form and
+   the canonical answer (rule 8's class: paths, codes and numbers;
+   no arbitrary stored text is interpolated) — "the target's folder
+   diverged from the verified path: {handed} canonicalizes to
+   {canonical}". A divergence of this class now diagnoses itself
+   from the refusal alone — the CI incident's "which spelling
+   diverged?" question the old one-line message could not answer.
+4. **The cross-spawn floor is the rule-9 exception, not a dependency
+   decision: a version-scoped override of a transitive dev
+   dependency the CI audit gate demands.** The rule
+   `'cross-spawn@>=7.0.0 <7.1.0': '^7.1.0'` rewrites only
+   resolutions inside the advisory's vulnerable range (0.x–6.x and
+   future 7.1.0+ resolutions are untouched — narrower than both a
+   blanket `cross-spawn:` key and the first draft's `<7.1.0`, which
+   would force-major a 6.x consumer); the lock resolves 7.1.2 (MIT —
+   the identifier the tree already carries); no direct dependency is
+   added anywhere. The consumers' ranges already admit the patched
+   line, so the honest removal condition is the LOCK's, not the
+   consumers': removable once a lock refresh demonstrably holds the
+   patched line without the rule (or eslint declares ^7.1.0 itself)
+   — the pnpm-workspace.yaml comment now says exactly that.
+
+Checks (all exit 0, this worktree, CARGO_BUILD_JOBS=2 — run
+synchronously, gates on the real exit status per D-041):
+`cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets
+-- -D warnings`; `cargo nextest run --no-fail-fast --test-threads=4`
+(2286 passed); `cargo test --doc --workspace`; `cargo check -p
+eunomia-fs --all-targets --target x86_64-pc-windows-msvc` (the D-099
+cross-target leg: the rewritten test AND the new inline Windows pin
+compile for the Windows target); `pnpm audit` ("No known
+vulnerabilities found" — the first red of the incident, now closed);
+`pnpm install --frozen-lockfile` (the lock is in sync with the
+override); the licenses gate (check.test.mjs 8/8, `pnpm licenses
+list` → 246 packages, every one inside the allow-list — cross-spawn
+7.1.2 rides MIT); `pnpm lint` (0 errors — the three MatrixCell.vue
+require-default-prop warnings are pre-existing, the file untouched),
+`pnpm format:check`, `pnpm typecheck`, `pnpm test` (91 files, 2380
+passed). The Windows leg itself is CI-only territory: the incident
+run is the red-first evidence (the CI test refused with the
+out-of-contract fixture), and the green lands with the next CI run
+of the merged branch — this session does not push. The new inline
+pin's mutation-red is proven by its asserted preconditions (two
+distinct spellings), not by a local run — no Windows leg exists
+here.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, REQUEST CHANGES —
+0×P0, 1×P1, 3×P2, 5×P3; report
+/tmp/opencode/reviews/cifix-4658883382/round-1.md). The reviewer
+verified the caller census (both anchored-entry consumers hand
+resolve_target_path's answer — no production path can carry an 8.3
+spelling), re-checked the std/dunce sources, the CI log, the
+lockfile, and re-ran `pnpm audit`. DISPOSITIONS:
+
+- _P1 TAKEN (reshaped)_ — the deep fixture's parent is itself past
+  the strip bound, so the guard's two spellings stay verbatim and a
+  byte comparison passes: the test never pinned the `simplified`
+  normalization, and its doc claimed it did. The reviewer's exact
+  reshape (a parent-under-bound root driven through
+  `resolve_target_path`, two writes) is not viable for the eunomia-fs
+  platform suite — its test exes carry no manifest, are not
+  longPathAware, and the shape's stripped over-260 probe/create
+  fails there (verified against the CI staging step's own filter:
+  app.manifest is staged only beside eunomia-sync exes). The pin
+  lands in the inline suite instead (reading 2), the platform test's
+  doc claims only what it pins, and the end-to-end shape is recorded
+  as a follow-up candidate for the longPathAware sync crate.
+- _P2 TAKEN_ — the record cited "rust 1.100.0 sources"; the active
+  `stable` is 1.99.1 (the 1.100.0 toolchain carries no src
+  component) — the label now says 1.99.1.
+- _P2 TAKEN_ — the override comment's removal condition was wrong
+  (eslint's `^7.0.6` already admits the patched line; the stale lock
+  was the resolution's cause): the comment and reading 4 now state
+  the LOCK-side condition, and the stale present tense ("still
+  resolves 7.0.6") is gone.
+- _P2 TAKEN_ — the `<7.1.0` selector was wider than the advisory
+  (it would force-major a future 6.x consumer): the selector is now
+  the advisory's exact range `>=7.0.0 <7.1.0` (pnpm 12 accepted the
+  compound range; the lock re-resolved nothing — 7.1.2 stays, the
+  frozen-lockfile check green).
+- _P3 TAKEN_ — the record's markdown had two damaged spots (a code
+  span split after `.>`, and a column-0 line breaking reading 2's
+  list item): both rewrapped.
+- _P3 TAKEN_ — the branch sat one commit behind main (T-427/D-376
+  had landed); the branch is rebased onto main's tip before the
+  final battery re-run, D-378 following D-376 in the file.
+- _P3 NOTED_ — the shared record rides the FIRST commit while
+  describing the second's override (a bisect between the two sees a
+  forward reference). Kept: the two commits are one CI-fix pair for
+  one run — the orchestrator's prescribed shape (each red its own
+  service commit, one record ruling both), landing together.
+- _P3 TAKEN_ — the refusal message read backwards ("no longer
+  resolves to the verified path" named the handed form as the
+  verified one): now "the target's folder diverged from the verified
+  path: … canonicalizes to …".
+- _P3 TAKEN_ — the 8.3-expansion FACT over-credited its std
+  citation: the std lines and MS's page pin the FLAGS (both 0x0, the
+  default), the expansion itself is the CI red's empirical fact —
+  the FACT now says exactly that.
+
+Checks re-run green after the fixes and the rebase onto main (all
+exit 0, same battery as above; `pnpm test` now counts 2387 — T-427's
+seven tests joined the suite through the rebase). The fixes amended
+into the two commits (the guard/test/record commit, the override
+commit).
+
+Commit shape (the post-merge-breakage exception to
+one-commit-per-task, each red its own service commit on branch
+cifix-4658883382): `fix: hand the anchored guard the canonicalizer's
+own spelling (CI 46588833821, T-400)` — atomic.rs, atomic_platform.rs
+and this record; `chore: floor cross-spawn over the injection
+advisory (CI 46588833821)` — pnpm-workspace.yaml and pnpm-lock.yaml
+(the record references both, the override comment references this
+record back).

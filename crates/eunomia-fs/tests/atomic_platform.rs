@@ -445,18 +445,29 @@ mod windows_rights_and_long_path {
         );
     }
 
-    /// D-364's Windows guard must not false-refuse a long project
-    /// (the round-1 P1): dunce keeps the `\\?\` verbatim spelling for
-    /// paths beyond MAX_PATH, so a deep target's resolved form is
-    /// verbatim while the guard's re-canonicalization of its parent
-    /// — under the bound — strips the prefix. The guard compares
-    /// through `dunce::simplified`, so the ANCHORED entry writes and
-    /// re-writes a beyond-MAX_PATH target exactly like the
-    /// caller-named one above. The second write is the regression's
-    /// exact shape: the first creates the file (the creation case's
-    /// resolved spelling), the second targets the EXISTING file
-    /// (canonicalize's verbatim answer) — a byte-comparing guard
-    /// refused exactly there.
+    /// The anchored entry writes a beyond-MAX_PATH target when handed
+    /// the canonicalizer's OWN answer, twice — the two spellings
+    /// `resolve_target_path` answers for a deep project: the first
+    /// write creates the file (the absent-target answer, the
+    /// canonical root plus the name), the second targets the EXISTING
+    /// file (canonicalize's verbatim answer, the spelling dunce keeps
+    /// past the 260-character bound — pinned by the precondition).
+    ///
+    /// The handed form is preflight's canonical ANSWER, built with
+    /// the project's own canonicalizer — never a hand join: CI
+    /// 46588833821 showed the hand-joined spelling is OUT of the
+    /// guard's contract ("both sides canonical by construction",
+    /// D-364 reading 4). The hosted runner's TEMP is 8.3-spelled
+    /// (`RUNNER~1`), the canonicalizer's normalized answer spells the
+    /// long form, and the guard refused the first write as a
+    /// divergence — the fixture now hands exactly what
+    /// `resolve_target_path` would have answered. (The guard's
+    /// spelling-DUALITY half — the verbatim/stripped pair a byte
+    /// comparison would refuse — cannot be pinned here: this
+    /// fixture's parent is itself past the bound, where the
+    /// canonicalizer keeps the verbatim spelling; that half is
+    /// pinned by the inline suite's Windows-only guard test, the
+    /// D-099 ladder's platform arm.)
     #[test]
     fn a_target_beyond_max_path_writes_through_the_anchored_entry_twice() {
         use eunomia_fs::atomic::write_target_file_anchored;
@@ -464,7 +475,13 @@ mod windows_rights_and_long_path {
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let deep = deep_verbatim(dir.path(), 7);
         fs::create_dir_all(&deep).expect("creating the deep fixture folder must work");
-        let target = deep.join("AGENTS.md");
+        // The first sync's shape: the file is absent, and the resolved
+        // answer is the canonical root plus the name — the canonical
+        // root is the canonicalizer's own output (the runner's 8.3
+        // TEMP spelling expanded to the long form).
+        let target = eunomia_fs::paths::canonicalize(&deep)
+            .expect("the deep fixture folder must canonicalize")
+            .join("AGENTS.md");
         let simplified = target
             .to_string_lossy()
             .trim_start_matches(VERBATIM_PREFIX)
@@ -475,13 +492,10 @@ mod windows_rights_and_long_path {
              got {simplified} characters"
         );
 
-        // The first sync's shape: the file is absent, the resolved
-        // path is the deep join.
         write_target_file_anchored(&target, b"beyond max path\n", plenty_free())
             .expect("the anchored entry must create a long-path target");
         // The second sync's shape: the file EXISTS, so the resolver's
-        // answer is canonicalize's verbatim form — the exact spelling
-        // the byte-comparing guard refused.
+        // answer is canonicalize's verbatim form.
         let verbatim =
             eunomia_fs::paths::canonicalize(&target).expect("the deep target must canonicalize");
         assert!(

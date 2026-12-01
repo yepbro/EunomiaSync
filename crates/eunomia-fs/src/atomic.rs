@@ -851,15 +851,35 @@ fn open_verified_parent(folder: &Path) -> Result<File, io::Error> {
 /// projects (the round-1 review's P1). Normalized, the guard's
 /// question stays what it always was: does the pathname still
 /// resolve to the same tree.
+///
+/// The comparison's input contract is the anchored entry's own (D-364
+/// reading 4: "both sides canonical by construction — the resolved
+/// form is the canonicalizer's own output"): the handed form is what
+/// `resolve_target_path` ANSWERED, so spellings the canonicalizer
+/// never emits are divergences, not inputs to tolerate. The class CI
+/// 46588833821 exposed: an 8.3-short component — the hosted Windows
+/// runner's TEMP itself is spelled `RUNNER~1` — canonicalizes to the
+/// long form (std's canonicalize rides `GetFinalPathNameByHandleW`
+/// with `VOLUME_NAME_DOS`, whose default name mode is
+/// `FILE_NAME_NORMALIZED`), and `dunce::simplified`, a pure prefix
+/// transform, cannot absorb that difference: only the canonicalizer
+/// itself can, and it runs on the caller's side of the contract. The
+/// refusal carries both spellings, so a divergence of this class
+/// explains itself in the error alone.
 #[cfg(any(windows, test))]
 fn canonical_parent_chain_matches(folder: &Path) -> Result<(), io::Error> {
     match crate::paths::canonicalize_raw(folder) {
         Ok(canonical) if dunce::simplified(&canonical) == dunce::simplified(folder) => Ok(()),
         // A chain that no longer resolves at all is the same verdict:
         // the tree the preflight verified is not there.
-        Ok(_) => Err(io::Error::new(
+        Ok(canonical) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "the target's folder no longer resolves to the verified path",
+            format!(
+                "the target's folder diverged from the verified path: {} \
+                 canonicalizes to {}",
+                folder.display(),
+                canonical.display()
+            ),
         )),
         Err(source) => Err(source),
     }
@@ -3635,6 +3655,57 @@ mod tests {
             io::ErrorKind::NotFound,
             "the missing chain carries the OS fact"
         );
+    }
+
+    /// The guard's SPELLING half, pinned on the Windows leg only
+    /// (`dunce::simplified` is a no-op on the other targets — its
+    /// `is_safe_to_strip_unc` answers `false` there — so no Unix leg
+    /// can drive the duality): a folder under the 260-character strip
+    /// bound answers its canonical form in the STRIPPED spelling,
+    /// while a target whose spelling crosses the bound hands the
+    /// guard the folder's VERBATIM twin (an existing beyond-bound
+    /// file canonicalizes to the verbatim form, so its parent — the
+    /// folder the write hands the guard — rides the verbatim
+    /// spelling). The two spellings name the same tree: a byte
+    /// comparison refuses exactly this pair (the D-364 round-1 P1,
+    /// the false refusal of long projects), and
+    /// `dunce::simplified` absorbs the duality — the guard's
+    /// question stays the tree, not the spelling. The asserted
+    /// preconditions carry the falsifiability (rule 4): the two
+    /// forms are distinct by construction, so deleting `simplified`
+    /// from the comparison reddens this test — the end-to-end
+    /// beyond-MAX_PATH platform test cannot pin it (its fixture's
+    /// parent is itself past the bound, where the canonicalizer
+    /// keeps the verbatim spelling and a byte comparison passes).
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_anchor_guard_absorbs_the_verbatim_stripped_duality() {
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let folder = temp.path().join("repo");
+        fs::create_dir(&folder).expect("the fixture folder must be creatable");
+        // The canonicalizer's own answer (rule 3): the stripped
+        // spelling of an under-the-bound folder.
+        let stripped =
+            crate::paths::canonicalize_raw(&folder).expect("the fixture folder must canonicalize");
+        // The verbatim twin: the spelling the resolver hands the
+        // guard when the TARGET crosses the strip bound (dunce's own
+        // duality — strip under the bound, keep verbatim past it).
+        let verbatim = PathBuf::from(format!("\\\\?\\{}", stripped.display()));
+        assert!(
+            !stripped
+                .as_os_str()
+                .as_encoded_bytes()
+                .starts_with(b"\\\\?\\"),
+            "precondition: the canonical answer must be the stripped spelling, got {stripped:?}"
+        );
+        assert!(
+            verbatim.as_os_str().as_encoded_bytes().len() <= 260,
+            "precondition: the verbatim handed form must sit under the strip bound, got \
+             {verbatim:?}"
+        );
+
+        canonical_parent_chain_matches(&verbatim)
+            .expect("the spelling duality is not a divergence — the tree is the same");
     }
 
     /// D-364 reading 6, pinned: the mode copy stats the entry
