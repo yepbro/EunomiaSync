@@ -37,8 +37,10 @@ export type CreateInstructionResult = 'save' | 'cancel' | 'close'
 // refusal and unknown literals surface in BaseModal's error region,
 // UI-011). While a create is in flight the region is one guarded
 // region (rule 7): Save and Cancel rest, the fields rest, Esc is
-// held. There is no unsaved-changes guard on close (the recorded
-// scope line, D-309 reading 7): the confirmation row is the editor's.
+// held. Closing with a typed draft confirms (UI-003, T-431 — the
+// owner's ruling lifting D-309 reading 7's recorded scope line): the
+// editor's own UnsavedChangesDialog opens over the dirty close, the
+// same internal chain the editor runs (D-387).
 //
 // The window ensures the store read on open (D-309 reading 6 — the
 // Activity-window posture): the production shell loads no library
@@ -56,8 +58,12 @@ import type { AppErrorWire } from '../../ipc'
 import { useLibraryStore } from '../../stores/library/store'
 import type { LibraryHeadingRow, LibraryInstructionRow } from '../../stores/library/types'
 import BaseModal from '../ui/BaseModal.vue'
-import { toResult, type Dialog } from '../ui/useDialog'
+import { toResult, useDialog, type Dialog } from '../ui/useDialog'
 import EditorTextTabs from './EditorTextTabs.vue'
+import UnsavedChangesDialog, {
+  type UnsavedChangesPayload,
+  type UnsavedChangesResult,
+} from './UnsavedChangesDialog.vue'
 import {
   instructionNameVerdict,
   variantTextVerdict,
@@ -280,19 +286,89 @@ function onFormKeydown(event: KeyboardEvent): void {
   void onSave()
 }
 
-/**
- * The Esc guard: holds only while a create is in flight (rule 7) —
- * there is no unsaved-changes question on this window (the recorded
- * scope line, D-309 reading 7), so a clean Esc closes.
- */
-const beforeClose = (): boolean => !saving.value
+// --- The guarded close (UI-003; T-431, D-387) -------------------------------
 
-/** The Cancel button's close path (rests while a create is in
- * flight — the same guarded region). */
+/**
+ * The create window's OWN unsaved-changes dialog — the editor's
+ * internal chain adopted (the owner is this component, through the
+ * local useDialog primitive; `UnsavedChangesDialog` reused as is,
+ * keys and all): the close paths below open it over a dirty draft
+ * and read the typed verdict.
+ */
+const unsaved = useDialog<UnsavedChangesPayload, UnsavedChangesResult>()
+
+/**
+ * The dirty verdict over a create (D-387 reading 1): the typed drafts
+ * themselves — no stored truth exists to diff against (D-309 reading
+ * 3), so the empty draft is the only clean state. The section pick is
+ * the reading-2 preselection (a derived default, never typed
+ * content) and does not enter the verdict; the §6.9 live verdicts
+ * and the refused-send refusals never do either (reading 2 — the
+ * editor composable's own shape).
+ */
+const isDirty = computed(() => nameDraft.value !== '' || textDraft.value !== '')
+
+/** The close path the guard was opened from — Discard closes the
+ * window with the origin's result. */
+let closeOrigin: 'cancel' | 'close' = 'close'
+
+/** Opens the guard dialog for one close path. */
+function openUnsavedGuard(origin: 'cancel' | 'close'): void {
+  closeOrigin = origin
+  unsaved.show(undefined)
+}
+
+/**
+ * The Esc guard (BaseModal's beforeClose, the owned key flow): in
+ * flight → held (rule 7); clean → close (the '' result maps to
+ * 'close'); dirty → the guard opens and the flow parks with the
+ * window open. The native submit path is gone (all action buttons
+ * are type="button"), so this guard covers every close but the
+ * buttons' own.
+ */
+const beforeClose = (): boolean => {
+  if (saving.value) return false
+  if (!isDirty.value) return true
+  openUnsavedGuard('close')
+  return false
+}
+
+/**
+ * The Cancel button's close flow: clean → close with 'cancel' right
+ * away; dirty → the guard opens. (Rests while a create is in
+ * flight — the same guarded region.)
+ */
 function closeFromCancel(): void {
   if (saving.value) return
-  props.dialog.hide('cancel')
+  if (!isDirty.value) {
+    props.dialog.hide('cancel')
+    return
+  }
+  openUnsavedGuard('cancel')
 }
+
+/**
+ * The guard's typed verdicts (D-387 readings 3–4): 'discard' closes
+ * the window with the ORIGIN's result — the user asked to cancel, or
+ * to close-by-Esc — and the typed draft dies with it; 'keep' and the
+ * guard's own Esc ('close') keep the window open with the draft
+ * intact, the focus returning to the text field (the T-420 keep arm:
+ * the guard's synchronous close path — BaseModal's restoreFocus to
+ * the opener — has already run by the time this pre-flush watcher
+ * reads the verdict, so the field claims the focus back; the seam
+ * brings the Edit panel with it when Preview held it).
+ */
+watch(
+  () => unsaved.result,
+  (verdict) => {
+    if (verdict === null) return
+    if (verdict === 'discard') {
+      props.dialog.hide(closeOrigin)
+      return
+    }
+    textTabsRef.value?.focusText()
+  },
+)
 
 /** The close event's raw result mapped onto the typed union (Esc and
  * programmatic closes arrive as ''). */
@@ -386,4 +462,9 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<CreateInstruct
       </div>
     </form>
   </BaseModal>
+
+  <!-- The window's internal chain (the editor's T-192 shape): the
+       unsaved-changes guard opens on top of the create window while
+       it stays mounted — over a dirty close path (T-431, D-387). -->
+  <UnsavedChangesDialog v-if="unsaved.open" :dialog="unsaved" />
 </template>

@@ -182,6 +182,24 @@ function treeShape(store: ReturnType<typeof useLibraryStore>): string[] {
   return store.rows.map((row) => `${row.kind}:${row.title}`)
 }
 
+/** The unsaved-changes guard's dialog element (the editor spec's
+ * finder twin — the guard mounts on top of the create window while
+ * the window itself stays open; the h2 title tells the two dialogs
+ * apart). */
+const guardDialog = (wrapper: VueWrapper) =>
+  wrapper
+    .findAll('dialog')
+    .find((dialog) => dialog.element.querySelector('h2')?.textContent === 'Unsaved changes')
+    ?.element as HTMLDialogElement | undefined
+
+/** The guard's verdict button (keep/discard). */
+const guardButton = (wrapper: VueWrapper, value: string) =>
+  wrapper
+    .findAll('dialog')
+    .find((dialog) => dialog.element.querySelector('h2')?.textContent === 'Unsaved changes')
+    ?.findAll('button')
+    .find((button) => button.attributes('value') === value)
+
 describe('CreateInstructionDialog — the section select (LIB-002 create mode, S3)', () => {
   it('serves the headings in wire order, indented by level, with the first top-level one preselected', async () => {
     const h1 = 'h-1'
@@ -504,7 +522,10 @@ describe('CreateInstructionDialog — the window contract', () => {
     }
   })
 
-  it('Cancel closes with cancel; Esc closes with close; nothing is sent', async () => {
+  it('a CLEAN Cancel closes with cancel and a CLEAN Esc closes with close; nothing is sent', async () => {
+    // The clean-close oracle (T-431 moved the dirty arms to the guard
+    // battery): no drafts typed, both close paths close right away and
+    // no close path ever sends the create.
     seedWorld([headingRow('h-1', 1, 2, 'General')])
     const real = ipc.commands.instructionCreate
     const calls: unknown[] = []
@@ -514,7 +535,6 @@ describe('CreateInstructionDialog — the window contract', () => {
     }
     try {
       const cancelCase = await openCreate()
-      await nameInput(cancelCase.wrapper).setValue('Draft one')
       await buttonByText(cancelCase.wrapper, 'Cancel')!.trigger('click')
       await flushPromises()
       expect(cancelCase.dialog.open).toBe(false)
@@ -603,14 +623,202 @@ describe('CreateInstructionDialog — the window contract', () => {
       expect(nameInput(wrapper).attributes('disabled')).toBeDefined()
       expect(sectionSelect(wrapper).attributes('disabled')).toBeDefined()
       expect(wrapper.find('textarea').attributes('disabled')).toBeDefined()
-      // Esc is held until the command settles.
+      // Esc is held until the command settles — held means no guard
+      // question either (the saving arm precedes the dirty arm; a
+      // guard mounting over the in-flight write would redden here).
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       await flushPromises()
+      expect(guardDialog(wrapper)).toBeUndefined()
       expect(dialog.open).toBe(true)
       // The release completes the create and closes with 'save'.
       release!()
       await settleUntil(() => dialog.open === false)
       expect(dialog.result).toBe('save')
+    } finally {
+      ipc.commands.instructionCreate = real
+    }
+  })
+})
+
+describe('CreateInstructionDialog — closing with unsaved changes confirms (UI-003, T-431/D-387)', () => {
+  it('a typed name makes Cancel ask; Keep editing stays with the draft intact and the focus on the text field', async () => {
+    seedWorld([instructionRow('a-1', 1, 'Alpha')])
+    const { wrapper, dialog } = await openCreate()
+    await nameInput(wrapper).setValue('Typed name')
+
+    await buttonByText(wrapper, 'Cancel')!.trigger('click')
+    await flushPromises()
+    // The guard is up; the close is parked — nothing resolved yet.
+    const guard = guardDialog(wrapper)
+    expect(guard).toBeDefined()
+    expect(guard?.open).toBe(true)
+    expect(dialog.result).toBeNull()
+    expect(dialog.open).toBe(true)
+
+    await guardButton(wrapper, 'keep')!.trigger('click')
+    await flushPromises()
+    // The window stays, the guard gone, the draft intact, the focus
+    // on the text field — the next keystroke edits the draft the user
+    // kept (the T-420 keep arm).
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(dialog.open).toBe(true)
+    expect(dialog.result).toBeNull()
+    expect((nameInput(wrapper).element as HTMLInputElement).value).toBe('Typed name')
+    expect(document.activeElement).toBe(wrapper.find('textarea').element)
+  })
+
+  it('typed text without a name asks the same way over Esc', async () => {
+    seedWorld([instructionRow('a-1', 1, 'Alpha')])
+    const { wrapper, dialog } = await openCreate()
+    await wrapper.find('textarea').setValue('Typed but unsaved.')
+
+    // The window's owned Esc flow (BaseModal's document-level capture
+    // listener; a real keydown event).
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    const guard = guardDialog(wrapper)
+    expect(guard).toBeDefined()
+    expect(guard?.open).toBe(true)
+    expect(dialog.result).toBeNull()
+    expect(dialog.open).toBe(true)
+
+    // Keep: the window stays, the text draft intact.
+    await guardButton(wrapper, 'keep')!.trigger('click')
+    await flushPromises()
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(dialog.open).toBe(true)
+    expect(dialog.result).toBeNull()
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe(
+      'Typed but unsaved.',
+    )
+  })
+
+  it('a clean window never asks — both close paths close right away and no guard ever mounts', async () => {
+    seedWorld([instructionRow('a-1', 1, 'Alpha')])
+    const cancelCase = await openCreate()
+    expect(guardDialog(cancelCase.wrapper)).toBeUndefined()
+    await buttonByText(cancelCase.wrapper, 'Cancel')!.trigger('click')
+    await flushPromises()
+    expect(guardDialog(cancelCase.wrapper)).toBeUndefined()
+    expect(cancelCase.dialog.open).toBe(false)
+    expect(cancelCase.dialog.result).toBe('cancel')
+
+    const escCase = await openCreate()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(guardDialog(escCase.wrapper)).toBeUndefined()
+    expect(escCase.dialog.open).toBe(false)
+    expect(escCase.dialog.result).toBe('close')
+  })
+
+  it("Discard closes with the CANCEL origin's result and sends nothing", async () => {
+    seedWorld([instructionRow('a-1', 1, 'Alpha')])
+    const real = ipc.commands.instructionCreate
+    const calls: unknown[] = []
+    // The captured-original passthrough (the D-272 rule): the proof is
+    // that the create is never reached from a Discard.
+    ipc.commands.instructionCreate = (...args) => {
+      calls.push(args)
+      return real(...args)
+    }
+    try {
+      const { wrapper, store, dialog } = await openCreate()
+      await nameInput(wrapper).setValue('Typed name')
+      await buttonByText(wrapper, 'Cancel')!.trigger('click')
+      await flushPromises()
+      expect(guardDialog(wrapper)).toBeDefined()
+
+      await guardButton(wrapper, 'discard')!.trigger('click')
+      await flushPromises()
+      // The origin's result — the user asked to cancel, not to
+      // close-by-Esc; the draft dies, nothing sent, nothing stored.
+      expect(dialog.open).toBe(false)
+      expect(dialog.result).toBe('cancel')
+      expect(guardDialog(wrapper)).toBeUndefined()
+      expect(calls).toHaveLength(0)
+      expect(store.rows).toHaveLength(1)
+      expect(store.rows[0]?.kind === 'instruction' && store.rows[0]?.title).toBe('Alpha')
+    } finally {
+      ipc.commands.instructionCreate = real
+    }
+  })
+
+  it('the repeated Esc asks the same question — the guard own Esc keeps the window; Discard closes with "close"', async () => {
+    seedWorld([instructionRow('a-1', 1, 'Alpha')])
+    const real = ipc.commands.instructionCreate
+    const calls: unknown[] = []
+    // The captured-original passthrough (the D-272 rule): both Discard
+    // origins' nothing-sent claim rides THIS oracle (the review round
+    // added the Esc-origin arm).
+    ipc.commands.instructionCreate = (...args) => {
+      calls.push(args)
+      return real(...args)
+    }
+    try {
+      const { wrapper, dialog } = await openCreate()
+      await nameInput(wrapper).setValue('Typed name')
+
+      // Esc over the dirty draft: the guard opens.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushPromises()
+      expect(guardDialog(wrapper)).toBeDefined()
+      expect(dialog.result).toBeNull()
+
+      // The guard's own Esc: BaseModal's topmost-dialog rule — the
+      // guard closes itself, the window stays, and the focus lands on
+      // the text field (D-387 reading 4 covers BOTH stay-verdicts).
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushPromises()
+      expect(guardDialog(wrapper)).toBeUndefined()
+      expect(dialog.open).toBe(true)
+      expect(dialog.result).toBeNull()
+      expect(document.activeElement).toBe(wrapper.find('textarea').element)
+
+      // One more Esc asks the same question again; Discard now closes
+      // with the ESC origin's result — and still nothing sent.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushPromises()
+      expect(guardDialog(wrapper)).toBeDefined()
+      await guardButton(wrapper, 'discard')!.trigger('click')
+      await flushPromises()
+      expect(dialog.open).toBe(false)
+      expect(dialog.result).toBe('close')
+      expect(calls).toHaveLength(0)
+    } finally {
+      ipc.commands.instructionCreate = real
+    }
+  })
+
+  it('a refusal is not dirty state: the section-refusal region standing over a cleared draft closes without the question', async () => {
+    seedWorld([instructionRow('a-1', 1, 'Alpha')])
+    const real = ipc.commands.instructionCreate
+    ipc.commands.instructionCreate = () =>
+      Promise.reject({
+        code: 'E_VALIDATION',
+        message_key: 'errors.validation',
+        params: { field: 'section', value: 'h-1', reason: 'no row with this id' },
+        details: null,
+      })
+    try {
+      const { wrapper, dialog } = await openCreate()
+      await nameInput(wrapper).setValue('Fresh name')
+      await saveButton(wrapper)!.trigger('click')
+      await settleUntil(() => wrapper.find('.modal-error').exists())
+      // The refusal stands in the region (unfielded, the D-309
+      // reading-4 posture). The user clears the typed draft back —
+      // the field refusals clear with the edit (the landed behavior),
+      // the region error may stay — yet nothing typed would be lost.
+      await nameInput(wrapper).setValue('')
+      await flushPromises()
+      expect(wrapper.find('.modal-error').exists()).toBe(true)
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushPromises()
+      // No guard question: the dirty verdict reads the DRAFTS only
+      // (D-387 reading 2) — the clean close lands.
+      expect(guardDialog(wrapper)).toBeUndefined()
+      expect(dialog.open).toBe(false)
+      expect(dialog.result).toBe('close')
     } finally {
       ipc.commands.instructionCreate = real
     }

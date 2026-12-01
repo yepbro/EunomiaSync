@@ -62980,3 +62980,105 @@ not a quote of the section heading, so rule 11 does not reach it; the
 card's sweep oracle (grep `Closing the window during a sync`, capital C)
 does not match it either. Rewriting descriptive prose was outside the
 card's scope (only-quotes mandate).
+
+### D-387 — T-431: the create-instruction window gains the unsaved-changes guard — the typed drafts are the dirty verdict (a create has no stored truth), the close paths share the editor's UnsavedChanges chain, and Keep returns the focus to the text field — 2026-12-01
+
+The card (the DRAFT 2026-11-30 triage; the follow-up D-309 reading 7
+named, the owner ruled the guard in, consistent with T-420): the
+create window (T-185/D-309) discarded a typed draft silently — the
+Esc/Cancel close paths ran with no question while the editor (T-192,
+D-296 reading 4) and the variant switch (T-420, D-372) confirm. The
+ruling: **the close confirmation lands on the create window — the
+same UnsavedChanges dialog, the editor's own internal chain.**
+
+Readings (rule 1, taken before the code):
+
+- **(1) The dirty verdict over a create is the typed drafts
+  themselves: `nameDraft !== '' || textDraft !== ''`.** The editor's
+  `isDirty` (D-296 reading 5) diffs drafts against stored baselines —
+  "would closing lose what the fields show"; a create has no stored
+  truth to diff against (D-309 reading 3's own sentence), so the
+  empty draft is the only clean state and every typed character is
+  the loss candidate. The section pick does NOT enter the verdict:
+  it is the D-309 reading-2 preselection (a default the window
+  derives, never typed content), and the card names the loss as
+  "name OR text" only.
+- **(2) The §6.9 inline verdicts and the refused-send refusals are
+  NOT dirty state — the guard reads the drafts, nothing else.** This
+  is the editor composable's own shape (its `isDirty` never reads
+  `validate()`'s verdicts nor the refusal mapping), adopted verbatim:
+  a refused create leaves the window open (the refusal is not lost —
+  D-309 reading 4's posture), and the refusal state never opens or
+  suppresses the guard. The honest corollary, pinned by a test: after
+  a refused send whose drafts the user cleared back, a close runs
+  without the question even though the unfielded-region error may
+  still stand — nothing typed would be lost. The refusal clearing
+  stays the landed D-309 behavior (the next save attempt and any
+  draft edit clear the field refusals; nothing changes).
+- **(3) The close paths mirror the editor's T-192 shape one-to-one**
+  (one internal chain, one owner — this component, through the local
+  `useDialog` primitive): Esc runs BaseModal's owned `beforeClose`
+  (in flight → held, rule 7; clean → close; dirty → the guard opens
+  and the flow parks with the window open), the Cancel button runs
+  the same flow with its own origin, and the typed verdicts are
+  shared: 'discard' closes the window with the ORIGIN's result (the
+  user asked to cancel, or to close-by-Esc), 'keep' and the guard's
+  own Esc ('close') keep the window with the draft intact. No switch
+  flow exists here, so the editor's `pendingSwitchId` machinery has
+  no create-window counterpart.
+- **(4) Keep returns the focus to the text field — D-372 reading 3's
+  arm adopted for BOTH stay-verdicts ('keep' and the guard's own
+  Esc):** the focus must land back on the editing surface, and the
+  `focusText()` seam — the editor family's Keep seam (T-420), which
+  brings the Edit panel back with it — serves the guard's verdicts
+  here; the create window's refusal path calls the seam's panel half
+  only (`showEdit()`), `focusText()` is the guard's. A focus promise
+  into a hidden panel is no focus. The seam runs after the guard's
+  synchronous close path (BaseModal's restoreFocus has already
+  returned focus to the opener), so the field simply claims it back.
+- **(5) Zone compliance.** `UnsavedChangesDialog.vue` is reused AS IS
+  (the brief's preference; the guard's keys `library.unsaved.*` are
+  the landed T-365 ones — no locale edits). The frozen families
+  (the editor dialog's own files, app-dialogs.ts, matrix, locales)
+  untouched; no Rust, no new dependencies.
+
+Implementation map: `CreateInstructionDialog.vue` (the `unsaved`
+chain, the drafts-only `isDirty`, the reworked `beforeClose` and
+`closeFromCancel`, the verdict watcher with the focus seam, the
+guard's mount beside the window's own BaseModal, the rule-11 comment
+rewrites) and `CreateInstructionDialog.spec.ts` (the guard battery).
+The clean-close results and the nothing-sent pin of the former
+window-contract test keep their oracle over CLEAN windows (the dirty
+arms moved to the guard battery).
+
+Tests: the guard battery over the card's five scenarios (the oracles
+are the DOM the user sees, the dialog state the owner reads, and the
+focus): the typed-name Cancel asks (the guard open, nothing
+resolved); Keep editing stays — the window open, the draft intact,
+the focus on the textarea; the text-only draft asks the same way over
+Esc; a clean window never asks (both close paths close right away,
+the guard never mounts); Discard closes with the ORIGIN's result —
+'cancel' from the Cancel ask, 'close' from the Esc ask — sending and
+storing nothing (the no-send/no-store oracle rides BOTH origins' tests,
+the review round's addition); the repeated Esc — the guard's own Esc
+keeps the window with the focus on the text field, the next Esc asks
+again, Discard lands 'close'; and the reading-2 pin — the
+section-refusal error region standing over a cleared draft closes
+without the question. The in-flight test additionally pins that the
+held Esc mounts no guard (the saving arm precedes the dirty arm — the
+review round's addition).
+
+Mutation battery (rule 4; each applied, run red, restored
+byte-identical against the pristine snapshot — the D-304/D-381
+lesson): M1 the dirty Esc arm removed (`beforeClose` returning true
+over a dirty draft) reddens exactly the two Esc-ask pins; M2 the
+Cancel ask removed (the dirty Cancel hiding right away) reddens the
+Cancel-ask/Keep pin and the Cancel-origin Discard pin; M3 the
+drafts-only verdict widened with the refusal state reddens exactly
+the reading-2 pin; M4 the origin result dropped (Discard always
+closing with 'close') reddens the Cancel-origin Discard pin; M5 the
+focus seam dropped reddens the Keep-focus pin; M6 the saving arm
+removed from `beforeClose` (the review round's finding — the rule-7
+arm unfalsifiable without its own pin) reddens the in-flight
+no-guard pin; M7 the focus seam restricted to the 'keep' verdict
+reddens the guard-Esc focus pin.
