@@ -27,8 +27,9 @@
 // webview, emitting stays Rust-only (SEC-001) — and the facade lifts
 // the subscription half only (`./events`: the real arm wraps the
 // generated `listen`, the mock arm routes to the mock bus of
-// `./mock/events`, with `state://dirty` honest-empty until its mock
-// source lands, D-298). The contract is `on(listener) → unsubscribe`
+// `./mock/events` — all six events bus-backed since the `state://dirty`
+// source landed (T-423, the D-121 lineage; D-298's honest-empty arm is
+// gone). The contract is `on(listener) → unsubscribe`
 // with a synchronous handle on both sides (D-373 reading 2).
 
 import { realCommands, type IpcCommands } from './contract'

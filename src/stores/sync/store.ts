@@ -32,16 +32,19 @@
 // sources, so the store takes THREE seams as parameters (the T-153
 // idiom, one per source): `SyncProgressEvents` (sync://progress — the
 // mock bus's accessor exists, no runtime source: the emitting backend
-// is the Rust pipeline's), `DirtyEvents` (state://dirty — T-101's
-// event is generated and registered but has no mock accessor: the
-// D-298 mock mirrors closed without a dirty source, deliberately —
-// the source stays with the dirty family's own card, D-121's
-// lineage), and `CloseConfirmationEvents` (sync://close-confirmation
-// — the mock bus's accessor exists, no runtime source: the emitting
-// backend is the close interception, D-219; T-205/D-369). The app
-// passes the real-backend seams once the facade lands `ipc.events`;
-// the tests pass the mock bus's accessor and a hand-rolled typed bus
-// respectively. The store itself imports no bindings and no mock
+// is the Rust pipeline's), `DirtyEvents` (state://dirty — the mock
+// accessor exists since T-423 and its source emits: the dirty-recalc
+// twin `runMockDirtyRecalc` in the mock's `./state`, the D-121
+// lineage — the commit seam arms it on every committed mock mutation
+// and `syncRun` publishes the after-sync cleanings), and
+// `CloseConfirmationEvents` (sync://close-confirmation — the mock
+// bus's accessor exists, no runtime source: the emitting backend is
+// the close interception, D-219; T-205/D-369). The facade's
+// `ipc.events` serves both backends since T-417; the app passes the
+// seams from it — today no production caller subscribes yet (the
+// panel's live wiring is its own card), and the tests pass the mock
+// bus's accessors (the dirty one now end to end, the source-less two
+// hand-rolled). The store itself imports no bindings and no mock
 // module (the mock layer must stay out of the production bundle).
 //
 // The dirty rows cross stores: the dirty id set is THIS store's (the
@@ -127,10 +130,11 @@ export type SyncProgressEvents = {
 
 /**
  * The `state://dirty` subscription, as the store consumes it — the
- * same minimal shape (no mock accessor exists: the D-298 mock mirrors
- * closed without a dirty source, deliberately — the source stays with
- * the dirty family's own card; tests hand-roll a typed bus with the
- * same payload type).
+ * same minimal shape (the mock accessor `mockEvents.stateDirty`
+ * exists since T-423, bus-backed over the dirty-recalc twin that
+ * emits on committed mock mutations and after a mock sync; tests may
+ * drive it end to end, or hand-roll a typed bus with the same
+ * payload type).
  */
 export type DirtyEvents = {
   readonly onDirtyChange: (listener: (payload: DirtyEventWire) => void) => () => void

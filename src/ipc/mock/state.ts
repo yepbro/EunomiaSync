@@ -15,6 +15,7 @@ import type {
   BackupCopyRecordWire,
   DbBackupInfo,
   DbVerifyViolationWire,
+  DirtyEventWire,
   ExclusionEntry,
   FileChangedEventWire,
   ProjectAvailabilityEventWire,
@@ -619,11 +620,13 @@ export function applyMockAvailability(
 // degrade — the real `Refresh` command serves them all and "the service
 // cannot tell them apart").
 //
-// Recorded approximation (D-298 reading 6b): the mock `syncRun` clears
-// the written rows' §5.7 flags directly and emits nothing — the wire
-// half of the backend's after-sync pass is not wired into the mock
-// command; a caller (a consumer test standing in for the pipeline)
-// runs `runMockFileWatchRefresh` to publish the clearing.
+// Recorded approximation, CLOSED (D-298 reading 6b, wired by T-423):
+// the mock `syncRun` clears the written rows' §5.7 flags and dirty
+// verdicts directly and — the after-sync seam's twin — publishes both
+// cleanings itself: a full watch pass (`runMockFileWatchRefresh`) and
+// a dirty recalc pass (`runMockDirtyRecalc`) run inside the command,
+// the way the real pipeline awaits `refresh_after_sync` and
+// `recalc_and_emit` before its answer resolves.
 // ---------------------------------------------------------------------------
 
 /** One handed watch verdict for [`applyMockFileWatch`]. The flags are
@@ -825,6 +828,167 @@ function disarmMockFileWatchRefresh(): void {
   if (fileWatchRefreshTimer !== null) {
     clearTimeout(fileWatchRefreshTimer)
     fileWatchRefreshTimer = null
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The dirty recalculation service's mock twin (T-423; the D-121 lineage —
+// `dirty_recalc.rs`, the §7.10 `state://dirty` source DB-022 names).
+//
+// The real service hashes every active project's managed text, decides
+// dirty (DB-021: the stored hash differs), and diffs against its verdict
+// cache over the CLEAN baseline: a project never observed counts clean,
+// the startup pass reports exactly the dirty ones (OUT-013's warning —
+// every dirty project IS a change; a fully-clean pass is silent), later
+// contradictions arrive in both directions (dirty → clean after a sync
+// included — MAIN-028's dot must clear), empty diffs are silent, and the
+// cache prunes WITHOUT emitting for projects that leave the set (an
+// archived project has no column to mark — the sync store's cited
+// no-emit rule). The mock has no hashes and no library text, so the
+// rows' own `dirty` flags ARE the verdicts — the D-298 reading-3 posture
+// (the flags are the test-driven world), extended to this twin: no mock
+// command writes the verdict either (the real mutations don't — the
+// SERVICE derives it; the mock's derivation input is absent).
+//
+// The three triggers mirror the service's:
+// - the commit seam: `journal()` in `./commands` — the mock's committed-
+//   row-change choke point (LOG-001; a verified no-op journals nothing,
+//   the zero-row rule) — arms the debounced pass. The debounce is the
+//   capacity-1 latch + one macrotask (the 150 ms floor unmodelled, the
+//   D-298 reading-2 spelling: the mock models the fix's semantics, not
+//   the delay), so a burst of mutations yields ONE pass that observes
+//   the rows as of the pass.
+// - the after-sync seam: `syncRun` runs the pass itself beside the watch
+//   pass (§9.4 phase 4 step 5's awaited `recalc_and_emit`).
+// - the startup pass: stays a test-driven seam — `runMockDirtyRecalc()`
+//   called by the consumer's test stands in for the spawn (the watch
+//   twin's posture, D-298's startup pin); `resetMockState` disarms a
+//   pending debounced pass so a stale timer never fires into a fresh
+//   world.
+//
+// The diff contract is D-112's shape over the clean baseline, with the
+// same deliberate record-then-emit inversion the watch twin carries
+// (the in-memory emit has no failure arm — D-298 reading 5). The pass
+// reads ACTIVE rows only, availability irrelevant (DB-020 hashes the
+// assembled managed text — no filesystem read), archived rows outside
+// the pass entirely; changes ordered by `sort_order`; one event per
+// pass, never an empty `changes`.
+// ---------------------------------------------------------------------------
+
+/**
+ * The session dirty-verdict cache — the mock twin of the recalc
+ * service's `DirtyState`; replaced wholesale by `resetMockState`. The
+ * value is the boolean verdict alone (the wire's `ProjectDirtyChange`
+ * carries `project_id` + `dirty`); a project absent from the map sits
+ * on the clean baseline.
+ */
+let dirtyVerdictCache = new Map<string, boolean>()
+
+/** The implicit baseline for a project never observed (D-121): clean. */
+const NEVER_DIRTY = false
+
+/**
+ * The shared pass half every pass ends with: the diff of the pass's
+ * verdicts against the session cache (contradictions only), the cache
+ * recorded with the event built (record-then-emit — see the section
+ * header), and the prune of the cache to the covered set (leavers
+ * leave silently — an archived project is pruned without an event, the
+ * recalc service's own no-emit rule). The dirty service has no partial
+ * pass (D-121: the chunks are internal batching), so unlike the watch
+ * twin's `settleWatchPass` there is no partial/full switch — every
+ * dirty pass is full. Returns the event, or `null` for an empty diff
+ * (the event is never emitted with an empty `changes`); the caller
+ * emits.
+ */
+function settleDirtyPass(classified: Map<string, boolean>): DirtyEventWire | null {
+  const byId = new Map(mockState().projects.map((row) => [row.id, row]))
+  const changedRows: MockProjectRow[] = []
+  for (const [projectId, verdict] of classified) {
+    if ((dirtyVerdictCache.get(projectId) ?? NEVER_DIRTY) !== verdict) {
+      changedRows.push(byId.get(projectId)!)
+    }
+  }
+  let event: DirtyEventWire | null = null
+  if (changedRows.length > 0) {
+    changedRows.sort((a, b) => a.sortOrder - b.sortOrder)
+    event = {
+      changes: changedRows.map((row) => ({
+        project_id: row.id,
+        dirty: classified.get(row.id)!,
+      })),
+    }
+  }
+  for (const [projectId, verdict] of classified) {
+    dirtyVerdictCache.set(projectId, verdict)
+  }
+  for (const projectId of [...dirtyVerdictCache.keys()]) {
+    if (!classified.has(projectId)) dirtyVerdictCache.delete(projectId)
+  }
+  return event
+}
+
+/**
+ * Runs one FULL dirty recalculation pass (`recalc_and_emit`'s twin) and
+ * broadcasts the §7.10 `state://dirty` event over [`mockEventBus`] —
+ * returning the emitted diff, or `null` when the world is already
+ * recorded (the event is never emitted with an empty diff).
+ *
+ * The real pass re-derives every verdict from the hashes; the mock has
+ * no hashes, so the rows' own `dirty` flags ARE the verdicts and the
+ * pass classifies every active row from them (archived rows outside the
+ * pass — the no-emit rule; unavailable-but-active rows classified like
+ * any other — the verdict is over the managed text, not the folder).
+ * The trigger is the caller's: the startup pass, the after-sync seam
+ * (the `syncRun` command calls this itself) and the test standing in
+ * for the spawned service all ride this one seam, exactly like the
+ * watch twin's `runMockFileWatchRefresh` (the service cannot tell its
+ * full passes apart).
+ */
+export function runMockDirtyRecalc(): DirtyEventWire | null {
+  const classified = new Map<string, boolean>()
+  for (const row of mockState().projects) {
+    if (row.state !== 'active') continue
+    classified.set(row.id, row.dirty)
+  }
+  const event = settleDirtyPass(classified)
+  if (event) mockEventBus.emit('state://dirty', event)
+  return event
+}
+
+/**
+ * The commit seam's debounce latch — the mock twin of D-121's
+ * capacity-1 bus (`Trigger::Commit` slept 150 ms on; a full channel
+ * swallowed the next `try_send`, and that WAS the coalescing): arming
+ * while a pass is pending collapses into it, so a burst of committed
+ * mutations yields ONE deferred pass that observes the rows as of the
+ * pass (last-wins — nothing a trigger knew is lost, because the pass
+ * re-derives the whole world). The pass rides a macrotask (the house
+ * settle idiom drains macrotask yields; the 150 ms floor is not
+ * modelled — the D-298 reading-2 posture), and [`resetMockState`]
+ * disarms a pending pass so a stale timer can never fire into a fresh
+ * world.
+ */
+let dirtyRecalcTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Arms the debounced dirty pass — the commit seam. Called by `journal()`
+ * in `./commands` after every committed mock mutation (the row-change
+ * predicate's twin; a verified no-op journals nothing and fires
+ * nothing). Exported for that call site alone; consumer tests drive the
+ * world through mutations or [`runMockDirtyRecalc`] directly.
+ */
+export function armMockDirtyRecalc(): void {
+  if (dirtyRecalcTimer !== null) return
+  dirtyRecalcTimer = setTimeout(() => {
+    dirtyRecalcTimer = null
+    runMockDirtyRecalc()
+  }, 0)
+}
+
+function disarmMockDirtyRecalc(): void {
+  if (dirtyRecalcTimer !== null) {
+    clearTimeout(dirtyRecalcTimer)
+    dirtyRecalcTimer = null
   }
 }
 
@@ -1155,13 +1319,16 @@ export function resetMockState(profile: FixtureProfile): MockState {
   }
   // A fresh world is a fresh session: no project has been probed yet, so
   // the availability cache restarts from the D-112 baseline, the watch
-  // verdicts restart from the clean baseline (D-137), and a pending
-  // availability-triggered refresh pass is disarmed — a stale timer must
-  // never fire into a fresh world.
+  // verdicts restart from the clean baseline (D-137), the dirty verdicts
+  // restart from the clean baseline (D-121), and pending
+  // availability-triggered and commit-seam passes are disarmed — a stale
+  // timer must never fire into a fresh world.
   state = next
   availabilityCache = new Map()
   fileWatchCache = new Map()
+  dirtyVerdictCache = new Map()
   disarmMockFileWatchRefresh()
+  disarmMockDirtyRecalc()
   return next
 }
 

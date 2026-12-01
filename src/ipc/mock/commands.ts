@@ -94,9 +94,12 @@ import { ACTION_MEMBERS, PALETTE } from '../fixtures/generator'
 import { rejectWith } from './errors'
 import { mockEvents } from './events'
 import {
+  armMockDirtyRecalc,
   defaultsFromSettings,
   freshRowId,
   mockState,
+  runMockDirtyRecalc,
+  runMockFileWatchRefresh,
   settledUpToDateUpdate,
   toAddedProject,
   toAssignmentRecord,
@@ -277,6 +280,13 @@ function journal(
     details: fields.details ?? null,
   }
   state.activity.push(entry)
+  // The commit seam's twin (D-121): a journal write IS the mock's
+  // committed row change (LOG-001 — every mutating command journals,
+  // a verified no-op journals nothing and fires nothing, the
+  // zero-row-write rule), so the entry's append arms the debounced
+  // dirty recalculation pass exactly like the backend's commit hook
+  // fires the service on a moved `total_changes`.
+  armMockDirtyRecalc()
 }
 
 /** D-29's rule: the least-used palette color among ACTIVE projects. */
@@ -3163,7 +3173,12 @@ export const mockCommands: IpcCommands = {
    * written+unchanged (`success`/`partial`/`failed`, the empty run
    * message), and every sync entry carries the run id — the
    * run-level ones name the run through the `sync_run` entity
-   * (T-124's absorbed journal depth). NOT modelled: the error abort's
+   * (T-124's absorbed journal depth). The after-sync seam is wired
+   * (T-423): the run's write tail publishes the world it moved — the
+   * watch refresh and the dirty recalc full passes run before the
+   * answer resolves, the awaited `refresh_after_sync`/
+   * `recalc_and_emit` pair's twin; empty diffs stay silent. NOT
+   * modelled: the error abort's
    * `sync.run_aborted` entry (the stand-in has no `Err` path after
    * its phase 0), phase 2's backups, and the build itself (no library
    * state — the rows' verdict facts are the test-driven flags).
@@ -3305,10 +3320,11 @@ export const mockCommands: IpcCommands = {
         }
         // Written or unchanged: the file matches its build again, so
         // the §5.7 markings clear with `dirty` (the mock twin of the
-        // backend's after-sync pass, D-137/D-144) and the sync stamps
-        // (phase 4's unchanged stamps, the one instant for both).
-        // The lost-watch notice deliberately does NOT clear: the
-        // backend's after-sync full pass re-arms every wanted
+        // backend's after-sync pass, D-137/D-144 — published on the
+        // wire by the after-sync passes below, T-423) and the sync
+        // stamps (phase 4's unchanged stamps, the one instant for
+        // both). The lost-watch notice deliberately does NOT clear:
+        // the backend's after-sync full pass re-arms every wanted
         // directory, and a standing refusal (the watch budget) simply
         // refuses again — the class is a fact about the WATCH, not
         // about the file's content (D-155).
@@ -3355,6 +3371,17 @@ export const mockCommands: IpcCommands = {
         entityId: runId,
         syncRunId: runId,
       })
+      // The after-sync seam (§9.4 phase 4 step 5; T-423 closing D-298's
+      // reading 6b): the real pipeline awaits `recalc_and_emit` once
+      // the DB-024 hash updates commit (phase 4 step 5), and the watch
+      // service's own after-sync full pass rides the pipeline's step 6
+      // — both publish the world the run moved (the written rows'
+      // dirty verdict and §5.7 markings cleared), and the mock runs
+      // them here in the production arrival order, before its answer
+      // resolves, the awaited pair's twin. Empty diffs are silent, so
+      // a run that cleared nothing emits nothing.
+      runMockDirtyRecalc()
+      runMockFileWatchRefresh()
       const summary: SyncRunSummary_Serialize = {
         run_id: runId,
         verdict,

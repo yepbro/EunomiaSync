@@ -61502,3 +61502,200 @@ and this record; `chore: floor cross-spawn over the injection
 advisory (CI 46588833821)` — pnpm-workspace.yaml and pnpm-lock.yaml
 (the record references both, the override comment references this
 record back).
+
+### D-379 — T-423: the mock `state://dirty` source — the dirty-recalc twin over the test-driven flags, the commit seam wired at `journal()`, and the `syncRun` after-sync publish closes D-298's reading 6b — 2026-12-01
+
+Problem: the dirty/sync mock family had two unbuilt points (the T-261
+triage, D-298 readings): (a) no mock source for `state://dirty` — the
+sync store's dirty tests hand-rolled a typed bus, and the facade's mock
+arm served a never-firing accessor; (b) the mock `syncRun`'s §5.7/dirty
+clearing stayed silent on the wire — D-298 reading 6(b)'s recorded
+approximation, explicitly re-homed to this card.
+
+Readings (resolved before coding, rule 1):
+
+1. **The card's "сверить фактические dirty-переключатели мока с
+   commands.ts" resolved to a NON-EXISTENT set: the mock has no DB-023
+   dirty toggles.** No mock command writes `row.dirty = true` — the
+   assignment family (`assignment_set`/`assignment_set_custom`/
+   `assignments_bulk`), `project_update`'s PRJ-012 half and every other
+   mutation leave the flag untouched; the only command-side write is
+   `syncRun`'s clearing, beside the fixture generator's seeding and
+   direct test/dev row edits. This is faithful, not a gap: the REAL
+   commands don't write the verdict either — the recalc SERVICE derives
+   it over the DB-020 hash inputs (the spec's own words: "the dirty
+   verdict is the recalculation service's"); the mock has no hashes and
+   no library text, so `row.dirty` IS the verdict slot and the flags
+   are the test-driven world — D-298 reading 3's posture, extended to
+   the dirty twin. The mutations' role is the TRIGGER (the commit seam
+   arms the pass), never the verdict write.
+2. **The pass shape is D-121's diff contract over the clean baseline:
+   a project never observed counts clean** (OUT-013's startup warning —
+   the first pass reports exactly the dirty ones; a fully-clean pass is
+   silent), contradictions in both directions (MAIN-028's dot must
+   clear), empty diffs silent, changes ordered by `sort_order`,
+   record-then-emit (the mock's deliberate inversion — D-298 reading
+   5), and the full pass prunes the cache to the covered set. The pass
+   reads ACTIVE rows only: archived rows outside it entirely (the
+   recalc service's no-emit rule — an archived project has no column
+   to mark; its cache entry prunes silently and a return to active is
+   a first observation), availability irrelevant (DB-020 hashes the
+   assembled managed text — no filesystem read; an
+   unavailable-but-active row is classified like any other). One pass
+   shape, full: the real service has no partial dirty pass (its chunks
+   are internal batching), so no `applyMockDirtyVerdicts` twin exists —
+   the watch twin's handed-verdict seam has no dirty analogue.
+3. **The commit seam is `journal()` — the mock's committed-row-change
+   choke point** (LOG-001: every mutating command journals, a verified
+   no-op journals nothing, the zero-row-write rule). The append arms
+   the debounced full pass; the debounce is the capacity-1 latch + one
+   macrotask (the 150 ms floor unmodelled — the D-298 reading-2
+   posture: the mock models the coalescing semantics, not the delay).
+   A burst of mutations yields ONE pass observing the pass-time world;
+   the collapse's kill is the phantom-pass discriminator (a world move
+   AT the event's delivery fires no second pass) — the first burst
+   draft let the per-arm-timers mutation survive because both timers
+   fire in one drain turn (the D-298 M7 lesson, relearned), so the
+   discriminator test was added as its own pin.
+4. **The after-sync publish runs INSIDE `syncRun`, before the answer
+   resolves** — the awaited seam's twin (§9.4 phase 4 step 5: the
+   pipeline awaits `recalc_and_emit` once the DB-024 hash updates
+   commit; the watch service's own after-sync full pass rides the
+   pipeline's step 6). The command calls `runMockDirtyRecalc()` then
+   `runMockFileWatchRefresh()` after the write tail journals — the
+   production arrival order (round-1 review P3-1; the payloads are
+   identical either way, both passes read the already-cleared rows).
+   Empty diffs stay silent. The gate-stop and cancel arms return early
+   and clear nothing, so they publish nothing. The debounced latch
+   armed by the run's own journals fires after the explicit passes
+   recorded the world and diffs empty — the publish is exactly-once on
+   the wire (a redundant one-macrotask pass per run in DEV; deliberate,
+   documented, pinned by the follow-up test).
+5. **The startup pass stays a test-driven seam** — `runMockDirtyRecalc`
+   called by the consumer's test stands in for the spawned service
+   (the watch twin's posture, D-298's startup pin); `resetMockState`
+   disarms a pending debounced pass so a stale timer never fires into
+   a fresh world, and resets the verdict cache with the world.
+6. **The facade's honest-empty arm closed.** D-373 reading 4's own
+   clause ("the accessor joins the bus when its mock source lands")
+   triggered: `mockIpcEvents.stateDirty` routes to the bus,
+   `unsourced()` lost its last user and is deleted, and the store's
+   "no mock accessor" comments updated (rule 11). The store's seam
+   shape is unchanged — it still takes `DirtyEvents` as a parameter
+   and imports no mock module; one hand-rolled dirty-bus site swapped
+   to the real emitter chain as the oracle (world → pass → emitter →
+   fold), the rest kept for controlled emissions of shapes the mock
+   world cannot produce (a ghost id, out-of-order diffs).
+7. **Zone note (rule 10, forced deviation recorded): `src/ipc/
+events.ts` + its spec joined the edit set** beyond the brief's
+   explicit list — the events facade is the registry the brief's
+   "src/ipc/{index.ts, contract.ts}" clause names, and leaving
+   `stateDirty: unsourced()` would have shipped a lie (rule 11): a
+   never-firing dirty accessor beside a landed source. No other
+   out-of-zone file touched; no locale keys needed; `src/dev/**`
+   untouched — the DEV dirty flow rides the wiring (the commit-seam
+   passes publish the fixture world's verdicts; a sync run publishes
+   the cleanings live). The app-level live subscriptions (the panel's
+   `watchDirty` call) remain the consuming cards' work — no production
+   caller of the store's `watch*` functions exists yet.
+
+Solution: `src/ipc/mock/events.ts` gains the `'state://dirty'` map
+member and the `mockEvents.stateDirty` accessor; `src/ipc/mock/
+state.ts` gains the dirty-recalc twin — the session verdict cache
+(clean baseline, reset with the world), `runMockDirtyRecalc` (the
+full-pass seam), and the commit-seam debounce latch (`armMockDirtyRecalc`,
+disarmed by `resetMockState`); `src/ipc/mock/commands.ts` arms the
+latch in `journal()` and publishes both cleanings in `syncRun`'s
+write tail; the facade routes `stateDirty` to the bus and drops
+`unsourced()`.
+
+Testing: 15 new tests in `src/ipc/mock/events.spec.ts` (the accessor's
+lifetime pin with the wire vocabulary as the literal oracle; the clean
+baseline first observation, silence+idempotence, the clearing
+direction, `sort_order` batching, the archived exclusion with the
+return a first observation, the unavailable-but-active classification,
+the `syncStatus` count agreement bound to the event's own dirty
+entries; the commit-seam spec pin — a committed mutation emits, nothing
+synchronous; the burst collapse; the phantom-pass discriminator; the
+reset disarm; the after-sync publish of both cleanings; the publish's
+empty-diff silence; the follow-up pass silent after the record) + 1 in
+the facade spec (the honest-empty pin REPLACED by the `stateDirty`
+bus-routing pin — the behavior it pinned was deliberately inverted) + 2
+in the sync store spec (the fold test re-oracled onto the real emitter
+chain; the end-to-end wiring — a run clears the pill through the
+emitters without a reload). The publish tests stage the verdicts
+OBSERVED before subscribing: against the clean baseline an unobserved
+dirty verdict vanishing under a sync is honestly silent — the clearing
+publishes only against a recorded true (the real service has always
+seen the verdicts; its startup and commit passes ran before the sync).
+
+Mutation battery, each red on the final tree, then byte-identical
+green — the exact spelling and the SCOPE recorded so every count
+reproduces (scope: `vitest run src/ipc/mock/events.spec.ts
+src/stores/sync/store.spec.ts src/ipc/events.spec.ts`, 120 tests;
+counts measured on the final post-review tree): M1 the diff inverted
+(`!==` → `===` in `settleDirtyPass`) — 15 red; M2 the journal arm
+dropped — 3 red (the spec pin, the burst, the phantom-pass
+discriminator — the last's settle bound exceeds when no pass fires);
+M3 the after-sync publish dropped (both calls) — 3 red (the
+follow-up-silent test, the publish test, the store's e2e wiring test;
+its try/finally unsubscribes, so no afterEach cascade — the round-1
+reviewer verified the pre-fix shape cascaded 36 and the fix removed
+the misattribution); M4 the cache record dropped — 6 red (idempotence,
+the clearing direction, the two publish tests, the re-oracled fold
+test, the e2e wiring test); M5 the latch collapse dropped (every arm
+schedules its own timer) — its first draft SURVIVED (both timers fire
+in one drain turn), the phantom-pass discriminator added, re-applied —
+exactly 1 red; M6 the reset disarm dropped — exactly 1 red; M7 the
+archived exclusion dropped — exactly 1 red.
+
+Round-1 review addendum (D-379, same task; report
+`.opencode/reviews/t423-r1.md`, deepseek-v4.1-flash — verdict
+approve-with-fixes: 0×P0/P1, 3×P2, 6×P3): all three P2 taken, five of
+six P3 taken, one P3 noted, fixed by amend —
+
+- P2-1 (taken): the "syncStatus count agrees" test was false coverage
+  (it discarded the pass's result and asserted only the count, which
+  the reviewer proved green under a dead pass) with an unawaited
+  `.then` assertion; rewritten async, asserting the count against the
+  event's own dirty entries — a dead pass or a miscounting read reds
+  it.
+- P2-2 (taken): the store's e2e wiring test leaked its bus listener on
+  failure (the afterEach empty-bus net then misattributed later
+  failures — the reviewer measured a 36-test cascade under the
+  publish-dropped mutation); both emitter-consuming store tests now
+  unsubscribe in `try/finally` (the `withStateDirtyListener` idiom),
+  and the M3 count was re-measured cascade-free.
+- P2-3 (taken): the record's test counts and battery counts did not
+  reproduce (14 → 15; "+2" facade → 1 replacement; M2 measured 2 pre-
+  phantom-test and 3 on the final tree; M1's 48 lacked its scope). The
+  Testing/Mutation sections re-recorded with the scope stated
+  (the three spec files, 120 tests) and every count re-measured on the
+  final post-review tree.
+- P3-1 (taken): the mock published the watch pass before the dirty
+  pass while production runs `recalc_and_emit` (phase 4 step 5) before
+  `refresh_after_sync` (step 6) — swapped to the production arrival
+  order, the comment and reading 4 corrected.
+- P3-2 (taken): `settleDirtyPass`'s `fullPass` parameter was dead (the
+  dirty service has no partial pass) — dropped, the prune now
+  unconditional, the doc states the deliberate asymmetry with the
+  watch twin.
+- P3-3 (taken): "every map member now carries its mock source" was
+  false in its own file (`sync://progress`/`sync://close-confirmation`
+  are recorded source-less) — qualified.
+- P3-4 (taken): the comment reflow split "INLINE ARROWS" — rejoined.
+- P3-5 (taken): the stale "once the facade lands `ipc.events`" clause
+  in the rewritten paragraph (the facade landed in T-417; no
+  production caller subscribes yet) — rewritten.
+- P3-6 (NOTED, no action): the redundant deferred pass after a run —
+  documented and pinned as intentional (reading 4); recorded so a
+  future reader does not "fix" it.
+
+The reviewer's own verification: the check chain re-run (typecheck,
+prettier, eslint, 120/120 over the three spec files, the whole suite
+2403/2403), the dirty-toggles claim confirmed against both mock and
+Rust sources, the twin's diff contract checked against
+`dirty_recalc.rs` (clean baseline, both directions, sort_order,
+prune-without-emit, active-only), rule 7 and the production-bundle
+posture verified, zone compliance confirmed, and five of the mutation
+red-counts independently reproduced on a copy.

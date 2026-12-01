@@ -3,8 +3,8 @@
 // from the switch reddens it), the §7.10 completeness of both arms,
 // the `fromGenerated` flatten battery over a fake listenable (bare
 // payload, both dispose orders, the racing-tick guard, both rejection
-// paths), the mock arm driving the real bus, and the mock
-// `state://dirty` honest-empty accessor (no mock source, D-298). The
+// paths), and the mock arm driving the real bus — every accessor
+// bus-backed since the `state://dirty` source landed (T-423). The
 // real arm's runtime behavior over the generated object is the manual
 // smoke's (S2's live progress); here its shape is pinned by the
 // `IpcEvents` annotation — the typecheck enforces the six-key
@@ -18,7 +18,7 @@ import {
   type IpcEvent,
   type IpcEvents,
 } from './events'
-import { mockEventBus, mockEvents } from './mock/events'
+import { mockEvents } from './mock/events'
 
 /** The six §7.10 accessors, the `IpcEvents` declaration's order. */
 const EVENT_NAMES = [
@@ -82,16 +82,19 @@ describe('the events facade (T-417, D-373)', () => {
     expect(seen).toHaveLength(1)
   })
 
-  it("the mock arm's state://dirty is the honest empty accessor (no mock source, D-298)", () => {
-    const before = mockEventBus.listenerCount()
-    let fired = false
-    const off = ipc.events.stateDirty.on(() => {
-      fired = true
-    })
-    expect(typeof off).toBe('function')
+  it("the mock arm's state://dirty drives the real bus too (the source landed, T-423)", () => {
+    // D-373 reading 4's "joins the bus when its mock source lands"
+    // clause, closed: the dirty-recalc twin emits on the bus, so the
+    // facade's mock arm routes it like the other five — a subscription
+    // through `ipc.events` hears the twin's emit, and the unsubscribe
+    // stops it.
+    const seen: unknown[] = []
+    const off = ipc.events.stateDirty.on((payload) => seen.push(payload))
+    mockEvents.stateDirty.emit({ changes: [{ project_id: 'p1', dirty: true }] })
+    expect(seen).toEqual([{ changes: [{ project_id: 'p1', dirty: true }] }])
     off()
-    expect(fired).toBe(false)
-    expect(mockEventBus.listenerCount()).toBe(before)
+    mockEvents.stateDirty.emit({ changes: [{ project_id: 'p2', dirty: false }] })
+    expect(seen).toEqual([{ changes: [{ project_id: 'p1', dirty: true }] }])
   })
 })
 

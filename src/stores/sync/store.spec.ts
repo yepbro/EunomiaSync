@@ -4,12 +4,13 @@
 // The THREE event seams are driven the way the store consumes them
 // (the T-153 idiom): `sync://progress` through the real mock bus's
 // accessor (the accessor exists, no runtime source emits — the
-// audit's recorded posture), `state://dirty` through a hand-rolled
-// strictly-typed bus over the SAME payload type (no mock accessor
-// exists — the D-298 mock mirrors closed without a dirty source,
-// deliberately, and the source stays with the dirty family's own
-// card; the events module's own documented pattern for source-less
-// events), and `sync://close-confirmation` (T-205/D-369)
+// audit's recorded posture), `state://dirty` through the real mock
+// emitter (`mockEvents.stateDirty` — the source landed, T-423: the
+// dirty-recalc twin's pass publishes and the store folds the wire
+// vocabulary end to end) beside hand-rolled strictly-typed buses over
+// the SAME payload type where a test needs controlled emissions of
+// shapes the mock world cannot produce yet (the events module's own
+// pattern), and `sync://close-confirmation` (T-205/D-369)
 // through the real mock bus's accessor (the accessor exists, no
 // runtime source: the emitting backend is the close interception,
 // D-219).
@@ -30,7 +31,12 @@ import type { DirtyEventWire, SyncRunSummaryWire, SyncStatusWire } from '../../i
 import { mockCommands } from '../../ipc/mock/commands'
 import { busEvent, createEventBus, mockEventBus, mockEvents } from '../../ipc/mock/events'
 import { mockAppError } from '../../ipc/mock/errors'
-import { mockState, resetMockState, type MockProjectRow } from '../../ipc/mock/state'
+import {
+  mockState,
+  resetMockState,
+  runMockDirtyRecalc,
+  type MockProjectRow,
+} from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { useProjectsStore } from '../projects/store'
 import { useSyncStore, type DirtyEvents } from './store'
@@ -48,9 +54,12 @@ const PROFILE: FixtureProfile = {
 }
 
 /**
- * The hand-rolled `state://dirty` bus: no mock source (and no mock
- * accessor) exists for the event yet, so the tests publish exactly
- * what the Rust side emits — the generated payload type.
+ * A hand-rolled `state://dirty` bus for tests that need controlled
+ * emissions of payloads the mock world cannot produce through its own
+ * pass (a ghost id, an out-of-order diff). The real mock emitter
+ * exists since T-423 — `mockEvents.stateDirty`, driven end to end by
+ * the fold test below — so this helper is a mechanics tool, not a
+ * stand-in for a missing accessor.
  */
 function makeDirtyBus(): DirtyEvents & { emit: (payload: DirtyEventWire) => void } {
   const bus = createEventBus<{ 'state://dirty': DirtyEventWire }>()
@@ -370,17 +379,66 @@ describe('useSyncStore dirty folding (the state://dirty seam)', () => {
     rows[0].dirty = true
     const store = useSyncStore()
     await store.load()
-    const dirty = makeDirtyBus()
-    store.watchDirty(dirty)
+    // The oracle swap (T-423): the diffs ride the REAL mock emitter —
+    // the dirty-recalc twin's full pass over the world publishes on
+    // `mockEvents.stateDirty`, and the store folds it through the same
+    // `DirtyEvents` seam the facade serves (the backend-injection
+    // chain: world → pass → emitter → fold). The oracles stay the
+    // wire's own fold contracts (absolute verdicts, admit/remove by
+    // id), not a mirror of the pass.
+    store.watchDirty({ onDirtyChange: mockEvents.stateDirty.on })
+    try {
+      rows[1].dirty = true
+      runMockDirtyRecalc()
+      expect(store.dirtyCount).toBe(2)
+      expect(store.dirtyRows.map((row) => row.id)).toEqual([rows[0].id, rows[1].id])
 
-    dirty.emit({ changes: [{ project_id: rows[1].id, dirty: true }] })
+      rows[0].dirty = false
+      runMockDirtyRecalc()
+      expect(store.dirtyCount).toBe(1)
+      expect(store.dirtyRows.map((row) => row.id)).toEqual([rows[1].id])
+    } finally {
+      // Subscribed on the module-global bus: a failing assertion must
+      // not leak the listener into the next test (the same finally
+      // idiom as the e2e wiring test below).
+      store.stopDirtyWatching()
+    }
+  })
+
+  it('folds the after-sync cleanings through the emitters: a run clears the pill without a reload', async () => {
+    // The T-423 wiring, end to end at the consumer: the mock run
+    // clears the written rows' verdicts and publishes the cleanings on
+    // the emitters (the after-sync passes inside `syncRun`), and the
+    // store folds them live through the seams — no reload runs, the
+    // pill tracks the run on the wire alone.
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    rows[0].dirty = true
+    rows[1].dirty = true
+    // The verdicts are STAGED observed (the dirty-recalc pass with no
+    // subscribers — the session history the real service guarantees:
+    // the startup and commit passes ran before the sync). Against the
+    // clean baseline an unobserved dirty verdict vanishing under a run
+    // is honestly silent — the clearing publishes only against a
+    // recorded true.
+    runMockDirtyRecalc()
+    const store = useSyncStore()
+    await store.load()
     expect(store.dirtyCount).toBe(2)
-    expect(store.dirtyRows.map((row) => row.id)).toEqual([rows[0].id, rows[1].id])
+    store.watchDirty({ onDirtyChange: mockEvents.stateDirty.on })
+    try {
+      const outcome = await store.run()
+      expect(outcome.ok).toBe(true)
 
-    dirty.emit({ changes: [{ project_id: rows[0].id, dirty: false }] })
-    expect(store.dirtyCount).toBe(1)
-    expect(store.dirtyRows.map((row) => row.id)).toEqual([rows[1].id])
-    store.stopDirtyWatching()
+      expect(store.dirtyCount).toBe(0)
+      expect(store.dirtyRows).toEqual([])
+    } finally {
+      // Subscribed on the module-global bus: a failing assertion must
+      // not leak the listener into the next test (the empty-bus
+      // invariant is the file-wide afterEach net — a leak here would
+      // misattribute every later failure).
+      store.stopDirtyWatching()
+    }
   })
 
   it('an id the columns do not hold joins the set but yields no row and no count (the benign race)', async () => {

@@ -16,12 +16,17 @@
 // accessors directly). The map carries the events the mock's
 // sources emit or its tests drive (`state://project-availability`,
 // `scan://progress`, `sync://progress`, `sync://close-confirmation`,
-// and since T-261 `state://file-changed` — its source lives in
+// `state://file-changed` since T-261 — its source lives in
 // `./state`, the watch-service twin `applyMockFileWatch`/
-// `runMockFileWatchRefresh`, D-137's follow-up 3). The payload types
-// and Rust registrations of all six already exist. `state://dirty`
-// joins the map when its mock source lands (the dirty service's own
-// lineage, D-121 — outside T-261's follow-ups, D-298).
+// `runMockFileWatchRefresh`, D-137's follow-up 3 — and
+// `state://dirty` since T-423 — its source is the dirty-recalc twin
+// `runMockDirtyRecalc` beside it, the D-121 service's mock
+// lineage). The payload types and Rust registrations of all six
+// already exist; every map member carries its mock source or its
+// recorded source-less posture (`sync://progress` and
+// `sync://close-confirmation` — the mock has no window machinery and
+// the emitting backends are the Rust pipeline's and the close
+// interception's).
 //
 // The bus itself stays deliberately plain: a small typed
 // publish/subscribe bus with listener lifetimes (subscribe →
@@ -37,6 +42,7 @@
 // payload maps.
 
 import type {
+  DirtyEventWire,
   FileChangedEventWire,
   ProjectAvailabilityEventWire,
   ScanProgressEventWire,
@@ -101,9 +107,10 @@ export function createEventBus<Events extends Record<string, unknown>>(): EventB
  * spec naming no event; no mock source drives it, the mock has no
  * window machinery — the `sync://progress` posture). `state://file-
  * changed` joined with its mock source (T-261/D-298, D-137's follow-up
- * 3: the watch-service twin in `./state`). The next member joins with
- * its mock source, not with its Rust registration — `state://dirty` is
- * already generated and registered (`collect_events!` in `lib.rs`).
+ * 3: the watch-service twin in `./state`), and `state://dirty` with
+ * its own (T-423: the dirty-recalc twin `runMockDirtyRecalc` in
+ * `./state`, the D-121 service's mock lineage). All six map members
+ * now carry their mock sources or their recorded source-less postures.
  */
 export type IpcEventMap = {
   'state://project-availability': ProjectAvailabilityEventWire
@@ -111,6 +118,7 @@ export type IpcEventMap = {
   'sync://progress': SyncProgressEventWire
   'sync://close-confirmation': SyncCloseConfirmationEventWire
   'state://file-changed': FileChangedEventWire
+  'state://dirty': DirtyEventWire
 }
 
 /** One event of a bus bound to a standalone accessor (see [`busEvent`]). */
@@ -172,4 +180,5 @@ export const mockEvents = {
   syncProgress: /* #__PURE__ */ busEvent(mockEventBus, 'sync://progress'),
   syncCloseConfirmation: /* #__PURE__ */ busEvent(mockEventBus, 'sync://close-confirmation'),
   stateFileChanged: /* #__PURE__ */ busEvent(mockEventBus, 'state://file-changed'),
+  stateDirty: /* #__PURE__ */ busEvent(mockEventBus, 'state://dirty'),
 } as const

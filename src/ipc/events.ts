@@ -20,10 +20,10 @@
 // arm routes to `mockEvents.*.on` through lazy arrows (D-373 reading 3
 // as amended by round-2 P1 — the production tree-shake needs the arm's
 // initializer provably side-effect-free; the mockIpcEvents doc below
-// carries the mechanism). `state://dirty` has no mock source (D-298's
-// deliberate non-goal), so the mock arm serves it as a never-firing
-// accessor: the unified six-key type compiles in either mode, and the
-// accessor joins the bus when its mock source lands.
+// carries the mechanism). Every accessor is bus-backed: `state://dirty`'s
+// mock source landed (T-423 — the dirty-recalc twin in `./mock/state`),
+// closing the D-298-era honest-empty arm and D-373 reading 4's "joins
+// the bus when its mock source lands" clause.
 import {
   realGeneratedEvents,
   type DirtyEventWire,
@@ -128,26 +128,12 @@ export function fromGenerated<Payload>(event: Listenable<Payload>): IpcEvent<Pay
 }
 
 /**
- * The never-firing accessor for an event the mock backend has no source
- * for yet (D-373 reading 4): `state://dirty`'s listener can never fire,
- * its unsubscribe is an honest no-op — the syncProgress posture (the
- * accessors are the mock contract, the emitting backend is the Rust
- * pipeline's). Joins the bus when the dirty mock source lands (D-298).
- */
-function unsourced<Payload>(): IpcEvent<Payload> {
-  return {
-    on: () => () => {
-      // No bus behind this accessor — nothing to unsubscribe.
-    },
-  }
-}
-
-/**
- * The mock arm (D-373 reading 3, as amended by round-2 P1): the five
- * bus-backed events route to `mockEvents`' accessors, `state://dirty`
- * the honest empty accessor above. The accessor values are INLINE
- * ARROWS deferring the `mockEvents` member access to call time — the
- * commands-side idiom (mock/commands's own object literal) — and the
+ * The mock arm (D-373 reading 3, as amended by round-2 P1): all six
+ * accessors route to `mockEvents`' bus-backed members — `state://dirty`
+ * included since its mock source landed (T-423). The accessor values
+ * are INLINE ARROWS deferring the `mockEvents` member access to call
+ * time — the commands-side idiom (mock/commands's own object literal)
+ * — and the
  * reason is the production bundle: `mockIpcEvents` is the folded-away
  * arm of index.ts's selection, and Rolldown drops the unused binding
  * only when its initializer is provably side-effect-free (a bare
@@ -158,7 +144,7 @@ function unsourced<Payload>(): IpcEvent<Payload> {
  */
 export const mockIpcEvents: IpcEvents = {
   scanProgress: { on: (listener) => mockEvents.scanProgress.on(listener) },
-  stateDirty: /* #__PURE__ */ unsourced(),
+  stateDirty: { on: (listener) => mockEvents.stateDirty.on(listener) },
   stateFileChanged: { on: (listener) => mockEvents.stateFileChanged.on(listener) },
   stateProjectAvailability: { on: (listener) => mockEvents.stateProjectAvailability.on(listener) },
   syncCloseConfirmation: { on: (listener) => mockEvents.syncCloseConfirmation.on(listener) },

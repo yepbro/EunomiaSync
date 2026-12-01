@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  DirtyEventWire,
   FileChangedEventWire,
   ProjectAvailabilityEventWire,
   ProjectFileChangeWire,
@@ -14,6 +15,7 @@ import {
   applyMockFileWatch,
   mockState,
   resetMockState,
+  runMockDirtyRecalc,
   runMockFileWatchRefresh,
   type MockUnavailableReason,
 } from './state'
@@ -265,6 +267,35 @@ describe('mockEvents', () => {
     }
 
     mockEvents.stateFileChanged.emit(payload)
+
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(mockEventBus.listenerCount()).toBe(0)
+  })
+
+  it('stateDirty carries the generated payload type over the bus', () => {
+    // T-101's §7.10 event on the mock side (T-423 — the source is the
+    // dirty-recalc twin in `./state`, the D-121 lineage): the accessor
+    // is bound to the wire name `state://dirty` with the generated
+    // payload shape — the same subscribe/emit/unsubscribe lifetime pin
+    // as the other accessors. The payload literal is the wire's own
+    // vocabulary: the diff entries carry the project id and the dirty
+    // verdict, nothing else (OUT-013/DB-022's form).
+    const listener = vi.fn()
+    const payload: DirtyEventWire = {
+      changes: [{ project_id: 'p1', dirty: true }],
+    }
+    const stop = mockEvents.stateDirty.on(listener)
+    try {
+      mockEvents.stateDirty.emit(payload)
+
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(listener).toHaveBeenCalledWith(payload)
+      expect(mockEventBus.listenerCount()).toBe(1)
+    } finally {
+      stop()
+    }
+
+    mockEvents.stateDirty.emit(payload)
 
     expect(listener).toHaveBeenCalledTimes(1)
     expect(mockEventBus.listenerCount()).toBe(0)
@@ -565,6 +596,50 @@ function activeRows() {
 }
 
 /**
+ * States the world's dirty verdicts (and the sync stand-in's row gates)
+ * from zero: the fixture generator seeds mixed dirty flags by design,
+ * and a test that asserts a specific dirty set must OWN the whole
+ * verdict set, not diff against a hidden baseline (the §5.7 posture).
+ */
+function cleanDirtyFlags(): void {
+  for (const row of mockState().projects) {
+    row.available = true
+    row.unavailableReason = null
+    row.dirty = false
+    row.externalChanged = false
+    row.fileDeleted = false
+    row.targetMatchesBuild = false
+    row.emptyBuildOverNonEmptyFile = false
+    row.writeFails = false
+  }
+}
+
+async function withStateDirtyListener(
+  body: (listener: ReturnType<typeof vi.fn>) => void | Promise<void>,
+): Promise<void> {
+  const listener = vi.fn()
+  const stop = mockEvents.stateDirty.on(listener)
+  try {
+    await body(listener)
+  } finally {
+    stop()
+  }
+}
+
+/**
+ * Settles the deferred commit-seam pass, bounded by the named event
+ * count: exceeding the bound fails the setup loudly instead of passing
+ * on a race (the house settle-drain idiom, D-295/D-290).
+ */
+async function settleDirty(listener: ReturnType<typeof vi.fn>, count: number): Promise<void> {
+  for (let round = 0; round < 50; round += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    if (listener.mock.calls.length >= count) return
+  }
+  throw new Error('the deferred dirty pass did not settle within the drain bound')
+}
+
+/**
  * Turns the given number of macrotasks — the deferred availability
  * trigger's pass rides a `setTimeout(0)` (the service-task permit's
  * mock twin), so a microtask flush does not reach it. Used for
@@ -590,6 +665,309 @@ async function settleFileChanged(listener: ReturnType<typeof vi.fn>, count: numb
   }
   throw new Error('the deferred watch pass did not settle within the drain bound')
 }
+
+describe('runMockDirtyRecalc (the dirty recalc twin, T-423)', () => {
+  beforeEach(() => {
+    resetMockState(PROFILE)
+  })
+
+  it('reports a never-observed flagged row as a change (the clean baseline, OUT-013)', () => {
+    // D-121's opposite-of-the-watch baseline: a project never observed
+    // counts clean, so the first pass reports exactly the dirty ones —
+    // every dirty project IS a change. The oracle is the wire's own
+    // vocabulary (the id and the verdict, nothing else), not a mirror
+    // of the implementation.
+    cleanDirtyFlags()
+    const rows = activeRows()
+    rows[0]!.dirty = true
+    rows[2]!.dirty = true
+
+    const emitted = runMockDirtyRecalc()
+
+    expect(emitted).toEqual({
+      changes: [
+        { project_id: rows[0]!.id, dirty: true },
+        { project_id: rows[2]!.id, dirty: true },
+      ],
+    })
+  })
+
+  it('a fully-clean pass is silent and idempotent after the record', () => {
+    cleanDirtyFlags()
+    expect(runMockDirtyRecalc()).toBeNull()
+
+    // The record happened: the same world passes silent the second
+    // time (the recalc service's unchanged-verdict silence).
+    const row = activeRows()[0]!
+    row.dirty = true
+    expect(runMockDirtyRecalc()).not.toBeNull()
+    expect(runMockDirtyRecalc()).toBeNull()
+  })
+
+  it('emits the clearing in the other direction (the dot must clear, MAIN-028)', () => {
+    cleanDirtyFlags()
+    const row = activeRows()[1]!
+    row.dirty = true
+    expect(runMockDirtyRecalc()).not.toBeNull()
+
+    row.dirty = false
+    expect(runMockDirtyRecalc()).toEqual({
+      changes: [{ project_id: row.id, dirty: false }],
+    })
+  })
+
+  it('batches one pass into one event ordered by sort_order', () => {
+    cleanDirtyFlags()
+    const rows = activeRows()
+    rows[2]!.dirty = true
+    rows[0]!.dirty = true
+
+    expect(runMockDirtyRecalc()).toEqual({
+      changes: [
+        { project_id: rows[0]!.id, dirty: true },
+        { project_id: rows[2]!.id, dirty: true },
+      ],
+    })
+  })
+
+  it('an archived flagged row is outside the pass; its return is a first observation', () => {
+    // The recalc service's no-emit rule: an archived project has no
+    // column to mark — it is pruned from the cache WITHOUT an event,
+    // and a later return to the active set is a first observation
+    // against the clean baseline.
+    cleanDirtyFlags()
+    const row = activeRows()[1]!
+    row.dirty = true
+    row.state = 'archived'
+    expect(runMockDirtyRecalc()).toBeNull()
+
+    row.state = 'active'
+    expect(runMockDirtyRecalc()).toEqual({
+      changes: [{ project_id: row.id, dirty: true }],
+    })
+  })
+
+  it('an unavailable-but-active row is classified (the verdict is over the managed text, not the folder)', () => {
+    cleanDirtyFlags()
+    const row = activeRows()[1]!
+    row.available = false
+    row.unavailableReason = 'missing'
+    row.dirty = true
+
+    expect(runMockDirtyRecalc()).toEqual({
+      changes: [{ project_id: row.id, dirty: true }],
+    })
+  })
+
+  it('the syncStatus count agrees with the event (MAIN-028/MAIN-024, one DirtyState cache)', async () => {
+    // The wire's one-truth pin: the dirty entries the event carries and
+    // the dirty_projects count the read aggregates are the same
+    // verdicts (the pill and the event fold cannot disagree). The
+    // assertion reads BOTH facts and binds them — a dead pass (no
+    // event) or a miscounting read reds this test.
+    cleanDirtyFlags()
+    const rows = activeRows()
+    rows[0]!.dirty = true
+    rows[2]!.dirty = true
+
+    const emitted = runMockDirtyRecalc()
+    expect(emitted).not.toBeNull()
+    const status = await mockCommands.syncStatus()
+    expect(status.dirty_projects).toBe(emitted!.changes.filter((change) => change.dirty).length)
+  })
+})
+
+describe('the dirty commit seam (the journal-armed debounce, D-121)', () => {
+  beforeEach(() => {
+    resetMockState(PROFILE)
+  })
+
+  it('a committed mock mutation arms the pass: stateDirty emits the dirty verdict (the spec pin)', async () => {
+    // The card's acceptance pin: the mock emitter fires on a dirty
+    // mutation of the mock. The mutation family does not WRITE the
+    // verdict (the real commands don't either — the recalc service
+    // derives it), so the test states the world's verdict itself (the
+    // flags are the test-driven world, D-298 reading 3) and the
+    // committed mutation is the trigger: nothing synchronous, one
+    // event after the drain.
+    await withStateDirtyListener(async (listener) => {
+      cleanDirtyFlags()
+      const row = activeRows()[0]!
+      row.dirty = true
+      expect(listener).not.toHaveBeenCalled()
+
+      await mockCommands.headingCreate('Commit seam', 2, null)
+      expect(listener).not.toHaveBeenCalled()
+
+      await settleDirty(listener, 1)
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(listener.mock.calls[0]?.[0]).toEqual({
+        changes: [{ project_id: row.id, dirty: true }],
+      })
+    })
+  })
+
+  it('a burst of mutations collapses into ONE pass (the capacity-1 latch)', async () => {
+    await withStateDirtyListener(async (listener) => {
+      cleanDirtyFlags()
+      const rows = activeRows()
+      rows[0]!.dirty = true
+      rows[1]!.dirty = true
+
+      // Both commits land inside one tick: the second arm collapses
+      // into the pending pass (a full channel swallowed the next
+      // `try_send`, and that WAS the coalescing).
+      await Promise.all([
+        mockCommands.headingCreate('Burst one', 2, null),
+        mockCommands.headingCreate('Burst two', 2, null),
+      ])
+
+      await settleDirty(listener, 1)
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(listener.mock.calls[0]?.[0]).toEqual({
+        changes: [
+          { project_id: rows[0]!.id, dirty: true },
+          { project_id: rows[1]!.id, dirty: true },
+        ],
+      })
+    })
+  })
+
+  it('a world move at the event’s delivery fires no second pass (no phantom pass)', async () => {
+    // The latch's own observable, the D-298 phantom-permit
+    // discriminator: two arms inside one tick queue NO second pass, so
+    // a world move the consumer makes at the event's delivery waits
+    // for the next trigger. Per-arm timers would run a second pass
+    // right after the delivery and report the consumer's move as a
+    // second event — this oracle is the collapse's kill.
+    await withStateDirtyListener(async (listener) => {
+      cleanDirtyFlags()
+      const rows = activeRows()
+      rows[0]!.dirty = true
+      listener.mockImplementation(() => {
+        rows[1]!.dirty = true
+      })
+
+      await Promise.all([
+        mockCommands.headingCreate('Burst one', 2, null),
+        mockCommands.headingCreate('Burst two', 2, null),
+      ])
+
+      await settleDirty(listener, 1)
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(listener.mock.calls[0]?.[0]).toEqual({
+        changes: [{ project_id: rows[0]!.id, dirty: true }],
+      })
+    })
+  })
+
+  it('a pending pass is disarmed by a reset: no stale pass fires into a fresh world', async () => {
+    await withStateDirtyListener(async (listener) => {
+      cleanDirtyFlags()
+      activeRows()[0]!.dirty = true
+      await mockCommands.headingCreate('Arms the latch', 2, null)
+
+      resetMockState(PROFILE)
+      await passMacrotasks(3)
+      expect(listener).not.toHaveBeenCalled()
+    })
+  })
+
+  it('a pass fired after the record is silent (the follow-up after a syncRun publish)', async () => {
+    // The debounced latch armed by syncRun's own journals fires after
+    // the command's explicit after-sync passes recorded the world: the
+    // follow-up pass diffs empty and emits nothing (the publish is
+    // exactly-once on the wire). The dirty verdicts are STAGED observed
+    // before the subscription (the real service has always seen them —
+    // its startup and commit passes ran before the sync), or the
+    // clearing would diff against the clean baseline and be honestly
+    // silent.
+    cleanDirtyFlags()
+    activeRows()[0]!.dirty = true
+    runMockDirtyRecalc()
+    await withStateDirtyListener(async (listener) => {
+      await mockCommands.syncRun(null)
+      expect(listener).toHaveBeenCalledTimes(1)
+
+      await passMacrotasks(3)
+      expect(listener).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
+describe('the syncRun after-sync publish (the awaited seam, T-423)', () => {
+  beforeEach(() => {
+    resetMockState(PROFILE)
+  })
+
+  it('the run publishes both cleanings: state://dirty and state://file-changed carry them', async () => {
+    // The verdicts are STAGED observed BEFORE subscribing — a pass with
+    // no listeners, the session history the real service guarantees
+    // (its startup and commit passes ran before the sync). The diff
+    // contract's clean baseline makes an UNOBSERVED verdict vanishing
+    // under a sync honestly silent — the clearing publishes only
+    // against a recorded true. Both twins stage: the dirty pass over
+    // the dirty flags, the watch pass over the §5.7 flags.
+    cleanDirtyFlags()
+    const rows = activeRows()
+    rows[0]!.dirty = true
+    rows[0]!.externalChanged = true
+    rows[1]!.dirty = true
+    runMockDirtyRecalc()
+    runMockFileWatchRefresh()
+
+    const dirtyListener = vi.fn()
+    const fileListener = vi.fn()
+    const stopDirty = mockEvents.stateDirty.on(dirtyListener)
+    const stopFile = mockEvents.stateFileChanged.on(fileListener)
+    try {
+      const outcome = await mockCommands.syncRun(null)
+      expect(outcome.outcome).toBe('completed')
+
+      // The §5.7 clearing rides the watch pass (the item-(д) wiring);
+      // the dirty clearing rides the recalc pass — both BEFORE the
+      // answer resolves, in sort_order, one event each.
+      expect(dirtyListener).toHaveBeenCalledTimes(1)
+      expect(dirtyListener.mock.calls[0]?.[0]).toEqual({
+        changes: [
+          { project_id: rows[0]!.id, dirty: false },
+          { project_id: rows[1]!.id, dirty: false },
+        ],
+      })
+      expect(fileListener).toHaveBeenCalledTimes(1)
+      expect(fileListener.mock.calls[0]?.[0]).toEqual({
+        changes: [{ project_id: rows[0]!.id, external_changed: false, file_deleted: false }],
+      })
+
+      // The rows read back what the events said (MAIN-028's
+      // agree-rule).
+      expect(rows[0]!.dirty).toBe(false)
+      expect(rows[0]!.externalChanged).toBe(false)
+      expect(rows[1]!.dirty).toBe(false)
+    } finally {
+      stopDirty()
+      stopFile()
+    }
+  })
+
+  it('a run that moved nothing publishes nothing (empty diffs are silent)', async () => {
+    const dirtyListener = vi.fn()
+    const fileListener = vi.fn()
+    const stopDirty = mockEvents.stateDirty.on(dirtyListener)
+    const stopFile = mockEvents.stateFileChanged.on(fileListener)
+    try {
+      cleanDirtyFlags()
+      // A clean, healthy world: the run writes every row, the passes
+      // diff empty, and the wire stays silent.
+      await mockCommands.syncRun(null)
+      expect(dirtyListener).not.toHaveBeenCalled()
+      expect(fileListener).not.toHaveBeenCalled()
+    } finally {
+      stopDirty()
+      stopFile()
+    }
+  })
+})
 
 describe('applyMockFileWatch', () => {
   beforeEach(() => {
