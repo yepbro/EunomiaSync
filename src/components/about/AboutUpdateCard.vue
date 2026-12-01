@@ -38,13 +38,16 @@ export function resetSessionInstallFact(): void {
 //
 // The wire contract (T-372/D-254's outcome, T-135/D-245's install):
 //
-// - The at-rest state is the startup verdict, read once on mount from
+// - The at-rest state is the startup verdict, read on mount from
 //   `updateStartupStatus()` — UPD-001's "the startup verdict is
-//   readable without another request". The six closed literals render
-//   honestly (notStarted/failed → the "Last check: never" line, the
-//   failure itself in the error region; checking → the checking line;
-//   disabled → the settings-off line; cancelled → the cancelled line;
-//   completed → the verdict's own rendering).
+//   readable without another request" — and RE-READ once a second while
+//   the `checking` literal is the shown at-rest state (the resolution
+//   poll, T-436/D-392: the contract has no completion event, so a check
+//   live at open time must be discovered by re-reads). The six closed
+//   literals render honestly (notStarted/failed → the "Last check:
+//   never" line, the failure itself in the error region; checking → the
+//   checking line; disabled → the settings-off line; cancelled → the
+//   cancelled line; completed → the verdict's own rendering).
 // - The button runs `updateCheck()`: `completed` installs the result
 //   verbatim (UPD-002/REL-002 — version chip, the notes split per
 //   non-empty line into the change-list bullets, each line rendered
@@ -282,6 +285,75 @@ async function readStartup(): Promise<void> {
 }
 
 /**
+ * The stuck at-rest checking line's resolution poll (T-436, D-392 — the
+ * house polling idiom's single home): the startup tail's completion has
+ * no wire event (§7.10's status command IS the contract; the event
+ * alternative was declined, D-319's round-1 P3-2), so while the stuck
+ * line is shown the card re-reads `update_startup_status` once a second
+ * until the verdict lands. The idiom's boundaries (D-392): the poll is
+ * live exactly while `phase === 'idle' && shown.kind === 'checking'` —
+ * the button flow's own checking display and the installed-line override
+ * are outside it (a poll there could never change the shown state); any
+ * resolve literal stops it through this watch, and the unmount stops it
+ * too (onBeforeUnmount, before the close-calls-cancel seam).
+ */
+const STARTUP_POLL_INTERVAL_MS = 1000
+
+let startupPollTimer: ReturnType<typeof setInterval> | null = null
+
+function stopStartupPoll(): void {
+  if (startupPollTimer !== null) {
+    clearInterval(startupPollTimer)
+    startupPollTimer = null
+  }
+}
+
+/**
+ * One poll tick: the re-read writes the SAME `startup` ref that feeds the
+ * at-rest rendering (one fact, one source). The tick deliberately does
+ * NOT ride `readStartup()`'s generation counter — bumping the shared
+ * generation would discard a concurrent Check-button intent's answer and
+ * hang the flight state (D-392 reading 5); the value arm is ungated
+ * toward newer INTENTS for the same reason `readStartup`'s is. The
+ * tick's own out-of-order arm stays gated (reading 5): `setInterval`
+ * fires regardless of a hung predecessor, so an older read can land
+ * after a newer one — the tick-local counter drops that stale landing
+ * (it must not bury the newer verdict or lift over it; the D-331
+ * round-2 P2-1 posture applied to the poll as a writer). A `failed`
+ * answer lifts the §10 envelope only when the card is at rest at
+ * landing time. The tick's own rejection is quiet: the stuck line
+ * stays, the next tick retries (a background refresh failure is not a
+ * presentable error).
+ */
+let startupPollTick = 0
+
+async function pollStartupOnce(): Promise<void> {
+  const tick = ++startupPollTick
+  let status: UpdateStartupStatusWire
+  try {
+    status = await ipc.commands.updateStartupStatus()
+  } catch {
+    return
+  }
+  if (tick !== startupPollTick) return
+  startup.value = status
+  if (status.status === 'failed' && phase.value === 'idle') {
+    emit('error', status.error)
+  }
+}
+
+watch(
+  () => phase.value === 'idle' && shown.value.kind === 'checking',
+  (stuck) => {
+    if (stuck && startupPollTimer === null) {
+      startupPollTimer = setInterval(() => void pollStartupOnce(), STARTUP_POLL_INTERVAL_MS)
+    } else if (!stuck) {
+      stopStartupPoll()
+    }
+  },
+)
+
+/**
  * The button check (UPD-001). `completed` installs the verdict
  * verbatim; `cancelled` folds back to the at-rest state — the newest
  * known verdict (the startup read's) stands, no error, no false
@@ -459,8 +531,13 @@ onMounted(() => {
 // the unknown arm (review round 1 P3-6): a startup check may be live
 // behind the in-flight read, and the idempotent no-op costs one IPC on
 // close. The confirmed install is deliberately NOT cancellable (D-254:
-// update_install is outside the cancel slot).
+// update_install is outside the cancel slot). The resolution poll's
+// timer dies FIRST (D-392 reading 4, rule 7): no NEW tick starts once
+// the teardown runs — a tick already in flight may still land and
+// writes the dead refs harmlessly (the same posture as the cancelled
+// check's fold above).
 onBeforeUnmount(() => {
+  stopStartupPoll()
   const checkLive =
     phase.value === 'checking' || startup.value === null || startup.value?.status === 'checking'
   if (checkLive) void ipc.commands.updateCancel()

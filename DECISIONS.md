@@ -63424,6 +63424,198 @@ source-scan pin — exactly one `@open-settings="openSettings"` binding
 (P3-3) — and the shell pin's seed claim got the settings spec's own
 `.ps-section` idiom (P3-4).
 
+### D-392 — T-436: the About update card's stuck at-rest checking resolves through the house polling idiom — a 1 s interval re-read of `update_startup_status`, live exactly while the stuck checking line is the shown state, cancelled by the resolve and by the unmount — 2026-12-01
+
+Problem: D-319's round-1 P3-2 (declined then for want of an idiom and an
+event, recorded as a follow-up card): if About opens while the startup
+check is still live, the mount read answers `checking`, the card renders
+the checking line, and nothing ever updates it — the wire contract has no
+completion event (bindings.ts:5428–5445; spec.md:596 — the command is "a
+session-memory read, never a feed request") and no poll existed. The user
+watches "Checking for updates…" that never arrives. The owner ruled the
+resolution variant (ii): POLLING in the card, no backend change (the
+contract event stays declined).
+
+Readings chosen before implementation (rule 1):
+
+1. **The status source is `updateStartupStatus()` — the same §7.10 read
+   the at-rest verdict already uses (D-319 reading 7); the poll re-issues
+   THAT read.** No new command, no event subscription (the contract has no
+   completion event; adding one is the declined backend change, an owner
+   decision outside this card).
+2. **The interval is 1000 ms** (inside the owner's 1–2 s ruling band):
+   the command is a session-memory read, the cheapest read in the
+   contract, so the cadence costs the backend nothing, and the display is
+   a live progress line whose resolution should land promptly (up to one
+   interval of staleness after the real completion). The idiom's region
+   bound (reading 3) and the unmount cleanup cap the total cost — the
+   poll cannot outlive the stuck display or the window.
+3. **The poll is live exactly while the stuck at-rest checking line is
+   the SHOWN state**: `phase === 'idle' && shown.kind === 'checking'` —
+   the at-rest branch renders `checking` only when the startup verdict is
+   `checking` and the session install fact is not overriding it. Two
+   displays are deliberately outside the idiom: the button flow's own
+   `checking` phase (a newer intent's display, resolved by its own
+   answer — polling there could never change what the user sees), and the
+   installed-line override (the module fact D-319's P2-3, which no
+   startup verdict can displace — `shown` renders the installed line
+   regardless of the startup verdict, so a poll under it is waste).
+4. **Cancellation is double-sided (rule 7 — the timer guard lives across
+   the whole region it protects)**: any resolve literal (checking →
+   completed/failed/cancelled/disabled/notStarted) flips the shown state
+   and the watch stops the timer; the unmount stops it too, BEFORE the
+   close-calls-cancel seam runs — no NEW tick starts once the teardown
+   runs, and a tick already in flight may still land, writing the dead
+   refs harmlessly (the cancelled check's own fold posture).
+5. **The tick writes the same `startup` ref that feeds the at-rest
+   rendering (one fact, one source — the D-319 posture); the tick does
+   NOT ride `readStartup()`'s generation counter.** Bumping the shared
+   generation would discard a concurrent Check-button intent's answer
+   (`mine !== readGeneration` → the verdict never lands → the card hangs
+   in the flight state). The poll's value arm is ungated toward newer
+   INTENTS exactly like `readStartup`'s own (the rendering hierarchy
+   already gives the newer intent priority). The tick's OWN out-of-order
+   arm is tick-local currency-gated: `setInterval` fires regardless of a
+   hung predecessor, so an older read CAN land after a newer one — and
+   after the newer verdict lands the timer is already stopped, so
+   nothing would repair an older `failed` overwriting it; the counter
+   drops that stale landing (the D-331 round-2 P2-1 posture applied to
+   the poll as a writer; the out-of-order pin lands two held reads
+   newest-first and the newest answer stays standing).
+6. **The tick's `failed` answer lifts the §10 envelope ONLY when the card
+   is at rest at landing time (`phase === 'idle'`)**: a stale poll
+   failure must not mark the region over a newer intent's cleared state —
+   the round-2 P2-1 posture (D-331's — the region's latest-wins rule,
+   ruled on D-319's record) now binding the poll as a new writer. No
+   other overlap scenario exists:
+   while the poll is live, the only reachable intent is the Check button
+   (the install offer is not rendered under the checking line, and
+   `startInstall` requires the offer).
+7. **The tick's own rejection is quiet** (the stuck line stays; the next
+   tick retries): a background refresh failure is not a presentable error
+   (the facade guard's recorded posture); the region must not churn with
+   transient read failures.
+8. **No other consumer may adopt the idiom without an owner ruling** —
+   this record is the idiom's single home. The card-local shape (no
+   composable file) is deliberate: exactly one consumer, one state owner,
+   nothing to reuse.
+
+Planned falsifiable battery (fake timers WITHOUT setImmediate —
+flushPromises rides the real setImmediate macrotask — over the REAL mock
+IPC, the window harness; held reads/checks are late-bound releases: the
+resolver does not exist until the flight's call constructs the promise,
+so a release must forward to the current hold, never to a pre-call
+snapshot): the tick fires the re-read at the ruling interval EXACTLY
+(999 ms of clock is not yet a tick, the 1000th millisecond is — a spy on
+the facade seam) and applies the resolved verdict to the shown state;
+the resolve stops the timer (no further reads after the verdict lands);
+the unmount cleans (no reads after unmount — the leak pin); the
+poll-resolved `failed` lifts the envelope at rest and folds the line to
+"Last check: never"; the stale-tick failure does not lift over a
+COMPLETED Check intent (the intent settled to its verdict and cleared
+the region; the gate checks the at-rest landing); the button flight is
+outside the idiom (no poll read while the flight owns the line, two full
+intervals over a held check); the tick does not ride the generation
+counter (a cancelled intent held over a held tick folds back; the tick
+read lands last and its `failed` lifts at rest — a bumping tick would
+discard the fold's generation and hang the flight); a rejected tick read
+is quiet (the line stays, no envelope, the next interval dials again);
+an out-of-order stale tick landing cannot bury the newer verdict (two
+held reads landed NEWEST-FIRST — the older `failed` is dropped: the
+verdict keeps the line, the region stays clear).
+
+Landed battery and mutation results (each mutation planted on the pristine
+snapshots via cp, run, restored byte-for-byte — sha256 verified afterward;
+the poll describe only, exit codes real; the final battery is 9 pins):
+
+- M1 (the resolve-stop branch dropped from the watch) reddened the
+  resolve pin AND the flight-outside-idiom pin — a watch without its
+  stop branch never stops the poll when the intent starts, so the
+  flight keeps dialing: the faithful pair.
+- M2 (the unmount `stopStartupPoll()` dropped, rule 7 violated) reddened
+  exactly the leak pin ("unmounting clears the timer").
+- M3 (the timer never armed — the watch's start branch dropped) reddened
+  the tick pin, the resolve pin, the failed-lift pin, the stale pin, the
+  generation pin and the retry pin; the leak pin and the flight pin
+  correctly stayed green (nothing armed — nothing leaks, nothing dials) —
+  the faithful over-broad set.
+- M4 (the failed-lift's `phase === 'idle'` gate dropped) reddened exactly
+  the stale pin ("a stale poll failure does not lift its envelope over a
+  completed Check intent").
+- M5 (the interval set to 750) reddened exactly the tick pin's 999/1000
+  exactness oracle.
+- M6 (the watch's flight gate `phase === 'idle'` dropped) reddened
+  exactly the flight pin.
+- M7 (the tick body riding `readStartup()`'s generation counter —
+  reading 5 violated) reddened exactly the generation pin.
+- M8 (the quiet catch giving up — `stopStartupPoll()` in the catch,
+  reading 7 violated) reddened exactly the retry pin.
+- M9 (the tick-local currency gate dropped — reading 5's out-of-order
+  arm ungated) reddened exactly the out-of-order pin (the older `failed`
+  buried the newer verdict and lifted its envelope).
+
+Checks (the poll suite green with the pristine tree first: 41 passed, the
+36 pre-existing pins untouched): the full chain ran on the final tree,
+gated on the real exit codes — `pnpm run lint` exit 0, `pnpm run
+format:check` exit 0, `pnpm run typecheck` exit 0, `pnpm run test` exit 0
+(93 files, 2519 tests passed, one uninterrupted default-parallelism run,
+16 GiB RAM available before vitest), and the `--maxWorkers=2` isolation
+rerun exit 0 with the same 93/2519 as the standing load-flake guard (the
+D-319/D-342 class did not fire on this tree; the earlier round-1 tree did
+hit one foreign MatrixGrid timeout there, cured by the same rerun).
+lint/format/typecheck re-verified exit 0 after this record's final edit.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, request-changes —
+0×P0, 2×P1, 1×P2, 4×P3; report .opencode/reviews/t436-r1.md): the
+implementation itself found clean (no behavioral defect, no leak, no a11y
+or contract breach; the reviewer's read-only chain replay green, the
+mutation sets re-verified) — all seven findings target the battery's
+falsifiability and the records' truth, ALL TAKEN, production code
+untouched except two comments. P1-1 (the flight-outside-idiom boundary
+had no falsifiable pin) and P1-2 (the tick's no-generation-bump shape
+unpinned — a `void readStartup()` tick body passed the battery) → the
+flight pin and the generation pin added, mutation-verified (M6/M7).
+P2 (the quiet reject unpinned) → the retry pin added (M8). P3-1 (the
+stale pin's narrative lied — the intent had already settled to `checked`
+by the landing, so "over a live Check intent" described a state that
+never existed) → the pin rewritten truthfully (stale failure over a
+COMPLETED Check intent) and the comment with it. P3-2 (the 1000 ms
+ruling unpinned — any interval in (500,1000] passed the battery) → the
+tick pin carries the 999/1000 exactness oracle (M5). P3-3 (the
+envelope-gate citation pointed at D-319's round 2, which recorded 0×P2;
+the latest-wins ruling lives in D-331's round-2 P2-1) → both citations
+corrected (reading 6 above and the card's comment). P3-4 ("no tick may
+race the teardown" overclaimed — an in-flight tick lands after the
+unmount and writes the dead refs harmlessly) → the close-seam comment
+states the no-NEW-tick truth. The round also flushed out a defect the
+battery itself had: the first draft of the held-check harness returned
+the pre-call no-op as the release (a capture bug — the flight never
+folded, which is why the new generation pin reddened at first run); the
+harness now late-binds the release and the spec's comment records why.
+
+Review round 2 (opencode-go/hy4-flash, request-changes — 0×P0, 1×P1,
+1×P2, 1×P3; report .opencode/reviews/t436-r2.md; the reviewer traced all
+eight mutation sets line by line, verified the round-1 checks numbers
+and re-ran the card suite, lint, typecheck and prettier read-only):
+ALL THREE TAKEN. P1 — reading 4 above still promised «no tick may race
+the teardown» after round 1's P3-4 had corrected only the code comment:
+the record now states the no-NEW-tick truth (an in-flight tick lands
+after the unmount and writes the dead refs harmlessly). P2 — reading 5's
+«a hung tick overlapped by the next one self-heals» was false in the
+out-of-order arm: `setInterval` fires over a hung predecessor, and after
+the newer verdict lands the timer is already stopped, so nothing would
+repair an older `failed` overwriting it → the ruling amended (reading 5
+above): the tick's own landing is TICK-LOCAL CURRENCY-GATED, the stale
+landing dropped (the D-331 round-2 P2-1 posture applied to the poll as
+a writer), the out-of-order pin added — two held reads landed
+newest-first, the newest answer stays standing; the gate's mutant
+reddens exactly it (M9), the rest of the three-line production change
+sits inside this record's own idiom. P3 — the dangling reflowed «The»
+in the tick comment rewrapped. The reviewer's clean list (the mutation
+sets, the checks numbers, the late-bound release harness, the 999/1000
+oracle determinism, the idiom's boundaries, the untouched template)
+stands as independently verified.
+
 ### D-393 — T-187: the name tooltip rides the ONE floating-layer owner as its third renderer branch, the mounted box reads the main variant through `variant_get`, and the row's edit pencil sends `row.openEditor` (the stub replaced out-of-zone, recorded) — 2026-12-01
 
 Problem: MAIN-006/008/009 needed behavior and data only — the edit

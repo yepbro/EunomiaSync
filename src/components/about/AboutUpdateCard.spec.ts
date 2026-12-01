@@ -23,7 +23,11 @@ import type { AppDialogs } from '../ui/app-dialogs'
 import { useDialog } from '../ui/useDialog'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
-import type { UpdateCheckOutcomeWire, UpdateInstallOutcomeWire } from '../../ipc/contract'
+import type {
+  UpdateCheckOutcomeWire,
+  UpdateInstallOutcomeWire,
+  UpdateStartupStatusWire,
+} from '../../ipc/contract'
 import {
   mockState,
   resetMockState,
@@ -724,5 +728,272 @@ describe('AboutUpdateCard edges (the review round 1 audit)', () => {
     await settleUntil(() => installButtonOf(reopened).disabled)
     expect(installButtonOf(reopened).disabled).toBe(true)
     reopened.unmount()
+  })
+})
+
+describe('AboutUpdateCard stuck-checking resolution poll (T-436, D-392: the house polling idiom)', () => {
+  /** The recorded ruling interval (D-392 reading 2): a house ruling
+   * constant the tests advance by, not a card internal. */
+  const POLL_MS = 1000
+
+  /** Fake timers WITHOUT setImmediate: flushPromises rides the real
+   * setImmediate macrotask, so the promise chains keep draining while
+   * the intervals advance deterministically. */
+  const usePollTimers = (): void => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** The §10 failed wire answer the overlap pins land (the mock's own
+   * failed arm shape). */
+  const FAILED_WIRE: UpdateStartupStatusWire = {
+    status: 'failed',
+    error: {
+      code: 'E_UPDATE_FAILED',
+      message_key: 'errors.update_failed',
+      params: {},
+      details: null,
+    },
+  }
+
+  /** Parks every `update_startup_status` call on a promise the test
+   * releases explicitly (the overlap pins drive the landing order);
+   * the arrays hold one handle per call, in call order. */
+  const holdStartupReads = (): {
+    resolvers: Array<(status: UpdateStartupStatusWire) => void>
+    rejecters: Array<(cause: unknown) => void>
+    calls: () => number
+  } => {
+    const resolvers: Array<(status: UpdateStartupStatusWire) => void> = []
+    const rejecters: Array<(cause: unknown) => void> = []
+    const spy = vi.spyOn(ipc.commands, 'updateStartupStatus').mockImplementation(
+      () =>
+        new Promise<UpdateStartupStatusWire>((resolve, reject) => {
+          resolvers.push(resolve)
+          rejecters.push(reject)
+        }),
+    )
+    return { resolvers, rejecters, calls: () => spy.mock.calls.length }
+  }
+
+  /** Parks the check flight on a promise the test releases with an
+   * explicit outcome (the overlap pins overlap the tick with it). The
+   * returned release is LATE-BOUND: the resolver does not exist until
+   * the flight's call constructs the promise (the click), so the
+   * release must forward to the current hold, never to a snapshot of
+   * the pre-call no-op. */
+  const holdUpdateCheck = (): ((outcome: UpdateCheckOutcomeWire) => void) => {
+    let release: (outcome: UpdateCheckOutcomeWire) => void = () => {}
+    vi.spyOn(ipc.commands, 'updateCheck').mockImplementation(
+      () =>
+        new Promise<UpdateCheckOutcomeWire>((resolve) => {
+          release = resolve
+        }),
+    )
+    return (outcome) => release(outcome)
+  }
+
+  it('a tick re-reads the startup status and applies the resolved verdict', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const statusSpy = vi.spyOn(ipc.commands, 'updateStartupStatus')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    const readsAtRest = statusSpy.mock.calls.length
+    // The interval is the ruling constant itself (D-392 reading 2):
+    // 999 ms of clock is not yet a tick, the next millisecond is — a
+    // card polling at any other cadence reddens here.
+    await vi.advanceTimersByTimeAsync(POLL_MS - 1)
+    expect(statusSpy.mock.calls.length).toBe(readsAtRest)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(statusSpy.mock.calls.length).toBe(readsAtRest + 1)
+    // The startup tail resolves while the line is shown; the next tick
+    // must discover it (the re-read is the spy's oracle) and fold the
+    // shown state to the verdict's own rendering.
+    stageStartup('completed')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(statusSpy.mock.calls.length).toBe(readsAtRest + 2)
+    expect(liveAreaOf(wrapper)).toContain('Update available')
+  })
+
+  it('the resolve stops the poll (no further reads once the verdict landed)', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const statusSpy = vi.spyOn(ipc.commands, 'updateStartupStatus')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    const readsAtRest = statusSpy.mock.calls.length
+    stageStartup('completed')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    const readsAfterResolve = statusSpy.mock.calls.length
+    expect(readsAfterResolve).toBe(readsAtRest + 1)
+    // The verdict folded the line; the idiom's region is gone — five
+    // more intervals must produce not one re-read.
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5)
+    expect(statusSpy.mock.calls.length).toBe(readsAfterResolve)
+  })
+
+  it('unmounting clears the timer (no reads after the window closes — the leak pin)', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const statusSpy = vi.spyOn(ipc.commands, 'updateStartupStatus')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    wrapper.unmount()
+    const readsAtClose = statusSpy.mock.calls.length
+    // The timer died with the card: five intervals' worth of clock must
+    // not dial the status read once.
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5)
+    expect(statusSpy.mock.calls.length).toBe(readsAtClose)
+  })
+
+  it('a poll-resolved failed verdict lifts the §10 envelope and folds the line', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    stageStartup('failed')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    // The at-rest arms table (D-319 reading 7): the line folds to
+    // "Last check: never" and the §10 envelope renders where errors
+    // render — the poll's discovery is the mount read's equal.
+    expect(liveAreaOf(wrapper)).toContain('Last check: never')
+    expect(errorRegionOf(wrapper).text()).toContain('The update check or installation failed')
+  })
+
+  it('a stale poll failure does not lift its envelope over a completed Check intent', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    // Hold the tick read in flight, then run the Check intent to its
+    // settled verdict (the mock's up-to-date arm): the intent clears
+    // the region at its start and its verdict owns the display.
+    const held = holdStartupReads()
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    click(wrapper, '.about-update > button')
+    await flushPromises()
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+    expect(liveAreaOf(wrapper)).toContain('on the latest version')
+    // The stale failure lands AFTER the completed intent: the value
+    // write still lands (the ungated arm) but the envelope lift is
+    // gated by the at-rest landing (D-392 reading 6) — the region
+    // stays clear and the settled verdict keeps the display.
+    held.resolvers[0](FAILED_WIRE)
+    await flushPromises()
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+    expect(liveAreaOf(wrapper)).toContain('on the latest version')
+  })
+
+  it('the button flight is outside the idiom (no poll reads while the intent owns the line)', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const statusSpy = vi.spyOn(ipc.commands, 'updateStartupStatus')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    const readsAtRest = statusSpy.mock.calls.length
+    // Hold the check flight open: the flight's own checking line is
+    // its display, not the stuck at-rest one — the idiom's region is
+    // gone the moment the intent starts (D-392 reading 3), so two full
+    // intervals must produce not one poll read.
+    const releaseCheck = holdUpdateCheck()
+    click(wrapper, '.about-update > button')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(statusSpy.mock.calls.length).toBe(readsAtRest)
+    // Fold the flight back (cancelled: no verdict claimed) — the
+    // at-rest stuck line returns and re-arms the poll; the afterEach
+    // unmount stops it.
+    releaseCheck({ outcome: 'cancelled' })
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+  })
+
+  it('the tick does not ride the generation counter (a cancelled intent folds, the landing tick failure lifts at rest)', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    // Hold the tick read, start the Check intent over it and cancel
+    // it: the fold returns the card to the stuck at-rest line. The
+    // tick read lands LAST — its failed verdict lifts the envelope
+    // because the card is at rest at LANDING time (D-392 reading 6),
+    // and the landing must not have disturbed the intent's answer
+    // (reading 5: the poll never bumps the shared generation — a bump
+    // would discard the cancelled outcome and hang the flight).
+    const held = holdStartupReads()
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    const releaseCheck = holdUpdateCheck()
+    click(wrapper, '.about-update > button')
+    await flushPromises()
+    releaseCheck({ outcome: 'cancelled' })
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    held.resolvers[0](FAILED_WIRE)
+    await flushPromises()
+    // The at-rest landing: the line folds to "Last check: never" and
+    // the §10 envelope lifts — a poll tick is the mount read's equal.
+    expect(liveAreaOf(wrapper)).toContain('Last check: never')
+    expect(errorRegionOf(wrapper).text()).toContain('The update check or installation failed')
+  })
+
+  it('a rejected tick read is quiet (the line stays, no envelope, the next tick retries)', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    // The tick read rejects (a transport stumble): the quiet posture
+    // keeps the stuck line, lifts nothing, and the next interval dials
+    // again (D-392 reading 7).
+    const held = holdStartupReads()
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    held.rejecters[0](new Error('the read stumbled'))
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(held.calls()).toBe(2)
+    // Settle the held retry (the afterEach unmount stops the timer; a
+    // still-pending read may answer into the dead refs harmlessly).
+    held.resolvers[1]({ status: 'checking' })
+    await flushPromises()
+  })
+
+  it('an out-of-order stale tick cannot bury the newer verdict (the tick-local currency gate)', async () => {
+    usePollTimers()
+    stageStartup('checking')
+    const wrapper = mountWindow()
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Checking for updates…')
+    // setInterval fires regardless of a hung predecessor, so two reads
+    // can be in flight; landing them NEWEST-FIRST must leave the newest
+    // answer standing — the older read's late landing is dropped by the
+    // tick-local counter (D-392 reading 5) and may not bury the verdict
+    // or lift its envelope over it (the region's latest-wins rule).
+    const held = holdStartupReads()
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(held.calls()).toBe(2)
+    held.resolvers[1]({ status: 'completed', result: AVAILABLE })
+    await flushPromises()
+    expect(liveAreaOf(wrapper)).toContain('Update available')
+    held.resolvers[0](FAILED_WIRE)
+    await flushPromises()
+    // The stale landing is dropped: the verdict keeps the line, the
+    // region stays clear, and — the timer having stopped with the
+    // resolve — nothing else will repair it, so dropping is the repair.
+    expect(liveAreaOf(wrapper)).toContain('Update available')
+    expect(errorRegionOf(wrapper).exists()).toBe(false)
   })
 })
