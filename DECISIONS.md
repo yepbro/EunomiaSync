@@ -59930,3 +59930,124 @@ solo runs green, 1 passed), and the `--maxWorkers=1` full run is
 green: exit 0, 87 files, 2309 passed — the worker contention itself
 was pushing the 5 s cap over (the run even finished faster at one
 worker). The flake's record above stands; no test was changed for it.
+
+### D-370 — T-418: `logging::project_get_failed` — the §10 file-log edge for `project_get` closes D-293 reading 6's recorded gap — 2026-11-30
+
+Sources: card T-418 (the D-293 reading-6 follow-up: "the edge lands
+once the zone frees"); D-293 (the forced-deviation record — the
+command landed without its §10 failure-log edge because `logging.rs`
+was T-383's frozen zone; the zone freed when T-383 closed); D-359
+(the fresh landing shape — `project_target_path_failed`, the read
+family's newest edge); D-032/SEC-008 (events are constructed in
+`logging.rs`, and only there — the macros pin keeps the inline
+alternative out of `commands.rs` by construction); docs/spec.md §10
+("Every error is written to the log with its code, project, path, and
+OS code").
+
+Readings chosen (rule 1): no open ambiguity — the shape, the payload
+and the reachable classes were all decided by the records above; the
+edge is the `project_target_path_failed` body verbatim (the five
+typed fields: `code`, `params`, `os_code`, `os_kind`, `os_message` —
+SEC-008 payload-only, no raw strings), under the message "reading the
+project failed" (the `variant_get` twin's form, "reading a variant
+failed"). The one deliberate nuance, taken from D-293 itself and
+pinned in the doc comment: the refusal the edge's reachable set
+names is UNQUALIFIED — "an id no row matches", no ACTIVE clause —
+because D-293 reading 1 serves archived rows AS STORED (unlike the
+preview/target_path neighbors, whose refusals name the active-only
+envelope); the pin test drives exactly that reason spelling
+("no project has this id") through
+`crate::commands::rejected_field`, the command's own constructor, so
+the pin asserts the shape the command actually produces, not a
+hand-built lookalike.
+
+Landing: `src-tauri/src/logging.rs` (`project_get_failed` + the pin
+`the_project_get_failure_line_carries_the_code_and_payload`, both in
+the family's neighborhood — the edge after
+`project_target_path_failed`, the pin after the target-path pin) and
+`src-tauri/src/commands.rs` (the wrapper's single
+`.inspect_err(logging::project_get_failed)` — the one call covers
+every failure path, the in-transaction id refusal included, because
+the impl returns through the wrapper; the "Deliberately NO §10
+failure-log edge yet" paragraph removed — rule 11, the docs do not
+lie). No wire change: the exported shape is unchanged, and
+`src/bindings.ts` rides the commit only as the export pin's own
+regeneration (D-034) — the `projectGet` doc comment mirrors the
+command's new docs; the mock mirror and the spec are untouched —
+§10's typed envelopes were already this edge's payload; only the
+file-log line lands.
+
+Tests (the falsifiable half): the pin drives both reachable
+diagnostic shapes through the real file subscriber — the typed
+refusal (E_VALIDATION naming `project_id` with the
+field/value/reason params, exactly one `code="E_VALIDATION"` line)
+and the honest `NoDatabase` fallback (E_DB_LOCKED with the
+`os_kind=Some("NoDatabase")` fact) — and asserts the line's own
+message. Mutation battery (each mutant restored byte-identical,
+cmp-verified): M1 the edge's `params` field dropped → the pin red
+(the log line lost every `"field"`/`"value"`/`"reason"` fact);
+M2 the wrapper's `.inspect_err(...)` wiring dropped → `cargo clippy
+--all-targets -- -D warnings` red on the lib target (dead_code —
+`pub(crate) fn project_get_failed` with no production caller; the
+pin itself cannot see the wiring, it drives the facade directly, the
+same posture as every neighbor's pin — the compile-level guard is
+what makes the wiring falsifiable). A successful read logs nothing:
+structural (no tracing call exists on the answer path — the command
+returns before the edge), the family's standing sentence.
+
+Checks all exit 0 on the final tree: `CARGO_BUILD_JOBS=2 cargo fmt
+--all -- --check`; `cargo clippy --workspace --all-targets -- -D
+warnings`; `cargo nextest run --no-fail-fast --test-threads=4`;
+`cargo test --doc --workspace` (D-195); `pnpm format:check`.
+
+Follow-ups reported to the orchestrator (board cards by the main
+session, per the board rule): (a) D-121's deliberate logging gap is
+STILL OPEN and now unblocked — the `dirty_check_failed`/
+`dirty_emit_failed` facade pair (the `availability_*` shape) for the
+dirty-recalc service, a recorded follow-up for a task whose zone
+includes `logging.rs` and `dirty_recalc.rs` (this card's zone covers
+only the command edge, and the dirty service's stale "this window's
+parallel task owns logging.rs" paragraph in `dirty_recalc.rs` reads
+for its own owner to true up); (b) the `project_target_path.rs`
+module doc's "the `project_get` gap is not repeated" sentence reads
+present-tense after this closing — a one-word true-up ("since closed
+by T-418") for that file's owner. The command-surface §10 rule
+itself: closed — no recorded gap remains over the command family.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, CHANGES REQUESTED —
+0×P0, 1×P1, 1×P2, 4×P3; report
+/tmp/opencode/reviews/t-418/round-1.md). DISPOSITIONS:
+
+- _P1 TAKEN_ — the pin left `os_code` and `os_message` set-but-
+  unpinned (a field-deleting mutant stayed green). The assertion now
+  pins both — `os_code=None` and the full
+  `os_message=Some("no database is running (recovery mode?)")`
+  rendering, the `projects_list` pin's own house shape. Mutation M3:
+  the edge's `os_message` field dropped → the pin red; restored
+  byte-identical (cmp).
+- _P2 TAKEN_ — the Landing paragraph said "the bindings … are
+  untouched" while the commit carries the export pin's bindings
+  regeneration. Reworded: the wire is unchanged; `src/bindings.ts`
+  rides as D-034's export pin output (the doc mirror), named in the
+  Landing list; this entry is the record.
+- _P3-1 TAKEN_ — the pin comment's reachable-classes sentence read
+  as exhaustive; now "the two classes this pin drives … the
+  classified store errors travel the same one-line shape" (the
+  `projects_list` pin's phrasing).
+- _P3-2 TAKEN_ — the pin now asserts the `eunomia::projects` target
+  (a retarget mutant reddens), closing the family-wide gap for this
+  pin at zero cost.
+- _P3-3 TAKEN (record)_ — "Follow-ups: none" claimed too much:
+  D-121's dirty-service facade pair is still open (verified at
+  D-121's "Deliberate logging gap" paragraph and the stale
+  `dirty_recalc.rs` one); it is named above as follow-up (a). Both
+  out-of-zone files stay untouched.
+- _P3-4 RECORDED (zone)_ — the `project_target_path.rs` cross-
+  reference true-up is that file's owner's, not this card's zone;
+  recorded as follow-up (b) above.
+
+Checks re-run green after the fixes (all exit 0): `cargo fmt --all --
+--check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run` (the full battery), `cargo test --doc
+--workspace`, `pnpm format:check`. The fixes amended into the task's
+single commit.

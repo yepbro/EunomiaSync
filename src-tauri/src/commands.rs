@@ -3486,20 +3486,21 @@ impl ProjectGetResult {
 /// (D-051: reads journal nothing). Recovery mode answers the honest
 /// [`managed_db`] fallback.
 ///
-/// Deliberately NO §10 failure-log edge yet: `logging.rs` is a
-/// frozen zone (T-383) and the SEC-008 macros pin keeps the event
-/// macros out of every other source file, so the edge cannot land in
-/// this change — the recorded forced deviation (D-293 reading 6)
-/// with the follow-up to add `logging::project_get_failed` once the
-/// zone frees. Failures still answer the typed envelope; only the
-/// file-log line is missing.
+/// Failures reach the log with their §10 code
+/// ([`logging::project_get_failed`] — the wrapper's single
+/// `inspect_err`, so the in-transaction refusal rides the same edge
+/// as the executor's own failures; T-418 closed the D-293 reading-6
+/// deviation); a successful read is never journaled and logs nothing
+/// (reading is not an event — the `activity_list` rationale).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn project_get<R: Runtime>(
     app: AppHandle<R>,
     project_id: String,
 ) -> Result<ProjectGetResult, AppError> {
-    project_get_impl(app, project_id).await
+    project_get_impl(app, project_id)
+        .await
+        .inspect_err(logging::project_get_failed)
 }
 
 /// The body of [`project_get`] (the family's split shape): the
