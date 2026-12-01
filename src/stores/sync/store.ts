@@ -2,7 +2,9 @@
 // summary and the dirty list — the §7.10 Sync module's reads
 // (`sync_status`, `sync_last_result`), the `sync_run` call, and the
 // `sync://progress` + `state://dirty` subscriptions (§7.10, SYS-003,
-// DB-022, MAIN-024…031).
+// DB-022, MAIN-024…031), plus the `sync://close-confirmation` ask
+// (§9.4's closing paragraph; T-205/D-369) and its two answers
+// (`sync_confirm_exit` / nothing).
 //
 // The boundary rules (the 2026-11-26 architecture review, per the
 // T-153/T-154 precedents):
@@ -26,13 +28,16 @@
 //
 // The events seams: `src/ipc` serves commands only — one `ipc.events`
 // serving both backends is the facade task's recorded line (the
-// D-112 follow-up). This domain has TWO event sources, so the store
-// takes TWO seams as parameters (the T-153 idiom, one per source):
+// D-112 follow-up). This domain has THREE event sources, so the store
+// takes THREE seams as parameters (the T-153 idiom, one per source):
 // `SyncProgressEvents` (sync://progress — the mock bus's accessor
 // exists, no runtime source: the emitting backend is the Rust
-// pipeline's) and `DirtyEvents` (state://dirty — T-101's event is
+// pipeline's), `DirtyEvents` (state://dirty — T-101's event is
 // generated and registered but has no mock accessor yet, the T-261
-// card). The app passes the real-backend seams once the facade lands
+// card), and `CloseConfirmationEvents` (sync://close-confirmation —
+// the mock bus's accessor exists, no runtime source: the emitting
+// backend is the close interception, D-219; T-205/D-369). The app
+// passes the real-backend seams once the facade lands
 // `ipc.events`; the tests pass the mock bus's accessor and a hand-
 // rolled typed bus respectively. The store itself imports no bindings
 // and no mock module (the mock layer must stay out of the production
@@ -92,6 +97,7 @@ import { ipc } from '../../ipc'
 import type { AppErrorWire } from '../../ipc'
 import type {
   DirtyEventWire,
+  SyncCloseConfirmationEventWire,
   SyncLastResultWire,
   SyncProgressEventWire,
   SyncRunOutcomeWire,
@@ -125,6 +131,21 @@ export type SyncProgressEvents = {
  */
 export type DirtyEvents = {
   readonly onDirtyChange: (listener: (payload: DirtyEventWire) => void) => () => void
+}
+
+/**
+ * The `sync://close-confirmation` subscription (§9.4's closing
+ * paragraph; T-205/D-369) — the same minimal shape (the mock bus's
+ * accessor exists, no runtime source drives it: the emitting backend
+ * is the close interception, D-219). The payload is the UNIT `null`
+ * by design (D-219 point 2 — the dialog's content is static
+ * localization); it rides the signature for the wire shape and folds
+ * nothing.
+ */
+export type CloseConfirmationEvents = {
+  readonly onCloseConfirmation: (
+    listener: (payload: SyncCloseConfirmationEventWire) => void,
+  ) => () => void
 }
 
 /** The `sync_run` call's outcome, as the calling card consumes it. */
@@ -232,6 +253,22 @@ export const useSyncStore = defineStore('sync', () => {
    * installs nothing) and is additive: no existing fact changes.
    */
   const joinFailed = ref(false)
+
+  /**
+   * The `sync://close-confirmation` ask, folded from the store's third
+   * seam (§9.4's closing paragraph; T-205/D-369): the backend
+   * intercepted a close during a sync and the answer has not been given
+   * yet. Consumed by the answers, never by reads — no buffering, no
+   * generation gate (the ask is not state a `sync_status` snapshot can
+   * supersede; D-369 reading 1). Confirm clears it after
+   * `sync_confirm_exit` resolves; dismissing clears it and sends
+   * nothing; a second event while it stands is the idempotent no-op.
+   * The shell's ask watcher is `immediate` (D-369 reading 5, round-1
+   * P2-2): a fact folded before the shell's setup still opens the ask
+   * at mount, so THIS seam carries no subscribe-before-first-load
+   * order — the D-348 reading-5 order belongs to the diff seams alone.
+   */
+  const closeConfirmationPending = ref(false)
 
   /**
    * The dirty rows: the set joined with the projects store's columns,
@@ -475,6 +512,62 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
+  /** The close-confirmation subscription's unsubscribe handle; null while not watching. */
+  let closeConfirmationUnlisten: (() => void) | null = null
+
+  /**
+   * Folds one `sync://close-confirmation` ask into the pending fact.
+   * The unit payload carries nothing to fold (D-219 point 2) — its
+   * arrival IS the fact; a second ask while the fact stands is the
+   * idempotent no-op (the dialog owner's watcher re-shows nothing).
+   */
+  function applyCloseConfirmation(): void {
+    closeConfirmationPending.value = true
+  }
+
+  /**
+   * Subscribes the store to the close-confirmation ask through the
+   * given seam. A second call replaces the previous subscription (the
+   * old handle is stopped first — one listener at a time).
+   */
+  function watchCloseConfirmation(events: CloseConfirmationEvents): void {
+    stopCloseConfirmationWatching()
+    closeConfirmationUnlisten = events.onCloseConfirmation(() => applyCloseConfirmation())
+  }
+
+  /** Stops the close-confirmation subscription (idempotent). */
+  function stopCloseConfirmationWatching(): void {
+    if (closeConfirmationUnlisten !== null) {
+      closeConfirmationUnlisten()
+      closeConfirmationUnlisten = null
+    }
+  }
+
+  /**
+   * Answers the ask with the confirmed exit (§9.4: "The app finishes
+   * the current atomic write and then exits"): `sync_confirm_exit`
+   * sent, and the fact clears ONLY once the command resolves — the
+   * command's acceptance is the backend's wait-and-exit contract
+   * (D-219 point 3), the closing itself is the backend's. A rejection
+   * leaves the fact standing (the ask is unanswered): the wire's only
+   * `Err` is D-219's missing-state fallback — a wiring-bug class with
+   * no designed error surface, so the ask simply stays answerable.
+   * The rejection propagates to the caller.
+   */
+  async function confirmExit(): Promise<void> {
+    await ipc.commands.syncConfirmExit()
+    closeConfirmationPending.value = false
+  }
+
+  /**
+   * Answers the ask with the decline (§9.4's ask is about the exit;
+   * declining it continues the app): the fact clears and NOTHING is
+   * sent — no command, no cancellation, the run continues untouched.
+   */
+  function dismissCloseConfirmation(): void {
+    closeConfirmationPending.value = false
+  }
+
   /**
    * Runs a sync (§9.4 through `sync_run`): the whole pipeline behind
    * one command answer, folded back into the store's state.
@@ -627,9 +720,14 @@ export const useSyncStore = defineStore('sync', () => {
     dirtyRows,
     load,
     run,
+    closeConfirmationPending,
+    confirmExit,
+    dismissCloseConfirmation,
     watchProgress,
     stopProgressWatching,
     watchDirty,
     stopDirtyWatching,
+    watchCloseConfirmation,
+    stopCloseConfirmationWatching,
   }
 })

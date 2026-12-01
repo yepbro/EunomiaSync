@@ -53,6 +53,10 @@
     "emptyConfirmMessage": "The new content for {count} project is empty, but the file is not. Continuing overwrites the file with empty content; a backup copy is kept first. | The new content for {count} projects is empty, but their files are not. Continuing overwrites these files with empty content; a backup copy is kept first.",
     "emptyConfirmConfirm": "Sync anyway",
     "emptyConfirmCancel": "Cancel",
+    "closeConfirmTitle": "Exit while the sync is running",
+    "closeConfirmMessage": "A sync is running. The app finishes the current write and then exits — the run is left unfinished. Run the sync again after the next start to finish it.",
+    "closeConfirmConfirm": "Finish the write and exit",
+    "closeConfirmCancel": "Cancel",
     "close": "Close"
   }
 }

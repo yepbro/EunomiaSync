@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach, vi } from 'vitest'
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { mountApp, unmountAllAppShells } from './mount-app'
 import { ipc } from './ipc'
@@ -1375,6 +1375,178 @@ describe('App — the other §10 startup refusals (T-220)', () => {
     } finally {
       ipc.commands.appInfo = realInfo
       ipc.commands.projectsList = realList
+    }
+  })
+})
+
+// The close-during-sync ask (T-205, §9.4's closing paragraph, D-369):
+// the shell-local ConfirmDialog over the sync store's third seam. The
+// production subscription waits for the events facade (the D-112
+// follow-up), so these specs are the wiring the app will get: the
+// store watches the REAL mock bus accessor, the test emits what the
+// backend's interception emits. Mid-file imports: the describe-local
+// dependencies join their describe (the MatrixFrame pattern above).
+import { mockEventBus, mockEvents } from './ipc/mock/events'
+import { useSyncStore } from './stores/sync/store'
+
+describe('App — the close-during-sync ask (T-205, D-369)', () => {
+  const attached: VueWrapper[] = []
+  /** The test's own store — the afterEach stops its seam (the mock
+   * bus is a module singleton; a leaked listener would answer later
+   * describes' emissions). */
+  let syncStore: ReturnType<typeof useSyncStore> | undefined
+
+  beforeEach(() => {
+    // A tiny fixed world; the latch (`exitConfirmed`) is the
+    // acceptance oracle and MUST start false per test — the confirm
+    // test below sets it true through the mock command.
+    resetMockState({
+      seed: 205,
+      projects: 3,
+      instructions: 2,
+      headings: 0,
+      assignments: 2,
+      archivedProjects: 1,
+      variantsPerInstruction: 1,
+      exclusions: 0,
+    })
+  })
+
+  afterEach(() => {
+    syncStore?.stopCloseConfirmationWatching()
+    syncStore = undefined
+    // The spies (syncConfirmExit/syncCancel) must not outlive the
+    // describe: the mock commands object is a module singleton and the
+    // file sets no restoreMocks config (round-2 P3-3 — the file's own
+    // convention, App.spec's earlier batteries included).
+    vi.restoreAllMocks()
+    for (const shell of attached.splice(0)) shell.unmount()
+    // The store spec's net verbatim (round-1 P3-4): the bus is a
+    // module SINGLETON — a leaked listener must fail loudly here, not
+    // silently fold a dead store's fact into a later describe's emit.
+    expect(mockEventBus.listenerCount()).toBe(0)
+  })
+
+  /** A shell whose sync store watches the mock bus accessor. */
+  async function mountWithSeam(): Promise<VueWrapper> {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    syncStore = useSyncStore()
+    syncStore.watchCloseConfirmation({ onCloseConfirmation: mockEvents.syncCloseConfirmation.on })
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    return shell
+  }
+
+  it('the mock ask opens the shared renderer with the composed payload', async () => {
+    // The run is LIVE in this world: the trigger is the backend's ask,
+    // not the run state — a running sync alone opens nothing (the
+    // premise is exercised, not just commented — round-1 P3-5).
+    mockState().syncing = true
+    const shell = await mountWithSeam()
+    expect(shell.find('dialog.modal[open]').exists()).toBe(false)
+    mockEvents.syncCloseConfirmation.emit(null)
+    await flushPromises()
+    expect(syncStore?.closeConfirmationPending).toBe(true)
+    const ask = shell.get('dialog.modal[open]')
+    expect(ask.get('h2').text()).toBe('Exit while the sync is running')
+    expect(ask.get('.modal-text').text()).toContain('A sync is running')
+    const confirm = ask.get('button[value="confirm"]')
+    expect(confirm.text()).toBe('Finish the write and exit')
+    // The primary tone (D-369 reading 4 — confirming is the safe
+    // arm: the current write finishes before the exit).
+    expect(confirm.classes()).toContain('btn-primary')
+    expect(confirm.classes()).not.toContain('btn-danger')
+    expect(ask.get('button[value="cancel"]').text()).toBe('Cancel')
+  })
+
+  it('an ask folded before the shell mounts opens at mount (the immediate watcher)', async () => {
+    // The fact is the STORE's, the dialog is the SHELL's: the facade
+    // wiring (the D-348 reading-5 order — subscribe before the first
+    // load) or a remount can fold the ask BEFORE App's setup runs —
+    // the watcher must open it without a false→true change to fire
+    // (round-1 P2-2). Without `immediate` this mount-order window is
+    // lost for good: no later event recovers it (true→true is no
+    // change) while the backend keeps the close prevented.
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    syncStore = useSyncStore()
+    syncStore.watchCloseConfirmation({ onCloseConfirmation: mockEvents.syncCloseConfirmation.on })
+    mockEvents.syncCloseConfirmation.emit(null)
+    expect(syncStore.closeConfirmationPending).toBe(true)
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    await flushPromises()
+    expect(shell.find('dialog.modal[open]').exists()).toBe(true)
+    expect(shell.get('dialog.modal[open] h2').text()).toBe('Exit while the sync is running')
+  })
+
+  it('confirm answers through the store: sync_confirm_exit sent, the ask closes', async () => {
+    const shell = await mountWithSeam()
+    mockEvents.syncCloseConfirmation.emit(null)
+    await flushPromises()
+    expect(mockState().exitConfirmed).toBe(false)
+    await shell.get('button[value="confirm"]').trigger('click')
+    await flushPromises()
+    // The acceptance oracle is the mock latch: the command answered,
+    // so the backend owns the wait-and-exit (D-219 point 3 — the
+    // closing itself is not the frontend's to pin).
+    expect(mockState().exitConfirmed).toBe(true)
+    expect(syncStore?.closeConfirmationPending).toBe(false)
+    expect(shell.find('dialog.modal[open]').exists()).toBe(false)
+  })
+
+  it('cancel declines: nothing is sent and the run continues untouched', async () => {
+    const shell = await mountWithSeam()
+    mockEvents.syncCloseConfirmation.emit(null)
+    await flushPromises()
+    // Declining the ask is NOT cancelling the run (§9.4's ask is
+    // about the exit) — `sync_cancel` stays untouched beside
+    // `sync_confirm_exit` (round-1 P3-3; the mock's nothingToCancel
+    // no-op would otherwise hide the confusion).
+    const cancelSpy = vi.spyOn(ipc.commands, 'syncCancel')
+    await shell.get('button[value="cancel"]').trigger('click')
+    await flushPromises()
+    expect(mockState().exitConfirmed).toBe(false)
+    expect(syncStore?.closeConfirmationPending).toBe(false)
+    expect(shell.find('dialog.modal[open]').exists()).toBe(false)
+    expect(cancelSpy).not.toHaveBeenCalled()
+  })
+
+  it('Esc declines through the same arm (the BaseModal-owned close)', async () => {
+    const shell = await mountWithSeam()
+    mockEvents.syncCloseConfirmation.emit(null)
+    await flushPromises()
+    // The ConfirmDialog.spec pressKey idiom: a real keydown on the
+    // focused element, bubbling to BaseModal's document-level
+    // capture listener.
+    const target = document.activeElement ?? document.body
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(mockState().exitConfirmed).toBe(false)
+    expect(syncStore?.closeConfirmationPending).toBe(false)
+    expect(shell.find('dialog.modal[open]').exists()).toBe(false)
+  })
+
+  it('a rejected confirm leaves the ask standing: the dialog re-opens', async () => {
+    const shell = await mountWithSeam()
+    mockEvents.syncCloseConfirmation.emit(null)
+    await flushPromises()
+    const real = ipc.commands.syncConfirmExit
+    ipc.commands.syncConfirmExit = async () => {
+      throw new Error('wiring bug')
+    }
+    try {
+      await shell.get('button[value="confirm"]').trigger('click')
+      await flushPromises()
+      // The ask stands: the fact never fell, so the dialog re-opens
+      // answerable (D-369 reading 5 — retry or decline stay
+      // available; no error surface is designed for the wiring-bug
+      // class).
+      expect(syncStore?.closeConfirmationPending).toBe(true)
+      expect(shell.find('dialog.modal[open]').exists()).toBe(true)
+    } finally {
+      ipc.commands.syncConfirmExit = real
     }
   })
 })

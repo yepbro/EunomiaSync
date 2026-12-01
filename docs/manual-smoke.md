@@ -1425,23 +1425,27 @@ backend half is covered by the automated battery (the real-command
 cancel test in `ipc_tests.rs` pins the entry's shape); this line
 waits with the panel.
 
-**§9.4's "Closing the window during a sync" — the dialog half is the
-pending line (T-123).** The backend half is registered (the
-`sync://close-confirmation` ask, the `sync_confirm_exit` command, the
-write-in-flight wait and the exit); the CONFIRMATION DIALOG the ask
-triggers is the unlanded UI wave's (UI-010's pattern, spec §16). The
-manual check this scenario gains when the dialog lands: start a sync
-over a slow volume (or a large project), close the window mid-run —
-the close is intercepted and the dialog appears; confirm — the app
-exits only after the current project's file and its row are written
-(the run row becomes `interrupted` at the next startup, §9.4's
-recovery paragraph); cancel — the window stays and the run finishes.
-With no sync running, closing the window exits the app as usual (no
-dialog). Until the dialog exists this line is NOT exercisable
-end-to-end (the app exposes no dev-tools event hook —
-`window.__TAURI__` is not injected, `withGlobalTauri` is off), so the
-backend half stays covered by its automated battery and this line
-waits with the UI wave.
+**§9.4's "Closing the window during a sync" — the dialog half landed
+(T-205/D-369); the line stays pending end-to-end.** The backend half
+is registered (the `sync://close-confirmation` ask, the
+`sync_confirm_exit` command, the write-in-flight wait and the exit);
+the confirmation dialog is landed too — the shell's local
+ConfirmDialog (the primary tone; confirm sends `sync_confirm_exit`,
+cancel/Esc sends nothing) over the sync store's seam. The REAL-backend
+wiring of that seam waits for the events facade (the D-112 follow-up,
+the same line every event seam waits on), so the flow is still not
+exercisable end-to-end by hand (the app exposes no dev-tools event
+hook — `window.__TAURI__` is not injected, `withGlobalTauri` is off):
+the automated battery pins the behavior at the component level (the
+store seam's specs drive the mock bus accessor; App.spec opens the ask
+from the mock event and pins both answer arms). The manual check this
+scenario gains when the facade lands: start a sync over a slow volume
+(or a large project), close the window mid-run — the close is
+intercepted and the dialog appears; confirm — the app exits only after
+the current project's file and its row are written (the run row becomes
+`interrupted` at the next startup, §9.4's recovery paragraph); cancel —
+the window stays and the run finishes. With no sync running, closing
+the window exits the app as usual (no dialog).
 
 **Prepare.** Four projects, each assigned an instruction of its own
 (shared instructions would couple their dirty states): (a) a healthy

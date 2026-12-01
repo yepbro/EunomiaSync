@@ -143,9 +143,11 @@ import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
 import { useProjectsStore } from './stores/projects/store'
+import { useSyncStore } from './stores/sync/store'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
 import { useDialog } from './components/ui/useDialog'
+import type { ConfirmPayload, ConfirmResult } from './components/ui/ConfirmDialog.vue'
 import { useShortcuts } from './components/shell/useShortcuts'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
 import { matrixUiKey, reconcileSelectedTokens, useMatrixUi } from './stores/matrix/ui'
@@ -283,6 +285,69 @@ const openCreateInstruction = (): void => createDialog.show(undefined)
 // store on mount and applies every control change (D-317 reading 1).
 const settingsDialog = useDialog<void, AppSettingsResult>()
 const openSettings = (): void => settingsDialog.show(undefined)
+
+// The close-during-sync ask (T-205, §9.4's closing paragraph,
+// D-369): the shell-local owner (the posture above — the ask is a
+// window-level concern: the whole app exits). The TRIGGER is the sync
+// store's third seam's fact (`sync://close-confirmation`, the backend
+// interception's ask, D-219 — the production subscription waits for
+// the events facade like every seam, the D-112 follow-up); the
+// renderer is the shared ConfirmDialog (the D-352 idiom: the payload
+// composed from the sync catalog at show() time, the primary tone —
+// confirming is the safe arm, the current write finishes before the
+// exit). The result watcher answers through the store: 'confirm' →
+// `sync_confirm_exit` sent (the closing is the backend's), every
+// other verdict → the fact dismissed and NOTHING sent — the run
+// continues untouched.
+const syncStore = useSyncStore()
+const closeConfirmDialog = useDialog<ConfirmPayload, ConfirmResult>()
+
+function showCloseConfirm(): void {
+  closeConfirmDialog.show({
+    title: t('sync.closeConfirmTitle'),
+    message: t('sync.closeConfirmMessage'),
+    confirmLabel: t('sync.closeConfirmConfirm'),
+    cancelLabel: t('sync.closeConfirmCancel'),
+    tone: 'primary',
+  })
+}
+
+// The ask watcher: the store fact opening the ask. `immediate` is
+// load-bearing: the fact is the STORE's, the dialog is THIS shell's —
+// a fact already true at setup (the facade wiring landing before the
+// mount, a remount, HMR) must open the ask without a change to fire
+// the watcher, and no later event can recover it: true over true is
+// no change, so a second ask does not fire this watcher at all (the
+// `!open` guard is the defensive half for a false→true transition
+// arriving while the dialog is open — round-2 P3-2's mechanism note).
+watch(
+  () => syncStore.closeConfirmationPending,
+  (pending) => {
+    if (pending && !closeConfirmDialog.open) showCloseConfirm()
+  },
+  { immediate: true },
+)
+
+// The result watcher (the D-352 idiom; `null` is not a verdict —
+// show() resets it). The confirmed arm's rejection leaves the ask
+// standing and the dialog re-opens (the explicit re-show here — the
+// pending watcher cannot re-fire, the fact never changed): the wire's
+// only Err is D-219's missing-state fallback (a wiring-bug class, no
+// designed error surface), and the ask simply stays answerable
+// (retry or decline).
+watch(
+  () => closeConfirmDialog.result,
+  (verdict) => {
+    if (verdict === null) return
+    if (verdict === 'confirm') {
+      void syncStore.confirmExit().catch(() => {
+        if (syncStore.closeConfirmationPending && !closeConfirmDialog.open) showCloseConfirm()
+      })
+    } else {
+      syncStore.dismissCloseConfirmation()
+    }
+  },
+)
 
 // The §10 startup-refusal modes (T-219 the recovery, T-220 the
 // message pair): the startup probe's verdict, three DISJOINT arms —
@@ -721,6 +786,12 @@ watch(library, (rows) => {
     <ConfirmDialog v-if="addRootOffer.open" :dialog="addRootOffer" />
     <ConfirmDialog v-if="addDuplicateNotice.open" :dialog="addDuplicateNotice" />
     <RestoreProjectDialog v-if="addRestoreOffer.open" :dialog="addRestoreOffer" />
+
+    <!-- The close-during-sync ask (T-205, §9.4, D-369): the shell's
+         local window above; the ask opens from the sync store's fact
+         (the backend's sync://close-confirmation ask) and answers
+         through the store's two actions. -->
+    <ConfirmDialog v-if="closeConfirmDialog.open" :dialog="closeConfirmDialog" />
 
     <DevGallery v-if="DevGallery !== null" />
   </div>

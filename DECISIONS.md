@@ -59697,3 +59697,236 @@ DISPOSITIONS:
 Checks re-run green after the fixes (all exit 0): `pnpm lint`,
 `pnpm format:check`, `pnpm typecheck`, `pnpm test` (87 files, 2283
 passed). The fixes amended into the task's single commit.
+
+### D-369 — T-205: the close-during-sync ask lands on the shell — the sync store's third event seam folds the ask into one fact, the D-352 renderer ask composed from the sync catalog, the primary tone over the safe exit, and the production subscription staying with the facade's recorded line — 2026-11-30
+
+Sources: card T-205; docs/spec.md §9.4 ("Closing the window or
+exiting the app during a sync" — the paragraph the D-346 line
+widened); UI-010's pattern and NFR-021; src/bindings.ts (the
+`sync://close-confirmation` event, payload the unit `null`, and the
+`sync_confirm_exit` command answering `null`); D-219 (the backend
+half: the interception, the ask, the write-in-flight wait, the exit);
+D-348 (the store's event-seam idiom); D-352 (the shared renderer's
+ask flow and the result-watcher idiom); D-245 (the AboutUpdateCard
+install-confirm sibling); docs/manual-smoke.md S7's pending line;
+src/ipc/mock/commands.ts (`syncConfirmExit` records the latch — the
+mock contract) and src/ipc/mock/events.ts (`syncCloseConfirmation`
+accessor — no mock source drives it, the `sync://progress` posture).
+
+READINGS (rule 1):
+
+1. **The subscription is the sync store's THIRD event seam, the
+   D-348 idiom verbatim.** `CloseConfirmationEvents`
+   (`onCloseConfirmation`), `watchCloseConfirmation`/
+   `stopCloseConfirmationWatching` (replace-first, idempotent stop),
+   and the fold is ONE fact: `closeConfirmationPending` flips true.
+   No buffering and no generation gate, unlike the diff seams: the
+   ask is not state a read can supersede — no `sync_status` install
+   can answer "not asked" over it (the store's buffer exists because
+   a read's snapshot can bury an event's NEWER fact; here the event
+   creates the only fact there is), and the fact is consumed by its
+   answer, not reconciled by reads. The unit payload rides the
+   listener signature for the wire shape and folds nothing (D-219
+   point 2: the dialog's content is static localization; widening it
+   is that entry's own recorded follow-up).
+2. **The production subscription stays unwired, with every other
+   seam.** `src/ipc` serves commands only; one `ipc.events` bridging
+   both backends is the facade task's recorded line (the D-112
+   follow-up; D-298 6a; D-348 reading 5's stated order), and App.vue
+   must not import the bindings (D-003 — App.spec's own source scan).
+   Wiring a one-event facade now was declined: it would fragment the
+   facade's design across five event families and take the shape
+   decision away from the facade card. The card's done-when is the
+   mock-event component test, and the battery drives the REAL mock
+   bus accessor through the store seam exactly as the D-348 battery
+   does — the ask's observable behavior is pinned end-to-end at the
+   component level; only the transport differs from production.
+3. **The dialog is the shell's local owner (the T-149 owner rule —
+   the ActivityDialog/HelpDialog posture).** The ask is a window-
+   level concern — the whole app exits — not a panel fact; SyncPanel
+   is a parallel task's frozen zone besides. The renderer is the
+   shared ConfirmDialog through the D-352 idiom: the payload composed
+   from the sync catalog at show() time, the result watcher firing
+   `confirmExit()` on `'confirm'` and `dismissCloseConfirmation()`
+   on every other verdict. A bespoke dialog was declined (the
+   ONE-renderer ruling; the D-352 reading 1 argument applies
+   verbatim).
+4. **The tone is `primary`, not `danger` — the D-245 sibling's
+   ruling for an app-lifecycle confirm.** Confirming is the SAFE
+   arm: the current write finishes before the exit (§9.4's own
+   sentence; D-219's write-in-flight gate is the mechanism), no
+   stored data is destroyed, and NFR-021's destructive class does
+   not reach this dialog. The message states the honest consequence
+   and its boundary: the current write finishes, the REST of the run
+   is not performed (D-219's boundary (a) — a write starting after
+   the quiet observation races the exit, carried by §9.4's recovery
+   sweep at the next start), and a sync re-run finishes the rest.
+5. **The two answer arms, both pinned.** Confirm → `confirmExit()`
+   awaits `ipc.commands.syncConfirmExit()` and clears the fact ONLY
+   on success; on a rejection the ask STANDS and the dialog re-opens
+   (the result watcher's rejection arm re-shows the ask EXPLICITLY —
+   the pending watcher cannot re-fire, the fact never changed) — the
+   wire's only `Err` is D-219's missing-state fallback, a wiring-bug
+   class with no designed error surface; retry and decline stay
+   available, which is the honest response. Cancel/Esc →
+   `dismissCloseConfirmation()` clears the fact and sends NOTHING —
+   the run continues untouched (§9.4's ask is about the exit;
+   declining it continues the app). A second event while the ask
+   stands is the idempotent no-op — by Vue's change detection, not by
+   a guard: true over true fires the pending watcher never; the
+   `!open` guard is the defensive half for a false→true transition
+   arriving while the dialog is open (round-2 P3-2's mechanism
+   correction), and the open dialog is NOT replaced). A spurious confirm with no ask is the
+   backend's trust posture, not a frontend gate (D-219 reading 4 —
+   the UI adds none of its own). The ask watcher is `immediate`
+   (the round-1 P2-2): the fact is the store's, the dialog the
+   shell's — an ask folded before the shell's setup (the facade
+   wiring's subscribe-before-first-load order, D-348 reading 5; a
+   remount) must open at mount, and no later event can recover the
+   window (true→true is no change) while D-219 keeps the close
+   prevented.
+6. **Manual smoke: S7's pending line re-trued, and it STAYS pending
+   end-to-end (rule 11).** The dialog half is landed with this card;
+   the real-backend wiring rides the facade card (reading 2), so no
+   manual check can exercise the flow until that lands — the line
+   records exactly that, keeping the current paragraph's honesty
+   instead of claiming an exercisable check.
+
+SOLUTION: src/stores/sync/store.ts — the third seam (the type,
+watch/stop, the fold), the `closeConfirmationPending` fact, and the
+`confirmExit`/`dismissCloseConfirmation` actions; src/App.vue — the
+shell-local dialog owner, the payload composition, the ask watcher
+and the result watcher; src/locales/en/sync.json — the
+`closeConfirm*` keys; docs/manual-smoke.md — S7's pending line
+re-trued; DECISIONS.md — this entry. No frozen-zone file is touched:
+ConfirmDialog.vue serves the ask as-is (the renderer's payload
+contract already carries everything the ask needs), and SyncPanel.vue
+stays untouched.
+
+TESTING: 11 new tests (the sync store's spec ×5 — the fold battery
+(the ask flips the fact; a second ask is the idempotent no-op), the
+seam battery (replace-first and the no-ghost stop over the REAL mock
+bus accessor, with the file's afterEach empty-bus invariant as the
+net), the dismiss arm (the fact clears and `sync_confirm_exit` is
+NOT called — the spy), the confirm arm (the command once; the mock's
+`exitConfirmed` latch is the acceptance oracle — the closing itself
+is the backend's, D-219 point 3; the fact clears after), the
+rejection arm (the wire lie propagates and the fact stands); the
+shell's spec ×6 — the ask opens the shared renderer with the composed
+payload (title, the §9.4 message line, the labels, the PRIMARY tone
+pinned through the rendered class; the premise exercised with
+`mockState().syncing = true` — round-1 P3-5), the pre-mount fold pin
+(an ask folded before the shell's setup opens at mount through the
+`immediate` watcher — round-1 P2-2), the confirm arm through the real
+click (`exitConfirmed` true, the ask closed, the fact cleared), the
+cancel arm (nothing sent — `sync_confirm_exit` AND `sync_cancel`
+spied, round-1 P3-3 — the fact cleared), the Esc arm (BaseModal's
+owned close, the same decline), the rejected-confirm arm (the dialog
+re-opens answerable — D-369 reading 5's retry surface). The specs are the wiring the app
+will get: the store watches the REAL mock bus accessor (the
+production subscription waits for the events facade, reading 2), and
+the tests emit what the backend's interception emits.
+
+Falsification, mutation-verified (each mutation applied, its pins
+reddened, and the revert byte-clean — the whole-worktree diff's
+sha256 equal before and after every mutation cycle):
+breaking the subscription (`watchCloseConfirmation` keeping the stop
+but dropping the listener assignment) reddens the store fold/seam
+battery and the shell's ask battery (4+4); dropping confirmExit's
+fact-clear reddens the confirm pin directly (expected-true-to-be-
+false) and, through the afterEach bus-leak cascade (the failed test's
+stop never runs — the D-348 recorded amplification), flags the
+neighboring test; joining the decline arm into the sender (dismiss
+calling `sync_confirm_exit`) reddens the dismiss pin and the shell's
+cancel + Esc arms exactly; clearing the fact BEFORE the await reddens
+exactly the two rejection pins (the store's standing-fact pin and the
+shell's re-open pin); a no-op stop (dropping the handle without
+calling it) reddens the whole store battery through the empty-bus
+invariant plus its own no-ghost pin; confirming on every verdict
+(`verdict === 'confirm'` widened to `verdict !== null` — the exact
+careless refactor) reddens exactly the shell's cancel + Esc arms.
+
+Checks (all exit 0 unless noted): `pnpm lint` (3 pre-existing
+warnings in the T-179 frozen zone's MatrixCell.vue — not this card's
+files), `pnpm format:check` (one prettier rewrap of this card's
+seam-type line applied first), `pnpm typecheck`, `pnpm test` (87
+files, 2308 passed, `--maxWorkers=2`). One NON-BUG red in the first
+full run: the T-181 Show-hidden pin in App.spec (a foreign,
+pre-existing test this card never touched) timed out at its 5 s cap
+under window load and passed SOLO (4.57 s — at the cap's edge, the
+recorded T-380/T-214 timing-flake class); the whole App.spec file
+passed solo too (44/44), and the immediate full-suite re-run was
+green (2308/2308). Recorded here per the load-flake discipline; no
+test was changed for it.
+
+Review round 1. opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 3×P2, 6×P3 (report /tmp/opencode/reviews/t-205/round-1.md).
+The §9.4 division of labor, the seam idiom, the tone ruling, the
+frozen zones and the docs honesty verified clean. Dispositions (all
+TAKEN, amended into the task's single commit):
+
+- _P2-1 TAKEN_ — the store spec's header says THREE seams now and its
+  oracle list names the `exitConfirmed` latch and the command spies.
+- _P2-2 TAKEN_ — the ask watcher is `immediate` (the fact is the
+  store's, the dialog the shell's; a fact folded before the shell's
+  setup must open at mount, and no later event recovers the window —
+  true→true is no change). Reading 5 records the mechanism; the
+  fact's doc comment records that THIS seam carries no
+  subscribe-before-first-load order (the immediate watcher removes
+  it — the D-348 reading-5 order stays the diff seams'). A new shell
+  test pins the pre-mount fold, mutation-verified: dropping
+  `immediate` reddens exactly that test.
+- _P2-3 TAKEN_ — reading 5's two parentheticals now describe the
+  actual mechanism (the explicit re-show in the rejection arm; the
+  `!open` guard suppressing a second ask's re-show).
+- _P3-1 TAKEN_ — the rejection arm's re-show guards on
+  `!closeConfirmDialog.open` beside the fact, symmetric with the ask
+  watcher.
+- _P3-2 TAKEN_ — the message no longer hardens D-219 point 5's racy
+  boundary (a) into a promise: "the run is left unfinished" replaced
+  "the rest of the run is not performed".
+- _P3-3 TAKEN_ — both dismissal pins (the store's and the shell's)
+  spy `sync_cancel` too: declining the ask is not cancelling the run,
+  and the mock's `nothingToCancel` no-op must not hide the confusion.
+- _P3-4 TAKEN_ — the shell battery's afterEach pins the empty bus,
+  the store spec's net verbatim.
+- _P3-5 TAKEN_ — the ask test's pre-assertion now runs with
+  `mockState().syncing = true`: the "the trigger is the ask, not the
+  run state" premise is exercised, not commented.
+- _P3-6 TAKEN_ — the decorative toolbar assertion dropped (the
+  dialog/fact/latch pins already cover the decline arm's story).
+
+Checks re-run green after the fixes (all exit 0): `pnpm lint`,
+`pnpm format:check`, `pnpm typecheck`, `pnpm test` (87 files, 2309
+passed — the new pre-mount pin added).
+
+Review round 2. opencode-go/hy4-flash (the owner's model swap from
+the brief's hy4-flash-free; no fallback needed), ACCEPT WITH FIXES —
+0×P0, 0×P1, 0×P2, 3×P3 (report /tmp/opencode/reviews/t-205/round-2.md).
+All nine round-1 dispositions verified taken and correct; the §9.4
+contract, the seam idiom, the falsifiability and the frozen zones
+re-verified clean. Dispositions (all TAKEN, amended):
+
+- _P3-1 TAKEN_ — the TESTING head now says 11 tests / the shell's
+  spec ×6, and the list names the pre-mount pin, the syncing premise
+  and the double-spied cancel arm (the count had gone stale when the
+  round-1 fix added a test).
+- _P3-2 TAKEN_ — the second-event suppression is recorded as Vue's
+  change detection (true over true fires the watcher never), not the
+  `!open` guard — the guard is the defensive half for a false→true
+  transition arriving while the dialog is open (App.vue's watcher
+  comment and reading 5 both corrected; a refactor treating the
+  guard as load-bearing for idempotence would now be caught by the
+  record).
+- _P3-3 TAKEN_ — the shell battery's afterEach restores the spies
+  (the mock commands object is a module singleton, the file sets no
+  restoreMocks config; the file's own convention).
+
+Checks re-run after the fixes: `pnpm lint`, `pnpm format:check`,
+`pnpm typecheck` — exit 0. The full `pnpm test` under the window's
+`--maxWorkers=2` load reddened TWICE more on the SAME foreign T-181
+timing cap (App.spec:898 — pre-existing, untouched by this card; both
+solo runs green, 1 passed), and the `--maxWorkers=1` full run is
+green: exit 0, 87 files, 2309 passed — the worker contention itself
+was pushing the 5 s cap over (the run even finished faster at one
+worker). The flake's record above stands; no test was changed for it.

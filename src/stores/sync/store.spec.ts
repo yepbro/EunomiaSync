@@ -1,18 +1,24 @@
 // The sync store's unit spec (T-155; the card's done-when: "юнит-
 // тесты store на моках событий"). Vitest runs against the mock IPC
 // backend (vite.config.ts's env), so `ipc.commands` IS the mock here.
-// The TWO event seams are driven the way the store consumes them (the
-// T-153 idiom): `sync://progress` through the real mock bus's accessor
-// (the accessor exists, no runtime source emits — the audit's recorded
-// posture), `state://dirty` through a hand-rolled strictly-typed bus
-// over the SAME payload type (no mock accessor yet — the T-261 card;
-// the events module's own documented pattern for source-less events).
+// The THREE event seams are driven the way the store consumes them
+// (the T-153 idiom): `sync://progress` through the real mock bus's
+// accessor (the accessor exists, no runtime source emits — the
+// audit's recorded posture), `state://dirty` through a hand-rolled
+// strictly-typed bus over the SAME payload type (no mock accessor yet
+// — the T-261 card; the events module's own documented pattern for
+// source-less events), and `sync://close-confirmation` (T-205/D-369)
+// through the real mock bus's accessor (the accessor exists, no
+// runtime source: the emitting backend is the close interception,
+// D-219).
 //
 // The oracles: the mock world's rows and the run stand-in's memory
 // (the tests state the facts directly — the §5.7 posture), the wire
 // docs' fold contracts (absolute dirty verdicts; the D-25 gate's
-// already-terminal row; MAIN-027's success-only stamp rule), and the
-// mapper spec's already-pinned tables.
+// already-terminal row; MAIN-027's success-only stamp rule), the
+// mock's `exitConfirmed` latch and the command spies (the
+// close-confirmation arms), and the mapper spec's already-pinned
+// tables.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -468,6 +474,94 @@ describe('useSyncStore dirty folding (the state://dirty seam)', () => {
     store.stopDirtyWatching()
     dirty.emit({ changes: [{ project_id: 'x', dirty: true }] })
     expect(store.dirtyCount).toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// the sync://close-confirmation seam (the close-during-sync ask, T-205)
+// ---------------------------------------------------------------------------
+
+describe('useSyncStore close-confirmation folding (the sync://close-confirmation ask)', () => {
+  it('the ask folds into the pending fact; a second ask is the idempotent no-op', () => {
+    const store = useSyncStore()
+    expect(store.closeConfirmationPending).toBe(false)
+    store.watchCloseConfirmation({ onCloseConfirmation: mockEvents.syncCloseConfirmation.on })
+    mockEvents.syncCloseConfirmation.emit(null)
+    expect(store.closeConfirmationPending).toBe(true)
+    mockEvents.syncCloseConfirmation.emit(null)
+    expect(store.closeConfirmationPending).toBe(true)
+    store.stopCloseConfirmationWatching()
+  })
+
+  it('a second watch replaces the first (one listener), and stop leaves no ghost', () => {
+    const store = useSyncStore()
+    store.watchCloseConfirmation({ onCloseConfirmation: mockEvents.syncCloseConfirmation.on })
+    mockEvents.syncCloseConfirmation.emit(null)
+    expect(store.closeConfirmationPending).toBe(true)
+    store.dismissCloseConfirmation()
+    expect(store.closeConfirmationPending).toBe(false)
+    // The replacement: the new subscription answers (and the old
+    // handle was stopped first, or this emit would apply twice — the
+    // idempotent fold would hide a doubled listener, so the count
+    // assertion below is the load-bearing half).
+    store.watchCloseConfirmation({ onCloseConfirmation: mockEvents.syncCloseConfirmation.on })
+    mockEvents.syncCloseConfirmation.emit(null)
+    expect(store.closeConfirmationPending).toBe(true)
+    // The no-ghost half: after the stop NOTHING answers — the fact
+    // stays as the answers left it (false) over a fresh emit.
+    store.dismissCloseConfirmation()
+    store.stopCloseConfirmationWatching()
+    mockEvents.syncCloseConfirmation.emit(null)
+    expect(store.closeConfirmationPending).toBe(false)
+    // The doubled-listener half of the replace pin: with the store
+    // unsubscribed, a leak would keep this count above zero (the
+    // afterEach's empty-bus invariant is the file-wide net; this
+    // local count is the same fact pinned at the seam).
+    expect(mockEventBus.listenerCount()).toBe(0)
+  })
+
+  it('dismiss clears the fact and sends nothing', () => {
+    const store = useSyncStore()
+    store.watchCloseConfirmation({ onCloseConfirmation: mockEvents.syncCloseConfirmation.on })
+    mockEvents.syncCloseConfirmation.emit(null)
+    expect(store.closeConfirmationPending).toBe(true)
+    const confirmSpy = vi.spyOn(ipc.commands, 'syncConfirmExit')
+    // Declining the ask is NOT cancelling the run (§9.4's ask is
+    // about the exit): `sync_cancel` must stay untouched too — a
+    // plausible confusion the mock's `nothingToCancel` no-op would
+    // otherwise hide (round-1 P3-3).
+    const cancelSpy = vi.spyOn(ipc.commands, 'syncCancel')
+    store.dismissCloseConfirmation()
+    expect(store.closeConfirmationPending).toBe(false)
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(cancelSpy).not.toHaveBeenCalled()
+    store.stopCloseConfirmationWatching()
+  })
+
+  it('confirmExit answers the ask: sync_confirm_exit once, then the fact clears', async () => {
+    const store = useSyncStore()
+    store.watchCloseConfirmation({ onCloseConfirmation: mockEvents.syncCloseConfirmation.on })
+    mockEvents.syncCloseConfirmation.emit(null)
+    expect(mockState().exitConfirmed).toBe(false)
+    const confirmSpy = vi.spyOn(ipc.commands, 'syncConfirmExit')
+    await store.confirmExit()
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    // The mock latch IS the acceptance oracle: the command answered,
+    // so the backend owns the wait-and-exit (D-219 point 3 — the
+    // closing itself is not the frontend's to pin).
+    expect(mockState().exitConfirmed).toBe(true)
+    expect(store.closeConfirmationPending).toBe(false)
+    store.stopCloseConfirmationWatching()
+  })
+
+  it('a rejected confirm leaves the ask standing (the wiring-bug arm)', async () => {
+    const store = useSyncStore()
+    store.watchCloseConfirmation({ onCloseConfirmation: mockEvents.syncCloseConfirmation.on })
+    mockEvents.syncCloseConfirmation.emit(null)
+    vi.spyOn(ipc.commands, 'syncConfirmExit').mockRejectedValue(new Error('wiring bug'))
+    await expect(store.confirmExit()).rejects.toThrow('wiring bug')
+    expect(store.closeConfirmationPending).toBe(true)
+    store.stopCloseConfirmationWatching()
   })
 })
 
