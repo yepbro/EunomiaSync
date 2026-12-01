@@ -60052,6 +60052,423 @@ Checks re-run green after the fixes (all exit 0): `cargo fmt --all --
 --workspace`, `pnpm format:check`. The fixes amended into the task's
 single commit.
 
+### D-371 — T-401: NotifyBackend's same-path re-arm hardened as disarm-then-arm — notify 8.2.2's path-keyed cleanup can no longer kill the fresh descriptor — 2026-11-30
+
+Source: the owner's 2026-11-30 ruling on D-256's escalation — variants
+(i)+(ii): production hardening in this crate plus an upstream ticket.
+D-256 holds the full evidence (the race mechanism, the probe proof, the
+production exposure); this entry records only the design readings and
+the landing.
+
+Readings (written before the code, rule 1; every source claim re-verified
+against the installed registry sources — notify 8.2.2 and
+notify-debouncer-full 0.7.0, the versions `Cargo.lock` pins):
+
+1. **The hardening is disarm-then-arm inside `NotifyBackend::watch`, on
+   EVERY arm — direction (a) of D-256's fix list, taken to its closure.**
+   The race's precondition is a stale PATH-keyed entry in notify's
+   `watches` map at the moment the `AddWatch` message is processed
+   (inotify.rs:441-444 merges the old mask and sets `MASK_ADD` when
+   `watches.get(&path)` answers). The disarm — `Debouncer::unwatch`,
+   which reaches the same event-loop thread through the same FIFO
+   channel and blocks for its reply exactly as the arm does — runs
+   `remove_watch(path, ..)` (inotify.rs:475-503), which removes
+   `watches[path]` — the path's CURRENT entry — and that entry's own
+   `paths[wd]` mirror (the removal runs regardless of the
+   `inotify_rm_watch` EINVAL an already-kernel-invalidated descriptor
+   answers at :527-531 — the MAP cleanup is unconditional; the
+   non-recursive call does NOT sweep other descriptors' mirrors, the
+   recursive branch at :486-498 is gated off here — round 1 corrected
+   the earlier "unconditional mirror sweep" phrasing). The arm that
+   follows then finds NO entry: no `MASK_ADD` merge, a clean
+   `inotify_add_watch`, a fresh descriptor,
+   `paths[fresh_wd] = path`. The delayed `DELETE_SELF` of the dead
+   descriptor, whenever the event loop finally reads it, resolves
+   `paths.get(&old_wd)` → `None` → "inotify event with unknown
+   descriptor" → dropped (inotify.rs:222-228; in practice — the
+   kernel recycles a descriptor NUMBER only after wrapping its whole
+   space, per inotify(7) BUGS) — the dead event can no longer reach
+   the post-batch path-keyed cleanup (:379-383), so it has no fresh
+   descriptor to kill. The fix is ORDER-INVARIANT: if the
+   `DELETE_SELF` is processed BEFORE the disarm, it removes the stale
+   entry itself (the solo-run ordering — the fresh arm then adds
+   cleanly) and the disarm answers `WatchNotFound`, ignored; if AFTER,
+   the entry the disarm removed was the stale one and the dead
+   descriptor no longer resolves. Both orderings arm safely.
+2. **Why every arm, not only the same-path re-arms.** Telling a
+   same-path re-arm from a first arm requires knowing notify's internal
+   map state, which the `WatchBackend` seam cannot see; a never-armed
+   path costs one ignored `WatchNotFound` round-trip (the same shape
+   `TargetWatcher::set_files`'s leaving-set loop already tolerates by
+   contract). Unconditionality is also the SECOND-ORDER closure: D-256's
+   kill chain needs the arm to merge with a stale entry (`MASK_ADD`)
+   while a dead descriptor still mirrors the path in `paths`; if every
+   arm is preceded by a disarm that removes the current entry and its
+   mirror, no arm can ever merge, so the poisoned precondition cannot
+   arise in the first place — including the twice-raced shape (a first
+   raced arm leaving `paths[old_wd]` stale while `watches[path]` holds a
+   fresh entry, a second arm racing the still-queued `DELETE_SELF`),
+   which a re-arm-only disarm would leave open.
+3. **Direction (b) — probe-verification — is declined, on evidence.**
+   The probe itself is constructible without side effects (an
+   open+close of the watched directory generates `Access` events
+   `classify_event` already drops, so no outward event and no
+   `Backend`→re-check→`set_files` feedback loop — which also means
+   the probe's echo is observable only through INTERNAL plumbing
+   beside the classifier, never through the delivered stream;
+   round 1 tightened this phrasing), but the VERDICT is
+   timing-based: an echo that has not arrived within a window cannot
+   distinguish "the watch was killed" from "the event loop is slow"
+   — the exact ambiguity this task exists to remove. A false verdict
+   on a healthy-but-slow watch would drop liveness and phantom-gap the
+   seam (`unwatched_files` lying about a delivering watch — the mirror
+   image of D-139's phantom); a retry loop can re-race the same
+   still-queued kernel event, so a bounded retry is a coin flip, not a
+   closure. The cost is also real: the echo's verdict window waits out
+   the debounce period (300 ms in production) per directory per pass,
+   inside `set_files`. The deterministic disarm-then-arm makes the probe's
+   question — "did the arm survive?" — unnecessary: the arm cannot be
+   killed by construction.
+4. **The disarm sits between the stat pre-check and the debouncer arm.**
+   A refused stat (`Gone`) returns without disarming: no arm follows,
+   so there is nothing to protect — notify's own cleanup consumes the
+   stale entry when the queued `DELETE_SELF` is processed (the
+   solo-run ordering), and if the directory later returns, the next
+   pass's disarm removes whatever entry stands there before arming. An
+   unproven stat falls through to the disarm+arm pair, as today.
+5. **The debouncer's own bookkeeping stays consistent (verified,
+   notify-debouncer-full 0.7.0 `src/lib.rs:600-614`).**
+   `Debouncer::watch` is `watcher.watch` (synchronous, the `Result`
+   passes through untouched) plus `add_root` (roots + file-id cache);
+   `Debouncer::unwatch` is `watcher.unwatch` plus `remove_root`. For
+   an entry the watcher still holds, `unwatch` answers `Ok` and
+   `remove_root` runs — roots and cache are removed and re-added
+   around the pair, consistent. For the already-removed entry
+   (`WatchNotFound`), `remove_root` does not run — but that state
+   (roots/cache naming a path the watcher forgot) is exactly what the
+   PRE-fix heal left behind, so no new divergence is introduced.
+   `roots` is bookkeeping only (the rescan walk at lib.rs:283 and the
+   `recursive_mode` lookup at :346) — never consulted for delivery —
+   and the transient root-removal of prefix-descendant directories
+   (`remove_root`'s `starts_with` retain, lib.rs:595) is healed by each
+   wanted directory's own arm later in the SAME pass: every wanted
+   directory is armed every pass, which is the standing convergence
+   contract.
+6. **Cost and budget posture.** One extra synchronous round-trip and
+   one `inotify_rm_watch` syscall per directory per pass; the passes
+   are rare (startup, the SYS-010 rescan, a sync finish, a project
+   mutation — D-256's production-exposure census). The watch budget is
+   not worsened: remove-before-add frees the old watch before the new
+   one allocates, so the live count never grows past what a plain
+   re-arm held, and the watches-limit posture (rule 3 of the
+   classification: a limit refusal of a converged directory proves the
+   watch lost) is unchanged — the disarm cannot make `MaxFilesWatch`
+   MORE likely, only less (the kernel frees before it allocates).
+
+Solution: `NotifyBackend::watch` gains the disarm — one line
+(`let _ = self.debouncer.unwatch(dir);`, round-2: gated to Linux,
+the inotify platform) between the stat pre-check
+and the debouncer arm, with the mechanism documented at the call site
+(the source citations above). At the INITIAL landing nothing else
+changed shape — `TargetWatcher::set_files`'s convergence, the
+liveness evidence reading, and the `WatchBackend` contract were
+untouched (the trait contract's "arming an already-armed directory
+must behave like arming it fresh" became implemented literally by
+the production arm, and the seam's test fakes were already literal
+about it). Round 1's P1 then deliberately changed TWO of those
+three: the liveness rule reads `WatchRefused::proves_dead` (the
+disarm's conclusive evidence), and the trait contract gained the
+disarmed-refusal marking requirement (plus the `arm_refusal`
+helper). The convergence's shape itself is unchanged.
+The module docs, the `NotifyBackend` struct doc, and the test file's
+battery overview are re-truthed to the new semantics (rule 11).
+
+Tests (added to `crates/eunomia-fs/tests/watcher.rs`, beside the pin;
+the pin `a_recreated_directory_is_re_armed_by_the_next_set` is
+byte-identical to base — the owner's standing prohibition):
+
+- `a_sibling_directory_keeps_delivering_through_the_hardened_re_arm`
+  — the collateral guard: a re-arm pass now disarms and re-arms EVERY
+  wanted directory, the untouched sibling's live watch included. Two
+  directories, one deleted and recreated, one untouched; the re-arm
+  pass converges both (`watched_files` answers both), and edits in
+  BOTH deliver. A disarm that lost a live watch (or an arm that could
+  not restore one) reddens here deterministically — the regression
+  risk the hardening itself introduces.
+- `a_recreated_directory_is_healed_by_every_consecutive_pass` — the
+  repetition pin: two delete-recreate cycles, each healed by its own
+  `set_files` pass and each proven by a delivery. The hardening is
+  the standing shape of every re-arm, not a one-shot repair; the
+  second cycle also doubles the race exposure under the loaded
+  protocol.
+- `the_hardened_re_arm_is_silent_at_the_seam` — the no-noise pin: the
+  deletion's own deliveries are flushed first, the recreate write
+  happens while no kernel watch is live (the deletion ended it), so
+  the quiet window after the re-arm observes ONLY the disarm/arm
+  pair — nothing of the bookkeeping may reach the consumer (a stray
+  Remove, a synthetic Changed, or a Backend signal would all fail
+  `assert_quiet`/`events_within`'s panic-on-Backend). This is the
+  card's probe constraint generalized: the hardening itself must
+  not leak events. (Round 1 falsified the earlier claim that the
+  declined probe "would have failed by construction" here — the
+  probe's access events are classified away, so it would NOT leak;
+  the decline's reasons are reading 3's, and the flush discipline
+  below supersedes this paragraph's "flushed first" phrasing.)
+
+Upstream: notify-rs/notify issue
+https://github.com/notify-rs/notify/issues/1124 — the mechanism with
+the file:line citations re-verified against the installed 8.2.2
+sources, the load-shaped reproduction (4-of-13 under load, solo
+green), D-256's probe evidence, a note that 9.0.0 still carries the
+ingredients (`src/inotify.rs:1221-1225` the mask merge over an
+existing path entry, `:1494-1523` the path-keyed maps with mirrors)
+— retracted by the round-1 finding below (9.0.0's cleanup is
+descriptor-keyed; the corrective comment is on the issue) —
+three suggested fix directions, and the workaround this task ships.
+The link goes to the task card's comment via the orchestrator (the
+board is the main session's; this executor reports it).
+
+Checks (the INITIAL landing's tree — pre-round-1; superseded by the
+"Checks after the round-1 fixes" and "Checks after the round-2
+fixes" paragraphs below; synchronous, exit-code gated,
+`CARGO_BUILD_JOBS=2`): `cargo fmt --all -- --check` exit 0;
+`cargo clippy --workspace --all-targets -- -D warnings` exit 0;
+`cargo nextest run --no-fail-fast --test-threads=4` exit 0 (2283
+tests, the watcher suite 23/23 inside it); `cargo test --doc
+--workspace` exit 0 (88+12 doc tests, D-195); `pnpm format:check`
+exit 0. The D-256 protocol: the watcher suite under synthetic CPU
+load (6 busy-loop hogs atop the machine's standing parallel-window
+load) three consecutive runs, all 23/23 green; plus three further
+runs under a parallel-build churn load (a workspace rebuild in a
+separate target dir beside the suite — D-256's own load family),
+23/23 green. Power-check honesty: the same two loads were also run
+against the BASE tree (6 hog-load runs, 3 build-churn runs) and did
+NOT reproduce D-256's red today — the race's firing is
+load-profile-sensitive (D-256's own rate was 4-of-13, stochastic),
+so the loaded greens here demonstrate stability and no regression,
+while the fault's existence rests on D-256's recorded evidence and
+the fix's correctness rests on the order-invariance above, which is
+load-independent. Solo: the suite is 23/23 green.
+
+Review round 1 (deepseek-v4.1-flash, 10 findings: P1 1, P2 5, P3 4)
+— all taken, one scope-ruled exception inside a finding:
+
+1. **P1 — the disarm made an `Other` re-arm refusal PHANTOM (fixed,
+   the round's blocking finding).** Pre-fix, an `Other`-class arm
+   refusal left the old kernel watch delivering (a `MASK_ADD` add
+   that fails changes nothing), so carrying a converged entry's
+   liveness through it was honest; post-fix, the disarm REMOVES the
+   watch first, so an arm-time `Other` refusal (reachable: the stat
+   pre-check passes — stat needs no read on the target — while
+   `inotify_add_watch` requires read: a mid-session `chmod` away of
+   the read permission) answers a watch that cannot exist, and
+   carrying liveness would report exactly the phantom class D-256
+   exists to remove, through the disarm's own door. The fix keeps
+   the two evidence axes separate: `WatchRefused` gains a
+   `disarmed` marking (`WatchRefused::disarmed`, set by the
+   production arm on the inotify platform; read via
+   `WatchRefused::proves_dead`) — conclusive whatever the class —
+   while the CLASS stays what it is (the seam's `unwatched_kinds`
+   phrasing axis is untouched: an arm-time permission refusal still
+   answers `Other`, the honest catch-all). A fourth enum variant
+   was considered and declined: `WatchRefusalKind` is matched
+   exhaustively in `src-tauri/src/file_watch.rs` and mapped onto
+   wire classes the frontend phrases — a variant would expand this
+   task's zone into the app layer for no phrasing gain (the kind
+   axis has nothing new to say; only the evidence does). New pins:
+   the back-to-back contrast
+   (`a_disarmed_other_refusal_is_conclusive_where_a_plain_one_
+carries_liveness` — the plain half also guards against the
+   over-eager fix) and the production mapping end to end
+   (`an_arm_permission_failure_after_the_disarm_reports_the_gap_
+not_a_phantom`, linux-gated: the chmod shape; the permission's
+   return heals). Mutation-checked: reverting the evidence rule to
+   the kind-only form reddens both.
+2. **P2 — "unconditional mirror sweep" overclaim (fixed, the
+   wording).** The unwatch's `remove_watch(path, false)` removes the
+   CURRENT entry and ITS mirror only — the recursive sweep
+   (`:486-498`) is gated on `is_recursive || remove_recursive`,
+   both false here. The twice-raced shape's closure is
+   UNREACHABILITY, not a sweep: that state needs an arm that took
+   the MASK_ADD replacing `Ok` arm (`:461-468`, which leaves the
+   old mirror behind), and with every arm disarmed first no arm can
+   take it. The call-site comment and reading 1 above are reworded
+   to say exactly that.
+3. **P2 — the declined probe direction was described two
+   contradictory ways (fixed).** Reading 3's claim "the probe's
+   access events are dropped by the classifier" is true and
+   therefore the silent-seam test's old comment ("the probe would
+   have failed exactly here by construction") was FALSE — the probe
+   would not leak at the seam. The decline's real reasons, now the
+   record's only ones: the echo is observable only through internal
+   plumbing (the classifier drops access events by design), the
+   verdict is timing-based (slow-vs-dead ambiguity — the exact
+   flakiness this task removes), a false verdict phantom-gaps a
+   delivering watch, a retry re-races the queued kernel event, and
+   the wait costs a debounce window per directory per pass inside
+   `set_files`.
+4. **P2 — the "kernel never refuses a live watch's re-arm / updates
+   the mark without allocating" premise (fixed in src docs;
+   declined in test comments).** The premise describes notify's
+   plain `MASK_ADD` re-arm and stays true of it, but the production
+   arm no longer performs plain re-arms — post-disarm every arm
+   ALLOCATES, and a limit refusal is conclusive by the disarm, not
+   by the kernel's merge semantics. The `Limit`/`Other` kind docs,
+   the trait contract and `set_files`' doc now state both worlds;
+   the liveness battery's two fake-backend comments still describe
+   the NON-disarming backend they model (accurate for the seam's
+   contract) and are left byte-identical — the card's additions-only
+   rule for the test file outranks comment polish there; this entry
+   is the record of the distinction.
+5. **P2 — the upstream ticket's 9.0.0 note invited a false
+   investigation (fixed, upstream and here).** Re-derived against
+   the 9.0.0 sources: its `DELETE_SELF` cleanup is descriptor-keyed
+   (`queue_watch_removal(path, Some(&event.wd), …)`,
+   `src/inotify.rs:783-789`; the match check at `:353-366`) and
+   `insert_watch` forgets the replaced descriptor's mirror
+   (`:1491-1512`) — both links of the kill chain are closed, so
+   9.0.0 does not appear affected. A corrective comment was posted
+   on notify-rs/notify#1124 (issuecomment-7301536408) and the
+   Upstream paragraph's mention above stands corrected by this
+   paragraph.
+6. **P2 — "all on the final tree" vs the hog-run timestamps
+   (fixed by re-running).** The original three hog-load runs
+   predated the last file mtimes (a stash round-trip of identical
+   content); the protocol was re-run on the final tree after the
+   round-1 fixes: three consecutive hog-load runs, 25/25 each —
+   and after the round-2 fixes below, BOTH load families were
+   re-run on the round-2 final tree (three hog-load and three
+   build-churn runs, 25/25 each).
+7. **P3 — the cost analysis omitted the delivery-loss surfaces
+   (fixed).** Recorded now: the sub-millisecond unwatched window
+   per directory per pass, and the drop of the disarmed
+   descriptor's already-queued unread kernel events
+   (unknown-descriptor noise) — both healed by the full pass's own
+   re-read of every wanted file (the caller arms, then re-reads).
+8. **P3 — the silent-seam test's fixed flush could misattribute a
+   slow deletion delivery (fixed, and the premise falsified).** The
+   reviewer's concern assumed a deletion delivery exists to be
+   late; a throwaway probe (run, then deleted before the commit)
+   proved `remove_dir_all` of a watched directory delivers NOTHING:
+   notify-debouncer-full 0.7's `push_remove_event` cancels the
+   pending CHILD queues when the directory's own remove arrives
+   (`src/lib.rs:496`, `queues.retain(!p.starts_with(path) ||
+p == path)`) — the file's Remove never expires — and the
+   directory's own Remove is name-filtered (its parent is not a
+   watched name). The first attempt to await the file's Removed
+   event reddened at the 60 s deadline with an empty channel, which
+   is how the fact was found; the test keeps the windowed flush as
+   a belt for the residual tick-boundary race (the microseconds
+   where the child's remove expires before the directory's own
+   arrives) and documents the cancellation with the source
+   citation. This is a NEW seam fact for the record — the D-227
+   window-separation knowledge extended: a DIRECTORY delete cancels
+   its children's removes outright, it does not deliver them.
+9. **P3 — "resolves to an unknown descriptor" is stronger than the
+   kernel formally gives (fixed, the caveat).** inotify(7) BUGS
+   documents descriptor-number recycling with pending unread
+   events (practically unreachable — the kernel reuses a number
+   only after wrapping the descriptor space); the call-site comment
+   now states the practical guarantee with that caveat instead of
+   claiming an unconditional one.
+10. **P3 — the disarm was unconditional across platforms while its
+    rationale is inotify-only (fixed, gated).** The disarm is now
+    `#[cfg(target_os = "linux")]`: the diagnosed race is notify's
+    inotify path-keyed cleanup, while re-watching on FSEvents or
+    Windows churns a per-path stream per pass (an FSEvents history
+    reset, a `ReadDirectoryChangesW` close/re-open) for no
+    diagnosed gain. The non-linux platforms keep the pre-fix plain
+    re-arm — byte-identical behavior with its CI-proven history —
+    and with it the class-based evidence rule (`arm_refusal` marks
+    refusals disarmed only where the disarm ran). Rule 3's shape:
+    the platform fact lives behind the gate.
+
+Checks after the round-1 fixes (all on the final tree, synchronous,
+exit-code gated, `CARGO_BUILD_JOBS=2`): `cargo fmt --all --
+--check` exit 0; `cargo clippy --workspace --all-targets --
+-D warnings` exit 0; `cargo nextest run --no-fail-fast
+--test-threads=4` exit 0; `cargo test --doc --workspace` exit 0
+(D-195); `pnpm format:check` exit 0; the watcher suite 25/25 solo,
+and the D-256 protocol re-run on this final tree — three
+consecutive hog-load runs 25/25 (plus the earlier three build-churn
+runs on the pre-round-1 tree, 23/23, superseded by these). The
+upstream ticket's corrective comment is issuecomment-7301536408 on
+notify-rs/notify#1124.
+
+Review round 2 (hy4-flash — the owner's 2026-11-30 model swap for
+this round; 8 findings: P2 4, P3 4 — no code-semantics findings)
+— all taken:
+
+1. **P2 — the Tests paragraph still carried round 1's falsified
+   probe premise ("would have failed by construction").** The test
+   comment was fixed in round 1 but the record's own bullet was not;
+   reworded, with an explicit supersession pointer.
+2. **P2 — the Solution paragraph's "nothing else changes shape"
+   claim** was false for the amended commit (the P1 fix changed the
+   liveness rule's reader and the trait contract). Reworded: the
+   initial landing's claim stands as history, and the round-1 P1's
+   two deliberate changes are named.
+3. **P2 — "the build-churn family was re-run" had no supporting
+   run.** Fixed by actually re-running: after the round-2 fixes,
+   BOTH load families ran on the round-2 final tree — three
+   hog-load runs and three build-churn runs, 25/25 each (the logs:
+   r2-hogload-run-1..3, r2-buildload-run-1..3).
+4. **P2 — `unwatched_kinds`' doc called `Other` "non-evidential"
+   unqualified.** After the P1 fix an `Other` gap can be conclusive
+   (the disarmed arm refusal the linux chmod pin asserts); the doc
+   now lists all three honest meanings of the class.
+5. **P3 — the first Checks paragraph's numbers described the
+   pre-round-1 tree** (2283/23 vs the final 2285/25): relabeled as
+   the initial landing's checks; the "Solution section's mention"
+   misnomer (the 9.0.0 note lives in the Upstream paragraph)
+   corrected, and the Upstream paragraph now carries the retraction
+   inline.
+6. **P3 — four docs still treated the class as the whole liveness
+   evidence, and the call-site's "already-queued, unread kernel
+   events drop" was stronger than the code.** The docs now name
+   `WatchRefused::proves_dead` as the liveness axis; the event claim
+   is narrowed to what the disarm actually guarantees (events the
+   loop reads AFTER the disarm drop; those read before it still
+   resolve through the old mirror and deliver — the disarm is not
+   an event barrier).
+7. **P3 — "on the inotify platform" vs the `linux` cfg** (notify
+   also selects inotify on Android, which this repo does not
+   target): the prose now says Linux, the platform whose
+   `RecommendedWatcher` is the inotify backend.
+8. **P3 — the round-1 decline of the test-comment restatement.** The
+   round-2 model judged the decline sound (the comments accurately
+   describe the non-disarming `LimitBackend` they model) and
+   proposed a within-card alternative: PURELY ADDITIVE notes at the
+   two sites, keeping the test-file diff additions-only and the pin
+   byte-identical. Taken: two inserted comment blocks (the battery
+   reader can no longer generalize the fake's kernel premise to the
+   production arm). A one-line revert if the owner reads the
+   additions-only rule stricter than "no modified or removed
+   lines".
+
+Checks after the round-2 fixes (the final tree — the amended commit
+below; synchronous, exit-code gated, `CARGO_BUILD_JOBS=2`):
+`cargo fmt --all -- --check` exit 0; `cargo clippy --workspace
+--all-targets -- -D warnings` exit 0; `cargo nextest run
+--no-fail-fast --test-threads=4` exit 0 — 2285/2285, with one
+honest environmental note: the FIRST full-suite run after the
+round-2 edits went red on `startup_tests::startup_on_set_l_fits_
+the_ci_budget_bound` and `startup_rss_on_set_l_fits_the_memory_
+budget` ("set L generation took 115.34 s" at machine load average
+25 — the parallel window's other executors; those two tests are
+src-tauri budget tests outside this task's zone and unrelated to
+the watcher). Both re-ran green solo (49 s each, inside their
+budgets), and the full suite re-ran green at the window's standing
+load (2285/2285 at load ~11-16). `cargo test --doc --workspace`
+exit 0 (88+12, D-195); `pnpm format:check` exit 0. The watcher
+suite 25/25 solo; the D-256 load protocol on THIS final tree: three
+hog-load runs 25/25 and three build-churn runs 25/25. Mutation
+checks re-affirmed for the P1 pins during round 1 (the kind-only
+rule reddens both new pins; the carried-liveness half pins the
+over-eager direction).
+
+> > > >
+
 ### D-372 — T-420: UI-003's unsaved-changes confirmation extends to the variant switch — the user's row choice asks over a dirty draft (the same UnsavedChanges dialog, the target captured at ask time), the programmatic switches stay unguarded, and Keep returns the focus to the text field — the owner's refinement of D-296's close-only literal — 2026-11-30
 
 The card (the DRAFT 2026-11-30 triage; the follow-up D-296's round-1

@@ -28,6 +28,26 @@
 //! (`unwatched_kinds`, D-155) is pinned beside it: every gap
 //! answers the refusal class that explains it — the data the
 //! SYS-010 warning line and non-blocking notice consume.
+//!
+//! The re-arm hardening battery (T-401, D-371) sits beside the
+//! re-arm pin: the production arm is disarm-then-arm now (on Linux
+//! — the inotify platform), so a re-arm pass disarms and re-arms
+//! EVERY
+//! wanted directory — the untouched sibling's live watch must
+//! survive that pair and keep delivering (the collateral guard of
+//! the hardening itself), the healing must hold over consecutive
+//! delete-recreate cycles (each cycle its own arm), and the
+//! disarm/arm mechanics must stay silent at the seam (nothing of
+//! the bookkeeping may reach the consumer). The race the hardening
+//! closes needs the load protocol (D-256) to fire; these pins hold
+//! the hardening's deterministic consequences — the shape every
+//! loaded run leans on. The evidence battery beside those (the
+//! round-1 P1 fix): a refusal the backend marked disarmed is
+//! conclusive whatever its class — the disarmed `Other` refusal
+//! stops a converged entry counting while the plain one carries
+//! liveness (the back-to-back pin), and the real backend's
+//! arm-time permission refusal (the linux chmod shape) reports the
+//! gap instead of a phantom and heals when the permission returns.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -542,6 +562,294 @@ fn a_recreated_directory_is_re_armed_by_the_next_set() {
     });
 }
 
+#[test]
+#[cfg(not(target_os = "macos"))] // FSEvents latency on virtualized CI runners: events observed never arriving (CI 45006557685); the fake-backend seam tests below still run everywhere, and local macOS runs can lift the gate
+fn a_sibling_directory_keeps_delivering_through_the_hardened_re_arm() {
+    // D-371's collateral guard: the production arm is disarm-then-arm
+    // now, so a re-arm pass disarms and re-arms EVERY wanted
+    // directory — the untouched sibling's LIVE watch included. A
+    // disarm that lost the watch, or an arm that could not restore
+    // one, surfaces exactly here: the sibling's edit after the
+    // re-arm pass would stop delivering while the map still claims
+    // it. Both halves asserted: the deleted-and-recreated directory
+    // delivers through its healed watch, the sibling delivers
+    // through its disarmed-and-re-armed live one, and the converged
+    // set answers both — the seam's truth beside the delivery's.
+    let temp = tempfile::tempdir().expect("creating a temp directory must work");
+    let alpha_dir = temp.path().join("alpha");
+    let alpha = alpha_dir.join("AGENTS.md");
+    let beta_dir = temp.path().join("beta");
+    let beta = beta_dir.join("AGENTS.md");
+    write(&alpha, "one");
+    write(&beta, "one");
+    let both = vec![alpha.clone(), beta.clone()];
+    let (mut watcher, receiver) = watcher();
+    watcher.set_files(&both);
+    assert_eq!(watcher.watched_files(), set_of(&both));
+
+    std::fs::remove_dir_all(&alpha_dir).expect("removing the directory must work");
+    write(&alpha, "recreated"); // a NEW inode for the alpha root
+    watcher.set_files(&both); // the hardened re-arm: disarm+arm BOTH
+    assert_eq!(
+        watcher.watched_files(),
+        set_of(&both),
+        "the re-arm pass converges the healed and the untouched directory alike"
+    );
+    write(&alpha, "an edit the healed watch must see");
+    write(&beta, "an edit the re-armed live watch must see");
+    expect_event(&receiver, DELIVERY_DEADLINE, |event| {
+        *event == WatchEvent::Changed(alpha.clone())
+    });
+    expect_event(&receiver, DELIVERY_DEADLINE, |event| {
+        *event == WatchEvent::Changed(beta.clone())
+    });
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))] // FSEvents latency on virtualized CI runners: events observed never arriving (CI 45006557685); the fake-backend seam tests below still run everywhere, and local macOS runs can lift the gate
+fn a_recreated_directory_is_healed_by_every_consecutive_pass() {
+    // D-371's repetition pin: the hardening is not a one-shot repair
+    // but the standing shape of every re-arm — two delete-recreate
+    // cycles, each healed by its own set_files pass and each proven
+    // by a delivery through the freshly armed watch. A disarm-then-
+    // arm that only survives its first cycle (a poisoned entry the
+    // second pass cannot clear) would fail the second expect_event.
+    // Under the D-256 load protocol each cycle is also an
+    // independent exposure of the race the hardening closes.
+    let temp = tempfile::tempdir().expect("creating a temp directory must work");
+    let dir = temp.path().join("root");
+    let target = dir.join("AGENTS.md");
+    write(&target, "one");
+    let (mut watcher, receiver) = watcher();
+    watcher.set_files(&one_file(&target));
+    assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
+
+    std::fs::remove_dir_all(&dir).expect("removing the directory must work");
+    write(&target, "recreated once");
+    watcher.set_files(&one_file(&target));
+    write(&target, "an edit the first healed watch must see");
+    expect_event(&receiver, DELIVERY_DEADLINE, |event| {
+        *event == WatchEvent::Changed(target.clone())
+    });
+
+    std::fs::remove_dir_all(&dir).expect("removing the directory again must work");
+    write(&target, "recreated twice");
+    watcher.set_files(&one_file(&target));
+    write(&target, "an edit the second healed watch must see");
+    expect_event(&receiver, DELIVERY_DEADLINE, |event| {
+        *event == WatchEvent::Changed(target.clone())
+    });
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))] // FSEvents latency on virtualized CI runners: events observed never arriving (CI 45006557685); the fake-backend seam tests below still run everywhere, and local macOS runs can lift the gate
+fn the_hardened_re_arm_is_silent_at_the_seam() {
+    // D-371's no-noise pin: the disarm and the arm are backend
+    // bookkeeping — nothing of them may reach the consumer. A stray
+    // Remove for the directory path itself, a Changed synthesized
+    // by the mechanics, or a Backend signal would be the hardening
+    // leaking its internals into the event stream. This is a pure
+    // no-noise guard: it does NOT discriminate against the probe
+    // direction D-371 records and declines — that probe's access
+    // events are dropped by the classifier and would not leak here
+    // either; the decline's reasons live in the record, not in this
+    // assertion. The deletion itself delivers NOTHING to flush
+    // (verified by probe and by the debouncer's sources,
+    // notify-debouncer-full 0.7 `src/lib.rs:496`: a directory's own
+    // remove CANCELS the pending child queues — the file's Remove
+    // never expires — and the directory's Remove is name-filtered,
+    // its parent not being a watched name); the quiet drain below
+    // is the belt for the residual tick-boundary race where the
+    // child's remove expires in the microseconds before the
+    // directory's arrives. The recreate write happens while no
+    // kernel watch is live (the deletion ended it), so it
+    // contributes nothing either — silence here is the disarm/arm
+    // pair alone.
+    let temp = tempfile::tempdir().expect("creating a temp directory must work");
+    let dir = temp.path().join("root");
+    let target = dir.join("AGENTS.md");
+    write(&target, "one");
+    let (mut watcher, receiver) = watcher();
+    watcher.set_files(&one_file(&target));
+    assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
+
+    std::fs::remove_dir_all(&dir).expect("removing the directory must work");
+    let _ = events_within(&receiver, QUIET_WINDOW); // the belt (comment above)
+    write(&target, "recreated"); // no kernel watch is live: no event
+    watcher.set_files(&one_file(&target)); // the hardened re-arm
+    assert_quiet(&receiver);
+    write(&target, "an edit the healed watch must see");
+    expect_event(&receiver, DELIVERY_DEADLINE, |event| {
+        *event == WatchEvent::Changed(target.clone())
+    });
+}
+
+/// The disarming-refusal battery's backend (D-371's round-1 P1):
+/// models the production arm's ARM shape — a plain re-arm, or the
+/// disarm-then-arm whose refusals carry conclusive evidence —
+/// refusing `watch` with class `Other` from a 1-based call number
+/// on, so the two evidence rules can be pinned back to back on the
+/// same scenario.
+struct OtherRefusingBackend {
+    /// Whether the refusal carries the disarm's conclusive evidence
+    /// (the production arm's shape; see [`WatchRefused::disarmed`]).
+    disarmed: bool,
+    /// The 1-based call number from which arming is refused.
+    refuse_from: usize,
+    /// The arm calls made so far.
+    calls: usize,
+}
+
+impl WatchBackend for OtherRefusingBackend {
+    fn watch(&mut self, _dir: &Path) -> Result<(), WatchRefused> {
+        self.calls += 1;
+        if self.calls >= self.refuse_from {
+            // The reason names the class, never a raw OS errno: the
+            // production arm-time refusal arrives as notify's plain
+            // io error, and the convergence under test never
+            // branches on the reason text (D-111).
+            let reason = if self.disarmed {
+                "an arm-time refusal after the disarm"
+            } else {
+                "a plain non-evidential refusal"
+            };
+            let refusal = if self.disarmed {
+                WatchRefused::disarmed(WatchRefusalKind::Other, reason.to_owned())
+            } else {
+                WatchRefused::new(WatchRefusalKind::Other, reason.to_owned())
+            };
+            Err(refusal)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn unwatch(&mut self, _dir: &Path) {}
+}
+
+#[test]
+fn a_disarmed_other_refusal_is_conclusive_where_a_plain_one_carries_liveness() {
+    // D-371's round-1 P1 pin, both halves of the evidence rule on
+    // the same scenario: a class-`Other` refusal is no evidence
+    // about a watch the arm LEFT ALIVE (a non-disarming backend's
+    // re-arm — an existing kernel watch keeps delivering through
+    // one) — the converged entry keeps counting, no phantom gap.
+    // But the production arm's shape is disarm-then-arm: its arm
+    // refusal answers a watch the backend already removed, so the
+    // SAME class must stop the entry counting and report the gap —
+    // carrying liveness there is the phantom D-256 exists to remove
+    // (reachable through an arm-time permission failure: the
+    // round-1 finding, the linux chmod shape pinned beside this).
+    // The class stays `Other` in both halves: the seam's phrasing
+    // axis is untouched, only the evidence differs.
+    let temp = tempfile::tempdir().expect("creating a temp directory must work");
+    let (_dir, target) = target_under(&temp, "alpha");
+
+    // The plain half: the non-disarming backend's `Other` refusal
+    // keeps the converged watch counted (D-139's rule, unchanged).
+    let mut plain = TargetWatcher::with_backend(OtherRefusingBackend {
+        disarmed: false,
+        refuse_from: 2,
+        calls: 0,
+    });
+    plain.set_files(&one_file(&target)); // arm call 1: armed
+    assert_eq!(plain.watched_files(), set_of(&one_file(&target)));
+    plain.set_files(&one_file(&target)); // arm call 2: the plain refusal
+    assert_eq!(
+        plain.watched_files(),
+        set_of(&one_file(&target)),
+        "a plain `Other` refusal does not kill a converged watch: no \
+         phantom gap"
+    );
+    assert!(plain.unwatched_files().is_empty());
+
+    // The disarming half: the production arm's `Other` refusal is
+    // conclusive — the entry stops counting, the gap surfaces with
+    // the honest class.
+    let mut disarmed = TargetWatcher::with_backend(OtherRefusingBackend {
+        disarmed: true,
+        refuse_from: 2,
+        calls: 0,
+    });
+    disarmed.set_files(&one_file(&target)); // arm call 1: armed
+    assert_eq!(disarmed.watched_files(), set_of(&one_file(&target)));
+    disarmed.set_files(&one_file(&target)); // arm call 2: the disarmed refusal
+    assert!(
+        disarmed.watched_files().is_empty(),
+        "a disarmed backend's `Other` arm refusal answers a watch that \
+         cannot exist — no phantom entry: {:#?}",
+        disarmed.watched_files()
+    );
+    assert_eq!(
+        disarmed.unwatched_files(),
+        set_of(&one_file(&target)),
+        "the lost watch is reported through the seam, not swallowed"
+    );
+    assert_eq!(
+        disarmed.unwatched_kinds(),
+        kinds_of(&[(target.clone(), WatchRefusalKind::Other)]),
+        "the gap explains itself with the honest class — the phrasing \
+         axis is untouched by the evidence rule"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")] // inotify's arm-time permission check — EACCES on inotify_add_watch for a directory without read permission — is the pinned platform fact (the stat pre-check passes either way: stat needs no read on the target); the chmod shape has no honest equivalent on the other backends
+fn an_arm_permission_failure_after_the_disarm_reports_the_gap_not_a_phantom() {
+    // The production mapping of D-371's round-1 P1 semantics, end to
+    // end: the directory arms while readable; the read permission is
+    // then withdrawn (the next set_files DISARMS the live watch —
+    // the linux hardening — and the arm refuses `Other`); the
+    // refusal is marked conclusive, so the entry stops counting and
+    // the seam reports the gap with the honest class; the
+    // permission's return heals on the next pass. Without the
+    // conclusive marking this exact sequence reports a phantom:
+    // watched_files would claim a watch the disarm just removed —
+    // the failure class D-256 exists to remove, through the
+    // disarm's own door.
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().expect("creating a temp directory must work");
+    let dir = temp.path().join("root");
+    let target = dir.join("AGENTS.md");
+    write(&target, "one");
+    let (mut watcher, _receiver) = watcher();
+    watcher.set_files(&one_file(&target));
+    assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o111))
+        .expect("withdrawing the read permission must work");
+    watcher.set_files(&one_file(&target)); // the disarm, then the refused arm
+    assert!(
+        watcher.watched_files().is_empty(),
+        "the disarmed watch the arm could not re-create stops counting: {:#?}",
+        watcher.watched_files()
+    );
+    assert_eq!(
+        watcher.unwatched_files(),
+        set_of(&one_file(&target)),
+        "the arm-time permission refusal is reported through the seam, \
+         not swallowed"
+    );
+    assert_eq!(
+        watcher.unwatched_kinds(),
+        kinds_of(&[(target.clone(), WatchRefusalKind::Other)]),
+        "the honest class of an arm-time permission refusal is Other"
+    );
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
+        .expect("restoring the permission must work");
+    watcher.set_files(&one_file(&target));
+    assert_eq!(
+        watcher.watched_files(),
+        set_of(&one_file(&target)),
+        "the permission's return heals on the next pass"
+    );
+    assert!(
+        watcher.unwatched_files().is_empty(),
+        "a converged set has no gap to report"
+    );
+}
+
 // ---- the SYS-010 watch limit (the injected backend) --------------------
 
 /// The shared plan: refuse `watch` from a 1-based call number on
@@ -645,6 +953,13 @@ impl WatchBackend for LimitBackend {
 
 #[test]
 fn a_watch_limit_hit_mid_set_leaves_the_later_directories_unwatched() {
+    // (D-371 round-2 additive note: the kernel premise below — "the
+    // kernel updates the existing mark without allocating" —
+    // describes this FAKE's plain MASK_ADD re-arm and holds for any
+    // backend that arms over a live watch; the production arm
+    // disarms before arming on Linux, so there its limit refusals
+    // are conclusive by the disarm, not by the kernel's merge
+    // semantics.)
     // SYS-010's refused-watch half at its least reachable point:
     // the limit refuses an EXISTING healthy directory mid-set (beta
     // onward; the wanted map's BTreeMap order is alpha, beta,
@@ -708,6 +1023,13 @@ fn a_watch_limit_hit_mid_set_leaves_the_later_directories_unwatched() {
 
 #[test]
 fn a_limit_refused_re_arm_of_a_converged_directory_leaves_watched_files_and_reports_the_gap() {
+    // (D-371 round-2 additive note: the kernel premise below — "the
+    // kernel updates an existing mark without allocating" —
+    // describes this FAKE's plain MASK_ADD re-arm and holds for any
+    // backend that arms over a live watch; the production arm
+    // disarms before arming on Linux, so there its limit refusals
+    // are conclusive by the disarm, not by the kernel's merge
+    // semantics — the premise is not the production arm's story.)
     // D-139's phantom, the lost-watch-plus-limit shape in its
     // minimal form: the backend lost the converged watch behind the
     // caller's back (a deleted-and-recreated directory's IN_IGNORED)

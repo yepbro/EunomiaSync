@@ -43,8 +43,9 @@
 //! project has no watch, per SYS-007's removal rule; the
 //! availability gate itself is the caller's) — with one deliberate
 //! exception: a refusal that is no evidence about the watch's life
-//! (class [`WatchRefusalKind::Other`]) leaves a converged entry's
-//! carried liveness standing. Nothing panics and nothing is
+//! (class [`WatchRefusalKind::Other`], from an arm that did not
+//! disarm first) leaves a converged entry's carried liveness
+//! standing. Nothing panics and nothing is
 //! watched half-way: the map is the truth — and the map has TWO
 //! halves, the names (the event filter) and each entry's LIVENESS
 //! (the reporting truth). The re-arm every pass performs is the
@@ -53,9 +54,13 @@
 //! exist (the phantom shapes D-139 recorded — a directory deleted
 //! for good, a watch lost to a delete-recreate with the limit
 //! blocking the re-add — no longer count as watched and surface in
-//! [`TargetWatcher::unwatched_files`] instead), and a refusal of
+//! [`TargetWatcher::unwatched_files`] instead), a refusal of
 //! class [`WatchRefusalKind::Other`] is no evidence, the entry's
-//! last known liveness standing.
+//! last known liveness standing — and a refusal marked
+//! [`WatchRefused::disarmed`] (the production arm's
+//! disarm-then-arm, D-371) is conclusive whatever its class: the
+//! backend removed the watch before the arm refused, so there is
+//! no watch left to carry.
 //!
 //! # Events
 //!
@@ -108,6 +113,33 @@
 //! unchanged production constructor and
 //! [`TargetWatcher::with_backend`] is the seam's way in.
 //!
+//! The production arm is DISARM-THEN-ARM on Linux (the platform
+//! whose `RecommendedWatcher` is the inotify backend; D-371, the
+//! owner's hardening of D-256's diagnosed race):
+//! [`NotifyBackend::watch`] unwatches the path before arming it,
+//! every time. notify 8.2.2's inotify backend keys its watch map by
+//! PATH STRING and cleans up a deleted directory's watch only when
+//! the event loop reaches the kernel's queued `IN_DELETE_SELF` — so
+//! a re-arm of a deleted-and-recreated directory can race that
+//! cleanup: the arm merges masks with the stale path entry,
+//! re-resolves the path onto the NEW inode (a fresh descriptor,
+//! `Ok` answered), and the delayed `DELETE_SELF` then removes the
+//! FRESH entry and kills the FRESH descriptor — a watch the caller
+//! was told was armed, silently dead, with the seam reporting
+//! nothing. Removing the watch first closes the race by
+//! construction and order-invariance (the mechanics, with the
+//! source citations, live on [`NotifyBackend::watch`]); no probe
+//! event and no timing verdict is involved — the arm cannot be
+//! killed, rather than being detected after the fact. The refusal
+//! that follows a disarm is conclusive evidence the watch cannot
+//! exist ([`WatchRefused::disarmed`], the round-1 P1 semantics) —
+//! the arm-time permission failure has no live watch to hide
+//! behind. The other platforms keep the plain re-arm (the race is
+//! the inotify path-keyed cleanup; re-watching on FSEvents or
+//! Windows would churn a per-path stream per pass for no
+//! diagnosed gain), and their refusals keep the class-based
+//! evidence rule.
+//!
 //! # Testing plan
 //!
 //! Integration tests over real temporary fixtures (`tests/watcher.rs`):
@@ -139,7 +171,13 @@
 //! (a real backend), a limit-refused re-arm of a converged
 //! directory does the same (the refusal proves the watch lost),
 //! while a refusal of class `Other` keeps a converged watch
-//! counted (no evidence, no overreach). The event-queue overflow
+//! counted (no evidence, no overreach) — UNLESS it is marked
+//! disarmed (D-371's round-1 P1 pin: a disarm-then-arm backend's
+//! `Other` refusal is conclusive, the production arm's shape, and
+//! the contrast is pinned back to back with the plain refusal; the
+//! real backend's arm-time permission refusal — the linux chmod
+//! shape — pins the production mapping end to end, and its healing
+//! once the permission returns). The event-queue overflow
 //! half is
 //! pinned at the extracted `dispatch` by constructing the batches
 //! notify's public API allows (the overflow is a rescan-flag
@@ -208,11 +246,13 @@ impl fmt::Display for WatcherInitError {
 
 impl std::error::Error for WatcherInitError {}
 
-/// The class of a [`WatchRefused`]: what the refusal PROVES about the
-/// watch. This is the evidence [`TargetWatcher::set_files`] reads to
-/// keep its liveness honest (D-139's recorded follow-up: a converged
-/// entry whose re-arm is refused must stop counting as watched when —
-/// and only when — the refusal proves the watch cannot exist).
+/// The class of a [`WatchRefused`]: what the refusal SAYS happened —
+/// the phrasing axis the seam's [`TargetWatcher::unwatched_kinds`]
+/// answers. The liveness axis [`TargetWatcher::set_files`] reads is
+/// [`WatchRefused::proves_dead`] (the class rule OR the backend's
+/// disarm marking, D-371): a converged entry whose re-arm is refused
+/// must stop counting as watched when — and only when — the refusal
+/// proves the watch cannot exist (D-139's recorded follow-up).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchRefusalKind {
     /// The directory watch cannot exist because the path is not a
@@ -226,15 +266,28 @@ pub enum WatchRefusalKind {
     /// ends a deleted directory's watch with the silent `IN_IGNORED`.
     Gone,
     /// The watch-limit refusal (`fs.inotify.max_user_watches`,
-    /// SYS-010; notify's `MaxFilesWatch`). The kernel never refuses
-    /// the re-arm of a genuinely live watch — it updates the existing
-    /// mark without allocating — so a limit refusal of a converged
-    /// directory proves the watch was LOST.
+    /// SYS-010; notify's `MaxFilesWatch`). For an arm that did not
+    /// disarm first, the kernel never refuses the re-arm of a
+    /// genuinely live watch — a `MASK_ADD` re-add updates the
+    /// existing mark without allocating — so a limit refusal of a
+    /// converged directory proves the watch was LOST. The production
+    /// arm is disarm-then-arm (D-371): at re-arm time there IS no
+    /// kernel watch (the disarm removed it), every arm allocates,
+    /// and a limit refusal is conclusive by construction — the
+    /// [`WatchRefused::disarmed`] evidence, which this class
+    /// implies either way.
     Limit,
     /// Any other refusal (an I/O error, an unreachable mount,
-    /// permissions): NOT evidence about the watch's life — an
-    /// existing kernel watch keeps delivering through one — so the
-    /// entry's last known liveness stands.
+    /// permissions): its evidence depends on the arm's shape. For a
+    /// backend that arms over a live watch it is NOT evidence about
+    /// the watch's life — an existing kernel watch keeps delivering
+    /// through one — so the entry's last known liveness stands. For
+    /// an arm that ran after the backend DISARMED the directory
+    /// (the production arm, D-371) there is no watch left to carry:
+    /// such a refusal is built with [`WatchRefused::disarmed`] and
+    /// is conclusive regardless of this class (the round-1 P1 fix —
+    /// otherwise an arm-time permission failure would report a
+    /// phantom watch, exactly the failure class D-256 removes).
     Other,
 }
 
@@ -246,13 +299,27 @@ pub enum WatchRefusalKind {
 /// `EMFILE` never gets this far: `inotify_init` fails at watcher
 /// CONSTRUCTION, which is [`WatcherInitError`]'s no-watch-at-all
 /// degrade — adding a watch allocates no descriptor.) Carries the
-/// refusal's [`WatchRefusalKind`] — the evidence class the
-/// convergence reads — and a class-only diagnostic string, never
-/// file content. The watcher's response never branches on the
+/// refusal's [`WatchRefusalKind`] — the phrasing class the seam
+/// reports — and a class-only diagnostic string, never file
+/// content. The watcher's response never branches on the
 /// reason text: a refusal is a persistent fact about the directory,
 /// answered by the converged set and
 /// [`TargetWatcher::unwatched_files`], not an error and not an
 /// event (module docs).
+///
+/// The evidence has TWO axes, kept deliberately separate: the CLASS
+/// (what happened — the seam's [`TargetWatcher::unwatched_kinds`]
+/// phrasing axis, honest for the UI) and whether the refusal PROVES
+/// the watch cannot exist (the liveness axis
+/// [`TargetWatcher::set_files`] reads). They coincide for a backend
+/// that arms over a live watch — a `Gone`/`Limit` class proves the
+/// watch dead, an `Other` class proves nothing and the entry's
+/// carried liveness stands — but they DIVERGE for the production
+/// arm's disarm-then-arm (D-371): a refusal that arrives after the
+/// backend disarmed the directory answers a watch that no longer
+/// exists, whatever the class says. Such refusals are built with
+/// [`WatchRefused::disarmed`] and read with [`WatchRefused::
+/// proves_dead`], which is conclusive for them regardless of class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchRefused {
     /// What the refusal proves about the watch (see
@@ -261,13 +328,42 @@ pub struct WatchRefused {
     /// The class-only diagnostic (an OS error's kind or code name),
     /// never file content.
     reason: String,
+    /// Whether the refusing arm ran over a backend that had just
+    /// DISARMED the directory — the refusal then answers a watch
+    /// that no longer exists (see [`WatchRefused::disarmed`]).
+    disarmed: bool,
 }
 
 impl WatchRefused {
     /// Wraps the refusal's class and the backend's reason — its class
     /// text (an OS error's kind or code name), never file content.
+    /// The refusal of an arm that did NOT disarm first: its class
+    /// alone is the evidence ([`WatchRefusalKind::Gone`] and
+    /// [`Limit`] prove the watch dead, [`Other`] proves nothing).
     pub fn new(kind: WatchRefusalKind, reason: String) -> Self {
-        Self { kind, reason }
+        Self {
+            kind,
+            reason,
+            disarmed: false,
+        }
+    }
+
+    /// The refusal of an arm that ran after the backend DISARMED the
+    /// directory (the production arm's disarm-then-arm, D-371): the
+    /// old watch is already gone, so the refusal proves the watch
+    /// cannot exist whatever its class says — an `Other` refusal
+    /// here (an arm-time permission or I/O failure) is a dead watch,
+    /// not "no evidence" (the round-1 P1 fix: carrying liveness
+    /// through it would report a phantom — the exact failure class
+    /// D-256 exists to remove, reachable through the disarm's own
+    /// door). The class stays what it is: the seam's phrasing axis
+    /// is untouched, only the evidence is conclusive.
+    pub fn disarmed(kind: WatchRefusalKind, reason: String) -> Self {
+        Self {
+            kind,
+            reason,
+            disarmed: true,
+        }
     }
 
     /// The refusal's evidence class: what this refusal proves about
@@ -275,6 +371,16 @@ impl WatchRefused {
     #[must_use]
     pub fn kind(&self) -> WatchRefusalKind {
         self.kind
+    }
+
+    /// Whether the refusal PROVES the watch cannot exist: the
+    /// class rule (a `Gone`/`Limit` class proves it) or the backend's
+    /// own disarm (see [`WatchRefused::disarmed`]) — the liveness
+    /// half of the convergence's evidence reading, kept separate
+    /// from the class the seam reports.
+    #[must_use]
+    pub fn proves_dead(&self) -> bool {
+        self.disarmed || self.kind != WatchRefusalKind::Other
     }
 }
 
@@ -303,8 +409,16 @@ impl std::error::Error for WatchRefused {}
 /// is already armed must behave like arming it fresh (the caller
 /// re-arms unconditionally — the kernel can lose a watch behind its
 /// back, so every wanted directory gets the syscall again on every
-/// pass). A refusal is a fact until a later call succeeds; the
-/// caller never retries within one `set_files` pass.
+/// pass; the production arm implements this LITERALLY on Linux
+/// (the inotify platform), as disarm-then-arm — see
+/// [`NotifyBackend::watch`] and D-371). A backend that DISARMS
+/// before arming must build its arm refusals with
+/// [`WatchRefused::disarmed`] — the refusal then proves the watch
+/// cannot exist whatever its class, because the backend removed it;
+/// a backend that arms over a live watch keeps the plain
+/// [`WatchRefused::new`] and the class-based evidence rule. A
+/// refusal is a fact until a later call succeeds; the caller never
+/// retries within one `set_files` pass.
 pub trait WatchBackend {
     /// Arms (re-arms) the non-recursive watch of `dir`.
     ///
@@ -312,9 +426,10 @@ pub trait WatchBackend {
     ///
     /// [`WatchRefused`] when the backend will not arm the watch —
     /// the watch limit, an unwatchable root, a dead volume. The
-    /// refusal's [`WatchRefusalKind`] is the evidence the caller
-    /// reads for its liveness bookkeeping; the caller's response is
-    /// the converged set, not the error.
+    /// caller reads the refusal's evidence
+    /// ([`WatchRefused::proves_dead`]) for its liveness bookkeeping
+    /// and its class for the seam's phrasing; the caller's response
+    /// is the converged set, not the error.
     fn watch(&mut self, dir: &Path) -> Result<(), WatchRefused>;
 
     /// Disarms the watch of `dir`. The caller treats the directory
@@ -330,6 +445,19 @@ pub trait WatchBackend {
 /// thread runs the extracted `dispatch` over the shared watch map
 /// and the caller's sink. Built by [`TargetWatcher::new`]; dropping
 /// it stops the backend.
+///
+/// [`NotifyBackend::watch`] is disarm-then-arm on the inotify
+/// platform — the D-371 hardening of D-256's diagnosed same-path
+/// re-arm race (module docs): every arm first unwatches the path, so
+/// notify's path-keyed stale entry (and its descriptor mirror) is
+/// gone before `inotify_add_watch` runs, and the delayed kernel
+/// events of a deleted-and-recreated directory can no longer kill
+/// the freshly armed descriptor. The arm's refusals are then
+/// conclusive evidence (marked [`WatchRefused::disarmed`], the
+/// round-1 P1 semantics): the disarm already removed the watch, so
+/// whatever the refusal's class, no watch exists to carry. The
+/// other platforms keep the plain re-arm and the class-based rule
+/// (module docs).
 pub struct NotifyBackend {
     /// The debouncer guard; owns the backend thread and stops it on
     /// drop. `watch`/`unwatch` are the only calls made on it.
@@ -393,9 +521,85 @@ impl WatchBackend for NotifyBackend {
             // nothing: let the backend's arming decide.
             Err(_unproven) => {}
         }
+        // DISARM-THEN-ARM (D-371, the owner's hardening of D-256's
+        // race, round-1 amended): the arm must not merge with a
+        // stale path entry. notify 8.2.2's INOTIFY backend keys
+        // `watches` by PATH STRING and removes a deleted directory's
+        // entry only when the event loop reads the kernel's queued
+        // IN_DELETE_SELF — a re-arm processed FIRST finds the stale
+        // entry, merges masks with it (inotify.rs:441-444, MASK_ADD)
+        // and re-resolves the path onto the recreated directory's
+        // NEW inode: a fresh descriptor, Ok answered — and the
+        // delayed DELETE_SELF then resolves the dead descriptor's
+        // mirrored path, removes the FRESH entry and runs
+        // inotify_rm_watch on the FRESH descriptor (inotify.rs
+        // :305-315 the path-keyed handler, :379-383 the post-batch
+        // cleanup, :475-503 the removal): the watch this call
+        // reported armed is silently dead, the seam reports nothing,
+        // delivery is empty at any deadline. Unwatching first closes
+        // it by construction: `unwatch` travels the same FIFO
+        // channel to the same event-loop thread and blocks for its
+        // reply exactly like the arm, and `remove_watch(path, ..)`
+        // (inotify.rs:475-503) removes the path's CURRENT map entry
+        // and that entry's own descriptor mirror — the rm_watch
+        // EINVAL of an already kernel-invalidated descriptor is
+        // logged and ignored at :527-531, the map cleanup runs
+        // regardless — so the arm below finds no entry to merge
+        // with, and the stale kernel event, whenever the loop reads
+        // it, resolves to an unknown descriptor and is dropped
+        // (:222-228; in practice — the kernel reuses a descriptor
+        // NUMBER only after wrapping its whole space, so a recycled
+        // id colliding with the stale event is a documented
+        // theoretical, per inotify(7) BUGS). Order-invariant: a
+        // DELETE_SELF processed before the disarm removes the stale
+        // entry itself and the unwatch answers WatchNotFound —
+        // ignored here, equally safe; a failure of any other kind is
+        // the already-dropped-watch case `unwatch`'s contract
+        // tolerates.
+        //
+        // The closure against the twice-raced shape (a stale
+        // `paths[old_wd]` mirror surviving while `watches[path]`
+        // holds a fresh entry) is UNREACHABILITY, not a sweep: the
+        // non-recursive `remove_watch` behind unwatch does NOT
+        // remove other descriptors' mirrors (:486-498 is gated on
+        // `is_recursive || remove_recursive`, both false here) — but
+        // that poisoned state needs an arm that merged with a stale
+        // entry (the MASK_ADD arm's replacing `Ok` arm,
+        // inotify.rs:461-468, which leaves the old mirror behind),
+        // and with every arm preceded by this disarm no arm can ever
+        // take it. Nothing else inserts into the maps for our
+        // non-recursive watches.
+        //
+        // The arm's refusal is then CONCLUSIVE whatever its class
+        // (round-1 P1): the disarm already removed the watch, so an
+        // `Other`-class arm failure (an arm-time permission or I/O
+        // refusal, reachable by a mid-session chmod) answers a
+        // watch that cannot exist — `arm_refusal` marks it
+        // [`WatchRefused::disarmed`] and the convergence drops
+        // liveness instead of carrying it into a phantom.
+        //
+        // Cost and surface (recorded in D-371): one round-trip and
+        // one rm_watch syscall per directory per pass; a
+        // sub-millisecond window per directory where it is unwatched
+        // mid-pass; kernel events of the disarmed descriptor that
+        // the loop reads AFTER the disarm drop as unknown-descriptor
+        // noise (those read before it still resolve through the old
+        // mirror and deliver — the disarm is not an event barrier) —
+        // all three healed by the full pass's own re-read of every
+        // wanted file (the caller arms, then re-reads); the watch
+        // budget only loosens (the kernel frees the old watch before
+        // the new one allocates). The disarm is gated to Linux, the
+        // platform whose `RecommendedWatcher` is the inotify backend
+        // (rule 3): the diagnosed race is notify's inotify
+        // path-keyed cleanup; the FSEvents and Windows backends have
+        // no such map, and re-watching there churns a per-path
+        // STREAM per pass for no diagnosed gain — their behavior
+        // stays the pre-fix plain re-arm, unchanged and CI-proven.
+        #[cfg(target_os = "linux")]
+        let _ = self.debouncer.unwatch(dir);
         self.debouncer
             .watch(dir, RecursiveMode::NonRecursive)
-            .map_err(|error| WatchRefused::new(refusal_kind(&error), error.to_string()))
+            .map_err(|error| arm_refusal(&error))
     }
 
     fn unwatch(&mut self, dir: &Path) {
@@ -421,6 +625,26 @@ fn refusal_kind(error: &notify_debouncer_full::notify::Error) -> WatchRefusalKin
         ErrorKind::MaxFilesWatch => WatchRefusalKind::Limit,
         _ => WatchRefusalKind::Other,
     }
+}
+
+/// The arm's refusal, carrying the evidence the convergence reads:
+/// on Linux (the inotify platform) the arm ran disarm-then-arm
+/// (D-371), so
+/// the refusal answers a watch the disarm already removed —
+/// CONCLUSIVE whatever the class, marked
+/// [`WatchRefused::disarmed`] (the round-1 P1 fix: an `Other`-class
+/// arm failure there is a dead watch, not "no evidence", and
+/// carrying liveness through it would report a phantom). The other
+/// platforms keep the plain re-arm (the disarm is inotify-only,
+/// rule 3) and with it the class-based rule: their arm did not
+/// remove anything, so an `Other` refusal still proves nothing
+/// about a watch that may keep delivering.
+fn arm_refusal(error: &notify_debouncer_full::notify::Error) -> WatchRefused {
+    #[cfg(target_os = "linux")]
+    let refused = WatchRefused::disarmed(refusal_kind(error), error.to_string());
+    #[cfg(not(target_os = "linux"))]
+    let refused = WatchRefused::new(refusal_kind(error), error.to_string());
+    refused
 }
 
 /// The live watch map shared with the debouncer's event thread: the
@@ -467,14 +691,16 @@ pub struct TargetWatcher<B: WatchBackend = NotifyBackend> {
     live: BTreeSet<PathBuf>,
     /// The refusal-evidence half: the CLASS of the last refusal each
     /// wanted directory's re-arm answered, cleared by a successful
-    /// arm and dropped when the directory leaves the wanted set. The
-    /// same evidence `set_files` reads for its liveness bookkeeping
-    /// (the `kind` the backend refused with), kept so
+    /// arm and dropped when the directory leaves the wanted set —
+    /// the phrasing class the seam reports, kept so
     /// [`TargetWatcher::unwatched_kinds`] can explain every
     /// wanted-but-unwatched file with its parent directory's class —
-    /// the SYS-010 notice and warning line's data (D-155). A file
+    /// the SYS-010 notice and warning line's data (D-155). The
+    /// liveness half of that evidence lives in the refusal itself
+    /// ([`WatchRefused::proves_dead`], read at arm time — this map
+    /// keeps only the class). A file
     /// with no recorded parent class answers [`WatchRefusalKind::
-    /// Other`] — the honest catch-all, not evidence of anything.
+    /// Other`] — the honest catch-all, never a guess.
     refused: HashMap<PathBuf, WatchRefusalKind>,
     /// The converged file set: every wanted file whose directory is
     /// actually watched LIVE right now. This, not the last
@@ -551,19 +777,26 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// own battery asserts on).
     ///
     /// The re-arm's outcome is EVIDENCE about the watch's life, read
-    /// per the refusal's [`WatchRefusalKind`] (the liveness half of
-    /// the map, D-139's phantom-entry follow-up): an armed watch is
+    /// per the refusal's class and shape (the liveness half of the
+    /// map, D-139's phantom-entry follow-up): an armed watch is
     /// live; a refused re-arm of class `Gone` or `Limit` PROVES the
-    /// watch cannot exist (the directory is gone, or — the kernel
-    /// never refuses a genuinely live watch's re-arm — the watch was
-    /// lost and the limit blocks the re-add), so the entry stops
-    /// counting as watched even though the map keeps its names (a
-    /// converged entry is never evicted: the names stay the event
-    /// filter's evidence); a refusal of class `Other` is no evidence
-    /// either way, and the entry's last known liveness stands. The
-    /// unconditional re-arm is therefore also the whole recovery: a
-    /// directory that comes back arms `Ok` on the very next pass,
-    /// with no flag to clear.
+    /// watch cannot exist (the directory is gone, or — for an arm
+    /// over a live watch, the kernel never refuses a genuinely live
+    /// watch's re-arm — the watch was lost and the limit blocks the
+    /// re-add), and so does a refusal the backend marked
+    /// [`WatchRefused::disarmed`] — the production arm's
+    /// disarm-then-arm removed the watch before arming, so whatever
+    /// the class says, there is no watch left to carry (D-371's
+    /// round-1 P1: an arm-time permission failure there must not
+    /// phantom the entry); so the entry stops counting as watched
+    /// even though the map keeps its names (a converged entry is
+    /// never evicted: the names stay the event filter's evidence);
+    /// a plain `Other` refusal is no evidence either way (an
+    /// existing kernel watch keeps delivering through one — the
+    /// non-disarming backends' shape), and the entry's last known
+    /// liveness stands. The unconditional re-arm is therefore also
+    /// the whole recovery: a directory that comes back arms `Ok` on
+    /// the very next pass, with no flag to clear.
     pub fn set_files(&mut self, files: &[PathBuf]) {
         self.wanted = files.iter().cloned().collect();
         let wanted = wanted_dirs(files);
@@ -616,16 +849,24 @@ impl<B: WatchBackend> TargetWatcher<B> {
                     self.refused.remove(dir);
                 }
                 Err(refused) => {
-                    // The refusal's class is the evidence: `Gone` and
-                    // `Limit` prove the watch cannot exist (a phantom
-                    // entry would lie — watched_files must not count
-                    // it), `Other` says nothing about the watch and
-                    // the carried liveness stands. Either way the
-                    // class is the last fact known about the
-                    // directory — the evidence unwatched_kinds
-                    // explains the gap with (D-155).
+                    // The refusal's evidence decides liveness: a
+                    // `Gone`/`Limit` class proves the watch cannot
+                    // exist (a phantom entry would lie —
+                    // watched_files must not count it), and so does
+                    // a refusal marked disarmed (the production
+                    // arm's disarm-then-arm, D-371's round-1 P1: the
+                    // disarm already removed the watch, so an
+                    // `Other`-class arm failure answers a watch that
+                    // cannot exist — carrying liveness through it
+                    // would report a phantom, the exact failure
+                    // class D-256 removes); a plain `Other` refusal
+                    // says nothing about a watch that may keep
+                    // delivering, and the carried liveness stands.
+                    // Either way the class is the last fact known
+                    // about the directory — the evidence
+                    // unwatched_kinds explains the gap with (D-155).
                     self.refused.insert(dir.clone(), refused.kind());
-                    if refused.kind() != WatchRefusalKind::Other {
+                    if refused.proves_dead() {
                         self.live.remove(dir);
                     }
                 }
@@ -691,9 +932,12 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// consumer existed): every unwatched file answers the class its
     /// parent directory's last re-arm refusal carried — `Gone` (the
     /// directory is not there), `Limit` (the watch budget refused the
-    /// arm), `Other` (some non-evidential refusal, or a file whose
-    /// parent holds no recorded class — the honest catch-all, never a
-    /// guess). The classes are the PASS's own evidence: a directory
+    /// arm), `Other` (a refusal whose reason the vocabulary does not
+    /// name — a plain non-evidential refusal from a backend that
+    /// arms over a live watch, or an arm-time refusal the
+    /// production arm's disarm proved conclusive, or a file whose
+    /// parent holds no recorded class — the honest catch-all, never
+    /// a guess). The classes are the PASS's own record: a directory
     /// armed `Ok` clears its record, so the answer always describes
     /// the last `set_files`, never stale history. Same refusal-set
     /// discipline as [`TargetWatcher::unwatched_files`]: a persistent
