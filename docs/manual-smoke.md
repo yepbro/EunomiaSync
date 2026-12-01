@@ -533,15 +533,18 @@ the shipped stable values (or discard the test-only build).
 
 ## 9. The matrix's floating layers follow, clamp and dismiss by hand (any OS)
 
-Source: MAIN-032/MAIN-033 (the popover and the column menu — closed on
-outside click, Escape and scroll; the box clamps to the viewport; the
-long text is scrollable), MAIN-006's viewport-clamp sentence, the
-D-294 reading 2 (the scroll close is the refined form: the layer
-follows its trigger while the trigger stays visible and closes when a
-scroll carries the trigger out of the viewport; a resize re-clamps
-without closing), and the unit suite's limits — the specs stub the
-trigger rects and the viewport, so a real pointer, a real scroll
-gesture and real focus movement stay manual. T-405 adds the
+Source: MAIN-032 (the variant popover and the column "⋮" menu — the
+letter's close policy covers both, the popover reusing the
+column-menu behavior: closed on outside click, Escape, another layer
+opening, or the trigger leaving the viewport (or the document); while
+the trigger stays visible the layer follows it, with its position
+recomputed on scroll; the box clamps to the viewport; the long text
+is scrollable), MAIN-006's viewport-clamp sentence, the D-294 owner
+ruling (the follow behavior approved — 2026-11-29; a resize
+re-clamps while the trigger stays visible), and the unit suite's
+limits — the specs stub the trigger rects and the viewport,
+so a real pointer, a real scroll gesture and real focus movement stay
+manual. T-405 adds the
 keyboard-scrollable container (WCAG 2.1.1 / the axe
 scrollable-region-focusable rule — D-356): step 4's tab-and-arrows
 gesture is that card's.
