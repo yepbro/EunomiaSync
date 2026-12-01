@@ -1243,7 +1243,7 @@ describe("the heading row's action buttons (T-196, LIB-030/031/037; the level pa
     expect(add.attributes('disabled')).toBeDefined()
     // The demo's own string, on BOTH the tooltip and the label (the
     // parity pattern — the reason reaches screen readers too).
-    const reason = 'Headings go up to level 6 — a deeper sub-section cannot be added (LIB-030)'
+    const reason = 'Headings go up to level 6 — a deeper sub-section cannot be added'
     expect(add.attributes('title')).toBe(reason)
     expect(add.attributes('aria-label')).toBe(reason)
     // The threshold is the level itself: depth 3 (level 5) stays open.
@@ -1651,7 +1651,7 @@ describe("the level commands' boundary blocking (T-197, LIB-032/ALG-062)", () =>
     const top = mountFlowHeading(servedHeading('h-top', 0, 'Top'))
     const topPromote = top.get('button.hbtn--promote')
     expect(topPromote.attributes('disabled')).toBeDefined()
-    const topReason = 'Level 2 is the top of the range — Top cannot move up (LIB-032)'
+    const topReason = 'Level 2 is the top of the range — Top cannot move up'
     expect(topPromote.attributes('title')).toBe(topReason)
     expect(topPromote.attributes('aria-label')).toBe(topReason)
     expect(top.get('button.hbtn--demote').attributes('disabled')).toBeUndefined()
@@ -1659,7 +1659,7 @@ describe("the level commands' boundary blocking (T-197, LIB-032/ALG-062)", () =>
     const deep = mountFlowHeading(servedHeading('h-deep', 4, 'Deep'))
     const deepDemote = deep.get('button.hbtn--demote')
     expect(deepDemote.attributes('disabled')).toBeDefined()
-    const deepReason = 'Level 6 is the deepest — Deep cannot move down (LIB-032)'
+    const deepReason = 'Level 6 is the deepest — Deep cannot move down'
     expect(deepDemote.attributes('title')).toBe(deepReason)
     expect(deepDemote.attributes('aria-label')).toBe(deepReason)
     expect(deep.get('button.hbtn--promote').attributes('disabled')).toBeUndefined()
@@ -1693,8 +1693,7 @@ describe("the level commands' boundary blocking (T-197, LIB-032/ALG-062)", () =>
     // branch-promote arm blocks exactly where promote does.
     const shallowPromote = root.get('button.hbtn--branch-promote')
     expect(shallowPromote.attributes('disabled')).toBeDefined()
-    const shallowReason =
-      'A heading of this branch sits at level 2 — the branch cannot move up (ALG-062)'
+    const shallowReason = 'A heading of this branch sits at level 2 — the branch cannot move up'
     expect(shallowPromote.attributes('title')).toBe(shallowReason)
     expect(shallowPromote.attributes('aria-label')).toBe(shallowReason)
     // The ceiling through the descendant: the level-6 member blocks
@@ -1712,8 +1711,7 @@ describe("the level commands' boundary blocking (T-197, LIB-032/ALG-062)", () =>
     expect(mid.get('button.hbtn--branch-promote').attributes('disabled')).toBeUndefined()
     const midDemote = mid.get('button.hbtn--branch-demote')
     expect(midDemote.attributes('disabled')).toBeDefined()
-    const midReason =
-      'A heading of this branch sits at level 6 — the branch cannot move down (ALG-062)'
+    const midReason = 'A heading of this branch sits at level 6 — the branch cannot move down'
     expect(midDemote.attributes('title')).toBe(midReason)
     expect(midDemote.attributes('aria-label')).toBe(midReason)
 

@@ -5,7 +5,7 @@
       "titleCustom": "Custom instruction — {instruction} — {project}",
       "mainVariantName": "Main",
       "variantsLabel": "Variants",
-      "variantEmptyTitle": "Empty variant — outputs no text, can be assigned (D-13)",
+      "variantEmptyTitle": "Empty variant — outputs no text, can be assigned",
       "variantEmptyMark": "(empty variant)",
       "makeMain": "Make main — {name}",
       "makeMainAlready": "Already the main variant",
@@ -14,9 +14,9 @@
       "deleteMainHint": "Make another variant main first — the main variant cannot be deleted",
       "addLabel": "Add variant",
       "addCopy": "Copy of main",
-      "addCopyTitle": "Add a copy of the main variant (LIB-017)",
+      "addCopyTitle": "Add a copy of the main variant",
       "addEmpty": "Empty",
-      "addEmptyTitle": "Add an empty variant — outputs no text, can be assigned (D-13, LIB-015)",
+      "addEmptyTitle": "Add an empty variant — outputs no text, can be assigned",
       "variantNameTemplate": "Variant {n}",
       "nameLabel": "Instruction name",
       "variantNameLabel": "Variant name",
@@ -105,7 +105,7 @@
     },
     "restore": {
       "title": "Restore variant",
-      "text": "Restore the variant \"{name}\"? It comes back with its name and text; no version is erased (LIB-027).",
+      "text": "Restore the variant \"{name}\"? It comes back with its name and text; no version is erased.",
       "cancel": "Cancel",
       "restore": "Restore"
     },
@@ -135,15 +135,15 @@
       "rename": "Rename section {name}",
       "remove": "Delete section {name}",
       "removeBlocked": "A top-level section with content cannot be deleted — there is no previous section to move the items to",
-      "addAtLimit": "Headings go up to level 6 — a deeper sub-section cannot be added (LIB-030)",
+      "addAtLimit": "Headings go up to level 6 — a deeper sub-section cannot be added",
       "promote": "Change level — move {name} up one level ({from} → {to})",
       "demote": "Change level — move {name} down one level ({from} → {to})",
-      "promoteBlocked": "Level 2 is the top of the range — {name} cannot move up (LIB-032)",
-      "demoteBlocked": "Level 6 is the deepest — {name} cannot move down (LIB-032)",
+      "promoteBlocked": "Level 2 is the top of the range — {name} cannot move up",
+      "demoteBlocked": "Level 6 is the deepest — {name} cannot move down",
       "branchPromote": "Shift branch level −1 — move {name}'s whole branch up one level",
       "branchDemote": "Shift branch level +1 — move {name}'s whole branch down one level",
-      "branchPromoteBlocked": "A heading of this branch sits at level 2 — the branch cannot move up (ALG-062)",
-      "branchDemoteBlocked": "A heading of this branch sits at level 6 — the branch cannot move down (ALG-062)"
+      "branchPromoteBlocked": "A heading of this branch sits at level 2 — the branch cannot move up",
+      "branchDemoteBlocked": "A heading of this branch sits at level 6 — the branch cannot move down"
     }
   }
 }

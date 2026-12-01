@@ -50,7 +50,7 @@ const readSource = (relative: string): string =>
 
 // The shipped en copy (src/locales/en/library.json) — the strings the
 // user actually reads, copied as literals, not re-derived through t().
-const EMPTY_TITLE = 'Empty variant — outputs no text, can be assigned (D-13)'
+const EMPTY_TITLE = 'Empty variant — outputs no text, can be assigned'
 const EMPTY_MARK = '(empty variant)'
 
 /** One list fixture per scenario — row ids stay unique (the v-for's

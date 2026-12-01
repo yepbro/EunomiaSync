@@ -151,7 +151,7 @@ describe('AboutDialog facts (T-212, UPD-005/REL-004 over the real mock IPC)', ()
     // signed updates via the Tauri updater (D-27)", REL-004's releases
     // fact) — catalog text, no wire field, no interpolation.
     expect(rowValueOf(wrapper, 'Update channel')).toBe(
-      'stable — signed updates via the Tauri updater from GitHub Releases (D-27)',
+      'stable — signed updates via the Tauri updater from GitHub Releases',
     )
   })
 
@@ -172,7 +172,7 @@ describe('AboutDialog facts (T-212, UPD-005/REL-004 over the real mock IPC)', ()
     expect(rows[0].text()).toBe('rusqlite 0.32 — MIT/Apache-2.0')
     expect(rows[5].text()).toBe('pulldown-cmark 0.12 — MIT')
     expect(details.find('.ps-hint').text()).toBe(
-      'Demo data — the full list is generated at build time (REL-004).',
+      'Demo data — the full list is generated at build time.',
     )
   })
 

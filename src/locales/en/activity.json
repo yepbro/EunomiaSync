@@ -1,7 +1,7 @@
 {
   "activity": {
     "title": "Activity",
-    "subtitle": "User-visible actions; diagnostic entries go only to the file log (LOG-005).",
+    "subtitle": "User-visible actions; diagnostic entries go only to the file log.",
     "filterDateLabel": "Filter activity by date",
     "dateAll": "All time",
     "date7d": "Last 7 days",
@@ -24,7 +24,7 @@
       "skipped": "skipped",
       "error": "error"
     },
-    "limits": "Limits: {entries} entries or {days} days, cleaned at startup and once a day (LOG-006).",
+    "limits": "Limits: {entries} entries or {days} days, cleaned at startup and once a day.",
     "loading": "Loading the journal…",
     "truncated": "Showing the newest {shown} of {total} matching entries.",
     "allShown": "All {total} matching entries shown.",

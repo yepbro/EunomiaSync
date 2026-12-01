@@ -268,7 +268,7 @@ describe('the popover fetches its texts at open (T-355, over the REAL mock)', ()
     const emptyItem = wrapper
       .findAll('.vp-item')
       .find((node) => node.find('.vp-name').text() === world.altName)
-    expect(emptyItem?.find('.vp-empty').text()).toBe('Empty variant — outputs no text (D-13)')
+    expect(emptyItem?.find('.vp-empty').text()).toBe('Empty variant — outputs no text')
     expect(emptyItem?.find('.vp-text').exists()).toBe(false)
     // The non-empty sibling renders its text.
     expect(textOf(wrapper, 'Main (main variant)')).not.toBeNull()
@@ -317,7 +317,7 @@ describe('the popover fetches its texts at open (T-355, over the REAL mock)', ()
     const emptyItem = wrapper
       .findAll('.vp-item')
       .find((node) => node.find('.vp-name').text() === 'Seedless')
-    expect(emptyItem?.find('.vp-empty').text()).toBe('Empty variant — outputs no text (D-13)')
+    expect(emptyItem?.find('.vp-empty').text()).toBe('Empty variant — outputs no text')
   })
 
   it('Escape closes the box (MAIN-032, the composed dismissal)', async () => {
