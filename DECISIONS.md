@@ -60238,3 +60238,90 @@ Checks re-run green after the fixes (all exit 0): `pnpm lint`,
 `pnpm format:check`, `pnpm typecheck`, `pnpm test --maxWorkers=2`
 (90 files, 2357 passed). The fixes amended into the task's single
 commit.
+
+### D-375 — T-425: the two matrix DEV showcases ride the div-grid semantics — the D-300 P3-8 degradation closed in the wrappers' scoped styles over the components' own real classes, the gallery structure smoke-pinned and the css facts source-pinned — 2026-11-30
+
+Sources: card T-425 (the T-169 follow-up — D-300's round-1 P3-8);
+DECISIONS.md D-300 P3-8 (the recorded degradation of
+MatrixCellStates/ColumnHeaderStates — a `<table class="matrix">` with
+the now-div gridcells inside `tr`: the markup renders but lost the
+reference's padding/row-borders and the fixed table layout); the
+production facts the wrappers restate (matrix-frame.css — the row
+flex of `.matrix-row`, the `.grid-body .matrix-row` bottom rule and
+28px floor, the `.matrix-grid [role='row'] > *` cell paddings, the
+`.grid-head .c-proj` block display and the `.grid-head .c-proj +
+.c-proj` divider, the `.grid-headrow` surface; grid-metrics.ts
+PROJ_W 150 ↔ base.css `--w-proj`, ROW_H 28); the neighbors' practice
+(D-362's one-shot mounted-gallery smoke, the css-fact source pins,
+the no-showcase-spec posture).
+
+READINGS (rule 1, taken before the code):
+
+1. **"Стили — локальные scoped" means RE-STATING the reference facts
+   in the wrappers' scoped blocks, not importing the production css.**
+   The production stylesheets are global (a plain `.css` import would
+   leak past the showcase and double-fire in the app), and the card
+   freezes the prod css files. The scoped blocks redeclare exactly
+   the layout facts the bare-mounted components lose without the
+   grid: the row line/floor/rule, the cell paddings, the 150px
+   column width through the `--w-proj` TOKEN (never a stray literal —
+   the token is the test-pinned twin of grid-metrics PROJ_W, so the
+   showcase cannot drift from the grid's geometry), the header
+   surface/divider. Nothing component-internal is restyled.
+2. **The wrappers style the components' ROOT nodes only, and that is
+   the Vue scoped-css fact, not a `:deep()` escape.** A bare-mounted
+   child component's root carries the parent's scope attribute (the
+   MatrixEmptyStates comment records the same fact), so
+   `.cell-states-row > .c-cell` / `.header-states-row > .c-proj` hit
+   the roots without `:deep()` and without replacing anything — the
+   components keep rendering their real classes (`div[role=gridcell]`
+   `.c-cell`, `div[role=columnheader]` `.c-proj` since T-169), and
+   the class-only selectors keep the scoped-css guidance (no element
+   selectors in scoped blocks).
+3. **The showcase spec stays absent; the proof is the one-shot smoke
+   (D-362's posture).** src/dev/** carries no specs; the gallery
+   mount over `#screen=matrix-cells` / `#screen=matrix-headers`
+   pinned, over the real mounted screens: no `<table>` anywhere,
+   eight `.cell-states-row` rows each holding one real
+   `[role=gridcell].c-cell` beside a non-empty label, one
+   `.header-states-row` line holding five real
+   `[role=columnheader].c-proj`, plus the css-fact source pins (the
+   established happy-dom idiom). happy-dom has NO layout: the smoke
+   pins the mounted STRUCTURE and the css source facts, it does not
+   see pixels — the card's visual half (both screens readable:
+   states in a row, borders/widths in place) is the manual gallery
+   check that opens the DEV build. Falsifiability proven by mutation:
+   the row-class renames reddened the two mount tests, the
+   28px→27px declaration change reddened the source pin; every
+   restore verified byte-identical (cmp). The temporary spec was
+   removed before the battery ran (not committed).
+
+Checks (all exit 0, this worktree): `pnpm lint` (0 errors — the three
+MatrixCell.vue require-default-prop warnings are pre-existing, the
+file untouched), `pnpm format:check`, `pnpm typecheck`, `pnpm test`
+(90 files, 2356 passed). The prod-diff oracle: the task commit
+touches only the two showcase files plus this record — no production
+css, no prod file (the D-362 commit-shape precedent: the record
+rides the task's single commit).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
+0×P0, 0×P1, 0×P2, 2×P3; report
+/tmp/opencode/reviews/t-425/round-1.md). DISPOSITIONS:
+
+- _P3-1 TAKEN_ — the cell-root rule mirrored only the width/padding
+  half of the cited `.matrix-grid [role='row'] > *` line; the bare
+  `.c-cell { text-align: center }` (matrix-cells.css) won with no
+  competing rule and the cell's cluster sat centered where the grid
+  left-aligns it. The rule now restates the remaining declarations
+  too (`display: flex; align-items: center; text-align: start` — the
+  same way the production pair out-crowds the center, by specificity
+  and by the flex layout).
+- _P3-2 TAKEN_ — the title's "smoke-verified readability" over-read
+  happy-dom (it has no layout): retitled to the smoke-pinned
+  structure and source-pinned css facts, and reading 3 now states
+  the card's visual half as the manual gallery check, not a smoke
+  fact (rule 11).
+
+Checks re-run green after the fixes (all exit 0): `pnpm lint`,
+`pnpm format:check`, `pnpm typecheck`, `pnpm test` (90 files, 2356
+passed). The fixes amended into the task's single commit.

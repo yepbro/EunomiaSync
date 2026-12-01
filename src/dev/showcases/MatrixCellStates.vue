@@ -1,8 +1,10 @@
 <script setup lang="ts">
-// DEV showcase (T-364): one matrix cell per §11.2 state in a mini
-// table, so the reviewer and the owner can see every state (and its
-// shape-only distinction, NFR-020) side by side. The states ride REAL
-// seed rows; the assignments are fabricated here (data, not behavior).
+// DEV showcase (T-364): one matrix cell per §11.2 state, laid out as
+// div-grid rows ("state label + cell") — since T-169 the production
+// matrix is a div grid, not a table, so the wrapper restates the
+// reference row facts in scoped styles while every cell keeps its own
+// real classes. The states ride REAL seed rows; the assignments are
+// fabricated here (data, not behavior).
 import { useI18n } from 'vue-i18n'
 import MatrixCell from '../../components/matrix/MatrixCell.vue'
 import { library, projects } from '../seed'
@@ -97,19 +99,26 @@ const states: readonly {
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.cellStates') }}</h2>
-    <table class="matrix matrix-showcase">
-      <tbody>
-        <tr v-for="state in states" :key="state.labelKey">
-          <td class="showcase-label">{{ t(state.labelKey) }}</td>
-          <MatrixCell :row="state.row" :project="state.project" :assignment="state.assignment" />
-        </tr>
-      </tbody>
-    </table>
+    <div class="cell-states-grid">
+      <div v-for="state in states" :key="state.labelKey" class="cell-states-row">
+        <span class="showcase-label">{{ t(state.labelKey) }}</span>
+        <MatrixCell :row="state.row" :project="state.project" :assignment="state.assignment" />
+      </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
-/* Dev-only wrapper styling (scoped, like the gallery launcher). */
+/* Dev-only wrapper styling (scoped, like the gallery launcher). Since
+   T-169 the matrix is a div grid, not a table: the wrapper restates
+   the reference facts the production grid gives its rows and cells —
+   the flex line, the 28px row floor and the bottom rule of
+   .grid-body .matrix-row, the cell paddings of
+   .matrix-grid [role='row'] > *, the 150px column width the grid
+   inlines on every cell (base.css --w-proj). The MatrixCell keeps
+   rendering its own real classes — a bare-mounted child root carries
+   the parent's scope attribute, so these rules lay it out without
+   replacing anything. */
 .showcase {
   margin: 16px;
 }
@@ -119,13 +128,36 @@ const states: readonly {
   margin: 0 0 8px;
 }
 
-.matrix-showcase {
+.cell-states-grid {
   min-inline-size: 480px;
 }
 
+.cell-states-row {
+  display: flex;
+  align-items: center;
+  min-block-size: 28px;
+  border-block-end: 1px solid var(--border);
+}
+
 .showcase-label {
-  min-inline-size: 220px;
+  inline-size: 220px;
+  flex: none;
+  padding: 3px 10px;
   color: var(--ink-muted);
   font-size: 11px;
+}
+
+.cell-states-row > .c-cell {
+  inline-size: var(--w-proj);
+  flex: none;
+  /* The cited production rule's remaining declarations (the flex
+     centering, the start alignment): in the grid they out-crowd the
+     bare .c-cell { text-align: center } both by specificity and by
+     the flex layout — the bare showcase needs them restated the same
+     way, or the cell's cluster would sit centered. */
+  display: flex;
+  align-items: center;
+  text-align: start;
+  padding: 3px 10px;
 }
 </style>
