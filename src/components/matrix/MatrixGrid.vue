@@ -154,7 +154,11 @@ import {
   totalHeight,
   totalWidth,
 } from './grid-metrics'
-import { headingSectionsWithItems } from './tree'
+import {
+  headingBranchLevelBounds,
+  headingSectionsWithItems,
+  type HeadingBranchLevelBounds,
+} from './tree'
 import type {
   AssignmentMatrix,
   LibraryHeading,
@@ -885,6 +889,32 @@ const emptyKind = computed<EmptyKind | null>(() => {
 const nonEmptySections = computed(() => headingSectionsWithItems(props.rows))
 
 /**
+ * The level commands' branch facts (T-197, LIB-032/ALG-062): every
+ * heading row's ALG-060 branch depth bounds — tree.ts's walk over
+ * the FULL ordered list, `props.rows` (the same list the membership
+ * walk reads; the disable is derived from the tree BEFORE the send,
+ * never from a click-time recomputation). The map re-runs on every
+ * list replacement — a level change or a move swaps the array, the
+ * spec's refresh clause — and the shift arms' disables follow it
+ * into the row fragments through `branch-min-depth`/`branch-max-depth`.
+ */
+const branchLevelBounds = computed(() => headingBranchLevelBounds(props.rows))
+
+/**
+ * One heading row's branch bounds — the loud accessor: the walk
+ * guarantees an entry for every heading of the passed list, so a
+ * miss (or an instruction row handed in) is a wiring bug and throws
+ * rather than rendering a silent default disable state.
+ */
+function branchBoundsOf(row: LibraryRow): HeadingBranchLevelBounds {
+  const bounds = branchLevelBounds.value.get(row)
+  if (row.kind !== 'heading' || bounds === undefined) {
+    throw new Error('MatrixGrid: no branch-level bounds for a heading row — the walk missed it')
+  }
+  return bounds
+}
+
+/**
  * The header "+" add flow (MAIN-015, T-196/D-341 reading 1): the
  * grid is the component the flow starts from, so it owns the window
  * (the T-149 owner rule) — the ROOT payload (level 2, parent null:
@@ -1030,6 +1060,8 @@ const liveMessage = computed(() => {
           :heading="entry.row"
           :column-count="visibleProjects.length"
           :section-has-items="nonEmptySections.has(entry.row)"
+          :branch-min-depth="branchBoundsOf(entry.row).min"
+          :branch-max-depth="branchBoundsOf(entry.row).max"
         />
         <MatrixInstructionRow
           v-else-if="isInstruction(entry.row)"

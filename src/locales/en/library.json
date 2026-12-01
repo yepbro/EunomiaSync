@@ -135,7 +135,15 @@
       "rename": "Rename section {name}",
       "remove": "Delete section {name}",
       "removeBlocked": "A top-level section with content cannot be deleted — there is no previous section to move the items to",
-      "addAtLimit": "Headings go up to level 6 — a deeper sub-section cannot be added (LIB-030)"
+      "addAtLimit": "Headings go up to level 6 — a deeper sub-section cannot be added (LIB-030)",
+      "promote": "Change level — move {name} up one level ({from} → {to})",
+      "demote": "Change level — move {name} down one level ({from} → {to})",
+      "promoteBlocked": "Level 2 is the top of the range — {name} cannot move up (LIB-032)",
+      "demoteBlocked": "Level 6 is the deepest — {name} cannot move down (LIB-032)",
+      "branchPromote": "Shift branch level −1 — move {name}'s whole branch up one level",
+      "branchDemote": "Shift branch level +1 — move {name}'s whole branch down one level",
+      "branchPromoteBlocked": "A heading of this branch sits at level 2 — the branch cannot move up (ALG-062)",
+      "branchDemoteBlocked": "A heading of this branch sits at level 6 — the branch cannot move down (ALG-062)"
     }
   }
 }

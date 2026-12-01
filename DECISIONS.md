@@ -62746,6 +62746,130 @@ Review round 2 (opencode-go/hy4-flash, ACCEPT WITH FIXES — 0×P0/P1,
   (`variant.restored` → the changed key) reddens exactly the
   `variant.restored` pin (M6, byte-identical revert).
 
+### D-385 — T-197: the manual re-leveling commands land as direct ±1 row sends, branch facts as grid-derived props — 2026-12-01
+
+Problem: LIB-032/ALG-062's manual commands — "Change level" and
+"Shift branch level ±1" (the T-330/D-191 wire arms `change_level`
+and `shift_branch` of `heading_update`) — had no UI. The card's AC
+names the blocking on the 2–6 boundaries as the acceptance test
+("level 2: понижение недоступно; level 6: повышение недоступно; для
+shift-branch — по минимуму/максимуму уровней в ветке"), which fixes
+the arms' shape but leaves three readings open. Readings chosen
+before implementation:
+
+1. **UI shape: two ±1 button pairs, appended after the demo's trio.**
+   The heading row's action cluster (MatrixHeadingRow's
+   `.name-wrap` — the T-196/D-341 add/rename/delete buttons) gains
+   four buttons: promote/demote (`change_level` with the row's
+   level ∓ 1) and branch-promote/branch-demote (`shift_branch` with
+   the closed −1|+1). "Change level" is rendered as the ±1 pair —
+   any 2–6 target stays reachable by repeated steps, and the AC's
+   own boundary wording ("понижение недоступно at level 2") presumes
+   step arms; no level-picker dialog is invented (the dialog zone is
+   frozen this window and NFR-021 asks no confirmation anyway — a
+   level change keeps the section record and its items, the
+   rename/move class). The pairs append AFTER the trash so the
+   frozen demo trio's byte-stable order (the T-196 pin) survives;
+   the order pin extended to the seven-button sequence.
+2. **The branch facts arrive as PROPS derived by the grid
+   (D-341 reading 2's extension).** The shift arms' disables need
+   the whole ALG-060 branch's level bounds — a fact the row cannot
+   know from its own shape. tree.ts gains
+   `headingBranchLevelBounds(rows)`: one linear pass with the
+   membership walk's open-stack law, mapping every heading row to
+   its branch's DEPTH min/max (the list's own unit; the row converts
+   through tree.ts's `headingLevel` — the level↔depth mapping stays
+   in one place). MatrixGrid computes it over `props.rows` (the FULL
+   list, never the search/collapse window — the same discipline as
+   `nonEmptySections`) and passes `branch-min-depth`/
+   `branch-max-depth`; the accessor throws on a missing heading
+   (the loud wiring-bug shape, never a silent default disable).
+   Disables: promote at level ≤ 2, demote at level ≥ 6,
+   branch-promote when the branch's minimum level ≤ 2,
+   branch-demote when its maximum level ≥ 6 — computed BEFORE the
+   send; the backend's E_VALIDATION stays the defensive backstop
+   for stale data only. The floor invariant (the round-1 P2-1's
+   verified reading): ALG-060 closes a branch at the first
+   same-or-shallower heading, so every branch member is strictly
+   deeper than its root and the branch minimum IS the root's own
+   level in every reachable list — branch-promote's disable
+   coincides with promote's; the min-form stays for the card's
+   "по минимуму/максимуму" wording and the walk's symmetric shape
+   (the min's independence is documented in tree.ts and the prop,
+   not claimed). The ceiling half is the arm's real work: any
+   member — however deeply nested — can put the branch's max at 6.
+3. **The store reloads, never folds (the createHeading posture).**
+   `changeHeadingLevel`/`shiftHeadingBranch` send
+   `ipc.commands.headingUpdate` and take the GATED RELOAD outright:
+   the answered `HeadingRecord` covers one heading, but a level move
+   can flip the LIB-032 skip facts (`level_skipped`/`from_level`,
+   D-199's read-side gap report) of OTHER rows — a fold would leave
+   them stale (pinned: the 4→2 un-skip test reddens a no-reload
+   mutant). The zone note: the card's whitelist named
+   MatrixHeadingRow/actions.ts/library.json, but the wiring pattern
+   the brief mandates ("по образцу существующих") sends through the
+   library store, and the tree facts reach the row only through the
+   grid — tree.ts, MatrixGrid.vue, library/store.ts (+ their specs)
+   were edited as the non-frozen, precedent-mandated carriers (the
+   T-196 landing touched the same set); no frozen-zone file
+   (ProjectColumnHeader, ColumnMenu, app-dialogs, src/ipc,
+   src-tauri, docs) was entered.
+
+Tests lead: the boundary battery over the REAL mock (row-level:
+level 2/3/6 arms with the exact tooltip strings; branch-level: the
+REACHABLE cases — a level-2 root whose floor sits at 2 with a
+level-6 descendant joining the ceiling, a level-3 root holding a
+level-6 descendant (the ceiling alone), an interior 3–5 branch; a
+pin on an unreachable prop combination — a level-3 branch holding a
+level-2 member — is deliberately not mounted, ALG-060's closure law
+cannot produce that list, the round-1 P2-1), the send
+pins (`change_level` value, `shift_branch` −1|+1, the whole-branch
+reload shape), the seed-world inertness, the quiet-refusal posture,
+and the store battery (payload, reload, refusal envelopes). Mutation
+battery M1–M11 (cp-snapshot/restore only, D-381's rule): the four
+disable boundaries, the walk's pop condition (`>=`→`>` — the
+closing-sibling leak) and credit loop (ancestors' bounds), the
+promote/shift deltas, the store's reload, the actions wiring, the
+grid's prop pair, the id-guard — each red at its named pin, restores
+cmp-verified; the honest record: M5 (the walk's pop condition
+`>=`→`>`) SURVIVED the first grid fixture because the leak crosses a
+disable boundary only when a closing sibling's descendant reaches
+level 6 — the fixture grew the depth-4 follower and the mutant
+reddened (the test got stronger, the mutant was not relaxed).
+
+Post-round-1 addendum (the review's three walk mutants, each now
+named and pinned): M12 — the bounds computed over the grid's
+`visibleRows` window instead of `props.rows` — reddened by the
+collapse pin (A folded: its level-6 leaf is out of the window while
+its deeper shift must stay blocked); M13 — the credit loop writing
+only the innermost open branch (the top-only mutant) — reddened by
+the grandchild pin (A(2)⊃B(3)⊃C(6): A's ceiling arrives two levels
+down); M14 — the instruction `continue` dropped (a depth-4
+instruction posing as a heading) — reddened by the transparency pin
+(A(2)⊃B(5)⊃instruction(4): A's deeper shift must stay open). The
+round-1 findings all TAKEN: P2-1 (the unreachable branch-floor
+fixtures replaced by reachable ones; the false "ROOT alone would
+survive" comment corrected to the core's own fact — the floor
+rejection can only name the root; the invariant documented in
+tree.ts, the prop doc and here), P2-2 (M12's pin), P2-3 (M13/M14's
+pins), P3-1 (the docs note below names BOTH manual-smoke
+locations), P3-2 (the walk's complexity wording now carries the
+domain's five-level bound, mirroring the membership walk).
+Checks: lint (0 errors, the 3 pre-existing MatrixCell warnings),
+format:check, typecheck, test — all exit 0 (2446/91 after the
+round-1 battery; the pre-round-1 snapshot read 2443/91). Docs: the
+row/actions/store/tree comments trued in the same change; the
+manual-smoke §S3a is now stale in TWO places and docs/ is frozen
+this window — the re-truing is the freeze owner's (recorded as the
+card's frozen-zone finding, the follow-up rides the report): (a)
+the Pending paragraph's "the level surfaces — 'Change level' and
+'Shift branch level ±1' have no UI yet" (manual-smoke.md ~1119–1120)
+is FALSE — the commands' component half landed; the correct marker
+is the steps 1–3 form ("the disable STATES render today; the sends
+stay PENDING fed-side until T-212"); (b) Do-step 5's "Try the level
+surfaces: change B's level, 'Shift branch level ±1', … — PENDING
+(the level card)" (~1160) needs the same split.
+
 ### D-386 — T-412: stale §9.4 heading quotes swept; spec.md's descriptive mention kept — 2026-12-01
 
 Problem: the §9.4 heading was extended to "Closing the window or exiting

@@ -58,6 +58,7 @@ import { formatDateTime } from '../../date'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import { useLibraryStore } from '../../stores/library/store'
 import { ipc } from '../../ipc'
+import { mockAppError } from '../../ipc/mock/errors'
 import { mockState, resetMockState, type MockLibraryRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
@@ -146,10 +147,12 @@ const mountHeading = (
   heading: MatrixHeadingTree,
   columnCount = 3,
   sectionHasItems = false,
+  branchMinDepth = 0,
+  branchMaxDepth = 4,
 ): VueWrapper => {
   const wrapper = mount(MatrixHeadingRow, {
     global: { plugins: [i18n], provide: uiProvided() },
-    props: { heading, columnCount, sectionHasItems },
+    props: { heading, columnCount, sectionHasItems, branchMinDepth, branchMaxDepth },
   })
   mounted.push(wrapper)
   return wrapper
@@ -1147,6 +1150,8 @@ const HeadingHarness = defineComponent({
   props: {
     heading: { type: Object, required: true },
     sectionHasItems: { type: Boolean, default: false },
+    branchMinDepth: { type: Number, default: 0 },
+    branchMaxDepth: { type: Number, default: 4 },
   },
   setup() {
     provide(matrixActionsKey, createMatrixActions())
@@ -1154,12 +1159,18 @@ const HeadingHarness = defineComponent({
   },
   template:
     '<div><MatrixHeadingRow :heading="heading" :column-count="1" ' +
-    ':section-has-items="sectionHasItems" /></div>',
+    ':section-has-items="sectionHasItems" :branch-min-depth="branchMinDepth" ' +
+    ':branch-max-depth="branchMaxDepth" /></div>',
 })
 
-const mountFlowHeading = (heading: MatrixHeadingTree, sectionHasItems = false): VueWrapper => {
+const mountFlowHeading = (
+  heading: MatrixHeadingTree,
+  sectionHasItems = false,
+  branchMinDepth = 0,
+  branchMaxDepth = 4,
+): VueWrapper => {
   const wrapper = mount(HeadingHarness, {
-    props: { heading, sectionHasItems },
+    props: { heading, sectionHasItems, branchMinDepth, branchMaxDepth },
     global: { plugins: [flowPinia, i18n], provide: uiProvided() },
     attachTo: document.body,
   })
@@ -1171,12 +1182,14 @@ const mountFlowHeading = (heading: MatrixHeadingTree, sectionHasItems = false): 
  * The grid over hand-built rows, both providers present (a served id
  * without the actions provider is the wiring error pinned below) —
  * attached, because the header "+" and the row flows open dialogs.
+ * The UI-state owner can be handed in (the collapse pin creates its
+ * own so a test can fold a section before the mount).
  */
-const mountFlowGrid = (rows: readonly LibraryRow[]): VueWrapper => {
+const mountFlowGrid = (rows: readonly LibraryRow[], ownerUi = useMatrixUi()): VueWrapper => {
   const wrapper = mount(MatrixGrid, {
     global: {
       plugins: [flowPinia, i18n],
-      provide: { [matrixUiKey]: useMatrixUi(), [matrixActionsKey]: createMatrixActions() },
+      provide: { [matrixUiKey]: ownerUi, [matrixActionsKey]: createMatrixActions() },
     },
     props: {
       projects: [project('p0')],
@@ -1189,14 +1202,30 @@ const mountFlowGrid = (rows: readonly LibraryRow[]): VueWrapper => {
   return wrapper
 }
 
-describe("the heading row's action buttons (T-196, LIB-030/031/037)", () => {
-  it("the three buttons render in the demo's order with the prototype glyphs", () => {
+describe("the heading row's action buttons (T-196, LIB-030/031/037; the level pairs T-197)", () => {
+  it("the seven buttons render in order — the demo's trio, then the level pairs", () => {
     const wrapper = mountFlowHeading(servedHeading('h-1', 0))
     const order = wrapper.findAll('.name-wrap .hbtn').map((button) => button.classes()[1])
-    expect(order).toEqual(['hbtn--add', 'hbtn--rename', 'hbtn--delete'])
+    expect(order).toEqual([
+      'hbtn--add',
+      'hbtn--rename',
+      'hbtn--delete',
+      'hbtn--promote',
+      'hbtn--demote',
+      'hbtn--branch-promote',
+      'hbtn--branch-demote',
+    ])
     expect(wrapper.get('.hbtn--add svg path').attributes('d')).toBe(ADD_GLYPH_PATH)
     expect(wrapper.get('.hbtn--rename svg path').attributes('d')).toBe(EDIT_GLYPH_PATH)
     expect(wrapper.get('.hbtn--delete svg path').attributes('d')).toBe(TRASH_GLYPH_PATH)
+    // The level pairs' glyphs: single chevrons for the row's own
+    // level, double chevrons for the whole branch (the two-subpath
+    // composition — one path element per button).
+    const promotePath = wrapper.get('.hbtn--promote svg path').attributes('d')
+    const demotePath = wrapper.get('.hbtn--demote svg path').attributes('d')
+    expect(promotePath).not.toBe(demotePath)
+    expect(wrapper.get('.hbtn--branch-promote svg path').attributes('d')).toContain(promotePath)
+    expect(wrapper.get('.hbtn--branch-demote svg path').attributes('d')).toContain(demotePath)
   })
 
   it('the "+" names the child it adds (the demo tooltip, title AND aria-label)', () => {
@@ -1257,8 +1286,9 @@ describe("the heading row's action buttons (T-196, LIB-030/031/037)", () => {
     // The delete arm's id-guard needs an ENABLED trash (the round-1
     // P3-2: with the section holding items the disabled attribute is
     // the barrier and the guard is unexercised) — a fresh mount over
-    // the empty section.
-    const enabled = mountFlowHeading({ ...servedHeading('unused', 0), id: undefined }, false)
+    // the empty section. The level arms ride a level-3 heading with
+    // permissive branch bounds (levels 3–5): all four enabled.
+    const enabled = mountFlowHeading({ ...servedHeading('unused', 1), id: undefined }, false, 1, 3)
 
     await enabled.get('button.hbtn--add').trigger('click')
     await nextTick()
@@ -1266,6 +1296,10 @@ describe("the heading row's action buttons (T-196, LIB-030/031/037)", () => {
     await nextTick()
     await enabled.get('button.hbtn--delete').trigger('click')
     await nextTick()
+    for (const arm of ['promote', 'demote', 'branch-promote', 'branch-demote']) {
+      await enabled.get(`button.hbtn--${arm}`).trigger('click')
+      await nextTick()
+    }
 
     // The buttons render, the clicks write nothing and open nothing
     // (the unfed-seam posture, D-334's eye twin).
@@ -1515,6 +1549,8 @@ describe("the row's delete flow asks, then sends (T-196, UI-010, over the REAL m
           heading: servedHeading('some-served-id', 0),
           columnCount: 1,
           sectionHasItems: false,
+          branchMinDepth: 0,
+          branchMaxDepth: 4,
         },
         global: { plugins: [i18n], provide: uiProvided() },
       }),
@@ -1588,6 +1624,456 @@ describe("the row's add-child and rename flows (T-196, over the REAL mock)", () 
     // window's battery pins the fold's shape in store.spec).
     expect(store.rows.map((row) => row.title)).toEqual(['Renamed'])
     expect(wrapper.find('h2').exists()).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The manual re-leveling commands (T-197, LIB-032/ALG-062). The
+// card's AC — a component test of the boundary blocking: the
+// disables are computed from the row/branch facts BEFORE the send
+// ("Change level" against the row's own 2–6 bounds, "Shift branch
+// level ±1" against the BRANCH's — a branch holding a level-2
+// heading cannot shift shallower and one holding a level-6 cannot
+// shift deeper, whatever the row's own level). The oracle is the
+// spec's range, never the implementation's constants; the sends ride
+// heading_update's operations over the REAL mock; the backend's
+// E_VALIDATION is the defensive backstop, met here only stale.
+// ---------------------------------------------------------------------------
+
+describe("the level commands' boundary blocking (T-197, LIB-032/ALG-062)", () => {
+  it('the "Change level" pair blocks on the row\'s own 2–6 bounds', () => {
+    // Level 2 (depth 0): the up arm cannot go shallower — disabled
+    // with the LIB-032 reason on BOTH the tooltip and the label;
+    // the down arm stands. Level 6 (depth 4): the mirror. Level 3:
+    // both stand (the interior point, pinned so the disable is the
+    // boundary and not the arm's mere existence).
+    const top = mountFlowHeading(servedHeading('h-top', 0, 'Top'))
+    const topPromote = top.get('button.hbtn--promote')
+    expect(topPromote.attributes('disabled')).toBeDefined()
+    const topReason = 'Level 2 is the top of the range — Top cannot move up (LIB-032)'
+    expect(topPromote.attributes('title')).toBe(topReason)
+    expect(topPromote.attributes('aria-label')).toBe(topReason)
+    expect(top.get('button.hbtn--demote').attributes('disabled')).toBeUndefined()
+
+    const deep = mountFlowHeading(servedHeading('h-deep', 4, 'Deep'))
+    const deepDemote = deep.get('button.hbtn--demote')
+    expect(deepDemote.attributes('disabled')).toBeDefined()
+    const deepReason = 'Level 6 is the deepest — Deep cannot move down (LIB-032)'
+    expect(deepDemote.attributes('title')).toBe(deepReason)
+    expect(deepDemote.attributes('aria-label')).toBe(deepReason)
+    expect(deep.get('button.hbtn--promote').attributes('disabled')).toBeUndefined()
+
+    const mid = mountFlowHeading(servedHeading('h-mid', 1, 'Mid'))
+    expect(mid.get('button.hbtn--promote').attributes('disabled')).toBeUndefined()
+    expect(mid.get('button.hbtn--demote').attributes('disabled')).toBeUndefined()
+    // The enabled tooltip names the command with the exact from → to
+    // levels (the parity pattern: title AND aria-label).
+    const up = 'Change level — move Mid up one level (3 → 2)'
+    expect(mid.get('button.hbtn--promote').attributes('title')).toBe(up)
+    expect(mid.get('button.hbtn--promote').attributes('aria-label')).toBe(up)
+    const down = 'Change level — move Mid down one level (3 → 4)'
+    expect(mid.get('button.hbtn--demote').attributes('title')).toBe(down)
+    expect(mid.get('button.hbtn--demote').attributes('aria-label')).toBe(down)
+  })
+
+  it('the "Shift branch level ±1" pair blocks within reachable trees only', () => {
+    // ALG-060 keeps every branch member strictly deeper than its
+    // root, so the branch floor IS the root's own level — the
+    // reachable blocking cases are: a level-2 root (its floor sits
+    // at 2; the ceiling may join through a deep descendant), and a
+    // deeper root holding a level-6 descendant (the ceiling alone).
+    // A level-3 branch with a level-2 "member" is unreachable — the
+    // same-or-shallower heading would have closed the branch — and
+    // is deliberately NOT mounted (a pin on an unreachable prop
+    // combination proves nothing, the round-1 P2-1).
+    const root = mountFlowHeading(servedHeading('h-root', 0, 'Root'), false, 0, 4)
+    expect(root.get('button.hbtn--promote').attributes('disabled')).toBeDefined()
+    // The floor coincidence, pinned on the reachable form: the
+    // branch-promote arm blocks exactly where promote does.
+    const shallowPromote = root.get('button.hbtn--branch-promote')
+    expect(shallowPromote.attributes('disabled')).toBeDefined()
+    const shallowReason =
+      'A heading of this branch sits at level 2 — the branch cannot move up (ALG-062)'
+    expect(shallowPromote.attributes('title')).toBe(shallowReason)
+    expect(shallowPromote.attributes('aria-label')).toBe(shallowReason)
+    // The ceiling through the descendant: the level-6 member blocks
+    // the deeper shift while the root itself (level 2) could move.
+    expect(root.get('button.hbtn--branch-demote').attributes('disabled')).toBeDefined()
+    expect(root.get('button.hbtn--demote').attributes('disabled')).toBeUndefined()
+
+    // A level-3 root holding a level-6 descendant (bounds depths
+    // 1–4): both of its own arms stand, the deeper shift refuses
+    // (the descendant would leave 6), the shallower stands
+    // (3 − 1 = 2 stays legal).
+    const mid = mountFlowHeading(servedHeading('h-root', 1, 'Root'), false, 1, 4)
+    expect(mid.get('button.hbtn--promote').attributes('disabled')).toBeUndefined()
+    expect(mid.get('button.hbtn--demote').attributes('disabled')).toBeUndefined()
+    expect(mid.get('button.hbtn--branch-promote').attributes('disabled')).toBeUndefined()
+    const midDemote = mid.get('button.hbtn--branch-demote')
+    expect(midDemote.attributes('disabled')).toBeDefined()
+    const midReason =
+      'A heading of this branch sits at level 6 — the branch cannot move down (ALG-062)'
+    expect(midDemote.attributes('title')).toBe(midReason)
+    expect(midDemote.attributes('aria-label')).toBe(midReason)
+
+    // The interior branch (levels 3–5): both shifts stand.
+    const interior = mountFlowHeading(servedHeading('h-root', 1, 'Root'), false, 1, 3)
+    expect(interior.get('button.hbtn--branch-promote').attributes('disabled')).toBeUndefined()
+    expect(interior.get('button.hbtn--branch-demote').attributes('disabled')).toBeUndefined()
+    const shift = "Shift branch level −1 — move Root's whole branch up one level"
+    expect(interior.get('button.hbtn--branch-promote').attributes('title')).toBe(shift)
+    expect(interior.get('button.hbtn--branch-promote').attributes('aria-label')).toBe(shift)
+  })
+
+  it('a click on a blocked arm never sends — the attribute is the guard over a served row', async () => {
+    // The disable states computed above are the first line; this pin
+    // drives the user's seat over a SERVED row (an id present — the
+    // seed world's inertia could mask a dropped disable, the D-341
+    // P3-3 posture): a level-2 root with a level-6 descendant has
+    // three blocked arms (promote, branch-promote, branch-demote);
+    // none sends.
+    const spy = vi.spyOn(ipc.commands, 'headingUpdate')
+    const wrapper = mountFlowHeading(servedHeading('h-root', 0), false, 0, 4)
+    for (const arm of ['promote', 'branch-promote', 'branch-demote']) {
+      const button = wrapper.get(`button.hbtn--${arm}`)
+      expect(button.attributes('disabled')).toBeDefined()
+      await button.trigger('click')
+    }
+    await nextTick()
+    expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+describe('the grid derives the branch bounds (T-197, the walk over the full list)', () => {
+  /** The seed row shapes carry depth 0|1 typed; the cast documents
+   *  the type as the ceiling, not the pipeline (the deep-tree leg's
+   *  own posture) — the walk and the disables must read the deeper
+   *  served rows as they are. */
+  const gridHeading = (name: string, depth: number): LibraryRow =>
+    ({ kind: 'heading', name, depth }) as unknown as LibraryRow
+  /** The file-start instruction row (the UI-012 law: the grid shows
+   *  rows only over a list holding an instruction). */
+  const fileStart = { ...namedInstruction('FileStart', 0) }
+
+  beforeEach(() => {
+    flowPinia = createPinia()
+    setActivePinia(flowPinia)
+  })
+
+  /** The four arm states of one heading row, by index. */
+  const armStates = (wrapper: VueWrapper, index: number): string[] => {
+    const rows = wrapper.findAll('.grid-body [role="row"]')
+    const row = rows[index]!
+    return (['promote', 'demote', 'branch-promote', 'branch-demote'] as const).map((arm) =>
+      row.get(`button.hbtn--${arm}`).attributes('disabled') !== undefined
+        ? `${arm}:blocked`
+        : `${arm}:open`,
+    )
+  }
+
+  it('a heading inside a level-2-rooted branch cannot shift the branch shallower', () => {
+    // A(2) holds B(4); C(2) closes A; D(6) sits inside C's branch.
+    // A's branch bounds: levels 2–4 → shallower shift blocked,
+    // deeper open — and the CLOSING SIBLING must end the range
+    // exactly there: D's level 6 (C's child) must NOT bleed into
+    // A's bounds, or A's deeper shift would wrongly block. B's
+    // branch is B alone (4–4) → both open; C's branch is C + D
+    // (2–6) → both blocked; D's is itself (6) → shallower open,
+    // deeper blocked. The expected states derive from the LIST
+    // GEOMETRY and the spec range, not from the walk's output.
+    const wrapper = mountFlowGrid([
+      fileStart,
+      gridHeading('A', 0),
+      gridHeading('B', 2),
+      gridHeading('C', 0),
+      gridHeading('D', 4),
+    ])
+    expect(armStates(wrapper, 1)).toEqual([
+      'promote:blocked',
+      'demote:open',
+      'branch-promote:blocked',
+      'branch-demote:open',
+    ])
+    expect(armStates(wrapper, 2)).toEqual([
+      'promote:open',
+      'demote:open',
+      'branch-promote:open',
+      'branch-demote:open',
+    ])
+    expect(armStates(wrapper, 3)).toEqual([
+      'promote:blocked',
+      'demote:open',
+      'branch-promote:blocked',
+      'branch-demote:blocked',
+    ])
+    expect(armStates(wrapper, 4)).toEqual([
+      'promote:open',
+      'demote:blocked',
+      'branch-promote:open',
+      'branch-demote:blocked',
+    ])
+  })
+
+  it('a branch holding a level-6 heading cannot shift deeper — either arm can block alone', () => {
+    // P(2) holds Q(6); R(2) closes P. P's own level blocks only the
+    // shallower arm (2 → 3 stays legal); its BRANCH bounds (2–6)
+    // block BOTH shifts — the floor and the ceiling at once. Q's
+    // own branch (6) → shallower open, deeper blocked; R's (2) →
+    // shallower blocked, deeper open.
+    const wrapper = mountFlowGrid([
+      fileStart,
+      gridHeading('P', 0),
+      gridHeading('Q', 4),
+      gridHeading('R', 0),
+    ])
+    expect(armStates(wrapper, 1)).toEqual([
+      'promote:blocked',
+      'demote:open',
+      'branch-promote:blocked',
+      'branch-demote:blocked',
+    ])
+    expect(armStates(wrapper, 2)).toEqual([
+      'promote:open',
+      'demote:blocked',
+      'branch-promote:open',
+      'branch-demote:blocked',
+    ])
+    expect(armStates(wrapper, 3)).toEqual([
+      'promote:blocked',
+      'demote:open',
+      'branch-promote:blocked',
+      'branch-demote:open',
+    ])
+  })
+
+  it('the bounds credit through GRANDCHILDREN — a level-6 leaf blocks its two-deep root', () => {
+    // A(2) holds B(3) holds C(6): A's ceiling arrives from a member
+    // two levels down — the credit must reach every open branch, not
+    // only the innermost one (the round-1 P2-3's top-only mutant
+    // leaves A's max at B's depth and wrongly opens A's deeper
+    // shift).
+    const wrapper = mountFlowGrid([
+      fileStart,
+      gridHeading('A', 0),
+      gridHeading('B', 1),
+      gridHeading('C', 4),
+    ])
+    expect(armStates(wrapper, 1)).toEqual([
+      'promote:blocked',
+      'demote:open',
+      'branch-promote:blocked',
+      'branch-demote:blocked',
+    ])
+    expect(armStates(wrapper, 2)).toEqual([
+      'promote:open',
+      'demote:open',
+      'branch-promote:open',
+      'branch-demote:blocked',
+    ])
+    expect(armStates(wrapper, 3)).toEqual([
+      'promote:open',
+      'demote:blocked',
+      'branch-promote:open',
+      'branch-demote:blocked',
+    ])
+  })
+
+  it('the bounds read heading rows alone — an instruction never poses as a level', () => {
+    // A(2) holds B(5), which holds an INSTRUCTION at depth 4: the
+    // instruction carries no level, so A's bounds stay 2–3 and the
+    // deeper shift stays open (the round-1 P2-3's skip mutant would
+    // credit the depth-4 row as if it were a heading and wrongly
+    // block A).
+    const wrapper = mountFlowGrid([
+      fileStart,
+      gridHeading('A', 0),
+      gridHeading('B', 3),
+      namedInstruction('Deep', 4),
+      gridHeading('C', 0),
+    ])
+    expect(armStates(wrapper, 1)).toEqual([
+      'promote:blocked',
+      'demote:open',
+      'branch-promote:blocked',
+      'branch-demote:open',
+    ])
+    expect(armStates(wrapper, 2)).toEqual([
+      'promote:open',
+      'demote:open',
+      'branch-promote:open',
+      'branch-demote:open',
+    ])
+    expect(armStates(wrapper, 4)).toEqual([
+      'promote:blocked',
+      'demote:open',
+      'branch-promote:blocked',
+      'branch-demote:open',
+    ])
+  })
+
+  it('the bounds come from the FULL list — a collapsed level-6 leaf still blocks its root', () => {
+    // The round-1 P2-2: the walk reads `props.rows`, never the
+    // search/collapse window. Folding A hides B and C from the
+    // WINDOW (B's row vanishes; only A's own row renders) while the
+    // bounds must still see C's level 6 — a window-sourced mutant
+    // would answer A's bounds as its bare level and wrongly open
+    // the deeper shift.
+    const ownerUi = useMatrixUi()
+    ownerUi.collapsedSectionIds.value = new Set(['A'])
+    const wrapper = mountFlowGrid(
+      [fileStart, gridHeading('A', 0), gridHeading('B', 1), gridHeading('C', 4)],
+      ownerUi,
+    )
+    // The collapse took effect in the window: only the file-start
+    // instruction and A's own row render.
+    const rows = wrapper.findAll('.grid-body [role="row"]')
+    expect(rows).toHaveLength(2)
+    expect(armStates(wrapper, 1)).toEqual([
+      'promote:blocked',
+      'demote:open',
+      'branch-promote:blocked',
+      'branch-demote:blocked',
+    ])
+  })
+})
+
+describe("the level commands' sends (T-197, over the REAL mock)", () => {
+  beforeEach(() => {
+    flowPinia = createPinia()
+    setActivePinia(flowPinia)
+    resetMockState(FLOW_PROFILE)
+  })
+
+  /** The world behind the props: the row mounts with the bounds the
+   *  list geometry serves — A(3) at depth 1 holding B(4) at depth 2,
+   *  so A's branch bounds are levels 3–5 and every arm is enabled.
+   *  The hand builder (the store spec's twin) — the mock row union
+   *  takes the wider levels no other flow needs. */
+  function levelRow(
+    id: string,
+    position: number,
+    level: 2 | 3 | 4 | 5 | 6,
+    title: string,
+  ): MockLibraryRow {
+    return {
+      kind: 'heading',
+      id,
+      position,
+      headingLevel: level,
+      title,
+      state: 'active',
+      createdAt: TS,
+      updatedAt: TS,
+    }
+  }
+
+  async function mountedWorld(): Promise<{ store: ReturnType<typeof useLibraryStore> }> {
+    mockState().library = [levelRow('h-a', 1, 3, 'General'), levelRow('h-b', 2, 4, 'Nested')]
+    const store = useLibraryStore()
+    await store.load()
+    return { store }
+  }
+
+  const mountA = (bounds: readonly [number, number] = [1, 2]): VueWrapper =>
+    mountFlowHeading(servedHeading('h-a', 1, 'General'), false, bounds[0], bounds[1])
+
+  it('promote sends change_level with level − 1 and the reload re-trues the row', async () => {
+    const { store } = await mountedWorld()
+    const spy = vi.spyOn(ipc.commands, 'headingUpdate')
+    const wrapper = mountA()
+
+    await wrapper.get('button.hbtn--promote').trigger('click')
+    await settleEye(() => {
+      const row = store.byId.get('h-a')
+      return row !== undefined && row.kind === 'heading' && row.level === 2
+    })
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['h-a', { mode: 'change_level', value: 2 }])
+    // The neighbor kept its level (the record's scope is one heading;
+    // the reload re-served it unchanged).
+    const root = store.byId.get('h-a')
+    expect(root?.kind === 'heading' && root.level).toBe(2)
+    const nested = store.byId.get('h-b')
+    expect(nested?.kind === 'heading' && nested.level).toBe(4)
+  })
+
+  it('demote sends change_level with level + 1', async () => {
+    const { store } = await mountedWorld()
+    const spy = vi.spyOn(ipc.commands, 'headingUpdate')
+    const wrapper = mountA()
+
+    await wrapper.get('button.hbtn--demote').trigger('click')
+    await settleEye(() => {
+      const row = store.byId.get('h-a')
+      return row !== undefined && row.kind === 'heading' && row.level === 4
+    })
+
+    expect(spy.mock.calls[0]).toEqual(['h-a', { mode: 'change_level', value: 4 }])
+  })
+
+  it('branch-demote sends shift_branch +1 and the WHOLE branch lands shifted', async () => {
+    const { store } = await mountedWorld()
+    const spy = vi.spyOn(ipc.commands, 'headingUpdate')
+    const wrapper = mountA()
+
+    await wrapper.get('button.hbtn--branch-demote').trigger('click')
+    await settleEye(() => {
+      const nested = store.byId.get('h-b')
+      return nested !== undefined && nested.kind === 'heading' && nested.level === 5
+    })
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['h-a', { mode: 'shift_branch', value: 1 }])
+    // ALG-062's whole-branch shape: the root AND the nested heading
+    // moved one level; the sibling-less world holds nothing else.
+    const root = store.byId.get('h-a')
+    expect(root?.kind === 'heading' && root.level).toBe(4)
+    const nested = store.byId.get('h-b')
+    expect(nested?.kind === 'heading' && nested.level).toBe(5)
+  })
+
+  it('branch-promote sends shift_branch −1 — the branch shifts shallower together', async () => {
+    const { store } = await mountedWorld()
+    const spy = vi.spyOn(ipc.commands, 'headingUpdate')
+    const wrapper = mountA()
+
+    await wrapper.get('button.hbtn--branch-promote').trigger('click')
+    await settleEye(() => {
+      const root = store.byId.get('h-a')
+      return root !== undefined && root.kind === 'heading' && root.level === 2
+    })
+
+    expect(spy.mock.calls[0]).toEqual(['h-a', { mode: 'shift_branch', value: -1 }])
+    const nested = store.byId.get('h-b')
+    expect(nested?.kind === 'heading' && nested.level).toBe(3)
+  })
+
+  it('a wire refusal (the stale-data backstop) never rejects and touches the tree', async () => {
+    const { store } = await mountedWorld()
+    const before = JSON.stringify(store.rows)
+    // The disable computeds keep every live arm inside the 2–6
+    // range; a refusal reaches the send only through stale data —
+    // simulated here by a wire that refuses (the mock's own
+    // E_VALIDATION shape), the defensive surface the spec keeps.
+    vi.spyOn(ipc.commands, 'headingUpdate').mockRejectedValue(
+      mockAppError('E_VALIDATION', 'errors.validation', {
+        field: 'level',
+        reason: 'heading levels must stay within 2 to 6',
+        level: '4',
+        index: '0',
+      }),
+    )
+    const wrapper = mountA()
+
+    await wrapper.get('button.hbtn--demote').trigger('click')
+    await nextTick()
+
+    // The quiet posture (D-314 P2-5): the send resolved without an
+    // unhandled rejection and the tree stands as it was — the next
+    // read re-trues it.
+    expect(JSON.stringify(store.rows)).toBe(before)
+    expect(wrapper.find('dialog').exists()).toBe(false)
   })
 })
 

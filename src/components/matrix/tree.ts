@@ -252,3 +252,71 @@ export const headingSectionsWithItems = (rows: readonly LibraryRow[]): ReadonlyS
   }
   return nonEmpty
 }
+
+/**
+ * The depth bounds of every heading's ALG-060 branch (T-197,
+ * LIB-032/ALG-062): the minimum and maximum TREE DEPTH among the
+ * heading rows of the section — the heading itself, its items and
+ * every nested subsection, exactly the range `headingSectionsWithItems`
+ * credits (the heading through the next heading of the same or a
+ * shallower depth, the table end closing the last). Instructions
+ * carry no level, so the walk reads heading rows alone; the bounds
+ * are what the "Shift branch level ±1" arms need — the branch can
+ * shift shallower only while its shallowest heading stays above
+ * level 2, deeper only while its deepest stays below level 6
+ * (ALG-062's whole-branch 2–6 rule; the boundary disable is computed
+ * from these facts BEFORE the send, the backend's E_VALIDATION the
+ * defensive backstop for stale data only).
+ *
+ * Same walk law as the membership set, same-shaped result: one pass,
+ * linear in the list where the per-row stack scan is bounded by the
+ * domain's five levels (the DB CHECK caps heading levels at 2–6 — the
+ * same stated-complexity note the membership walk carries), and the
+ * map keys on ROW IDENTITY
+ * within the one array passed in (the caller renders the same
+ * objects it walked — the membership walk's own contract), and
+ * EVERY heading of the list gets an entry (the roots close at the
+ * end pass). Depths, not levels: the list's own unit (the grid's
+ * rows carry depth; the row converts through `headingLevel` — the
+ * level↔depth mapping stays tree.ts's one place).
+ *
+ * The branch floor is the root's own depth, ALWAYS: ALG-060 closes a
+ * branch at the first same-or-shallower heading, so every member is
+ * strictly deeper than its root and the reported `min` coincides
+ * with the root's depth in every reachable list (a violation would
+ * mean a shallower heading inside the range — a list the closure
+ * law cannot produce). The field stays for the walk's symmetric
+ * min/max shape — the card's "по минимуму/максимуму" wording — not
+ * as an independent fact; the DEEPER bound is the load-bearing half
+ * (a branch holding a level-6 descendant blocks its deeper shift
+ * however shallow its root).
+ */
+export type HeadingBranchLevelBounds = { readonly min: number; readonly max: number }
+
+export const headingBranchLevelBounds = (
+  rows: readonly LibraryRow[],
+): ReadonlyMap<LibraryRow, HeadingBranchLevelBounds> => {
+  const bounds = new Map<LibraryRow, HeadingBranchLevelBounds>()
+  const open: { row: LibraryRow; depth: number; min: number; max: number }[] = []
+  for (const row of rows) {
+    if (row.kind !== 'heading') continue
+    // A same-or-shallower heading closes every branch it would sit
+    // inside — the popped roots' ranges end right before it.
+    while (open.length > 0 && open[open.length - 1]!.depth >= row.depth) {
+      const closed = open.pop()!
+      bounds.set(closed.row, { min: closed.min, max: closed.max })
+    }
+    // This heading sits inside every surviving (strictly shallower)
+    // open branch — an ALG-060 range nests its subsections — so its
+    // depth joins each of their bounds.
+    for (const section of open) {
+      section.min = Math.min(section.min, row.depth)
+      section.max = Math.max(section.max, row.depth)
+    }
+    open.push({ row, depth: row.depth, min: row.depth, max: row.depth })
+  }
+  // The list end closes the still-open branches (the last root's
+  // whole tail is its branch).
+  for (const closed of open) bounds.set(closed.row, { min: closed.min, max: closed.max })
+  return bounds
+}

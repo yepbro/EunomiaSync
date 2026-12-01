@@ -54,6 +54,29 @@
 // outcome is fire-and-forget (the family's quiet posture, D-314
 // P2-5): a wire refusal — a stale id, the LIB-037 refusal — leaves
 // the tree untouched; the state re-trues on the next read.
+//
+// SINCE T-197 (LIB-032/ALG-062; the DECISIONS record of this card)
+// the row also carries the two
+// manual re-leveling command pairs the spec names: "Change level"
+// (promote/demote — this heading's level ± 1) and "Shift branch
+// level ±1" (the WHOLE ALG-060 branch's levels ± 1). Both send
+// `heading_update` through the ONE MatrixActions object
+// (`heading.changeLevel`/`heading.shiftBranch` — the wire's mutually
+// exclusive operations, D-191) DIRECTLY, no confirmation: a level
+// change discards no stored content — the section record and its
+// items survive (NFR-021's own rename/move class) — and the outcome
+// is the same quiet posture. The disable STATES are computed from
+// the row/branch facts BEFORE the send: a heading tops out at level
+// 6 and bottoms at level 2 (LIB-032), and the branch arms read the
+// branch's depth bounds (the grid's walk over the full list,
+// tree.ts's headingBranchLevelBounds — the D-341 reading-2 posture:
+// tree facts arrive as props). The ceiling half is the independent
+// fact — a branch holding a level-6 heading cannot shift deeper,
+// whatever the row's own level; the floor half coincides with the
+// row's own level (ALG-060 keeps every branch member strictly
+// deeper than its root), so branch-promote's disable mirrors
+// promote's. The backend's E_VALIDATION stays the defensive backstop
+// for stale data; a refusal folds nothing and never rejects.
 import { computed, watch, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HeadingDialog from '../library/HeadingDialog.vue'
@@ -86,6 +109,27 @@ const props = defineProps<{
    * root stays deletable.
    */
   readonly sectionHasItems: boolean
+  /**
+   * The branch's shallowest tree depth (T-197, LIB-032/ALG-062): the
+   * minimum depth among the heading rows of THIS heading's ALG-060
+   * branch (the grid's walk over the full list — tree.ts's
+   * headingBranchLevelBounds, the D-341 reading-2 posture). The
+   * "Shift branch level −1" arm combines it with the 2–6 range: a
+   * branch whose shallowest heading sits at level 2 (depth 0) cannot
+   * shift shallower. The shallowest heading IS this row itself
+   * (ALG-060 closes a branch at the first same-or-shallower heading,
+   * so every member is strictly deeper than its root) — the floor
+   * coincides with the row's own level in every reachable tree; the
+   * min-form stays for the card's min/max wording and the walk's
+   * symmetric shape.
+   */
+  readonly branchMinDepth: number
+  /** The branch's deepest tree depth — the "Shift branch level +1"
+   *  arm's ceiling fact: a branch whose deepest heading sits at
+   *  level 6 (depth 4) cannot shift deeper (ALG-062). The
+   *  load-bearing half: any member — however deeply nested — can
+   *  put it at the ceiling. */
+  readonly branchMaxDepth: number
 }>()
 
 const { t } = useI18n()
@@ -161,6 +205,29 @@ const deleteDisabled = computed(() => level.value === 2 && props.sectionHasItems
 const addDisabled = computed(() => level.value >= 6)
 
 /**
+ * The level commands' disables (T-197, LIB-032/ALG-062): computed
+ * from the row/branch facts BEFORE the send — the backend's
+ * E_VALIDATION is the defensive backstop for stale data only. The
+ * "Change level" pair reads the row's own level (bottom 2, top 6);
+ * the "Shift branch level ±1" pair reads the BRANCH's bounds — a
+ * branch holding a level-6 heading cannot shift deeper, whatever
+ * the row's own level is (the whole-branch all-or-nothing rule).
+ * On the floor side the branch minimum IS the row's own level
+ * (ALG-060: every branch member is strictly deeper than its root —
+ * only the root can sit at the branch's floor, which is why core's
+ * floor rejection names the root alone and its ceiling rejection
+ * any member), so the branch-promote disable coincides with
+ * promote's in every reachable tree — the min-form stays for the
+ * card's min/max wording, the walk's symmetric shape.
+ */
+const branchMinLevel = computed(() => headingLevel(props.branchMinDepth))
+const branchMaxLevel = computed(() => headingLevel(props.branchMaxDepth))
+const promoteDisabled = computed(() => level.value <= 2)
+const demoteDisabled = computed(() => level.value >= 6)
+const branchPromoteDisabled = computed(() => branchMinLevel.value <= 2)
+const branchDemoteDisabled = computed(() => branchMaxLevel.value >= 6)
+
+/**
  * The add/rename dialog (the T-149 owner rule — the row is the
  * component the flow starts from): mounted `v-if` at this row's
  * fragment while open. BaseModal is a native top-layer `<dialog>`, so
@@ -208,6 +275,46 @@ function onRenameClick(): void {
 }
 
 /**
+ * The level commands' arms (T-197, LIB-032/ALG-062): direct sends —
+ * no confirmation window (NFR-021's own class: a level change keeps
+ * the section record and its items, only the level value moves) —
+ * through the ONE MatrixActions object (`heading.changeLevel` with
+ * the new level, `heading.shiftBranch` with the closed −1|+1 delta;
+ * D-191's mutually exclusive operations). Fire-and-forget (the
+ * quiet posture, D-314 P2-5): the store answers WriteOutcome, a
+ * refusal folds nothing and never rejects. The disable computeds
+ * keep every enabled arm within the wire's closed value sets — the
+ * backend's E_VALIDATION is the backstop for stale data. Unfed
+ * (the seed world: no id) the click is inert. The second guard arm
+ * (`headingActions === undefined`) is TS's narrowing, not a
+ * behavioral claim: the actions exist whenever the id does (the
+ * mount-time inject contract).
+ */
+function onPromoteClick(): void {
+  const id = props.heading.id
+  if (id === undefined || headingActions === undefined) return
+  void headingActions.heading.changeLevel(id, level.value - 1)
+}
+
+function onDemoteClick(): void {
+  const id = props.heading.id
+  if (id === undefined || headingActions === undefined) return
+  void headingActions.heading.changeLevel(id, level.value + 1)
+}
+
+function onBranchPromoteClick(): void {
+  const id = props.heading.id
+  if (id === undefined || headingActions === undefined) return
+  void headingActions.heading.shiftBranch(id, -1)
+}
+
+function onBranchDemoteClick(): void {
+  const id = props.heading.id
+  if (id === undefined || headingActions === undefined) return
+  void headingActions.heading.shiftBranch(id, 1)
+}
+
+/**
  * The trash arm: the DISABLED ATTRIBUTE is the whole guard — the
  * user's seat cannot click a disabled control (the browser blocks
  * the UA activation path; `element.click()` on a disabled button
@@ -247,7 +354,11 @@ watch(
 /** The prototype's per-button tooltip/label (the demo sets title AND
  *  aria-label to the same string — the parity pattern): the "+" names
  *  the child it adds, or the LIB-030 reason at level 6; the trash
- *  names the delete, or the LIB-037 reason on a non-empty root. */
+ *  names the delete, or the LIB-037 reason on a non-empty root. The
+ *  level pair names the command ("Change level — …") with the exact
+ *  from → to levels, or the boundary reason; the branch pair names
+ *  "Shift branch level ±1" with its direction, or the whole-branch
+ *  boundary reason (ALG-062). */
 const addTitle = computed(() =>
   addDisabled.value
     ? t('library.headingActions.addAtLimit')
@@ -257,6 +368,34 @@ const deleteTitle = computed(() =>
   deleteDisabled.value
     ? t('library.headingActions.removeBlocked')
     : t('library.headingActions.remove', { name: props.heading.name }),
+)
+const promoteTitle = computed(() =>
+  promoteDisabled.value
+    ? t('library.headingActions.promoteBlocked', { name: props.heading.name })
+    : t('library.headingActions.promote', {
+        name: props.heading.name,
+        from: level.value,
+        to: level.value - 1,
+      }),
+)
+const demoteTitle = computed(() =>
+  demoteDisabled.value
+    ? t('library.headingActions.demoteBlocked', { name: props.heading.name })
+    : t('library.headingActions.demote', {
+        name: props.heading.name,
+        from: level.value,
+        to: level.value + 1,
+      }),
+)
+const branchPromoteTitle = computed(() =>
+  branchPromoteDisabled.value
+    ? t('library.headingActions.branchPromoteBlocked')
+    : t('library.headingActions.branchPromote', { name: props.heading.name }),
+)
+const branchDemoteTitle = computed(() =>
+  branchDemoteDisabled.value
+    ? t('library.headingActions.branchDemoteBlocked')
+    : t('library.headingActions.branchDemote', { name: props.heading.name }),
 )
 
 /** The fill cell's inline style (the same contract as the
@@ -352,6 +491,65 @@ const fillStyle = computed((): CSSProperties => ({
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+        </svg></button
+      ><!-- The manual re-leveling command pairs (T-197, LIB-032/
+           ALG-062), appended after the demo's trio: "Change level"
+           (single chevrons — this heading's level − 1 / + 1) and
+           "Shift branch level ±1" (double chevrons — the whole
+           ALG-060 branch ± 1). Same parity pattern (title AND
+           aria-label), same disabled-attribute guard, same
+           seed-world inertia: the sends are direct (no confirmation
+           — NFR-021's rename/move class), fire-and-forget. -->
+      <button
+        type="button"
+        class="hbtn hbtn--promote"
+        :disabled="promoteDisabled"
+        :title="promoteTitle"
+        :aria-label="promoteTitle"
+        @click="onPromoteClick"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="hbtn hbtn--demote"
+        :disabled="demoteDisabled"
+        :title="demoteTitle"
+        :aria-label="demoteTitle"
+        @click="onDemoteClick"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="hbtn hbtn--branch-promote"
+        :disabled="branchPromoteDisabled"
+        :title="branchPromoteTitle"
+        :aria-label="branchPromoteTitle"
+        @click="onBranchPromoteClick"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M7.41 9.41 12 4.83l4.59 4.58L18 8l-6-6-6 6zM7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"
+          />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="hbtn hbtn--branch-demote"
+        :disabled="branchDemoteDisabled"
+        :title="branchDemoteTitle"
+        :aria-label="branchDemoteTitle"
+        @click="onBranchDemoteClick"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6zM7.41 14.59 12 19.17l4.59-4.58L18 16l-6 6-6-6z"
+          />
         </svg></button
     ></span>
   </div>

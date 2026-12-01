@@ -2264,6 +2264,127 @@ describe('useLibraryStore.deleteHeading (T-196)', () => {
   })
 })
 
+describe('useLibraryStore.changeHeadingLevel / shiftHeadingBranch (T-197)', () => {
+  /** One hand-built heading row — the level unions the branch
+   *  worlds need (the trio's builders stay their own). */
+  function headRow(id: string, position: number, level: 2 | 3 | 4 | 5 | 6, title: string) {
+    return {
+      kind: 'heading',
+      id,
+      position,
+      headingLevel: level,
+      title,
+      state: 'active',
+      createdAt: TS,
+      updatedAt: TS,
+    } as unknown as MockLibraryRow
+  }
+
+  it('change_level sends the wire operation and the gated reload re-trues the row', async () => {
+    mockState().library = [headRow('h-1', 1, 3, 'General'), headRow('h-2', 2, 2, 'Ops')]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingUpdate')
+
+    const outcome = await store.changeHeadingLevel('h-1', 2)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['h-1', { mode: 'change_level', value: 2 }])
+    // The reload — not a fold — re-trued the tree: the row's level
+    // moved 3 → 2 and the neighbor stood untouched.
+    const moved = store.byId.get('h-1')
+    expect(moved?.kind === 'heading' && moved.level).toBe(2)
+    const still = store.byId.get('h-2')
+    expect(still?.kind === 'heading' && still.level).toBe(2)
+  })
+
+  it('the reload re-serves the LIB-032 skip facts — a fold would keep them stale', async () => {
+    // A level-4 heading after a level-2 one IS the legal skip (true,
+    // from 2); moving it to level 2 un-skips the row — the facts
+    // flip false/null only through the fresh read (the createHeading
+    // posture: the record serves no gap report).
+    mockState().library = [headRow('h-1', 1, 2, 'General'), headRow('h-2', 2, 4, 'Nested')]
+    const store = useLibraryStore()
+    await store.load()
+    const before = store.byId.get('h-2')
+    expect(before?.kind === 'heading' && before.levelSkipped && before.fromLevel).toBe(2)
+
+    await store.changeHeadingLevel('h-2', 2)
+
+    const after = store.byId.get('h-2')
+    expect(after?.kind === 'heading' && after.level).toBe(2)
+    expect(after?.kind === 'heading' && after.levelSkipped).toBe(false)
+    expect(after?.kind === 'heading' && after.fromLevel).toBeNull()
+  })
+
+  it('a change_level refusal returns the envelope and touches nothing (the 2–6 backstop)', async () => {
+    // The row's disable computeds keep every enabled arm inside 2–6;
+    // the wire refusal is the defensive backstop a stale caller
+    // meets — pinned here through the real mock's own rule.
+    mockState().library = [headRow('h-1', 1, 3, 'General')]
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.changeHeadingLevel('h-1', 7)
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'level' }),
+    })
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+
+  it('shift_branch moves EVERY heading of the branch — the sibling stands', async () => {
+    // A(3) holds B(4); C(3) is the closing sibling: the +1 shift
+    // lands A4 B5, C3 — ALG-062's whole-branch shape.
+    mockState().library = [
+      headRow('h-a', 1, 3, 'Alpha'),
+      headRow('h-b', 2, 4, 'Beta'),
+      headRow('h-c', 3, 3, 'Gamma'),
+    ]
+    const store = useLibraryStore()
+    await store.load()
+    const spy = vi.spyOn(ipc.commands, 'headingUpdate')
+
+    const outcome = await store.shiftHeadingBranch('h-a', 1)
+
+    expect(outcome).toEqual({ ok: true })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['h-a', { mode: 'shift_branch', value: 1 }])
+    const levelOf = (id: string): number => {
+      const row = store.byId.get(id)
+      expect(row?.kind).toBe('heading')
+      return row?.kind === 'heading' ? row.level : -1
+    }
+    expect([levelOf('h-a'), levelOf('h-b'), levelOf('h-c')]).toEqual([4, 5, 3])
+  })
+
+  it('a shift refusal returns the envelope and touches nothing (the whole-branch 2–6 rule)', async () => {
+    // The root sits at level 2 — the −1 shift would take it to 1 and
+    // the wire refuses the WHOLE operation (ALG-062). The row's
+    // branch-bounds disable is the first line; the refusal is the
+    // backstop.
+    mockState().library = [headRow('h-a', 1, 2, 'Alpha'), headRow('h-b', 2, 3, 'Beta')]
+    const store = useLibraryStore()
+    await store.load()
+    const before = JSON.stringify(store.rows)
+
+    const outcome = await store.shiftHeadingBranch('h-a', -1)
+
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toMatchObject({
+      code: 'E_VALIDATION',
+      params: expect.objectContaining({ field: 'branch_shift' }),
+    })
+    expect(JSON.stringify(store.rows)).toBe(before)
+  })
+})
+
 /** One hand-built heading row for the trio's worlds (module scope —
  *  the describe-local builders above shadow it where they need
  *  narrower level unions). */

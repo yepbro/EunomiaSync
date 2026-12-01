@@ -2,14 +2,15 @@
 // joined in T-193, the editor's save commands in T-192, the delete in
 // T-194, the History panel's reads and the restore in T-195, the
 // create command in T-185, the row's hide/restore in T-182, the
-// heading trio in T-196): the library tree, its inline variants and
-// labels, and the command calls — `library_get`, `assignment_set`,
-// `assignment_set_custom`, `assignments_bulk`, `variant_create`,
-// `variant_set_main`, `variant_delete`, `instruction_update`,
-// `variant_update`, `instruction_create`, `instruction_hide`,
-// `instruction_restore`, `heading_create`, `heading_update`,
-// `heading_delete`, `revisions_list`, `revision_get`, `variant_restore`
-// (§7.10).
+// heading trio in T-196, the level commands in T-197): the library
+// tree, its inline variants and labels, and the command calls —
+// `library_get`, `assignment_set`, `assignment_set_custom`,
+// `assignments_bulk`, `variant_create`, `variant_set_main`,
+// `variant_delete`, `instruction_update`, `variant_update`,
+// `instruction_create`, `instruction_hide`, `instruction_restore`,
+// `heading_create`, `heading_update` (rename, change_level,
+// shift_branch), `heading_delete`, `revisions_list`, `revision_get`,
+// `variant_restore` (§7.10).
 //
 // One store for both domains, on purpose: `library_get`'s inline
 // `project_labels` ARE the assignments' read side, so one read
@@ -888,6 +889,55 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   /**
+   * `heading_update`'s change_level arm (§7.10, LIB-032; the row's
+   * "Change level" buttons, T-197): sets ONE heading's level — the
+   * value the row computed (its level ± 1; the disable computeds
+   * keep it inside 2–6, the backend's E_VALIDATION the defensive
+   * backstop for stale data). The state update is the GATED RELOAD
+   * outright, NO fold: the record answers the changed heading alone,
+   * but a level move can turn the LIB-032 skip facts
+   * (`level_skipped`/`from_level`, D-199) on OTHER rows — the read
+   * side's gap report — and a fold would leave them stale (the
+   * createHeading posture: a fold would fabricate them). The
+   * command's verified no-op (the same level) reloads harmlessly —
+   * the read converges on the same tree. A refusal (a level outside
+   * 2–6, an unknown id) returns the envelope to the caller and
+   * touches nothing.
+   */
+  async function changeHeadingLevel(id: string, level: number): Promise<WriteOutcome> {
+    try {
+      await ipc.commands.headingUpdate(id, { mode: 'change_level', value: level })
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
+   * `heading_update`'s shift_branch arm (§7.10, ALG-062; the row's
+   * "Shift branch level ±1" buttons, T-197): shifts EVERY heading of
+   * the heading's ALG-060 branch by the closed delta — all-or-nothing
+   * on the wire (the whole operation is refused when any new level
+   * would leave 2–6). Same shape as `changeHeadingLevel`: the gated
+   * RELOAD outright, no fold — every branch heading's level moves and
+   * the neighbors' skip facts re-serve only from the read (the
+   * createHeading posture). A refusal — the whole-branch 2–6 rule
+   * (the row's branch-bounds disable's defensive surface), a delta
+   * outside −1|+1, an unknown id — returns the envelope and touches
+   * nothing.
+   */
+  async function shiftHeadingBranch(id: string, delta: -1 | 1): Promise<WriteOutcome> {
+    try {
+      await ipc.commands.headingUpdate(id, { mode: 'shift_branch', value: delta })
+    } catch (caught: unknown) {
+      return { ok: false, error: asAppErrorWire(caught) }
+    }
+    await load()
+    return { ok: true }
+  }
+
+  /**
    * `heading_delete` (§7.10, LIB-033; the confirmed delete, T-196):
    * physically deletes the heading — the section's instructions stay
    * in place and become part of the previous section (§6.4; a root's
@@ -1003,6 +1053,8 @@ export const useLibraryStore = defineStore('library', () => {
     createHeading,
     renameHeading,
     deleteHeading,
+    changeHeadingLevel,
+    shiftHeadingBranch,
     loadRevisions,
     loadRevision,
     restoreVariant,

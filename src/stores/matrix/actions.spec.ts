@@ -72,7 +72,7 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
     'clearCustomText',
   ],
   row: ['openEditor', 'hide', 'restore', 'assignToProjects'],
-  heading: ['deleteHeading'],
+  heading: ['deleteHeading', 'changeLevel', 'shiftBranch'],
   header: [
     'openSettings',
     'previewFile',
@@ -87,8 +87,9 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
 
 /** The actions whose behavior cards landed (T-173's toggle pair, D-314;
  *  T-184's column bulk pair, D-324; T-182's row hide/restore pair,
- *  D-334; T-196's heading delete, D-341; T-188's custom-text clear,
- *  D-355; T-177's header D-09 pair, D-360) — live sends, no longer
+ *  D-334; T-196's heading delete, D-341; T-197's heading level
+ *  commands; T-188's custom-text clear, D-355; T-177's header D-09
+ *  pair, D-360) — live sends, no longer
  *  stubs; the loudness walk skips them. Action names are unique across
  *  sections (the SECTIONS listing above), so the flat set is the skip
  *  list. `openCustomEditor` stays IN the walk deliberately (T-188):
@@ -104,6 +105,8 @@ const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'hide',
   'restore',
   'deleteHeading',
+  'changeLevel',
+  'shiftBranch',
   'clearCustomText',
   'locate',
   'archive',
@@ -603,9 +606,15 @@ function idArgs(section: keyof MatrixActions, action: string): unknown[] {
       : ['instruction-1', 'project-1']
   }
   if (section === 'row') return ['instruction-1']
-  // The heading section: one heading id (the confirmed delete's
-  // ask-time snapshot).
-  if (section === 'heading') return ['heading-1']
+  // The heading section: the delete's one ask-time id; the level
+  // commands' (id, new level) / (id, closed delta) shapes.
+  if (section === 'heading') {
+    return action === 'changeLevel'
+      ? ['heading-1', 3]
+      : action === 'shiftBranch'
+        ? ['heading-1', -1]
+        : ['heading-1']
+  }
   // The header section: the bulk pair carries the affected instruction
   // ids beside the column's project id; the column-order pair is the
   // (projectId, direction) / (projectId, targetId, side) shapes; the
@@ -620,13 +629,16 @@ function idArgs(section: keyof MatrixActions, action: string): unknown[] {
 }
 
 // ---------------------------------------------------------------------------
-// The heading delete's wiring (T-196, D-341 reading 1): the row's
-// confirmed confirmation sends `heading_delete` through the store —
-// the id the ask-time snapshot rides as-is, the quiet outcome never
-// rejects.
+// The heading actions' wiring (T-196, D-341 reading 1; T-197's level
+// commands): the row's confirmed delete sends `heading_delete` through
+// the store — the id the ask-time snapshot rides as-is; the level
+// commands send `heading_update`'s change_level/shift_branch
+// operations (the (id, new level) / (id, closed delta) shapes, the
+// values the row's disable computeds kept inside the wire's closed
+// sets). The quiet outcome never rejects.
 // ---------------------------------------------------------------------------
 
-describe('the wired heading action sends through the library store', () => {
+describe('the wired heading actions send through the library store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
   })
@@ -640,13 +652,46 @@ describe('the wired heading action sends through the library store', () => {
     expect(spy.mock.calls[0]).toEqual(['heading-9'])
   })
 
-  it('the send sits in the loudness walk skip list — the restored-stub drift pin (T-196)', () => {
-    // The explicit skip-list membership pin (the round-1 P3-4's
-    // chosen form): the wiring test above already fails on a restored
-    // stub (the spy would not be called); THIS pin names the contract
-    // its comment describes — deleteHeading must stay in the wired
-    // set the loudness walk skips, or the walk throws at it again.
+  it('changeLevel → changeHeadingLevel(headingId, level) — the new level rides as-is', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'changeHeadingLevel').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    void actions.heading.changeLevel('heading-9', 4)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual(['heading-9', 4])
+  })
+
+  it('shiftBranch → shiftHeadingBranch(headingId, delta) — the closed ±1 rides as-is', () => {
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'shiftHeadingBranch').mockResolvedValue({ ok: true })
+    const actions = createMatrixActions()
+    void actions.heading.shiftBranch('heading-9', 1)
+    void actions.heading.shiftBranch('heading-8', -1)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[0]).toEqual(['heading-9', 1])
+    expect(spy.mock.calls[1]).toEqual(['heading-8', -1])
+  })
+
+  it('the level commands never reject on a wire refusal — the WriteOutcome quiet posture', async () => {
+    const store = useLibraryStore()
+    const envelope = mockAppError('E_VALIDATION', 'errors.validation')
+    vi.spyOn(store, 'changeHeadingLevel').mockResolvedValue({ ok: false, error: envelope })
+    vi.spyOn(store, 'shiftHeadingBranch').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await expect(actions.heading.changeLevel('heading-1', 3)).resolves.toBeUndefined()
+    await expect(actions.heading.shiftBranch('heading-1', -1)).resolves.toBeUndefined()
+  })
+
+  it('the sends sit in the loudness walk skip list — the restored-stub drift pins (the D-341 form)', () => {
+    // The explicit skip-list membership pins (the round-1 P3-4's
+    // chosen form): the wiring tests above already fail on a restored
+    // stub (the spies would not be called); THESE pins name the
+    // contract their comment describes — the three heading actions
+    // must stay in the wired set the loudness walk skips, or the
+    // walk throws at them again.
     expect(WIRED_ACTIONS.has('deleteHeading')).toBe(true)
+    expect(WIRED_ACTIONS.has('changeLevel')).toBe(true)
+    expect(WIRED_ACTIONS.has('shiftBranch')).toBe(true)
   })
 })
 

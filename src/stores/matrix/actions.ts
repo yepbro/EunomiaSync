@@ -12,10 +12,12 @@
 // the header bulk pair (`assignAllVisible`/`clearColumn`) with T-184
 // (D-324), the row hide/restore pair (`hide`/`restore`) with T-182
 // (D-334), the heading delete (`heading.deleteHeading`) with T-196
-// (D-341), the cell custom pair (`openCustomEditor`/
-// `clearCustomText`) with T-188 (D-355), the header's D-09 pair
-// (`locate`/`archive`) with T-177 (D-360), and the header's
-// column-order pair (`move`/`moveTo`) with T-179 (D-366).
+// (D-341), the heading level commands (`heading.changeLevel`/
+// `heading.shiftBranch`) with T-197, the cell custom pair
+// (`openCustomEditor`/`clearCustomText`) with T-188 (D-355), the
+// header's D-09 pair (`locate`/`archive`) with T-177 (D-360), and
+// the header's column-order pair (`move`/`moveTo`) with T-179
+// (D-366).
 // The throw is the contract — a call that reaches a stub is a wiring
 // bug and must be loud (the app-dialogs.ts idiom), not an inert click
 // that looks landed. The doc comment of each section names the
@@ -158,6 +160,30 @@ export interface MatrixHeadingActions {
    * defensive surface — a live caller meets it only stale.
    */
   deleteHeading(headingId: string): Promise<void>
+  /**
+   * Changes ONE heading's level (§7.10 `heading_update`'s
+   * `change_level` operation, LIB-032; T-197). `level` is the NEW
+   * markdown level, 2–6 — the row's disable computeds keep every
+   * enabled call inside it, and the backend's E_VALIDATION is the
+   * defensive backstop for stale data. A DIRECT send — no
+   * confirmation (NFR-021's own rename/move class: the section
+   * record and its items survive, only the level value moves).
+   * Answers the settled send (Promise<void>); a wire refusal never
+   * rejects (the store answers WriteOutcome — the quiet posture,
+   * D-314 P2-5).
+   */
+  changeLevel(headingId: string, level: number): Promise<void>
+  /**
+   * Shifts the levels of the heading's WHOLE ALG-060 branch by one
+   * (§7.10 `heading_update`'s `shift_branch` operation, ALG-062;
+   * T-197). `delta` is the closed −1|+1 (the spec's own shape — the
+   * row offers exactly these arms). Same direct, quiet posture as
+   * `changeLevel`; the row derives the boundary disable from the
+   * branch's depth bounds BEFORE the call (the D-341 reading-2
+   * posture), so a live caller meets the backend's whole-branch
+   * E_VALIDATION only stale.
+   */
+  shiftBranch(headingId: string, delta: -1 | 1): Promise<void>
 }
 
 /** The header's actions: the column's own surfaces, D-09's pair included. */
@@ -277,13 +303,15 @@ function stub(action: string): never {
  * (T-184) sends `assignments_bulk` for one column, the row's
  * hide/restore pair (T-182) sends `instruction_hide`/`instruction_restore`
  * through the store's folds, the heading's confirmed delete (T-196)
- * sends `heading_delete`, the cell's custom pair (T-188) opens the
- * app-level editor dialog and sends `assignment_set_custom`'s clear
- * arm, the header's D-09 pair (T-177) runs the Locate flow (pick →
- * `project_relink`) and the confirmed `project_archive` send, and the
- * header's column-order pair (T-179) composes the complete active
- * list and sends `projects_reorder`; the rest are still unwired
- * shapes whose behavior cards own them (see the module notes).
+ * sends `heading_delete`, the heading's level commands (T-197) send
+ * `heading_update`'s change_level/shift_branch operations, the cell's
+ * custom pair (T-188) opens the app-level editor dialog and sends
+ * `assignment_set_custom`'s clear arm, the header's D-09 pair (T-177)
+ * runs the Locate flow (pick → `project_relink`) and the confirmed
+ * `project_archive` send, and the header's column-order pair (T-179)
+ * composes the complete active list and sends `projects_reorder`; the
+ * rest are still unwired shapes whose behavior cards own them (see the
+ * module notes).
  */
 export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions {
   return {
@@ -394,6 +422,23 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
       deleteHeading: (headingId) =>
         useLibraryStore()
           .deleteHeading(headingId)
+          .then(() => undefined),
+      // The level commands' direct sends (T-197, LIB-032/ALG-062):
+      // heading_update's change_level/shift_branch operations right
+      // away — no confirmation (NFR-021's rename/move class: the
+      // section and its items survive). The store resolves lazily at
+      // fire time; the sends answer settled (Promise<void>) and never
+      // REJECT on a wire refusal (the quiet posture, D-314 P2-5): a
+      // stale id or the 2–6 boundary refusal (the row's disable
+      // computeds' defensive surface — a live caller meets it only
+      // stale) folds nothing and the tree re-trues on the next read.
+      changeLevel: (headingId, level) =>
+        useLibraryStore()
+          .changeHeadingLevel(headingId, level)
+          .then(() => undefined),
+      shiftBranch: (headingId, delta) =>
+        useLibraryStore()
+          .shiftHeadingBranch(headingId, delta)
           .then(() => undefined),
     },
     header: {
