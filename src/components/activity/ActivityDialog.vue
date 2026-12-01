@@ -26,7 +26,9 @@ export type ActivityDialogResult = 'close'
 // the settings store's settled log limits (LOG-006); the store
 // fabricates no defaults, so a failed load leaves the hint out.
 // When the filters match more than the one page serves, the window
-// says so instead of pretending (reading 7).
+// says so instead of pretending (reading 7), and the Load-more
+// button under the notice fetches the next page — appended in the
+// wire's order under the same generation gate (T-427, D-376).
 import { computed, onMounted, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../ui/BaseModal.vue'
@@ -42,7 +44,12 @@ import {
   type ActivityGroup,
   type ActivityResult,
 } from './activity-catalog'
-import { useActivityFilters, useActivityWindow, type ActivityDatePreset } from './useActivityWindow'
+import {
+  useActivityFilters,
+  useActivityWindow,
+  ACTIVITY_PAGE_LIMIT,
+  type ActivityDatePreset,
+} from './useActivityWindow'
 import { EXCLUSION_REMOVED_KEY } from './entry-label'
 
 const props = defineProps<{
@@ -66,11 +73,14 @@ const {
   rows,
   total,
   loading,
+  loadingMore,
   journalError,
   journalFailed,
+  stale,
   projectsError,
   projects,
   refresh,
+  loadMore,
   loadProjects,
 } = useActivityWindow()
 const settings = useSettingsStore()
@@ -170,8 +180,22 @@ const rowViews = computed(() =>
 )
 
 /** The filters match more than the page serves — the window says so
- * instead of pretending (D-302 reading 7). */
-const truncated = computed(() => !loading.value && total.value > rows.value.length)
+ * instead of pretending (D-302 reading 7), and the same fact carries
+ * the Load-more button (D-376 reading 4): hidden once `total` fits
+ * the served rows, disabled while the pager fetch is in flight. */
+const truncated = computed(() => paged.value && total.value > rows.value.length)
+
+/** The pager's domain: the settled filters match more than ONE page
+ * serves, AND the served view is live (a failed refresh leaves the
+ * previous fetch's rows and total in place — the round-2 P1 note in
+ * useActivityWindow — whose counts would make the status line lie
+ * for a filter the user no longer holds). The notice stays mounted
+ * across the whole paged session on this fact (round-1 P2:
+ * unmounting the polite region on the final install would announce
+ * nothing — the region's TEXT must update instead, switching to the
+ * all-shown sentence), and every non-paged world — small journals,
+ * exact fits, failed reads — renders no status line at all. */
+const paged = computed(() => !loading.value && !stale.value && total.value > ACTIVITY_PAGE_LIMIT)
 
 /** Any failed read's envelope — the journal read wins (the core). */
 const regionError = computed(() => journalError.value ?? projectsError.value)
@@ -308,9 +332,32 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
         <p class="ps-hint act-state" aria-live="polite" :hidden="!loading">
           {{ t('activity.loading') }}
         </p>
-        <p v-if="truncated" class="ps-hint act-truncated" aria-live="polite">
-          {{ t('activity.truncated', { shown: n(rowViews.length), total: n(total) }) }}
+        <!-- The status line of the paged session (T-427, D-376
+             reading 4, round-1 P2): mounted for the whole paged
+             domain so the polite live region's TEXT updates on every
+             install — including the terminal one, which switches it
+             to the all-shown sentence instead of removing the
+             region. -->
+        <p v-if="paged" class="ps-hint act-truncated" aria-live="polite">
+          {{
+            truncated
+              ? t('activity.truncated', { shown: n(rowViews.length), total: n(total) })
+              : t('activity.allShown', { total: n(total) })
+          }}
         </p>
+        <!-- The pager (T-427, D-376 reading 4): under the notice, the
+             same truncation fact; `type="button"` on purpose — a
+             submit-style button inside the dialog's method="dialog"
+             form would CLOSE the window. -->
+        <button
+          v-if="truncated"
+          type="button"
+          class="btn btn-ghost act-more"
+          :disabled="loadingMore"
+          @click="loadMore"
+        >
+          {{ t('activity.loadMore') }}
+        </button>
       </div>
 
       <div class="modal-actions">

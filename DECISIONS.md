@@ -61044,3 +61044,231 @@ REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH NITS —
 Checks re-run green after the fixes (all exit 0): `pnpm lint`,
 `pnpm format:check`, `pnpm typecheck`, `pnpm test` (90 files, 2356
 passed). The fixes amended into the task's single commit.
+
+### D-376 — T-427: the Activity window's Load-more pager goes live — the served-count offset appends under the window's one generation gate, the truncation notice doubles as the new-portion announcement, and the gallery stages a pager-sized journal — 2026-11-30
+
+Problem: the D-302 window serves one page of `MAX_PAGE_LIMIT=500`
+with an honest truncation notice but no way past it — a longer
+journal stays forever truncated. The recorded follow-up lands as a
+pager button (the owner's decision: a button, not infinite scroll;
+no flash label — the project's first Load-more pattern), fetching
+the next `activity_list` page and appending it.
+
+Readings (rule 1; each open to more than one reading):
+
+1. **One generation gate serves both fetch kinds.** The pager's read
+   carries the same gate as every window read (D-302 reading 10's
+   rule, extended to the dose): `refresh()` and `loadMore()` share
+   the window's ONE counter — the card's own sentence: a page
+   arriving after a filter change or a reopen appends into nothing.
+   A pager answer older than the newest request installs nothing,
+   whether superseded by a filter refresh or by a newer pager.
+   Separate counters would let a stale page install over a newer
+   view — the exact bug the gate exists for. Supersession also drops
+   the IN-FLIGHT FLAGS (`supersede()` clears both `loading` and
+   `loadingMore` at the bump — round-1 P1: a superseded pager's own
+   `finally` is gen-guarded and would leave `loadingMore` stuck
+   true, disabling the button for the window's remaining life). The
+   reopen arm needs no extra code: the dialog unmounts on close
+   (T-149 point 4), a fresh mount creates fresh refs and a fresh
+   counter, and the old mount's in-flight answer touches only the
+   dead refs.
+
+2. **The offset is the served count (`rows.length`), not a tracked
+   cursor.** The pager fetches at `offset = rows.value.length` with
+   the same `ACTIVITY_PAGE_LIMIT`. In every reachable state this
+   equals the card's `offset += page size` spelling: the button
+   renders only while `total > served`, so every fetch but the last
+   serves a full page (the served count grows by exactly the page
+   size), and after a partial page the button is gone. The derived
+   spelling keeps ONE fact (how many rows are served) where a cursor
+   keeps two (a counter that `refresh()` must additionally reset —
+   an omission bug class the derivation cannot have). The wire-level
+   limit is stated, not solved: entries journaled between page
+   fetches shift the newest-first ordering, and §7.10 names no
+   cursor (the `backups_list` page form's own sentence — no
+   cursors), so a page boundary crossing a concurrent journal write
+   can skip or repeat a row — the same exposure the spec's paging
+   shape accepts for backups_list.
+
+3. **Append verbatim; no client sort, no client dedupe.** The page's
+   rows concatenate after the served rows — the response DTO's
+   newest-first guarantee makes the fetched page the order's
+   continuation, and reading 7's rule applies unchanged: a client
+   re-sort would mask a wire lie instead of surfacing it. The same
+   honesty rules out a client-side dedupe: a repeated id is a wire
+   anomaly (or the reading-2 shift), and the dev-mode `:key` warning
+   surfaces it instead of the UI silently papering over it.
+
+4. **The truncation notice doubles as the announcement; the button
+   rides the same fact.** The button renders exactly when the notice
+   names a truncation (the `truncated` computed — `total > served`
+   while no page-level read is in flight), sits under it inside the
+   scrolling body, and disables while the pager fetch is in flight
+   (the SettingsDiagnosticsSection `verifying` posture — the house
+   loading state; the label stays constant). The existing
+   `aria-live="polite"` notice is the new-portion announcement: the
+   append updates its shown-of-total text and the live region
+   announces it — a second live region would double-announce. The
+   notice element is mounted across the whole PAGED session — the
+   `paged` fact (settled `total > ACTIVITY_PAGE_LIMIT`) — so the
+   terminal install UPDATES the region's text (it switches to the
+   all-shown sentence, `activity.allShown`) instead of unmounting it:
+   a removed live region announces nothing (round-1 P2; the one-line
+   amendment of this reading). Every non-paged world — small
+   journals, exact fits, failed reads — renders no status line at
+   all. A refused pager keeps the reading-10 posture: the §7.10
+   envelope lands in the window's error region, nothing appends, the
+   served view stays, and the button stays enabled — the retry click
+   clears the stale error first (the refresh posture). And the
+   button is a `type="button"` one on purpose: it lives inside the
+   `<form method="dialog">`, where a submit-style button would CLOSE
+   the window.
+
+5. **The gallery stages a pager-sized journal through the mock's own
+   state.** The fixture generator caps the journal at 60 entries
+   (`generateActivityEntries`' own `Math.min(60, …)`), so the pager
+   is unreachable over the default gallery world. The showcase
+   stages a deterministic tail batch (560 rows, ids from 100 000 —
+   clear of the fixtures' 1..60 and the mock's `nextActivityId`
+   1 000 000+) straight into `mockState().activity` before the
+   dialog mounts: the HistoryShowcase staging posture (stage ONCE —
+   the sibling remount guard, that file's round-1 P3-6;
+   SyncPendingShowcase's direct-row precedent), the src/ipc/**
+   files imported, not edited (the T-417 freeze respected).
+
+6. **A failed refresh stales the served view; a failed pager does
+   not.** A refused REFRESH leaves the previous fetch's rows and
+   total in place (the gate installs nothing) — counts belonging to
+   a filter the user no longer holds. The window records the
+   staleness (`stale`, set in the refresh catch, cleared by any
+   successful install): the pager's button and its status line stand
+   down while stale, for the round-2 P1 honesty breach — without it
+   a click would append the NEW filter's next page onto the OLD
+   filter's rows (a mixed view) and the notice would name the stale
+   totals ("All 880 shown" over rows of two filters). A refused
+   PAGER does not stale the view: its rows and total still answer
+   the current filters, so the envelope shows and the retry stands
+   (reading 10's posture verbatim).
+
+Tests: +7 over the touched suite after the two rounds (five pager
+pins plus the round-1 supersession-recovery pin and the round-2
+stale-block pin; the pager describe in
+ActivityDialog.spec.ts, 82 total in the family): the append in wire
+order with the shown-of-total notice update (the 1100-row world —
+500 → 1000 served, the pager call's offset pinned to 500, the
+boundary markers /r/601 | /r/600 in place, the button back enabled),
+the gate discard (the pager stalled mid-flight, a filter change
+lands the filtered view and removes the button, the released
+unfiltered page installs nothing), the supersession recovery (the
+flag dropped with the bump: back on a >500 view the button stands
+ENABLED and its click appends — round-1 P1's pin), the last page
+swapping the notice's text to the all-shown sentence beside an
+exactly-served world that never shows one, the refused pager's
+§7.10 envelope with the served view kept and the retry succeeding
+(the stale error cleared by the retry click), a failed REFRESH
+blocking the pager over the stale view until a read lands (round-2
+P1's pin: envelope up, button and status line down, the landed read
+unblocking the click), and the non-envelope pager rejection
+presenting no region while the retry still stands. The shared
+big-world builder (`bigJournal`) replaces the truncation test's
+inline 501-row literal; the D-272 discipline holds (the original
+captured before every spy).
+
+Mutations each red at its named oracle, reverted byte-identical
+(cmp on the copy-restored file; one lesson recorded: the component's
+mutation revert went through `git checkout --` once and wiped the
+task's own unstaged edits with it — restored by re-applying the
+three component edits; the copy-restore pattern is the safe one).
+M1–M4 ran against the pre-round-1 battery, M5/M6 after round 1,
+M1–M3 were re-run after round 2 and the counts below are the
+post-round-2 battery's: M1 the pager's gate check dropped (the
+discard pin and the recovery pin redden — the released page
+installs), M2 the pager's offset pinned to 0 (the append, recovery
+and last-page pins redden), M3 the append replaced by a replace-all
+install (all six pager pins that await an append redden), M4 the
+button's loading state broken (`:disabled="false"` — exactly the
+mid-flight disabled pin reddened), M5 the supersede clear reverted
+(round-1 P1's fix broken — exactly the recovery pin reddened: the
+button returned disabled and its click was inert), M6 the notice
+back on the `truncated` fact only (round-1 P2's fix broken —
+exactly the terminal-text pin reddened: the region vanished with
+the last install), M7 the refresh-failure staleness dropped
+(round-2 P1's fix broken — exactly the stale-block pin reddened:
+the button stayed offered over the stale view).
+
+Checks (all exit 0, this worktree): `pnpm lint` (0 errors — the
+three MatrixCell.vue require-default-prop warnings are pre-existing,
+the file untouched), `pnpm format:check`, `pnpm typecheck`, `pnpm
+test` (90 files, 2375 passed). Two earlier full runs reddened on
+timeouts in foreign files (App.spec's 5 s, MatrixGrid's 30 s) while
+the machine carried the parallel worktrees' builds (load average
+15–19 on 8 cores); the file reruns passed in isolation each time,
+and the chain above went green in a quieter window — the victims
+differed per run and none touches the activity family.
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, REQUEST CHANGES — 0×P0,
+1×P1, 2×P3; report /tmp/opencode/reviews/t-427/round-2.md; the
+round verified both round-1 fixes holding and the frozen zones
+untouched). DISPOSITIONS:
+
+- _P1 TAKEN_ — a failed REFRESH left the pager actionable over the
+  stale view: rows and total stayed the previous fetch's (the gate
+  installs nothing), so the button stayed enabled and a click would
+  have appended the NEW filter's next page onto the OLD filter's
+  rows while the notice switched to a false "All 880 shown". Fixed
+  with the `stale` fact (reading 6): the refresh catch sets it
+  (gen-gated), any successful install clears it, and `paged` — the
+  button's and the status line's domain — requires a live view. A
+  failed PAGER deliberately does not stale (its view is still live;
+  the refused-pager pin keeps passing). The stale-block pin added;
+  mutation M7 reddened exactly it.
+- _P3 TAKEN_ — the record's checks paragraph said 2373; the tree
+  enumerates 2375 after the round-2 pin. Corrected.
+- _P3 TAKEN_ — the mutation log overstated exclusivity: M1–M3's
+  original counts described the pre-round-1 battery, while the
+  round-1 recovery pin widens their blast radius. M1–M3 re-run
+  against the final battery and the counts corrected (2 / 3 / 6).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, REQUEST CHANGES —
+0×P0, 1×P1, 1×P2, 3×P3; report
+/tmp/opencode/reviews/t-427/round-1.md). DISPOSITIONS:
+
+- _P1 TAKEN_ — a superseded pager left `loadingMore` stuck true: the
+  flights' own `finally` blocks are gen-guarded, `refresh()` never
+  cleared the flag, and every later Load more on a >500 view would
+  render disabled and dead until the window reopened. Fixed with the
+  `supersede()` helper: the generation bump clears BOTH in-flight
+  flags (the mirror case for `loading` covered the same way), each
+  flight raises only its own after the clear; the flag doc sentence
+  re-pinned to the mechanism. The recovery pin added (back on a
+  > 500 view after a discard: the button stands enabled, its click
+  > appends at offset 500), mutation M5 reddened exactly it.
+- _P2 TAKEN_ — the terminal portion was announced by nothing: the
+  polite region was `v-if="truncated"`, so the last install unmounted
+  it in the same render and a removed live region announces nothing.
+  Fixed with the `paged` fact (settled `total > ACTIVITY_PAGE_LIMIT`):
+  the region stays mounted for the whole paged session and its TEXT
+  switches to the new `activity.allShown` sentence on the terminal
+  install; every non-paged world still renders no status line. The
+  terminal-text pin added, mutation M6 reddened exactly it. Reading 4
+  amended in place (the one-line amendment the round named).
+- _P3 (test count) TAKEN_ — the record said +6; the pager describe
+  added five pins before round 1 (29 → 34), six with the recovery
+  pin. Corrected in the record.
+- _P3 (focus drop on the disabled button) REJECTED_ — disabling the
+  focused button drops focus to `body` until the next Tab; the house
+  posture is the same (SettingsDiagnosticsSection's `verifying`
+  disabled button), the round itself graded it "if wanted", and no
+  house-established refocus idiom exists to deviate toward. The
+  BaseModal Tab-trap recovers the focus on the next key press.
+- _P3 (showcase staging "at import time") REJECTED with the fact
+  corrected_ — the staging sits in `<script setup>`, which runs at
+  the screen's SETUP, and DevGallery renders only the picked screen's
+  component — the rows stage when the Activity screen opens, not at
+  gallery load; the module has no top-level side effects. The
+  suggested onMounted move would break the ordering (dialog.show in
+  setup mounts the fetching child before the parent's onMounted
+  runs). The shared-world persistence of the staged rows is the
+  staging posture's own property (HistoryShowcase's staged deleted
+  variant persists identically).

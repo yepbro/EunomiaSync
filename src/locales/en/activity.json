@@ -27,6 +27,8 @@
     "limits": "Limits: {entries} entries or {days} days, cleaned at startup and once a day (LOG-006).",
     "loading": "Loading the journal…",
     "truncated": "Showing the newest {shown} of {total} matching entries.",
+    "allShown": "All {total} matching entries shown.",
+    "loadMore": "Load more",
     "tableCaption": "Activity log: time, action, project or path, result",
     "colTime": "Time",
     "colAction": "Action",

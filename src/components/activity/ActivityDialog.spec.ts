@@ -8,7 +8,11 @@
 // project (and its absence on mapper-labeled exclusion rows), the
 // failure-code chip, the LOG-001 bulk count, the honest truncation
 // notice, the loading claim, the §7.10 envelope in the error region,
-// and the generation gate (a superseded answer installs nothing).
+// the generation gate (a superseded answer installs nothing), and the
+// T-427 Load-more pager: the next page appends in the wire's order at
+// the served-count offset under the same gate, the notice's
+// shown-of-total update is the announcement, and a refused page keeps
+// the envelope posture with the retry standing (D-376).
 //
 // The world is the REAL mock backend: `resetMockState` in
 // beforeEach, then the journal rows are REPLACED with hand-built
@@ -218,6 +222,22 @@ async function selectProject(wrapper: VueWrapper, name: string): Promise<void> {
 }
 
 const rowsRendered = (wrapper: VueWrapper): number => wrapper.findAll('tbody tr').length
+
+/** The pager worlds' builder (T-427): `count` user rows with
+ * ascending instants (the array's order is NOT the claim — the mock's
+ * documented sort is), each row distinguishable by its path marker,
+ * every fifth an error row (the gate test counts the filtered subset
+ * from the world, not from the component). */
+function bigJournal(count: number): ActivityEntryWire[] {
+  return Array.from({ length: count }, (_, index) =>
+    row(index + 1, at(BASE_TS_MS + index * 1000), {
+      action: 'backup.created',
+      result: index % 5 === 2 ? 'error' : 'ok',
+      level: index % 5 === 2 ? 'error' : 'info',
+      details: JSON.stringify({ path: `/r/${index + 1}` }),
+    }),
+  )
+}
 
 // The host's zone, captured before the file's pin overwrites it
 // (round-2 P3-F2: the restore must give back what the host had).
@@ -675,13 +695,7 @@ describe('ActivityDialog — the honest body states', () => {
     // 501 user rows, oldest first, each distinguishable by its path
     // line — the served page must be the NEWEST 500 (the request
     // DTO's maximum), and the window must say so.
-    const big: ActivityEntryWire[] = Array.from({ length: 501 }, (_, index) =>
-      row(index + 1, at(BASE_TS_MS + index * 1000), {
-        action: 'backup.created',
-        details: JSON.stringify({ path: `/r/${index + 1}` }),
-      }),
-    )
-    mockState().activity = big
+    mockState().activity = bigJournal(501)
     const { wrapper } = mountWindow()
     await settleUntil(() => rowsRendered(wrapper) === 500)
     const notice = wrapper.find('.act-truncated')
@@ -862,6 +876,278 @@ describe('ActivityDialog — the filters survive reopening (the acceptance)', ()
     const query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
     expect(query?.project_id).toBe(active[0])
     second.wrapper.unmount()
+  })
+})
+
+describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
+  it('the pager appends the next page in wire order and the notice counts the new portion', async () => {
+    mockState().activity = bigJournal(1100)
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+
+    // The served page names its truncation honestly.
+    const notice = wrapper.find('.act-truncated')
+    expect(notice.text()).toContain('500')
+    expect(notice.text()).toContain('1,100')
+    const more = wrapper.find('.act-more')
+    expect(more.exists()).toBe(true)
+
+    await more.trigger('click')
+    await settleUntil(() => rowsRendered(wrapper) === 1000)
+
+    // The pager fetched the page AFTER the served rows: the offset is
+    // the served count, the page size unchanged.
+    const pagerQuery = listSpy.mock.calls[1]?.[0]
+    expect(pagerQuery?.offset).toBe(500)
+    expect(pagerQuery?.limit).toBe(500)
+    // Append, not replace: the served newest page is still on top,
+    // the fetched tail continues it — no client re-sort (the wire's
+    // newest-first order: /r/1100 … /r/601 | /r/600 … /r/101).
+    const paths = wrapper.findAll('tbody .act-path').map((cell) => cell.text())
+    expect(paths.length).toBe(1000)
+    expect(paths[0]).toBe('/r/1100')
+    expect(paths[499]).toBe('/r/601')
+    expect(paths[500]).toBe('/r/600')
+    expect(paths[999]).toBe('/r/101')
+    // The notice is the announcement: the shown half moved (the
+    // polite live region's text), the total half stays.
+    const updated = wrapper.find('.act-truncated')
+    expect(updated.text()).toContain('1,000')
+    expect(updated.text()).toContain('1,100')
+    // More remains: the button stands, enabled again.
+    expect(wrapper.find('.act-more').exists()).toBe(true)
+    expect(wrapper.find('.act-more')!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('a filter change during a pager flight discards the stale page (the generation gate)', async () => {
+    mockState().activity = bigJournal(1100)
+    const originalList = ipc.commands.activityList
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    // Call 1 (the mount fetch) and call 3 (the filter's refresh) fall
+    // through to the real mock; call 2 (the pager) stalls in flight.
+    let calls = 0
+    let releaseStale!: (page: ActivityPageWire) => void
+    const stale = new Promise<ActivityPageWire>((resolve) => {
+      releaseStale = resolve
+    })
+    listSpy.mockImplementation((query) => {
+      calls += 1
+      return calls === 2 ? stale : originalList(query)
+    })
+
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    await wrapper.find('.act-more').trigger('click')
+    await flushPromises()
+    // Mid-flight: the pager is loading (the button disabled), the
+    // served view stands.
+    expect(wrapper.find('.act-more')!.attributes('disabled')).toBeDefined()
+    expect(rowsRendered(wrapper)).toBe(500)
+
+    // The filter changes under the flying pager: the refresh lands
+    // the filtered view (call 3), the button leaves with it (the
+    // filtered total fits the served rows).
+    const resultSelect = filterSelects(wrapper)[3]!
+    await resultSelect.setValue('error')
+    const expected = mockState()
+      .activity.filter((entry) => entry.visibility === 'user')
+      .filter((entry) => entry.result === 'error').length
+    await settleUntil(() => rowsRendered(wrapper) === expected)
+    expect(wrapper.find('.act-more').exists()).toBe(false)
+
+    // The stale unfiltered page arrives LAST — the gate discards it:
+    // the filtered view keeps its rows and its total, nothing
+    // appends.
+    const stalePage = [...mockState().activity].reverse().slice(500, 1000)
+    releaseStale({ entries: stalePage, total: mockState().activity.length })
+    await flushPromises()
+    await flushPromises()
+    expect(rowsRendered(wrapper)).toBe(expected)
+    expect(wrapper.find('.act-truncated').exists()).toBe(false)
+  })
+
+  it('a superseded pager leaves the button working: the flag clears and the retry lands', async () => {
+    // Round-1 P1: the superseded flight's flag must drop with the
+    // generation bump — a stuck `loadingMore` would render every
+    // later Load more disabled and dead (the flights' own `finally`
+    // blocks are gen-guarded and cannot clear it).
+    mockState().activity = bigJournal(1100)
+    const originalList = ipc.commands.activityList
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    let calls = 0
+    let releaseStale!: (page: ActivityPageWire) => void
+    const stale = new Promise<ActivityPageWire>((resolve) => {
+      releaseStale = resolve
+    })
+    listSpy.mockImplementation((query) => {
+      calls += 1
+      return calls === 2 ? stale : originalList(query)
+    })
+
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    await wrapper.find('.act-more').trigger('click')
+    await flushPromises()
+    // The filter change supersedes the flying pager; the filtered
+    // view lands (call 3) and the button leaves with it.
+    const resultSelect = filterSelects(wrapper)[3]!
+    await resultSelect.setValue('error')
+    const errorRows = mockState()
+      .activity.filter((entry) => entry.visibility === 'user')
+      .filter((entry) => entry.result === 'error').length
+    await settleUntil(() => rowsRendered(wrapper) === errorRows)
+    releaseStale({ entries: [...mockState().activity].reverse().slice(500, 1000), total: 1100 })
+    await flushPromises()
+    expect(rowsRendered(wrapper)).toBe(errorRows)
+
+    // Back to the full world: a >500 view again — the button is back
+    // AND enabled (the stale flight's flag dropped), and its click
+    // appends (call 5).
+    await resultSelect.setValue('all')
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    const more = wrapper.find('.act-more')
+    expect(more.exists()).toBe(true)
+    expect(more.attributes('disabled')).toBeUndefined()
+    await more.trigger('click')
+    await settleUntil(() => rowsRendered(wrapper) === 1000)
+    const retryQuery = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
+    expect(retryQuery?.offset).toBe(500)
+    expect(wrapper.find('.act-truncated')!.text()).toContain('1,000')
+  })
+
+  it('the last page removes the button; an exactly-served world never shows it', async () => {
+    // Total == served: the pager has nothing to fetch — no button, no
+    // notice at rest.
+    mockState().activity = bigJournal(500)
+    const exact = mountWindow()
+    await settleUntil(() => rowsRendered(exact.wrapper) === 500)
+    expect(exact.wrapper.find('.act-more').exists()).toBe(false)
+    expect(exact.wrapper.find('.act-truncated').exists()).toBe(false)
+    exact.wrapper.unmount()
+
+    // One row past the page: the click serves the tail — the button
+    // leaves, and the status line's TEXT transitions to the
+    // all-shown sentence (the polite region stays mounted and
+    // announces the terminal portion — round-1 P2).
+    mockState().activity = bigJournal(501)
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    expect(wrapper.find('.act-more').exists()).toBe(true)
+    expect(wrapper.find('.act-truncated').text()).toContain('500')
+    await wrapper.find('.act-more').trigger('click')
+    await settleUntil(() => rowsRendered(wrapper) === 501)
+    expect(wrapper.find('.act-more').exists()).toBe(false)
+    const final = wrapper.find('.act-truncated')
+    expect(final.exists()).toBe(true)
+    expect(final.text()).toContain('All 501 matching entries shown.')
+    expect(final.text()).not.toContain('newest')
+  })
+
+  it('a refused pager renders the §7.10 envelope and the retry still stands', async () => {
+    mockState().activity = bigJournal(1100)
+    const originalList = ipc.commands.activityList
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    let calls = 0
+    listSpy.mockImplementation((query) => {
+      calls += 1
+      if (calls === 2) {
+        return Promise.reject(
+          mockAppError('E_VALIDATION', 'errors.validation', {
+            field: 'offset',
+            value: '500',
+            reason: 'must be 0 or greater',
+          }),
+        )
+      }
+      return originalList(query)
+    })
+
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    await wrapper.find('.act-more').trigger('click')
+    await settleUntil(() => wrapper.find('.modal-error').exists())
+    expect(wrapper.find('.modal-error').text()).toContain('E_VALIDATION')
+    // Nothing appended, the served view stands, and the button is
+    // back — enabled for the retry (the house loading posture).
+    expect(rowsRendered(wrapper)).toBe(500)
+    expect(wrapper.find('.act-more').exists()).toBe(true)
+    expect(wrapper.find('.act-more')!.attributes('disabled')).toBeUndefined()
+
+    // The retry: the same click succeeds, the stale error clears.
+    await wrapper.find('.act-more').trigger('click')
+    await settleUntil(() => rowsRendered(wrapper) === 1000)
+    expect(wrapper.find('.modal-error').exists()).toBe(false)
+    expect(wrapper.find('.act-truncated')!.text()).toContain('1,000')
+  })
+
+  it('a failed refresh blocks the pager over the stale view until a read lands', async () => {
+    // Round-2 P1: a refused refresh leaves the previous fetch's rows
+    // and total in place (the gate installs nothing) — the pager
+    // must stand down, or a click would append the NEW filter's next
+    // page onto the OLD filter's rows and the status line would name
+    // the stale counts. A failed pager does NOT do this (its view is
+    // still live — the refused-pager pin).
+    mockState().activity = bigJournal(1100)
+    const originalList = ipc.commands.activityList
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    let calls = 0
+    listSpy.mockImplementation((query) => {
+      calls += 1
+      if (calls === 2) {
+        return Promise.reject(
+          mockAppError('E_DB_LOCKED', 'errors.db_locked', { op: 'activity_list' }),
+        )
+      }
+      return originalList(query)
+    })
+
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    // The refresh for the new filter refuses (call 2): the envelope
+    // shows, the stale rows stand, and the pager's button and status
+    // line leave — the view claims nothing it cannot prove.
+    const resultSelect = filterSelects(wrapper)[3]!
+    await resultSelect.setValue('error')
+    await settleUntil(() => wrapper.find('.modal-error').exists())
+    expect(wrapper.find('.modal-error').text()).toContain('E_DB_LOCKED')
+    expect(rowsRendered(wrapper)).toBe(500)
+    expect(wrapper.find('.act-more').exists()).toBe(false)
+    expect(wrapper.find('.act-truncated').exists()).toBe(false)
+
+    // A landed read unblocks the pager: back to the full world (call
+    // 3), the button returns and its click appends (call 4).
+    await resultSelect.setValue('all')
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    expect(wrapper.find('.modal-error').exists()).toBe(false)
+    const more = wrapper.find('.act-more')
+    expect(more.exists()).toBe(true)
+    await more.trigger('click')
+    await settleUntil(() => rowsRendered(wrapper) === 1000)
+    expect(wrapper.find('.act-truncated')!.text()).toContain('1,000')
+  })
+
+  it('a pager rejection that is not the envelope marks no region, and the retry still stands', async () => {
+    mockState().activity = bigJournal(1100)
+    const originalList = ipc.commands.activityList
+    const listSpy = vi.spyOn(ipc.commands, 'activityList')
+    let calls = 0
+    listSpy.mockImplementation((query) => {
+      calls += 1
+      return calls === 2 ? Promise.reject(new Error('wiring bug')) : originalList(query)
+    })
+
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    await wrapper.find('.act-more').trigger('click')
+    // The fact of the failure settles the flight; a non-envelope
+    // rejection presents nothing (the wiring-bug posture).
+    await settleUntil(() => wrapper.find('.act-more')!.attributes('disabled') === undefined)
+    expect(wrapper.find('.modal-error').exists()).toBe(false)
+    expect(rowsRendered(wrapper)).toBe(500)
+    // The retry stands and succeeds.
+    await wrapper.find('.act-more').trigger('click')
+    await settleUntil(() => rowsRendered(wrapper) === 1000)
   })
 })
 

@@ -47,6 +47,13 @@
   margin: 6px 0 0;
 }
 
+/* The Load-more pager (T-427): under the truncation notice, inside
+   the scrolling body — the ghost button idiom, left-aligned with the
+   state lines */
+.modal-lg .act-more {
+  margin: 8px 0 0;
+}
+
 .modal-lg .act-body {
   flex: 1 1 auto;
   min-block-size: 0;

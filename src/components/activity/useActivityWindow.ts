@@ -22,7 +22,11 @@
 // diagnostics never surface without the explicit request), one page
 // of `ACTIVITY_PAGE_LIMIT` rows at `offset: 0` — the window never
 // pretends to show more than the page serves (the caller renders the
-// truncation notice from `total`, D-302 reading 7).
+// truncation notice from `total`, D-302 reading 7). The pager
+// (T-427, D-376) fetches the NEXT page under the same gate and
+// appends: the offset is the served count (reading 2), the rows
+// concatenate in the wire's order (reading 3), and a refused page
+// keeps the reading-10 posture with the retry standing.
 
 import { ref, type Ref } from 'vue'
 import { ipc, type AppErrorWire } from '../../ipc'
@@ -110,9 +114,14 @@ function presetBounds(
  * combining with AND on the wire): the preset bounds, the project id,
  * the group's action members, the result — null where the filter is
  * at rest. `now` is the query moment (the caller's clock; the fetch
- * passes a fresh `Date`).
+ * passes a fresh `Date`). `offset` skips the already-served rows for
+ * the pager (D-376 reading 2); the at-rest fetch reads the default 0.
  */
-export function buildActivityQuery(filters: ActivityFilters, now: Date): ActivityListQuery {
+export function buildActivityQuery(
+  filters: ActivityFilters,
+  now: Date,
+  offset = 0,
+): ActivityListQuery {
   const bounds = presetBounds(filters.datePreset.value, now)
   return {
     from_ts: bounds.from,
@@ -122,7 +131,7 @@ export function buildActivityQuery(filters: ActivityFilters, now: Date): Activit
     result: filters.result.value === 'all' ? null : filters.result.value,
     include_diagnostic: false,
     limit: ACTIVITY_PAGE_LIMIT,
-    offset: 0,
+    offset,
   }
 }
 
@@ -160,6 +169,11 @@ export type ActivityWindow = {
    * settings store's loadFailed split): the body's "nothing matches"
    * claim never renders over a failed read. */
   readonly journalFailed: Ref<boolean>
+  /** The served view no longer answers the current filters (a
+   * refresh failed after a view was served): the pager's button and
+   * status line stand down until a read lands. A failed PAGER does
+   * not raise it — its view stays live with the retry standing. */
+  readonly stale: Ref<boolean>
   /** The projects read's §7.10 envelope, when the contract held. */
   readonly projectsError: Ref<AppErrorWire | null>
   /** The tracked projects, ALL states (the name table); the active
@@ -168,6 +182,15 @@ export type ActivityWindow = {
   /** Runs the fetch for the current filters under the generation
    * gate (the query moment is now). */
   readonly refresh: () => Promise<void>
+  /** A pager fetch is in flight (the Load-more button's disabled
+   * state). Mutually exclusive with `loading` by construction: every
+   * fetch bump clears both flags first (`supersede`), each flight
+   * then raises only its own. */
+  readonly loadingMore: Ref<boolean>
+  /** Fetches the NEXT page at the served count and appends it under
+   * the same generation gate (D-376 readings 1–3); a refusal keeps
+   * the served view and the error posture of `refresh`. */
+  readonly loadMore: () => Promise<void>
   /** Reads the projects once per mount (the options and the name
    * table; a failure records its envelope, not a throw). */
   readonly loadProjects: () => Promise<void>
@@ -179,15 +202,38 @@ export function useActivityWindow(): ActivityWindow {
   const rows = ref<readonly ActivityEntry[]>([])
   const total = ref(0)
   const loading = ref(true)
+  const loadingMore = ref(false)
   const journalError = ref<AppErrorWire | null>(null)
   const journalFailed = ref(false)
+  /** The served view no longer answers the current filters: a
+   * REFRESH failed after a view was served (its rows and total stay
+   * the previous fetch's — the gate installs nothing), so the pager's
+   * claims and its button stand down until a read lands (round-2 P1:
+   * a click would append the new filter's next page onto the old
+   * filter's rows, and the status line would name the stale counts).
+   * A failed PAGER does not set this — its view is still live, the
+   * envelope shows and the retry stands. */
+  const stale = ref(false)
   const projectsError = ref<AppErrorWire | null>(null)
   const projects = ref<readonly ProjectColumnEntry[]>([])
   const filters = useActivityFilters()
   let generation = 0
 
+  // Bumping the generation kills every in-flight fetch of this
+  // window, so BOTH in-flight flags drop with it — a superseded
+  // pager must not leave `loadingMore` stuck true (the flights' own
+  // `finally` blocks are gen-guarded and would never clear it), and
+  // the mirror case for `loading` is covered the same way. Each
+  // flight sets its own flag AFTER this clear, so at most one of the
+  // two is true at any moment.
+  function supersede(): number {
+    loading.value = false
+    loadingMore.value = false
+    return ++generation
+  }
+
   async function refresh(): Promise<void> {
-    const gen = ++generation
+    const gen = supersede()
     loading.value = true
     journalError.value = null
     journalFailed.value = false
@@ -198,6 +244,7 @@ export function useActivityWindow(): ActivityWindow {
       if (gen !== generation) return
       rows.value = page.entries
       total.value = page.total
+      stale.value = false
     } catch (caught: unknown) {
       if (gen !== generation) return
       // The FACT of the failure is recorded whatever the rejection
@@ -205,11 +252,47 @@ export function useActivityWindow(): ActivityWindow {
       // a failed read — round-1 P2-1); only the PRESENTATION is
       // envelope-gated: `journalError` holds the §7.10 envelope or
       // null (the wiring-bug posture), the settings store's
-      // loadFailed/loadError split.
+      // loadFailed/loadError split. A failed refresh also STALES the
+      // served view (the round-2 P1 note above).
+      journalFailed.value = true
+      journalError.value = asActivityError(caught)
+      stale.value = true
+    } finally {
+      if (gen === generation) loading.value = false
+    }
+  }
+
+  /**
+   * The Load-more pager (T-427, D-376): fetches the page AFTER the
+   * served rows — `offset = rows.length`, the served count (reading
+   * 2; equals `offset += page size` in every reachable state) — and
+   * appends it in the wire's order (reading 3). The gate is the
+   * window's ONE counter (reading 1): a filter refresh superseding
+   * this flight discards the answer, and this flight superseding a
+   * still-running refresh does the same. The failure posture is the
+   * refresh's own (reading 4): the envelope lands in the region,
+   * nothing appends, and the retry clears the stale error first.
+   */
+  async function loadMore(): Promise<void> {
+    if (loadingMore.value) return
+    const gen = supersede()
+    loadingMore.value = true
+    journalError.value = null
+    journalFailed.value = false
+    try {
+      const page = await ipc.commands.activityList(
+        buildActivityQuery(filters, new Date(), rows.value.length),
+      )
+      if (gen !== generation) return
+      rows.value = [...rows.value, ...page.entries]
+      total.value = page.total
+      stale.value = false
+    } catch (caught: unknown) {
+      if (gen !== generation) return
       journalFailed.value = true
       journalError.value = asActivityError(caught)
     } finally {
-      if (gen === generation) loading.value = false
+      if (gen === generation) loadingMore.value = false
     }
   }
 
@@ -227,11 +310,14 @@ export function useActivityWindow(): ActivityWindow {
     rows,
     total,
     loading,
+    loadingMore,
     journalError,
     journalFailed,
+    stale,
     projectsError,
     projects,
     refresh,
+    loadMore,
     loadProjects,
   }
 }

@@ -63,7 +63,7 @@
       "settings": "Settings (DEF-001…005)",
       "settingsHint": "The real window over the mock IPC: every editable section applies its changes live (T-206…T-209), and the Diagnostics section runs the real db_verify — the mock's undriven world answers the honest empty state (T-210; the tests stage violated worlds through setMockDbViolations); the Updates openings drive the real registry windows — About…, Excluded paths…, and Check for updates opens About with the check running.",
       "activity": "Activity (LOG-001…006)",
-      "activityHint": "The live window over the mock fixtures (T-213): the four filters re-run the activity_list query; the filter model survives reopenings.",
+      "activityHint": "The live window over the mock fixtures (T-213): the four filters re-run the activity_list query; the filter model survives reopenings. A staged tail batch puts the journal past one page, so the Load-more button (T-427) shows here.",
       "help": "Help (HLP-001…005)",
       "helpHint": "The live window (T-214): the app-resources articles render through markdown_preview; the search, the counter and the highlights work; the selection survives reopening.",
       "helpQuery": "Help — search query (HLP-001…004)",
