@@ -62277,6 +62277,273 @@ to the text source → the composition-only arm red.
 The review phase is closed (two rounds, the corrected model chain:
 deepseek-v4.1-flash, then hy4-flash).
 
+### D-382 — T-421: the watch service's Rust halves of the P3-5/P3-7 line — the availability trigger's refresh slot makes production's coalescing last-wins like the mock's, and the notify fault-injection proof drives the real service through a Backend signal — 2026-12-01
+
+Problem: T-261 (D-298) closed the mock mirrors of D-137's follow-ups
+(6) and (7) and left the two Rust halves open (D-298 reading 6c).
+P3-5: the availability listener dropped its `Refresh` permit onto the
+bus with a raw `try_send` — a burst queued one permit per diff (up to
+the bus's whole capacity of redundant full passes), a full bus could
+swallow a wave, and production walked the D-137 form while the mock
+mirrors the FIXED last-wins semantics — a mock↔prod divergence in
+coalescing behavior no automation caught. P3-7: no fault-injection
+test proved the watch service survives notification errors — D-139's
+`dispatch` battery pinned the watcher's two stream shapes, T-259
+pinned the pump's mapping per variant, but nothing ever drove the
+REAL service loop through a fault signal (D-139's own follow-up: the
+app-layer Backend→Refresh response had no service-level proof).
+
+Readings (rule 1, taken before the code):
+
+1. **The slot's letter is D-298 reading 2**: a refresh-pending flag
+   set by the availability listener, released by the service, the
+   permit pushed only on the false→true arming — at most one
+   outstanding availability permit, a burst of waves collapsing into
+   it, and last-wins holds because the queued pass re-derives the
+   whole world at run time (no trigger's information is lost; the
+   one event carries the pass-time world — the mock's positive
+   supersede oracle).
+2. **The release point is CONSUMPTION, before the pass.** The
+   service releases the slot when it dequeues (or drains) the
+   fire-and-forget `Refresh` — not at pass completion: a release at
+   completion would swallow a wave that arrives mid-pass (armed with
+   nothing queued, cleared at completion — the wave lost). Release at
+   consumption makes the mid-pass wave RE-ARM a fresh permit — the
+   re-trigger the mock's timer shape has (the handle nulls before
+   the pass runs), and the card's "a new wave while the pass is live
+   re-triggers, not lost".
+3. **The release needs IDENTITY: the permit is its own command.**
+   Two other producers push the same fire-and-forget `Refresh { done:
+None }` shape the availability permit rides — the spawn's startup
+   push and the pump's lost-events signal (reading 5) — and a
+   release keyed on the shape alone could free the slot while the
+   availability permit is still queued (the round-1 review's P2-1:
+   consume the pump's permit first, release, next wave arms a second
+   availability permit → two availability passes for one wave; a
+   redundant, information-free pass, but off the letter's "at most
+   one outstanding availability-triggered pass"). Hence the permit
+   is its own `Command::AvailabilityRefresh` variant: the
+   availability listener pushes ONLY it, the service releases ONLY
+   on its consumption, and "at most one outstanding availability
+   permit" is exact — no `Refresh`, awaited or fire-and-forget, ever
+   touches the slot.
+4. **A failed push releases the slot.** The residual drop window (a
+   FULL bus at the exact arming instant) is the
+   [`BUS_CAPACITY`] reconciliation-anchor posture either way, but a
+   push failure that left the slot armed would dead-lock the
+   mechanism — every later wave collapsing into nothing queued,
+   forever. The release keeps the next wave a retry.
+5. **Scope: the availability listener only.** The pump's `Backend`
+   signal and the spawn's startup push keep their raw `try_send`:
+   D-298 reading 6c names the availability AtomicBool alone, and the
+   mock calls its full-pass twin DIRECTLY for every non-availability
+   trigger (D-298 reading 4 — "the service cannot tell them apart"
+   is about the pass, not the trigger's queueing). The pump's
+   mapping is T-259-pinned per variant and its full-bus/dead-bus
+   drops are pinned too; changing its queueing here would move a
+   pinned contract this card does not own.
+6. **P3-7's injection point is the pump boundary, not notify's
+   stream.** D-139: the fault-injection feature cannot reach
+   notify's event thread, and the two stream shapes are already
+   pinned at the watcher layer (the `dispatch` battery — an overflow
+   rescan batch, a stream-error batch, one `Backend` each). The
+   unproven half is the SERVICE's answer and survival; injecting the
+   fault event at `pump_event` — the seam extracted for exactly this
+   drivability — drives the real bus, the real loop and the real
+   full pass over a managed database, with notify's thread the only
+   un-driven link (its delivery contract pinned by the dispatch
+   battery).
+
+Solution: `src-tauri/src/file_watch.rs` (the file `watcher.rs` needs
+no change — the seam work D-139 landed is the base this proof stands
+on). `FileWatchState` gains `refresh_pending: Arc<AtomicBool>` — the
+name the mock's comment already spells (its "mock twin of D-137's
+round-1 P3-5 fix (`refresh_pending` `AtomicBool`)" now names a real
+field; the `Arc` is the round-1 review's P3-3: the availability
+listener captures the flag and the bus sender — never the
+`AppHandle`, whose capture inside the manager-owned listener closure
+would cycle the manager) — plus `Command::AvailabilityRefresh`, the
+permit's own variant (reading 3, the P2-1 identity rule). The slot's
+two halves are one free function each: `arm_availability_refresh`
+(`swap(true)`; on false→true push the permit; on a failed push
+release — the listener drives it over its captured pair, the tests
+over the state's own fields) and `release_availability_slot` (the
+state's `release_availability_refresh` delegates; the service's two
+consumption points are the dedicated `AvailabilityRefresh` arm and
+the `FilesChanged` drain's `refresh_seen` arm — both release BEFORE
+the pass, reading 2). `listen_availability` captures the pair and
+arms per diff. The pump and the startup push are untouched (reading
+5): their fire-and-forget `Refresh` never releases the slot, pinned
+by the pre-existing pump-mapping test's widened panic arm. Docs
+updated in the same change (rule 11): the module's availability
+bullet, `BUS_CAPACITY`'s flood note (an availability burst costs one
+slot, not one per diff), the variant's, the field's and both free
+functions' contracts.
+
+Testing: four tests in `file_watch.rs`'s suite, oracles independent
+(the pass counter; `note_unwatched`'s recorded answer — written by
+FULL passes only, a documented contract the mock mirrors with its
+prune; the bus's command shapes — never a mirror of the slot's
+code):
+
+- _The slot's discipline_ (state-level, deterministic): a burst of
+  three waves queues ONE permit; the release at consumption lets the
+  wave "during the live pass" re-arm a fresh permit (the
+  re-trigger); the pump's fire-and-forget `Refresh` (`done: None`)
+  queued AHEAD of the armed permit is consumed first and releases
+  nothing — exactly ONE permit stands after the whole exchange (the
+  release-on-Refresh mutation would arm a second — the P2-1 hazard
+  pinned); a full bus at the arming instant keeps the bus's fill
+  untouched and the next wave's retry lands.
+- _The real chain in production's own window_ (loop-level): the
+  listener registered BEFORE the service spawns — `lib.rs`'s literal
+  order, so the no-consumer window is a production shape, not a
+  test artifact; three real availability emits through the mounted
+  event collapse into ONE bus permit; the spawned REAL service runs
+  exactly 2 passes (the permit + the spawn's startup push — the old
+  per-wave form runs 4); the wave after consumption triggers pass 3
+  (the release is what keeps later waves alive).
+- _The in-pass wave_ (loop-level, the round-1 review's P2-2/P2-3):
+  the release sites' ORDER, pinned where it is load-bearing — a wave
+  emitted from INSIDE the consuming pass must re-arm. The
+  deterministic window: each non-empty diff emits
+  `state://file-changed` on the service thread and a test listener
+  handshakes every emission to the test's thread (the service blocks
+  in the emit until the turn's act is done), so the world move and
+  the wave happen while the emitting pass is provably live; the
+  service spawns with a TWO-SECOND debounce so both fs moves'
+  events debounce into one batch that lands only seconds later —
+  outside the oracle's windows, unable to masquerade as a queued
+  permit's pass. The chain: the drain's subsuming pass (the first
+  observation of a pre-existing differing target) hosts wave-1; the
+  startup pass observes the deletion (a never-synced project's
+  missing target reads clean) and moves the world again; the permit's
+  own pass (the DIRECT arm) observes the re-created file and hosts
+  wave-2. Each wave's landing is proven by the full-pass recorder:
+  marker A seeded at turn 2 must be consumed within one second (by
+  the queued permit's FULL pass — the noise partial is seconds away
+  and never writes), marker B seeded at turn 3 within one second (by
+  wave-2's own pass). A removed release or one moved after its pass
+  collapses the corresponding in-pass wave: the marker stands, red.
+- _The notify fault_ (loop-level, P3-7): the real service spawned
+  over a managed `Db` (one seeded project with a pre-existing
+  differing target) and settled; the fault marker seeded into the
+  full-pass recorder; `pump_event(WatchEvent::Backend)` through the
+  real pump step; the fault's pass runs and is a FULL re-check (the
+  recorder replaced the marker — a partial pass never writes it);
+  the service survives — the awaited seam answers afterwards, the
+  loop is alive, and the falsifiable delivery half: a real external
+  DELETION after the fault must still ride notify → the pump → a
+  debounced partial pass whose diff records the never-synced
+  project's clean verdict (a panicking fault handler would kill the
+  pump thread and the cache would keep the modified verdict — the
+  poll times out red; the round-1 review's P3-4 asked for exactly
+  this direction).
+
+Mutation battery, each red on the final tree, then byte-identical
+green (sha256-verified copies, never `git checkout --`): M1 the arm
+reverted to the old D-137 raw push (`try_send(Refresh { done: None })`
+per wave, slot dropped) — exactly 2 red, both at their
+permit-shape panics (the state test's and the loop test's "a wave
+queues the AvailabilityRefresh permit" arms; the loop test's
+exact-2-pass assert is never reached); M2 the release method made a
+no-op (the slot never releases) — exactly 3 red (the state test's
+release pairing, the merged test's marker A, the loop test's
+third-wave wait); M3 the release-on-push-failure dropped — exactly
+the state test red at its retry arm ("the released slot let the next
+wave retry"); M4 the pump's `Backend` arm dropped — exactly 2 red
+(the pre-existing pump-mapping pin
+`a_backend_event_becomes_a_fire_and_forget_full_refresh` AND the
+fault test's wait); M5 the fault answered with a partial batch
+(`Backend` → `FilesChanged`) — exactly the same 2 red; M6 the drain's
+release removed — exactly the merged test red (marker A stands); M7
+the drain's release moved after the subsuming pass — exactly the
+merged test red (marker A stands: wave-1 collapsed); M8 the direct
+arm's release moved after the permit pass — exactly the merged test
+red (marker B stands: wave-2 collapsed); M9 the direct arm's release
+removed — 2 red (marker B stands + the loop test's third-wave
+wait).
+
+Checks (CARGO_BUILD_JOBS=2, all exit 0): `cargo fmt --all --
+--check`; `cargo clippy --workspace --all-targets -- -D warnings`;
+`cargo nextest run --no-fail-fast --test-threads=4` (2290/2290);
+`cargo test --doc --workspace` (100); `cargo deny check`.
+
+Boundaries recorded: `src/ipc/mock` stayed READ-ONLY (T-423's zone)
+— the divergence the card closes is production's, toward the mock's
+settled semantics; the frozen files (`lib.rs`, `sync_close.rs`,
+`ipc_tests.rs`, `crates/eunomia-{core,store}`, `docs`, the rest of
+`src/`) untouched; the pump's Backend queueing unchanged (reading 5)
+— a stream-error storm's bus pressure remains the pre-existing
+`BUS_CAPACITY` posture, a deliberate non-goal of this card; the
+residual full-bus drop window keeps its reconciliation-anchor
+wording, now with the release-and-retry rule stated in the slot's
+own docs.
+
+Round-1 review addendum (D-382, same task; report
+`.opencode/reviews/t421-r1.md`, deepseek-v4.1-flash — verdict
+approve-with-fixes: 0×P0/P1, 3×P2, 4×P3), all seven taken, fixed by
+amend —
+
+- P2-1 (taken, the shape change): the release predicate
+  (`fire_and_forget: bool` on a plain `Refresh` consumption) could
+  not tell the availability permit from the startup/pump permits —
+  "at most one outstanding availability permit" was false in the
+  reachable `[pump permit, availability permit]` interleaving. Fixed
+  with the dedicated `Command::AvailabilityRefresh` variant (reading
+  3 above): only the availability listener pushes it, only its
+  consumption releases; the pump-mapping pin gained the
+  never-produces-the-variant panic arm. The invariant is now exact.
+- P2-2 (taken): the drain-site release had no test — removing only
+  it left the suite green while killing the availability trigger
+  (the slot stuck armed with nothing queued). Fixed by the merged
+  in-pass-wave test (its marker-A window), whose M6 run is exactly
+  one red.
+- P2-3 (taken): the release-before-pass ORDER had no falsifiable
+  test (moving both releases after their passes left the whole
+  first-round suite green). Fixed by the same test's marker windows:
+  M7 (the drain's release after its pass) and M8 (the direct arm's
+  release after its pass) are each exactly one red. The reviewer's
+  sketched shape (a wave emitted from a `file-changed` listener
+  inside the pass) is the skeleton the handshake implements; the
+  oracle hardened from a pass count (the first cut here settled at
+  the noise partials' own contributions and M6 survived it) to the
+  recorder markers — a partial pass never writes the recorder, and
+  the two-second debounce keeps every noise partial outside the
+  one-second windows, so no fs-move noise can consume a marker or
+  masquerade as a queued permit's pass.
+- P3-1 (taken as record): M1's recorded assertion naming was wrong —
+  under M1 the loop test reds at its permit-shape/collapse panics
+  and never reaches the exact-2-pass count. The battery above states
+  the exact spellings and first-failing sites.
+- P3-2 (taken as record): M4/M5 were recorded "exactly the fault
+  test red" but the pre-existing pump-mapping pin reds too (the
+  mutation changes what `pump_event(Backend)` enqueues). Both runs
+  re-measured at 2 red each; the battery text corrected.
+- P3-3 (taken, the capture change): the listener captured an
+  `AppHandle` clone — a closure the manager's listener map owns,
+  cycling the manager through the handle (a leak, production-neutral
+  but against the file's teardown discipline). The listener now
+  captures the `Arc<AtomicBool>` flag and the bus sender — the
+  Sender-only capture shape the pre-slot listener had; the field is
+  `Arc<AtomicBool>` and the free-function implementation is shared
+  by the listener and the tests.
+- P3-4 (taken, the test hardened + scoped): the survival half of the
+  fault test could not fail for a resilience regression (nothing at
+  the pump boundary can fail). The test now ends with the
+  falsifiable delivery half (a real external deletion after the
+  fault must still land a recording partial pass — a dead pump
+  thread times the poll out red), and the doc states which half
+  carries which claim.
+
+The round re-ran the checks read-only (fmt/clippy/deny/doc tests
+green, nextest 2289/2289 on its tree) and traced every redness
+claim; the fixes above re-ran the whole battery on the final tree
+(nine mutations, each red exactly as the battery records, each
+followed by a byte-identical restore verified by sha256) and the
+full check chain (2290/2290 — the fourth test joined). One round
+complete, the commit stays ONE.
+
 ### D-383 — T-428: the entity-name resolver — the stores' own maps are the only name source, an unresolvable entity degrades to today's raw form, and the T-249 raw-action posture is superseded by resolve-then-degrade — 2026-12-01
 
 Problem: the Activity window renders entity-carrying rows without the

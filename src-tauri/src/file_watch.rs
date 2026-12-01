@@ -41,8 +41,14 @@
 //!   `recv`).
 //! - **Availability changes** — [`listen_availability`] subscribes to
 //!   T-079's `state://project-availability` event; every diff (either
-//!   direction) drops a `Refresh` permit, so watches follow folders
-//!   that die and return. Registered in `lib.rs` BEFORE the startup
+//!   direction) requests a refresh through the availability slot
+//!   (`FileWatchState::refresh_pending`, the P3-5 last-wins
+//!   coalescing): at most ONE permit outstanding, a burst of diffs
+//!   collapsing into it, a wave arriving while the pass is live
+//!   re-triggering a fresh pass — the pass re-derives the whole world,
+//!   so the LAST state wins and no wave's information is lost (the
+//!   mock's semantics, D-298). Watches follow folders that die and
+//!   return. Registered in `lib.rs` BEFORE the startup
 //!   availability recheck is spawned, so the session's first verdict
 //!   cannot slip past the listener.
 //! - **After a sync** — [`refresh_after_sync`], the awaited seam the
@@ -183,7 +189,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -241,6 +247,9 @@ pub(crate) const MUTATION_REFRESH_BUDGET: Duration = Duration::from_secs(10);
 /// watch events are best-effort triggers, refresh points are the
 /// correctness anchors), never by a lost state: the verdict is
 /// recomputed from the file on the next pass whatever this batch saw.
+/// The availability trigger cannot flood the bus by itself: its
+/// refresh slot (the P3-5 coalescing) keeps at most ONE permit
+/// outstanding, so a wave burst costs one slot, not one per diff.
 /// `pub(crate)` for the full-bus test's fill and post-expiry length
 /// check (the mutation seam's send-half pin, D-156).
 pub(crate) const BUS_CAPACITY: usize = 64;
@@ -297,11 +306,26 @@ pub(crate) enum Command {
     /// Recompute the watch set and every available project's verdict.
     /// `done` receives the pass's result (both awaited seams — the
     /// after-sync one and its bounded mutation twin); the
-    /// fire-and-forget triggers (startup, availability, the backend's
-    /// lost-events signal) pass `None`.
+    /// fire-and-forget triggers (startup, the backend's
+    /// lost-events signal) pass `None`. The availability trigger
+    /// does NOT ride this command: its permit is the dedicated
+    /// [`Command::AvailabilityRefresh`] variant below, whose
+    /// consumption is the one thing that releases the slot.
     Refresh {
         done: Option<tauri::async_runtime::Sender<Result<Vec<ProjectFileChange>, AppError>>>,
     },
+    /// The availability slot's fire-and-forget permit (the P3-5 slot,
+    /// D-382): pushed by the availability listener on the slot's
+    /// false→true arming, released by the service at its consumption.
+    /// A DISTINCT variant — not a plain fire-and-forget `Refresh` —
+    /// because the release needs IDENTITY: the startup push and the
+    /// pump's lost-events signal ride `Refresh { done: None }` too,
+    /// and releasing on those could free the slot while the
+    /// availability permit is still queued (the round-1 review's
+    /// P2-1) — two availability passes for one wave. The slot's
+    /// permit is exactly this variant, so "at most one outstanding
+    /// availability permit" is exact.
+    AvailabilityRefresh,
     /// Debounced watcher deliveries: re-check only the projects whose
     /// target files are named here (SYS-008's noise filter).
     FilesChanged(Vec<PathBuf>),
@@ -366,6 +390,28 @@ pub(crate) struct FileWatchState {
     /// the pump thread; a `try_send` onto a full bus is the intended
     /// drop (see [`BUS_CAPACITY`]).
     trigger: tauri::async_runtime::Sender<Command>,
+    /// The availability trigger's refresh-pending slot (the P3-5 fix,
+    /// D-137's follow-up 6 / D-298 reading 2): set by the availability
+    /// listener ([`FileWatchState::arm_availability_refresh`]),
+    /// released by the service when it consumes an
+    /// [`Command::AvailabilityRefresh`] permit
+    /// ([`FileWatchState::release_availability_refresh`]), the permit
+    /// pushed only on the false→true arming. At most one availability
+    /// permit is outstanding at a time — the arming requires the
+    /// false state and the only release is a permit's consumption — a
+    /// burst of waves collapses into it (the pass re-derives the whole
+    /// world at run time — the LAST state wins, the mock's semantics,
+    /// D-298), and a wave arriving while the pass is LIVE re-arms a
+    /// fresh permit (the release happens at consumption, before the
+    /// pass — the wave re-triggers instead of being swallowed).
+    ///
+    /// The flag is behind an [`Arc`] for the listener's capture: the
+    /// closure lives in the manager's listener map, and capturing the
+    /// `AppHandle` would cycle the manager through it (the round-1
+    /// review's P3-3) — the listener takes this flag and the bus
+    /// sender, the same Sender-only capture shape the pre-slot
+    /// listener had.
+    refresh_pending: Arc<AtomicBool>,
     /// How many passes ran (attempted — success or failure). The
     /// tests' deterministic observable for "a pass happened" (an
     /// empty diff is silent by contract). Written by the service loop
@@ -401,6 +447,7 @@ impl FileWatchState {
                 last: Mutex::new(HashMap::new()),
                 unwatched: Mutex::new(BTreeMap::new()),
                 trigger,
+                refresh_pending: Arc::new(AtomicBool::new(false)),
                 passes: AtomicU64::new(0),
                 mutation_budget,
             },
@@ -523,6 +570,20 @@ impl FileWatchState {
     /// without naming the channel type.
     pub(crate) fn trigger(&self, command: Command) {
         let _ = self.trigger.try_send(command);
+    }
+
+    /// The service's half of the refresh slot: releasing the pending
+    /// flag when an [`Command::AvailabilityRefresh`] permit is
+    /// consumed — the direct arm and the `FilesChanged` drain are the
+    /// two consumption points, both BEFORE the pass runs, so a wave
+    /// arriving while the pass is live re-arms (the last-wins
+    /// re-trigger). NOTHING else releases: the permit is the
+    /// dedicated variant, so a plain fire-and-forget `Refresh` (the
+    /// startup push, the pump's lost-events signal) or an awaited
+    /// seam command never frees a slot whose permit may still be
+    /// queued (the round-1 review's P2-1 — the identity rule).
+    fn release_availability_refresh(&self) {
+        release_availability_slot(&self.refresh_pending);
     }
 
     /// Stops the service task and waits until it has returned — the
@@ -1165,17 +1226,66 @@ pub(crate) fn refusal_wire_class(kind: WatchRefusalKind) -> &'static str {
 
 // ---- the service ----------------------------------------------------------
 
+/// The availability listener's half of the refresh slot (the P3-5
+/// fix, D-298 reading 2), over the captured pair — the flag and the
+/// bus sender the listener clones out of the managed state. One wave
+/// arms the slot and pushes ONE [`Command::AvailabilityRefresh`]
+/// permit on the false→true arming, so a burst of waves collapses
+/// into the one outstanding permit (the queued pass re-derives the
+/// whole world at run time, so the LAST state wins and no trigger's
+/// information is lost — the mock's semantics, D-298); a wave
+/// arriving while the permit is already consumed and the pass is live
+/// re-arms a fresh one (the release half runs at consumption, before
+/// the pass — the wave re-triggers instead of being swallowed). The
+/// one residual drop window is a FULL bus at the exact arming
+/// instant: the push failure releases the slot, so a later wave
+/// retries instead of the slot staying armed forever with nothing
+/// queued (a dead slot would swallow EVERY later wave) — the drop
+/// itself is covered by the next refresh point, the reconciliation
+/// anchor ([`BUS_CAPACITY`]). The single implementation of the arm:
+/// the listener drives it over its captured pair (the capture must
+/// not be the `AppHandle`: the round-1 review's P3-3 cycle), the
+/// tests over the state's own fields.
+fn arm_availability_refresh(slot: &AtomicBool, trigger: &tauri::async_runtime::Sender<Command>) {
+    if slot.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if trigger.try_send(Command::AvailabilityRefresh).is_err() {
+        slot.store(false, Ordering::Release);
+    }
+}
+
+/// The consumption half of the refresh slot — the flag's release. The
+/// single implementation; [`FileWatchState::release_availability_refresh`]
+/// delegates, and the caller sites (the direct
+/// [`Command::AvailabilityRefresh`] arm and the drain) run it BEFORE
+/// the pass.
+fn release_availability_slot(slot: &AtomicBool) {
+    slot.store(false, Ordering::Release);
+}
+
 /// Subscribes to T-079's `state://project-availability` event: every
-/// diff drops a `Refresh` permit, so the watch set follows folders
-/// that die and return (SYS-007's add/remove rule). Called by the
-/// shared session tail (D-186) BEFORE the startup availability
-/// recheck is spawned —
+/// diff requests a refresh through the availability slot
+/// ([`FileWatchState::arm_availability_refresh`] — the P3-5 last-wins
+/// coalescing), so the watch set follows folders that die and return
+/// (SYS-007's add/remove rule) while a burst of diffs collapses into
+/// ONE outstanding permit and a wave arriving mid-pass re-triggers a
+/// fresh pass. Called by the shared session tail (D-186) BEFORE the
+/// startup availability recheck is spawned —
 /// Rust listeners deliver synchronously inside `emit`, so a listener
 /// registered earlier cannot miss the session's first verdicts.
 pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
-    let trigger = app.state::<FileWatchState>().trigger.clone();
+    // The capture is the slot flag and the bus sender, cloned out of
+    // the managed state — never the AppHandle itself: the closure
+    // lives in the manager's listener map, and a captured handle
+    // would cycle the manager through it (the round-1 review's
+    // P3-3) — the Sender-only capture the pre-slot shape had, plus
+    // the flag the slot needs.
+    let state = app.state::<FileWatchState>();
+    let slot = Arc::clone(&state.refresh_pending);
+    let trigger = state.trigger.clone();
     <ProjectAvailabilityEvent as Event>::listen(app, move |_diff| {
-        let _ = trigger.try_send(Command::Refresh { done: None });
+        arm_availability_refresh(&slot, &trigger);
     });
 }
 
@@ -1198,6 +1308,10 @@ pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
 /// anchor — see [`BUS_CAPACITY`]), and a CLOSED bus (the service task
 /// gone at app teardown) drops it too — never a panic, the same
 /// delivery-while-the-consumer-lives contract as the watcher's sink.
+/// The pump's permit is deliberately a plain `Refresh`, never the
+/// availability variant: it must not release the slot whose permit
+/// may still be queued (the identity rule — the round-1 review's
+/// P2-1).
 fn pump_event(event: WatchEvent, trigger: &tauri::async_runtime::Sender<Command>) {
     let command = match event {
         WatchEvent::Changed(path) | WatchEvent::Removed(path) => Command::FilesChanged(vec![path]),
@@ -1279,6 +1393,27 @@ pub(crate) fn spawn_service<R: Runtime>(
                         let _ = done.try_send(result);
                     }
                 }
+                Command::AvailabilityRefresh => {
+                    // The slot's consumption half (the P3-5 slot): the
+                    // release happens BEFORE the pass, so a wave
+                    // arriving while this pass runs arms a fresh
+                    // permit (the last-wins re-trigger). ONLY this
+                    // command releases — it IS the availability
+                    // permit; the startup push and the pump's
+                    // lost-events signal ride the plain fire-and-
+                    // forget `Refresh` and must not free a slot whose
+                    // permit may still be queued (the round-1 review's
+                    // P2-1 identity rule).
+                    app.state::<FileWatchState>().release_availability_refresh();
+                    let result = refresh_pass(&app, &service_watcher, &mut by_path, None).await;
+                    // Fire-and-forget like the permit: the §10
+                    // every-error line is this arm's own durable half
+                    // (D-155).
+                    if let Err(error) = &result {
+                        logging::file_watch_pass_failed(error);
+                    }
+                    app.state::<FileWatchState>().note_pass();
+                }
                 #[cfg(test)]
                 Command::Shutdown { done } => {
                     stop_ack = done;
@@ -1307,6 +1442,16 @@ pub(crate) fn spawn_service<R: Runtime>(
                             Command::Refresh { done } => {
                                 refresh_seen = true;
                                 refresh_done = done;
+                                break;
+                            }
+                            Command::AvailabilityRefresh => {
+                                // The availability permit subsumed by
+                                // the drain's full pass — the slot's
+                                // consumption half at the drain, the
+                                // same before-the-pass rule as the
+                                // direct arm.
+                                refresh_seen = true;
+                                app.state::<FileWatchState>().release_availability_refresh();
                                 break;
                             }
                             // A stop queued behind a file batch ends
@@ -2180,7 +2325,7 @@ mod tests {
                     "the batch names its own file"
                 );
             }
-            Command::Refresh { .. } | Command::Shutdown { .. } => {
+            Command::Refresh { .. } | Command::AvailabilityRefresh | Command::Shutdown { .. } => {
                 panic!("a file delivery must become a FilesChanged batch, not a Refresh");
             }
         }
@@ -2223,6 +2368,12 @@ mod tests {
                 done.is_none(),
                 "the pump's Refresh is fire-and-forget: done must be None"
             ),
+            // The availability variant is NEVER the pump's answer: it
+            // is the slot's permit alone, and a pump-shaped one would
+            // release the slot without a wave (the identity rule).
+            Command::AvailabilityRefresh => {
+                panic!("the lost-events signal must become a plain Refresh, not the slot's permit");
+            }
             Command::FilesChanged(_) | Command::Shutdown { .. } => {
                 panic!("the lost-events signal must become a full Refresh, not a batch");
             }
@@ -2280,6 +2431,580 @@ mod tests {
             &trigger,
         );
         pump_event(WatchEvent::Backend, &trigger);
+    }
+
+    // ---- the availability slot and the fault-injected Backend pass
+    // (the P3-5 slot's discipline; the P3-7 notify-fault survival) ----
+
+    /// How long a test waits for one handshake turn (the service's
+    /// own emission) or the pass counter to move: far more than a
+    /// healthy run needs, so a miss means a bug, not a flake.
+    const TURN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+
+    /// A mock app in the healthy shape the service serves: a managed
+    /// database (the pass reads through it — an empty table is a real
+    /// empty world) and the managed [`FileWatchState`], whose bus's
+    /// receiving half is handed back for the caller to drain or to
+    /// hand to [`spawn_service`]. Both state events are mounted the
+    /// way `lib.rs` mounts them, so the availability emit/listen
+    /// round trip resolves the spec's wire name and a pass whose diff
+    /// is not empty emits instead of erroring — the
+    /// `ipc_tests.rs` harness shape, rebuilt here because that file's
+    /// helpers are private to it (the `pub(crate)` pieces it shares —
+    /// [`crate::ipc_tests::wait_for_watch_passes`],
+    /// [`crate::ipc_tests::WATCH_DEBOUNCE`] — are reused instead).
+    fn watched_app() -> (
+        tempfile::TempDir,
+        tauri::App<tauri::test::MockRuntime>,
+        tauri::async_runtime::Receiver<Command>,
+    ) {
+        let temp = tempfile::tempdir().expect("failed to create a temp directory");
+        crate::data_dirs::ensure_data_layout(temp.path())
+            .expect("creating the data-directory layout in a temp directory must work");
+        let database = crate::db::Db::open(temp.path())
+            .expect("opening a fresh database in a temp directory must work");
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("failed to build mock app");
+        app.manage(database);
+        let (state, commands) = FileWatchState::new();
+        app.manage(state);
+        tauri_specta::Builder::<tauri::test::MockRuntime>::new()
+            .events(tauri_specta::collect_events![
+                crate::availability::ProjectAvailabilityEvent,
+                FileChangedEvent,
+            ])
+            .mount_events(&app);
+        (temp, app, commands)
+    }
+
+    /// Seeds one project through the repository — the `scan_tests.rs`
+    /// helper's shape (no assigned instruction: the project joins the
+    /// snapshot with an empty managed block, so a pre-existing
+    /// differing target file is SYS-008's externally-modified first
+    /// observation, the sync-history-independent rule).
+    fn seed_project(database: &crate::db::Db, repo: &Path, label: &str) -> String {
+        let path = Box::leak(repo.to_string_lossy().into_owned().into_boxed_str());
+        let key = Box::leak(
+            eunomia_fs::paths::path_key(repo)
+                .expect("the fixture path keys")
+                .into_boxed_str(),
+        );
+        let name = Box::leak(label.to_owned().into_boxed_str());
+        let label = Box::leak(label.to_owned().into_boxed_str());
+        let database = database.clone();
+        tauri::async_runtime::block_on(database.run(move |tx| {
+            eunomia_store::projects::create(
+                tx,
+                &eunomia_store::projects::NewProject {
+                    path,
+                    path_key: key,
+                    name,
+                    label,
+                    color: "blue",
+                    description: "",
+                    added_via: eunomia_store::projects::AddedVia::Manual,
+                    scheme: eunomia_store::settings::Scheme::A,
+                    base_name: eunomia_store::settings::BaseName::AgentsMd,
+                    extra_local: eunomia_store::settings::ExtraFile {
+                        enabled: false,
+                        position: eunomia_store::settings::Position::End,
+                    },
+                    extra_project: eunomia_store::settings::ExtraFile {
+                        enabled: false,
+                        position: eunomia_store::settings::Position::End,
+                    },
+                },
+            )
+            .map(|project| project.id)
+            .map_err(crate::commands::projects_store_to_app_error)
+        }))
+        .expect("seeding a project through the repository must work")
+    }
+
+    /// One availability diff over the real event (T-079's wire). The
+    /// Rust listener fires synchronously inside `emit`, so when this
+    /// returns, the slot's arm has already run — the same
+    /// determinism the `ipc_tests.rs` availability proofs state.
+    fn emit_availability_diff(app: &tauri::App<tauri::test::MockRuntime>, project_id: &str) {
+        crate::availability::ProjectAvailabilityEvent {
+            changes: vec![crate::availability::ProjectAvailabilityChange {
+                project_id: project_id.to_owned(),
+                available: false,
+                unavailable_reason: Some("missing".to_owned()),
+            }],
+        }
+        .emit(app)
+        .expect("the mock runtime must deliver the availability diff");
+    }
+
+    #[test]
+    fn the_availability_slot_collapses_bursts_releases_on_consumption_and_retries_after_a_full_bus()
+    {
+        // The slot's whole discipline, deterministic: a burst of waves
+        // collapses into ONE outstanding permit (the mock's one
+        // deferred pass per burst, D-298); the release happens at the
+        // service's consumption of the AvailabilityRefresh permit, so
+        // a wave arriving while the pass is live arms a FRESH permit
+        // (the last-wins re-trigger — the second wave is not
+        // swallowed); a plain Refresh's consumption — awaited or the
+        // pump's fire-and-forget shape — releases nothing (the permit
+        // is the dedicated variant: the round-1 review's P2-1 identity
+        // rule); and a full bus at the arming instant releases the
+        // slot with the failed push, so a later wave retries instead
+        // of the slot staying armed forever with nothing queued (a
+        // dead slot would swallow every later wave — the P3-5 drop
+        // window's rule).
+        let (state, mut commands) = FileWatchState::with_budget(MUTATION_REFRESH_BUDGET);
+
+        // The burst: three waves, one permit. The assert's read is
+        // itself the service's consumption — the release pairs with it.
+        arm_availability_refresh(&state.refresh_pending, &state.trigger);
+        arm_availability_refresh(&state.refresh_pending, &state.trigger);
+        arm_availability_refresh(&state.refresh_pending, &state.trigger);
+        match commands
+            .try_recv()
+            .expect("the first wave queued its permit")
+        {
+            Command::AvailabilityRefresh => {
+                state.release_availability_refresh();
+            }
+            Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+                panic!("a wave queues the AvailabilityRefresh permit, not anything else");
+            }
+        }
+        assert!(
+            commands.try_recv().is_err(),
+            "three waves collapsed into ONE permit — the queued pass \
+             re-derives the whole world, so the burst needs no more"
+        );
+
+        // The slot released at that consumption: the wave arriving
+        // during the live pass re-arms — the second wave re-triggers
+        // its own pass instead of being swallowed.
+        arm_availability_refresh(&state.refresh_pending, &state.trigger);
+        match commands
+            .try_recv()
+            .expect("a wave during the live pass re-armed")
+        {
+            Command::AvailabilityRefresh => {
+                state.release_availability_refresh();
+            }
+            Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+                panic!("the re-triggered wave queues the AvailabilityRefresh permit");
+            }
+        }
+
+        // A plain Refresh's consumption releases nothing — the
+        // identity rule (the round-1 review's P2-1): the slot's permit
+        // is the dedicated variant, so the pump's fire-and-forget
+        // shape (`done: None`) queued AHEAD of the armed permit is
+        // consumed first and frees nothing; the next wave collapses
+        // into the still-queued permit — exactly ONE permit stands
+        // after the whole exchange (a release-on-Refresh mutation
+        // would arm a second one).
+        state.trigger(Command::Refresh { done: None });
+        arm_availability_refresh(&state.refresh_pending, &state.trigger);
+        match commands
+            .try_recv()
+            .expect("the FIFO order serves the Refresh command first")
+        {
+            Command::Refresh { done } => {
+                assert!(
+                    done.is_none(),
+                    "the queued command is the pump's fire-and-forget Refresh"
+                );
+            }
+            Command::AvailabilityRefresh | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+                panic!("the plain Refresh is what was queued first");
+            }
+        }
+        arm_availability_refresh(&state.refresh_pending, &state.trigger);
+        let mut permits = 0;
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::AvailabilityRefresh => {
+                    state.release_availability_refresh();
+                    permits += 1;
+                }
+                Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {}
+            }
+        }
+        assert_eq!(
+            permits, 1,
+            "the wave collapsed into the ONE queued permit — a plain \
+             Refresh's consumption released nothing"
+        );
+
+        // The residual drop window: a FULL bus at the arming instant.
+        // The push fails, the slot releases with it, the bus keeps
+        // exactly its fill — and the next wave retries through the
+        // released slot.
+        for index in 0..BUS_CAPACITY {
+            state.trigger(Command::FilesChanged(vec![PathBuf::from(format!(
+                "/noise/{index}"
+            ))]));
+        }
+        arm_availability_refresh(&state.refresh_pending, &state.trigger);
+        let mut noise = 0;
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::AvailabilityRefresh => {
+                    panic!("the failed push did not queue a permit");
+                }
+                Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+                    noise += 1
+                }
+            }
+        }
+        assert_eq!(
+            noise, BUS_CAPACITY,
+            "the bus kept exactly its fill — the overflow was the drop, \
+             not a displaced command"
+        );
+        arm_availability_refresh(&state.refresh_pending, &state.trigger);
+        match commands
+            .try_recv()
+            .expect("the released slot let the next wave retry")
+        {
+            Command::AvailabilityRefresh => {}
+            Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+                panic!("the retried wave queues the AvailabilityRefresh permit");
+            }
+        }
+    }
+
+    #[test]
+    fn availability_waves_coalesce_into_one_pending_pass_and_a_later_wave_still_triggers() {
+        // The REAL listener → slot → bus → service chain, in a window
+        // production itself has: `lib.rs` registers the listener
+        // BEFORE the service is spawned, so a diff emitted in that
+        // window rides the slot with no consumer running. Three waves
+        // collapse into ONE permit and run ONE pass (last-wins — the
+        // pass re-derives the whole world at run time); after the
+        // service consumes the permit, the NEXT wave triggers its own
+        // pass — the release is what keeps later waves alive, and the
+        // never-release mutation dies at exactly this assertion.
+        let (temp, app, mut commands) = watched_app();
+        let state = app.state::<FileWatchState>();
+        crate::file_watch::listen_availability(app.handle());
+        emit_availability_diff(&app, "wave-1");
+        emit_availability_diff(&app, "wave-2");
+        emit_availability_diff(&app, "wave-3");
+
+        // The bus holds exactly ONE permit for the whole burst: the
+        // assertion reads it and puts it BACK (a channel read is a
+        // consumption — the service below must still find it queued).
+        let permit = commands.try_recv().expect("the burst queued one permit");
+        match &permit {
+            Command::AvailabilityRefresh => {}
+            Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+                panic!("a wave queues the AvailabilityRefresh permit, not anything else");
+            }
+        }
+        assert!(
+            commands.try_recv().is_err(),
+            "three waves collapsed into ONE permit"
+        );
+        state.trigger(permit);
+
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            crate::ipc_tests::WATCH_DEBOUNCE,
+        )
+        .expect("the watcher must start");
+        // The wave permit + the spawn's startup push: two passes, not
+        // four — the old per-wave form (D-137's raw `try_send`) runs
+        // one pass per wave and fails exactly this count.
+        crate::ipc_tests::wait_for_watch_passes(&app, 2);
+        assert_eq!(
+            state.pass_count(),
+            2,
+            "the burst ran ONE pass (last-wins), not one per wave"
+        );
+
+        // The slot was released at consumption: the next wave
+        // triggers its own pass.
+        emit_availability_diff(&app, "wave-4");
+        crate::ipc_tests::wait_for_watch_passes(&app, 3);
+        assert_eq!(
+            state.pass_count(),
+            3,
+            "a wave arriving after the pass re-triggered its own pass — \
+             the slot's release keeps later waves alive"
+        );
+
+        tauri::async_runtime::block_on(state.shutdown());
+        drop(app);
+        drop(temp);
+    }
+
+    #[test]
+    fn a_backend_fault_signal_runs_a_full_pass_and_the_service_survives() {
+        // The P3-7 fault-injection half (D-137's follow-up 7; the
+        // Rust side D-298 reading 6c closed): the notify backend's
+        // lost-events signal — whose two stream shapes the watcher's
+        // `dispatch` battery pins (an overflow rescan batch, a
+        // stream-error batch: `watcher.rs`'s unit tests) — is
+        // injected here AT THE PUMP BOUNDARY, the seam [`pump_event`]
+        // was extracted for, and the REAL service must answer it.
+        // The answer is a FULL re-check, proven by the recorder (a
+        // full pass's `set_files` answer is written through
+        // `note_unwatched`; a partial pass runs no `set_files` and
+        // never writes it — the falsifiable core of the test). The
+        // survival half is asserted in the direction that can fail:
+        // a real external edit AFTER the fault must still land its
+        // own debounced pass — the notify → pump → service chain
+        // alive after the fault (a fault handler that panicked the
+        // pump thread would silence every later delivery and time
+        // this wait out).
+        let (temp, app, commands) = watched_app();
+        let state = app.state::<FileWatchState>();
+        let database = app.state::<crate::db::Db>().inner().clone();
+        let repo = temp.path().join("repos").join("alpha");
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("creating the repository folder and its .git entry must work");
+        let target = repo.join(target_file_name(Scheme::A, BaseName::AgentsMd));
+        std::fs::write(&target, "A pre-existing file an editor left.\n")
+            .expect("the pre-existing target must be writable");
+        let _project_id = seed_project(&database, &repo, "Alpha");
+
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            crate::ipc_tests::WATCH_DEBOUNCE,
+        )
+        .expect("the watcher must start");
+
+        // The full-pass recorder's marker: whatever survives it after
+        // the fault names the pass's shape (a spurious partial pass
+        // never touches it).
+        let marker = BTreeMap::from([("fault-marker".to_owned(), WatchRefusalKind::Limit)]);
+        state.note_unwatched(marker);
+        assert_eq!(
+            state.unwatched_projects().len(),
+            1,
+            "the marker stands until the fault's pass records over it"
+        );
+
+        // The fault, through the real pump step (the same call the
+        // pump thread makes per delivery — a stream-error batch's one
+        // `Backend` event, per the dispatch battery).
+        pump_event(WatchEvent::Backend, &state.trigger);
+        crate::ipc_tests::wait_for_watch_passes(&app, 2);
+        assert!(
+            state.unwatched_projects().is_empty(),
+            "the fault's pass was a FULL re-check — it recorded the \
+             refusal set a partial pass never writes"
+        );
+
+        // The service survived: the loop is alive and the awaited
+        // seam still answers through it.
+        let probe = tauri::async_runtime::block_on(refresh_after_sync(app.handle()))
+            .expect("the service must still answer after the fault");
+        assert!(
+            probe.is_empty(),
+            "the unchanged world re-diffs to nothing: {probe:?}"
+        );
+        assert!(
+            state.pass_count() >= 3,
+            "the startup pass, the fault's pass, the probe's pass: {}",
+            state.pass_count()
+        );
+        assert!(state.service_alive(), "the loop outlived the fault");
+
+        // The delivery chain survived the fault too, and in the
+        // direction that can fail: a real external deletion AFTER the
+        // fault must still ride notify → the pump → a debounced
+        // partial pass that records the never-synced project's clean
+        // verdict (the deletion rule). A fault handler that panicked
+        // the pump thread would silence the delivery — the cache
+        // would keep the modified verdict and this poll would time
+        // out. (The probe pass's full record above is what makes the
+        // clean verdict the diff the partial emits; the recorded
+        // cache is the oracle, not a pass count the platform's own
+        // pre-spawn noise could inflate.)
+        std::fs::remove_file(&target).expect("the external deletion must work");
+        let deadline = std::time::Instant::now() + TURN_DEADLINE;
+        loop {
+            if state.snapshot() == vec![change(&_project_id, CLEAN)] {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the deletion's pass never recorded the clean verdict — \
+                 the delivery chain died with the fault: {:?}",
+                state.snapshot()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        tauri::async_runtime::block_on(state.shutdown());
+        drop(app);
+        drop(temp);
+    }
+
+    #[test]
+    fn a_wave_emitted_inside_a_pass_lands_its_own_pass_afterwards() {
+        // The release sites' ORDER is load-bearing (the round-1
+        // review's P2-2/P2-3): the slot is released at the permit's
+        // CONSUMPTION, before the consuming pass — a wave emitted from
+        // INSIDE that pass must re-arm (last-wins), never collapse.
+        // The deterministic window: each pass whose diff is not empty
+        // emits `state://file-changed` on the service thread, and the
+        // test listener handshakes every emission to this thread —
+        // the world move and the wave happen while the emitting pass
+        // is provably live, then the pass is allowed to finish.
+        //
+        // The chain: the pre-spawn queue is the drain's shape (a file
+        // batch first, the availability permit behind it), so the
+        // first pass is the DRAIN's subsuming pass — wave-1 fires
+        // inside it (the drain's release site). The startup pass
+        // observes the turn-1 world move (the deleted target of a
+        // never-synced project is clean) and moves the world again —
+        // deliberately NO wave: the wave-1 permit is still queued and
+        // a wave here would collapse into it (the slot working, not a
+        // bug). The permit's own pass runs on the DIRECT arm — wave-2
+        // fires inside it (the direct release site). Removing a
+        // release, or moving it after its pass, collapses that pass's
+        // in-pass wave and stops the chain — the wait times out red.
+        let (temp, app, commands) = watched_app();
+        let state = app.state::<FileWatchState>();
+        let database = app.state::<crate::db::Db>().inner().clone();
+        let repo = temp.path().join("repos").join("alpha");
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("creating the repository folder and its .git entry must work");
+        let target = repo.join(target_file_name(Scheme::A, BaseName::AgentsMd));
+        std::fs::write(&target, "A pre-existing file an editor left.\n")
+            .expect("the pre-existing target must be writable");
+        let _project_id = seed_project(&database, &repo, "Alpha");
+
+        // The handshake: each file-changed emission names its turn and
+        // blocks the service until the turn's act is done on this
+        // thread.
+        let (turn_tx, turn_rx) = std::sync::mpsc::channel::<usize>();
+        let (proceed_tx, proceed_rx) = std::sync::mpsc::channel::<()>();
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener_counter = Arc::clone(&counter);
+        <FileChangedEvent as Event>::listen(&app, move |_event| {
+            let turn = listener_counter.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = turn_tx.send(turn);
+            let _ = proceed_rx.recv();
+        });
+
+        // The pre-spawn queue: the noise batch FIRST, the availability
+        // permit behind it — the drain's shape (never consumed by the
+        // direct arm).
+        state.trigger(Command::FilesChanged(vec![PathBuf::from(
+            "/unroutable/noise",
+        )]));
+        crate::file_watch::listen_availability(app.handle());
+        emit_availability_diff(&app, "wave-0");
+
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            // The wide debounce is the race closer: both fs moves'
+            // events debounce into ONE batch that lands only seconds
+            // later, outside the one-second recorder-marker windows
+            // the oracle below reads — the noise partial can never
+            // consume a marker or masquerade as a queued permit's
+            // pass inside them.
+            std::time::Duration::from_secs(2),
+        )
+        .expect("the watcher must start");
+
+        // Turn 1 — inside the DRAIN's subsuming pass (the first
+        // observation of the pre-existing file): move the world for
+        // turn 2 and fire the in-pass wave.
+        assert_eq!(
+            turn_rx.recv_timeout(TURN_DEADLINE),
+            Ok(1),
+            "the first pass's diff emitted on the service thread"
+        );
+        std::fs::remove_file(&target).expect("the deletion must work");
+        emit_availability_diff(&app, "wave-1");
+        proceed_tx
+            .send(())
+            .expect("the service must still be waiting");
+
+        // Turn 2 — the startup pass (the deleted target of a
+        // never-synced project reads clean): move the world for turn
+        // 3, and seed the recorder with marker A. The NEXT pass is the
+        // queued wave-1 permit's pass — a FULL pass, the only kind
+        // that writes the recorder — and with the two-second debounce
+        // no fs-move noise can land inside the next second: if marker
+        // A is gone within that window, the permit's pass consumed it.
+        // A collapsed wave-1 (a removed drain release, or one moved
+        // after its pass) leaves no queued pass — the next pass would
+        // be the noise partial, which never writes — and the marker
+        // stands: red.
+        assert_eq!(
+            turn_rx.recv_timeout(TURN_DEADLINE),
+            Ok(2),
+            "the startup pass's clearing diff emitted"
+        );
+        let marker_a = BTreeMap::from([("marker-a".to_owned(), WatchRefusalKind::Limit)]);
+        state.note_unwatched(marker_a);
+        std::fs::write(&target, "Re-created by an editor.\n").expect("the re-creation must work");
+        proceed_tx
+            .send(())
+            .expect("the service must still be waiting");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            if state.unwatched_projects().is_empty() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the wave-1 permit's FULL pass never consumed marker A — \
+                 the pass that observed the re-created file was not the \
+                 queued permit's own (the drain's release is gone or too \
+                 late): {:?}",
+                state.unwatched_projects()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        // Turn 3 — inside the wave-1 permit's OWN pass (the DIRECT
+        // arm's consumption; the re-created file is a fresh modified
+        // observation): fire the second in-pass wave, seeding marker B
+        // first. The wave's permit is queued behind this pass — its
+        // FULL pass must consume marker B within the second (the noise
+        // partial is still seconds away). A removed direct-arm
+        // release, or one moved after its pass, collapses the in-pass
+        // wave: no pass is queued, the noise partial never writes the
+        // recorder, and marker B stands: red.
+        assert_eq!(
+            turn_rx.recv_timeout(TURN_DEADLINE),
+            Ok(3),
+            "the permit pass's diff emitted"
+        );
+        let marker_b = BTreeMap::from([("marker-b".to_owned(), WatchRefusalKind::Gone)]);
+        state.note_unwatched(marker_b);
+        emit_availability_diff(&app, "wave-2");
+        proceed_tx
+            .send(())
+            .expect("the service must still be waiting");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            if state.unwatched_projects().is_empty() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the wave-2 permit's FULL pass never consumed marker B — \
+                 the in-pass wave collapsed (the direct arm's release is \
+                 gone or too late): {:?}",
+                state.unwatched_projects()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        tauri::async_runtime::block_on(state.shutdown());
+        drop(app);
+        drop(temp);
     }
 
     // ---- the verdict (SYS-008/SYS-009 through the real builders) ------
