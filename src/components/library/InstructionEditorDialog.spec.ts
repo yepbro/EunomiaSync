@@ -31,6 +31,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import InstructionEditorDialog from './InstructionEditorDialog.vue'
+import EditorVariantList from './EditorVariantList.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
 import type { AppDialogs } from '../ui/app-dialogs'
 import { useLibraryStore } from '../../stores/library/store'
@@ -1240,6 +1241,299 @@ describe('InstructionEditorDialog — closing with unsaved changes confirms (UI-
     expect(stored?.content).toBe('Saved, not unsaved.')
     expect(dialog.result).toBe('save')
     expect(guardDialog(wrapper)).toBeUndefined()
+  })
+})
+
+describe('InstructionEditorDialog — the variant switch with unsaved changes confirms (T-420, D-372)', () => {
+  /** The rows' delete icon buttons in display order (the Delete-flow
+   * describe's local helper, copied). */
+  const deleteButtons = (wrapper: VueWrapper) =>
+    wrapper.findAll('.ie-variant-row .cell-icon--delete')
+
+  /** The delete confirmation's verdict button (delete/cancel). */
+  const confirmButton = (wrapper: VueWrapper, value: string) =>
+    wrapper
+      .findAll('dialog')
+      .find((dialog) => dialog.element.querySelector('h2')?.textContent === 'Delete variant')
+      ?.findAll('button')
+      .find((button) => button.attributes('value') === value)
+
+  it('a row click against a dirty draft asks — the guard opens and nothing has moved yet', async () => {
+    const { wrapper, dialog } = await openEditor()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+
+    const guard = guardDialog(wrapper)
+    expect(guard).toBeDefined()
+    expect(guard?.open).toBe(true)
+    // The editor stays open, the selection has not moved, the draft
+    // still stands — nothing re-keyed before the verdict.
+    expect(dialog.open).toBe(true)
+    expect(dialog.result).toBeNull()
+    expect(pressedIndex(wrapper)).toBe(0)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      'Typed but unsaved.',
+    )
+  })
+
+  it('Discard lands the captured switch — the drafts re-key to the new variant, nothing is sent', async () => {
+    const { wrapper, store, row, dialog } = await openEditor()
+    const alternative = row.variants[1]!
+    const expected = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === alternative.id,
+    )
+    // A switch is not a save: neither write action may run on Discard.
+    const variantSpy = vi.spyOn(store, 'updateVariant')
+    const instructionSpy = vi.spyOn(store, 'updateInstruction')
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await guardButton(wrapper, 'discard')!.trigger('click')
+    // The switch AND its variant_get re-fetch must both have landed.
+    await settleUntil(
+      () => (wrapper.get('textarea').element as HTMLTextAreaElement).value === expected?.content,
+    )
+
+    // The pressed row is the alternative — by id; the drafts re-keyed
+    // (the name rides the row, the text the fetched stored truth).
+    expect(pressedIndex(wrapper)).toBe(1)
+    expect((variantNameInput(wrapper).element as HTMLInputElement).value).toBe(alternative.name)
+    expect(variantSpy).not.toHaveBeenCalled()
+    expect(instructionSpy).not.toHaveBeenCalled()
+    // The editor stays open — a switch is not a close.
+    expect(dialog.open).toBe(true)
+    expect(dialog.result).toBeNull()
+  })
+
+  it('Keep editing stays — the selection, the dirty draft and the focus on the text field', async () => {
+    const { wrapper, dialog } = await openEditor()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await guardButton(wrapper, 'keep')!.trigger('click')
+    await flushPromises()
+
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(dialog.open).toBe(true)
+    expect(dialog.result).toBeNull()
+    expect(pressedIndex(wrapper)).toBe(0)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      'Typed but unsaved.',
+    )
+    // The focus lands on the text field — after the guard's own
+    // restore (which returns to the opener), so the next keystroke
+    // edits the draft the user kept.
+    expect(document.activeElement).toBe(wrapper.get('textarea').element)
+  })
+
+  it('Keep over a Preview-held draft brings the Edit panel back — the focus lands on the field', async () => {
+    const { wrapper, dialog } = await openEditor()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+    // The user previewed: the Edit panel is hidden (display:none) — a
+    // focus promise into it would be no focus at all.
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    // The dirty switch still asks over Preview — the list is visible
+    // and the intent does not read the tabs.
+    const guard = guardDialog(wrapper)
+    expect(guard).toBeDefined()
+    expect(guard?.open).toBe(true)
+    await guardButton(wrapper, 'keep')!.trigger('click')
+    await flushPromises()
+
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(dialog.result).toBeNull()
+    expect(pressedIndex(wrapper)).toBe(0)
+    // The Edit panel is back (the tab announces it) and the field
+    // holds the focus — the seam's both halves.
+    expect(wrapper.findAll('[role="tab"]')[0]!.attributes('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(wrapper.get('textarea').element)
+  })
+
+  it('a CLEAN row click never asks — the selection moves and the drafts re-key', async () => {
+    const { wrapper, row, dialog } = await openEditor()
+    const alternative = row.variants[1]!
+    const expected = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === alternative.id,
+    )
+
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await settleUntil(
+      () => (wrapper.get('textarea').element as HTMLTextAreaElement).value === expected?.content,
+    )
+
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(pressedIndex(wrapper)).toBe(1)
+    expect(dialog.result).toBeNull()
+  })
+
+  it('a dirty click on the ALREADY-selected row asks nothing — nothing re-keys, nothing can be lost', async () => {
+    const { wrapper, dialog } = await openEditor()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    await rowButtons(wrapper)[0]!.trigger('click')
+    await flushPromises()
+
+    // The selected row re-keys nothing (no watch fires) — an ask here
+    // would make a Discard promise what a same-id switch cannot
+    // deliver (D-372 reading 1).
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(dialog.result).toBeNull()
+    expect(pressedIndex(wrapper)).toBe(0)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      'Typed but unsaved.',
+    )
+  })
+
+  it('a dirty TITLE alone asks, and the title draft survives the Discarded switch (the whole-draft verdict)', async () => {
+    const { wrapper, row, dialog } = await openEditor()
+    const alternative = row.variants[1]!
+    const expected = storedInstruction(row.id).variants.find(
+      (variant) => variant.id === alternative.id,
+    )
+    // The instruction-name draft is dirty — no variant field is. The
+    // guard reads the composable's whole-draft verdict, the same one
+    // the close guard reads (D-372 reading 2), not a per-field fork.
+    await instructionNameInput(wrapper).setValue('Typed title draft.')
+
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    const guard = guardDialog(wrapper)
+    expect(guard).toBeDefined()
+    await guardButton(wrapper, 'discard')!.trigger('click')
+    await settleUntil(
+      () => (wrapper.get('textarea').element as HTMLTextAreaElement).value === expected?.content,
+    )
+
+    // The switch landed, and the title draft SURVIVED it — a variant
+    // switch re-keys the variant fields, not the title; the field
+    // still shows the typed draft, and the window still reads dirty.
+    expect(pressedIndex(wrapper)).toBe(1)
+    expect((instructionNameInput(wrapper).element as HTMLInputElement).value).toBe(
+      'Typed title draft.',
+    )
+    // The next close asks over the surviving draft again.
+    await buttonByValue(wrapper, 'cancel')!.trigger('click')
+    await flushPromises()
+    expect(guardDialog(wrapper)).toBeDefined()
+    expect(dialog.result).toBeNull()
+  })
+
+  it('the ADD with a dirty draft never asks — the created variant is the deliberate selection', async () => {
+    const { wrapper, store, row } = await openEditor()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    await wrapper.findAll('.ie-add-row button')[1]!.trigger('click')
+    await settleUntil(() => variantsOf(store, row.id).length === 3)
+
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(variantsOf(store, row.id)[2]!.name).toBe('Variant 2')
+    expect(pressedIndex(wrapper)).toBe(2)
+  })
+
+  it('deleting the SELECTED variant with a dirty draft never asks the unsaved guard — the surviving main takes the selection', async () => {
+    const { wrapper, store, row } = await openEditor()
+    await rowButtons(wrapper)[1]!.trigger('click') // the clean switch to the deletable row
+    await flushPromises()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    // The real user path: the click lands on a FOCUSED delete button —
+    // the button the fold unmounts.
+    const deleteButton = deleteButtons(wrapper)[1]!
+    ;(deleteButton.element as HTMLButtonElement).focus()
+    await deleteButton.trigger('click')
+    await flushPromises()
+    // The deletion has its OWN confirmation (UI-010) — the unsaved
+    // guard must not join it.
+    expect(guardDialog(wrapper)).toBeUndefined()
+    await confirmButton(wrapper, 'delete')!.trigger('click')
+    await settleUntil(() => variantsOf(store, row.id).length === 1)
+
+    // The surviving main takes the selection — the programmatic
+    // switch, unguarded; the deleted variant's draft died with it.
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(pressedIndex(wrapper)).toBe(0)
+  })
+
+  it('make-main with a dirty draft never asks — the selection stays on the promoted variant', async () => {
+    const { wrapper, store, row } = await openEditor()
+    await rowButtons(wrapper)[1]!.trigger('click') // the clean switch to the promotable row
+    await flushPromises()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+
+    await stars(wrapper)[1]!.trigger('click')
+    await settleUntil(() => variantsOf(store, row.id)[1]!.isMain === true)
+
+    expect(guardDialog(wrapper)).toBeUndefined()
+    // The selection stayed on the promoted variant (id-keyed); the
+    // promoted row moved to the display's top (LIB-002), the dirty
+    // draft still stands.
+    expect(pressedIndex(wrapper)).toBe(0)
+    expect(rowButtons(wrapper)[0]!.text()).toContain('Variant 1')
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(
+      'Typed but unsaved.',
+    )
+  })
+
+  it('a row click during an in-flight save is blocked — the intent gate over the resting display (rule 7)', async () => {
+    const { wrapper, store, row, dialog } = await openEditor()
+    let release!: (outcome: { ok: true }) => void
+    const gate = new Promise<{ ok: true }>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(store, 'updateVariant').mockImplementationOnce(() => gate)
+
+    await wrapper.get('textarea').setValue('In-flight body.')
+    await buttonByValue(wrapper, 'save')!.trigger('click')
+    await flushPromises()
+
+    // The display half: the row button rests. The harness's trigger()
+    // skips a disabled element outright and happy-dom refuses the
+    // direct dispatch (D-351 reading 3), so the pin drives the intent
+    // the way the list component delivers it — the select emission.
+    // The intent-level gate is the enforced half: no switch, no ask,
+    // the drafts stand under the write.
+    expect(rowButtons(wrapper)[1]!.attributes('disabled')).toBeDefined()
+    wrapper.findComponent(EditorVariantList).vm.$emit('select', row.variants[1]!.id)
+    await flushPromises()
+    expect(guardDialog(wrapper)).toBeUndefined()
+    expect(pressedIndex(wrapper)).toBe(0)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('In-flight body.')
+
+    release({ ok: true })
+    await settleUntil(() => dialog.result !== null)
+    expect(dialog.result).toBe('save')
+  })
+
+  it('a switch-guard Keep does not poison the next close — the close Discard closes, it never switches', async () => {
+    const { wrapper, dialog } = await openEditor()
+    await wrapper.get('textarea').setValue('Typed but unsaved.')
+    await rowButtons(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    await guardButton(wrapper, 'keep')!.trigger('click')
+    await flushPromises()
+
+    // The next dirty close — the CANCEL path: the guard re-opens over
+    // the close flow, whose verdict must not see the abandoned switch
+    // target.
+    await buttonByValue(wrapper, 'cancel')!.trigger('click')
+    await flushPromises()
+    expect(guardDialog(wrapper)).toBeDefined()
+    await guardButton(wrapper, 'discard')!.trigger('click')
+    await flushPromises()
+
+    // Discard closed the editor with the cancel result — a hijacked
+    // verdict would have landed the abandoned switch instead, and the
+    // editor would still be open.
+    expect(dialog.result).toBe('cancel')
+    expect(dialog.open).toBe(false)
   })
 })
 

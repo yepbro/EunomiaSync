@@ -60051,3 +60051,190 @@ Checks re-run green after the fixes (all exit 0): `cargo fmt --all --
 `cargo nextest run` (the full battery), `cargo test --doc
 --workspace`, `pnpm format:check`. The fixes amended into the task's
 single commit.
+
+### D-372 — T-420: UI-003's unsaved-changes confirmation extends to the variant switch — the user's row choice asks over a dirty draft (the same UnsavedChanges dialog, the target captured at ask time), the programmatic switches stay unguarded, and Keep returns the focus to the text field — the owner's refinement of D-296's close-only literal — 2026-11-30
+
+The card (the DRAFT 2026-11-30 triage; the follow-up D-296's round-1
+review named, the owner chose variant (a)): the guarded close covers
+only the window's close paths (D-296 reading 4 — the Cancel button,
+Esc), while the variant switch with a dirty draft re-keyed the drafts
+silently — the row click wrote `selectedId`, the selection watch
+re-seeded, and one click lost the typed text. The ruling: **UI-003's
+confirmation extends to the variant switch** — the same
+UnsavedChanges dialog, the same flow shape.
+
+Readings (rule 1, pinned before the code):
+
+1. **The guard fires on the USER's row choice only —
+   EditorVariantList's `@select`, the dialog's `onSelect` intent.**
+   The programmatic switches are decisions the user already made, and
+   asking again would be noise: the Add flow's move to the created id
+   (the add was chosen consciously), the confirmed deletion's move to
+   the surviving main (the delete confirmation — UI-010's own ask —
+   already covered discarding the deleted variant's draft, D-299
+   reading 4), and make-main (the selection never moves — the badge
+   does). They write `selectedId` directly and never reach the intent.
+   A click on the ALREADY-selected row re-keys nothing (no watch
+   fires, nothing can be lost), so it asks nothing — an ask there
+   would make a later Discard promise what a same-id switch cannot
+   deliver.
+2. **The ask's trigger is the composable's whole-draft `isDirty` —
+   the exact verdict the close guard reads (D-296 reading 5), not a
+   per-field fork.** One unsaved-changes fact, one guard: UI-003's
+   sentence names the editor's window, the dialog's text is generic,
+   and a field-specific trigger would fork the dirty semantics the
+   close and the switch now share. The switch's Discard discards what
+   the switch re-keys — the selected variant's name and text drafts
+   through `seedDrafts`; an instruction-title draft is not part of a
+   variant switch, so it SURVIVES the switch (still dirty, rendered in
+   its field, the next close attempt asks over it again) — the honest
+   reading of a dialog whose subject is the draft the switch would
+   lose.
+3. **The verdicts: 'discard' lands the pending switch — the target
+   captured at ask time (confirm-what-you-saw, D-299 reading 8's
+   shape); 'keep' and the guard's own Esc ('close') keep the editor
+   open with the draft intact, and the focus returns to the text
+   field.** The switch flow SHARES the one `unsaved` dialog and its
+   verdict watch with the close flow (the recorded internal chain —
+   one owner, one chain); the two flows are told apart by a pending
+   identity (`pendingSwitchId: string | null`) under the deletion
+   confirmation's lesson (the round-2 P1 there): the verdict
+   watcher's drop is its ONLY clearer — every verdict drops it, and
+   no close path pre-clears it (the round-1 P2 removed the redundant
+   clear so the property has one owner and the cross-flow pin kills a
+   skipped drop), so no stale switch target can hijack a later close's
+   Discard. The Keep focus move needs no extra tick: the guard's
+   synchronous close path (BaseModal's `onDialogClose` — the emit,
+   then `restoreFocus` to the opener) has already run by the time the
+   pre-flush verdict watcher reads the result, so the field simply
+   claims the focus back (the vue-a11y posture: focus must not drop
+   off the editing surface); the seam is `focusText()` on
+   EditorTextTabs — bringing the Edit panel back with it, since a
+   focus promise into a hidden panel is no focus (the round-1 P2) —
+   forwarding into VariantTextField (the `focusVariantName` add-flow
+   idiom, D-296 reading 9's family).
+4. **The rule-7 region stands in front: the intent rests while a save
+   is in flight (the landed `saving` gate) before any guard logic.**
+   The row buttons already disable with `saving` (the display half);
+   the intent-level gate stays the enforced half — an activation that
+   bypasses the disabled attribute must still not re-key the drafts
+   under a write.
+
+Implementation map: `InstructionEditorDialog.vue` (the intent's dirty
+arm, the pending switch identity beside `closeOrigin`, the verdict
+watcher's switch arm, the header comments),
+`EditorTextTabs.vue` + `VariantTextField.vue` (the `focusText()` seam,
+the family's focus idiom), and the component spec. No locales (the
+guard's keys are the landed `library.unsaved.*`), no store, no wire.
+
+Tests (the component battery over the six card scenarios — the
+oracles are the DOM the user sees and the dialog state the owner
+reads): the dirty row-click asks (the guard open, the selection
+unmoved, the draft intact); Discard switches (the pressed row moves by
+id, the drafts re-key to the fetched stored truth, nothing sent — the
+two store write actions never called, the editor stays open); Keep
+stays (the selection, the dirty draft, the focus on the textarea);
+the clean switch never asks; the three programmatic switches never ask
+(the add's deliberate selection, the selected variant's confirmed
+deletion moving to the surviving main, the make-main's unmoved
+selection — each over a DIRTY draft, so the unguarded intent is the
+only path that could ask); the in-flight save blocks the row click
+(the intent gate over the resting display, the save completing after
+the release). The cross-flow pin rides too: a switch-guard Keep must
+not poison the next close — the close's Discard closes the editor, it
+never lands the abandoned switch.
+
+The mutation: the intent's dirty arm deleted (`onSelect` switches
+unconditionally) reddens the asks pin and the Keep pin (the switch
+lands silently and re-keys the drafts away).
+
+Implementation, tests, the mutation battery, the checks and the
+review round append to this entry as they land.
+
+**The implementation, the battery and the mutation (the falsifiable
+oracles; 62 → 74 in the component spec after the round, the whole
+suite 90 files / 2357 passed).** The intent (`onSelect`) gained the
+same-id early return, the clean arm (the direct switch), and the dirty
+arm (the pending target + the shared guard's `show`); the shared
+verdict watcher gained the switch arms (Discard lands the captured
+target, Keep/Esc clears the target and returns the focus — the
+guard's synchronous restore has already run before the pre-flush
+watcher, no extra tick); the pending target's ONLY clearer is the
+watcher's verdict drop (the round-1 P2 removed the close paths'
+redundant pre-clear); EditorTextTabs forwards `focusText()` into
+VariantTextField's new expose, bringing the Edit panel back with it
+(the round-1 P2 — a focus into a hidden panel is no focus). The
+battery's pins: the dirty row click asks; Discard lands the captured
+switch (the pressed row by id, the drafts re-keyed to the fetched
+stored truth, both store write actions uncalled, the editor stays
+open); Keep stays (the selection, the draft, the focus ON the
+textarea); Keep over a Preview-held draft brings the Edit panel back
+(the tab's aria-selected and the focus both); the clean switch never
+asks; a dirty click on the ALREADY-selected row asks nothing (the
+same-id arm); a dirty TITLE alone asks and the title draft survives
+the Discarded switch, still dirty (the next close asks again — the
+whole-draft verdict, not a per-field fork); the three programmatic
+switches never ask over a DIRTY draft (the add's deliberate
+selection, the selected variant's confirmed deletion moving to the
+surviving main, the make-main's unmoved selection); the in-flight save
+blocks the row click — the pin drives the list component's own select
+emission, since the harness's trigger skips a disabled element outright
+(D-351 reading 3's harness fact; the first draft's "bypasses the
+disabled attribute" dispatch was a vacuous pin, the round-1 P1); the
+switch-guard Keep does not poison the next close (the close's Discard
+closes with 'cancel', the editor closed, the stale target landed
+nowhere).
+
+The mutations (each restored after its proof): (A) the intent's dirty
+arm deleted — reddens exactly the six guard-flow pins (asks, Discard,
+Keep, Preview-Keep, the title-survives pin, the cross-flow pin); the
+clean switch, the programmatic pins and the saving-gate pin stay
+green. (B) the intent's saving gate deleted — reddens exactly the
+saving-gate pin. (C) the watcher's verdict drop skipped — reddens
+exactly the cross-flow pin (the pin kills the stale-target hijack now
+that no close path pre-clears the target).
+
+Checks (all exit 0, this worktree): `pnpm lint` (the three
+pre-existing MatrixCell.vue require-default-prop warnings, the file
+untouched), `pnpm format:check`, `pnpm typecheck`, `pnpm test --maxWorkers=2`
+(90 files, 2354 passed). The review round appends below.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash; report
+/tmp/opencode/reviews/t-420/round-1.md — 0×P0, 1×P1, 2×P2, 3×P3).
+DISPOSITIONS:
+
+- _P1 TAKEN (the vacuous saving-gate pin)_ — the reviewer proved
+  (against the installed @vue/test-utils and happy-dom, matching
+  D-351 reading 3's recorded harness fact) that the first draft's
+  `trigger('click')` on the disabled row button never reached
+  `onSelect`. The pin now drives the list component's own select
+  emission; the mutant (the gate deleted) reddens it (mutation B);
+  the false dispatch claim is gone from the comment and this record.
+- _P2 TAKEN (the cross-flow pin could not kill a skip-the-drop
+  mutant)_ — the reviewer was right: the close paths' pre-clear made
+  the watcher's drop redundant, so neither was falsifiable alone.
+  The redundant clear is removed; the drop is the single clearer;
+  mutation C reddens the cross-flow pin through the real hijack (the
+  editor would not close). This record's reading 3 and the
+  implementation paragraph re-trued.
+- _P2 TAKEN (the Keep focus is a no-op over a hidden panel)_ —
+  `focusText()` now brings the Edit panel back first (the text-mapped
+  refusal's own P2-1 shape), and the new pin pins both halves over a
+  Preview-held draft (the tab's aria-selected + the focus). The
+  header comment and the seam comments re-trued.
+- _P3 TAKEN (the nextTick causality overstated)_ — the reviewer's
+  read of BaseModal's `onDialogClose` (the emit, then the synchronous
+  restore, both before the pre-flush watcher) is correct; the extra
+  tick is dropped and the comment states the real ordering. The Keep
+  pin passes unchanged.
+- _P3 TAKEN (the same-id arm unpinned)_ — the pin added: a dirty
+  click on the selected row asks nothing, the draft stands.
+- _P3 TAKEN (the whole-draft verdict unpinned)_ — the pin added: a
+  dirty TITLE alone asks; Discard switches and the title draft
+  survives, still dirty (the next close asks again) — the per-field
+  mutant is now killed.
+
+Checks re-run green after the fixes (all exit 0): `pnpm lint`,
+`pnpm format:check`, `pnpm typecheck`, `pnpm test --maxWorkers=2`
+(90 files, 2357 passed). The fixes amended into the task's single
+commit.

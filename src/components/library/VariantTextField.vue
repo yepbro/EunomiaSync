@@ -42,7 +42,7 @@
 // sharing the exact same stored text swapping without re-keying it)
 // are gone by construction — there is no child state left to go
 // stale.
-import { computed, useId } from 'vue'
+import { computed, useId, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VARIANT_TEXT_LIMIT, countCodePoints } from './variant-text'
 import type { FieldMessage } from './useInstructionDraft'
@@ -76,6 +76,17 @@ function onInput(event: Event) {
 /** The live code-point count (the validator's unit). */
 const count = computed(() => countCodePoints(text.value))
 
+const textInput = useTemplateRef<HTMLTextAreaElement>('textInput')
+
+/** Focuses the text field — the dialog's switch-guard seam (T-420):
+ * "Keep editing" over a dirty variant switch returns the focus to the
+ * surface the guard defends (forwarded through EditorTextTabs). */
+function focusText(): void {
+  textInput.value?.focus()
+}
+
+defineExpose({ focusText })
+
 /** Strictly over the limit — 262,144 itself is legal (§6.9 "up
  * to"; the validator errors only above it). */
 const overLimit = computed(() => count.value > VARIANT_TEXT_LIMIT)
@@ -88,6 +99,7 @@ const error = computed(() => props.error ?? null)
 
 <template>
   <textarea
+    ref="textInput"
     class="edit-text"
     rows="8"
     :aria-label="t('library.editor.textLabel')"

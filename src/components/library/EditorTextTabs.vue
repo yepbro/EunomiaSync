@@ -25,7 +25,7 @@
 // milliseconds range) and no error surface (the contract: no `Err` is
 // reachable today — a rejection leaves the previous preview standing,
 // the catch is the documented no-op).
-import { ref, useId, watch } from 'vue'
+import { ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
 import MarkdownPreview from '../ui/MarkdownPreview.vue'
@@ -65,13 +65,32 @@ const activeTab = ref<'edit' | 'preview'>('edit')
  * save refusal: the error paragraph lives in the Edit panel, and Save
  * is reachable while Preview is active, so the refusal would render
  * into a hidden panel (round-1 review P2-1). The tab is the user's
- * state; only this refusal path moves it.
+ * state; only the dialog's seams move it — the refusal's and the
+ * switch-guard Keep's (the T-420 `focusText` below), for the same
+ * hidden-panel reason.
  */
 function showEdit(): void {
   activeTab.value = 'edit'
 }
 
-defineExpose({ showEdit })
+/** The Edit panel's text field — the focus seam's target. */
+const textFieldRef = useTemplateRef<InstanceType<typeof VariantTextField>>('textField')
+
+/**
+ * Brings the Edit panel back and focuses the text field — the two
+ * seams the dialog calls with one promise: a text-mapped save refusal
+ * (the error paragraph lives in the Edit panel, and an error
+ * rendering into a hidden panel is no display at all — round-1
+ * review P2-1) and the switch-guard Keep (T-420, D-372: the focus
+ * promise lands on the surface the guard defends — a focus into a
+ * hidden panel is no focus, the same reason).
+ */
+function focusText(): void {
+  showEdit()
+  textFieldRef.value?.focusText()
+}
+
+defineExpose({ showEdit, focusText })
 
 /** The last markdown_preview answer: empty until the first open. */
 const previewHtml = ref('')
@@ -141,6 +160,7 @@ watch(text, () => {
     :hidden="activeTab !== 'edit'"
   >
     <VariantTextField
+      ref="textField"
       v-model:text="text"
       :placeholder="props.placeholder"
       :error="props.textError ?? null"

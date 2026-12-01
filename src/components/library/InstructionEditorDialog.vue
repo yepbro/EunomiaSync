@@ -66,6 +66,16 @@
 // result. While a save is in flight the region is one guarded region
 // (rule 7): Save and Cancel rest and Esc is held.
 //
+// The same confirmation covers the VARIANT SWITCH (T-420, D-372 — the
+// owner's refinement of D-296's close-only literal): a row click
+// against a dirty draft opens the same dialog with the target
+// captured at ask time; "Discard" lands the switch (the drafts re-key
+// through the selection watch), "Keep editing" stays and returns the
+// focus to the text field. The PROGRAMMATIC switches never ask — the
+// add moves to the created id and the confirmed deletion to the
+// surviving main by writing the selection directly (the user decided
+// each already), and make-main does not move the selection at all.
+//
 // The Add flow (LIB-017): the first free "Variant N" (NOCASE against
 // the stored names), then the store action with the chosen source;
 // the created id from the answer becomes the selection — deliberately,
@@ -580,11 +590,28 @@ function onHistory(): void {
  * held, and the intents are gated until the commands settle. */
 const saving = ref(false)
 
-/** The selection intent, gated while a save is in flight: the drafts
- * must not re-key under a write. */
+/**
+ * The selection intent — the user's row choice (EditorVariantList's
+ * `@select`). A save in flight rests it first (rule 7: the drafts
+ * must not re-key under a write); a click on the selected row re-keys
+ * nothing and asks nothing. Dirty, the switch CONFIRMS (T-420,
+ * D-372: UI-003's confirmation extends to the variant switch — the
+ * owner's refinement of D-296's close-only literal): the same
+ * UnsavedChanges dialog opens with the target captured at ask time.
+ * The PROGRAMMATIC switches never reach this intent — the add moves
+ * to the created id and the confirmed deletion to the surviving main
+ * by writing `selectedId` directly, and make-main does not move the
+ * selection at all (the user decided each of those already).
+ */
 function onSelect(id: string): void {
   if (saving.value) return
-  selectedId.value = id
+  if (id === selectedId.value) return
+  if (!isDirty.value) {
+    selectedId.value = id
+    return
+  }
+  pendingSwitchId = id
+  unsaved.show(undefined)
 }
 
 /**
@@ -700,19 +727,34 @@ function onFormKeydown(event: KeyboardEvent): void {
   void onSave()
 }
 
-// --- The guarded close (UI-003; D-296 reading 4) ----------------------------
+// --- The guarded close and the guarded switch (UI-003; D-296 reading
+// --- 4, T-420/D-372) ---------------------------------------------------------
 
 /**
  * The editor's OWN unsaved-changes dialog (the app-dialogs registry's
  * recorded internal chain — the owner is this component, through the
  * local useDialog primitive; the local owner reads the typed result
- * without a promise).
+ * without a promise). Both guarded flows share it: the close paths
+ * below and the dirty variant switch (T-420).
  */
 const unsaved = useDialog<UnsavedChangesPayload, UnsavedChangesResult>()
 
 /** The close path the guard was opened from — Discard closes the
  * editor with the origin's result. */
 let closeOrigin: 'cancel' | 'close' = 'close'
+
+/**
+ * The switch flow's pending target (T-420): the row the open guard
+ * would switch to — null while the guard covers a close path. Like
+ * the deletion confirmation's pending id, the verdict watcher's drop
+ * is its ONLY clearer — every verdict drops it (the round-1 P2
+ * removed the redundant close-path clear so this property has one
+ * owner): a stale target must never outlive its confirmation (a
+ * later close's Discard would otherwise land the abandoned switch),
+ * and the cross-flow pin is the proof — a skipped drop lands the
+ * stale switch instead of closing.
+ */
+let pendingSwitchId: string | null = null
 
 /** Opens the guard dialog for one close path. */
 function openUnsavedGuard(origin: 'cancel' | 'close'): void {
@@ -750,15 +792,36 @@ const beforeClose = (): boolean => {
 }
 
 /**
- * The guard's typed verdicts: 'keep' and the guard's own Esc
- * ('close') keep the editor open with the draft intact; 'discard'
- * closes the editor with the ORIGIN's result — the owner sees the
- * outcome the user asked for.
+ * The guard's typed verdicts, shared by both flows (one internal
+ * chain, one owner). 'discard' either lands the pending switch (the
+ * target the ask captured — the selection watch re-keys the drafts) —
+ * or, when the guard covered a close path, closes the editor with the
+ * ORIGIN's result (the owner sees the outcome the user asked for).
+ * 'keep' and the guard's own Esc ('close') keep the editor open with
+ * the draft intact — and after a switch guard the focus returns to
+ * the text field: the guard's synchronous close path (BaseModal's
+ * onDialogClose — the emit, then restoreFocus to the opener) has
+ * already run by the time this pre-flush watcher reads the verdict,
+ * so the field claims the focus back; the seam brings the Edit panel
+ * with it when Preview held it.
  */
 watch(
   () => unsaved.result,
   (verdict) => {
-    if (verdict === 'discard') props.dialog.hide(closeOrigin)
+    if (verdict === null) return
+    const switchTarget = pendingSwitchId
+    pendingSwitchId = null
+    if (verdict === 'discard') {
+      if (switchTarget !== null) {
+        selectedId.value = switchTarget
+        return
+      }
+      props.dialog.hide(closeOrigin)
+      return
+    }
+    if (switchTarget !== null) {
+      textTabsRef.value?.focusText()
+    }
   },
 )
 
@@ -882,7 +945,8 @@ const onClose = (raw: string): void => {
 
   <!-- The editor's internal chain (the registry's recorded exclusion):
        the unsaved-changes guard opens on top of the editor while it
-       stays mounted; the deletion confirmation rides the same chain
+       stays mounted — over a close path or a dirty variant switch
+       (T-420); the deletion confirmation rides the same chain
        (T-194); the History panel too (T-195) — its own restore
        confirmation chains one level deeper inside it. -->
   <UnsavedChangesDialog v-if="unsaved.open" :dialog="unsaved" />
