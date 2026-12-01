@@ -1055,9 +1055,12 @@ describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)'
 // shell. The entry is the startup probe — the projects store's load()
 // read — whose refusal carrying the recorded no-database diagnostic
 // (E_DB_LOCKED + details.os_kind "NoDatabase", managed_db's D-049
-// fallback in src-tauri/src/commands.rs) is the mode's verdict: a live
-// session without a managed database is exactly the E_DB_CORRUPT
-// state (every other init failure aborts the process, D-027/D-049).
+// fallback in src-tauri/src/commands.rs) is the mode's verdict: a
+// live corrupt session has no managed database (D-049), and since
+// T-440 the two TYPED init refusals (too-new, rolled-back migration)
+// also continue database-less — they answer their own parked
+// envelopes over the same funnel (D-397), never this diagnostic, so
+// the envelope still names the corrupt mode alone.
 // The refusals are synthesized at the facade seam (the root-banner
 // stub posture: no module mocks; each original is captured before the
 // assignment and restored in finally; this file's tests run

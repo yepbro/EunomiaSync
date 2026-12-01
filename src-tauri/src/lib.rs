@@ -921,19 +921,22 @@ pub fn run() {
             // and was rolled back (UPD-004) is another: the error
             // names the pre-migration copy, and the typed
             // `E_UPDATE_FAILED` form is logged through its own facade
-            // event. A migration failure *without* a copy (the run
+            // event. Since T-440 (D-397) these two TYPED verdicts do
+            // not abort the launch: the arm below logs, parks the
+            // envelope as the managed [`StartupDbRefusal`] and
+            // returns `Ok` with no `Db` managed — the recovery-mode
+            // posture with the typed answer standing in for the
+            // anonymous `NoDatabase` one, so the frontend's startup
+            // probe (the projects store's `projects_list` read)
+            // receives the envelope the T-220/D-332 message screens
+            // render ("Update the app" / "install the previous
+            // version" — §10's user actions, now delivered by a live
+            // session). A migration failure *without* a copy (the run
             // created the database) deliberately gets no facade line:
             // not the UPD-004 situation, it keeps the D-027
             // anonymous-abort treatment — the panic `Display` is its
-            // report (D-043). These failures still ABORT the launch
-            // (D-027/D-028): their §10 effects ("Update the app",
-            // "install the previous version") end the session. The
-            // frontend message screens landed (T-220/D-332) but stay
-            // unreachable while this abort stands — the live session
-            // never mounts in these states; a future backend change
-            // (serving the screens instead of the abort) lands them.
-            // (Round-1 review P3-4: the stale "future update task's"
-            // clause re-trued.)
+            // report (D-043) — and so does every generic open
+            // failure: no typed user situation exists to serve.
             //
             // A database damaged enough to fail `PRAGMA quick_check`
             // (spec §6.3, §10 `E_DB_CORRUPT`, T-F11's damaged-DB
@@ -972,12 +975,42 @@ pub fn run() {
                     return Ok(());
                 }
                 Err(error) => {
+                    // T-440 (D-397, D-332's round-1 P3-2): the two
+                    // TYPED init refusals — a database newer than this
+                    // app (DB-004) and a rolled-back migration with
+                    // its pre-migration copy (UPD-004) — no longer
+                    // abort the launch. Like the corrupt verdict
+                    // above they log through the facade and return
+                    // `Ok` with no `Db` managed; unlike it, the typed
+                    // envelope is PARKED as the managed
+                    // [`StartupDbRefusal`] so every database command
+                    // answers it through `managed_db` (commands.rs)
+                    // instead of the anonymous `NoDatabase`
+                    // fallback — the honest answer for a session whose
+                    // no-database REASON is known, and the envelope
+                    // the frontend's startup probe (the projects
+                    // store's `projects_list` read, T-220/D-332)
+                    // renders the landed message screens over. The
+                    // services stay parked and unarmed exactly like
+                    // recovery mode (no database exists to arm over),
+                    // the updater startup check never runs, and the
+                    // non-database commands keep their own any-mode
+                    // answers. A migration failure WITHOUT a copy
+                    // (the run created the database, D-043) and every
+                    // generic open failure deliberately keep the
+                    // D-027/D-028 abort below: no typed user
+                    // situation exists to serve, so the panic
+                    // `Display` stays their report.
                     match (&error, error.app_error()) {
                         (db::DbInitError::TooNew { .. }, Some(app_error)) => {
                             logging::db_too_new(&app_error);
+                            app.manage(StartupDbRefusal(app_error));
+                            return Ok(());
                         }
                         (db::DbInitError::Migration { .. }, Some(app_error)) => {
                             logging::db_migration_failed(&app_error);
+                            app.manage(StartupDbRefusal(app_error));
+                            return Ok(());
                         }
                         _ => {}
                     }
@@ -1264,6 +1297,31 @@ impl StateServices {
             .take()
     }
 }
+
+/// The typed DB-open refusal a startup parked for the session
+/// (T-440, D-397): the `E_DB_TOO_NEW` verdict (DB-004) or the
+/// rolled-back-migration verdict with its copy (UPD-004) — the two
+/// init failures whose `DbInitError::app_error()` is a typed §10
+/// user situation. Managed by the `setup` hook in exactly that
+/// failure arm (after everything infallible is already managed), and
+/// read by [`commands::managed_db`] between the managed `Db` and the
+/// anonymous `NoDatabase` fallback, so every database command in
+/// this session answers the refusal the startup actually met —
+/// "update the app" / "install the previous version" — instead of
+/// the recovery-mode question mark. The corruption verdict parks
+/// NOTHING (its §10 effect is the recovery screen, which the
+/// no-database fallback alone carries); a migration failure without
+/// a copy and a generic open failure park nothing either (no typed
+/// user situation exists — they keep the D-027 abort).
+///
+/// A plain wrapper (the [`data_dirs::DataRoot`] shape): the value is
+/// the envelope [`db::DbInitError::app_error`] built, never composed
+/// here, so the wire form stays the producer's alone. Once a database
+/// runs, the slot is shadowed by construction — `managed_db` reads
+/// the `Db` first, and tauri keeps the first of a type so a recovery
+/// command's publication simply wins (there is no `unmanage`; D-186
+/// records the same fact for `StateServices`).
+pub(crate) struct StartupDbRefusal(pub(crate) crate::errors::AppError);
 
 /// Brings a freshly opened database into the session — the one tail
 /// every open path runs after a successful [`db::Db::open`]: the

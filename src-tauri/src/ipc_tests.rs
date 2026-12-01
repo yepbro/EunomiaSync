@@ -87,6 +87,17 @@
 //! empty-database answer, the no-database honesty pin, the
 //! corrupt-cell fallback envelope, and the registration pin.
 //!
+//! The parked-refusal tests (T-440, D-397 — D-332's round-1 P3-2
+//! follow-up) pin the session the `setup` hook now produces when a
+//! typed DB-open refusal parks its envelope (too-new, rolled-back
+//! migration): the probes' envelope over IPC — the startup probe's
+//! `projects_list` read answers the parked `E_DB_TOO_NEW` / UPD-004
+//! wire forms (the envelopes the frontend's T-220 message screens
+//! render), `app_info` keeps its any-mode facts answer, and a second
+//! database command answers through the same `managed_db` funnel. The
+//! corrupt recovery pose's boundary (no refusal parked → the
+//! anonymous `NoDatabase` fallback) stays with the landed pins above.
+//!
 //! The `dialog_pick_folder` tests (T-073, §7.10 System module, §5.6
 //! SEC-001/SEC-003) drive the command body through its picker seam
 //! (`dialog_pick_folder_with`) — the plugin call itself opens a real
@@ -3626,6 +3637,299 @@ fn the_project_get_command_is_registered_with_the_specta_builder() {
         "lib.rs must register the `project_get` command exactly once (§7.10, D-009)"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The startup's parked DB-open refusals (T-440, D-397 — D-332's
+// round-1 P3-2 follow-up): the too-new verdict (DB-004) and the
+// rolled-back-migration verdict (UPD-004) reach the frontend through
+// the commands' honest answers instead of aborting the launch
+// ---------------------------------------------------------------------------
+
+/// The mock app in the session state the `setup` hook produces when a
+/// typed DB-open refusal parks its envelope (T-440, D-397): the
+/// recovery-mode shape — the layout up, `DataRoot` published, NO `Db`
+/// managed — plus the managed [`crate::StartupDbRefusal`] the hook's
+/// failure arm parks. The three commands cover the session's answer
+/// surface: `projects_list` (the frontend startup probe's read — the
+/// envelope must arrive HERE, App.vue's `checkStartupMode`), `app_info`
+/// (the separate facts read, whose Ok answer carries the root banner
+/// and the screens' `data_dir`), and `library_get` (a second database
+/// command, proving the refusal is `managed_db`'s shared funnel, not a
+/// `projects_list` special case).
+fn startup_refusal_app(
+    root: &std::path::Path,
+    refusal: crate::errors::AppError,
+) -> tauri::App<tauri::test::MockRuntime> {
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            crate::commands::projects_list,
+            crate::commands::app_info,
+            crate::commands::library_get,
+        ])
+        .build(mock_context(noop_assets()))
+        .expect("failed to build mock app");
+    app.manage(data_dirs::DataRoot(root.to_path_buf()));
+    app.manage(crate::StartupDbRefusal(refusal));
+    app
+}
+
+/// The real too-new envelope the hook's failure arm parks: the
+/// database file staged the `db_tests.rs` way (a hand-made file at
+/// `latest + 1`, the gate's own worst case) and refused by the same
+/// `Db::open` the hook calls — the parked value is this error's
+/// `app_error()`, so the test stages the producer's own wire form,
+/// never a hand-composed envelope.
+fn too_new_refusal_envelope(temp: &tempfile::TempDir) -> crate::errors::AppError {
+    let db_path = data_dirs::db_file_path(temp.path());
+    let connection =
+        rusqlite::Connection::open(&db_path).expect("creating the newer database file must work");
+    let newer = eunomia_store::storage::latest_schema_version() as i64 + 1;
+    connection
+        .pragma_update(None, "user_version", newer)
+        .expect("setting the newer user_version must work");
+    drop(connection);
+    match crate::db::Db::open(temp.path()) {
+        Ok(_) => panic!("a database newer than the app must be refused"),
+        Err(error) => error
+            .app_error()
+            .expect("a too-new refusal must carry the typed wire form"),
+    }
+}
+
+/// The real migration-failure envelope the hook's failure arm parks:
+/// obtained the `db_tests.rs` way (the recorded honest boundary —
+/// src-tauri cannot synthesize the store's variant, and no second
+/// embedded migration exists for `Db::open` to fail on a real upgrade,
+/// so the fixture drives the store on the conflicting-table database
+/// and re-shapes the error to the UPD-004 with-copy case the
+/// classifier maps).
+fn migration_refusal_envelope(temp: &tempfile::TempDir) -> crate::errors::AppError {
+    let db_path = data_dirs::db_file_path(temp.path());
+    let backups_dir = data_dirs::db_backups_dir(temp.path());
+    let connection = rusqlite::Connection::open(&db_path)
+        .expect("creating the conflicting fixture database must work");
+    connection
+        .execute(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)",
+            [],
+        )
+        .expect("creating the conflicting table must work");
+    drop(connection);
+    let real_error = {
+        let mut connection = eunomia_store::storage::open_db(&db_path)
+            .expect("opening the fixture database must work");
+        eunomia_store::storage::run_migrations(&mut connection, &backups_dir)
+            .expect_err("the conflicting table must fail the migration")
+    };
+    let eunomia_store::storage::StorageError::Migration {
+        source,
+        backup: None,
+    } = real_error
+    else {
+        panic!("the store must report a migration failure");
+    };
+    let backup_path = backups_dir.join("pre-migration-v1-20261118T101500123Z.sqlite3");
+    std::fs::write(&backup_path, b"fixture stand-in for the pre-migration copy")
+        .expect("writing the fixture copy must work");
+    let store_error = eunomia_store::storage::StorageError::Migration {
+        source,
+        backup: Some(backup_path),
+    };
+    let within_range = rusqlite::Connection::open_in_memory().unwrap();
+    within_range
+        .pragma_update(
+            None,
+            "user_version",
+            eunomia_store::storage::latest_schema_version() as i64,
+        )
+        .unwrap();
+    let error = crate::db::classify_migration_failure(&within_range, &db_path, store_error);
+    error
+        .app_error()
+        .expect("a migration failure with a copy must carry the typed wire form")
+}
+
+#[test]
+fn projects_list_answers_the_parked_too_new_refusal_over_ipc() {
+    // The startup probe's read (App.vue's `checkStartupMode` → the
+    // store's `load()`) must answer the parked envelope — THE pin of
+    // T-440: the process stays alive and the message screen the
+    // frontend renders is reachable in the real app. The oracle is
+    // the §10/DB-004 contract (D-332's producer reading): the code
+    // literal, the code's own default message key, the three
+    // interpolation params (the rejected path, the file's schema
+    // version, the app's), and no OS details.
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let app = startup_refusal_app(temp.path(), too_new_refusal_envelope(&temp));
+    let webview = main_webview(&app);
+    let error = invoke_projects_list(&webview, serde_json::Value::Null)
+        .expect_err("the too-new session must refuse the database read");
+    assert_eq!(error["code"], serde_json::json!("E_DB_TOO_NEW"));
+    assert_eq!(error["message_key"], serde_json::json!("errors.db_too_new"));
+    assert_eq!(
+        error["params"]["path"],
+        serde_json::json!(data_dirs::db_file_path(temp.path()).display().to_string()),
+        "the envelope must carry the rejected database path, got: {error}"
+    );
+    assert_eq!(
+        error["params"]["database_schema_version"],
+        serde_json::json!((eunomia_store::storage::latest_schema_version() + 1).to_string()),
+        "the envelope must carry the file's schema version, got: {error}"
+    );
+    assert_eq!(
+        error["params"]["app_schema_version"],
+        serde_json::json!(eunomia_store::storage::latest_schema_version().to_string()),
+        "the envelope must carry the app's schema version, got: {error}"
+    );
+    assert_eq!(
+        error["details"],
+        serde_json::json!(null),
+        "a too-new refusal is a verdict, not an OS failure, got: {error}"
+    );
+    // Windows teardown rule: the app's managed state closes first.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn projects_list_answers_the_parked_migration_refusal_over_ipc() {
+    // The UPD-004 arm of the same pin: the rolled-back migration's
+    // envelope — `E_UPDATE_FAILED` carrying the deliberate
+    // `errors.update_migration_failed` key (the discriminator the
+    // frontend's `isMigrationFailureEnvelope` reads) with the database
+    // path and the pre-migration copy path as params.
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let app = startup_refusal_app(temp.path(), migration_refusal_envelope(&temp));
+    let webview = main_webview(&app);
+    let error = invoke_projects_list(&webview, serde_json::Value::Null)
+        .expect_err("the migration-failed session must refuse the database read");
+    assert_eq!(error["code"], serde_json::json!("E_UPDATE_FAILED"));
+    assert_eq!(
+        error["message_key"],
+        serde_json::json!("errors.update_migration_failed")
+    );
+    assert_eq!(
+        error["params"]["path"],
+        serde_json::json!(data_dirs::db_file_path(temp.path()).display().to_string()),
+        "the envelope must carry the database path, got: {error}"
+    );
+    assert_eq!(
+        error["params"]["backup_path"],
+        serde_json::json!(
+            data_dirs::db_backups_dir(temp.path())
+                .join("pre-migration-v1-20261118T101500123Z.sqlite3")
+                .display()
+                .to_string()
+        ),
+        "the envelope must carry the pre-migration copy path, got: {error}"
+    );
+    assert_eq!(
+        error["details"],
+        serde_json::json!(null),
+        "a migration refusal is a verdict, not an OS failure, got: {error}"
+    );
+    // Windows teardown rule: the app's managed state closes first.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn the_parked_refusal_is_the_shared_funnel_not_a_projects_list_case() {
+    // A second database command answers the same parked envelope —
+    // the refusal is `managed_db`'s honest answer for the whole
+    // session (every database command, the probe's read among them),
+    // not a special case routed for `projects_list`.
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let app = startup_refusal_app(temp.path(), too_new_refusal_envelope(&temp));
+    let webview = main_webview(&app);
+    let response = tauri::test::get_ipc_response(
+        &webview,
+        invoke_request("library_get", serde_json::json!({ "includeHidden": null })),
+    );
+    let error = response.expect_err("the too-new session must refuse the library read");
+    assert_eq!(error["code"], serde_json::json!("E_DB_TOO_NEW"));
+    assert_eq!(error["message_key"], serde_json::json!("errors.db_too_new"));
+    // Windows teardown rule: the app's managed state closes first.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn app_info_keeps_its_any_mode_answer_in_the_refused_session() {
+    // The facts read's pose (the card's headline command): `app_info`
+    // stays the non-database command its contract pins — it answers
+    // Ok in the refused session exactly as in recovery mode, with the
+    // fresh-database flag degraded to false. The root banner's
+    // `running_as_root` fact and the mode screens' `data_dir` ride
+    // this Ok answer (D-332: "the root banner rides every branch"); a
+    // typed refusal here would break both and leave the probe blind.
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let app = startup_refusal_app(temp.path(), too_new_refusal_envelope(&temp));
+    let info = invoke_app_info(&main_webview(&app)).expect("the facts read must answer Ok");
+    assert_eq!(info.identifier, "pro.yepbro.eunomiasync");
+    assert_eq!(
+        info.data_dir,
+        temp.path().display().to_string(),
+        "the data dir is served from DataRoot — the facts read needs no database"
+    );
+    assert!(
+        !info.db_created_fresh,
+        "a refused startup created no fresh database"
+    );
+    // Windows teardown rule: the app's managed state closes first.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn a_running_database_outranks_the_parked_refusal() {
+    // The shadowing pin (round-1 review P3-3, D-397's documented
+    // honesty): a session that recovered after a typed refusal —
+    // `db_recreate`/`db_restore_backup` published a database while
+    // the slot stayed managed (tauri keeps the first of a type;
+    // there is no unmanage) — answers through the RUNNING database,
+    // not the stale refusal. The envelope is produced over a scratch
+    // root the same honest way; the session under test manages a
+    // healthy database over its own root beside the parked slot.
+    let scratch = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(scratch.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let envelope = too_new_refusal_envelope(&scratch);
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let database = crate::db::Db::open(temp.path())
+        .expect("opening a fresh database in a temp directory must work");
+    let app = startup_refusal_app(temp.path(), envelope);
+    app.manage(database);
+    let columns = invoke_projects_list(&main_webview(&app), serde_json::Value::Null)
+        .expect("the running database must win over the parked refusal");
+    assert!(
+        columns.is_empty(),
+        "the fresh database serves the honest empty list, not the refusal"
+    );
+    // Windows teardown rule: the app's managed `Db` closes first.
+    drop(app);
+    drop(temp);
+    drop(scratch);
+}
+
+// The corrupt recovery pose's boundary ("the other commands' recovery
+// poses are not broken", the card's AC) is the LANDED pin
+// `projects_list_answers_honestly_without_a_database` above — a
+// session with no `Db` and NO parked refusal (the corrupt startup's
+// state) still answers the anonymous `NoDatabase` fallback there, and
+// every other no-database pin in this suite (activity_list,
+// variant_get, settings, sync reads) rides the same branch: the
+// parked-refusal arm changes only the with-slot answer.
 
 // ---------------------------------------------------------------------------
 // `project_get` (T-382, §7.10 Projects module, §7.1 PRJ-008/PRJ-012,

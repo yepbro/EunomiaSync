@@ -98,8 +98,10 @@
 //! `sync_status`/`sync_last_result` reading), a check during a run
 //! reads one consistent snapshot, and the journal inserts serialize
 //! on the one connection like every writer's. Without a database the
-//! command refuses with the honest recovery-mode envelope
-//! (`managed_db`'s `E_DB_LOCKED` + `NoDatabase`), never a fake
+//! command refuses with the honest no-database envelope
+//! (`managed_db`'s `E_DB_LOCKED` + `NoDatabase` — the corrupt
+//! recovery state's answer; a typed-refusal session answers its
+//! parked envelope instead, D-397), never a fake
 //! report.
 //!
 //! # Why the app layer

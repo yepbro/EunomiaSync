@@ -315,12 +315,16 @@ impl Db {
     /// app version" instruction (spec UPD-004) — and
     /// [`DbInitError::Open`] when the file cannot be opened or
     /// configured, WAL cannot be enabled, or a safety copy cannot be
-    /// written. A too-new, migration or generic open failure aborts
-    /// the launch at the caller (D-027/D-028); the corrupt verdict is
-    /// the exception since T-024 — the `setup` hook logs it and
-    /// continues into recovery mode (§10's screen replacing the app),
-    /// and the recovery commands (`commands.rs`/`recovery.rs`) call
-    /// this same `Db::open` to reopen the replaced database. All of
+    /// written. A generic open failure (and a migration failure with
+    /// no pre-migration copy) aborts the launch at the caller
+    /// (D-027/D-028); the corrupt verdict is the exception since
+    /// T-024 — the `setup` hook logs it and continues into recovery
+    /// mode (§10's screen replacing the app) — and the two TYPED
+    /// refusals (too-new, migration-with-copy) join it since T-440:
+    /// the hook parks the envelope and continues database-less
+    /// (D-397), and the recovery commands (`commands.rs`/
+    /// `recovery.rs`) call this same `Db::open` to reopen the
+    /// replaced database. All of
     /// this runs after logging is up, so every typed §10 situation is
     /// also logged through the facade with its §10 code
     /// (`logging::db_too_new`, `logging::db_corrupt`,
@@ -1343,7 +1347,9 @@ pub(crate) fn sync_runs_app_error_for_tests(error: SyncRunsError) -> AppError {
 /// with the user's remedy "install the previous app version" and the
 /// pre-migration copy as the pointer. Their typed §7.10/§10 wire
 /// forms are [`DbInitError::app_error`]; every other failure stays an
-/// open error that aborts the launch (D-027/D-028).
+/// open error that aborts the launch (D-027/D-028) — while the two
+/// typed refusals themselves park their envelope and continue
+/// database-less at the caller since T-440 (D-397).
 #[derive(Debug)]
 pub(crate) enum DbInitError {
     /// The file could not be opened or configured — every failure
@@ -1416,9 +1422,10 @@ impl DbInitError {
     /// situation: a too-new database maps to `E_DB_TOO_NEW` (DB-004,
     /// NFR-010) with the database path and both schema versions as
     /// interpolation params — the contract the "Update the app"
-    /// screen (§10's user action; the recovery commands and
-    /// `update_install` backend are landed, the screen is the UI's)
-    /// renders. A rolled-back migration with its copy (UPD-004) maps
+    /// screen (§10's user action; the screen landed as T-220, and
+    /// since T-440 the `setup` hook parks this envelope so a live
+    /// session serves it, D-397) renders. A rolled-back migration
+    /// with its copy (UPD-004) maps
     /// to `E_UPDATE_FAILED` with the `errors.update_migration_failed`
     /// message key and the database and copy paths as params — see
     /// that arm's comment for why that code is the registry's best
@@ -1529,15 +1536,19 @@ impl fmt::Display for DbInitError {
                 // migration — which for a multi-step run may be an
                 // earlier step of the same run, and for a run that
                 // created the database is "nothing applied yet". The
-                // UPD-004 instruction and the copy pointer (this text
-                // is what the startup panic prints) follow when a
-                // copy exists.
+                // UPD-004 instruction and the copy pointer follow
+                // when a copy exists. (Since T-440 the startup parks
+                // this verdict and continues — D-397 — so this arm's
+                // text is the DIAGNOSTIC the tests read, no longer a
+                // startup panic's print; the without-copy arm below
+                // still is one. The log's own marker is the facade
+                // line — code + params, never this text.)
                 match backup {
                     Some(backup) => {
                         // The store error's own Display repeats the
                         // copy path (its self-contained form), so only
                         // the underlying migration failure is printed
-                        // here — the abort text names the path once.
+                        // here — the text names the path once.
                         let store: &dyn std::error::Error = source.as_ref();
                         let root = store.source().unwrap_or(store);
                         write!(

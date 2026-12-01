@@ -946,38 +946,53 @@ fn setup_manages_the_data_root_before_the_database_step() {
 #[test]
 fn setup_continues_into_recovery_mode_on_a_corrupt_database() {
     // The lifecycle pin: the corrupt branch must log through the facade
-    // and return Ok (recovery mode), while every other init failure
-    // keeps the abort (`return Err`).
+    // and return Ok (recovery mode), while the UNTYPED init failures
+    // keep the abort (`return Err`) — since T-440 (D-397) the two
+    // TYPED refusals (too-new, rolled-back migration) also return Ok
+    // after parking their envelope (their own wiring pins live in
+    // `db_tests.rs`), so the DB step holds three `return Ok(())`
+    // sites: this pin ties the corrupt arm's to its arm header and
+    // facade log positionally — the first Ok-return inside the arm
+    // that follows `logging::db_corrupt`.
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
-    let markers = [
+    for marker in [
         "Err(error @ db::DbInitError::Corrupt { .. })",
         "logging::db_corrupt(&app_error);",
-        "return Ok(());",
-    ];
-    let positions: Vec<usize> = markers
-        .iter()
-        .map(|marker| {
-            assert_eq!(
-                lib.matches(marker).count(),
-                1,
-                "lib.rs must contain `{marker}` exactly once, live"
-            );
-            lib.find(marker)
-                .expect("the exactly-once check above guarantees one match")
-        })
-        .collect();
-    for pair in positions.windows(2) {
-        assert!(
-            pair[0] < pair[1],
-            "the corrupt verdict must be logged and the hook must return \
-             Ok after it (recovery mode, T-024); marker positions: {positions:?}"
+    ] {
+        assert_eq!(
+            lib.matches(marker).count(),
+            1,
+            "lib.rs must contain `{marker}` exactly once, live"
         );
     }
-    // And the abort half stays: the other init failures return Err.
+    let arm_at = lib
+        .find("Err(error @ db::DbInitError::Corrupt { .. })")
+        .expect("checked above");
+    let logged_at = lib
+        .find("logging::db_corrupt(&app_error);")
+        .expect("checked above");
+    // The corrupt arm's own `return Ok(())` — searched INSIDE the arm
+    // (bounded by the catch-all `Err(error)` arm that follows it), so
+    // another arm's Ok-return cannot stand in for it.
+    let arm_end = lib[arm_at..]
+        .find("Err(error) =>")
+        .map(|offset| arm_at + offset)
+        .expect("the corrupt arm must be followed by the catch-all arm");
+    let corrupt_return_at = lib[arm_at..arm_end]
+        .find("return Ok(());")
+        .map(|offset| arm_at + offset)
+        .expect("the corrupt branch must return Ok inside its own arm");
+    assert!(
+        arm_at < logged_at && logged_at < corrupt_return_at,
+        "the corrupt verdict must be logged and the hook must return \
+         Ok after it (recovery mode, T-024); arm at {arm_at}, log at \
+         {logged_at}, return at {corrupt_return_at}"
+    );
+    // And the abort half stays: the untyped init failures return Err.
     assert_eq!(
         lib.matches("return Err(error.into());").count(),
         1,
-        "the non-corrupt init failures must keep their D-027 abort"
+        "the untyped init failures must keep their D-027 abort"
     );
 }
 

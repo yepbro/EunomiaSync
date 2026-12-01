@@ -140,8 +140,10 @@
 //!
 //! **Recovery mode** (no database, the T-024 state) answers the
 //! honest `NoDatabase` error through the same
-//! [`crate::commands::managed_db`] edge every database command uses;
-//! the service is never spawned there (no database is managed until
+//! [`crate::commands::managed_db`] edge the corrupt recovery state
+//! uses (a typed-refusal session answers its parked envelope
+//! instead, D-397); the service is never spawned there (no database
+//! is managed until
 //! a recovery command's shared tail runs, and nothing is armed
 //! before that), and the recovery screen has no matrix columns to
 //! mark.

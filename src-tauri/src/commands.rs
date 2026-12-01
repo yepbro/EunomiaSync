@@ -595,10 +595,31 @@ pub(crate) async fn activity_list<R: Runtime>(
 /// lie about the journal/the settings table being empty.
 /// `pub(crate)`: the SEC-003 check (`session_paths::validate_ui_path`)
 /// shares the same honest answer for its repository half.
+///
+/// T-440 (D-397): a startup that refused the database for a TYPED
+/// §10 situation — `E_DB_TOO_NEW` (DB-004) or the UPD-004
+/// rolled-back migration — parks that refusal as the managed
+/// [`crate::StartupDbRefusal`], and this lookup answers the parked
+/// envelope instead of the anonymous fallback: the session's
+/// no-database REASON is known, so every database command (the
+/// frontend startup probe's `projects_list` read among them) carries
+/// the verdict the message screens render. The running database
+/// always outranks the slot (checked first), so a session that later
+/// recovered through `db_recreate`/`db_restore_backup` simply stops
+/// answering the refusal — the shadowing is the honesty, not a
+/// staleness bug (there is no `unmanage`; tauri keeps the first of a
+/// type).
 pub(crate) fn managed_db<R: Runtime>(app: &AppHandle<R>) -> Result<Db, AppError> {
-    app.try_state::<Db>()
-        .map(|state| state.inner().clone())
-        .ok_or_else(|| d037_fallback("NoDatabase", "no database is running (recovery mode?)"))
+    if let Some(state) = app.try_state::<Db>() {
+        return Ok(state.inner().clone());
+    }
+    if let Some(refusal) = app.try_state::<crate::StartupDbRefusal>() {
+        return Err(refusal.0.clone());
+    }
+    Err(d037_fallback(
+        "NoDatabase",
+        "no database is running (recovery mode?)",
+    ))
 }
 
 /// The §7.10 envelope of the `E_SYNC_RUNNING` refusal (§10's row:

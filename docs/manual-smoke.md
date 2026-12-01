@@ -823,6 +823,59 @@ intermediate order); no drag leaves a stale highlight; the restart
 keeps the order (the wire's persistence, DB-005's table-wide
 positions).
 
+## 14. The too-new database message screen replaces the app (any OS)
+
+Source: D-397, ARCHITECTURE.md's "Recovery mode" paragraph, spec §10's
+`E_DB_TOO_NEW` row (DB-004). Since T-440 a startup that refuses the
+database for a typed §10 situation does not abort: the session stays
+alive database-less and the frontend's startup probe (the
+`projects_list` read) answers the parked envelope, so the T-220
+message screen is reachable in the real app. The IPC suite proves the
+answers over the mock runtime (`ipc_tests.rs`, the T-440 batteries)
+and the wiring pins prove the hook parks the refusal — the one thing
+neither can reach is the REAL `setup` hook's refusal arm followed by
+the real screen mounting in the real window: this run (the section-4
+posture, the corrupt twin's).
+
+**Prepare.** App closed. A working data directory with at least one
+project (any earlier launch leaves one). With any SQLite tool, set the
+database's version ahead: `PRAGMA user_version = 999` on
+`<data dir>\db\eunomiasync.sqlite3` (any value clearly ahead behaves
+identically — D-332's gate reading: the gate compares, it does not
+estimate distance). For the migration arm, restoring a data directory
+from a version whose schema is older AND whose upgrade run fails is
+the only natural stage (a real broken migration); run that arm only
+if a natural case appears — the too-new arm alone covers the session
+posture.
+
+**Do.** Launch the app.
+
+**Pass when.**
+
+- The window opens (the process does NOT abort — no crash dialog, no
+  vanished window) and shows the message screen: the "Cannot open the
+  database" heading, the DB-004 sentence with both schema versions
+  interpolated, the Where row naming
+  the database path, and the action row's "Update the app to a newer
+  version." advice — no recovery buttons (§10's row names none for
+  this code; D-332: "the screens have no buttons").
+- The toolbar, matrix and sync bar do not render (the screen replaces
+  the shell); on a root launch the root warning banner rides the
+  screen above it (D-332: "the root banner rides every branch").
+- The file log (`<data dir>/logs/eunomiasync.<date>.log`) carries the
+  `error` line with code `E_DB_TOO_NEW` and the path/version params —
+  and no "watching is disabled" or "state not managed" noise after it
+  (the services are parked, not failed).
+- The database file is byte-identical to the prepared one (the gate
+  read changed nothing — DB-004's "The app does not change the
+  database").
+- Quitting from the message screen exits cleanly (the close is not
+  intercepted by any sync confirmation — no run can exist).
+
+**Restore.** Delete the prepared database (or set `user_version`
+back) and let the next launch create/keep the working one; nothing
+else persists.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

@@ -80,8 +80,9 @@
 //!
 //! **Recovery mode** (no database, the T-024 state) is honest the
 //! house way: the recheck takes the [`crate::commands::managed_db`]
-//! error — the same `NoDatabase` diagnostic every database command
-//! answers with — logs it through the facade, and emits nothing.
+//! error — the `NoDatabase` diagnostic the corrupt recovery state
+//! answers with (a typed-refusal session answers its parked envelope
+//! instead, D-397) — logs it through the facade, and emits nothing.
 //! There are no project columns to mark on the recovery screen, so
 //! there is nothing to pretend about.
 

@@ -64515,6 +64515,392 @@ reviewer's two timeout flakes in untouched files (App.spec,
 MatrixGrid.spec — the D-319/D-393 load class) passed solo; the
 author's gate runs were clean.
 
+### D-397 — T-440: the startup's typed DB-open refusals no longer abort the launch — the too-new (DB-004) and rolled-back-migration (UPD-004) verdicts park their typed envelope as managed state (`StartupDbRefusal`), the session continues database-less like recovery mode, and `managed_db` answers the parked refusal so the landed message screens (T-220) are reachable in the real app — 2026-12-01
+
+Problem: D-332's round-1 P3-2, routed here as T-440 (the owner ruling
+variant (i) — a backend change serving the screens instead of the
+abort). The frontend screens for `E_DB_TOO_NEW` and the UPD-004
+migration failure are landed (T-220: `StartupErrorScreen.vue`, the
+probe's three disjoint arms, the App.spec battery), but the production
+backend aborts the launch at exactly these two verdicts before the
+Main window can mount: `lib.rs`'s post-open failure arm logs the two
+typed verdicts through the facade (lib.rs:975-981) and then returns
+`error.into()` out of the `setup` hook (lib.rs:984) — the D-027
+abort, tauri panicking in `Ready`. The screens are unreachable in the
+real application (D-332's own KNOWN note; the live session answered
+nothing at all).
+
+Readings, taken before implementation (rule 1), each verified in the
+tree at 6429cd4:
+
+- _Where the abort is._ The database step of `lib.rs`'s `setup` hook:
+  `db::Db::open(&data_dir)` → the `Corrupt` arm (logged, `return
+Ok(())`, no `Db` managed — recovery mode, D-049/D-186) → the
+  catch-all `Err` arm: the two typed verdicts log and abort. The typed
+  verdicts are exactly `DbInitError::TooNew` (always — db.rs's
+  `app_error` arm, `E_DB_TOO_NEW` with `path` and both schema
+  versions) and `DbInitError::Migration` **with** a pre-migration copy
+  (`E_UPDATE_FAILED` carrying the deliberate
+  `errors.update_migration_failed` key with `path`/`backup_path`);
+  `app_error()` answers `None` for `Migration` without a copy and for
+  `Open` — the "translate into an answer" boundary is already the
+  wire form's own boundary.
+- _How the refusal reaches the frontend — the readings question the
+  card forced (rule 1)._ The card's wording says "app_info answers
+  with the typed refusal", but the landed startup probe is NOT the
+  `app_info` command: App.vue's `checkStartupMode` reads the projects
+  store's `load()` → `projects_list` (App.vue:488-505,
+  src/stores/projects/store.ts:178), and the three disjoint arms
+  classify THAT refusal (D-330 reading 1, D-332). App.vue's
+  `app_info` read is the separate facts read whose rejection is
+  caught and swallowed ("Hidden stays the honest state",
+  App.vue:516-521) — the root banner's `running_as_root` fact and the
+  mode screens' `data_dir` ride its Ok answer (D-332: "the NFR-023
+  root banner rides every branch"), and the T-220 battery stages the
+  probe by stubbing `ipc.commands.projectsList` (App.spec.ts's
+  too-new/migration pins) — the card's own item 3 keeps that battery
+  as the acceptance evidence ("the pins must already be there").
+  CHOSEN READING: the typed refusal must arrive on the probe's read —
+  `projects_list`, through the `managed_db` funnel every database
+  command shares — while the `app_info` COMMAND keeps its landed
+  non-database pose (answers in any mode, `db_created_fresh` degraded
+  to `false`; commands.rs:5777-5791). The literal reading (`app_info`
+  answering `Err`) is REJECTED with this evidence: the probe never
+  sees that envelope, so the screens would stay unreachable — the
+  card's own goal unmet — and the root banner would lose its fact on
+  the message screens; the swallow-catch makes the change invisible
+  to the landed battery, which the card pins as current.
+- _The recovery pattern mirrored._ D-049/D-186: the corrupt arm logs,
+  returns `Ok` with no `Db` managed, the two service buses stay parked
+  in `StateServices` unarmed, and every database command answers the
+  honest no-database fallback (`managed_db`'s D-037 answer,
+  commands.rs:598-602 — `E_DB_LOCKED` with the `NoDatabase`
+  diagnostic); the non-database commands keep their own any-mode
+  poses. The parked-refusal state is that state plus one fact: the
+  REASON there is no database is known and typed, so the honest
+  `managed_db` answer there is the typed refusal itself — the
+  anonymous fallback's "no database is running (recovery mode?)"
+  question mark would lie (this is not the corrupt recovery; §10's
+  user actions are "Update the app" and "install the previous
+  version"), and the frontend's `isRecoveryModeEnvelope` predicate
+  would mis-route the state onto the recovery screen, whose
+  destructive buttons §10's `E_DB_TOO_NEW` row ("The app does not
+  change the database") never offers.
+
+Boundary (the card's own): ONLY the two typed DB-open refusals are
+translated into answers. The `Migration`-without-copy verdict and
+every generic `Open` failure keep the D-027 abort (no typed user
+situation exists to serve — D-043's anonymous abort, the panic
+`Display` its report); the non-DB abort arms (layout, config —
+D-027/D-028) are untouched; the recovery commands keep their poses in
+the new state (their guard refuses only while a `Db` runs — allowed
+here exactly like corrupt recovery mode, no `Db` being managed; the
+landed screens carry no recovery buttons, so the UI never offers them
+from this state — D-332: "the screens have no buttons").
+
+Solution: `lib.rs` — `StartupDbRefusal`, a managed wrapper over the
+typed `AppError` parked in the failure arm (beside the
+`StateServices` family of hook-managed session facts); the two typed
+arms of the open failure log through the facade, park the envelope
+and `return Ok(())` (the corrupt arm's posture — the services stay
+parked and unarmed, the updater startup check never runs, exactly
+like recovery mode). `commands.rs` — `managed_db` answers the parked
+refusal between the managed `Db` and the anonymous fallback: a
+running database always outranks the slot, so a successful
+`db_recreate`/`db_restore_backup` in such a session shadows it
+naturally (tauri keeps the first of a type; there is no unmanage —
+D-186's own recorded fact). `app_info` and the other non-database
+commands are unchanged.
+
+Tests, battery, checks and the review rounds append to this entry and
+the commit message by amend. (T-440, D-397)
+
+THE BATTERY (append, pre-commit): `ipc_tests.rs` +4 in a new section
+(the parked-refusal tests) with the `startup_refusal_app` harness (the
+recovery-mode shape plus the managed slot) and two envelope producers
+driving the real seams — `too_new_refusal_envelope` (a hand-made file
+at `latest + 1` refused by the real `Db::open`, the db_tests fixture
+shape) and `migration_refusal_envelope` (the db_tests re-shaping: the
+conflicting-table database driven through the store's real
+`run_migrations`, the error re-shaped to the with-copy case and
+classified through the real `classify_migration_failure` — no
+hand-composed envelope anywhere):
+
+- `projects_list_answers_the_parked_too_new_refusal_over_ipc` — THE
+  probe pin: the startup probe's read answers the parked `E_DB_TOO_NEW`
+  wire form (the code literal, the default key, the three params with
+  the fixture's own values, `details: null`).
+- `projects_list_answers_the_parked_migration_refusal_over_ipc` — the
+  UPD-004 arm: `E_UPDATE_FAILED` with the `errors.update_migration_
+failed` override key (the discriminator `isMigrationFailureEnvelope`
+  reads) and both paths as params.
+- `the_parked_refusal_is_the_shared_funnel_not_a_projects_list_case` —
+  a second database command (`library_get`) answers the same envelope:
+  the refusal is `managed_db`'s, not a probe special case.
+- `app_info_keeps_its_any_mode_answer_in_the_refused_session` — the
+  facts read's pose (the card's headline command): Ok, `data_dir`
+  served from `DataRoot`, `db_created_fresh` degraded to false.
+
+`db_tests.rs`: the two wiring pins re-trued and renamed —
+`setup_parks_a_too_new_refusal_instead_of_aborting_the_launch` and
+`setup_parks_a_rolled_back_migration_refusal_instead_of_aborting`
+(open → facade log → the refusal manage, twice — once per typed arm —
+→ the generic abort last). `db_tests.rs` + `recovery_tests.rs`: the
+two corrupt pins re-pinned — the DB step now holds THREE `return
+Ok(())` sites (corrupt, too-new, migration), so the exactly-once
+marker became a lie; the corrupt arm's Ok is now searched INSIDE the
+arm's region (bounded by the catch-all `Err(error)` arm), and the
+abort-count assertion stays. The corrupt recovery poses' boundary
+(the card's "the other commands' recovery poses are not broken") rides
+the landed no-database pins — no new duplicate was written (the first
+draft's near-duplicate of
+`projects_list_answers_honestly_without_a_database` was cut as a
+useless test before commit).
+
+MUTATIONS, each red at its named oracle and each restore cmp-verified
+against the pristine snapshot:
+
+- M-A, the too-new arm reverted to the abort (manage + `return Ok`
+  dropped, the fall-through taken) → BOTH wiring pins red (the refusal
+  manage's count 2 → 1).
+- M-B, the migration arm reverted likewise → both wiring pins red.
+- M-C, `managed_db`'s refusal branch dropped → the three IPC envelope
+  pins red (`E_DB_LOCKED`/`NoDatabase` where `E_DB_TOO_NEW` was
+  promised); the wiring pins and the facts-pose pin stay green — the
+  honest split: the hook still parks, the funnel stopped answering.
+- M-D, `app_info` answering the parked refusal (the card's literal
+  reading implemented naively) → the facts-pose pin red at its
+  `expect("the facts read must answer Ok")`; the landed no-database
+  pin green (the slot exists only in the refused session) — the pose
+  pin's own teeth.
+- M-E, the corrupt arm's `return Ok(())` reverted to the abort (the
+  pre-T-024 behavior, in compiling form) → both corrupt pins red. The
+  FIRST positional shape of the re-pinned db_tests pin survived M-E
+  (its unbounded forward search found the TOO-NEW arm's Ok standing in
+  for the corrupt one; only the recovery pin's abort count caught the
+  mutant) — the pin was then bounded to the arm's region and M-E
+  re-run: both red. The recorded repair, not a silent pass.
+
+CHECKS, all gated on the real exit codes: `CARGO_BUILD_JOBS=2 cargo
+fmt --all -- --check` exit 0 (one apply of the formatter's own output
+first — the new code's line breaks); `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` exit 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast --test-threads=4`
+exit 0 — 2307 passed / 0 failed (the base's 2303 + the 4 new — the two
+wiring pins are renamings of existing pins and the two corrupt pins
+re-shapes, no count change; the round-1 review's P3-4 correction of
+this line's first, wrong arithmetic "2301 + 6"); the
+two stale corrupt pins were the only failures of the first full run
+(the three-Ok-return world), fixed by the re-pin above; `CARGO_BUILD_
+JOBS=2 cargo test --doc --workspace` exit 0 (100 doc tests);
+`cargo deny check` exit 0. Frontend (no `.ts`/`.vue` changed — the
+sanity chain): `pnpm run lint` exit 0, `pnpm run typecheck` exit 0,
+`pnpm run format:check` exit 0 after one prettier reflow of this
+entry's own lines; the T-220 battery re-run targeted (the card's
+"фронтенд-батарея T-220 актуальна"): `App.spec.ts` +
+`StartupErrorScreen.spec.ts` 53/53 green — the arms route the codes
+onto the screens exactly as landed (item 3 of the card verified by
+reading AND by the battery: no frontend change needed).
+
+Docs re-trued in the same change (rule 11): `lib.rs` (the open's
+comment block and the arm), `db.rs` (`Db::open`'s docs, the enum's and
+`app_error`'s docs), `commands.rs` (`managed_db`'s docs),
+`logging.rs` (`db_too_new`/`db_migration_failed` — "the launch aborts
+on this verdict" → the continue-with-parked-refusal truth),
+`ARCHITECTURE.md` (the `Db::open` paragraph, the migration paragraph,
+the Recovery-mode paragraph), `db_tests.rs`'s module header,
+`ipc_tests.rs`'s module header, and `docs/manual-smoke.md` (new
+section 14 — the too-new message screen on the real app, the
+section-4 posture: the real `setup` hook's refusal arm followed by
+the real screen mounting is the mock-runtime-unreachable half).
+
+Honest boundaries: the hook's refusal arms are pinned by source scans
+(the house posture — no mock-runtime test executes the real `setup`
+closure; the D-186/M12 precedent), the session behavior at the
+command seam; the recovery commands stay ALLOWED in the refused
+session (their guard refuses only while a `Db` runs — exactly their
+corrupt-recovery pose) and are unreachable from the landed screens
+(§10 names no buttons for these codes, D-332); a successful recovery
+in such a session shadows the parked refusal by construction (the
+running `Db` outranks the slot — `managed_db` reads it first); the
+migration envelope's fixture re-shapes the store's error (the
+recorded db_tests boundary — no second embedded migration exists for
+`Db::open` to fail a real upgrade run); `app_info`'s pose is the
+chosen reading's own record — the card's literal wording ("app_info
+answers the typed refusal") is rejected above with the evidence, and
+mutation M-D is that reading's own kill.
+
+Review rounds append to this entry and the commit message by amend.
+(T-440, D-397)
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, REQUEST_CHANGES —
+0×P0, 1×P1, 0×P2, 5×P3; the reviewer verified the scope read-only —
+the boundary grep (only the two typed refusals stopped aborting; the
+layout/config/generic aborts intact; no frozen zone, no frontend file
+in the diff), the recovery-pattern degradation (all three Ok-returns
+precede the tail call), the test audit (every new pin judged real and
+matched; the re-shaped corrupt pins judged STRICTER than the old
+ones, the recorded M-E repair confirmed), the mutation claims, the
+docs and SEC-008; report `.opencode/reviews/t440-r1.md`). The
+reviewer also ran the falsifiability probe itself — and found the one
+real gap. Dispositions:
+
+- P1 TAKEN (the round's core finding, empirically verified by the
+  reviewer's own mutant run): the wiring pins asserted the manage and
+  its order but nothing tied a `return Ok(())` to either typed arm —
+  so the NARROW revert (manage kept, `return Ok(())` dropped, the
+  fall-through `return Err` taken — the launch still aborts while the
+  slot exists) left every T-440 pin green. Exactly the bug this task
+  removes, unpinned. The fix: both wiring pins now assert the
+  Ok-return INSIDE each typed arm's bounded region (the arm header to
+  the next arm header / the catch-all — the corrupt pins' own
+  technique), plus the global `return Ok(());` count pinned at 3 (the
+  corrupt arm's and the two typed arms'). Verified by the new M-F/M-G
+  mutations below.
+- P3-1 TAKEN — two stale rationale comments the commit made false:
+  `src/ipc/index.ts`'s `isRecoveryModeEnvelope` doc ("the corrupt
+  startup is the only init failure that leaves the process alive …
+  every other init failure keeps the D-027 abort") and
+  `src/App.spec.ts`'s T-219 describe preamble ("a live session
+  without a managed database is exactly the E_DB_CORRUPT state").
+  Comment-only re-truings naming the two typed refusals' continuation
+  (D-397) and the diagnostic's continued discrimination. RECORDED
+  ZONE DEVIATION (rule 10's forced-deviation shape): both files sit
+  OUTSIDE the card's named zone but in NO frozen zone (not
+  T-438/439/430's lists) — the rule-11 obligation created by THIS
+  change's own behavior shift is what forces the edit, the lines are
+  comments alone, and the orchestrator is asked to double-check the
+  call (the reviewer itself marked it "owner's call").
+- P3-2 TAKEN — `db.rs`'s Migration Display doc ("this text is what
+  the startup panic prints") re-trued (the with-copy arm parks and
+  continues since T-440; the without-copy arm below keeps the panic);
+  two sibling stale comments in `db_tests.rs` re-trued in passing
+  (the "until the 'Update the app' screen exists" / "until the
+  recovery screen exists" panic-path notes — both screens landed and
+  neither verdict panics).
+- P3-3 TAKEN — the documented "a running database always outranks the
+  slot" was unpinned; new pin
+  `a_running_database_outranks_the_parked_refusal`
+  (`ipc_tests.rs`): the scratch-root envelope produced the honest way,
+  a healthy `Db` managed beside the slot, `projects_list` answers Ok
+  (the fresh database's honest empty list). Verified by M-H.
+- P3-4 TAKEN — the CHECKS line's arithmetic was wrong ("2301 at the
+  base + the 6 new"): the commit adds exactly FOUR `#[test]`
+  functions (the two wiring pins are renamings, the two corrupt pins
+  re-shapes), so the base is 2303 — corrected below in this append
+  (the round-1 tree adds the P3-3 pin, making the amended total 2308
+  = 2303 + 5).
+- P3-5 TAKEN — three service-module doc clauses over-claimed the
+  `NoDatabase` answer as "without a database" generally
+  (`db_verify.rs`, `availability.rs`, `dirty_recalc.rs`); re-worded to
+  the corrupt recovery state's answer with the typed-refusal session
+  named (comment-only, the modules the card's own zone list names as
+  "сервисные файлы").
+
+Mutations added for the round-1 fixes (each red at its named oracle,
+each restore cmp-verified): M-F — the reviewer's narrow too-new
+mutant (manage kept, Ok dropped) → the too-new wiring pin red at its
+arm-bounded assertion (the migration pin green — the honest
+asymmetry); M-G — the migration twin → both wiring pins red (the
+global Ok-count 3→2 fires; the migration pin's arm-bounded assertion
+is the second kill); M-H — `managed_db`'s order swapped (the refusal
+read before the running `Db`) → the new shadowing pin red (the stale
+refusal would win after a recovery).
+
+Checks re-run on the fix tree, all exit 0: `cargo fmt --all --
+--check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run --no-fail-fast --test-threads=4` — 2308 passed /
+0 failed (2303 at the base + the 5 new: the four committed pins plus
+the P3-3 shadowing pin), `cargo test --doc --workspace`, `cargo deny
+check`; frontend sanity `pnpm run lint`, `pnpm run format:check`
+(after one prettier reflow of this entry's lines), `pnpm run
+typecheck`, and the T-220 battery re-run (App.spec.ts — including its
+re-trued preamble — plus StartupErrorScreen.spec.ts, 53/53). Review
+round 2 appends to this entry and the commit message by amend.
+(T-440, D-397)
+
+ROUND 2, FIRST ATTEMPT (opencode-go/hy4-flash — TIMED OUT, no
+verdict): the reviewer worked read-only for the full hour (its
+transcript shows the scope, fix and source verification in progress —
+the partial log is preserved at
+`.opencode/reviews/t440-r2-partial-hy4.md`) and the model connection
+died on ECONNRESET retries before a findings list
+existed. Its in-flight grep surfaced four more stale comments of the
+round-1 P3-2 family that the taken fix had left in `db_tests.rs`
+(the migration-with-copy test's "the future screen task" / "the abort
+Display (the panic prints it)" / "the wire form the future screen
+renders" notes, the garbage-file test's "the panic prints `Display`"
+note, and the too-new rejection's "the abort message" assertion
+string) — all comment-only, all this task's own zone, all re-trued
+the same way (the verdicts park and continue; the without-copy arm
+alone keeps the panic). Per the brief's fallback rule the round moves
+to the chain's next model, `zai-coding-plan/glm-5.3#max`, with the
+completed fix folded into the same amended commit. (T-440, D-397)
+
+REVIEW ROUND 2 (the chain's fallback after the hy4-flash timeout,
+zai-coding-plan/glm-5.3#max, REQUEST_CHANGES — 0×P0, 0×P1, 1×P2,
+2×P3, all comment-only; the reviewer verified the scope read-only —
+all six round-1 fixes present and correct against the sources, the
+boundary (only the two typed refusals stopped aborting; the layout/
+config/generic aborts intact; no frozen zone; the two frontend files
+comment-only), the recovery-pattern degradation (both Ok-returns
+before the tail; the marker arithmetic of the wiring pins re-counted
+against the real `lib.rs`), the test audit (the 9 new/re-shaped pins
+and 24 landed no-database pins re-run green; the T-220 battery 53/53
+uncontended; the envelope producers, oracles and the arm-bounded
+searches judged real and strictly stronger; the shadowing pin judged
+not vacuous), the mutations M-A…M-H structurally re-derived, and the
+readings question re-verified (the probe evidence re-cited; the zone
+deviation of the two frontend comments endorsed); report
+`.opencode/reviews/t440-r2.md`). Dispositions:
+
+- P2 TAKEN — the per-command failure-logger docs in `logging.rs`
+  whose enumerations name "the honest `NoDatabase` fallback
+  (recovery mode)" were made false by omission: this change makes the
+  two typed parked refusals a reachable answer at every database
+  command's logging edge (the probe's own `projects_list_failed`
+  among them — it fires on every refused launch). The round-1 P3-5
+  pattern applied to the family: eleven production doc sites swept
+  (`project_build_preview_failed`, `project_target_path_failed`,
+  `project_get_failed`, `library_get_failed`, `sync_run_failed`,
+  `sync_status_failed`, `sync_last_result_failed`, the variant
+  commands' block, `variant_get_failed`, the availability recheck
+  line, and `projects_list_failed` itself), each now reading "the
+  honest no-database answer (the corrupt recovery state's
+  `NoDatabase` fallback, or a typed-refusal session's parked envelope
+  — D-397)". The sweep is bounded by precision, not laziness: the
+  reviewer's "~24 sites" family estimate over-includes (a) the
+  logger docs whose enumerations NEVER named the no-database answer —
+  pre-existing omissions this change did not create (e.g.
+  `exclusion_remove_failed`'s list), left to their own owner and
+  REPORTED AS A FOLLOW-UP CANDIDATE, and (b) the non-database
+  commands' docs (`sync_cancel_failed`'s "owns no database access",
+  the watch-refresh line's "a database is proven, so the class cannot
+  occur") — still exactly true. The one test comment at 5321 stages
+  its own envelope and stays accurate.
+- P3 (a) TAKEN — the re-trued `Display` comments over-claimed in the
+  other direction ("the log triage reads this text"): no log line
+  ever carries the `Display` — the facade lines carry code + params
+  only. Four sites re-worded (db.rs's with-copy arm note and three
+  db_tests comments): the text is the tests' oracle; the log's own
+  marker is the facade line.
+- P3 (b) TAKEN — the ROUND 2, FIRST ATTEMPT note's path re-trued
+  (the partial transcript lives at
+  `.opencode/reviews/t440-r2-partial-hy4.md`; the plain path now
+  holds this round's log).
+
+Checks re-run on the fix tree, all exit 0: `cargo fmt --all --
+--check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run --no-fail-fast --test-threads=4` (2308/2308),
+`cargo test --doc --workspace`, `cargo deny check`, `pnpm run lint`,
+`pnpm run format:check` (after one prettier reflow of this entry's
+lines), `pnpm run typecheck`. The review rounds are closed: TWO
+rounds on two different models (deepseek-v4.1-flash round 1, glm-5.3
+the fallback after hy4-flash's timeout — a connection death, not a
+decline), every finding dispositioned (round 1: 6/6 TAKEN; round 2:
+3/3 TAKEN, the P2's family bounded by the recorded precision
+argument). (T-440, D-397 — the record is closed.)
+
 ### D-399 — the owner's ruling on the "T-212" numbering collision: the issued number stays with the closed About-window card (D-326), the matrix conversion never carried a number and takes a fresh one at its card's creation, the conversion-meaning mentions stand as recorded anticipations, and the re-pointing rides the conversion card's own readings (no advance sweep) — 2026-12-01
 
 **The collision** (reported by D-344; the owner ruled it 2026-11-30,

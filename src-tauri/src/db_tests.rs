@@ -40,8 +40,11 @@
 //! The T-018 gate (DB-004/NFR-010, the "DB newer than the app" half
 //! of the T-F11 failure scenario) is covered by the tests at the
 //! bottom: a newer database — however it was created — is rejected as
-//! the typed `E_DB_TOO_NEW` error and the file stays byte-identical,
-//! while every other open failure keeps its D-027 abort shape.
+//! the typed `E_DB_TOO_NEW` error and the file stays byte-identical;
+//! since T-440 the startup parks that verdict as the session's typed
+//! refusal instead of aborting (the wiring pins below, D-397), a
+//! rolled-back migration with its copy joins it, and every other
+//! open failure keeps its D-027 abort shape.
 //!
 //! The T-020 gate (spec §6.3/§10, the "damaged DB" half of T-F11)
 //! follows it: a file that fails `PRAGMA quick_check` — a garbage
@@ -1061,15 +1064,17 @@ fn a_newer_database_is_rejected_as_e_db_too_new_and_left_byte_identical() {
         "the rejected open must not leave WAL sidecar files behind"
     );
     assert_nothing_else_was_written(temp.path(), &db_path);
-    // The panic-path diagnostic (the abort's `Display` is the console
-    // message until the "Update the app" screen exists): it names the
-    // path and the §10 code literal.
+    // The diagnostic `Display` (since T-440 the launch parks the
+    // refusal and continues — the panic print is gone; the text is
+    // the tests' oracle; the log's own marker is the facade line —
+    // code + params, never this text): it names the path and the
+    // §10 code literal.
     let message = error.to_string();
     assert!(
         message.contains(&db_path.display().to_string())
             && message.contains("E_DB_TOO_NEW")
             && message.contains(&newer.to_string()),
-        "the abort message must name the path, the version and the \
+        "the diagnostic message must name the path, the version and the \
          code literal, got: {message}"
     );
 }
@@ -1259,43 +1264,98 @@ fn a_migration_failure_on_a_now_too_new_file_classifies_as_too_new() {
 }
 
 #[test]
-fn setup_logs_a_too_new_database_through_the_facade_before_aborting() {
+fn setup_parks_a_too_new_refusal_instead_of_aborting_the_launch() {
     // Arrange & Act: `lib.rs`, compile-time constant, comments
     // stripped (the shared helper). The too-new branch of the DB step
     // must log through the facade (D-032: tracing events live in
-    // `logging.rs` only) before returning the error that aborts the
-    // launch.
+    // `logging.rs` only), park the typed envelope as the managed
+    // `StartupDbRefusal` and return `Ok` — the T-440 translation of
+    // the abort into the session's honest answer (D-397) — and the
+    // generic abort (`return Err(error.into())`) must survive exactly
+    // once for the UNTYPED failures (a generic open error, a
+    // migration failure without a copy — D-043).
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
-    let markers = [
-        "db::Db::open(&data_dir)",
-        "logging::db_too_new(",
-        "return Err(error.into());",
+    let expected_counts = [
+        ("db::Db::open(&data_dir)", 1),
+        ("logging::db_too_new(", 1),
+        ("app.manage(StartupDbRefusal(app_error));", 2),
+        ("return Err(error.into());", 1),
+        // Three `return Ok(())` sites live in the DB step since T-440:
+        // the corrupt arm's and the two typed arms'. The exactly-once
+        // claim moved to the arm-bounded searches below.
+        ("return Ok(());", 3),
     ];
-    let positions: Vec<usize> = markers
+    let first_positions: Vec<usize> = expected_counts
         .iter()
-        .map(|marker| {
+        .map(|(marker, count)| {
             assert_eq!(
                 lib.matches(marker).count(),
-                1,
-                "lib.rs must contain `{marker}` exactly once, live (a \
-                 commented-out or duplicated line must not count)"
+                *count,
+                "lib.rs must contain `{marker}` {count} times, live (a \
+                 commented-out or duplicated line must not count; the \
+                 refusal manage appears once per typed arm — too-new and \
+                 migration — and the Ok-returns once per continuing arm: \
+                 corrupt, too-new, migration)"
             );
             lib.find(marker)
-                .expect("the exactly-once check above guarantees one match")
+                .expect("the count check above guarantees a match")
         })
         .collect();
 
-    // Assert: open, facade log, abort — in that order. Honest
-    // boundary, same as the other wiring pins: this proves the wiring
-    // exists and stays wired; the seam behavior is covered by the
-    // tests above.
-    for pair in positions.windows(2) {
-        assert!(
-            pair[0] < pair[1],
-            "lib.rs must log the too-new rejection through the facade \
-             before aborting (DB-004, D-032); marker positions: {positions:?}"
+    // Assert: open, facade log, refusal parked — in that order — and
+    // the generic abort after both typed arms (the fall-through the
+    // untyped failures take). The migration arm's manage is the
+    // SECOND refusal occurrence: it must sit between the too-new
+    // arm's and the abort. Honest boundary, same as the other wiring
+    // pins: this proves the wiring exists and stays wired; the seam
+    // behavior is covered by the tests above and the `ipc_tests.rs`
+    // T-440 batteries.
+    assert!(
+        first_positions[0] < first_positions[1]
+            && first_positions[1] < first_positions[2]
+            && first_positions[2] < first_positions[3],
+        "lib.rs must log the too-new rejection through the facade, park \
+         the refusal, and keep the generic abort last (DB-004, D-032, \
+         D-397); marker positions: {first_positions:?}"
+    );
+    let refusal_manages = lib
+        .match_indices("app.manage(StartupDbRefusal(app_error));")
+        .map(|(position, _)| position)
+        .collect::<Vec<usize>>();
+    let abort_at = first_positions[3];
+    assert!(
+        refusal_manages[0] < refusal_manages[1] && refusal_manages[1] < abort_at,
+        "the migration arm's parked refusal must sit between the too-new \
+         arm's and the generic abort, got: {refusal_manages:?} vs abort at \
+         {abort_at}"
+    );
+    // THE abort-removal assertion (round-1 review P1): the too-new arm
+    // must RETURN OK inside its own region — bounded by the arm
+    // header and the migration arm's header, the corrupt pins' own
+    // technique. Without it, a mutant that parks the refusal but
+    // KEEPS the abort (manage present, `return Ok(())` dropped, the
+    // fall-through `return Err` taken) leaves every T-440 pin green
+    // while the launch still aborts — the exact bug this task
+    // removes.
+    let too_new_arm_at = lib
+        .find("(db::DbInitError::TooNew { .. }, Some(app_error))")
+        .expect("the too-new arm header must exist, live");
+    let migration_arm_at = lib
+        .find("(db::DbInitError::Migration { .. }, Some(app_error))")
+        .expect("the migration arm header must exist, live");
+    let too_new_return_at = lib[too_new_arm_at..migration_arm_at]
+        .find("return Ok(());")
+        .map(|offset| too_new_arm_at + offset)
+        .expect(
+            "the too-new arm must return Ok inside its own region — \
+             a parked refusal that still aborts is the bug T-440 removes",
         );
-    }
+    assert!(
+        first_positions[1] < too_new_return_at,
+        "the too-new arm's Ok-return must follow its facade log, got: \
+         log at {}, return at {too_new_return_at}",
+        first_positions[1]
+    );
 }
 
 // ---- T-019: the UPD-004 rolled-back migration --------------------------------
@@ -1429,9 +1489,10 @@ fn a_failing_bootstrap_migration_aborts_with_the_unchanged_database() {
 fn a_migration_failure_with_a_copy_names_it_in_display_and_wire_form() {
     // The UPD-004 situation proper: a migration failed on an existing
     // database, the store's error carries the copy of the unchanged
-    // state, and the app layer must surface it everywhere the user (or
-    // the future screen task) looks — the abort `Display` text, and
-    // the typed §7.10 wire form.
+    // state, and the app layer must surface it everywhere the user
+    // (or the T-220 message screen, served by the parked refusal
+    // since T-440) looks — the diagnostic `Display` text, and the
+    // typed §7.10 wire form.
     //
     // Honest boundary: src-tauri does not depend on
     // `rusqlite_migration`, so the fixture cannot synthesize the
@@ -1491,19 +1552,23 @@ fn a_migration_failure_with_a_copy_names_it_in_display_and_wire_form() {
     assert_eq!(path, &db_path);
     assert_eq!(backup, &backup_path, "the copy pointer must survive");
 
-    // The abort Display (the panic prints it) names the copy and the
-    // UPD-004 user action.
+    // The diagnostic Display (since T-440 the with-copy verdict parks
+    // and continues — no panic prints it; the text is the tests'
+    // oracle; the log's own marker is the facade line — code +
+    // params, never this text) names the copy and the UPD-004 user
+    // action.
     let message = error.to_string();
     assert!(
         message.contains("install the previous app version"),
-        "the abort message must carry the UPD-004 instruction, got: {message}"
+        "the diagnostic message must carry the UPD-004 instruction, got: {message}"
     );
     assert!(
         message.contains(&backup_path.display().to_string()),
-        "the abort message must name the copy, got: {message}"
+        "the diagnostic message must name the copy, got: {message}"
     );
 
-    // The wire form the future screen renders: E_UPDATE_FAILED with
+    // The wire form the T-220 message screen renders (served by the
+    // parked refusal since T-440): E_UPDATE_FAILED with
     // the migration-specific message key and both paths as params —
     // pinned as literals, never read back from the code.
     let app_error = error
@@ -1563,12 +1628,13 @@ fn a_backup_failure_keeps_the_generic_open_abort() {
 }
 
 #[test]
-fn setup_logs_a_rolled_back_migration_through_the_facade_before_aborting() {
+fn setup_parks_a_rolled_back_migration_refusal_instead_of_aborting() {
     // Arrange & Act: `lib.rs`, compile-time constant, comments
     // stripped (the shared helper). The migration branch of the DB
-    // step must log through its own facade event before returning the
-    // error that aborts the launch (UPD-004; the same wiring shape as
-    // the too-new pin above).
+    // step must log through its own facade event (UPD-004), park the
+    // typed envelope as the managed `StartupDbRefusal` and return
+    // `Ok` — the T-440 translation, the same wiring shape as the
+    // too-new pin above (D-397) — with the generic abort still last.
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
     let markers = [
         "db::Db::open(&data_dir)",
@@ -1585,18 +1651,62 @@ fn setup_logs_a_rolled_back_migration_through_the_facade_before_aborting() {
                  commented-out or duplicated line must not count)"
             );
             lib.find(marker)
-                .expect("the exactly-once check above guarantees one match")
+                .expect("the exactly-once check above guarantees a match")
         })
         .collect();
+    // The refusal manage appears twice — once per typed arm; the
+    // MIGRATION arm's is the second occurrence (the too-new arm's
+    // sits earlier in the match, before this arm's log).
+    let refusal_manages = lib
+        .match_indices("app.manage(StartupDbRefusal(app_error));")
+        .map(|(position, _)| position)
+        .collect::<Vec<usize>>();
+    assert_eq!(
+        refusal_manages.len(),
+        2,
+        "lib.rs must park the typed refusal once per typed arm (too-new \
+         and migration), live"
+    );
+    let migration_manage_at = refusal_manages[1];
 
-    // Assert: open, facade log, abort — in that order.
-    for pair in positions.windows(2) {
-        assert!(
-            pair[0] < pair[1],
-            "lib.rs must log the rolled-back migration through the facade \
-             before aborting (UPD-004, D-032); marker positions: {positions:?}"
+    // Assert: open, facade log, this arm's refusal parked — in that
+    // order — and the generic abort after every typed arm.
+    assert!(
+        positions[0] < positions[1] && positions[1] < migration_manage_at,
+        "lib.rs must log the rolled-back migration through the facade \
+         before parking the refusal (UPD-004, D-032, D-397); marker \
+         positions: {positions:?}, refusal manages: {refusal_manages:?}"
+    );
+    assert!(
+        migration_manage_at < positions[2],
+        "the generic abort must stay last, after both typed arms, got: \
+         {migration_manage_at} vs {positions:?}"
+    );
+    // THE abort-removal assertion (round-1 review P1, the too-new
+    // pin's twin): the migration arm must RETURN OK inside its own
+    // region — bounded by its arm header and the catch-all `_ =>`
+    // arm — so a mutant that parks the refusal but keeps the abort
+    // cannot survive this pin either.
+    let migration_arm_at = lib
+        .find("(db::DbInitError::Migration { .. }, Some(app_error))")
+        .expect("the migration arm header must exist, live");
+    let catch_all_arm_at = lib[migration_arm_at..]
+        .find("_ => {}")
+        .map(|offset| migration_arm_at + offset)
+        .expect("the catch-all arm must follow the migration arm");
+    let migration_return_at = lib[migration_arm_at..catch_all_arm_at]
+        .find("return Ok(());")
+        .map(|offset| migration_arm_at + offset)
+        .expect(
+            "the migration arm must return Ok inside its own region — \
+             a parked refusal that still aborts is the bug T-440 removes",
         );
-    }
+    assert!(
+        positions[1] < migration_return_at,
+        "the migration arm's Ok-return must follow its facade log, got: \
+         log at {}, return at {migration_return_at}",
+        positions[1]
+    );
 }
 
 // ---- T-020: the §6.3 quick_check gate (T-F11's damaged-DB half) ---------------
@@ -1779,15 +1889,16 @@ fn a_corrupt_database_is_rejected_as_e_db_corrupt_and_left_byte_identical() {
         "the rejected open must not leave WAL sidecar files behind"
     );
     assert_nothing_else_was_written(temp.path(), &db_path);
-    // The panic-path diagnostic (the abort's `Display` is the console
-    // message until the recovery screen exists): it names the path and
-    // the §10 code literal.
+    // The diagnostic `Display` (the corrupt launch continues into
+    // recovery mode since T-024; the text is the tests' oracle; the
+    // log's own marker is the facade line — code + params, never this
+    // text): it names the path and the §10 code literal.
     let message = error.to_string();
     assert!(
         message.contains(&db_path.display().to_string())
             && message.contains("E_DB_CORRUPT")
             && message.contains("recovery mode"),
-        "the abort message must name the path, the code literal and the \
+        "the diagnostic message must name the path, the code literal and the \
          §10 effect, got: {message}"
     );
 }
@@ -1939,7 +2050,9 @@ fn a_non_database_file_is_rejected_as_e_db_corrupt_and_not_touched() {
 
     // Assert: the typed `E_DB_CORRUPT` rejection with SQLite's own
     // "not a database" evidence in the params, the message naming the
-    // file (the panic prints `Display`), and the failed open having
+    // file (the diagnostic `Display` — the corrupt launch continues
+    // into recovery mode since T-024, no panic prints it), and the
+    // failed open having
     // modified nothing.
     let app_error = error
         .app_error()
@@ -2036,38 +2149,51 @@ fn setup_logs_a_corrupt_database_and_continues_in_recovery_mode() {
     // stripped (the shared helper). Since T-024 the corrupt branch of
     // the DB step logs through its own facade event and returns Ok —
     // recovery mode: the §10 screen replaces the app, so the process
-    // must stay alive (the abort stays for the other init shapes; its
-    // own pin in recovery_tests.rs covers the same file from the
-    // recovery side).
+    // must stay alive. Since T-440 (D-397) the DB step holds THREE
+    // `return Ok(())` sites (the corrupt one, the too-new arm's and
+    // the migration arm's parked-refusal returns), so this pin ties
+    // the corrupt arm's Ok to ITS facade log positionally — the first
+    // Ok-return after `logging::db_corrupt` — while the abort stays
+    // for the untyped init shapes (its own pin in recovery_tests.rs
+    // covers the same file from the recovery side).
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
-    let markers = [
+    for marker in [
         "db::Db::open(&data_dir)",
-        "logging::db_corrupt(",
-        "return Ok(());",
-    ];
-    let positions: Vec<usize> = markers
-        .iter()
-        .map(|marker| {
-            assert_eq!(
-                lib.matches(marker).count(),
-                1,
-                "lib.rs must contain `{marker}` exactly once, live (a \
-                 commented-out or duplicated line must not count)"
-            );
-            lib.find(marker)
-                .expect("the exactly-once check above guarantees one match")
-        })
-        .collect();
-
-    // Assert: open, facade log, continue — in that order.
-    for pair in positions.windows(2) {
-        assert!(
-            pair[0] < pair[1],
-            "lib.rs must log the corrupt rejection through the facade \
-             before continuing into recovery mode (§6.3, §10, T-024); \
-             marker positions: {positions:?}"
+        "Err(error @ db::DbInitError::Corrupt { .. })",
+        "logging::db_corrupt(&app_error);",
+    ] {
+        assert_eq!(
+            lib.matches(marker).count(),
+            1,
+            "lib.rs must contain `{marker}` exactly once, live (a \
+             commented-out or duplicated line must not count)"
         );
     }
+    let opened_at = lib.find("db::Db::open(&data_dir)").expect("checked above");
+    let arm_at = lib
+        .find("Err(error @ db::DbInitError::Corrupt { .. })")
+        .expect("checked above");
+    let logged_at = lib.find("logging::db_corrupt(").expect("checked above");
+    // The corrupt arm's own `return Ok(())` — searched INSIDE the arm
+    // (bounded by the catch-all `Err(error)` arm that follows it), so
+    // another arm's Ok-return cannot stand in for it.
+    let arm_end = lib[arm_at..]
+        .find("Err(error) =>")
+        .map(|offset| arm_at + offset)
+        .expect("the corrupt arm must be followed by the catch-all arm");
+    let corrupt_return_at = lib[arm_at..arm_end]
+        .find("return Ok(());")
+        .map(|offset| arm_at + offset)
+        .expect("the corrupt branch must return Ok inside its own arm");
+
+    // Assert: open, facade log, continue — in that order.
+    assert!(
+        opened_at < logged_at && logged_at < corrupt_return_at,
+        "lib.rs must log the corrupt rejection through the facade \
+         before continuing into recovery mode (§6.3, §10, T-024); \
+         open at {opened_at}, log at {logged_at}, return at \
+         {corrupt_return_at}"
+    );
 }
 
 // ---- T-021: the ERR-001 daily backup (spec §10) ------------------------------

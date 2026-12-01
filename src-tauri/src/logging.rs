@@ -866,9 +866,13 @@ pub(crate) fn config_load_warning(message: &str) {
 /// The startup database open rejected the file as created by a newer
 /// app version (spec DB-004, NFR-010): §10's `E_DB_TOO_NEW` row —
 /// "The app does not change the database", user action "Update the
-/// app". Logged at `error` on purpose: the launch aborts on this
-/// verdict, so the line must stay visible at `log_level = "error"`
-/// (the same reasoning as the degradation event in [`init`]).
+/// app". Logged at `error` on purpose: since T-440 (D-397) the
+/// launch deliberately *continues* from this verdict with the typed
+/// refusal parked as the session's [`crate::StartupDbRefusal`] (the
+/// message screen replacing the app needs a live process, the
+/// corrupt verdict's own T-024 reasoning), and the line is what marks
+/// the session as a refused one in log triage — a verdict this
+/// serious must stay visible at `log_level = "error"`.
 ///
 /// The payload is the error's own §7.10 vocabulary — the code literal
 /// and its interpolation params (the database path and both schema
@@ -886,8 +890,11 @@ pub(crate) fn db_too_new(error: &AppError) {
 /// The startup database migration failed and was rolled back (spec
 /// UPD-004): the database is unchanged, the user must install the
 /// previous app version, and the pre-migration copy of the unchanged
-/// state is the recovery pointer. Logged at `error` on purpose: the
-/// launch aborts on this verdict, so the line must stay visible at
+/// state is the recovery pointer. Logged at `error` on purpose:
+/// since T-440 (D-397) the launch deliberately *continues* from this
+/// verdict with the typed refusal parked as the session's
+/// [`crate::StartupDbRefusal`] — the UPD-004 message the screen
+/// renders needs a live process — so the line must stay visible at
 /// `log_level = "error"` (the same reasoning as [`db_too_new`]).
 ///
 /// The payload is the error's own §7.10 vocabulary — the code literal
@@ -1914,8 +1921,10 @@ pub(crate) fn project_update_failed(error: &AppError) {
 /// reachable §10 answers are the typed `E_VALIDATION` refusal of an
 /// id no ACTIVE row matches (unknown, or archived — the
 /// `project_update` envelope, decided inside the one read
-/// transaction), the honest `NoDatabase` fallback (recovery mode),
-/// and the classified store errors of the snapshot read
+/// transaction), the honest no-database answer (the corrupt
+/// recovery state's `NoDatabase` fallback, or a typed-refusal
+/// session's parked envelope — D-397), and the classified store
+/// errors of the snapshot read
 /// ([`crate::dirty_recalc::build_snapshot_to_app_error`]'s arms —
 /// the shared SQLite base classifier for `Sql`, the D-037 fallback
 /// for a corrupt vocabulary cell, class-only text, SEC-008's rule:
@@ -1941,8 +1950,9 @@ pub(crate) fn project_build_preview_failed(error: &AppError) {
 /// reachable §10 answers are the typed `E_VALIDATION` refusal of an
 /// id no ACTIVE row matches (unknown, or archived — the preview's
 /// envelope, decided inside the one read transaction), the honest
-/// `NoDatabase` fallback (recovery mode), and the classified store
-/// errors of the by-id row read (the shared SQLite base classifier
+/// no-database answer (the corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397),
+/// and the classified store errors of the by-id row read (the shared SQLite base classifier
 /// for `Sql`, the D-037 fallback for a corrupt vocabulary cell,
 /// class-only text, SEC-008's rule: stored library text never reaches
 /// the log line) and of the join's TEXT spelling — the
@@ -1969,8 +1979,10 @@ pub(crate) fn project_target_path_failed(error: &AppError) {
 /// answers are the typed `E_VALIDATION` refusal of an id no row
 /// matches (unknown — the D-293 reading-4 envelope, unqualified:
 /// reading 1 serves archived rows AS STORED, so there is no ACTIVE
-/// clause to name), the honest `NoDatabase` fallback (recovery
-/// mode), and the classified store errors of the by-id row read (the
+/// clause to name), the honest no-database answer (the corrupt
+/// recovery state's `NoDatabase` fallback, or a typed-refusal
+/// session's parked envelope — D-397), and the classified store
+/// errors of the by-id row read (the
 /// shared SQLite base classifier for `Sql`, the D-037 fallback for a
 /// corrupt vocabulary cell, class-only text, SEC-008's rule: stored
 /// library text never reaches the log line). A successful read is
@@ -1991,7 +2003,9 @@ pub(crate) fn project_get_failed(error: &AppError) {
 /// The `projects_list` command failed (T-244, §10's every-error rule,
 /// closing the gap D-096 recorded for T-072): the
 /// `projects_reorder_failed` shape — the reachable §10 answers are the
-/// honest `NoDatabase` fallback (recovery mode), the shared base
+/// honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397), the shared base
 /// classifier's SQL classes (`ProjectsError::Sql` through the ordered
 /// read — busy exhaustion, a corrupt database), the store fallback of
 /// a corrupt projects cell (`ProjectsCorrupt`), and the blocking-pool
@@ -2013,9 +2027,10 @@ pub(crate) fn projects_list_failed(error: &AppError) {
 
 /// The `library_get` command failed (T-083, §7.10 Library module):
 /// the `projects_list_failed` shape over the Library target. The
-/// reachable §10 answers are the honest `NoDatabase` fallback
-/// (recovery mode) and the classified store errors of the one
-/// transaction — the shared SQLite base classifier for `Sql`, the
+/// reachable §10 answers are the honest no-database answer (the
+/// corrupt recovery state's `NoDatabase` fallback, or a
+/// typed-refusal session's parked envelope — D-397) and the
+/// classified store errors of the one transaction — the shared SQLite base classifier for `Sql`, the
 /// D-037 fallback for a corrupt vocabulary cell (class-only text,
 /// SEC-008's rule: an instruction title or variant name never reaches
 /// the log line).
@@ -2034,8 +2049,10 @@ pub(crate) fn library_get_failed(error: &AppError) {
 /// The `sync_run` command failed (T-118, §9.4, §10's every-error rule):
 /// the `projects_list_failed` shape over the Sync target. The reachable
 /// §10 answers are the `E_SYNC_RUNNING` SYS-004 refusal of a second
-/// start (§9.4 phase 0 step 1), the honest `NoDatabase` fallback
-/// (recovery mode), the typed `E_DISK_FULL`/`E_BACKUP_FAILED` envelopes
+/// start (§9.4 phase 0 step 1), the honest no-database answer (the
+/// corrupt recovery state's `NoDatabase` fallback, or a
+/// typed-refusal session's parked envelope — D-397), the typed
+/// `E_DISK_FULL`/`E_BACKUP_FAILED` envelopes
 /// of the two in-phase aborts (their run rows carry the verdicts —
 /// phase 1's tail rule, phase 2's step 2), and the classified store
 /// errors of any phase's transactions — each of those last ones leaves
@@ -2122,8 +2139,9 @@ pub(crate) fn sync_cancel_failed(error: &AppError) {
 /// The `sync_status` command failed (T-121, §10's every-error rule):
 /// the `projects_list_failed` shape over the sync target — a READ's
 /// failure edge, so the reachable §10 answers are the honest
-/// `NoDatabase` fallback (recovery mode) and the classified store
-/// errors of the one transaction (the shared SQLite base classifier
+/// no-database answer (the corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397)
+/// and the classified store errors of the one transaction (the shared SQLite base classifier
 /// for `Sql`, the D-037 fallback for a corrupt vocabulary cell —
 /// class-only text, SEC-008's rule). A successful read logs nothing:
 /// reading is not an event, and every ANSWER the command gives is a
@@ -2142,9 +2160,10 @@ pub(crate) fn sync_status_failed(error: &AppError) {
 
 /// The `sync_last_result` command failed (T-121, §10's every-error
 /// rule): the `sync_status_failed` twin over this command's own
-/// reachable classes — the honest `NoDatabase` fallback (recovery
-/// mode) and the classified store errors of the two read
-/// transactions (the `noRuns`/`completed` ANSWERS are states and log
+/// reachable classes — the honest no-database answer (the corrupt
+/// recovery state's `NoDatabase` fallback, or a typed-refusal
+/// session's parked envelope — D-397) and the classified store
+/// errors of the two read transactions (the `noRuns`/`completed` ANSWERS are states and log
 /// nothing).
 pub(crate) fn sync_last_result_failed(error: &AppError) {
     tracing::error!(
@@ -2426,8 +2445,10 @@ pub(crate) fn scan_progress_emit_failed(error: &tauri::Error) {
 // ---------------------------------------------------------------------------
 // The variant commands (T-329/T-351, §7.10 Library module): the one
 // failure edge per command, the `projects_reorder_failed` shape over
-// the Library target. The reachable answers are the honest `NoDatabase`
-// fallback (recovery mode), the typed `E_VALIDATION` field refusals
+// the Library target. The reachable answers are the honest
+// no-database answer (the corrupt recovery state's `NoDatabase`
+// fallback, or a typed-refusal session's parked envelope — D-397),
+// the typed `E_VALIDATION` field refusals
 // (§6.9 rules, the LIB/DB-010/DB-012 outcomes — nothing was written),
 // `E_CONTENT_RESERVED` for a reserved marker line (DB-016), and the
 // classified store errors inside the transaction. The verified no-ops
@@ -2442,7 +2463,9 @@ pub(crate) fn scan_progress_emit_failed(error: &tauri::Error) {
 // ---------------------------------------------------------------------------
 
 /// The `variant_get` command failed (T-351, §10's every-error rule):
-/// the honest `NoDatabase` fallback, the typed `E_VALIDATION`
+/// the honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397), the typed `E_VALIDATION`
 /// unknown-id refusal (nothing was written), or the classified store
 /// error inside the read transaction — a successful read is silent
 /// (a read journals nothing, D-051, so there is no event to mirror).
@@ -2600,8 +2623,9 @@ pub(crate) fn revision_get_failed(error: &AppError) {
 /// have no caller to return to; the sync pipeline, when it adopts
 /// `recheck_and_emit`, branches on the returned error itself and this
 /// line is its durable half. The reachable answers are the honest
-/// `NoDatabase` fallback (recovery mode) and the classified store
-/// errors of the project-list read. `error` level per the facade
+/// no-database answer (the corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397)
+/// and the classified store errors of the project-list read. `error` level per the facade
 /// contract; a *successful* check logs nothing — probing folders that
 /// mostly answer "fine" is not an event, and an unchanged diff emits
 /// nothing either (the diff contract in `availability.rs`).

@@ -789,12 +789,14 @@ and compared with the store's `latest_schema_version()` — before
 `E_DB_TOO_NEW` effect is "The app does not change the database"
 (the T-F11 byte-identity criterion). The rejection is a typed
 `DbInitError::TooNew` whose `app_error()` is the §7.10 wire form of
-`E_DB_TOO_NEW` (path and both schema versions as params); it aborts
-the launch like every other init failure (D-027/D-028 — the recovery
-commands and `update_install` backend are landed; the "update the app"
-screen remains the UI's) and is logged through the facade
-(`logging::db_too_new`, §10 code + params)
-before the abort. The gate's read leaves the file byte-identical, no
+`E_DB_TOO_NEW` (path and both schema versions as params); since T-440
+it does NOT abort the launch: the hook logs it through the facade
+(`logging::db_too_new`, §10 code + params), parks the envelope as the
+managed `StartupDbRefusal` and returns `Ok` with no `Db` managed
+(D-397) — every database command answers the parked refusal through
+`managed_db`, so the frontend startup probe (`projects_list`) receives
+the envelope the T-220 "update the app" message screen renders. The
+gate's read leaves the file byte-identical, no
 `-wal`/`-shm` debris and no safety copies — with the recorded D-040
 exceptions, all of them SQLite's own crash recovery during the read
 (a WAL file with pending frames is checkpointed; a hot rollback
@@ -822,12 +824,15 @@ recovery paragraph below (DECISIONS.md D-049). Only then do `open_db` +
 A migration step that fails is rolled back by its own transaction;
 the failure surfaces as the typed `DbInitError::Migration` (UPD-004,
 D-043): the store's error carries the pre-migration copy of the
-unchanged state, the abort `Display` names that copy and the
+unchanged state, the `Display` text names that copy and the
 "install the previous app version" instruction, the wire form
 (`app_error()`) is `E_UPDATE_FAILED` with the
 `errors.update_migration_failed` key and both paths as params, and
-the `setup` hook logs it through `logging::db_migration_failed`
-before the abort — a failure on a database the run itself created
+the `setup` hook logs it through `logging::db_migration_failed`,
+parks the envelope as the managed `StartupDbRefusal` and returns
+`Ok` with no `Db` managed — the T-440 posture (D-397), the too-new
+verdict's own treatment — while a failure on a database the run
+itself created
 has no copy and keeps the generic abort. Every
 database command runs through `Db::run`: the operation closure executes
 on `tauri::async_runtime::spawn_blocking` (SYS-001 — blocking SQLite
@@ -989,8 +994,15 @@ the `setup` hook logs the verdict and continues **without** managing a
 `Db` — that state (layout up, `DataRoot` and the session states
 published, the two service buses parked and unarmed, no database) is
 recovery mode, and the §10 screen that replaces the app is what it
-exists for; the too-new, rolled-back-migration and generic-open
-failures keep their abort. The recovery commands
+exists for. Since T-440 (D-397) the two TYPED refusals share that
+database-less continuation with one addition: the too-new (DB-004) and
+rolled-back-migration (UPD-004) verdicts park their envelope as the
+managed `StartupDbRefusal`, and `managed_db` answers it — every
+database command carries the typed refusal (the startup probe's
+`projects_list` read routes the frontend onto the T-220 message
+screens), while the corrupt verdict alone keeps the anonymous
+`NoDatabase` fallback; the generic-open and migration-without-copy
+failures keep their D-027 abort. The recovery commands
 (`src-tauri/src/commands.rs`, the first registered command group since
 D-037) run in exactly that state: they are file operations over the
 managed `DataRoot` (`src-tauri/src/recovery.rs`), not `Db::run`
