@@ -16,6 +16,7 @@ import { i18n } from '../../i18n'
 import {
   ACTIVITY_ACTIONS,
   ACTION_BULK_LABELS,
+  ACTION_ENTITY_LABELS,
   ACTION_GROUPS,
   ACTION_LABELS,
   actionsOfGroup,
@@ -25,6 +26,7 @@ import {
   type ActivityGroup,
 } from './activity-catalog'
 import { EXCLUSION_REMOVED_KEY } from './entry-label'
+import { NO_ENTITY_NAMES, type EntityNames } from './entity-name'
 
 const { t } = i18n.global
 
@@ -179,9 +181,11 @@ describe('activityRowLabel — the mapper consumption (D-302 reading 4)', () => 
     })
   })
 
-  it('an entity-attributed project.changed keeps its plain display', () => {
-    // project_update/project_relink: entity + no details (the real
-    // shape; a genuine project change is never renamed).
+  it('a project.changed row without a snapshot keeps its plain display', () => {
+    // The no-snapshot degradation pin (round-1 P3-1's rewording): the
+    // pre-T-428 callers and every unresolving world render the plain
+    // label; WITH a resolving snapshot the named form wins (the
+    // named-forms block pins that arm).
     const row = entry({
       action: 'project.changed',
       entity_type: 'project',
@@ -241,6 +245,264 @@ describe('activityRowLabel — the mapper consumption (D-302 reading 4)', () => 
     const label = activityRowLabel(row)
     expect(label).toEqual({ key: UNKNOWN_ACTION_KEY, params: { action: 'future.thing' } })
     expect(t(label.key, label.params)).toBe('future.thing')
+  })
+
+  it('every named label key is present and interpolates the name', () => {
+    // The named forms' own drift gate (the plain table's twin): a
+    // catalog rename fails here loudly, and a key that lost its
+    // `{name}` placeholder fails the interpolation half (round-1
+    // P3-8) — both halves over the table's own members, the copy
+    // literals pinned per member in the block below.
+    for (const key of Object.values(ACTION_ENTITY_LABELS)) {
+      expect(t(key), `${key} resolves to itself (missing from the catalog)`).not.toBe(key)
+      expect(t(key, { name: 'X' }), `${key} lost its {name} placeholder`).toContain(': X')
+    }
+  })
+})
+
+describe('activityRowLabel — the named forms (T-428, D-383 readings 2–4)', () => {
+  /** The snapshot the named-form legs resolve against, in the
+   * builders' own output shape. */
+  const NAMES: EntityNames = {
+    instructions: new Map([['instr-1', 'Setup routine']]),
+    headings: new Map([['head-1', 'General']]),
+    variants: new Map([['var-1', 'Main']]),
+    projects: new Map([['p-1', 'Alpha']]),
+  }
+
+  it.each([
+    [
+      'project.added',
+      'project',
+      'p-1',
+      'activity.action.projectAddedNamed',
+      'Alpha',
+      'Project added: Alpha',
+    ],
+    [
+      'project.changed',
+      'project',
+      'p-1',
+      'activity.action.projectChangedNamed',
+      'Alpha',
+      'Project changed: Alpha',
+    ],
+    [
+      'project.archived',
+      'project',
+      'p-1',
+      'activity.action.projectArchivedNamed',
+      'Alpha',
+      'Project archived: Alpha',
+    ],
+    [
+      'project.restored',
+      'project',
+      'p-1',
+      'activity.action.projectRestoredNamed',
+      'Alpha',
+      'Project restored: Alpha',
+    ],
+    [
+      'instruction.created',
+      'instruction',
+      'instr-1',
+      'activity.action.instructionCreatedNamed',
+      'Setup routine',
+      'Instruction created: Setup routine',
+    ],
+    [
+      'instruction.changed',
+      'instruction',
+      'instr-1',
+      'activity.action.instructionChangedNamed',
+      'Setup routine',
+      'Instruction changed: Setup routine',
+    ],
+    [
+      'instruction.hidden',
+      'instruction',
+      'instr-1',
+      'activity.action.instructionHiddenNamed',
+      'Setup routine',
+      'Instruction hidden: Setup routine',
+    ],
+    [
+      'instruction.restored',
+      'instruction',
+      'instr-1',
+      'activity.action.instructionRestoredNamed',
+      'Setup routine',
+      'Instruction restored: Setup routine',
+    ],
+    [
+      'variant.created',
+      'variant',
+      'var-1',
+      'activity.action.variantCreatedNamed',
+      'Main',
+      'Variant created: Main',
+    ],
+    [
+      'variant.changed',
+      'variant',
+      'var-1',
+      'activity.action.variantChangedNamed',
+      'Main',
+      'Variant changed: Main',
+    ],
+    [
+      'variant.deleted',
+      'variant',
+      'var-1',
+      'activity.action.variantDeletedNamed',
+      'Main',
+      'Variant deleted: Main',
+    ],
+    [
+      'variant.restored',
+      'variant',
+      'var-1',
+      'activity.action.variantRestoredNamed',
+      'Main',
+      'Variant restored: Main',
+    ],
+    [
+      'heading.created',
+      'heading',
+      'head-1',
+      'activity.action.headingCreatedNamed',
+      'General',
+      'Heading created: General',
+    ],
+    [
+      'heading.changed',
+      'heading',
+      'head-1',
+      'activity.action.headingChangedNamed',
+      'General',
+      'Heading changed: General',
+    ],
+    [
+      'heading.deleted',
+      'heading',
+      'head-1',
+      'activity.action.headingDeletedNamed',
+      'General',
+      'Heading deleted: General',
+    ],
+    [
+      'sync.project_result',
+      'project',
+      'p-1',
+      'activity.action.syncProjectResultNamed',
+      'Alpha',
+      'Project sync: Alpha',
+    ],
+  ] as const)('%s renders the resolved name', (action, kind, id, key, name, copy) => {
+    // The oracles are the spelled key and the catalog's own literal —
+    // never the module's tables (an independent reading, rule 4). All
+    // sixteen members pinned (round-2 P3): the presence loop cannot
+    // catch a swapped key, the exact copy can.
+    const row = entry({
+      action: action as ActivityEntry_Serialize['action'],
+      entity_type: kind,
+      entity_id: id,
+    })
+    const label = activityRowLabel(row, NAMES)
+    expect(label).toEqual({ key, params: { name } })
+    expect(t(key, { name })).toBe(copy)
+  })
+
+  it.each([
+    ['an undefined snapshot (the pre-T-428 callers)', undefined],
+    ['an EMPTY snapshot (the unloaded store)', NO_ENTITY_NAMES],
+  ])('%s degrades to the plain form', (_name, names) => {
+    const row = entry({
+      action: 'instruction.changed',
+      entity_type: 'instruction',
+      entity_id: 'instr-1',
+    })
+    expect(activityRowLabel(row, names)).toEqual({
+      key: 'activity.action.instructionChanged',
+      params: {},
+    })
+  })
+
+  it('a resolved action whose id the snapshot misses degrades to the plain form', () => {
+    // The deleted-entity case: the id the stores no longer hold —
+    // plain label, nothing fabricated (D-383 reading 2).
+    const row = entry({
+      action: 'variant.changed',
+      entity_type: 'variant',
+      entity_id: 'deleted-uuid',
+    })
+    expect(activityRowLabel(row, NAMES)).toEqual({
+      key: 'activity.action.variantChanged',
+      params: {},
+    })
+  })
+
+  it('an entity kind the stores do not name keeps the plain form even with a snapshot', () => {
+    const row = entry({
+      action: 'assignment.changed',
+      entity_type: 'assignment',
+      entity_id: 'a-1',
+    })
+    expect(activityRowLabel(row, NAMES)).toEqual({
+      key: 'activity.action.assignmentChanged',
+      params: {},
+    })
+  })
+
+  it('the bulk count keeps its priority over the name (D-383 reading 4)', () => {
+    // The items_move producer's real shape: a Bulk cell AND an entity
+    // (headings.rs:868-881). The count is the row's own fact — the
+    // named form must not swallow it.
+    const move = entry({
+      action: 'instruction.changed',
+      entity_type: 'instruction',
+      entity_id: 'instr-1',
+      details: JSON.stringify({ changed: 3 }),
+    })
+    expect(activityRowLabel(move, NAMES)).toEqual({
+      key: 'activity.action.instructionsMoved',
+      params: { count: 3 },
+    })
+    const reorder = entry({
+      action: 'project.changed',
+      entity_type: 'project',
+      entity_id: 'p-1',
+      details: JSON.stringify({ changed: 5 }),
+    })
+    expect(activityRowLabel(reorder, NAMES)).toEqual({
+      key: 'activity.action.projectsReordered',
+      params: { count: 5 },
+    })
+  })
+
+  it('settings.changed keeps its dotted-key form, snapshot or not', () => {
+    const row = entry({
+      action: 'settings.changed',
+      entity_type: 'setting',
+      entity_id: 'sync.skip_identical',
+    })
+    expect(activityRowLabel(row, NAMES)).toEqual({
+      key: 'activity.action.settingChanged',
+      params: { key: 'sync.skip_identical' },
+    })
+  })
+
+  it('an out-of-vocabulary action stays raw even with a resolvable entity', () => {
+    const row = entry({
+      action: 'future.thing' as ActivityEntry_Serialize['action'],
+      entity_type: 'project',
+      entity_id: 'p-1',
+    })
+    expect(activityRowLabel(row, NAMES)).toEqual({
+      key: UNKNOWN_ACTION_KEY,
+      params: { action: 'future.thing' },
+    })
   })
 })
 

@@ -62276,3 +62276,205 @@ to the text source → the composition-only arm red.
 
 The review phase is closed (two rounds, the corrected model chain:
 deepseek-v4.1-flash, then hy4-flash).
+
+### D-383 — T-428: the entity-name resolver — the stores' own maps are the only name source, an unresolvable entity degrades to today's raw form, and the T-249 raw-action posture is superseded by resolve-then-degrade — 2026-12-01
+
+Problem: the Activity window renders entity-carrying rows without the
+entities' human names (the action label alone — "Instruction changed"
+names no instruction), and the Diagnostics violations render project
+ids raw ("Project: <uuid>"). Both stores carry the names (the library
+tree: instruction/heading titles, variant names; the projects columns:
+names by id), but no display surface consumes them. The card (the
+T-213 round-2 follow-up, extending T-210) poses three readings before
+code — the names' source, the degradation, and the supersede — plus
+the display-form and wiring questions the card's letter leaves open.
+
+Solution: one pure resolver module (src/components/activity/
+entity-name.ts, the mappers' pattern: snapshots in, name-or-null out),
+consumed by both surfaces; the T-249/D-292 label modules extended, not
+forked. The readings, ruled before any code (rule 1):
+
+- _Reading 1 — the source: the stores' CURRENT view-model maps, and
+  nothing else._ The resolver's input is snapshots built from the
+  library store's served rows (instruction/heading titles by id,
+  variant names by id) and the projects domain's id→name pairs. No new
+  wire commands, and no surface loads a store FOR NAMES' SAKE — a
+  dialog that dials `library_get` to label a journal row would be a
+  new read flow the card does not ask for. An unloaded store is the
+  degradation case, not an error.
+- _Reading 2 — the degradation: today's raw forms, verbatim._ An
+  entity that does not resolve — a deleted or unknown id, an
+  entity kind the stores do not name (assignment, exclusion, sync_run,
+  backup, setting), an unloaded store — renders exactly what it
+  renders today: the plain action label in the journal, the raw id in
+  Diagnostics. Nothing is fabricated: no placeholder, no "unknown
+  entity" sentence, no id-dressed-as-name.
+- _Reading 3 — the supersede: resolve-then-degrade replaces the
+  T-249 raw posture._ D-292's raw-action variant ("the raw
+  `object.verb` action — the genuine display") is superseded: a
+  resolvable entity's name renders (the parametrized i18n form with
+  `{name}`), and the raw/plain form survives ONLY as the degradation
+  arm. The D-119 literal itself (the legacy-exclusion discriminator)
+  is untouched — the exclusion-removed label keeps its path arm and
+  its exact one-key form.
+- _Reading 4 — the display priority: the row's own facts outrank the
+  name._ The existing displays keep their order: the exclusion-removed
+  label (the path), `settings.changed`'s dotted-key form (D-051's
+  carrier), and the bulk count forms (`Details::Bulk` — the count IS
+  the row's own fact; the `items_move` producer carries an entity
+  beside its count, verified src-tauri/src/headings.rs:868-881, and
+  the counted form stays the move row's display). The named form
+  serves single-entity rows without a bulk cell: project._,
+  instruction._, variant._, heading._ (the stores' resolvable kinds)
+  and `sync.project_result` (entity = project, verified
+  `src-tauri/src/sync_phase4.rs:436-445`; this reading's original
+  citation pointed at a `logging.rs` test fixture — caught and
+  re-pointed in review round 2).
+- _Reading 5 — the wiring: one resolver, per-surface snapshot
+  sources._ The Activity window builds its projects map from its own
+  ALL-STATES list (D-302 reading 6's name table — the same table the
+  object column reads today, so a label and its object cell cannot
+  disagree about an archived project; the store's active-only map
+  would degrade exactly the rows the window is able to name). The
+  Diagnostics section builds its projects map from the projects
+  store's by-id (its sanctioned source, warm from the startup probe;
+  an ARCHIVED project's violation — DB-014/DB-015's own subject —
+  degrades to the raw id, reading 2's form). The library names ride
+  the Activity window only; the Diagnostics section resolves project
+  ids alone (the card's letter).
+- _Reading 6 — the Diagnostics scope: project ids, both render
+  sites._ The card's "the violation's entity line resolves the
+  project id → name" covers the two places a violation renders a
+  project id: the scoped project line ("Project: {projectId}" — the
+  resolved name replaces the id, the raw id stays the degraded
+  value of the SAME key) and the entity line's id when
+  `entity_type === "project"`. The instruction/variant/heading
+  violation ids stay raw identifiers (SEC-008's identifier class;
+  the card names only project) — recorded as the follow-up the
+  orchestrator may card.
+
+Tests: entity-name.spec.ts — the four resolvable kinds resolve from
+the snapshot (the store view-model shapes as fixtures), every
+non-resolvable kind and a missing id answer null (no fabrication: an
+empty snapshot answers null for everything). entry-label.spec.ts — the
+action variant now carries the entity pair verbatim (the mapper never
+discards the columns it may name). activity-catalog.spec.ts — the
+named forms render through the real catalog when the snapshot
+resolves; every degradation (no snapshot, empty snapshot, no entity,
+a bulk cell, settings.changed, an unknown action) keeps today's
+label. ActivityDialog.spec.ts — a journal row naming a loaded
+library entity renders "…: {name}"; the same row over an empty store
+renders the plain form; an archived project's row names it through
+the all-states list. SettingsDiagnosticsSection.spec.ts — the project
+line renders the resolved name, the raw id over an unknown project
+(today's form); the project-typed entity id resolves; a non-project
+entity id stays raw. Mutations each red at exactly its own guard,
+byte-identical reverts: M1 the resolver answers null always → the
+name pins redden on both surfaces; M2 the snapshot loses the
+variants map → exactly the variant-name pin; M3 the dialog's
+snapshot source flips to the active-only store map → the archived-
+project pin (reading 5's own oracle).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0/P1, 1×P2, 8×P3; the reviewer reproduced the checks (2440/2440)
+and all three mutations independently):
+
+- P2 (the library half of the resolver is inert on today's production
+  path: nothing in the shipped shell loads the library store — the
+  main window's library surface is still the adoption cards' zone —
+  so every instruction/heading/variant row renders the plain label
+  until the library/matrix adoption lands): ACCEPTED as a truthfulness
+  fix, no code change. Reading 1's degradation is the NORMAL state
+  today, not an edge: the spec comment that claimed otherwise is
+  corrected, and this paragraph is the record. The owner sequenced
+  this card into the adoption window; the warm read is the adoption
+  cards' own obligation (follow-up below).
+- P3-1 (the pre-existing "a genuine project change is never renamed"
+  pin comment describes the pre-supersede world): ACCEPTED — the pin
+  reworded as what it now is, the no-snapshot degradation pin.
+- P3-2 (the `ACTION_BULK_LABELS` note still called the three plain
+  forms "REAL displays of their own producers"): ACCEPTED — reworded
+  to the reading-3 split (plain = the entity-less producers' display
+  and every entity row's degradation arm).
+- P3-3 (the `sync.project_result` producer citation pointed at
+  `logging.rs:3988-3993`, which sits inside `mod tests` — logging.rs
+  :3330; the real producer is `sync_phase4.rs:436-445`): ACCEPTED,
+  verified against the sources before the edit (rule 2) — the catalog
+  comment re-pointed at once, and this record's own reading 4
+  re-pointed in round 2 (the round-1 disposition claimed both were
+  done; only one was — the round-2 P2-1 catch).
+- P3-4 (a vacuous assertion in entity-name.spec: the values half
+  compared titles against a UUID and could never fail): ACCEPTED —
+  replaced with the id-membership assertions (`has(...) === false`
+  both directions), the load-bearing half of the identity-rule pin.
+- P3-5 (the section's diagnostic-records list calls
+  `activityRowLabel(entry)` with no snapshot, so a project-entity
+  diagnostic row stays unnamed beside violations that name theirs):
+  DECLINED for scope — the card's letter names the violation display
+  as the Settings change; the records list is the card's problem
+  statement's compound-id surface, not its fix item. The change is
+  one line and consistent; recorded as the orchestrator's follow-up
+  (owner ruling, then the line).
+- P3-6 (the section's active-only map makes an archived project's
+  DB-014/DB-015 violation always degrade; the all-states read exists
+  in the sibling surface): DECLINED as a change — reading 5 records
+  the rationale; the follow-up card below carries the option.
+- P3-7 (the labels use the entity's CURRENT name — a rename silently
+  relabels older journal rows; `variant.deleted` names only after the
+  variant is served again, the store holding active variants):
+  ACCEPTED as a record sentence, no code change — the stores serve
+  current names by design (the identity rule), the journal is not the
+  version-history surface, and neither consequence fabricates
+  anything. Reading 1's wording extended below.
+- P3-8 (10 of the 16 named keys had no exact-copy pin — dropping
+  `{name}` from a key reddened nothing): ACCEPTED — the presence loop
+  grew the interpolation half (`t(key, { name: 'X' })` must contain
+  ": X"), reddening a placeholder-stripped key.
+
+Reading 1 (the names' source) is AMENDED with the two consequences
+the round surfaced, both deliberate: the names are the entities'
+CURRENT stored names — a rename relabels the older journal rows that
+name the same id (the journal is a display surface over the stores'
+maps, not a version-history surface), and a `variant.deleted` row
+resolves only while the variant is served again (the store serves
+active variants; a still-deleted one degrades like any absent entity).
+Neither consequence fabricates a name; both are the resolution's own
+honesty bounds.
+
+Follow-ups for the orchestrator (cards to open, none blocking this
+commit): (1) the library/matrix adoption cards must leave the library
+store warm at startup — until then the journal's library half renders
+plain labels in production; (2) the Diagnostics section's records
+list may pass the projects snapshot (`activityRowLabel(entry,
+violationNames.value)`) once the owner rules it in scope; (3) an
+all-states project-name source for the Diagnostics violations
+(archived-project DB-014/DB-015 rows degrade to raw ids today);
+(4) the violation display's instruction/variant/heading ids stay raw
+identifiers — a card may extend the resolution there.
+
+Review round 2 (opencode-go/hy4-flash, ACCEPT WITH FIXES — 0×P0/P1,
+2×P2, 1×P3; all three taken by this amend):
+
+- P2-1 (the round-1 disposition claimed "both the catalog comment and
+  this record re-pointed", but reading 4 itself still carried the
+  `logging.rs` test-fixture citation — only the TS comment had
+  moved): ACCEPTED — reading 4 re-pointed to
+  `src-tauri/src/sync_phase4.rs:436-445`, the disposition reworded to
+  what actually happened (the round-2 catch is the correction's own
+  trail; rule 11 applies to the record's own claims).
+- P2-2 (the round-1 rewritten `ACTION_BULK_LABELS` note still
+  misstated the producers: the rename and re-level rows journal an
+  entity — `journal_instruction`, commands.rs:6639-6650;
+  `heading_update`, headings.rs:605-612/645-653 — and render the
+  NAMED form now, while a details-less entity-less `project.changed`
+  row is not the T-078 family either; no current producer reaches
+  those three plain forms directly): ACCEPTED, verified against the
+  cited sources before the edit — the note now states the plain
+  forms plainly: the degradation arm for an absent or unresolving
+  entity beside no bulk cell.
+- P3 (8 of the 16 named mappings had no exact-copy oracle — the
+  presence/interpolation loop iterates the table's own values and
+  cannot catch a swapped key): ACCEPTED — the literal-copy `it.each`
+  extended to all sixteen members; the swap mutation
+  (`variant.restored` → the changed key) reddens exactly the
+  `variant.restored` pin (M6, byte-identical revert).

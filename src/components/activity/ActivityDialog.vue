@@ -19,8 +19,10 @@ export type ActivityDialogResult = 'close'
 // response DTO's own guarantee; no client re-sort, reading 7) with
 // their type-group chip, the display label (the T-249 mapper's
 // descriptor through activityRowLabel — the bulk entries render
-// their LOG-001 change count), the failure-code chip and the
-// ok/skipped/error result chip. A file-operation path renders under
+// their LOG-001 change count, and a row whose entity resolves
+// against the name snapshot renders the entity's name — T-428,
+// D-383), the failure-code chip and the ok/skipped/error result
+// chip. A file-operation path renders under
 // the project name (LOG-004) — except on exclusion-removed rows,
 // whose label already carries the path. The limits hint interpolates
 // the settings store's settled log limits (LOG-006); the store
@@ -51,6 +53,8 @@ import {
   type ActivityDatePreset,
 } from './useActivityWindow'
 import { EXCLUSION_REMOVED_KEY } from './entry-label'
+import { libraryNameMaps, projectNameMap, type EntityNames } from './entity-name'
+import { useLibraryStore } from '../../stores/library/store'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -136,6 +140,20 @@ const projectOptions = computed(() => {
 const projectNameOf = (id: string): string | null =>
   projects.value.find((project) => project.id === id)?.name ?? null
 
+// The entity-name snapshot (T-428, D-383 readings 1 and 5): the
+// library store's CURRENT rows (titles and variant names by id — the
+// store is never loaded for names' sake; an empty store is the
+// honest degradation to the plain labels) and the window's OWN
+// all-states projects list (the name table above — one source for
+// the object cells and the labels, so they cannot disagree about an
+// archived project). Reactive: a store that loads while the window
+// is open re-resolves on the next render.
+const library = useLibraryStore()
+const entityNames = computed<EntityNames>(() => ({
+  ...libraryNameMaps(library.rows),
+  projects: projectNameMap(projects.value),
+}))
+
 /** The row's group chip; an action outside the vocabulary renders
  * no chip (the label degrades separately). */
 const groupOf = (action: string): ActivityGroup | null =>
@@ -164,7 +182,7 @@ const resultClass: Record<ActivityResult, string> = {
  * chip, the localized time and the project name. */
 const rowViews = computed(() =>
   rows.value.map((entry: ActivityEntry) => {
-    const label = activityRowLabel(entry)
+    const label = activityRowLabel(entry, entityNames.value)
     const details = parseDetails(entry.details)
     return {
       entry,

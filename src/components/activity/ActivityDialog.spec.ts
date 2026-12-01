@@ -46,6 +46,7 @@ import { mockState, resetMockState } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { BASE_TS_MS } from '../../ipc/fixtures/generator'
 import { useActivityFilters } from './useActivityWindow'
+import { useLibraryStore } from '../../stores/library/store'
 
 /** A small pinned world: 4 active projects and 1 archived (the
  * name-table arm needs an archived row; the filter options must not
@@ -876,6 +877,109 @@ describe('ActivityDialog — the filters survive reopening (the acceptance)', ()
     const query = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
     expect(query?.project_id).toBe(active[0])
     second.wrapper.unmount()
+  })
+})
+
+describe('ActivityDialog — the entity-name labels (T-428, D-383)', () => {
+  /** The world: two library-entity rows, one archived-project row and
+   * one deleted-id row; returns the names the INDEPENDENT oracles
+   * read (the mock world's own facts, never the component's). */
+  function stageEntityJournal(): {
+    instructionTitle: string
+    variantName: string
+    archivedName: string
+  } {
+    const state = mockState()
+    const instruction = state.library.find(
+      (candidate): candidate is Extract<typeof candidate, { kind: 'instruction' }> =>
+        candidate.kind === 'instruction',
+    )!
+    const variant = instruction.variants[0]!
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!
+    state.activity = [
+      row(1, at(NOW_MS - 60 * 1000), {
+        action: 'instruction.changed',
+        entity_type: 'instruction',
+        entity_id: instruction.id,
+      }),
+      row(2, at(NOW_MS - 50 * 1000), {
+        action: 'variant.created',
+        entity_type: 'variant',
+        entity_id: variant.id,
+      }),
+      row(3, at(NOW_MS - 40 * 1000), {
+        action: 'project.archived',
+        entity_type: 'project',
+        entity_id: archived.id,
+        project_id: archived.id,
+      }),
+      // The deleted-entity case: the id no store holds.
+      row(4, at(NOW_MS - 30 * 1000), {
+        action: 'instruction.changed',
+        entity_type: 'instruction',
+        entity_id: 'deleted-uuid',
+      }),
+    ]
+    return {
+      instructionTitle: instruction.title,
+      variantName: variant.name,
+      archivedName: archived.name,
+    }
+  }
+
+  const actionTexts = (wrapper: VueWrapper): string[] =>
+    wrapper.findAll('tbody .act-action').map((cell) => cell.text())
+
+  it('a row whose entity the library store holds renders the named form', async () => {
+    const facts = stageEntityJournal()
+    // The library store is loaded through its own public read — the
+    // DIALOG never dials it (D-383 reading 1). Today nothing in the
+    // production shell loads this store yet (the main window's
+    // library surface is still the adoption tasks' zone), so this
+    // pin plays the warm store those tasks will provide; until then
+    // the production state IS the unloaded-degradation pin below.
+    await useLibraryStore().load()
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 4)
+    const actions = actionTexts(wrapper)
+    expect(
+      actions.some((text) => text.includes(`Instruction changed: ${facts.instructionTitle}`)),
+    ).toBe(true)
+    expect(actions.some((text) => text.includes(`Variant created: ${facts.variantName}`))).toBe(
+      true,
+    )
+    // The deleted id degrades to the plain form on its own row —
+    // exactly one named row, one plain row (nothing fabricated).
+    const instructionRows = actions.filter((text) => text.includes('Instruction changed'))
+    expect(instructionRows).toHaveLength(2)
+    expect(instructionRows.filter((text) => text.includes(':'))).toHaveLength(1)
+  })
+
+  it('an archived project still names itself in the label (the all-states table)', async () => {
+    // D-302 reading 6 through the label path: the resolver reads the
+    // window's OWN all-states list, not the active-only store map —
+    // the same table the object cell reads, so they cannot disagree.
+    const facts = stageEntityJournal()
+    const { wrapper } = mountWindow()
+    await settleUntil(() =>
+      actionTexts(wrapper).some((text) => text.includes(`Project archived: ${facts.archivedName}`)),
+    )
+    expect(rowsRendered(wrapper)).toBe(4)
+  })
+
+  it('an unloaded library store degrades to the plain forms (no fabrication)', async () => {
+    stageEntityJournal()
+    // NO store load: the snapshot is empty, every library-entity row
+    // renders today's plain label.
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 4)
+    const actions = actionTexts(wrapper)
+    expect(actions.some((text) => text.includes('Instruction changed: '))).toBe(false)
+    expect(actions.some((text) => text.includes('Variant created: '))).toBe(false)
+    expect(actions.filter((text) => text.includes('Instruction changed'))).toHaveLength(2)
+    // The projects half still resolves (the window loads its own
+    // list) — the degradation is per kind, not wholesale.
+    expect(actionTexts(wrapper).some((text) => text.includes('Project archived: '))).toBe(true)
   })
 })
 

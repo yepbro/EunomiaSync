@@ -27,11 +27,14 @@
 // The output is a discriminated union so the consuming window
 // switches on `kind` exhaustively (the type-system-discipline rule):
 // the exclusion-removed variant carries the catalog key and the
-// interpolation params; every other row keeps its raw `object.verb`
-// action — today's skeleton display, the vocabulary T-213's full
-// action-label table may replace. An exclusion row whose details do
-// not parse to the path form (no current producer) degrades to the
-// raw action honestly: the display never fabricates a path.
+// interpolation params; every other row carries its action AND its
+// entity pair verbatim (T-428: the columns a resolvable name can
+// label — D-383 reading 3's supersede). The mapper itself stays pure
+// over the row: whether the entity's NAME resolves is the catalog
+// layer's composition with entity-name.ts, not a decision here. An
+// exclusion row whose details do not parse to the path form (no
+// current producer) degrades to the action arm honestly: the display
+// never fabricates a path.
 
 import type { ActivityEntry } from '../../bindings'
 import type { CatalogKey } from '../../i18n'
@@ -57,10 +60,14 @@ export type ActivityEntryLabel =
       readonly params: { readonly path: string }
     }
   | {
-      /** Every other row: the raw `object.verb` action — the genuine
-       * display (a genuine `project.changed` is never renamed). */
+      /** Every other row: the raw `object.verb` action plus the row's
+       * own entity pair, carried verbatim for the catalog layer's
+       * name resolution (T-428, D-383 reading 3 — the raw form is the
+       * degradation arm; a resolvable entity renders its name). */
       readonly kind: 'action'
       readonly action: string
+      readonly entityType: string | null
+      readonly entityId: string | null
     }
 
 /**
@@ -101,7 +108,9 @@ function removedPath(details: string | null | undefined): string | null {
  * both entity columns null, the exact `{"path":…}` details form) and
  * a native `exclusion.removed` row (D-119's member) map to the ONE
  * "exclusion removed" label with the path; every other row — a
- * genuine `project.changed` included — keeps its raw action.
+ * genuine `project.changed` included — carries its action and its
+ * entity pair for the catalog layer (T-428: the pair a resolvable
+ * name labels; D-383 reading 3).
  */
 export function activityEntryLabel(entry: ActivityEntry): ActivityEntryLabel {
   const path = removedPath(entry.details)
@@ -114,5 +123,10 @@ export function activityEntryLabel(entry: ActivityEntry): ActivityEntryLabel {
       return { kind: 'exclusionRemoved', key: EXCLUSION_REMOVED_KEY, params: { path } }
     }
   }
-  return { kind: 'action', action: entry.action }
+  return {
+    kind: 'action',
+    action: entry.action,
+    entityType: entry.entity_type ?? null,
+    entityId: entry.entity_id ?? null,
+  }
 }

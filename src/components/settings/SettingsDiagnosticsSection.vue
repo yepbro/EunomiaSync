@@ -24,7 +24,11 @@
 //   zero violations the honest healthy line; violations render with
 //   their typed facts through violation-catalog.ts (the §6.3 rule
 //   label, the entity kind, the row's own id — identifiers and
-//   counts only, SEC-008 — and the detail sentence per kind).
+//   counts only, SEC-008 — and the detail sentence per kind). A
+//   violation's PROJECT id resolves through the entity-name resolver
+//   when the projects store carries it — the scoped project line and
+//   the project-typed entity id — and degrades to the raw id when it
+//   does not (T-428, D-383 readings 5–6).
 // - THE DIAGNOSTIC RECORDS (LOG-005's diagnostic half): one page of
 //   activity_list with include_diagnostic: true — the wire's
 //   explicit opt-in, diagnostic entries NEVER travel without it
@@ -74,6 +78,8 @@ import type { CatalogKey } from '../../i18n'
 import { formatDateTime } from '../../date'
 import { ACTIVITY_PAGE_LIMIT } from '../activity/useActivityWindow'
 import { activityRowLabel, type ActivityResult } from '../activity/activity-catalog'
+import { entityName, projectNameMap, type EntityNames } from '../activity/entity-name'
+import { useProjectsStore } from '../../stores/projects/store'
 import AppErrorAlert from '../AppErrorAlert.vue'
 import {
   entityLabelKey,
@@ -133,10 +139,25 @@ const verdictHidden = computed(() => checkError.value !== null)
 
 // --- The violations' display facts (the typed catalog) --------------------
 
+// The violations' project-name snapshot (T-428, D-383 reading 5): the
+// projects store's by-id — the section's sanctioned source, warm from
+// the shell's startup probe. The store serves the ACTIVE columns, so
+// an archived project's violation (DB-014/DB-015's own subject) degrades
+// to the raw id — reading 2's honest form, never a fabricated name.
+const projectsStore = useProjectsStore()
+const violationNames = computed<EntityNames>(() => ({
+  instructions: new Map(),
+  headings: new Map(),
+  variants: new Map(),
+  projects: projectNameMap([...projectsStore.byId.values()]),
+}))
+
 /** One row's display facts, derived once per answer (not per
  * re-render): the rule label key (or null — the raw id renders), the
- * entity kind key (or null — the raw kind renders), the detail's
- * sentence (or null — the fact line renders nothing). */
+ * entity kind key (or null — the raw kind renders), the resolved
+ * names for the row's two project-id render sites (or null — the raw
+ * id renders; D-383 reading 6), and the detail's sentence (or null —
+ * the fact line renders nothing). */
 const violationViews = computed(() =>
   violations.value.map((violation) => {
     const fact: ViolationFact | null = violationFact(violation)
@@ -144,6 +165,14 @@ const violationViews = computed(() =>
       violation,
       ruleKey: invariantLabelKey(violation.invariant),
       entityKey: entityLabelKey(violation.entity_type),
+      entityName:
+        violation.entity_type === 'project'
+          ? entityName(violationNames.value, 'project', violation.entity_id)
+          : null,
+      projectName:
+        violation.project_id !== null
+          ? entityName(violationNames.value, 'project', violation.project_id)
+          : null,
       fact,
     }
   }),
@@ -339,11 +368,19 @@ function openLogsFolder(): void {
                 <span v-if="row.ruleKey !== null">{{ t(row.ruleKey) }}</span>
                 <span class="diag-violation-entity">
                   {{ row.entityKey !== null ? t(row.entityKey) : row.violation.entity_type }}
-                  <code>{{ row.violation.entity_id }}</code>
+                  <!-- The resolved name renders as plain text (it is
+                       not an identifier); the raw id keeps the code
+                       face (T-428, D-383 reading 6). -->
+                  <template v-if="row.entityName !== null">{{ row.entityName }}</template>
+                  <code v-else>{{ row.violation.entity_id }}</code>
                 </span>
               </p>
               <p v-if="row.violation.project_id !== null" class="diag-violation-project">
-                {{ t('settings.violation.projectLine', { projectId: row.violation.project_id }) }}
+                {{
+                  t('settings.violation.projectLine', {
+                    projectId: row.projectName ?? row.violation.project_id,
+                  })
+                }}
               </p>
               <p v-if="row.fact !== null" class="diag-violation-fact">
                 {{ t(row.fact.key, row.fact.params) }}

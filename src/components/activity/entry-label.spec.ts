@@ -19,6 +19,10 @@ const { t } = i18n.global
 /** The removed path the fixtures carry (arbitrary but stable). */
 const REMOVED = '/home/dev/repos/alpha'
 
+/** The instruction id the entity-pair fixtures carry (arbitrary but
+ * stable). */
+const INSTRUCTION = '01997a5e-7c30-7cce-9462-9abc9abc9abc'
+
 /** The exact English copy the catalog carries for the label —
  * written here as the literal, not read from the catalog object. */
 const LABEL_COPY = `Exclusion removed: ${REMOVED}`
@@ -84,15 +88,40 @@ describe("activityEntryLabel (T-249, D-119's RENDER half)", () => {
     )
   })
 
+  it('carries an entity-carrying row pair verbatim for the catalog layer (T-428)', () => {
+    // The supersede's carrier fact (D-383 reading 3): the mapper never
+    // discards the entity columns — the catalog layer composes the
+    // pair with the resolver, so the RAW pin here is the pair exactly
+    // as the row carries it.
+    const rename = entry({
+      action: 'instruction.changed',
+      entity_type: 'instruction',
+      entity_id: INSTRUCTION,
+    })
+    expect(activityEntryLabel(rename)).toEqual({
+      kind: 'action',
+      action: 'instruction.changed',
+      entityType: 'instruction',
+      entityId: INSTRUCTION,
+    })
+  })
+
   it('keeps a genuine attributable project.changed row on its raw action', () => {
     // The project_update/project_relink producer shape: the entity and
     // project columns carry the row's id, no details. Never renamed.
+    // The entity pair rides the descriptor verbatim (T-428: the pair
+    // the catalog layer may name — D-383 reading 3).
     const genuine = entry({
       entity_type: 'project',
       entity_id: '01997a5e-7c30-7cce-9462-1a5e1a5e1a5e',
       project_id: '01997a5e-7c30-7cce-9462-1a5e1a5e1a5e',
     })
-    expect(activityEntryLabel(genuine)).toEqual({ kind: 'action', action: 'project.changed' })
+    expect(activityEntryLabel(genuine)).toEqual({
+      kind: 'action',
+      action: 'project.changed',
+      entityType: 'project',
+      entityId: '01997a5e-7c30-7cce-9462-1a5e1a5e1a5e',
+    })
   })
 
   it.each([
@@ -114,6 +143,8 @@ describe("activityEntryLabel (T-249, D-119's RENDER half)", () => {
       expect(activityEntryLabel(entityAndPath)).toEqual({
         kind: 'action',
         action: 'project.changed',
+        entityType,
+        entityId,
       })
     },
   )
@@ -122,7 +153,12 @@ describe("activityEntryLabel (T-249, D-119's RENDER half)", () => {
     // projects_reorder's shape: the changed count as `{"changed":N}`,
     // no entity — the details FORM is the discriminator's other side.
     const reorder = entry({ details: JSON.stringify({ changed: 3 }) })
-    expect(activityEntryLabel(reorder)).toEqual({ kind: 'action', action: 'project.changed' })
+    expect(activityEntryLabel(reorder)).toEqual({
+      kind: 'action',
+      action: 'project.changed',
+      entityType: null,
+      entityId: null,
+    })
   })
 
   it('keeps a path-with-extra details form raw (not the legacy shape)', () => {
@@ -133,7 +169,12 @@ describe("activityEntryLabel (T-249, D-119's RENDER half)", () => {
     const failureForm = entry({
       details: JSON.stringify({ code: 'E_WRITE_FAILED', path: REMOVED }),
     })
-    expect(activityEntryLabel(failureForm)).toEqual({ kind: 'action', action: 'project.changed' })
+    expect(activityEntryLabel(failureForm)).toEqual({
+      kind: 'action',
+      action: 'project.changed',
+      entityType: null,
+      entityId: null,
+    })
   })
 
   it.each([
@@ -154,13 +195,19 @@ describe("activityEntryLabel (T-249, D-119's RENDER half)", () => {
     // (sync_phase2's backup.created, sync_phase4's written-result
     // rows): the path travels the same way but the ACTION names no
     // exclusion — the action half of the discriminator keeps them raw.
+    // The entity pair rides verbatim (T-428).
     const fileRow = entry({
       action,
       entity_type: entityType,
       entity_id: entityId,
       details: JSON.stringify({ path: REMOVED }),
     })
-    expect(activityEntryLabel(fileRow)).toEqual({ kind: 'action', action })
+    expect(activityEntryLabel(fileRow)).toEqual({
+      kind: 'action',
+      action,
+      entityType,
+      entityId,
+    })
   })
 
   it('keeps an unknown action with no entity raw even with path details', () => {
@@ -169,7 +216,12 @@ describe("activityEntryLabel (T-249, D-119's RENDER half)", () => {
     // action is not the legacy exclusion shape — only `project.changed`
     // and `exclusion.removed` map.
     const drift = entry({ action: 'sync.finished', details: JSON.stringify({ path: REMOVED }) })
-    expect(activityEntryLabel(drift)).toEqual({ kind: 'action', action: 'sync.finished' })
+    expect(activityEntryLabel(drift)).toEqual({
+      kind: 'action',
+      action: 'sync.finished',
+      entityType: null,
+      entityId: null,
+    })
   })
 
   it.each([
@@ -190,16 +242,20 @@ describe("activityEntryLabel (T-249, D-119's RENDER half)", () => {
     expect(activityEntryLabel({ ...newRow, details })).toEqual({
       kind: 'action',
       action: 'exclusion.removed',
+      entityType: 'exclusion',
+      entityId: '01997a5e-7c30-7cce-9462-1a5e1a5e1a5e',
     })
   })
 
   it('degrades a legacy row with malformed details to the raw action too', () => {
     // The card's subject family has its own honest-degradation case:
     // the legacy mapping needs a path it can display, and without one
-    // the row keeps its raw action (round-1 P3-1).
+    // the row keeps its action arm (round-1 P3-1).
     expect(activityEntryLabel({ ...legacyRow, details: 'not json' })).toEqual({
       kind: 'action',
       action: 'project.changed',
+      entityType: null,
+      entityId: null,
     })
   })
 

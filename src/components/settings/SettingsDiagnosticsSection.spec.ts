@@ -20,22 +20,27 @@
 // never by re-calling the component's own resolution path.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import SettingsDiagnosticsSection from './SettingsDiagnosticsSection.vue'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
 import type { ActivityEntryWire, DbVerifyViolationWire } from '../../ipc/contract'
 import { mockState, resetMockState, setMockDbViolations } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
+import { useProjectsStore } from '../../stores/projects/store'
 
 /** Any small world: the section reads only db_verify and the journal
- * page; the fixtures' project rows are never rendered here. */
+ * page; the fixtures' project rows are never rendered here — except
+ * by the T-428 name resolution, which needs one ACTIVE row (the
+ * resolved-name pin) and one ARCHIVED row (the raw-id degradation
+ * pin: the store serves active columns only, D-383 reading 5). */
 const PROFILE: FixtureProfile = {
   seed: 11,
   projects: 2,
   instructions: 1,
   headings: 0,
   assignments: 1,
-  archivedProjects: 0,
+  archivedProjects: 1,
   variantsPerInstruction: 1,
   exclusions: 0,
 }
@@ -121,9 +126,14 @@ function entry(id: number, overrides: Partial<ActivityEntryWire> = {}): Activity
 
 const mounted: VueWrapper[] = []
 
+/** The section reads the projects store (T-428), so the mount joins
+ * the SAME instance the test reads through (the ActivityDialog
+ * posture). */
+let pinia: ReturnType<typeof createPinia>
+
 const mountSection = (): VueWrapper => {
   const wrapper = mount(SettingsDiagnosticsSection, {
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n, pinia] },
     attachTo: document.body,
   })
   mounted.push(wrapper)
@@ -166,6 +176,8 @@ const claimByLabel = (wrapper: VueWrapper, key: string) => {
 
 beforeEach(() => {
   resetMockState(PROFILE)
+  pinia = createPinia()
+  setActivePinia(pinia)
 })
 
 afterEach(() => {
@@ -599,6 +611,104 @@ describe('the diagnostic records (the LOG-005 diagnostic half)', () => {
     expect(wrapper.text()).toContain('DB-010/world-A')
     expect(wrapper.text()).not.toContain('DB-010/stale-1')
     expect(wrapper.text()).not.toContain('DB-010/stale-2')
+  })
+})
+
+describe('the violation project names (T-428, D-383 readings 5–6)', () => {
+  /** Runs the check over the staged violations and answers the first
+   * violation row's text. */
+  async function firstViolationRow(
+    staged: DbVerifyViolationWire[],
+  ): Promise<ReturnType<VueWrapper['find']>> {
+    setMockDbViolations(staged)
+    const wrapper = mountSection()
+    await flushPromises()
+    click(wrapper, 'settings.diagnosticsRun')
+    await flushPromises()
+    return wrapper.find('.diag-violation')
+  }
+
+  it('a violation whose project the store holds renders the resolved name on both sites', async () => {
+    const projects = useProjectsStore()
+    await projects.load()
+    const named = mockState().projects.find((candidate) => candidate.state === 'active')!
+    const row = (
+      await firstViolationRow([
+        {
+          invariant: 'DB-014',
+          entity_type: 'project',
+          entity_id: named.id,
+          project_id: named.id,
+          detail: { kind: 'archivedAtMismatch', on_active: true },
+        },
+      ])
+    ).text()
+    // The scoped project line names the project; the project-typed
+    // entity id resolves to the same name (both render sites,
+    // reading 6).
+    expect(row).toContain(`Project: ${named.name}`)
+    expect(row).toContain(named.name)
+    expect(row).not.toContain(named.id)
+  })
+
+  it('a project id the store does not hold degrades to the raw id, both sites', async () => {
+    // The deleted-entity case: today's raw form, verbatim.
+    const row = (
+      await firstViolationRow([
+        {
+          invariant: 'DB-014',
+          entity_type: 'project',
+          entity_id: 'deleted-uuid',
+          project_id: 'deleted-uuid',
+          detail: { kind: 'archivedAtMismatch', on_active: true },
+        },
+      ])
+    ).text()
+    expect(row).toContain('Project: deleted-uuid')
+    expect(row).toContain('deleted-uuid')
+  })
+
+  it('an archived project degrades to the raw id (the store serves active columns)', async () => {
+    // D-383 reading 5's own oracle: the section's snapshot is the
+    // projects store's by-id — active columns only — so the
+    // DB-014/DB-015 subject family (archived rows) stays raw here.
+    const projects = useProjectsStore()
+    await projects.load()
+    const archived = mockState().projects.find((candidate) => candidate.state === 'archived')!
+    const row = (
+      await firstViolationRow([
+        {
+          invariant: 'DB-014',
+          entity_type: 'project',
+          entity_id: archived.id,
+          project_id: archived.id,
+          detail: { kind: 'archivedAtMismatch', on_active: false },
+        },
+      ])
+    ).text()
+    expect(row).toContain(`Project: ${archived.id}`)
+    expect(row).toContain(archived.id)
+    expect(row).not.toContain(archived.name)
+  })
+
+  it('a non-project entity id stays raw even when the store holds names', async () => {
+    // Reading 6's scope line: the card names project ids only; the
+    // instruction/variant/heading ids stay the identifiers they are.
+    const projects = useProjectsStore()
+    await projects.load()
+    const row = (
+      await firstViolationRow([
+        {
+          invariant: 'DB-010',
+          entity_type: 'instruction',
+          entity_id: 'instr-uuid-9',
+          project_id: null,
+          detail: null,
+        },
+      ])
+    ).text()
+    expect(row).toContain('instr-uuid-9')
+    expect(row).not.toContain('Project:')
   })
 })
 

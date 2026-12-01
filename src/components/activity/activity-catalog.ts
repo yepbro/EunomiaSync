@@ -18,17 +18,21 @@
 // update.
 //
 // The display label itself consumes the T-249 mapper
-// (`entry-label.ts` — its contract untouched): the mapper decides the
-// exclusion-removed reading (legacy T-078 rows and native
-// `exclusion.removed` rows, one label); every other row renders
-// through this module's tables. Four actions carry a parametrized
-// second form read from the row's `details` cell (LOG-001's bulk
-// "one entry with the number of changes" — `Details::Bulk`,
-// verified against the producers: `src-tauri/src/assignments.rs`
-// writes Bulk for single sets too); `settings.changed` renders the
-// entity's dotted key (D-051's designated carrier). A row whose
-// action is somehow outside the vocabulary degrades to the raw
-// string via the `unknown` message — the display never fabricates.
+// (`entry-label.ts`): the mapper decides the exclusion-removed
+// reading (legacy T-078 rows and native `exclusion.removed` rows, one
+// label); every other row renders through this module's tables. Four
+// actions carry a parametrized second form read from the row's
+// `details` cell (LOG-001's bulk "one entry with the number of
+// changes" — `Details::Bulk`, verified against the producers:
+// `src-tauri/src/assignments.rs` writes Bulk for single sets too);
+// `settings.changed` renders the entity's dotted key (D-051's
+// designated carrier). T-428 (D-383 reading 3) adds the parametrized
+// NAMED forms: a row whose entity resolves against the caller's
+// name snapshot (entity-name.ts) renders "…: {name}", superseding
+// the raw-action-only posture — the plain form survives as the
+// degradation arm. A row whose action is somehow outside the
+// vocabulary degrades to the raw string via the `unknown` message —
+// the display never fabricates.
 //
 // The `details` parser is EXTRACTION, not discrimination: the mapper
 // owns the exact one-key discrimination the D-119 literal needs;
@@ -38,6 +42,7 @@
 
 import type { ActivityEntry } from '../../bindings'
 import type { CatalogKey } from '../../i18n'
+import { entityName, type EntityNames } from './entity-name'
 import { activityEntryLabel } from './entry-label'
 
 /** The closed action vocabulary, in `Action::ALL`'s order. */
@@ -163,21 +168,58 @@ export const ACTION_LABELS = {
  * plain label). Producers verified: `assignment.changed` ALWAYS
  * carries `Details::Bulk` (the single set writes `changed: 1` —
  * `src-tauri/src/assignments.rs:298-310`), so its plain form serves
- * only the degraded no-details arm. The other three actions' plain
- * forms are REAL displays of their own producers: `project.changed`
- * without details is the update/relink row
- * (`project_update`/`project_relink`), `instruction.changed` and
- * `heading.changed` without details are the rename and re-level rows
- * (`journal_instruction`, `src-tauri/src/headings.rs`) — the count
- * forms serve the counted bulk/move producers
- * (`projects_reorder`, `items_move`, heading moves). (Round-1
- * P2-3: the record states the producer split precisely.)
+ * the degraded no-details arm. For the other three actions NO
+ * current producer reaches their plain forms directly: the rename
+ * and re-level rows journal an entity (`instruction_update` →
+ * `journal_instruction`, src-tauri/src/commands.rs:6639-6650;
+ * `heading_update`, src-tauri/src/headings.rs:605-612 and 645-653)
+ * and since T-428 (D-383 reading 3) render the NAMED form through
+ * `ACTION_ENTITY_LABELS`, while the entity-less rows of these
+ * actions are the counted bulk/move producers themselves
+ * (`projects_reorder`'s `Details::Bulk`, `items_move`, heading
+ * moves — the count forms below). The plain forms stay as the
+ * degradation arm — an absent or unresolving entity beside no bulk
+ * cell renders them (round-2 P2-2: the note states this plainly;
+ * round-1 P2-3's producer split stands for the COUNT forms).
  */
 export const ACTION_BULK_LABELS = {
   'project.changed': 'activity.action.projectsReordered',
   'instruction.changed': 'activity.action.instructionsMoved',
   'heading.changed': 'activity.action.headingMoved',
   'assignment.changed': 'activity.action.assignmentsChanged',
+} as const satisfies Partial<Record<ActivityAction, CatalogKey>>
+
+/**
+ * The parametrized NAMED form per entity-carrying action (T-428,
+ * D-383 reading 3's supersede): when the row's entity resolves
+ * through the entity-name resolver, the label names the entity —
+ * "Instruction changed: {name}" — and the plain form above survives
+ * only as the degradation arm. The table lists exactly the actions
+ * whose entity kind a store can name (D-383 reading 4): the
+ * project/instruction/variant/heading families plus
+ * `sync.project_result` (entity = project,
+ * `src-tauri/src/sync_phase4.rs:436-445`);
+ * `assignment.changed`'s kind is unresolvable, `backup.created`
+ * names a backup no store carries, the sync-run rows name a run —
+ * none is listed, all degrade to their plain forms.
+ */
+export const ACTION_ENTITY_LABELS = {
+  'project.added': 'activity.action.projectAddedNamed',
+  'project.changed': 'activity.action.projectChangedNamed',
+  'project.archived': 'activity.action.projectArchivedNamed',
+  'project.restored': 'activity.action.projectRestoredNamed',
+  'instruction.created': 'activity.action.instructionCreatedNamed',
+  'instruction.changed': 'activity.action.instructionChangedNamed',
+  'instruction.hidden': 'activity.action.instructionHiddenNamed',
+  'instruction.restored': 'activity.action.instructionRestoredNamed',
+  'variant.created': 'activity.action.variantCreatedNamed',
+  'variant.changed': 'activity.action.variantChangedNamed',
+  'variant.deleted': 'activity.action.variantDeletedNamed',
+  'variant.restored': 'activity.action.variantRestoredNamed',
+  'heading.created': 'activity.action.headingCreatedNamed',
+  'heading.changed': 'activity.action.headingChangedNamed',
+  'heading.deleted': 'activity.action.headingDeletedNamed',
+  'sync.project_result': 'activity.action.syncProjectResultNamed',
 } as const satisfies Partial<Record<ActivityAction, CatalogKey>>
 
 /** The `unknown` message key (the out-of-vocabulary degradation). */
@@ -238,15 +280,22 @@ export type ActivityRowLabel = {
 }
 
 /**
- * The row's display label (D-302 reading 4): the T-249 mapper's
- * exclusion-removed descriptor passes through with its path; the
- * raw-action variant resolves through the label tables — the
- * parametrized bulk form when the row carries a `Details::Bulk`
- * count, the dotted key for `settings.changed`, the plain form
- * otherwise, and the raw string itself for an action outside the
- * vocabulary.
+ * The row's display label (D-302 reading 4, extended by T-428):
+ * the T-249 mapper's exclusion-removed descriptor passes through with
+ * its path; the raw-action variant resolves through the label tables —
+ * the parametrized bulk form when the row carries a `Details::Bulk`
+ * count (the row's own fact, D-383 reading 4 — it outranks the name:
+ * an `items_move` row counts its moved range even though it carries
+ * an entity), the NAMED form when the row's entity resolves through
+ * the `names` snapshot (D-383 readings 2–3 — a null or empty
+ * snapshot, an absent entity, an unresolvable kind or a missing id
+ * all degrade to the plain form; nothing is fabricated), the dotted
+ * key for `settings.changed`, the plain form otherwise, and the raw
+ * string itself for an action outside the vocabulary. `names` is
+ * optional so the existing callers and tests stay honest without a
+ * snapshot: omitting it is the degraded world.
  */
-export function activityRowLabel(entry: ActivityEntry): ActivityRowLabel {
+export function activityRowLabel(entry: ActivityEntry, names?: EntityNames): ActivityRowLabel {
   const mapped = activityEntryLabel(entry)
   if (mapped.kind === 'exclusionRemoved') {
     return { key: mapped.key, params: { path: mapped.params.path } }
@@ -269,6 +318,15 @@ export function activityRowLabel(entry: ActivityEntry): ActivityRowLabel {
   const bulkKey = (ACTION_BULK_LABELS as Record<ActivityAction, CatalogKey | undefined>)[action]
   if (bulkKey !== undefined && changed !== null) {
     return { key: bulkKey, params: { count: changed } }
+  }
+  if (names !== undefined && mapped.entityType !== null && mapped.entityId !== null) {
+    const entityKey = (ACTION_ENTITY_LABELS as Record<ActivityAction, CatalogKey | undefined>)[
+      action
+    ]
+    if (entityKey !== undefined) {
+      const name = entityName(names, mapped.entityType, mapped.entityId)
+      if (name !== null) return { key: entityKey, params: { name } }
+    }
   }
   return { key: ACTION_LABELS[action], params: {} }
 }
