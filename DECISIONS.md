@@ -64212,3 +64212,106 @@ screen, applied uniformly to both alerts) accepted as sound. The
 cycle is complete: ONE commit, TWO review rounds on two different
 models, every finding dispositioned. (T-438, D-395 — the record is
 closed.)
+
+### D-399 — the owner's ruling on the "T-212" numbering collision: the issued number stays with the closed About-window card (D-326), the matrix conversion never carried a number and takes a fresh one at its card's creation, the conversion-meaning mentions stand as recorded anticipations, and the re-pointing rides the conversion card's own readings (no advance sweep) — 2026-12-01
+
+**The collision** (reported by D-344; the owner ruled it 2026-11-30,
+variant (а) with the cleanup deferred). The repo's records use
+`T-212` for TWO different cards:
+
+- **The closed About-window card.** `T-212` was ISSUED to the About
+  window's real-data card; it landed and closed as D-326 (merged
+  2026-11-29). The issued number is a fact of history — never
+  renumbered, never reused.
+- **The pending matrix conversion** ("the matrix conversion to
+  served facts") NEVER received a number. Every `T-212` written in
+  that meaning is an anticipation — composed before any conversion
+  card existed to carry one.
+
+**The counts** (rule 2: grep over this record's tree, every match
+line inspected and classified): DECISIONS.md carried 60 `T-212`
+mentions before this entry (72 with it) — 47 in the conversion
+meaning (the task brief's "~47" estimate is exact for DECISIONS.md
+alone), 11 on the About side (D-326's own record and its closure,
+the update-check `T-212`/`T-213` pairings, the card rosters, and the
+skeleton-phase/shell-wiring claims of the pre-conversion era), and 2
+inside D-344 itself (the collision report). Code and docs carry 49 more mentions: 39 conversion-meaning
+and 10 About-meaning (AboutDialog.vue, AboutDialog.spec.ts,
+about-facts.ts, AboutShowcase.vue, app-dialogs.ts:59,
+src/dev/seed/types.ts:145, src/dev/seed/index.ts:56,
+src-tauri/src/updater.rs:80 — the last the `T-212`/`T-213`
+About/update pairing; all stay truthful as-is). Repo-wide the
+conversion meaning totals 86 mentions (47 + 39).
+
+**The ruling.**
+
+1. `T-212` belongs to the closed About-window card (D-326) alone
+   and is never reused.
+2. The matrix conversion card takes a FRESH number from the task-id
+   counter at the moment of its creation; no conversion-meaning text
+   is written against `T-212` from then on.
+3. Replacing the conversion-meaning `T-212` references is an
+   obligation carried INSIDE the conversion card's readings (its
+   brief must name the re-pointing), NOT a standalone advance sweep:
+   until the card exists there is no target number to re-point to.
+4. Until that re-pointing lands, every conversion-meaning `T-212`
+   reads as "the matrix conversion card, number pending" — never as
+   the About window.
+
+**The ambiguity zones** (the reader's key; this entry edits none of
+them — the target number does not exist yet, and every listed file
+is a frozen zone of a parallel task):
+
+- DECISIONS.md: the 47 conversion-meaning mentions span the records
+  from D-218 onward (2026-11-26) — six of them sit in five records
+  older than D-305 (D-218:27833; D-259:34306 and :34329; D-266:35407;
+  D-285:39228; D-289:40149) — then the prop-seam postures (D-314's
+  header and body), the matrix family's served-identity and mapping
+  lines, the store-adoption notes, the Pending preambles (§12's
+  posture and its mirrors), and the manual-smoke follow-ups. A
+  reader meeting `T-212` in a matrix/seed/store context applies
+  reading 4 above.
+- Code and docs, conversion meaning (re-pointed by the future
+  conversion card, untouched here): src/App.vue:27, :202;
+  src/App.spec.ts:37, :466;
+  src/components/matrix/tree.ts:54, :82, :145, :151;
+  src/components/matrix/MatrixCell.vue:41, :49, :115, :247, :488;
+  src/components/matrix/MatrixCell.spec.ts:443, :499, :947, :1904,
+  :1937; src/components/matrix/MatrixTreeRows.spec.ts:773, :1086;
+  src/components/matrix/useBulkAssignFlow.ts:18;
+  src/components/matrix/useBulkAssignFlow.spec.ts:93;
+  src/components/matrix/ProjectColumnHeader.vue:143;
+  src/components/settings/AppSettingsDialog.vue:61;
+  src/components/shell/useShortcuts.ts:84; docs/manual-smoke.md —
+  14 sites (:230, :628, :729, :784, :860, :918, :1005, :1060, :1145,
+  :1162, :1183, :1189, :1266, :1381).
+
+**The T-444 note.** The first column's adoption was carved out of
+the conversion umbrella today into its own card, T-444 (the card
+accepted per the orchestrator's brief; its record pending) — the
+first column no longer waits under this ruling; the rest of the
+conversion waits for its fresh number.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 4×P3; the reviewer verified the clean tree and the
+single commit, proved the diff append-only (the only `-` line is the
+diff header), re-counted 72 = 60 + 12, verified all 39 conversion
+zone citations line-by-line and all 10 About-meaning files, traced
+the earliest conversion mentions to D-218 (2026-11-26) and the D-326
+merge commit f2e2ef5 (2026-11-29), re-ran prettier (exit 0); test
+suites not run, md-only — lint/typecheck green via the pre-commit
+hook; report .opencode/reviews/t445-r1.md). DISPOSITIONS — P2-1
+TAKEN: the zone pointer "the D-305-era records onward" was false
+(conversion mentions already sit in D-218/D-259/D-266/D-285/D-289,
+six mentions); the bullet states the true earliest boundary now.
+P2-2 TAKEN: the "~47" figure is the task brief's, not D-344's
+(D-344 carries no numeric estimate) — the source is named. P3-1
+TAKEN: the counts sentence reads "carried 60 before this entry
+(72 with it)". P3-2 DECLINED: the Cyrillic `(а)` is DECISIONS.md's
+current house practice for the owner's option markers (D-344's own
+"(а)" arm at :55290, the T-404 "variant (а)" at :56710; the
+Latin-conversion precedent at :32611 was a source file, not a
+record). P3-3 TAKEN as the softened attribution above. P3-4 TAKEN:
+the code zone list carries full paths. Fixes amended into the single
+task commit; no behavior to re-test (md-only), prettier re-run green
+after the amend. (T-445, D-399 — the record is closed.)
