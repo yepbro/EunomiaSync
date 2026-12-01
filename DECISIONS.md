@@ -64617,3 +64617,75 @@ record). P3-3 TAKEN as the softened attribution above. P3-4 TAKEN:
 the code zone list carries full paths. Fixes amended into the single
 task commit; no behavior to re-test (md-only), prettier re-run green
 after the amend. (T-445, D-399 — the record is closed.)
+
+### D-400 — T-449: AppErrorAlert's danger pair rides the theme tokens — 2026-12-01
+
+Problem: the alert card (T-143) kept its pre-palette colors — the
+frame `#b91c1c` on `.app-error` and `.copy` (the danger value D-209's
+palette replaced; the T-362 round-1 F3 follow-up), the `#fef2f2`
+field, and a hand-mixed dark pair (`#f87171` frame — coincidentally
+the dark token value — and `#2c1a1a` field) behind a raw media query.
+Hard colors do not track the tokens: a color-owner retune leaves the
+alert behind, and the media switch diverges from the data-theme
+attribute.
+
+Source: card T-449 (the F3 follow-up accepted as a flash task);
+D-209 ruling 2's follow-up note; theme.spec.ts's mirror rule ("if
+that component's palette ever changes, update the mirrors").
+
+1. **The frame is `var(--danger)`, the field the house soft-danger
+   surface**: `color-mix(in srgb, var(--danger) 10%, var(--surface))`
+   — the exact mix the op badges and the sync/scan/history error
+   surfaces already use (activity.css `.act-res--error`, sync-summary,
+   scan, history). No new tokens. The dark overrides for `.app-error`
+   and `.copy` are deleted as redundant: the tokens flip on the
+   data-theme attribute and the pre-JS media fallback, and the
+   neighbors hold no dark overrides of their own. The `.no-changes`
+   green and the `.envelope` grays are not this pair and stay as they
+   were (still media-query switched — the D-117 follow-up unchanged).
+
+2. **theme.spec.ts mirrors recompute, not re-freeze.** The alert
+   background mirror is `mixSrgb(danger, 10, surface)` computed from
+   the shipped theme.css literals the spec already parses; the helper
+   implements CSS's opaque-sRGB mixing (per-channel interpolation of
+   the gamma-encoded bytes, rounded to nearest). A token retune now
+   flows into the AA check automatically — frozen literals would have
+   silently drifted on the first retune. The envelope mirrors stay
+   literals. If the component's 10% changes, the call changes in step
+   (the site comment says so).
+
+3. **Contrast, computed with the theme.spec formula**: ink on the
+   alert field 15.25:1 light (#0f172a on the mix #fbe9e9) and
+   11.34:1 dark (#e2e8f0 on #2d2940) — both ≥ 4.5:1; the frame on its
+   field 4.39:1 / 5.05:1, on the page 4.58:1 / 6.77:1 — all ≥ 3:1
+   (WCAG 1.4.11 non-text). The visual both-theme check rides
+   automation — the token contrast pins, theme.spec's cross-check and
+   the mixSrgb vector pins; manual-smoke.md has no alert-color item
+   today (its alert step S10 pins field content, not colors), and
+   adding one is follow-up material for the owner.
+
+Verification: the grep oracle `#b91c1c|#fef2f2` over
+AppErrorAlert.vue — empty; lint, prettier, typecheck and the vitest
+suite (theme.spec's cross-check driving the new mirrors) green before
+the review; the single task commit carries the component, the spec
+mirrors and this record.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 3×P3; the reviewer re-verified all five acceptance
+criteria independently — the grep oracle, the byte-identical house
+idiom against the four neighbors, no new tokens, every contrast number
+recomputed from scratch, the mirrors in sync — and reproduced the
+mutation arithmetic 10→85 → #db4343/4.16 and #d66569/2.88, both red;
+report .opencode/reviews/t449-r1.md). DISPOSITIONS — P2-1 TAKEN:
+mixSrgb was unpinned (the file's own convention pins every
+reimplemented formula — contrast sits on WCAG reference pairs); the
+describe now pins the 50% midpoint #808080 and the two shipped mixes
+first. P3-1 DECLINED to a follow-up (the reviewer's own placement):
+binding the mirror's 10% to the component source is a source-pin the
+file does not carry for any surface yet. P3-2 TAKEN here: the record's
+visual-check sentence now states what automation covers and that no
+manual item exists (a docs/manual-smoke.md item is outside this task's
+file zone). P3-3 TAKEN: the commit carries three files. Fixes amended
+into the single task commit.
+
+(T-449, D-400 — the record is closed.)

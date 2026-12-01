@@ -248,11 +248,17 @@ const { state: copyState, copy: copyEnvelope } = useCopyFeedback(2500)
 </template>
 
 <style scoped>
+/* The danger pair rides the theme tokens (T-449, D-400): the frame is
+   --danger, the field the house soft-danger surface — the same mix the
+   op badges and the sync/scan/history error surfaces use (activity.css,
+   sync-summary.css …). Both adapt to the dark theme through the tokens
+   (the data-theme attribute and the pre-JS media fallback), so no
+   media-query override exists for them here. */
 .app-error {
-  border: 1px solid #b91c1c;
+  border: 1px solid var(--danger);
   border-left-width: 4px;
   border-radius: 8px;
-  background: #fef2f2;
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
   padding: 0.75rem 1rem;
   text-align: left;
   max-width: 60ch;
@@ -321,7 +327,7 @@ const { state: copyState, copy: copyEnvelope } = useCopyFeedback(2500)
 .copy {
   min-height: 24px;
   padding: 0.25rem 0.75rem;
-  border: 1px solid #b91c1c;
+  border: 1px solid var(--danger);
   border-radius: 6px;
   background: transparent;
   color: inherit;
@@ -348,21 +354,12 @@ const { state: copyState, copy: copyEnvelope } = useCopyFeedback(2500)
 }
 
 @media (prefers-color-scheme: dark) {
-  .app-error {
-    border-color: #f87171;
-    background: #2c1a1a;
-  }
-
   .no-changes {
     color: #4ade80;
   }
 
   .envelope {
     background: #1f1f1f;
-  }
-
-  .copy {
-    border-color: #f87171;
   }
 }
 </style>
