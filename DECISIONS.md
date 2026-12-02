@@ -68349,3 +68349,123 @@ audit, report `.opencode/review-r1.md`). Disposition:
   byte-identical restore), proving the amended tree still
   falsifies. The full check chain was re-run green on the amended
   tree.
+
+### D-429 — T-492: the kill battery's sixth row parks on the rename→verify window (D-411's point gets its crash test), and new pause points now require positional window pins — 2026-12-02
+
+**Source.** Card T-492 (the kill-battery extension of NFR-024;
+D-411's own closing note: "the harness drives no Replaced park —
+its site map is unchanged").
+
+**Problem.** D-411 landed [`PausePoint::Replaced`] with its kill
+harness decode arm (`"pause:replaced"`, the round-1 P3 fix), but no
+kill test parks there: five rows cover the step windows, none the
+rename→verify seam. The window's REFUSAL halves are pinned
+in-process (tests/fault_injection.rs, T-466 — the entry-swap and
+external-write verify failures), but the CRASH half — the class
+§15.1's "force-killing the process inside a write" row drives —
+never ran for this window: nothing demonstrated D-411's disk
+contract under a real process death ("a kill there leaves the new
+bytes unverified, the next sync converges").
+
+**Solution.** The sixth kill row
+(`a_kill_between_the_replace_rename_and_the_verify_read_leaves_the_new_bytes_unverified_and_the_next_sync_converges`)
+parks through the EXISTING decode arm — the harness itself is
+unchanged (spawn_kill_child, the gated arm, kill_and_reap: no new
+machinery, per the card's scope). The fixture is the T-F2 shape one
+step later: one scheme-A project over hand-written old bytes (the
+OLD side of §9.5's old-or-new invariant, spelled in the test), the
+first sync's build the NEW side; the park sits exactly between the
+flip and its verification. The contract's oracle chain: the target
+holds the new content whole (OUT-007/008) with no staging file (the
+rename consumed it); phase 2's backup of the old bytes is committed
+work (§10's remedy for the unverified state); the write never
+returned, so the corpse row stays `running` with the project
+`not_started` and no stamp (OUT-020 — the unverified write claims
+nothing); the startup-shaped marking takes it to `interrupted`
+(D-147's NULL `error_code`, D-244's journal pin riding the helper);
+MAIN-027's overall time stays empty; and the convergence epilogue:
+the next sync answers `unchanged` — phase 1's own ALG-033 comparison
+(`sync.skip_identical`, on by the spec's default) decides, never the
+crash's unverified write — then stamps (phase 4 step 1) and moves
+the overall time with its own finish.
+
+**The codified rule (the card's third clause).** A NEW pause point
+lands with POSITIONAL WINDOW PINS: assertions read at the moment of
+the park that discriminate the window from its EARLIER neighbors —
+which side of the old-or-new invariant the target holds, whether
+the staging file is present or consumed. This codifies D-411's
+practice (T-466's integration tests pinned the position at the fs
+level; this row does it at the kill level): a window whose park pins
+nothing positional is indistinguishable from the earlier one — a
+substituted park would redden only the handshake or nothing at all.
+The pins here discriminate both earlier neighbors: staging-settled
+leaves the target OLD with exactly one debris; the write-entry seam
+leaves the target OLD with no debris; only Replaced holds the new
+build with the staging file consumed. The LATER edge is an honest
+limit, not a gap the pins can close: a park moved one step PAST the
+verify re-read (the after-write seam's position) is observationally
+identical at the crash level — the new bytes whole, the row
+unwritten — so that far edge stays with the in-process suite that
+acts INSIDE the park (tests/fault_injection.rs, T-466); the kill
+row's side pin is the earlier edge's oracle, spelled on the raw
+bytes so the substitution reddens naming the flip.
+
+**Tests.** The row above; the module docs' "What pins what" table,
+park-site catalogue, and the NFR-024 scoping paragraph carry it
+(rule 11 — the four step windows sentence now names the write
+window's two parks).
+
+**Mutations (rule 4, snapshot copy/restore, byte-identical after).**
+M1 — the park substituted to the neighboring staging-settled window:
+RED at the position pin (the raw-bytes side assert_ne! names the
+flip — "the parked target is past the rename"; before the round-1
+P3-2 fix the red surfaced as the split's marker-shape panic, one
+diagnostic step removed from the fact); M2 — the kill removed (the
+child self-releases at the park ceiling, the run completes and its
+write verifies): RED at the corpse pin (the row answers `success`,
+not `running` — the unverified branch lost); M3 — phase 4's
+unchanged-stamping handed `record_last_synced` an empty hash (the
+round-2 P3's pin, production mutated throwaway): RED at the stamp's
+hash half (`Some("")` vs the run's frozen fingerprint). All reverted
+byte-identical; the battery 6/6 green after.
+
+**Checks (synchronous, `CARGO_BUILD_JOBS=2`, exit codes gated):**
+`cargo fmt --all -- --check` exit 0; `cargo clippy --workspace
+--all-targets -- -D warnings` exit 0; `cargo nextest run
+--no-fail-fast --test-threads=4` exit 0 (2320, the new row
+included); `cargo test --doc --workspace` exit 0 (D-195);
+`cargo deny check` exit 0; `pnpm run format:check` exit 0
+(DECISIONS.md is prettier-checked in CI).
+
+**Review round 1** (`deepseek-v4.1-flash`, report
+`.opencode/review-r1.md` — APPROVED; 0xP0, 0xP1, 0xP2, 3xP3). The
+reviewer verified the decode arm pre-exists in the parent commit,
+the pause site sits between §9.5 step 5's dir sync and step 6's
+read-back (atomic.rs:738), re-ran fmt/clippy/the battery (6/6) and
+prettier, and audited the row against the card's three clauses.
+Dispositions: P3-1 (the NFR-024 scoping paragraph's head clause
+dangled after the two-parks insertion) TAKEN — the sentence
+restructured; P3-2 (M1's red surfaced as the split's marker-shape
+panic, one step removed from the position fact) TAKEN — an explicit
+raw-bytes side pin (`assert_ne!` on `OLD_BYTES`) now reddens first
+and names the flip, re-demonstrated under the M1 substitution; P3-3
+(the codified rule overstated: the LATER neighbor, the after-write
+seam, is observationally identical at the crash level) TAKEN — the
+rule and the test comment now scope the pins to the EARLIER
+windows and name the far edge's owner (the in-process suite that
+acts inside the park).
+
+**Review round 2** (`hy4-flash`, report `.opencode/review-r2.md` —
+APPROVED; 0xP0, 0xP1, 0xP2, 1xP3). The reviewer re-verified the
+arm's pre-existence in the parent commit, the pause site between
+§9.5 step 5 and step 6 (atomic.rs), the spec clauses (ALG-033,
+DB-024, OUT-007/008, OUT-020, MAIN-027), re-ran the whole check
+chain (all exit 0; the battery 6/6, 2320 total) and audited the
+row. Disposition: P3-1 (the convergence epilogue pinned only the
+`last_synced_at` half of the phase-4 step 1 stamp — a regression
+writing only the timestamp would stay green; the suite's sibling
+epilogues share the posture) TAKEN — the epilogue now also pins the
+hash half against the converging run's own frozen DB-020 fingerprint
+(the phase-4 suite's oracle shape, `frozen_fingerprint`), with M3
+demonstrating the red; the sibling epilogues' shared `.0`-only
+posture is a follow-up, not this row's change.

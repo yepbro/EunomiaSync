@@ -43,9 +43,13 @@
 //!   `rename` (T-F2's window); [`PausePoint::WriteEntry`] at the seam
 //!   between the backup phase and the write (§15.1's "between
 //!   phases") and — gated on a later project's target — between two
-//!   projects' writes (T-F3's window). The pause state is
-//!   THREAD-LOCAL, and phase 3 runs every write on the blocking
-//!   pool, so the arm happens inside the `write` seam's closure — on
+//!   projects' writes (T-F3's window); [`PausePoint::Replaced`] after
+//!   the replace rename and its folder-entry sync, before the verify
+//!   re-read (§9.5 steps 4–6, D-411's rename→verify window — the
+//!   old-or-new invariant already flipped to the new side). The pause
+//!   state is THREAD-LOCAL, and phase 3 runs every write on the
+//!   blocking pool, so the arm happens inside the `write` seam's
+//!   closure — on
 //!   the very thread that runs the production §9.5 operation —
 //!   gated on the resolved target path (one arm per matching write;
 //!   the closure's thread is whichever the pool chose, so
@@ -80,6 +84,7 @@
 //! | test | spec clauses |
 //! | ---- | ------------- |
 //! | `a_kill_after_the_temp_file_is_written_before_the_rename_leaves_the_original_intact_and_the_next_sync_deletes_the_temp_file` | T-F2, NFR-024, OUT-007/008 ("Killing the process during a write does not leave a partly written file"), §9.5 steps 2–4/7, §9.4 phase 1 step 7 (D-088), §9.4 "recovery after a crash", ERR-002 |
+//! | `a_kill_between_the_replace_rename_and_the_verify_read_leaves_the_new_bytes_unverified_and_the_next_sync_converges` | NFR-024 ("inside a write"), §9.5 steps 4–6 (D-411's rename→verify window: the new bytes whole, unverified), OUT-007/008, §9.4 "recovery after a crash", ALG-033/§10's idempotence (the convergence epilogue), OUT-020, MAIN-027 |
 //! | `a_kill_between_writing_project_1_and_project_2_keeps_project_1s_current_stamp_and_marks_the_run_interrupted` | T-F3, NFR-024, §9.4 phase 3 steps 1–2 (OUT-020's right-away stamp), §9.4 "recovery after a crash" (the `interrupted` marking, no project row touched), D-147's NULL `error_code` ruling, MAIN-027 (§9.4 phase 4 step 4) |
 //! | `a_kill_between_the_backup_phase_and_the_write_touches_no_target_file` | NFR-024 ("for each step of pipeline phases 2–3"), §15.1's "between phases", §9.4 phase 2 step 1 (the backups are committed work), OUT-007 (the §9.5 write — phase 3 step 1 — is the first thing that touches a target; phase 2 only copies), §9.4 "recovery after a crash", ERR-002 |
 //! | `a_kill_between_the_backup_copy_and_its_record_touches_no_target_file` | NFR-024, §9.4 phase 2 step 1 (the copy, the check, the record — one step, killed between its copy and record halves), OUT-007 (phase 2 only copies; the write is phase 3's), §9.4 "recovery after a crash" |
@@ -94,20 +99,24 @@
 //! project), and phase 3 step 2 (the right-away verdict/stamp
 //! transaction). The error-handling steps (phase 2 step 2, phase 3
 //! step 3) are failure paths, not kill targets. All four kill-relevant
-//! step windows are covered, each by its own park site: INSIDE phase
-//! 2 step 1 ([`ParkSite::AfterBackup`] — after the copy landed,
-//! before phase 2's ONE record transaction), the phase 2→3 boundary
-//! and between projects ([`ParkSite::PausePoint`] with
-//! `WriteEntry`), inside the §9.5 write ([`PausePoint`] with
-//! `StagingSettled`, T-F2), and phase 3's step 1→2 boundary
-//! ([`ParkSite::AfterWrite`] — the file wholly written, before the
-//! verdict/stamp transaction). The two park-site kinds are the two
-//! §15.1 injection surfaces: the fs pause points (D-101's catalogue)
-//! for the windows INSIDE an `fs` operation, and the seam closures'
-//! own parks (T-127/T-128's app-layer injector pattern) for the
-//! boundaries BETWEEN a seam's production call and the phase's next
-//! transaction — the round-1 review's P0, resolved by covering the
-//! step windows the pause catalogue alone could not reach.
+//! step windows are covered: the backup park INSIDE phase 2 step 1
+//! ([`ParkSite::AfterBackup`] — after the copy landed, before
+//! phase 2's ONE record transaction), the phase 2→3 boundary and
+//! between projects ([`ParkSite::PausePoint`] with `WriteEntry`),
+//! phase 3 step 1's write window by TWO parks — inside the §9.5
+//! write before the rename ([`PausePoint`] with `StagingSettled`,
+//! T-F2) and between its replace rename and the verify re-read
+//! ([`PausePoint`] with `Replaced`, D-411 — the point where the
+//! old-or-new invariant has already flipped) — and phase 3's step
+//! 1→2 boundary ([`ParkSite::AfterWrite`] — the file wholly
+//! written, before the verdict/stamp transaction). The two park-site
+//! kinds are the two §15.1 injection surfaces: the fs pause points
+//! (D-101's catalogue) for the windows INSIDE an `fs` operation, and
+//! the seam closures' own parks (T-127/T-128's app-layer injector
+//! pattern) for the boundaries BETWEEN a seam's production call and
+//! the phase's next transaction — the round-1 review's P0, resolved
+//! by covering the step windows the pause catalogue alone could not
+//! reach.
 //!
 //! The one honest boundary left is positional, not step-level: a kill
 //! in the MIDDLE of the copy's byte stream (rather than after it
@@ -281,7 +290,11 @@ const CHILD_MARKER: &str = "EUNOMIA_SYNC_KILL_CHILD_MARKER";
 ///   after the staging file is settled, before the rename);
 ///   `WriteEntry` is the backup-phase→write seam (§15.1's "between
 ///   phases") and — gated on a later project — T-F3's
-///   between-projects window.
+///   between-projects window; `Replaced` is the rename→verify seam
+///   inside §9.5's write (after the replace rename and its
+///   folder-entry sync, before the verify re-read — D-411's point,
+///   where the old-or-new invariant has already flipped to the new
+///   side).
 /// - [`ParkSite::AfterWrite`] parks the write seam's closure AFTER
 ///   the production §9.5 call returned Ok (the file wholly written
 ///   and renamed) and BEFORE phase 3's verdict/stamp transaction
@@ -1107,6 +1120,27 @@ fn run_project_statuses(world: &World, run_id: &str) -> Vec<&'static str> {
     rows.iter().map(|row| row.status.as_str()).collect()
 }
 
+/// The run's frozen DB-020 fingerprint for one project — phase 0's
+/// `sync_run_projects.build_hash` cell. The stamping oracle's other
+/// half: the `unchanged` project's `last_synced_hash` must land
+/// exactly this value (the phase-4 suite's own shape — the run's
+/// frozen input, not a recomputed hash; the formula's own
+/// correctness is phase 0/1's suite's pin).
+fn frozen_fingerprint(world: &World, run_id: &str, index: usize) -> Option<String> {
+    let database = database_of(world);
+    let project_id = world.project(index).id.clone();
+    let run_id = run_id.to_owned();
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        tx.query_row(
+            "SELECT build_hash FROM sync_run_projects WHERE sync_run_id = ?1 AND project_id = ?2",
+            rusqlite::params![run_id, project_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .map_err(sqlite_error_to_app_error)
+    }))
+    .expect("reading the run's frozen fingerprint must work")
+}
+
 /// MAIN-027's overall time: the `finished_at` of the last `success`
 /// run — the read the panel serves between runs.
 fn last_success(world: &World) -> Option<String> {
@@ -1389,6 +1423,211 @@ fn a_kill_after_the_temp_file_is_written_before_the_rename_leaves_the_original_i
         "the next sync writes what the crash interrupted"
     );
     assert_marker_shape(&marker_line, "the written target's marker");
+}
+
+#[test]
+fn a_kill_between_the_replace_rename_and_the_verify_read_leaves_the_new_bytes_unverified_and_the_next_sync_converges()
+ {
+    // The rename→verify window of §9.5 — D-411's pause point
+    // ([`PausePoint::Replaced`]): the replace rename (step 4) has
+    // landed and the folder entry is durable (step 5), the verify
+    // re-read (step 6) has not run — the old-or-new invariant has
+    // already flipped to the NEW side, so a kill here leaves the new
+    // bytes on disk UNVERIFIED. D-411's contract: "a kill there
+    // leaves the new bytes unverified, the next sync converges". The
+    // window's refusal halves (the entry-swap and external-write
+    // verify failures) are the integration suite's pins
+    // (tests/fault_injection.rs, T-466); this row is the crash half —
+    // the class §15.1's "force-killing the process inside a write"
+    // drives, which no in-process test can: the process must die
+    // inside the window.
+    if running_as_kill_child() {
+        run_child_role();
+    }
+    const SELF: &str = "a_kill_between_the_replace_rename_and_the_verify_read_leaves_the_new_bytes_unverified_and_the_next_sync_converges";
+
+    // The world: one scheme-A project whose target exists with
+    // hand-written bytes — the OLD side of §9.5's old-or-new
+    // invariant, an oracle spelled here. The first sync's build
+    // ([`BODY`]) is the NEW side; the parked window sits exactly
+    // between the flip and its verification.
+    let mut world = build(1);
+    const OLD_BYTES: &[u8] = b"Hand-written notes.\nKept by the crash.\n";
+    write(&world.project(0).target, OLD_BYTES);
+    seed_standard_library(&world);
+    go_live(
+        &world.app,
+        world.bus.take().expect("a world goes live exactly once"),
+    );
+
+    // The child: the real command, parked after the replace rename
+    // landed, before the verify re-read — through the decode arm
+    // T-466 landed ("pause:replaced"); the harness itself is
+    // unchanged.
+    let marker = world.data_root().join("kill-parked.marker");
+    let mut child = ReapOnDrop(spawn_kill_child(&ChildSpec {
+        test: self_test_path(SELF),
+        data_root: world.data_root().to_path_buf(),
+        site: ParkSite::PausePoint {
+            point: PausePoint::Replaced,
+            target: world.project(0).target.clone(),
+        },
+        marker: marker.clone(),
+    }));
+    wait_for_park(&mut child, &marker);
+
+    // The window's POSITION pins, read while the child is parked
+    // (the T-466 discipline): they discriminate this window from its
+    // EARLIER neighbors — a park one step earlier (T-F2's
+    // [`PausePoint::StagingSettled`]) leaves the target OLD and
+    // exactly one staging debris file, and the write-entry seam
+    // ([`PausePoint::WriteEntry`]) leaves the target OLD with no
+    // debris. Only here is the target already the new build with the
+    // staging file consumed by the rename. (The LATER neighbor — the
+    // after-write seam, one step past the verify — is observationally
+    // identical at the crash level: the new bytes whole, the row
+    // unwritten. That far edge is the in-process suite's to pin — the
+    // one that acts inside the park, tests/fault_injection.rs.)
+    let parked = read(&world.project(0).target);
+    // The side of the old-or-new invariant, pinned on the RAW bytes
+    // before the split: a substituted park reddens HERE, naming the
+    // flip — not a marker-shape panic downstream.
+    assert_ne!(
+        parked, OLD_BYTES,
+        "the parked target is past the rename: the old-or-new invariant has flipped"
+    );
+    let (parked_body, parked_marker) = split_whole_file(&parked, "the parked target");
+    assert_eq!(
+        parked_body, BODY,
+        "the rename has happened: the parked target already holds the new build"
+    );
+    assert_marker_shape(&parked_marker, "the parked target's marker");
+    assert_eq!(
+        entries_of(&world.project(0).root),
+        [".git", "AGENTS.md"],
+        "the rename consumed the staging file: no debris at the park"
+    );
+
+    kill_and_reap(&mut child);
+
+    // NFR-024's file-integrity check on the crash state: the target
+    // still holds the NEW content whole (OUT-007/008: no partly
+    // written file — the kill changed nothing on disk), and no
+    // staging debris exists.
+    let (managed, marker_line) =
+        split_whole_file(&read(&world.project(0).target), "the written target");
+    assert_eq!(
+        managed, BODY,
+        "D-411: the new content is whole on disk, unverified"
+    );
+    assert_marker_shape(&marker_line, "the written target's marker");
+    assert_eq!(
+        entries_of(&world.project(0).root),
+        [".git", "AGENTS.md"],
+        "no staging file: the rename consumed it before the kill"
+    );
+    // §10's remedy for the unverified state: phase 2's backup of the
+    // OLD bytes is committed work — the pre-write state stays
+    // recoverable by hand.
+    assert_eq!(
+        backup_bytes(&world, 0),
+        [OLD_BYTES],
+        "phase 2 step 1: the backup of the old bytes is committed work"
+    );
+
+    // The crash state: the write never returned, so §9.5 step 6's
+    // verify never ran and phase 3's verdict/stamp transaction (step
+    // 2) was never reached — the unverified write claims nothing.
+    // The corpse row is the shared shape; the project row stays
+    // `not_started` and the stamps stay empty (this was the first
+    // sync, so OUT-020's unstamped state is the honest one).
+    let (run_id, status, started_at, finished_at, error_code) = newest_run_row(&world);
+    assert_eq!(status, "running", "the killed run's row is the corpse");
+    assert!(finished_at.is_none(), "a corpse row has no finish stamp");
+    assert_eq!(
+        error_code, None,
+        "D-147: a process death is nobody's recorded decision"
+    );
+    assert_eq!(
+        run_project_statuses(&world, &run_id),
+        ["not_started"],
+        "the verdict transaction never ran: the row claims nothing was written"
+    );
+    assert_eq!(
+        stamps(&world, 0),
+        (None, None),
+        "OUT-020: the unverified write stamps nothing"
+    );
+
+    // The startup marking — the next process's recovery, driven the
+    // way production drives it (the shared shape; D-244's journal
+    // pin rides the helper).
+    let recovery_stamp = mark_interrupted_runs_the_way_startup_does(&world);
+    let (_, status, run_started, finished_at, error_code) = newest_run_row(&world);
+    assert_eq!(
+        status, "interrupted",
+        "§9.4: the corpse is marked `interrupted`"
+    );
+    assert_eq!(
+        run_started, started_at,
+        "the marking touches no row but the status and the finish stamp"
+    );
+    assert_eq!(
+        error_code, None,
+        "D-147: the interrupted row names no §10 code"
+    );
+    assert_eq!(
+        finished_at.as_deref(),
+        Some(recovery_stamp.as_str()),
+        "D-147: the recovery moment is the row's `finished_at`"
+    );
+    // MAIN-027: an interrupted run is no successful sync — the
+    // overall time is still empty (no run ever completed).
+    assert_eq!(
+        last_success(&world),
+        None,
+        "the interrupted run does not move the overall time (§9.4 phase 4 step 4)"
+    );
+
+    // The convergence epilogue (D-411's second half): the next sync
+    // is a normal, successful one that answers `unchanged` — phase
+    // 1's ALG-033 comparison (§9.4 phase 1 step 5, on by the spec's
+    // default `sync.skip_identical`) finds the file already matching,
+    // so the next sync trusts its own comparison, never the crash's
+    // unverified write, and rewrites nothing. The stamp lands (phase
+    // 4 step 1 stamps the `unchanged`), and the overall time moves
+    // with this run's own finish.
+    let second = run_sync(&world);
+    assert_eq!(
+        second.verdict, "success",
+        "§10: a sync after a crash is safe to run again"
+    );
+    assert_eq!(
+        statuses(&second),
+        ["unchanged"],
+        "ALG-033: the file the crash left converges without a rewrite"
+    );
+    assert_stamped(
+        second.started_at.as_str(),
+        stamps(&world, 0).0.as_deref(),
+        "the unchanged project, stamped by the run after the crash",
+    );
+    // The stamp's HASH half (§9.4 phase 4 step 1 with DB-024: BOTH
+    // cells land): the converging run's own frozen fingerprint is
+    // what `last_synced_hash` stores — the phase-4 suite's oracle
+    // shape (the round-2 review's P3: the epilogue pinned only the
+    // time half before).
+    let (second_run_id, _, _, _, _) = newest_run_row(&world);
+    assert_eq!(
+        stamps(&world, 0).1.as_deref(),
+        frozen_fingerprint(&world, &second_run_id, 0).as_deref(),
+        "phase 4 step 1: the unchanged stamp carries the run's frozen DB-020 fingerprint"
+    );
+    assert_eq!(
+        last_success(&world),
+        second.finished_at,
+        "the converging run owns the overall time (§9.4 phase 4 step 4)"
+    );
 }
 
 #[test]
