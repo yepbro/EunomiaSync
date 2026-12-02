@@ -256,6 +256,13 @@
   overflow-wrap: anywhere;
 }
 
+/* The Load-more pager (T-458, the D-376 adoption): under the
+   truncation notice — the ghost button idiom, the Activity window's
+   .act-more posture (left-aligned with the state lines) */
+.ps-backups-more {
+  margin: 8px 0 0;
+}
+
 /* Danger zone (PRJ-013…018: archive with type-to-confirm) */
 .ps-danger {
   display: flex;

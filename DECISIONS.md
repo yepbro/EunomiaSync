@@ -65696,6 +65696,122 @@ Follow-up for the board: reword the two violation-catalog comments to the
 five-kind truth (drop the count/line-range form, point at the producer),
 or fold into the next task that touches those files.
 
+### D-405 — T-458: the settings Backups tab adopts the D-376 Load-more pattern verbatim — the served-count offset appends `backups_list` pages under the tab's one generation gate, with two recorded simplifications: no `stale` flag (no filters, no re-fetch) and no terminal all-shown sentence (the flash card's locale freeze) — 2026-12-01
+
+Problem: the Backups tab (SettingsBackupsTab.vue, the projects
+folder — the T-164 card's own location) loaded one `backups_list`
+page and showed the "newest N of M" notice with no way past it — the
+D-376 pattern (T-427, the Activity window) had no adoption here. The
+owner's triage ruled the flash adoption: the pattern verbatim, the
+simpler gate spelled out in advance.
+
+Readings (rule 1):
+
+1. **The gate is the D-376 form verbatim; its T-427 pins are not.**
+   The tab's ONE counter serves both fetch kinds (`fetchPage`,
+   `loadMore`) through `supersede()`, which clears BOTH in-flight
+   flags at the bump — a superseded flight's gen-guarded `finally`
+   could never clear its own flag (D-376 reading 1's round-1 P1
+   lesson) — and installs are gen-guarded. But the tab has no filters
+   and no re-fetch path: the mount page and the pager never race on
+   one instance (the button exists only over a settled read), so no
+   supersession is reachable and the T-427 gate pins (the
+   filter-change discard, the supersession recovery) have no
+   counterpart — the spec says so explicitly instead of faking one.
+
+2. **No `stale` flag: D-376 reading 6's unreachable half.** Staleness
+   (a served view no longer answering the current query) requires a
+   re-fetch trigger this tab does not have. The reachable posture is
+   kept exactly: a refused MOUNT leaves `total` at 0 and claims
+   nothing; a refused PAGER leaves the counts of the last GOOD
+   install standing — the notice and the retry-enabled button stay
+   over the refusal (D-376 reading 4's posture verbatim).
+
+3. **`truncated` narrows to `total > rows.length`, no loading/failure
+   guards.** The counts are only ever a good install's (the gate
+   installs nothing else), so the guards would be dead letters; the
+   one fact derives both the notice and the button (D-376 reading 4's
+   "the button rides the same fact"). The pager query adds ONLY the
+   offset — the wire's default limit stays the wire's (D-308 reading
+   2; T-427 pinned its client-known `ACTIVITY_PAGE_LIMIT`, this tab
+   deliberately has no client-side constant).
+
+4. **No terminal all-shown sentence — the recorded deviation.**
+   D-376 reading 4's round-1 P2 amendment keeps the Activity window's
+   polite region mounted across the paged session, switching its text
+   to `activity.allShown` on the terminal install. This tab's notice
+   form stays `backupsTruncated` (the card's "notice form remains")
+   and the pair leaves together when `total` fits the served rows:
+   the all-shown sentence would be a NEW locale key, and the flash
+   card bans new keys (the button reuses `activity.loadMore` across
+   namespaces — the card's own sanction; the merged catalog is one
+   key space, D-207's split is per-file, not per-component). The
+   middle appends still announce through the region's text update;
+   only the terminal announcement is absent — a follow-up card that
+   adds `projects.settings.backupsAllShown` can land the D-376
+   `paged` split here verbatim.
+
+Tests: +6 in SettingsBackupsTab.spec.ts (the pager describe; the
+one-per-test worlds are the builder's own arithmetic — it PUSHES rows
+and the mock state resets only per test), plus
+the 51-row truncation pin extended with the button facts (present,
+enabled, the reused label), and the round-1 P2-1 fix's paged
+boundary pin (the interactive-set scan over a truncated page: 50
+saves + the pager, no restore-family name). The battery mirrors the
+T-427 family per
+pin: the append at the served-count offset with the order boundary
+pinned on the Run cells (`run-new-56 | run-new-55`) and the
+shown-of-total notice update (the 110-row world: 50 → 100, the pager
+call's keys exactly `['project_id', 'offset']`, offset 50), the last
+page removing the button beside an exactly-served world that never
+shows it (drain to 110), the refused pager's §7.10 envelope in the
+panel with the served view kept and the retry succeeding (the stale
+error cleared by the retry click), the non-envelope pager rejection
+presenting no region while the retry still stands, and the in-flight
+rest (the gated flight's disabled button) with the double-click race
+probe (two raw clicks in one turn, ONE send — the handler's
+`loadingMore` guard is the layer the DOM cannot be). The mock's own
+`backupsList` offset slicing (newest-first, D-122) is the wire
+oracle; no mock file touched (the T-448 freeze holds).
+
+Mutations (rule 4; cp-snapshot/restore, the D-381 lesson — never
+`git checkout --` over unsaved work): the append install replaced
+with the whole-page install → FIVE pins red (the append/notice, the
+drain, the refused retry, the non-envelope retry, the in-flight
+boundary); the pager offset pinned to 0 → THREE pins red (the
+offset/keys pin, the order boundary, the drain); the `loadingMore`
+guard dropped → the race pin red exactly (two sends in one turn);
+the review round's boundary probe — a restore-family word on the
+pager's name → the paged boundary pin red (performed once, the
+scanner's coverage proof). The first full-battery run also caught a
+real battery bug (not an implementation one): the drain test staged
+TWO worlds in one test and the builder's push summed them (156 ≠
+110, the drain bound exhausted) — the worlds split per test, the
+spec's own comment now names the arithmetic.
+
+Checks: `pnpm run lint` exit 0 (the 3 MatrixCell.vue warnings
+pre-existing, outside the zone), `pnpm run format:check` exit 0
+(after one prettier pass on the spec), `pnpm run typecheck` exit 0 —
+each re-run green after the review fixes. `pnpm run test` (default
+workers): 2659/2664 — the battery bug above plus four load-flake
+timeouts outside the zone (the D-319/D-393 class; the rebooted
+machine); the `pnpm vitest run --maxWorkers=2` rerun: 2663/2665, the
+zone fully green, two MatrixGrid timeouts left — that spec isolated
+answers 76/76 green (near-bound UI tests, the load-flake verdict,
+the file untouched — T-444's territory). The tab's own spec:
+23/23 green standalone.
+
+Review round 1. opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 1×P3 (report .opencode/reviews/t458-r1.md; the
+reviewer diff-compared the form against `ba60cac` line-by-line,
+re-derived the falsifiability by reading, and confirmed the two
+simplifications honestly recorded). Dispositions: P2-1 TAKEN (the
+stale P1-boundary claim reworded — the surface is now "the save
+buttons plus the Load-more pager" — and the paged-world boundary pin
+landed; the mutation probe covered the scanner). P3-1 TAKEN (this
+record now carries the mutation log and the checks paragraph). No
+declined findings. Fixes amended into the single task commit.
+
 ### D-407 — T-448: the mock `syncRun` streams the `sync://progress` mirror — D-202's honest boundary retired, the arrival shape carried by the live-window yield, and the frozen consumer docs left stale for their owner — 2026-12-01
 
 Problem: D-202's recorded mock-side boundary — `mockEvents.syncProgress`

@@ -5,18 +5,27 @@
 // column with a visually-hidden header label; the icon button's
 // tooltip names the file and the backup date (BKP-012's tooltip
 // fact). The rows are the tab's OWN facts (D-308 reading 1, the
-// D-302 posture): the tab fetches one page of the opened project's
+// D-302 posture): the tab opens on one page of the opened project's
 // history through the paged `backups_list` (T-380/D-287's
-// `{rows, total}`) on mount — one fetch per opening (the dialog is
-// mount-on-demand, T-149) at the wire's default window (the query is
-// exactly `{ project_id }`: D-287's 50-row default at offset 0 is the
-// wire's considered page; the truncation notice keeps the claim
-// honest when `total` exceeds it, reading 2). No store slice: the
-// page is window-local state with no second consumer. No generation
-// gate either: the tab has ONE fetch per mount and no re-entry path
-// (the Activity window's gate guards its filter re-fetches; this tab
-// re-fetches by remounting) — an answer landing after the dialog
-// closed writes refs that die with the unmounted instance, silently.
+// `{rows, total}`) on mount — the dialog is mount-on-demand (T-149),
+// the query exactly `{ project_id }`: D-287's 50-row default at
+// offset 0 is the wire's considered page (no client-side constant to
+// drift), and the truncation notice keeps the claim honest when
+// `total` exceeds it, reading 2. The Load-more pager (T-458, the
+// D-376 adoption) fetches the NEXT page at the served count and
+// appends it in the wire's order under the tab's ONE generation gate:
+// the gate is the Activity window's form (D-376 reading 1) — every
+// fetch bumps one counter through `supersede`, the bump drops BOTH
+// in-flight flags, and a gen-guarded install writes nothing stale; a
+// reopen creates fresh refs and a fresh counter, so an answer landing
+// after the dialog closed writes refs that die with the unmounted
+// instance, silently. The tab has no filters and no re-fetch path, so
+// the gate has no supersession trigger here and no `stale` flag
+// (D-376 reading 6's reachable half only: the counts are the last
+// GOOD install's — a refused mount leaves `total` at 0 and claims
+// nothing, a refused pager leaves the served view live with the retry
+// standing). No store slice: the page is window-local state with no
+// second consumer.
 //
 // The states are the house posture (reading 6): while loading the tab
 // claims nothing (the hint line only); a successful zero page shows
@@ -30,10 +39,12 @@
 // RESTORE FROM THE UI IS P1 AND IS NOT BUILT (reading 7): the
 // boundary is the ABSENCE OF CONTROLS — no restore, diff or rollback
 // affordance exists here: the tab's interactive surface is exactly
-// the save buttons (pinned by the boundary test over the
-// interactive-element set, not a raw text scan). The standing hint
-// copy below the table NAMES restore as a later stage — that is the
-// mock-up's own sentence, copy rather than an affordance.
+// the save buttons plus the Load-more pager (T-458, the D-376
+// adoption — a paging control, not a restore affordance; pinned by
+// the boundary test over the interactive-element set in BOTH worlds,
+// the small and the paged one, not a raw text scan). The standing
+// hint copy below the table NAMES restore as a later stage — that is
+// the mock-up's own sentence, copy rather than an affordance.
 //
 // THE SAVE ACTION IS LIVE (T-354, BKP-012, D-313): each row's button
 // calls `backup_save` with the row's id — the OS save dialog opens
@@ -73,6 +84,11 @@ const rows = ref<readonly BackupRowView[]>([])
 const total = ref(0)
 /** A fetch is in flight (or not yet settled on this mount). */
 const loading = ref(true)
+/** A pager fetch is in flight (the Load-more button's disabled
+ * state). Mutually exclusive with `loading` by construction: every
+ * fetch starts at `supersede`, which clears BOTH flags first, and
+ * then raises only its own. */
+const loadingMore = ref(false)
 /** The read's §7.10 envelope, when the contract held; null renders
  * nothing (a non-envelope rejection is a wiring bug). */
 const loadError = ref<AppErrorWire | null>(null)
@@ -80,7 +96,28 @@ const loadError = ref<AppErrorWire | null>(null)
  * never renders over a failed read (the loadFailed split). */
 const loadFailed = ref(false)
 
+// The tab's ONE generation counter (T-458, the D-376 adoption
+// reading 1): every fetch of either kind bumps it through
+// `supersede`, and the bump kills every in-flight fetch of this
+// instance — so BOTH in-flight flags drop with it (a superseded
+// flight's own `finally` is gen-guarded and would never clear its
+// flag), and each flight raises its own flag AFTER the clear. On this
+// tab the counter has no supersession trigger (no filters, no
+// re-fetch: the mount page and the pager never race — the button
+// exists only over a settled read), but the gate is the D-376 form
+// verbatim, and the mount-on-demand posture it serves is unchanged: a
+// reopen creates fresh refs and a fresh counter, an answer landing
+// after the dialog closed writes dead refs.
+let generation = 0
+
+function supersede(): number {
+  loading.value = false
+  loadingMore.value = false
+  return ++generation
+}
+
 async function fetchPage(): Promise<void> {
+  const gen = supersede()
   loading.value = true
   loadError.value = null
   loadFailed.value = false
@@ -89,16 +126,60 @@ async function fetchPage(): Promise<void> {
     // default page (50 at offset 0, D-287) IS the tab's window, and a
     // duplicated client-side constant would drift from the wire's.
     const page = await ipc.commands.backupsList({ project_id: props.projectId })
+    if (gen !== generation) return
     rows.value = backupRowViews(page.rows)
     total.value = page.total
   } catch (caught: unknown) {
+    if (gen !== generation) return
     // The FACT of the failure is recorded whatever the rejection was
     // (the empty claim must not render over a failed read); only the
     // PRESENTATION is envelope-gated (the Activity window's split).
     loadFailed.value = true
     loadError.value = asAppErrorWire(caught)
   } finally {
-    loading.value = false
+    if (gen === generation) loading.value = false
+  }
+}
+
+/**
+ * The Load-more pager (T-458, the D-376 adoption): fetches the page
+ * AFTER the served rows — `offset = rows.length`, the served count
+ * (reading 2: in every reachable state this equals
+ * `offset += page size`, and the derivation keeps ONE fact — how many
+ * rows are served — where a tracked cursor keeps two) — at the wire's
+ * default window: the query adds ONLY the offset, the limit stays the
+ * wire's own default (D-308 reading 2, no client-side constant to
+ * drift). The gate is the tab's ONE counter (reading 1). The rows
+ * concatenate in the wire's order — append verbatim, no client
+ * re-sort, no client dedupe (reading 3: the newest-first page is the
+ * served order's continuation, and a repeated id is a wire anomaly
+ * the `:key` warning surfaces). The failure posture is the mount
+ * fetch's own (reading 4): the §7.10 envelope lands in the tab's
+ * panel region, nothing appends, the served view and its counts stand
+ * (they are the last GOOD install's), and the button — disabled only
+ * while the fetch is in flight — stays enabled for the retry, whose
+ * first act clears the stale error.
+ */
+async function loadMore(): Promise<void> {
+  if (loadingMore.value) return
+  const gen = supersede()
+  loadingMore.value = true
+  loadError.value = null
+  loadFailed.value = false
+  try {
+    const page = await ipc.commands.backupsList({
+      project_id: props.projectId,
+      offset: rows.value.length,
+    })
+    if (gen !== generation) return
+    rows.value = [...rows.value, ...backupRowViews(page.rows)]
+    total.value = page.total
+  } catch (caught: unknown) {
+    if (gen !== generation) return
+    loadFailed.value = true
+    loadError.value = asAppErrorWire(caught)
+  } finally {
+    if (gen === generation) loadingMore.value = false
   }
 }
 
@@ -110,12 +191,17 @@ onMounted(() => {
  * never over a failed or still-running read. */
 const empty = computed(() => !loading.value && !loadFailed.value && rows.value.length === 0)
 
-/** The filters... match nothing here — the project's history is
- * longer than the one served page: the tab says so instead of
- * pretending (the T-213 truncation posture). */
-const truncated = computed(
-  () => !loading.value && !loadFailed.value && total.value > rows.value.length,
-)
+/** The project's history is longer than the rows served so far: the
+ * tab says so instead of pretending (the T-213 truncation posture),
+ * and the SAME fact carries the Load-more button (the D-376 adoption
+ * reading 4 — the button renders exactly when the notice names a
+ * truncation, and disables while the pager fetch is in flight). The
+ * counts need no loading/failure guards here: they are only ever a
+ * GOOD install's — the gate installs nothing on a stale or failed
+ * read, so a refused mount leaves `total` at 0 (nothing served, no
+ * claim) and a refused pager leaves the served view standing (the
+ * notice and the retry-enabled button stay over the refusal). */
+const truncated = computed(() => total.value > rows.value.length)
 
 /** The save action's tooltip/accessible name: the file and the
  * backup date (BKP-012; the demo's saveTitle, app.js ~3057). */
@@ -224,7 +310,8 @@ async function saveCopy(row: BackupRowView): Promise<void> {
   <!-- The body's states never overlap (the Activity window's
        discipline): while loading the tab claims nothing; over a failed
        read the empty sentence stays hidden; a truncation notice names
-       the served page when the history is longer. -->
+       the served rows when the history is longer, and the pager button
+       under it rides the same fact (the D-376 adoption). -->
   <p class="ps-hint ps-backups-empty" :hidden="!empty">
     {{ t('projects.settings.backupsEmpty') }}
   </p>
@@ -234,6 +321,19 @@ async function saveCopy(row: BackupRowView): Promise<void> {
   <p v-if="truncated" class="ps-hint ps-backups-truncated" aria-live="polite">
     {{ t('projects.settings.backupsTruncated', { shown: n(rows.length), total: n(total) }) }}
   </p>
+  <!-- The Load-more pager (T-458, the D-376 adoption reading 4): under
+       the notice, riding the SAME truncation fact; disabled while the
+       pager fetch is in flight, the label constant (the Activity
+       window's reused key — no new locale text). -->
+  <button
+    v-if="truncated"
+    type="button"
+    class="btn btn-ghost ps-backups-more"
+    :disabled="loadingMore"
+    @click="loadMore"
+  >
+    {{ t('activity.loadMore') }}
+  </button>
   <!-- The read refusal in the panel's own region (UI-011): the
        dialog's error region is the WINDOW save's, not this read's. -->
   <AppErrorAlert v-if="loadError !== null" :error="loadError" />

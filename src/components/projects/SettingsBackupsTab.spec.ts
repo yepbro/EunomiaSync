@@ -1,6 +1,7 @@
 // The settings Backups tab's component pins (T-164, BKP-004, D-308;
-// the save action live since T-354, BKP-012, D-313) — the card's
-// acceptance: a component test of the table on the mocks. The
+// the save action live since T-354, BKP-012, D-313; the Load-more
+// pager since T-458, the D-376 adoption) — the card's acceptance: a
+// component test of the table on the mocks. The
 // oracles are the spec literals, the REAL mock backend world (the
 // tab drives the real paged `backupsList` and the real `backupSave`;
 // a spy records the call without replacing it) and the mock fixture's
@@ -20,6 +21,7 @@ import SettingsBackupsTab from './SettingsBackupsTab.vue'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
 import { mockState, resetMockState, type MockProjectRow } from '../../ipc/mock/state'
+import { mockAppError } from '../../ipc/mock/errors'
 import { BASE_TS_MS, type FixtureProfile } from '../../ipc/fixtures/generator'
 import { isoUtc } from '../../ipc/fixtures/rng'
 
@@ -45,6 +47,28 @@ function firstActiveRow(): MockProjectRow {
 }
 
 const mounted: VueWrapper[] = []
+
+/** The pager worlds' builder (T-458, the D-376 adoption): `count`
+ * extra rows join the seeded four, each distinguishable by its run-id
+ * marker (the Run column renders the id verbatim), ascending
+ * instants past the fixture era — the array's order is NOT the claim,
+ * the mock's documented newest-first sort is (the existing 51-row
+ * world's shape, parameterized). */
+function growHistory(project: MockProjectRow, count: number): void {
+  const state = mockState()
+  for (let i = 0; i < count; i += 1) {
+    state.backupRecords.push({
+      id: `${project.id}-bak-new-${`${i}`.padStart(4, '0')}`,
+      sync_run_id: `${project.id}-run-new-${i}`,
+      source_path: `${project.path}/NEW.md`,
+      backup_path: `backups/${project.id}__/NEW.md.${`${i}`.padStart(8, '0')}.bak`,
+      size_bytes: 700 + i,
+      status: 'ok',
+      created_at: isoUtc(BASE_TS_MS + (1000 + i) * 1000),
+      projectId: project.id,
+    })
+  }
+}
 
 const mountTab = (projectId: string): VueWrapper => {
   const wrapper = mount(SettingsBackupsTab, {
@@ -247,6 +271,12 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     const notice = wrapper.find('.ps-backups-truncated')
     expect(notice.isVisible()).toBe(true)
     expect(notice.text()).toBe('Showing the newest 50 of 51 copies.')
+    // The same truncation fact now carries the pager (T-458, the
+    // D-376 adoption): the button stands under the notice, enabled.
+    const more = wrapper.find('.ps-backups-more')
+    expect(more.exists()).toBe(true)
+    expect(more.attributes('disabled')).toBeUndefined()
+    expect(more.text()).toBe('Load more')
     // The page's top is the newest pushed row — the newest window.
     expect(bodyCells(wrapper)[0]![1]).toBe(`${project.path}/NEW.md`)
   })
@@ -285,6 +315,39 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     const hintNodes = clone.querySelectorAll('.ps-hint')
     hintNodes[hintNodes.length - 1]?.remove()
     expect(/restor|diff|rollback|revert/i.test(clone.textContent ?? '')).toBe(false)
+  })
+
+  it('keeps the P1 boundary in the paged world: the pager joins the set, no restore family member', async () => {
+    // The round-1 P2-1 fix (T-458): the boundary scan over the
+    // component's REAL surface — a truncated page, where the
+    // Load-more pager is the one non-save control. A paging
+    // affordance, not a restore one (the D-376 adoption): its label
+    // is the reused key, and no control's accessible name carries the
+    // restore family.
+    const project = firstActiveRow()
+    growHistory(project, 56)
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
+
+    const interactive = wrapper.findAll('a, button, [role="button"], input, select, textarea')
+    expect(interactive).toHaveLength(51) // 50 save buttons + the pager
+    let pagerSeen = false
+    let saves = 0
+    for (const element of interactive) {
+      if (element.classes().includes('ps-backups-more')) {
+        pagerSeen = true
+        expect(element.text()).toBe('Load more')
+      } else {
+        saves += 1
+        expect(element.classes()).toContain('cell-icon--save')
+        const named = `${element.attributes('aria-label') ?? ''} ${element.attributes('title') ?? ''} ${element.text()}`
+        expect(named).toMatch(/^Save backup to a file — /)
+      }
+      const named = `${element.attributes('aria-label') ?? ''} ${element.attributes('title') ?? ''} ${element.text()}`
+      expect(named).not.toMatch(/restor|diff|rollback|revert/i)
+    }
+    expect(pagerSeen).toBe(true)
+    expect(saves).toBe(50)
   })
 
   it('carries a save button in every row, named with that row’s file and date', async () => {
@@ -469,4 +532,220 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     expect(wrapper.find('.app-error').exists()).toBe(false)
     expect(wrapper.find('.ps-backups-saved').text()).toBe('')
   })
+})
+
+describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)', () => {
+  // The Run cell is the order marker (the view-model renders the
+  // sync_run_id verbatim, D-193 ruling 1 — distinct per built row).
+  const runCells = (wrapper: VueWrapper): string[] => bodyCells(wrapper).map((cells) => cells[3]!)
+
+  it('appends the next page at the served-count offset; the notice counts the new portion', async () => {
+    const project = firstActiveRow()
+    // 110 rows: the mount page serves the newest 50, the pager's next
+    // page the next 50, the tail 10 — one full append cycle plus a
+    // remainder.
+    growHistory(project, 106)
+    const listSpy = vi.spyOn(ipc.commands, 'backupsList')
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
+
+    const notice = wrapper.find('.ps-backups-truncated')
+    expect(notice.text()).toBe('Showing the newest 50 of 110 copies.')
+    await wrapper.find('.ps-backups-more').trigger('click')
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
+
+    // The pager fetched the page AFTER the served rows: the offset is
+    // the served count; the limit stays absent — the wire's default
+    // window is the tab's (D-308 reading 2, no client-side constant).
+    const pagerQuery = listSpy.mock.calls[1]?.[0]
+    expect(Object.keys(pagerQuery ?? {})).toEqual(['project_id', 'offset'])
+    expect(pagerQuery?.offset).toBe(50)
+    // Append, not replace: the served newest page is still on top and
+    // the fetched page continues it — no client re-sort (the wire's
+    // newest-first order: run-new-105 … run-new-56 | run-new-55 …
+    // run-new-6).
+    const runs = runCells(wrapper)
+    expect(runs).toHaveLength(100)
+    expect(runs[0]).toBe(`${project.id}-run-new-105`)
+    expect(runs[49]).toBe(`${project.id}-run-new-56`)
+    expect(runs[50]).toBe(`${project.id}-run-new-55`)
+    expect(runs[99]).toBe(`${project.id}-run-new-6`)
+    // The notice is the announcement: the shown half moved (the
+    // polite live region's text), the total half stays.
+    const updated = wrapper.find('.ps-backups-truncated')
+    expect(updated.text()).toBe('Showing the newest 100 of 110 copies.')
+    // More remains: the button stands, enabled again.
+    expect(wrapper.find('.ps-backups-more').exists()).toBe(true)
+    expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeUndefined()
+  })
+
+  it('an exactly-served world never shows the button or the notice', async () => {
+    // Total == served: the pager has nothing to fetch — no button, no
+    // notice (46 extra rows + the seeded four = one exact page).
+    // Worlds stay one-per-test: the builder PUSHES rows and the mock
+    // state resets only per test — two worlds in one test would sum.
+    const project = firstActiveRow()
+    growHistory(project, 46)
+    const exact = mountTab(project.id)
+    await settleUntil(() => exact.findAll('tbody tr').length === 50)
+    expect(exact.find('.ps-backups-more').exists()).toBe(false)
+    expect(exact.find('.ps-backups-truncated').exists()).toBe(false)
+  })
+
+  it('the last page removes the button; the counts stay honest at every stop', async () => {
+    // One click past each served page: the tail lands, the truncation
+    // fact is gone — the button leaves WITH the notice (the counts
+    // are honest at every stop; the tab's notice form stays
+    // `backupsTruncated` and has no terminal sentence — the flash
+    // card's locale freeze, the adoption record's stated deviation).
+    const project = firstActiveRow()
+    growHistory(project, 106)
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
+    await wrapper.find('.ps-backups-more').trigger('click')
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
+    await wrapper.find('.ps-backups-more').trigger('click')
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 110)
+    expect(wrapper.find('.ps-backups-more').exists()).toBe(false)
+    expect(wrapper.find('.ps-backups-truncated').exists()).toBe(false)
+    // The full history is served, in the wire's order, to the last
+    // seeded row.
+    const runs = runCells(wrapper)
+    expect(runs).toHaveLength(110)
+    expect(runs[105]).toBe(`${project.id}-run-new-0`)
+  })
+
+  it('a refused pager renders the §7.10 envelope in the panel and the retry stands', async () => {
+    const project = firstActiveRow()
+    growHistory(project, 106)
+    const originalList = ipc.commands.backupsList
+    const listSpy = vi.spyOn(ipc.commands, 'backupsList')
+    let calls = 0
+    listSpy.mockImplementation((query) => {
+      calls += 1
+      if (calls === 2) {
+        return Promise.reject(
+          mockAppError('E_DB_LOCKED', 'errors.db_locked', { op: 'backups_list' }),
+        )
+      }
+      return originalList(query)
+    })
+
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
+    await wrapper.find('.ps-backups-more').trigger('click')
+    await settleUntil(() => wrapper.find('.app-error').exists())
+    expect(wrapper.find('.app-error').text()).toContain('E_DB_LOCKED')
+    // Nothing appended, the served view stands with its counts, and
+    // the button is back — enabled for the retry (the D-376 adoption
+    // reading 4's posture: the refusal never stales the view here —
+    // the counts are the last good install's).
+    expect(wrapper.findAll('tbody tr')).toHaveLength(50)
+    expect(wrapper.find('.ps-backups-truncated').text()).toBe(
+      'Showing the newest 50 of 110 copies.',
+    )
+    expect(wrapper.find('.ps-backups-more').exists()).toBe(true)
+    expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeUndefined()
+
+    // The retry: the same click succeeds, the stale error clears.
+    await wrapper.find('.ps-backups-more').trigger('click')
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
+    expect(wrapper.find('.app-error').exists()).toBe(false)
+    expect(wrapper.find('.ps-backups-truncated').text()).toBe(
+      'Showing the newest 100 of 110 copies.',
+    )
+  })
+
+  it('a pager rejection that is not the envelope marks no region, and the retry still stands', async () => {
+    const project = firstActiveRow()
+    growHistory(project, 106)
+    const originalList = ipc.commands.backupsList
+    const listSpy = vi.spyOn(ipc.commands, 'backupsList')
+    let calls = 0
+    listSpy.mockImplementation((query) => {
+      calls += 1
+      return calls === 2 ? Promise.reject(new Error('wiring bug')) : originalList(query)
+    })
+
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
+    await wrapper.find('.ps-backups-more').trigger('click')
+    // The fact of the failure settles the flight; a non-envelope
+    // rejection presents nothing (the wiring-bug posture).
+    await settleUntil(() => wrapper.find('.ps-backups-more').attributes('disabled') === undefined)
+    expect(wrapper.find('.app-error').exists()).toBe(false)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(50)
+    // The retry stands and succeeds.
+    await wrapper.find('.ps-backups-more').trigger('click')
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
+    expect(wrapper.find('.ps-backups-truncated').text()).toBe(
+      'Showing the newest 100 of 110 copies.',
+    )
+  })
+
+  it('an in-flight pager rests the button; a double-click sends once', async () => {
+    const project = firstActiveRow()
+    growHistory(project, 106)
+
+    // Layer 1, the double-click race probe (rule 7's synchronous
+    // window; the save column's probe): two clicks in ONE JS turn —
+    // the DOM cannot have patched `disabled` between them (Vue
+    // batches), so the HANDLER's own `loadingMore` guard must bail
+    // the second send. Raw dispatchEvent, not trigger(): the button
+    // is enabled, the race is real.
+    const raceWrapper = mountTab(project.id)
+    await settleUntil(() => raceWrapper.findAll('tbody tr').length === 50)
+    const raceSpy = vi.spyOn(ipc.commands, 'backupsList')
+    const raceButton = raceWrapper.find('.ps-backups-more')
+    raceButton.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    raceButton.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+    expect(raceSpy).toHaveBeenCalledTimes(1)
+    await settleUntil(() => raceWrapper.findAll('tbody tr').length === 100)
+    raceSpy.mockRestore()
+
+    // Layer 2, the resting attribute over a genuine gated flight: the
+    // pager stalls behind a gate (call 2), then falls through to the
+    // REAL mock (the gated-fetch idiom).
+    const originalList = ipc.commands.backupsList
+    const listSpy = vi.spyOn(ipc.commands, 'backupsList')
+    let calls = 0
+    let releasePager: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      releasePager = resolve
+    })
+    listSpy.mockImplementation((query) => {
+      calls += 1
+      return calls === 2 ? gate.then(() => originalList(query)) : originalList(query)
+    })
+
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
+    await wrapper.find('.ps-backups-more').trigger('click')
+    await flushPromises()
+    // In flight: the button rests, the served view and its notice
+    // stand untouched.
+    expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(50)
+    expect(wrapper.find('.ps-backups-truncated').isVisible()).toBe(true)
+
+    releasePager?.()
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
+    // Settled: the button re-arms and the fetched page continued the
+    // served order (the append boundary in place).
+    expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeUndefined()
+    const runs = runCells(wrapper)
+    expect(runs[49]).toBe(`${project.id}-run-new-56`)
+    expect(runs[50]).toBe(`${project.id}-run-new-55`)
+    expect(listSpy).toHaveBeenCalledTimes(2)
+  })
+
+  // The generation gate's T-427 pins (the filter-change discard, the
+  // supersession recovery) have no counterpart here: the tab has no
+  // filters and no re-fetch path — the mount page and the pager never
+  // race on one instance (the button exists only over a settled
+  // read), so there is no reachable supersession to pin. The gate is
+  // the D-376 form verbatim (one counter, `supersede` clearing both
+  // flags, gen-guarded installs) and the mount-on-demand posture is
+  // the spec's own: a reopen creates fresh refs and a fresh counter.
 })
