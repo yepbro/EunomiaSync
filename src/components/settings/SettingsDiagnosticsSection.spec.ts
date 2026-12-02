@@ -712,6 +712,57 @@ describe('the violation project names (T-428, D-383 readings 5–6)', () => {
   })
 })
 
+describe('the record names (T-469: the same snapshot the violations display reads)', () => {
+  it('a record whose project the store holds labels itself with the name', async () => {
+    // The fixture rides a diagnostic-visibility entity-bearing row: the
+    // records list is the diagnostic half of the journal, and this pin
+    // is the snapshot's wiring (the producer mix is the wire's own
+    // business). The row keeps its two-part display by design (D-302):
+    // the named label here, the raw id in the code line beside it.
+    const projects = useProjectsStore()
+    await projects.load()
+    const named = mockState().projects.find((candidate) => candidate.state === 'active')!
+    mockState().activity = [
+      entry(9, {
+        action: 'project.added',
+        level: 'info',
+        result: 'ok',
+        entity_type: 'project',
+        entity_id: named.id,
+      }),
+    ]
+    const wrapper = mountSection()
+    await flushPromises()
+    const row = recordRows(wrapper)[0]!
+    expect(row.find('.diag-record-label').text()).toContain(named.name)
+    expect(row.text()).toContain(named.id)
+  })
+
+  it('an unresolvable project id keeps the plain label and the raw id (the honest degradation)', async () => {
+    const projects = useProjectsStore()
+    await projects.load()
+    mockState().activity = [
+      entry(10, {
+        action: 'project.added',
+        level: 'info',
+        result: 'ok',
+        entity_type: 'project',
+        entity_id: 'deleted-uuid',
+      }),
+    ]
+    const wrapper = mountSection()
+    await flushPromises()
+    const row = recordRows(wrapper)[0]!
+    const label = row.find('.diag-record-label').text()
+    expect(label).toBe(i18n.global.t('activity.action.projectAdded'))
+    expect(label).not.toContain('deleted-uuid')
+    // The degraded arm keeps the two-part display too: the raw id line
+    // renders beside the plain label (D-302) — a regression that
+    // suppressed it reddens here.
+    expect(row.text()).toContain('deleted-uuid')
+  })
+})
+
 describe('the logs folder and the SEC-008 reminder (the AC oracle)', () => {
   it('the reminder renders persistently at rest, before any click', () => {
     const wrapper = mountSection()

@@ -253,7 +253,12 @@ const resultOf = (outcome: string): ActivityResult | null =>
  * compound entity id line, the result chip. */
 const recordViews = computed(() =>
   records.value.map((entry) => {
-    const label = activityRowLabel(entry)
+    // The names snapshot is the violations display's own (T-469: the
+    // same violationNames source — no second names machine): a record
+    // whose entity resolves labels itself with the name, an
+    // unresolvable one keeps the plain form (the raw id line beside —
+    // the row's two-part display, D-302).
+    const label = activityRowLabel(entry, violationNames.value)
     return {
       entry,
       when: formatDateTime(entry.ts),
