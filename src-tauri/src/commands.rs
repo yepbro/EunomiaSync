@@ -4368,11 +4368,13 @@ pub(crate) fn rejected_non_utf8_path(path: &str) -> AppError {
     )
 }
 
-/// Maps the root-lookup failure onto §10 (the PRJ-003 half of the
-/// flow): the negative lookup (`NoGitEntry` — every ancestor probed,
-/// no `.git` anywhere) is `E_NOT_A_REPO`, §10's row for "A
-/// folder without `.git` is being added or relinked as a project
-/// path"; a refused probe or a refused canonicalization is
+/// Maps the root-lookup failure onto §10 (the add and relink flows'
+/// shared row): the negative lookup (`NoGitEntry` — the walk found
+/// no `.git` anywhere, or the scan's own-root gate raised it for a
+/// folder that resolves to an ancestor's root) is `E_NOT_A_REPO`,
+/// §10's row for "A folder without `.git` is being added or
+/// relinked as a project path"; a refused probe or a refused
+/// canonicalization is
 /// `E_PROJECT_UNAVAILABLE` — "could not check" is
 /// not "checked and absent" (the D-090 split; §10 keeps the two
 /// apart, and the user actions differ: retry or fix access vs. pick
@@ -4383,8 +4385,13 @@ pub(crate) fn rejected_non_utf8_path(path: &str) -> AppError {
 /// boundaries answer, so it gets the same typed envelope. The walked
 /// path travels in `params` (SEC-008: paths may) and the OS refusal,
 /// when there is one, in `details` (§10's first-class log fact).
-/// `pub(crate)` for the scan commit (T-077), whose canonicalization
-/// and root checks fail the same two ways.
+/// `pub(crate)` for the three flows whose root lookups fail the
+/// same two ways: the manual add's walk (PRJ-003,
+/// [`project_add_manual_impl`], `commands.rs:3873`), the scan
+/// commit's canonicalization and root checks (T-077/D-179,
+/// `scan_commit_impl`, `scan.rs:1084` and `scan.rs:1122`), and the
+/// relink's Locate probe (D-09, `project_relink_impl`,
+/// `project_relink.rs:183`).
 pub(crate) fn repo_lookup_failed(source: &NotARepoError) -> AppError {
     let code = match source {
         NotARepoError::NoGitEntry { .. } => ErrorCode::NotARepo,
