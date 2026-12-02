@@ -66070,6 +66070,10 @@ Readings (rule 1):
    deliberately has no client-side constant).
 
 4. **No terminal all-shown sentence — the recorded deviation.**
+   [Superseded by T-479: the follow-up this reading predicted landed
+   the D-376 split here verbatim — the region mounts for the whole
+   paged session (the sticky `pagedSession` fact) and its text flips
+   to `projects.settings.backupsAllShown` at the terminal install.]
    D-376 reading 4's round-1 P2 amendment keeps the Activity window's
    polite region mounted across the paged session, switching its text
    to `activity.allShown` on the terminal install. This tab's notice

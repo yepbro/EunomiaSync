@@ -82,6 +82,9 @@ const rows = ref<readonly BackupRowView[]>([])
 /** How many rows the project's history holds in total (the wire's
  * meta, independent of the page). */
 const total = ref(0)
+/** The session's paging fact (T-479): sticky once any answer reports
+ * truncation — see the install note in fetchPage. */
+const pagedSession = ref(false)
 /** A fetch is in flight (or not yet settled on this mount). */
 const loading = ref(true)
 /** A pager fetch is in flight (the Load-more button's disabled
@@ -129,6 +132,14 @@ async function fetchPage(): Promise<void> {
     if (gen !== generation) return
     rows.value = backupRowViews(page.rows)
     total.value = page.total
+    // The paged-session fact, sticky by design (T-479, the D-376
+    // form): once an answer reports a history bigger than what it
+    // served, the session IS paged — the live region mounts for the
+    // whole domain and its text flips to the terminal all-shown
+    // sentence when the last page lands. An exactly-served history
+    // (the mount page was the whole thing) never becomes a paged
+    // session: no region, no announcement noise.
+    if (page.total > page.rows.length) pagedSession.value = true
   } catch (caught: unknown) {
     if (gen !== generation) return
     // The FACT of the failure is recorded whatever the rejection was
@@ -318,8 +329,17 @@ async function saveCopy(row: BackupRowView): Promise<void> {
   <p class="ps-hint ps-backups-loading" aria-live="polite" :hidden="!loading">
     {{ t('projects.settings.backupsLoading') }}
   </p>
-  <p v-if="truncated" class="ps-hint ps-backups-truncated" aria-live="polite">
-    {{ t('projects.settings.backupsTruncated', { shown: n(rows.length), total: n(total) }) }}
+  <p v-if="pagedSession" class="ps-hint ps-backups-truncated" aria-live="polite">
+    <!-- The status line of the paged session (T-479, the D-376 form
+         verbatim): mounted for the whole paged domain so the polite
+         live region's TEXT updates on every install — including the
+         terminal one, which switches it to the all-shown sentence
+         instead of removing the region. -->
+    {{
+      truncated
+        ? t('projects.settings.backupsTruncated', { shown: n(rows.length), total: n(total) })
+        : t('projects.settings.backupsAllShown', { total: n(total) })
+    }}
   </p>
   <!-- The Load-more pager (T-458, the D-376 adoption reading 4): under
        the notice, riding the SAME truncation fact; disabled while the

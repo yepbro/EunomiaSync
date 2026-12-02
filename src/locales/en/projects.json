@@ -130,6 +130,7 @@
       "backupsLoading": "Loading the backup list…",
       "backupsEmpty": "No backup copies yet — they appear here after syncs.",
       "backupsTruncated": "Showing the newest {shown} of {total} copies.",
+      "backupsAllShown": "All {total} copies shown.",
       "archiveBtn": "Archive project…",
       "archiveHint": "Nothing on disk changes; the project stops taking part in syncs.",
       "cancel": "Cancel",

@@ -592,22 +592,27 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     expect(exact.find('.ps-backups-truncated').exists()).toBe(false)
   })
 
-  it('the last page removes the button; the counts stay honest at every stop', async () => {
+  it('the last page hides the button and flips the region to all-shown', async () => {
     // One click past each served page: the tail lands, the truncation
-    // fact is gone — the button leaves WITH the notice (the counts
-    // are honest at every stop; the tab's notice form stays
-    // `backupsTruncated` and has no terminal sentence — the flash
-    // card's locale freeze, the adoption record's stated deviation).
+    // fact is gone — the button leaves and the region STAYS (the
+    // D-376 form: the polite region's text flips to the terminal
+    // all-shown sentence instead of the region being removed — T-479;
+    // the mid-stop is still the truncated sentence, the button
+    // stands).
     const project = firstActiveRow()
     growHistory(project, 106)
     const wrapper = mountTab(project.id)
     await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
     await wrapper.find('.ps-backups-more').trigger('click')
     await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
+    expect(wrapper.find('.ps-backups-truncated').text()).toBe(
+      'Showing the newest 100 of 110 copies.',
+    )
+    expect(wrapper.find('.ps-backups-more').exists()).toBe(true)
     await wrapper.find('.ps-backups-more').trigger('click')
     await settleUntil(() => wrapper.findAll('tbody tr').length === 110)
     expect(wrapper.find('.ps-backups-more').exists()).toBe(false)
-    expect(wrapper.find('.ps-backups-truncated').exists()).toBe(false)
+    expect(wrapper.find('.ps-backups-truncated').text()).toBe('All 110 copies shown.')
     // The full history is served, in the wire's order, to the last
     // seeded row.
     const runs = runCells(wrapper)
