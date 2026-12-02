@@ -382,6 +382,11 @@ describe('toTreeRow (the wire item → the row view-model)', () => {
     })
     if (row.kind !== 'instruction') throw new Error('expected the instruction arm')
     expect(row.state).toBe('active')
+    // The DB-002 stamps ride the row verbatim (T-444/D-403's widening:
+    // the wire serves them; the matrix's LIB-001 date facts render
+    // them through src/date).
+    expect(row.createdAt).toBe('2026-11-28T10:00:00.000Z')
+    expect(row.updatedAt).toBe('2026-11-28T10:00:00.000Z')
     expect(row.variantCount).toBe(1)
     expect(row.variants).toEqual([{ id: MAIN_ID, name: 'Main', isMain: true, isEmpty: false }])
     expect(row.labels).toEqual([
@@ -574,6 +579,8 @@ function treeInstruction(overrides: {
     id: '0197c0b3-0000-7000-8000-000000000001',
     title: overrides.title ?? 'Commit messages',
     state: 'active',
+    createdAt: '2026-11-28T10:00:00.000Z',
+    updatedAt: '2026-11-28T10:00:00.000Z',
     variantCount: (overrides.variants ?? []).length,
     variants: overrides.variants ?? [
       { id: '0197c0b2-0000-7000-8000-000000000001', name: 'Main', isMain: true, isEmpty: false },

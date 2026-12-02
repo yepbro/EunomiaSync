@@ -4,17 +4,19 @@
  * (MatrixHeadingRow / MatrixInstructionRow) render and the level↔depth
  * mapping between the domain's markdown levels and the tree indent.
  *
- * The shapes are STRUCTURAL on purpose. The grid (T-169) passes the
- * library rows through to the fragments unmodified, and the seed's
- * demo shapes (`LibraryHeading`/`LibraryInstruction` — depth capped at
- * the demo's two levels) must stay assignable: the frozen grid compiles
- * against these types untouched. The domain, though, allows heading
- * levels 2–6 (`§2` "Section heading"), so `depth` is a plain number
- * here — the indent rendering is depth-agnostic whatever the data
- * model above it serves. The heading row also carries the OPTIONAL
- * LIB-032 skip pair (`levelSkipped`/`fromLevel`) — the wire-served
- * facts (D-199) the warning icon renders; the seed rows simply omit
- * them, and a row without the fact renders no icon.
+ * The shapes are STRUCTURAL on purpose. The grid passes the library
+ * rows through to the fragments unmodified, and the seed's demo shapes
+ * (`LibraryHeading`/`LibraryInstruction` — depth capped at the demo's
+ * two levels) must stay assignable: the grid compiles against these
+ * types with the seed rows flowing through untouched (D-305 reading 1;
+ * since T-444 the grid's `rows` prop is the MatrixRow union below —
+ * the seed rows stay assignable to it). The domain, though, allows
+ * heading levels 2–6 (`§2` "Section heading"), so `depth` is a plain
+ * number here — the indent rendering is depth-agnostic whatever the
+ * data model above it serves. The heading row also carries the
+ * OPTIONAL LIB-032 skip pair (`levelSkipped`/`fromLevel`) — the
+ * wire-served facts (D-199) the warning icon renders; the seed rows
+ * simply omit them, and a row without the fact renders no icon.
  *
  * The mapping, one place: a heading of markdown level L indents at
  * tree depth L − 2 (level 2 → depth 0, …, level 6 → depth 4); the
@@ -28,36 +30,34 @@
  * rule and stays there (pinned by a source pin, not re-implemented in
  * JS).
  *
- * SCOPE NOTE FOR THE ADOPTION MAPPING (the round-1 P3-2): the served
- * view-model (`LibraryHeadingRow`/`LibraryInstructionRow`) carries
- * NONE of the three facts the matrix rows render besides the skip
- * pair — no tree depth (headings serve the markdown `level`; derive
- * depth = level − 2), no main text (`text` is the seed's empty-main
- * fact; the wire answers it per variant through `variant_get`, D-187)
- * and no variant texts. The mapping must supply all three plus the
- * ALG-021 walk, not the depth alone. SINCE T-171 the instruction row
- * renders three more LIB-001 facts the row may carry — the count, the
- * two DB-002 stamps and the project chips — as optional fields
- * (`variantCount`/`createdAt`/`updatedAt`/`labels`): the served rows
- * carry the count and the labels TODAY (the chips light up when the
- * mapping passes them through), while the DATES are wire-served but
- * store-unmodeled (`LibraryInstructionRow` deliberately carries no
- * `created_at`/`updated_at`; widening the store type and its mapper is
- * the adoption card's move — this card's brief keeps
- * src/stores/library/ frozen), so the dates show nowhere until that
- * widening lands.
+ * THE ADOPTION (T-444, D-403): the served view-model
+ * (`LibraryHeadingRow`/`LibraryInstructionRow`) carries none of the
+ * three facts the matrix rows render besides the skip pair — no tree
+ * depth (headings serve the markdown `level`; derive depth = level −
+ * 2), no main text (`text` is the seed's empty-main fact; the wire
+ * answers it per variant through `variant_get`, D-187) and no variant
+ * texts. The mapping (served-tree.ts, this note's specification
+ * planted) supplies all three plus the ALG-021 walk, not the depth
+ * alone. SINCE T-171 the instruction row renders three more LIB-001
+ * facts the row may carry — the count, the two DB-002 stamps and the
+ * project chips — as optional fields (`variantCount`/`createdAt`/
+ * `updatedAt`/`labels`): the served rows carry the count and the
+ * labels verbatim (the chips light up through the mapping), and the
+ * DATES ride the store's widening (LibraryInstructionRow gained
+ * `createdAt`/`updatedAt` — the wire served them all along; the
+ * "store-unmodeled" half of this note is done). The seed rows omit
+ * every optional fact and render byte-compatibly.
  *
  * SINCE T-196 (LIB-030/031/033/037, D-341) the heading row carries the
  * same optional identity fact the instruction row gained in T-182 —
  * `id?`, the DB-002 row id the heading flows address (`heading_update`,
  * `heading_delete`; the child create's `parent`). The served rows carry
- * it verbatim (the T-212 mapping's obligation, load-bearing — the
+ * it verbatim (the T-444 mapping's obligation, load-bearing — the
  * served view-model has no `name`/`depth`); the seed rows omit it and
  * the row's three flows stay inert (the buttons render — the disable
  * STATES are id-independent rendering facts — but a click writes
  * nothing and opens nothing; the D-334 unfed-seam posture).
  */
-import type { LibraryRow } from '../../stores/library/types'
 
 /**
  * The `data-level` markup fact the mock-up puts on a heading row's
@@ -79,12 +79,13 @@ export type MatrixHeadingTree = {
    * posture): the DB-002 row id the heading flows address
    * (`heading_update`'s rename, `heading_delete`, the child
    * `heading_create`'s `parent` — the id, never the display name, the
-   * R3 identity rule). The T-212 conversion mapping carries the
-   * store's `LibraryHeadingRow` id over verbatim (the row shapes are
-   * NOT directly assignable — the mapping supplies `name` and
-   * `depth`); the seed rows omit the fact and the row's three flows
-   * stay inert (the T-173/D-334 unfed-seam posture: the demo world's
-   * markup unchanged, no send ever fires, no dialog ever opens).
+   * R3 identity rule). The served-tree mapping (served-tree.ts,
+   * T-444/D-403) carries the store's `LibraryHeadingRow` id over
+   * verbatim (the row shapes are NOT directly assignable — the
+   * mapping supplies `name` and `depth`); the seed rows omit the fact
+   * and the row's flows stay inert (the T-173/D-334 unfed-seam
+   * posture: the demo world's markup unchanged, no send ever fires,
+   * no dialog ever opens).
    */
   readonly id?: string
   /** The heading's title. */
@@ -142,16 +143,27 @@ export type MatrixInstructionTree = {
    * The served row's identity (T-182, D-334 — the T-171 optional-facts
    * posture): the DB-002 row id the hide/restore sends address
    * (§7.10 `instruction_hide`/`instruction_restore`; the id, never the
-   * display name — the R3 identity rule). The T-212 conversion mapping
-   * carries the store's `LibraryInstructionRow` id over verbatim (the
-   * row shapes are NOT directly assignable — the served view-model has
-   * no `name`/`text`/`depth` — the mapping supplies them); the seed
-   * rows omit the fact, and the row's eye button then renders but
-   * stays inert (the T-173 unfed-seam posture: the demo world's markup
-   * unchanged, no send ever fires). The matrix conversion card (T-212)
-   * feeds the served rows and the button goes live in the real app.
+   * display name — the R3 identity rule). The served-tree mapping
+   * (served-tree.ts, T-444/D-403) carries the store's
+   * `LibraryInstructionRow` id over verbatim (the row shapes are NOT
+   * directly assignable — the served view-model has no
+   * `name`/`text`/`depth` — the mapping supplies them); the seed rows
+   * omit the fact, and the row's eye button then renders but stays
+   * inert (the T-173 unfed-seam posture: the demo world's markup
+   * unchanged, no send ever fires). The T-444 adoption feeds the
+   * served rows in the live app and the flows are live there.
    */
   readonly id?: string
+  /**
+   * The main variant's served id (T-444/D-403; D-393/D-187): the
+   * identity the name tooltip's mounted box reads `variant_get` with —
+   * present, the box fetches its own text at open (the T-355 posture)
+   * and the snapshot `text` never renders; absent (the seed rows), the
+   * snapshot renders as before. The mapping resolves it off the
+   * served row's `is_main` flag (DB-010: exactly one); the fragments
+   * read it structurally (the `'mainVariantId' in row` narrowing).
+   */
+  readonly mainVariantId?: string
   /** The instruction's main name. */
   readonly name: string
   /** The tree indent depth: the owning heading's depth + 1 (ALG-021's
@@ -184,9 +196,8 @@ export type MatrixInstructionTree = {
   /** DB-002 UTC — the row's creation stamp (LIB-001, T-171). The
    *  compact visible fact renders through src/date's `formatDayMonth`,
    *  the full UI-020 form rides the tooltip and the sr label;
-   *  absent (the seed rows, and the served view-model until the
-   *  adoption card widens it — the scope note above) renders
-   *  nothing. */
+   *  absent (the seed rows) renders nothing — the served mapping
+   *  carries the store's widened `createdAt` verbatim (D-403). */
   readonly createdAt?: string
   /** DB-002 UTC — the row's last snapshot-visible write (the wire's
    *  `updated_at` verbatim; the same rendering contract as
@@ -197,9 +208,38 @@ export type MatrixInstructionTree = {
    *  in the projects' own sort_order; never recomputed here, the
    *  D-305 reading-2 posture). Absent on the seed rows: no chips.
    *  The AC ("labels match the assignments") pins the rendered set
-   *  against the assignment matrix — see MatrixTreeRows.spec.ts. */
+   *  against the assignment matrix — see MatrixTreeRows.spec.ts. The
+   *  mapping passes the store's `ProjectLabel` rows structurally (the
+   *  extra `variantId`/`mode` fields stay on — the chip names the
+   *  project; the label's variant/mode facts ride along for the
+   *  entry-point family, the T-359/D-384 projectId obligation). */
   readonly labels?: readonly MatrixProjectChip[]
 }
+
+/**
+ * The matrix tree row: the union the grid's `rows` prop, MatrixFrame's
+ * forwarder and the tree walks below consume (T-444/D-403 — the served
+ * mapping's output shape). The seed's demo rows (`LibraryRow`) are
+ * assignable to it (the 0|1 depth ceiling is a subset of `number`; the
+ * absent optional facts compile), so the demo world flows through
+ * unchanged; the mapped served rows carry the full depth range and the
+ * served facts the optionals hold.
+ */
+export type MatrixRow = MatrixHeadingTree | MatrixInstructionTree
+
+/**
+ * The collapse set's identity token for a heading row (UI-004; the
+ * ui.ts identity note — the serving layer's own key): the served id
+ * when the row carries one (the live world — the mapped rows all do,
+ * D-403 reading 5), the display name otherwise (the seed demo's). ONE
+ * derivation for the writer (MatrixHeadingRow's caret) and the reader
+ * (the grid's collapse walk), so the tokens cannot mix within a world.
+ * The meaning of the PERSISTED `ui.tree_collapse` list changed with
+ * the T-444 adoption (D-394's recorded assignment, owned here): tokens
+ * stored as names match no id and are inert — the section renders
+ * expanded. No migration.
+ */
+export const collapseToken = (row: MatrixHeadingTree): string => row.id ?? row.name
 
 /**
  * The LIB-037 membership oracle (T-196, D-341 reading 2): the heading
@@ -229,9 +269,9 @@ export type MatrixInstructionTree = {
  * An empty set is the honest no-headings answer. One pass, linear;
  * the per-row stack scan is bounded by the domain's five levels.
  */
-export const headingSectionsWithItems = (rows: readonly LibraryRow[]): ReadonlySet<LibraryRow> => {
-  const nonEmpty = new Set<LibraryRow>()
-  const open: LibraryRow[] = []
+export const headingSectionsWithItems = (rows: readonly MatrixRow[]): ReadonlySet<MatrixRow> => {
+  const nonEmpty = new Set<MatrixRow>()
+  const open: MatrixRow[] = []
   for (const row of rows) {
     if (row.kind === 'heading') {
       while (open.length > 0 && open[open.length - 1]!.depth >= row.depth) open.pop()
@@ -295,26 +335,23 @@ export type HeadingBranchLevelBounds = { readonly min: number; readonly max: num
 
 /**
  * The row's served identity — the optional DB-002 id fact (T-196's
- * `id?` posture, D-341) read off either row kind. The grid's row props
- * are the seed's structural shapes (`LibraryRow` carries no `id`), so
- * the read goes through the tree shapes that DECLARE the fact
- * (`MatrixHeadingTree`/`MatrixInstructionTree` — the conversion
- * mapping's rows carry it verbatim; the seed rows omit it and every
- * consumer answers `undefined`). One cast, one place: this module owns
- * the row shapes, and the two consumers reading a `LibraryRow`'s
- * identity through it are the grid (the drag gate's class) and the
- * drag (`row-drag.ts`); the row fragments read their OWN narrowed
- * prop's `id` directly — their prop types already declare the fact
- * (the round-1 P3-3's exact claim).
+ * `id?` posture, D-341) read off either row kind. Both worlds'
+ * consumers face this union, and BOTH shapes declare the fact (the
+ * mapped rows carry it; the seed rows omit it and the answer is
+ * `undefined`) — a plain property read, no narrowing and no cast
+ * (since T-444 widened the grid's and row-drag's vocabularies to
+ * `MatrixRow`; the round-1 P3-3's fragment claim stands: the row
+ * fragments read their OWN narrowed prop's `id` directly). The two
+ * consumers reading an id through this helper are the grid (the drag
+ * gate's class) and the drag (`row-drag.ts`).
  */
-export const matrixRowId = (row: LibraryRow): string | undefined =>
-  row.kind === 'heading' ? (row as MatrixHeadingTree).id : (row as MatrixInstructionTree).id
+export const matrixRowId = (row: MatrixRow): string | undefined => row.id
 
 export const headingBranchLevelBounds = (
-  rows: readonly LibraryRow[],
-): ReadonlyMap<LibraryRow, HeadingBranchLevelBounds> => {
-  const bounds = new Map<LibraryRow, HeadingBranchLevelBounds>()
-  const open: { row: LibraryRow; depth: number; min: number; max: number }[] = []
+  rows: readonly MatrixRow[],
+): ReadonlyMap<MatrixRow, HeadingBranchLevelBounds> => {
+  const bounds = new Map<MatrixRow, HeadingBranchLevelBounds>()
+  const open: { row: MatrixRow; depth: number; min: number; max: number }[] = []
   for (const row of rows) {
     if (row.kind !== 'heading') continue
     // A same-or-shallower heading closes every branch it would sit

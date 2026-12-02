@@ -158,17 +158,16 @@ import {
   totalWidth,
 } from './grid-metrics'
 import {
+  collapseToken,
   headingBranchLevelBounds,
   headingSectionsWithItems,
   matrixRowId,
   type HeadingBranchLevelBounds,
+  type MatrixHeadingTree,
+  type MatrixInstructionTree,
+  type MatrixRow,
 } from './tree'
-import type {
-  AssignmentMatrix,
-  LibraryHeading,
-  LibraryInstruction,
-  LibraryRow,
-} from '../../stores/library/types'
+import type { AssignmentMatrix } from '../../stores/library/types'
 import type { AppErrorWire } from '../../ipc'
 import type { Project } from '../../stores/projects/types'
 import type { GridColumn } from './MatrixInstructionRow.vue'
@@ -179,8 +178,11 @@ import { useDialog } from '../ui/useDialog'
 const props = defineProps<{
   /** The tracked projects: one pinned-width column each. */
   readonly projects: readonly Project[]
-  /** The library rows in document order (the seed's `library`). */
-  readonly rows: readonly LibraryRow[]
+  /** The library rows in document order — the mapped served rows in
+   *  the live app (served-tree.ts over the library store, T-444) or
+   *  the seed demo rows in the gallery and the specs (both worlds
+   *  flow through the same MatrixRow union). */
+  readonly rows: readonly MatrixRow[]
   /** The assignment cells, keyed by instruction then project name. */
   readonly assignments: AssignmentMatrix
 }>()
@@ -197,8 +199,8 @@ const { t } = useI18n()
 const layer = createFloatingLayer()
 provide(FloatingLayerKey, layer)
 
-const isHeading = (row: LibraryRow): row is LibraryHeading => row.kind === 'heading'
-const isInstruction = (row: LibraryRow): row is LibraryInstruction => row.kind === 'instruction'
+const isHeading = (row: MatrixRow): row is MatrixHeadingTree => row.kind === 'heading'
+const isInstruction = (row: MatrixRow): row is MatrixInstructionTree => row.kind === 'instruction'
 
 // The matrix's UI state (T-153's owner, D-316): the search query, the
 // project filter's conceal set and the collapsed sections are adopted
@@ -275,14 +277,14 @@ const visibleProjects = computed<readonly Project[]>(() => {
  * matching descendants are hidden stays concealed with the toggle
  * off). Read-only over the props — no command, no mutation (the AC).
  */
-const visibleRows = computed<readonly LibraryRow[]>(() => {
+const visibleRows = computed<readonly MatrixRow[]>(() => {
   if (props.projects.length === 0) return []
   if (!hasInstructions.value) return []
   if (!searching.value) {
     const collapsed = ui.collapsedSectionIds.value
     if (collapsed.size === 0 && ui.showHidden.value) return props.rows
-    const visible: LibraryRow[] = []
-    const open: LibraryHeading[] = []
+    const visible: MatrixRow[] = []
+    const open: MatrixHeadingTree[] = []
     for (const row of props.rows) {
       if (row.kind === 'heading') {
         while (open.length > 0 && open[open.length - 1].depth >= row.depth) {
@@ -304,8 +306,8 @@ const visibleRows = computed<readonly LibraryRow[]>(() => {
     }
     return visible
   }
-  const matched = new Set<LibraryRow>()
-  const openHeadings: LibraryHeading[] = []
+  const matched = new Set<MatrixRow>()
+  const openHeadings: MatrixHeadingTree[] = []
   for (const row of props.rows) {
     if (row.kind === 'heading') {
       while (openHeadings.length > 0 && openHeadings[openHeadings.length - 1].depth >= row.depth) {
@@ -326,9 +328,11 @@ const visibleRows = computed<readonly LibraryRow[]>(() => {
 })
 
 /** The identity token a heading is collapsed under (ui.ts's identity
- *  note: the serving layer's own key — the demo model's name today). */
-const isCollapsed = (heading: LibraryHeading, collapsed: ReadonlySet<string>): boolean =>
-  collapsed.has(heading.name)
+ *  note; tree.ts's collapseToken — the served id in the live world,
+ *  the demo name in the seed world; the D-394 meaning change is
+ *  D-403's). */
+const isCollapsed = (heading: MatrixHeadingTree, collapsed: ReadonlySet<string>): boolean =>
+  collapsed.has(collapseToken(heading))
 
 /**
  * LIB-005…007's hidden gate (D-321 reading 1): an instruction renders
@@ -339,7 +343,7 @@ const isCollapsed = (heading: LibraryHeading, collapsed: ReadonlySet<string>): b
  * arms never call it — their rule is the demo's own, stated in the
  * visibleRows comment above).
  */
-const hiddenVisible = (row: LibraryInstruction): boolean => ui.showHidden.value || !row.hidden
+const hiddenVisible = (row: MatrixInstructionTree): boolean => ui.showHidden.value || !row.hidden
 
 // --- The two virtualizers. The scroll element is the role=grid div
 // --- itself; the refs bind on mount and the watchers inside
@@ -446,7 +450,7 @@ const rowsWindow = computed(() => {
   const rows = visibleRows.value
   return rowItems.value
     .map((item) => ({ item, row: rows[item.index] }))
-    .filter((entry): entry is { item: VirtualItem; row: LibraryRow } => entry.row !== undefined)
+    .filter((entry): entry is { item: VirtualItem; row: MatrixRow } => entry.row !== undefined)
 })
 
 // The container-side heal (D-294 reading 6): a trigger that left the
@@ -477,7 +481,7 @@ watch(
  * seed world renders zero draggable items and every drag flow stays
  * inert (the D-334 unfed-seam posture).
  */
-const rowClass = (row: LibraryRow): Record<string, boolean> => ({
+const rowClass = (row: MatrixRow): Record<string, boolean> => ({
   'row-heading': isHeading(row),
   'row-instruction': isInstruction(row),
   'row-hidden': row.kind === 'instruction' && row.hidden,
@@ -512,9 +516,9 @@ const anchorRow = ref<string | null>(null)
  * laws need no per-cell work).
  */
 const instructionRows = computed<
-  readonly { readonly row: LibraryInstruction; readonly at: number }[]
+  readonly { readonly row: MatrixInstructionTree; readonly at: number }[]
 >(() => {
-  const list: { row: LibraryInstruction; at: number }[] = []
+  const list: { row: MatrixInstructionTree; at: number }[] = []
   visibleRows.value.forEach((row, at) => {
     if (row.kind === 'instruction') list.push({ row, at })
   })
@@ -588,7 +592,7 @@ const focusFact = computed<{ readonly row: string; readonly column: string }>(()
  * unset or filtered away — the pre-move focus row (the demo's law).
  */
 const extendRangeSelection = (
-  rows: readonly { readonly row: LibraryInstruction; readonly at: number }[],
+  rows: readonly { readonly row: MatrixInstructionTree; readonly at: number }[],
   fromRow: number,
   toRow: number,
 ): void => {
@@ -917,7 +921,7 @@ const branchLevelBounds = computed(() => headingBranchLevelBounds(props.rows))
  * miss (or an instruction row handed in) is a wiring bug and throws
  * rather than rendering a silent default disable state.
  */
-function branchBoundsOf(row: LibraryRow): HeadingBranchLevelBounds {
+function branchBoundsOf(row: MatrixRow): HeadingBranchLevelBounds {
   const bounds = branchLevelBounds.value.get(row)
   if (row.kind !== 'heading' || bounds === undefined) {
     throw new Error('MatrixGrid: no branch-level bounds for a heading row — the walk missed it')
@@ -973,7 +977,7 @@ const onRowDrop = (draggedId: string, site: RowDropSite): void => {
  *  law — the aria-rowindex − 2 index into the visible list; the same
  *  read the focusin and click handlers make). */
 const dragHost = {
-  rowAt: (element: Element): LibraryRow | undefined => {
+  rowAt: (element: Element): MatrixRow | undefined => {
     const rowEl = element.closest('.grid-body [role="row"]')
     const index = rowEl === null ? null : rowEl.getAttribute('aria-rowindex')
     return index === null ? undefined : visibleRows.value[Number(index) - 2]

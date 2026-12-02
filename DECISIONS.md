@@ -65650,6 +65650,335 @@ surface renders it). The round-1 declined P3-4 re-examined and left
 declined (no new evidence). Fixes amended into the single task
 commit.
 
+### D-403 — T-444: the matrix's first column adopts the served tree — the served-view-model→matrix-rows mapping (depth = level − 2, the ALG-021 walk, the D-199 skip pair, the LIB-001 facts, the DB-002 dates), the live feed replacing the seed, and the D-394 collapse-token meaning change — 2026-12-01
+
+Problem: the live app renders the matrix's first column from the DEV
+seed (App.vue's DEV-guarded `src/dev/seed` feed); `library_get`'s
+served facts never reach the grid, so the LIB-032 level-skip warning
+icon, the LIB-001 chips and count, and the DB-002 dates render nowhere
+in the running app and the matrix's manual-smoke items stay blocked.
+The adoption was carved out of the conversion umbrella into this card
+(D-399's T-444 note); the cells and project columns are NOT part of it
+(their conversion stays the separate family's).
+
+Sources: card T-444; tree.ts's SCOPE NOTE (the round-1 P3-2's written
+specification — the mapping must supply depth, main text, variant
+facts and the ALG-021 walk); D-305 readings 1–2 (the structural-facts
+posture — either world feeds the fragments; the skip fact is the
+wire's oracle, never recomputed) and its recorded follow-up (the
+adoption card owns the icon's reachability); D-199 (the skip pair
+served on exactly the flagged rows); D-187 (`library_get` deliberately
+serves no variant content; `variant_get` is the content surface);
+D-393 (the name tooltip's mounted box reads the main variant through
+`variant_get` — the row's optional `mainVariantId` fact is what keeps
+it off the snapshot-text path); D-355 (the per-opening fetch posture:
+fetch by id at open, cycle token, unsubscribe); D-394 (the collapse
+persistence — "the serving-world conversion card owns the meaning
+change of the stored tokens"); D-385 (the re-leveling sends address
+the row id); D-379 (the library store warm at start — the Activity
+journal's entity names resolve against the tree, a cold store renders
+plain labels); D-334 (the unfed-seam posture); D-399 (the T-212
+collision ruling — the re-pointing rides this card's readings); spec
+LIB-032, MAIN-018/019, ALG-021, §7.10 (`library_get`'s served-row
+facts; `variant_get`'s shape).
+
+Readings (rule 1; resolved before implementation):
+
+1. **Text sourcing: the row never carries variant content — the
+   EXISTING tooltip flow delivers it.** The served instruction row
+   carries no text and no variant content (D-187); the row shape's
+   `text` fact is the seed's demo fact whose ONLY rendering arms are
+   the MAIN-009 empty marking (`text === null` dims the name, skips
+   the tooltip request) and the tooltip-request gate. The mapping
+   serves `text: null` exactly when the main variant's wire-served
+   `isEmpty` flag stands (the D-13 oracle read off the row's own
+   variants — never recomputed from content there is not), and the
+   non-empty marker `''` otherwise — a value nothing renders (under a
+   `variantId` the mounted box fetches its own text and the snapshot
+   never renders; InstructionTextTooltip's landed contract), present
+   only to arm the request. The DELIVERY arm is the landed tooltip
+   flow (D-393): the row carries `mainVariantId` (the main variant's
+   id off the `is_main` flag) and the box's own `variant_get` read at
+   mount — fetch by id at open, the cycle token, the unsubscribe — is
+   exactly the T-355 posture the popover landed. The REJECTED arm was
+   per-variant `variant_get` reads at the mapping/row level
+   ("образец — поповер T-355"): it would duplicate the fetch the
+   mounted box already owns, add flight/cancellation state at a layer
+   that renders nothing, and re-introduce content on a surface D-187
+   deliberately keeps content-free. Ruling: no new fetch sites; the
+   content's only path is the box's own read (D-187/D-393 stand
+   unchanged).
+2. **The wiring point is App.vue's feed; the mapping module sits
+   between the store and the grid.** The matrix's identity vocabulary
+   is App.vue's single source (ui.ts's identity note — the writers and
+   readers must face the same serving layer), so the feed flips at
+   App.vue: the shell loads the library store once at startup and
+   feeds `MatrixFrame :rows` with the MAPPED served rows (a computed
+   over the store's rows — every write fold re-maps, the grid
+   re-renders), `hiddenCount` with the store's D-14 number, and the
+   assignment cells with the honest none-matrix (reading 4). The
+   mapping is a NEW pure module in the matrix family
+   (`src/components/matrix/served-tree.ts`), styled after the store's
+   mappers (one direction, no fabrication, a contract violation
+   throws): `readonly LibraryTreeRow[]` in, the matrix tree rows out.
+   MatrixFrame stays a forwarder (its `rows` prop widens structurally
+   — reading 3); the grid and the fragments stay pure consumers; the
+   DEV gallery keeps feeding its seed fixtures directly (the seed
+   shapes stay assignable — D-305 reading 1's posture, byte-compatible
+   demo). The seed's library/assignments/hidden-count stop feeding the
+   LIVE window — the seed keeps its gallery and spec-fixture roles.
+3. **The grid's row prop widens structurally; the seed stays
+   assignable.** The mapped rows carry `depth: number` (the full 2–6
+   range), so they are NOT assignable to the seed's `LibraryRow`
+   (`depth: 0 | 1` — the demo ceiling is the seed type's own fact and
+   stays byte-identical, D-305). tree.ts gains the union
+   (`MatrixRow = MatrixHeadingTree | MatrixInstructionTree`) and the
+   grid/MatrixFrame `rows` props and the tree walks' parameters widen
+   to it; the seed rows remain assignable (0|1 ⊂ number, the absent
+   optional facts compile — the T-170 direction, now fed from below).
+   The grid's internal narrowings and the fragments' props read the
+   tree shapes; the one existing cast into a seed type (MatrixCell's
+   `row as LibraryInstruction`) stands unchanged — the cell reads
+   name/text/variants only, all present on the mapped rows.
+4. **Cells and columns are untouched; the live world's cells compose
+   the honest none-matrix.** The grid resolves a row's cells as
+   `assignments[row.name][project.name]` and the seed's name-keyed
+   matrix is FULL (every seed instruction × project pair has an
+   entry), so feeding served titles without entries would throw at
+   render. The live feed composes the full `{state: 'none', dirty:
+false}` matrix over the mapped instruction names × the fed projects
+   — the cells render the honest unassigned state and their sends stay
+   inert exactly as today (the grid passes no `instructionId`/
+   `projectId` into MatrixCell — the cell family's conversion wires
+   those; nothing in this card touches a cell prop or a column
+   header). The columns stay seed-fed in DEV (the project-column
+   conversion is the other family — T-452's zone); production keeps
+   the UI-012 projects empty state until that family lands — the
+   served tree is reachable through the running DEV app (the mock
+   IPC), which is the card's verification surface.
+5. **The collapse tokens change meaning with this adoption — the
+   D-394 obligation lands HERE.** The caret (MatrixHeadingRow) and the
+   grid's collapse reader key the set on `heading.name` today; the
+   served rows carry the DB-002 id, and D-394/ui.ts assign the stored
+   `ui.tree_collapse` list's meaning change to the serving-world
+   adoption card. Both the writer and the reader switch to ONE token
+   helper (tree.ts's `collapseToken`: the row's id when carried, the
+   name otherwise) — each serving world stays internally consistent
+   (the live world's tokens are ids, the demo world's are names), no
+   migration: a stored name-token matches no id and is inert (the
+   section renders expanded — the stale-token posture D-394 already
+   accepts). The row-selection set is NOT this card's seam: its
+   tokens stay the name (the bulk flow's served seam stays closed —
+   its conversion is the cell/column family's; D-347's posture).
+6. **The library store loads warm at startup (D-379).** App.vue's
+   mount loads the store right after the startup probe (and again on
+   the recovery screen's `recovered` re-probe) — before this card only
+   on-demand readers (the dialogs) loaded it, so the Activity journal
+   opened cold rendered plain labels. A failed startup load keeps the
+   honest empty tree (the UI-012 state renders); the region-level
+   error presentation for that failure stays the consumption family's
+   follow-up — the store's envelope is recorded, nothing new is
+   invented here.
+7. **The T-212 re-pointing rides this record (D-399 ruling 3).** The
+   mentions in this card's zones classify two ways. FIRST-COLUMN
+   meaning — re-pointed to T-444: tree.ts:54, :82, :145, :151 (the
+   id-carrying mapping and the row flows' liveness) and
+   MatrixTreeRows.spec.ts:773, :1086 ("the T-212 world in miniature" —
+   the served-identity posture this card feeds). REMAINING-CONVERSION
+   meaning — NOT T-444's; the number does not exist yet, so the
+   mentions re-word to the D-399 reading-4 posture ("the matrix
+   conversion card, number pending"): App.vue:27 (the `projects_list`
+   wiring), App.vue:202 (the bulk flow's real-data wiring),
+   App.spec.ts:37 (the same). App.spec.ts:466's "the grid feeds no
+   served ids yet" turns FALSE with this card and re-trues (the rows
+   carry ids now; the column-header project writes stay T-452's).
+   Out-of-zone mentions (MatrixCell.vue/.spec.ts, useBulkAssignFlow*,
+   ProjectColumnHeader.vue, AppSettingsDialog.vue, useShortcuts.ts,
+   docs/manual-smoke.md) stay for the conversion card's own readings.
+
+The six load-bearing obligations (the card's comment thread), and
+where each lands:
+
+1. **Rows with ids** — the mapping carries `LibraryHeadingRow.id`/
+   `LibraryInstructionRow.id` verbatim into the tree shapes' optional
+   `id`; the live grid's rows all carry it, so the heading flows
+   (rename/delete/re-level/child-add — T-196/T-197/D-385) and the
+   row's hide/restore eye (T-182/D-334) and the edit pencil
+   (T-187/D-393) go live in the running app (the actions provider
+   exists at the shell).
+2. **projectId** — the served labels pass verbatim (the structural
+   subtype keeps the extra `variantId`/`mode` fields), so every chip
+   carries the project id the preview/entry family (T-359/D-384)
+   addresses; the column headers' own wiring stays T-452's.
+3. **mainVariantId on every instruction row** — the mapping resolves
+   the main variant off the `is_main` flag (DB-010: exactly one) and
+   carries its id; tree.ts's shape gains the optional fact the
+   fragments already read structurally (MatrixInstructionRow's
+   in-narrowing). A served row without a main variant is the DB-010
+   contract broken — the mapping throws (the store mappers' posture),
+   never a silently degraded tooltip (D-187: the snapshot is not
+   stored text).
+4. **Collapse tokens → DB-002 ids (D-394)** — reading 5 above; the
+   meaning change is recorded HERE as the owning card's.
+5. **The library store warm at start (D-379)** — reading 6 above.
+6. **The T-212 replacements (D-399)** — reading 7 above.
+
+Widening (the store half): `LibraryInstructionRow` gains
+`createdAt`/`updatedAt` (the wire's `created_at`/`updated_at` verbatim
+— bindings.ts's DB-002 UTC stamps) and `toTreeRow` passes them; the
+heading row's dates stay unmodeled (nothing renders them — the D-10
+note pattern). The store's "the tree rows carry no stamps" header note
+re-trues with the change.
+
+Implementation (as landed): the mapping is
+`src/components/matrix/served-tree.ts` — `mapServedTreeRows` (the
+ALG-021 walk over the ordered list: headings derive `depth = level − 2`
+and pass the skip pair verbatim; instructions take the nearest heading
+above's depth + 1, the file start 0; the main variant resolves off
+`is_main`, its `isEmpty` decides `text` null vs the `''` marker, its id
+becomes `mainVariantId`; count/stamps/labels/ids ride verbatim) and
+`noneAssignmentMatrix` (reading 4's composition — one derivation shared
+by App.vue's feed and the specs). tree.ts gained the `MatrixRow` union,
+the optional `mainVariantId` fact (the fragments' structural read now
+declared at the shape), and `collapseToken` (reading 5's one
+derivation — the caret and the grid walk both call it). The grid's
+`rows` prop and MatrixFrame's forwarder widened to `MatrixRow`; the
+tree walks (`headingSectionsWithItems`/`headingBranchLevelBounds`/
+`matrixRowId`) take the union (the seed rows stay assignable — the
+demo and the specs flow through unchanged).
+
+FORCED DEVIATIONS (rule 10; the typecheck-driven minimum, recorded):
+`src/components/matrix/row-drag.ts` and its spec — the zone list named
+tree.ts/MatrixGrid/MatrixTreeRows, but row-drag consumes the SAME row
+shapes (its signatures type the row vocabulary `LibraryRow`, and
+MatrixRow is not assignable backwards), so its six signatures
+(eight row-typed positions: the RowDropSite's row, the two walk
+helpers' list+dragged pairs, the plan/dispatch pair's lists and the
+host's rowAt) widened to `MatrixRow` (a mechanical widening; the
+reads — kind/depth/id — are unchanged) and its full-list plan test's collapse fixture
+token became the id (the D-394 meaning change biting its own fixture
+world). `src/components/activity/entity-name.spec.ts`,
+`src/components/matrix/column-bulk.spec.ts` and
+`src/stores/library/mappers.spec.ts` — the widening made their
+hand-built `LibraryInstructionRow` literals type-incomplete; the two
+stamp fields were added (store-family edits within the card's
+`src/stores/library/**` and the matrix specs' allowance; no assertion
+weakened — mappers.spec GAINED the stamps' pass-through pin).
+
+App.spec.ts re-aims (the T-199 precedent: the pins follow the feed):
+the hidden-count, the rows-render, the D-14 battery and the T-181
+battery pins now own their mock worlds (`resetMockState(FIXTURE_PROFILE_S)`
+— the deterministic Set S default: 4 file-start instructions, one
+level-6 heading owning the next 8, the last hidden — the facts were
+dumped from the fixture, then written as literals). The D-14 battery's
+search leg gained the file-start attribution arm (a match with no
+owner heading survives a section's collapse); the T-181 battery's
+LIB-006 arm asserts the revealed row's served CHIP (the live world's
+cells are the none-composition — reading 4 — so the chip IS the kept
+assignment's visible fact there) and gained the added-assignment world
+fact (the T-177 direct-row-edit posture). The zero-commands oracles
+stand unchanged.
+
+Mutation battery (each red at its target, then restored byte-identical
+— cmp against the pre-battery sha256, the cp-from-pristine path, never
+`git checkout --`; the work was uncommitted, so the snapshots ARE the
+pristine copies):
+
+- M1 the mapping's skip pass dropped (`levelSkipped: false`): the
+  unit pair pin AND the grid icon oracle — two reds.
+- M2 the served count dropped (`variantCount: 0`): the count-chip pin
+  and the LIB-001 verbatim pin — two reds.
+- M3 the stamps dropped: the dates pin and the verbatim pin — two
+  reds (typecheck flags the literals too).
+- M4 the ALG-021 walk off-by-one (file start 1, owner +2): the
+  file-start pin and the nearest-heading pin — two reds.
+- M5 the grid's collapse read reverted to the name: within the
+  battery's scope (served-tree.spec.ts) exactly the D-394 token pin —
+  one red. The sensitivity reaches further than the scope ran: the
+  same mutation also reddens row-drag.spec's full-list plan pin (its
+  DEEP fixture collapses by the id token) and App.spec's D-14 battery
+  caret arm (the caret writes the id; a name-reader would not
+  collapse) — recorded per the round-2 P3-4's sensitivity note, not
+  re-run.
+
+Checks (all exit 0, gated on the real status): format:check, lint (0
+errors; the 3 pre-existing vue/require-default-prop warnings in
+MatrixCell.vue — not this card's file), typecheck, test — 2667 passed
+(97 files; 2654 before: the new served-tree.spec's 13). One
+load-flake note: the FIRST full-suite run (16 GiB busier machine)
+timed out MatrixGrid.spec's 30 s-ceiling far-row jump (a pre-existing
+heavy test outside this card's files, the D-305 timeout posture) and
+row-drag's fixture mismatch (a real failure, fixed above); the
+post-fix full run was green in one pass at the suite's own 145 s. The
+grep oracle: `dev/seed` over served-tree.ts/tree.ts/MatrixGrid.vue/
+MatrixHeadingRow.vue/MatrixInstructionRow.vue/MatrixFrame.vue/
+src/stores/library/** — no import (types.ts's line-6 hit is the
+provenance COMMENT; App.vue's dynamic import is the DEV-guarded
+projects feed, unchanged posture).
+
+Follow-ups (the orchestrator's cards; none blocks this record):
+
+- ui.ts's identity note and collapse-persistence.ts's header still
+  say "the DB-002 row id once the matrix conversion card serves..." —
+  true for the COLLAPSE set since this card, still name-vocabulary
+  for the SELECTION set; the comment refresh is a stores/matrix/**
+  wording pass outside this card's zone (the conversion family's
+  readings).
+- The library store's STARTUP-LOAD failure has no region surface (the
+  honest empty tree renders; the envelope sits in the store) — the
+  consumption family's UI-011 wiring.
+- manual-smoke.md's matrix items stay blocked on the remaining
+  conversion (the columns/cells family); the first-column items are
+  unblocked by this card in the DEV mock world only (production keeps
+  the projects empty state until the columns land).
+
+REVIEW ROUND 1 (deepseek-v4.1-flash and hy4-flash unavailable — both
+`opencode-go/*` models answered "Model unavailable"; the chain's
+fallback ran: zai-coding-plan/glm-5.3#max, ACCEPT WITH FIXES — 0×P0,
+0×P1, 0×P2, 5×P3; the reviewer verified the clean tree and the single
+commit, re-ran typecheck/lint/format:check and the FULL suite
+(2667/2667, exactly the claimed count), diffed the re-aimed pins'
+zero-command oracles byte-for-byte against HEAD^'s App.spec, re-grepped
+the T-212 zones (zero matches in this card's files; out-of-zone
+mentions correctly standing), audited served-tree.spec's coverage per
+mapping fact (literal-table oracles, real-DOM grid oracles) and the
+six load-bearing obligations (all PASS with file:line evidence), and
+observed the pre-existing MatrixGrid far-row timeout once under
+parallel load, green isolated — the D-305/D-403 recorded posture;
+report .opencode/reviews/t444-r1.md). DISPOSITIONS — all five P3s
+TAKEN (every one a rule-11 comment/record-truth fix): P3-1 the
+MatrixFrame mount-point comment re-trued (the served feed + the
+none-composition; the seed feeds projects only). P3-2 the
+selection-reconcile watch's "dead-today" posture re-trued (since this
+card a store fold CAN fire it). P3-3 App.spec's two "seed
+matrix/world" comments re-worded to the served grid. P3-4
+matrixRowId's stale premise re-trued AND the two vestigial casts
+dropped (both MatrixRow shapes declare `id` — a plain property read;
+typecheck/lint/tests green after). P3-5 the D-403 forced-deviation
+count corrected to "six signatures (eight row-typed positions)".
+Fixes amended into the single task commit; the targeted suites
+re-run green (190 tests over served-tree/MatrixTreeRows/row-drag/App).
+REVIEW ROUND 2 (opencode-go/hy4-flash — reachable this round, ACCEPT
+WITH FIXES — 0×P0, 0×P1, 0×P2, 4×P3; the reviewer verified the amended
+single commit 55b266c and the clean tree, re-ran typecheck/lint/
+format:check and the FULL suite (2667/2667, no flake), verified all
+five round-1 fixes (four correct and complete, one incomplete — its
+own P3-1), re-checked the six obligations (all PASS), the T-212 grep,
+the boundaries and the byte-identical zero-command oracles; report
+.opencode/reviews/t444-r2.md). DISPOSITIONS — all four P3s TAKEN
+(rule-11 comment/record truth): P3-1 App.spec's checkbox-guard throw
+message re-worded to the served grid. P3-2 the D-14 battery's section
+header re-trued (the deterministic Set S mock world; the seed feeds
+only the columns). P3-3 MatrixInstructionRow's two future-tense claims
+re-trued to present (the stamps and the mainVariantId landed with this
+card). P3-4 the M5 record names the battery's scope and the two
+further sensitivities the mutation would redden (row-drag's plan pin,
+App's D-14 caret arm) — noted from the reviewer's sensitivity
+analysis, not re-run. Fixes amended into the single task commit; the
+full check chain re-run green after the amend.
+
+(T-444, D-403 — the record is closed.)
+
 ### D-404 — T-442: the `DbVerifyViolation` DTO doc names all five sweep entity kinds; the two T-210 comments that assert the four-kind state stay stale by zone ruling, deviated here — 2026-12-01
 
 Problem: the follow-up from T-210's round-1 review (its P3-3, D-333)

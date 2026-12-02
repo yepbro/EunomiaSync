@@ -38,6 +38,8 @@ const instruction = (
   id,
   title,
   state,
+  createdAt: '2026-11-28T10:00:00.000Z',
+  updatedAt: '2026-11-28T10:00:00.000Z',
   variantCount: 1,
   variants: [],
   labels: [],

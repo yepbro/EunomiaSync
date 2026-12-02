@@ -135,6 +135,8 @@ export function toTreeRow(item: LibraryTreeItemWire): LibraryTreeRow {
     id: item.id,
     title: item.title,
     state: toInstructionState(item.state),
+    createdAt: item.created_at,
+    updatedAt: item.updated_at,
     variantCount: item.variant_count,
     variants: item.variants.map(toVariantRow),
     labels: item.project_labels.map(toProjectLabel),

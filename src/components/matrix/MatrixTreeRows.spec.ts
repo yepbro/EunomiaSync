@@ -770,7 +770,8 @@ const EYE_GLYPH_PATH =
   'M12 4C7 4 2.73 7.11 1 11.5 2.73 15.89 7 19 12 19s9.27-3.11 11-7.5C21.27 7.11 17 4 12 4zm0 12.5c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z'
 
 /** The served row fixture: the tree facts plus the id seam (the seed
- *  shape gains the served identity — the T-212 world in miniature). */
+ *  shape gains the served identity — the T-444 adoption's world in
+ *  miniature; D-399's re-pointing). */
 const servedRow = (id: string, hidden: boolean): MatrixInstructionTree => ({
   ...instructionAt(1),
   id,
@@ -1083,9 +1084,10 @@ const TRASH_GLYPH_PATH =
   'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z'
 
 /** A served heading row fixture: the tree facts plus the id seam (the
- *  seed shape gains the served identity — the T-212 world in
- *  miniature; the served view-model is not directly assignable, the
- *  mapping supplies name and depth — D-341 reading 4). */
+ *  seed shape gains the served identity — the T-444 adoption's world
+ *  in miniature; the served view-model is not directly assignable, the
+ *  mapping supplies name and depth — D-341 reading 4, D-399's
+ *  re-pointing). */
 const servedHeading = (id: string, depth: number, name = 'General'): MatrixHeadingTree => ({
   kind: 'heading',
   id,

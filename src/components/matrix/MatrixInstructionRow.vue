@@ -153,8 +153,9 @@ const variantCount = computed(() => props.row.variantCount ?? props.row.variants
  * the full UI-020 string ("Created …" / "Changed …") that rides BOTH
  * the sighted tooltip and the visually-hidden label — the parity
  * pattern (a title alone is mouse-only). `null` — the fact is absent
- * (the seed rows, and the served view-model until the adoption card
- * widens it): nothing renders. Formatting goes through src/date with
+ * (the seed rows; the served rows carry both stamps since T-444/D-403's
+ * store widening and mapping): nothing renders. Formatting goes
+ * through src/date with
  * its system defaults (UI-020: the system locale, local time with the
  * zone) — never hand-rolled here.
  */
@@ -310,9 +311,10 @@ const tooltipOpen = computed(
 /**
  * The row's main variant id — the served mapping's optional
  * `mainVariantId` fact, read structurally like MatrixCell's own
- * in-narrowing (the seed rows carry none; the served rows will —
- * the payload's variantId is what makes the mounted box read the
- * main variant's text through `variant_get`, §7.10).
+ * in-narrowing (the seed rows carry none; the served rows all do
+ * since T-444/D-403 — the payload's variantId is what makes the
+ * mounted box read the main variant's text through `variant_get`,
+ * §7.10).
  */
 const mainVariantId = computed(() =>
   'mainVariantId' in props.row && typeof props.row.mainVariantId === 'string'

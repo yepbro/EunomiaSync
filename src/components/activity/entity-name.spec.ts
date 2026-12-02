@@ -35,6 +35,8 @@ function treeSnapshot(): readonly LibraryTreeRow[] {
       id: INSTRUCTION_ID,
       title: 'Setup routine',
       state: 'active',
+      createdAt: '2026-11-28T10:00:00.000Z',
+      updatedAt: '2026-11-28T10:00:00.000Z',
       variantCount: 2,
       variants: [
         { id: VARIANT_ID, name: 'Main', isMain: true, isEmpty: false },
@@ -52,6 +54,8 @@ function treeSnapshot(): readonly LibraryTreeRow[] {
       id: '01997a5e-7c30-7cce-9462-6fad6fad6fad',
       title: 'Archived checklist',
       state: 'hidden',
+      createdAt: '2026-11-28T10:00:00.000Z',
+      updatedAt: '2026-11-28T10:00:00.000Z',
       variantCount: 0,
       variants: [],
       labels: [],

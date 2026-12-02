@@ -46,14 +46,14 @@
 import Sortable from 'sortablejs'
 import type { AppErrorWire } from '../../ipc'
 import type { MoveTarget } from '../../ipc/contract'
-import type { LibraryRow } from '../../stores/library/types'
+import type { MatrixRow } from './tree'
 import { headingBranchLevelBounds, matrixRowId } from './tree'
 
 /** Where the pointer landed (the resolved drop site). A row site
  *  carries the row object — the grid's own `visibleRows` member, the
  *  same object identity the full list holds. */
 export type RowDropSite =
-  { readonly kind: 'row'; readonly row: LibraryRow } | { readonly kind: 'library-header' }
+  { readonly kind: 'row'; readonly row: MatrixRow } | { readonly kind: 'library-header' }
 
 /** Why a drop is refused pre-send. `level-bounds` is the shown one
  *  (ALG-062); the other two stay silent. */
@@ -81,8 +81,8 @@ export type RowMovePlan =
  * the caller renders. Linear, one pass.
  */
 const branchContains = (
-  rows: readonly LibraryRow[],
-  dragged: LibraryRow & { readonly kind: 'heading' },
+  rows: readonly MatrixRow[],
+  dragged: MatrixRow & { readonly kind: 'heading' },
   targetId: string,
 ): boolean => {
   let inside = false
@@ -112,8 +112,8 @@ const branchContains = (
  * the same amount, which is exactly the wire's alignment shape.
  */
 const branchFitsAt = (
-  rows: readonly LibraryRow[],
-  dragged: LibraryRow & { readonly kind: 'heading' },
+  rows: readonly MatrixRow[],
+  dragged: MatrixRow & { readonly kind: 'heading' },
   newRootDepth: number,
 ): boolean => {
   const bounds = headingBranchLevelBounds(rows).get(dragged)
@@ -142,7 +142,7 @@ const branchFitsAt = (
  * legal, still computed from the data.
  */
 export const planRowMove = (
-  rows: readonly LibraryRow[],
+  rows: readonly MatrixRow[],
   draggedId: string,
   site: RowDropSite,
 ): RowMovePlan => {
@@ -225,7 +225,7 @@ export type RowMoveActions = {
  * inert drop.
  */
 export const dispatchRowDrop = async (
-  rows: readonly LibraryRow[],
+  rows: readonly MatrixRow[],
   actions: RowMoveActions | undefined,
   showRefusal: (error: AppErrorWire) => void,
   draggedId: string,
@@ -276,7 +276,7 @@ export interface RowDragHost {
   /** The full row a rendered row element presents (the grid's
    *  aria-rowindex resolution law); undefined when the element is not
    *  a body row of this grid. */
-  rowAt(element: Element): LibraryRow | undefined
+  rowAt(element: Element): MatrixRow | undefined
   /** Whether the element is (inside) the library column header. */
   isLibraryHeader(element: Element): boolean
 }

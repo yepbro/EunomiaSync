@@ -4,6 +4,7 @@ import { mountApp, unmountAllAppShells } from './mount-app'
 import { ipc } from './ipc'
 import { formatDateTime } from './date'
 import { mockState, resetMockState } from './ipc/mock/state'
+import { FIXTURE_PROFILE_S } from './ipc/fixtures/generator'
 import { mockAppError } from './ipc/mock/errors'
 import { useProjectsStore } from './stores/projects/store'
 import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
@@ -32,10 +33,11 @@ afterEach(() => {
 // banner (T-168), the toolbar, the matrix frame and the sync panel.
 // The banner's fact is the ONE landed IPC consumption: App.vue reads
 // app_info's `running_as_root` once on mount (NFR-023; the backend
-// owns the Linux-only gate — D-266 reading 1). The rest of the shell
-// data still rides the seed (src/dev/seed) through a DEV-guarded
-// dynamic import, which the Vitest environment (DEV) resolves; T-212
-// wires projects_list/matrix data back into this window. The mount
+// owns the Linux-only gate — D-266 reading 1). The matrix's FIRST
+// column rides the library store since T-444 (D-403: the mapped
+// served tree; the seed stays the gallery's and these specs'
+// fixtures), and the project COLUMNS' real-data wiring remains the
+// matrix conversion card's (number pending, D-399). The mount
 // itself (the D-218 seed-timing harness, shared with theme.spec.ts)
 // lives in ./mount-app.
 
@@ -76,11 +78,15 @@ describe('App (the main-window shell, T-363)', () => {
     expect(options.map((option) => option.text())).toContain('utils/deja-vu')
   })
 
-  it('renders the seed hidden-instruction count next to "Show hidden"', async () => {
+  it('renders the served hidden-instruction count next to "Show hidden" (T-444: the store feed)', async () => {
+    // The live feed is the library store's D-14 number (T-444/D-403:
+    // the seed's hidden count left with the gallery). This world is
+    // the pristine Set S default — the fixture's own arithmetic puts
+    // exactly one hidden instruction in the default dev world (the
+    // generator's every-13th rule over 12 instructions).
+    resetMockState(FIXTURE_PROFILE_S)
     const wrapper = await mountApp()
-    // Two concealed rows in the demo library (Docstring format, PR
-    // review checklist).
-    expect(wrapper.find('.toggle-count').text()).toBe('2')
+    expect(wrapper.find('.toggle-count').text()).toBe('1')
   })
 
   it('renders the sync facts from the sync store, not the seed (T-199)', async () => {
@@ -121,7 +127,7 @@ describe('App (the main-window shell, T-363)', () => {
 
   it('keeps the selection cluster hidden while no rows are selected', async () => {
     const wrapper = await mountApp()
-    // The owner's set starts empty (the seed world renders no selection;
+    // The owner's set starts empty (no selection in the served grid;
     // the chip and the button hide at 0 — UI-010's visibility rule).
     expect(wrapper.find('.selected-chip').attributes('hidden')).toBeDefined()
     expect(wrapper.find('header.toolbar .btn-ghost[hidden]').exists()).toBe(true)
@@ -129,13 +135,13 @@ describe('App (the main-window shell, T-363)', () => {
 
   it('a row checkbox writes the owner set and the chip follows (the composition pin, round-1 P3-2)', async () => {
     const wrapper = await mountApp()
-    // The seed matrix renders its instruction rows; one checkbox click
+    // The served grid renders its instruction rows; one checkbox click
     // is the grid's real write path into the ui owner (the toggle
     // event -> the wholesale set replacement).
     const box = wrapper
       .findAll('input.row-sel')
       .find((node) => !(node.element as HTMLInputElement).checked)
-    if (box === undefined) throw new Error('the seed world rendered no row checkbox')
+    if (box === undefined) throw new Error('the served grid rendered no row checkbox')
     await box.setValue(true)
     expect(wrapper.find('.selected-chip').text()).toBe('1 row selected')
     expect(wrapper.find('.selected-chip').attributes('hidden')).toBeUndefined()
@@ -147,19 +153,20 @@ describe('App (the main-window shell, T-363)', () => {
     expect(wrapper.find('#bulk-assign-btn').attributes('hidden')).toBeDefined()
   })
 
-  it('renders the seed library rows — no empty state once rows exist', async () => {
+  it('renders the served library rows — no empty state once rows exist (T-444: the mapped store tree)', async () => {
+    // The live feed is the mapped served tree (T-444/D-403). Set S:
+    // 13 items — 4 file-start instructions, one level-6 heading ("Project
+    // rules"), 8 instructions under it, the last one hidden — so the
+    // at-rest grid renders 12 rows (the hidden gate conceals the
+    // served hidden row; the 13-row world fits the unmeasured top
+    // window). The file-start instructions render BEFORE the heading
+    // (ALG-021: they open the file, depth 0 — the mapping's walk).
+    resetMockState(FIXTURE_PROFILE_S)
     const wrapper = await mountApp()
-    // T-364 renders the seed's library in the grid's body (9 headings
-    // + 24 instructions); since T-181/D-321 the Show hidden gate
-    // conceals the seed's two hidden rows while the toggle is off
-    // (the card's own behavior — this pin re-trues with the card),
-    // so the at-rest grid renders 9 + 22 rows (the 33-row seed fits
-    // the unmeasured top window); the UI-012 empty state shows only
-    // when the row list is empty.
     expect(wrapper.find('.empty-state').exists()).toBe(false)
-    expect(wrapper.findAll('.grid-body .matrix-row')).toHaveLength(31)
-    expect(wrapper.find('.grid-body .matrix-row.row-heading').text()).toContain('General')
-    // The concealed rows are out of the body entirely — not rendered
+    expect(wrapper.findAll('.grid-body .matrix-row')).toHaveLength(12)
+    expect(wrapper.find('.grid-body .matrix-row').text()).toContain('Document public APIs 0')
+    // The concealed row is out of the body entirely — not rendered
     // unmarked.
     expect(wrapper.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(0)
   })
@@ -462,8 +469,10 @@ describe("App — the flows' region precedence (one region, both facts cleared p
   })
 
   it('a matrix-header project-write refusal shows in the region, and an add start clears it (T-177, D-360)', async () => {
-    // The header's flow layer is inert in this seed-fed shell (the
-    // grid feeds no served ids yet — T-212's), so the pin drives the
+    // The header's flow layer is inert in this shell (the column
+    // headers' project writes are T-452's wiring — the served ROWS
+    // carry ids since T-444/D-403, but the column headers are not
+    // their surface), so the pin drives the
     // store's region fact directly (the mount's own pinia instance —
     // the harness's T-177 option) and asserts the ARM: the store's
     // writeError renders through the ONE region alert, and a flow
@@ -820,7 +829,9 @@ describe('App — the create-instruction window opens from the toolbar (T-185)',
 // ---------------------------------------------------------------------------
 // The D-14 filter over the real shell (T-180/D-316): the toolbar's
 // search input and project select, the grid's slice and the heading
-// carets, all over the mounted App (the DEV seed world). The AC's
+// carets, all over the mounted App — the deterministic mock world
+// (Set S; the served rows mapped from the library store since
+// T-444/D-403, the DEV seed feeding only the columns). The AC's
 // oracle: the whole filtering session — a filter choice, a search
 // typed in, a caret toggled, a reset — calls NO matrix-data change
 // command and NO read over the real mock (the filter is client-side
@@ -862,6 +873,11 @@ describe('App: the D-14 filter rides zero matrix-data commands (T-180, D-316; th
   it('a filter choice, a search and a caret toggle call no matrix-data change command and no re-read', async () => {
     const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
     try {
+      // The battery owns its world: Set S — 4 file-start instructions,
+      // one level-6 heading ("Project rules") owning the next 8
+      // instructions (the last hidden), the DB-002 ids on every row
+      // (T-444/D-403 — the collapse token is the id now).
+      resetMockState(FIXTURE_PROFILE_S)
       const shell = await mountApp()
       // T-219's landed startup probe reads `projects_list` ONCE on
       // mount (the recovery-mode probe) — the pin's claim is about the
@@ -869,7 +885,10 @@ describe('App: the D-14 filter rides zero matrix-data commands (T-180, D-316; th
       // and the oracle is: no FURTHER call.
       const baseline = new Map(watched.map(({ name, spy }) => [name, spy.mock.calls.length]))
 
-      // The filter: choosing a project conceals every OTHER column.
+      // The filter: choosing a project conceals every OTHER column
+      // (the DEV columns stay the seed feed — the column conversion is
+      // the other family's, so the filter's options are the seed's
+      // names).
       await shell.get('select#proj-filter').setValue('quotameter')
       expect(shell.get('[role="grid"]').attributes('aria-colcount')).toBe('3')
       const projectHeaders = shell
@@ -879,17 +898,17 @@ describe('App: the D-14 filter rides zero matrix-data commands (T-180, D-316; th
       expect(projectHeaders.some((text) => text.includes('EunomiaSync'))).toBe(false)
 
       // The search: only the matching instructions and their heading
-      // chains ("Naming conventions" under "Code Style", "Branch
-      // naming" under "Git Workflow") — the row text carries the row's
-      // fact chips too, so assert by membership.
-      await shell.get('input#search').setValue('naming')
+      // chains. "tests" matches TWO served rows — the file-start one
+      // (position 2: no heading above it, ALG-021's no-owner arm — no
+      // heading joins) and the one under "Project rules" (its owner
+      // chain joins). Three rows render, in document order.
+      await shell.get('input#search').setValue('tests')
       const rowNames = shell.findAll('.grid-body [role="row"]').map((row) => row.text())
-      expect(rowNames).toHaveLength(4)
-      expect(rowNames.filter((text) => text.includes('Code Style'))).toHaveLength(1)
-      expect(rowNames.filter((text) => text.includes('Naming conventions'))).toHaveLength(1)
-      expect(rowNames.filter((text) => text.includes('Git Workflow'))).toHaveLength(1)
-      expect(rowNames.filter((text) => text.includes('Branch naming'))).toHaveLength(1)
-      expect(rowNames.some((text) => text.includes('General'))).toBe(false)
+      expect(rowNames).toHaveLength(3)
+      expect(rowNames.filter((text) => text.includes('Write tests first 1'))).toHaveLength(1)
+      expect(rowNames.filter((text) => text.includes('Project rules'))).toHaveLength(1)
+      expect(rowNames.filter((text) => text.includes('Write tests first 6'))).toHaveLength(1)
+      expect(rowNames.some((text) => text.includes('Document public APIs 0'))).toBe(false)
 
       // A caret toggle over the searched world (UI-004's bypass): the
       // set takes the heading, but the visible slice does NOT change —
@@ -906,38 +925,40 @@ describe('App: the D-14 filter rides zero matrix-data commands (T-180, D-316; th
         shell
           .findAll('.grid-body [role="row"]')
           .map((row) => row.text())
-          .filter((text) => text.includes('Naming conventions')),
+          .filter((text) => text.includes('Write tests first 6')),
       ).toHaveLength(1)
       expect(caret.attributes('aria-expanded')).toBe('true')
       // Clearing the search hands the visibility back to the collapse
       // walk — the toggled section's instructions hide NOW (the
-      // restore ordering: the set survived the bypass) and the
-      // announced state flips with the exposure.
+      // restore ordering: the set survived the bypass), while the
+      // FILE-START row stays: it has no owner heading (ALG-021's
+      // nearest-heading-above law — a section it does not sit inside
+      // cannot conceal it), and the announced state flips with the
+      // exposure.
       await shell.get('input#search').setValue('')
       const afterClear = shell.findAll('.grid-body [role="row"]').map((row) => row.text())
-      expect(afterClear.some((text) => text.includes('Naming conventions'))).toBe(false)
-      expect(afterClear.some((text) => text.includes('Git Workflow'))).toBe(true)
+      expect(afterClear.some((text) => text.includes('Write tests first 6'))).toBe(false)
+      expect(afterClear.some((text) => text.includes('Write tests first 1'))).toBe(true)
+      expect(afterClear.some((text) => text.includes('Project rules'))).toBe(true)
       expect(caret.attributes('aria-expanded')).toBe('false')
 
       // The filter reset: "All" restores every column.
       await shell.get('select#proj-filter').setValue('all')
       expect(shell.get('[role="grid"]').attributes('aria-colcount')).toBe('10')
       const restored = shell.findAll('.grid-body .row-heading').map((row) => row.text())
-      expect(restored.some((text) => text.includes('Code Style'))).toBe(true)
-      const codeStyleCaret = shell
+      expect(restored.some((text) => text.includes('Project rules'))).toBe(true)
+      const projectRulesCaret = shell
         .findAll('.grid-body .row-heading')
-        .find((row) => row.text().includes('Code Style'))!
+        .find((row) => row.text().includes('Project rules'))!
         .find('.caret-btn')
-      expect(codeStyleCaret.attributes('aria-expanded')).toBe('false')
-      // The seed's 24 instruction rows minus the collapsed section's
-      // five (one of them, "Docstring format", is itself hidden — the
-      // conceal overlaps the collapse) minus the other hidden row,
-      // "PR review checklist" (T-181/D-321: the hidden gate conceals
-      // it while the toggle is off — this session never turns it on)
-      // — the exact restored count (round-1 P3-1's tightened oracle:
-      // `< 24` passed for any count below 24, including the wrong
-      // ones).
-      expect(shell.findAll('.grid-body .row-instruction').length).toBe(18)
+      expect(projectRulesCaret.attributes('aria-expanded')).toBe('false')
+      // The restored instruction count: the world's 12 instructions
+      // minus the served hidden row (never shown, the toggle is off)
+      // minus the 7 visible ones the collapsed section conceals — the
+      // 4 file-start instructions remain. The exact count (the
+      // round-1 P3-1 posture: a bound would pass for the wrong
+      // counts too).
+      expect(shell.findAll('.grid-body .row-instruction').length).toBe(4)
 
       // The AC's oracle itself: not ONE watched method fired BEYOND
       // the mount's own startup probe — no change command, no re-read.
@@ -954,15 +975,35 @@ describe('App: the D-14 filter rides zero matrix-data commands (T-180, D-316; th
 
 describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)', () => {
   it('the count equals the hidden number while they are concealed, the toggle reveals them marked, and zero commands ride it', async () => {
-    // The world's collapse row is back at its resting default (T-430/
-    // D-394): the persistence makes the mock world stateful across
-    // mounts — the earlier battery's caret toggles saved into the
-    // settings table, and a mount adopts what is stored. This pin owns
-    // the all-expanded resting fact its row counts stand on (the file
-    // owns its facts — mountApp resets no mock state).
-    const collapseRow = mockState().settings.find((item) => item.key === 'ui.tree_collapse')
-    if (!collapseRow) throw new Error('mock world has no ui.tree_collapse row')
-    collapseRow.value = '[]'
+    // The battery owns its world (mountApp resets no mock state):
+    // Set S — the fixture's one hidden instruction ("Prefer explicit
+    // types 11", under the level-6 heading). The world's collapse row
+    // is back at its resting default by the fresh reset (T-430/
+    // D-394: the persistence makes the mock world stateful across
+    // mounts — a mount adopts what is stored, and this pin owns the
+    // all-expanded resting fact its row counts stand on).
+    resetMockState(FIXTURE_PROFILE_S)
+    // The LIB-006 kept-assignments arm gets a REAL fact: Set S's own
+    // assignments all sit on other instructions, so this world's fact
+    // is added here (the T-177 direct-row-edit posture — the test
+    // owns its data): the hidden instruction gains one variant-target
+    // assignment on the first active project.
+    const state = mockState()
+    const hiddenRow = state.library.find(
+      (item) => item.kind === 'instruction' && item.state === 'hidden',
+    )
+    if (hiddenRow === undefined || hiddenRow.kind !== 'instruction') {
+      throw new Error('the Set S world has no hidden instruction')
+    }
+    const mainVariant = hiddenRow.variants.find((variant) => variant.isMain)!
+    const project = state.projects.find((candidate) => candidate.state === 'active')!
+    state.assignments.push({
+      projectId: project.id,
+      instructionId: hiddenRow.id,
+      target: { kind: 'variant', value: mainVariant.id },
+      createdAt: hiddenRow.createdAt,
+      updatedAt: hiddenRow.createdAt,
+    })
     const watched = WATCHED.map((name) => ({ name, spy: vi.spyOn(ipc.commands, name) }))
     try {
       const shell = await mountApp()
@@ -971,74 +1012,72 @@ describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)'
       // TOGGLE — the oracle is no call BEYOND the post-mount baseline.
       const baseline = new Map(watched.map(({ name, spy }) => [name, spy.mock.calls.length]))
 
-      // THE NO-RECOUNT ARM (D-321 reading 2): both hidden rows are
+      // THE NO-RECOUNT ARM (D-321 reading 2): the hidden row is
       // CONCEALED at rest (no .row-hidden row in the body), yet the
       // chip shows the served number — a recount over the rendered
       // rows would answer 0. The words beside it carry the same total
-      // (the MAIN-026 plural shape).
+      // (the MAIN-026 singular shape this world's count takes).
       expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(0)
-      expect(shell.get('.toggle-count').text()).toBe('2')
-      expect(shell.get('.toggle .visually-hidden').text()).toBe('2 hidden instructions')
+      expect(shell.get('.toggle-count').text()).toBe('1')
+      expect(shell.get('.toggle .visually-hidden').text()).toBe('1 hidden instruction')
 
-      // THE SWITCH, ON: the two seed rows appear, each with its
-      // dashed "hidden" chip (the MAIN-013 marking — distinguishable
-      // without color); the visible rows stay unmarked.
+      // THE SWITCH, ON: the served row appears with its dashed
+      // "hidden" chip (the MAIN-013 marking — distinguishable without
+      // color); the visible rows stay unmarked.
       await shell.get('input#show-hidden').setValue(true)
       const hiddenRows = shell.findAll('.grid-body .matrix-row.row-hidden')
-      expect(hiddenRows).toHaveLength(2)
-      expect(hiddenRows.map((row) => row.text()).join(' ')).toContain('Docstring format')
-      expect(hiddenRows.map((row) => row.text()).join(' ')).toContain('PR review checklist')
-      expect(shell.findAll('.grid-body .row-hidden .hidden-chip')).toHaveLength(2)
+      expect(hiddenRows).toHaveLength(1)
+      expect(hiddenRows.map((row) => row.text()).join(' ')).toContain('Prefer explicit types 11')
+      expect(shell.findAll('.grid-body .row-hidden .hidden-chip')).toHaveLength(1)
       for (const chip of shell.findAll('.grid-body .row-hidden .hidden-chip')) {
         expect(chip.text()).toBe('hidden')
       }
       expect(shell.findAll('.grid-body .matrix-row:not(.row-hidden) .hidden-chip')).toHaveLength(0)
       // LIB-006/D-11's own sentence — the row comes back WITH its
-      // assignments: the revealed "Docstring format" row renders its
-      // kept assignment (the checked assign checkbox, the Main select
-      // — the seed assigns it to yepbro/site, round-1 P3-5).
-      const docstringRow = hiddenRows.find((row) => row.text().includes('Docstring format'))!
-      expect(docstringRow.findAll('input.assign:checked')).toHaveLength(1)
-      expect((docstringRow.get('select.variant-select').element as HTMLSelectElement).value).toBe(
-        // '' — T-174/D-318's empty-string sentinel for the synthetic
-        // Main option (a variant may legally be named "main"); the pin
-        // was written against the pre-T-174 'main' sentinel and
-        // reddened only after the rebase joined the two cards.
-        '',
-      )
+      // assignments: the world's added assignment renders on the
+      // revealed row as its served LIB-001 chip (parser-core, the
+      // first active project). The CELL still shows the unassigned
+      // square — the cells are the none-composition's (D-403 reading
+      // 4: no id pair passes into MatrixCell until the cell family's
+      // conversion), so no assign checkbox is checked.
+      const revealed = hiddenRows[0]!
+      expect(revealed.findAll('input.assign:checked')).toHaveLength(0)
+      const chips = revealed.findAll('.row-labels .proj-chip')
+      expect(chips).toHaveLength(1)
+      expect(chips[0]!.find('.visually-hidden').text()).toBe('parser-core 0')
+      expect(chips[0]!.text()).toContain('PARSER')
       // The chip's number is the TOTAL, unchanged by the reveal (the
       // served count is scope-independent — not "the number now shown").
-      expect(shell.get('.toggle-count').text()).toBe('2')
+      expect(shell.get('.toggle-count').text()).toBe('1')
 
-      // THE SWITCH, OFF: they leave again.
+      // THE SWITCH, OFF: it leaves again.
       await shell.get('input#show-hidden').setValue(false)
       expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(0)
 
       // THE COLLAPSE MACHINERY UNTOUCHED: with the toggle on, a
-      // collapsed section still conceals its subtree (including its
-      // hidden row), while the other section's hidden row shows.
+      // collapsed section conceals its subtree — the hidden row sits
+      // INSIDE "Project rules" (the collapse token is the served id,
+      // T-444/D-403's meaning change: the caret writes the id, the
+      // walk reads it).
       await shell.get('input#show-hidden').setValue(true)
-      const codeStyleCaret = shell
+      const projectRulesCaret = shell
         .findAll('.grid-body .row-heading')
-        .find((row) => row.text().includes('Code Style'))!
+        .find((row) => row.text().includes('Project rules'))!
         .find('.caret-btn')
-      await codeStyleCaret.trigger('click')
-      expect(codeStyleCaret.attributes('aria-expanded')).toBe('false')
-      const revealed = shell.findAll('.grid-body .matrix-row.row-hidden').map((row) => row.text())
-      expect(revealed).toHaveLength(1)
-      expect(revealed[0]).toContain('PR review checklist')
-      expect(revealed.join(' ')).not.toContain('Docstring format')
+      await projectRulesCaret.trigger('click')
+      expect(projectRulesCaret.attributes('aria-expanded')).toBe('false')
+      expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(0)
       // The search bypass beside the gate: with the toggle on, the
       // hidden row inside the COLLAPSED section still matches the
       // search (UI-004's bypass is the search's alone — D-321
       // reading 1), and clearing hands the visibility back to the
       // collapse walk.
-      await shell.get('input#search').setValue('docstring')
+      await shell.get('input#search').setValue('explicit')
       const searched = shell.findAll('.grid-body [role="row"]').map((row) => row.text())
-      expect(searched).toHaveLength(2) // the Code Style heading + the row
-      expect(searched.join(' ')).toContain('Docstring format')
+      expect(searched).toHaveLength(2) // the heading + the hidden row
+      expect(searched.join(' ')).toContain('Prefer explicit types 11')
       await shell.get('input#search').setValue('')
-      expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(1)
+      expect(shell.findAll('.grid-body .matrix-row.row-hidden')).toHaveLength(0)
 
       // THE AC'S ORACLE ITSELF: not ONE watched method fired BEYOND
       // the mount's own startup probe — the toggle rides zero commands.

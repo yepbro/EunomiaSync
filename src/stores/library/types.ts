@@ -191,8 +191,8 @@ export type LibraryHeadingRow = {
  * rows too (the store loads them; the D-14 toggle is the UI's filter),
  * and `hiddenCount` is the answer's own number, never recounted
  * client-side. The demo-only fields (the main `text`, the depth) are
- * NOT fabricated here — the seed carries them; the adopting matrix
- * cards read the store's rows.
+ * NOT fabricated here — the seed carries them; the matrix reads the
+ * store's rows through the adoption mapping (T-444, D-403).
  */
 export type LibraryInstructionRow = {
   readonly kind: 'instruction'
@@ -204,6 +204,20 @@ export type LibraryInstructionRow = {
   /** §6.4's `active`/`hidden` — the D-14 filter and the dashed chip
    * (MAIN-013) read it. */
   readonly state: InstructionState
+  /**
+   * DB-002 UTC — the row's creation stamp (the wire's `created_at`,
+   * verbatim). The matrix row's LIB-001 date fact renders it through
+   * src/date (T-444/D-403's widening — the D-10 note pattern: this
+   * type and the mapper widened together when the rendering card
+   * landed).
+   */
+  readonly createdAt: string
+  /**
+   * DB-002 UTC — the row's last snapshot-visible write (the wire's
+   * `updated_at`, verbatim): a title rename or a hide/restore restamps
+   * it; a variant's own edits restamp the variant's row, not this one.
+   */
+  readonly updatedAt: string
   /** The number of ACTIVE variants (DB-010's own scope) — the card's
    * LIB-001 chip; equals `variants.length` on the wire's read. */
   readonly variantCount: number

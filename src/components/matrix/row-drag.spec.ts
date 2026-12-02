@@ -933,7 +933,10 @@ describe('the grid wires the drag (T-198)', () => {
       hRow('h-leaf', 'Leaf', 4),
     ]
     const { wrapper, onEnd, owner, headingMove, rowMove, bodyRows } = await mountDragGrid(DEEP)
-    owner.collapsedSectionIds.value = new Set(['Root'])
+    // The token is tree.ts's collapseToken (T-444/D-403): the fixture
+    // headings carry ids, so the set holds the ID — the D-394 meaning
+    // change this adoption owns (a name-token would be inert).
+    owner.collapsedSectionIds.value = new Set(['h-root'])
     await nextTick()
     await nextTick()
     // The window shrank — the leaf is out of it — while the full list

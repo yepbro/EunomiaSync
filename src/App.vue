@@ -19,20 +19,23 @@
 // probe brings the shell back (D-330 readings 1-2 and 6; D-332's
 // readings).
 //
-// No bulk IPC here: the skeleton phase renders the matrix's data on
-// the seed (src/dev/seed), which reaches the shell ONLY through the
-// DEV-guarded dynamic import below — in a production build the guard
-// is statically false, the import is dead code, and the whole
-// src/dev/ tree stays out of the bundle (the build's dist/ grep is
-// the standing proof; T-212 wires the real `projects_list` data
-// later). The ONE landed command read is `app_info` on mount (T-168,
-// extended by T-219 and T-221): one answer, three facts — the NFR-023
-// root warning's `running_as_root`, the recovery screen's and notice's
-// `data_dir`, and the §5.5 fresh-database flag `db_created_fresh`.
-// The backend owns the platform gate (the flag is false off Linux,
-// D-266 reading 1) and the fresh-database fact (it degrades to false
-// without a running database), so the shell renders both strips
-// purely on the flags.
+// No bulk IPC here: the skeleton phase's seed story is over for the
+// matrix body — SINCE T-444 (D-403) the live window's first column
+// feeds from the library store (the mapped served rows through
+// src/components/matrix/served-tree.ts), and the DEV seed reaches the
+// app ONLY as the gallery's fixtures and the specs' data model: the
+// DEV-guarded dynamic import below stays out of the production build
+// (the build's dist/ grep is the standing proof), and the project
+// COLUMNS' real-data wiring stays the matrix conversion card's (number
+// pending, D-399 — the seed projects still feed the DEV columns until
+// that family lands). The ONE landed command read is `app_info` on
+// mount (T-168, extended by T-219 and T-221): one answer, three facts
+// — the NFR-023 root warning's `running_as_root`, the recovery
+// screen's and notice's `data_dir`, and the §5.5 fresh-database flag
+// `db_created_fresh`. The backend owns the platform gate (the flag is
+// false off Linux, D-266 reading 1) and the fresh-database fact (it
+// degrades to false without a running database), so the shell renders
+// both strips purely on the flags.
 //
 // All user-visible strings come from the i18n catalog (UI-020); the
 // shell's copy lives in src/locales/en/shell.json and the matrix's in
@@ -144,6 +147,8 @@ import { useScanFlow } from './components/projects/useScanFlow'
 import { settingsFactsFromAdded } from './components/projects/settings-facts'
 import { useProjectsStore } from './stores/projects/store'
 import { useSyncStore } from './stores/sync/store'
+import { useLibraryStore } from './stores/library/store'
+import { mapServedTreeRows, noneAssignmentMatrix } from './components/matrix/served-tree'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
 import { useDialog } from './components/ui/useDialog'
@@ -152,7 +157,8 @@ import { useShortcuts } from './components/shell/useShortcuts'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
 import { matrixUiKey, reconcileSelectedTokens, useMatrixUi } from './stores/matrix/ui'
 import { useCollapsePersistence } from './stores/matrix/collapse-persistence'
-import type { AssignmentMatrix, LibraryRow } from './stores/library/types'
+import type { AssignmentMatrix } from './stores/library/types'
+import type { MatrixRow } from './components/matrix/tree'
 import type { Project } from './stores/projects/types'
 
 // The DEV-only gallery: dynamic import + the static DEV guard keep it
@@ -197,9 +203,10 @@ const {
 // (the useScanFlow posture) — the multi-select window, the shared
 // 10+ confirmation and the S6 "already assigned" notice render here.
 // The flow is the SERVED seam's (D-347 reading 4): with the selection
-// unresolved in the library store (the seed world's name tokens) the
+// unresolved in the library store (the selection's name tokens) the
 // entry stays inert — nothing opens, nothing sends; the real-data
-// wiring is T-212's follow-up. The toolbar's chip counts the ui
+// wiring is the matrix conversion card's (number pending, D-399). The
+// toolbar's chip counts the ui
 // owner's whole selection set (reading 1's two display domains: the
 // chip speaks for the set, the grid's select-all for the visible
 // window), and the set reconciles against the served rows (reading 9 —
@@ -440,12 +447,50 @@ provide(matrixActionsKey, createMatrixActions(dialogs))
 
 /** The tracked projects (the filter options; the columns per seed). */
 const projects = shallowRef<readonly Project[]>([])
-/** The concealed instructions (LIB-005…007) next to "Show hidden". */
-const hiddenCount = ref(0)
-/** The library rows in document order (the matrix body, T-364). */
-const library = shallowRef<readonly LibraryRow[]>([])
-/** The assignment cells, keyed by instruction then project name. */
-const assignments = shallowRef<AssignmentMatrix>({})
+
+// The library store (the matrix's FIRST-COLUMN source since T-444,
+// D-403; D-379's warm start): loaded once at mount (and after the
+// recovery screen's re-probe), so the tree is warm for the Activity
+// journal's entity names too. The three matrix feeds below are
+// computeds over the store — every write fold (a hide/restore, a
+// rename, a move) replaces the store's rows and the grid re-renders
+// through the mapping.
+const libraryStore = useLibraryStore()
+
+/**
+ * The library rows in document order (the matrix body): the served
+ * tree mapped through served-tree.ts — depth = level − 2, the
+ * ALG-021 walk, the D-199 skip pair and the LIB-001 facts verbatim
+ * (the module's own doc). Empty until the store's read lands and on
+ * a failed one (the honest empty state renders).
+ */
+const library = computed<readonly MatrixRow[]>(() => mapServedTreeRows(libraryStore.rows))
+
+/**
+ * The concealed-instruction number next to "Show hidden" (D-14): the
+ * store's own served count — never recounted client-side.
+ */
+const hiddenCount = computed(() => libraryStore.hiddenCount)
+
+/**
+ * The assignment cells, keyed by instruction name then project name —
+ * the honest NONE matrix over the mapped rows × the fed projects
+ * (served-tree.ts's `noneAssignmentMatrix`, D-403 reading 4): the
+ * cells and the columns are NOT this card's conversion, but the grid
+ * resolves a row's cells as `assignments[row.name][project.name]` and
+ * the seed matrix holds only the demo's names — without the
+ * composition a served row's render would throw. Every cell is
+ * `{ state: 'none', dirty: false }` and the cells' sends stay inert
+ * exactly as today (no id pair passes into MatrixCell — the cell
+ * family's wiring). The cell conversion replaces this composition
+ * with the store's id-keyed derivation.
+ */
+const assignments = computed<AssignmentMatrix>(() =>
+  noneAssignmentMatrix(
+    library.value,
+    projects.value.map((project) => project.name),
+  ),
+)
 
 /**
  * The NFR-023 launch fact (T-168): this launch runs as root on Linux.
@@ -499,16 +544,29 @@ async function checkStartupMode(): Promise<void> {
   migrationFailed.value = error !== null && isMigrationFailureEnvelope(error) ? error : null
 }
 
-/** The DEV seed's one load (the DEV-only data the skeleton renders).
- * The sync panel is not fed here since T-199: it reads the sync
- * store's own facts (the live panel), not the seed's display strings. */
+/** The DEV seed's one load — the gallery-fed projects only (T-444:
+ *  the matrix body feeds from the library store above; the seed's
+ *  library/assignments/hidden-count stay the gallery's and the specs'
+ *  fixtures). The sync panel is not fed here since T-199: it reads
+ *  the sync store's own facts (the live panel), not the seed's
+ *  display strings. */
 async function loadSeed(): Promise<void> {
   if (!import.meta.env.DEV) return
   const seed = await import('./dev/seed')
   projects.value = seed.projects
-  hiddenCount.value = seed.hiddenInstructionCount
-  library.value = seed.library
-  assignments.value = seed.assignments
+}
+
+/**
+ * The library store's warm start (D-379) — the mount's one load: the
+ * tree the matrix renders AND the tree the Activity journal resolves
+ * entity names against (a cold store renders plain labels). The
+ * feed's failure posture is the store's: a failed read keeps the
+ * empty tree (the UI-012 state renders) and records the envelope;
+ * the region-level presentation is the consumption family's
+ * follow-up (D-403 reading 6).
+ */
+async function loadLibrary(): Promise<void> {
+  await libraryStore.load()
 }
 
 onMounted(async () => {
@@ -536,6 +594,9 @@ onMounted(async () => {
   // screen that replaces the shell, exactly like the recovery one.
   if (startupModeActive.value) return
   await loadSeed()
+  // The library store's warm start (T-444/D-403, D-379): the matrix's
+  // first column AND the Activity journal read this tree.
+  await loadLibrary()
 })
 
 /**
@@ -550,6 +611,7 @@ async function onRecovered(): Promise<void> {
   await checkStartupMode()
   if (startupModeActive.value) return
   await loadSeed()
+  await loadLibrary()
 }
 
 /**
@@ -558,9 +620,11 @@ async function onRecovered(): Promise<void> {
  * must not keep counting (a stale chip is a lie). The derivation is
  * `reconcileSelectedTokens` (ui.ts, pure and pinned in ui.spec.ts);
  * this watch is its three-line wiring. AppToolbar's filter-reconcile
- * precedent (the same dead-today posture): the static seed never
- * fires it, the arm exists for the served world. The watch reads the
- * SAME list this component feeds the grid, so the tokens cannot mix
+ * precedent: in the seed-era feed the arm never fired (the static
+ * seed never changed); SINCE T-444 (D-403) the feed IS the served
+ * world — a store fold (a hide, a delete's next read) that drops a
+ * selected row's token fires this watch. The watch reads the SAME
+ * list this component feeds the grid, so the tokens cannot mix
  * worlds (ui.ts's identity note).
  */
 watch(library, (rows) => {
@@ -696,9 +760,13 @@ watch(library, (rows) => {
       {{ bulkNotice }}
     </p>
 
-    <!-- The seed's library rows and assignment cells (T-364): the
-         frame renders them in its tbody; with an empty library the
-         UI-012 no-instructions empty state shows. The empty state's
+    <!-- The library rows and assignment cells (T-364): the frame
+         renders them in its tbody. SINCE T-444 (D-403) the rows are
+         the mapped served tree (the library store through
+         served-tree.ts) and the cells the honest none-composition;
+         the DEV seed feeds only the projects/columns until the
+         column family lands. With an empty library the UI-012
+         no-instructions empty state shows; the empty state's
          "Add project" button joins the toolbar entry through the
          same emit. -->
     <MatrixFrame

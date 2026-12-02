@@ -84,7 +84,7 @@ import type { HeadingPayload, HeadingResult } from '../library/HeadingDialog.vue
 import HeadingDeleteDialog from '../library/HeadingDeleteDialog.vue'
 import type { HeadingDeleteResult } from '../library/HeadingDeleteDialog.vue'
 import { PINNED_W, PROJ_W } from './grid-metrics'
-import { headingLevel, type MatrixHeadingTree } from './tree'
+import { collapseToken, headingLevel, type MatrixHeadingTree } from './tree'
 import { injectMatrixActions } from '../../stores/matrix/actions'
 import { injectMatrixUi } from '../../stores/matrix/ui'
 import { useDialog } from '../ui/useDialog'
@@ -137,13 +137,16 @@ const { t } = useI18n()
 // The UI-state owner (T-153's, injected from below — never a second
 // owner): the collapse set is THIS row's writer (the caret) and the
 // grid's reader; the search query feeds the bypass arm of the
-// announced state. The key is the heading's identity token in the
-// serving layer's own vocabulary — the demo model's name today, the
-// DB-002 id when the conversion card serves the tree (ui.ts's
-// identity note, D-316). The toggle's write persists through App.vue's
-// collapse bridge (the §6.5 `ui.tree_collapse` key — UI-004's
-// between-launches half, T-430/D-394); this row's own contract is
-// unchanged: a wholesale set replacement, never an in-place mutation.
+// announced state. The key is tree.ts's collapseToken — the heading's
+// identity token in the serving layer's own vocabulary: the served id
+// in the live world (the mapped rows all carry it), the demo model's
+// name in the seed world (ui.ts's identity note; the D-394 meaning
+// change of the stored `ui.tree_collapse` tokens is T-444/D-403's —
+// stale name-tokens match no id and are inert). The toggle's write
+// persists through App.vue's collapse bridge (the §6.5
+// `ui.tree_collapse` key — UI-004's between-launches half,
+// T-430/D-394); this row's own contract is unchanged: a wholesale set
+// replacement, never an in-place mutation.
 const ui = injectMatrixUi()
 
 /** The search bypass is in force while the query is non-blank (the
@@ -161,7 +164,7 @@ const bypassActive = computed(() => ui.searchQuery.value.trim() !== '')
  * before.
  */
 const expanded = computed(
-  () => bypassActive.value || !ui.collapsedSectionIds.value.has(props.heading.name),
+  () => bypassActive.value || !ui.collapsedSectionIds.value.has(collapseToken(props.heading)),
 )
 
 /** The toggle: wholesale set replacement (the owner's posture — a
@@ -169,10 +172,11 @@ const expanded = computed(
 const toggleCollapsed = (): void => {
   const previous = ui.collapsedSectionIds.value
   const next = new Set(previous)
-  if (next.has(props.heading.name)) {
-    next.delete(props.heading.name)
+  const token = collapseToken(props.heading)
+  if (next.has(token)) {
+    next.delete(token)
   } else {
-    next.add(props.heading.name)
+    next.add(token)
   }
   ui.collapsedSectionIds.value = next
 }

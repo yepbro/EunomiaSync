@@ -17,14 +17,18 @@
 // here (the T-169 placeholder seam retired with its consumer).
 import { useI18n } from 'vue-i18n'
 import MatrixGrid from '../matrix/MatrixGrid.vue'
-import type { AssignmentMatrix, LibraryRow } from '../../stores/library/types'
+import type { AssignmentMatrix } from '../../stores/library/types'
+import type { MatrixRow } from '../matrix/tree'
 import type { Project } from '../../stores/projects/types'
 
 defineProps<{
   /** The tracked projects: one pinned-width column each. */
   readonly projects: readonly Project[]
-  /** The library rows in document order (the seed's `library`). */
-  readonly rows: readonly LibraryRow[]
+  /** The library rows in document order — the mapped served rows in
+   *  the live app (T-444/D-403: served-tree.ts over the library
+   *  store) or the seed demo rows in the gallery and the specs; both
+   *  worlds flow through the same MatrixRow union. */
+  readonly rows: readonly MatrixRow[]
   /** The assignment cells, keyed by instruction then project name. */
   readonly assignments: AssignmentMatrix
 }>()

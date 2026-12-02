@@ -27,8 +27,10 @@
 //   stays the demo's data model).
 // - No demo field is fabricated: the cell carries no per-assignment
 //   `dirty` (the wire serves none; DB-021's verdict lives on the
-//   project column) and the tree rows carry no stamps (nothing renders
-//   them; a rendering card widens the type and the mapper together).
+//   project column) and the heading rows carry no stamps (nothing
+//   renders them; a rendering card widens the type and the mapper
+//   together — the instruction row's stamps landed that way with
+//   T-444's adoption, D-403).
 //
 // NO events seam: the §7.10 events belong to other domains —
 // `state://dirty` to the sync store (T-155), `state://project-
