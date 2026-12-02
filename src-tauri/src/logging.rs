@@ -1421,11 +1421,22 @@ impl MirrorBuffer {
 /// own §7.10 vocabulary — the code literal, the interpolation params
 /// (which name the rejected filter field/value/reason, or carry the
 /// classified SQLite facts) and the OS facts from `details` when the
-/// failure had any. `error` level: the Activity window shows the
-/// failure to the user, and the log line is its durable half (the
-/// `recovery_failed` rationale, applied to this command). A
-/// *successful* list deliberately logs nothing — reading the journal
-/// is not an event, and journaling it would feed the journal itself.
+/// failure had any. The reachable §10 answers are the `E_VALIDATION`
+/// rejections of the query itself — the page bounds, a non-DB-002
+/// date bound or an inverted range, an unknown `actions`/`result`
+/// member (each naming the field, the value and the reason) — the
+/// honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397), the store-contract `E_VALIDATION` twins of the
+/// same bounds (`ActionLogError::Timestamp`/`Range`), the
+/// `ActionLogCorrupt` fallback of a corrupt journal cell, and the
+/// shared base classifier's SQL classes through the paged read (busy
+/// exhaustion, a corrupt database). `error` level: the Activity
+/// window shows the failure to the user, and the log line is its
+/// durable half (the `recovery_failed` rationale, applied to this
+/// command). A *successful* list deliberately logs nothing — reading
+/// the journal is not an event, and journaling it would feed the
+/// journal itself.
 pub(crate) fn activity_list_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::action_log",
@@ -1440,11 +1451,19 @@ pub(crate) fn activity_list_failed(error: &AppError) {
 
 /// The `settings_get` command failed (T-030, §10's rule that every
 /// error reaches the log with its code): the payload is the error's
-/// own §7.10 vocabulary, in the `activity_list_failed` shape. `error`
-/// level: the Settings window cannot open on defaults it cannot trust,
-/// and the log line is the failure's durable half. A *successful* read
-/// deliberately logs nothing — reading settings is not an event (the
-/// `activity_list_failed` rationale).
+/// own §7.10 vocabulary, in the `activity_list_failed` shape. The
+/// command takes no input, so the reachable §10 answers are the
+/// honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397), the `SettingsCorrupt` fallback of a corrupt
+/// stored value cell (class-only text — the stored value and its key
+/// never reach the log line), and the shared base classifier's SQL
+/// classes through the settings read (busy exhaustion, a corrupt
+/// database). `error` level: the Settings window cannot open on
+/// defaults it cannot trust, and the log line is the failure's
+/// durable half. A *successful* read deliberately logs nothing —
+/// reading settings is not an event (the `activity_list_failed`
+/// rationale).
 pub(crate) fn settings_get_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::settings",
@@ -1459,11 +1478,26 @@ pub(crate) fn settings_get_failed(error: &AppError) {
 
 /// The `settings_set` command failed (T-030, §10's every-error rule):
 /// the payload is the error's own §7.10 vocabulary, in the
-/// `activity_list_failed` shape. `error` level, and deliberately not
-/// accompanied by any journal entry: the operation's transaction
+/// `activity_list_failed` shape. The reachable §10 answers are the
+/// `E_VALIDATION` rejections of the changes list (an empty list, an
+/// unknown or duplicated key, a value that is not JSON or violates
+/// its key's §6.5 type/range/vocabulary/shape — each naming the key,
+/// the sent value and the reason), the honest no-database answer (the
+/// corrupt recovery state's `NoDatabase` fallback, or a
+/// typed-refusal session's parked envelope — D-397), the
+/// store-contract `E_VALIDATION` twin of the same validation (the
+/// store re-validates a value before writing), the shared base
+/// classifier's SQL classes through the writes, the journal insert
+/// and the applied-state read (busy exhaustion, a corrupt database, a
+/// constraint abort), the `SettingsCorrupt` fallback of a corrupt
+/// cell at the applied-state read, and the journal insert routed
+/// through the action-log mapper, never the settings fallback's free
+/// text (the two error families are not interchangeable — an insert
+/// produces `StorageError::Sql` only). `error` level, and deliberately
+/// not accompanied by any journal entry: the operation's transaction
 /// rolled back (D-051), so no `settings.changed` entry exists for a
-/// failed save — this line is the failure's only durable record, which
-/// is exactly why the §10 rule matters here.
+/// failed save — this line is the failure's only durable record,
+/// which is exactly why the §10 rule matters here.
 pub(crate) fn settings_set_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::settings",
@@ -3234,8 +3268,17 @@ pub(crate) fn items_move_failed(error: &AppError) {
 
 /// The `backups_list` command failed (T-125, §10's every-error rule):
 /// the payload is the error's own §7.10 vocabulary, in the
-/// `revisions_list_failed` shape. A successful listing logs nothing —
-/// the tab's reads are not events.
+/// `revisions_list_failed` shape. The reachable §10 answers are the
+/// `E_VALIDATION` rejections of the page bounds (`limit`, `offset`)
+/// and the unknown-project refusal (field + reason, never the id),
+/// the honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397), the shared base classifier's SQL classes
+/// through the project scope check and the backup-records page read
+/// (busy exhaustion, a corrupt database), and the corrupt-cell
+/// fallbacks of those two reads (`ProjectsCorrupt`,
+/// `BackupRecordsCorrupt`). A successful listing logs nothing — the
+/// tab's reads are not events.
 pub(crate) fn backups_list_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::backups",

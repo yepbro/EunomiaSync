@@ -69180,3 +69180,124 @@ verified arithmetic above by the same amend. The post-review amend
 re-ran the full check chain on the final tree (all five commands,
 exit codes below this entry's checks line still hold; nextest 2321
 passed / 0 failed, doc tests 100).
+
+### D-436 — T-500: the four enumeration-less DB-command failure loggers that named no classes and no no-database answer (`activity_list_failed`, `settings_get_failed`, `settings_set_failed`, `backups_list_failed`) now carry full reachable lists with the D-397 shoulder — D-424's P3-5 follow-up taken as the owner's full-enumeration sweep (the family-block alternative declined) — 2026-12-02
+
+Problem: D-424's boundary left the enumeration-less one-liner docs
+to "a future full-enumeration sweep" (its P3-5, declined with the
+family-block alternative — the owner's triage ruling took this card
+as that sweep); the four docs named neither a class list nor the
+no-database answer their commands actually answer, though all four
+commands pass the `managed_db` funnel (D-424: "commands do resolve
+managed_db"): `activity_list_failed` (logging.rs:1429, the doc then
+at 1419-1428) spoke only of "the rejected filter field/value/reason,
+or the classified SQLite facts"; `settings_get_failed`
+(logging.rs:1448) and `settings_set_failed` (logging.rs:1467)
+deferred entirely to the `activity_list_failed` shape,
+`backups_list_failed` (logging.rs:3239) to the
+`revisions_list_failed` shape.
+
+Solution, comment-only (no code line changed): each doc carries the
+full reachable list derived from the command's own code (rule 2,
+every premise cited at the line below) plus the D-397 parenthetical
+verbatim at all four — "the corrupt recovery state's `NoDatabase`
+fallback, or a typed-refusal session's parked envelope — D-397" —
+each new occurrence kept on one line so the grep stays the oracle.
+
+The four lists, each from its command's code:
+
+- `activity_list_failed` (logging.rs:1429): the funnel is
+  `validated_activity_query` → `managed_db` → the paged read
+  (commands.rs:2272-2277). The `E_VALIDATION` rejections of the
+  query itself: the page bounds (commands.rs:2289-2303), the DB-002
+  shape checks and the inverted range (commands.rs:2309-2328), the
+  unknown `actions`/`result` members (commands.rs:2340-2341,
+  2349-2357) — all through `rejected_field` (commands.rs:2384-2390,
+  field/value/reason). The two no-database arms (`managed_db`,
+  commands.rs:2273; the lookup at commands.rs:612-624 — the running
+  `Db` at 613-615, the parked `StartupDbRefusal` envelope at
+  616-618, the anonymous `NoDatabase` fallback at 619-622). The
+  store-contract `E_VALIDATION` twins (`ActionLogError::Timestamp`/
+  `Range` through `activity_log_to_app_error`, commands.rs:2460-
+  2479), the `ActionLogCorrupt` fallback of a corrupt journal cell
+  (commands.rs:2496), and the shared base classifier's SQL classes
+  (`StorageError::Sql`, commands.rs:2498; the classifier at
+  db.rs:1188-1222 — busy/locked, corrupt/not-a-db, disk-full,
+  no-write-access, the constraint abort as `E_VALIDATION`).
+
+- `settings_get_failed` (logging.rs:1448): the command takes no
+  input (commands.rs:2591-2593); the funnel is `managed_db` first
+  (commands.rs:2602), then `settings::get_all` through
+  `settings_cell_to_app_error` (commands.rs:2604-2606): the
+  `SettingsCorrupt` fallback of a corrupt stored value cell
+  (commands.rs:2814-2816; the class-only `Json`/`Type`/`Range`/
+  `Member`/`Shape` diagnostics at commands.rs:2828-2844 — the value
+  and key never reach the wire, SEC-008) and the classifier's SQL
+  classes (commands.rs:2817).
+
+- `settings_set_failed` (logging.rs:1467): the funnel is
+  `validated_settings_changes` → `managed_db` → the per-key write,
+  the journal insert, the applied-state read (commands.rs:2653-2695).
+  The `E_VALIDATION` rejections of the changes list: the empty list
+  (commands.rs:2713-2723), the unknown key (2726-2732), the
+  duplicate (2733-2742), the non-JSON value (2743-2749), the §6.5
+  type/range/vocabulary/shape violations through
+  `SettingValue::from_json` (2750-2751) — all through
+  `rejected_setting` (commands.rs:2762-2768, key/value/reason). The
+  two no-database arms (`managed_db`, commands.rs:2654). The
+  store-contract twin (`settings_write_to_app_error`'s `Settings`
+  arm as `E_VALIDATION`, commands.rs:2786-2793) and the classifier's
+  SQL classes through the writes, the journal insert
+  (`journal_and_record` → `activity_log_to_app_error`,
+  commands.rs:2681-2682) and the applied-state read
+  (commands.rs:2693-2695), the `SettingsCorrupt` fallback at that
+  read, and the action-log mapper over the journal insert (its
+  mapper-separation rationale, commands.rs:2683-2689).
+
+- `backups_list_failed` (logging.rs:3239): the funnel is the page
+  bounds → `managed_db` → the project scope check → the paged read
+  (backups.rs:224-257). The `E_VALIDATION` rejections of the bounds
+  (backups.rs:226-230, 234-238, through `rejected_field`) and the
+  unknown-project refusal (the `Ok(None)` arm, backups.rs:251; the
+  field+reason envelope, never the id, backups.rs:114-123). The two
+  no-database arms (`managed_db`, backups.rs:243). The classifier's
+  SQL classes through the scope read and the page read
+  (`projects_store_to_app_error`'s `Sql` arm, commands.rs:3287;
+  `backup_records_to_app_error`'s `Sql` arm, db.rs:1282) and the
+  two corrupt-cell fallbacks (`ProjectsCorrupt`, commands.rs:3295-
+  3298; `BackupRecordsCorrupt`, db.rs:1283-1286).
+
+Oracles: `grep 'typed-refusal session' logging.rs` — the base
+measured on this branch (main 298183a + T-499) before the edits was
+24 raw matching lines (18 pre-T-499 + 6 from T-499, one of the 24
+the variant family block's single-slash comment at logging.rs:2485);
+the four new occurrences take it to 28, each kept on one line. The
+form is D-424/D-434's canon verbatim: the parenthetical at all four
+sites, no site renaming a class the command cannot reach.
+
+CHECKS on the code-final tree (gated on the real exit codes):
+`CARGO_BUILD_JOBS=2 cargo fmt --all -- --check` exit 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings` exit 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-
+fail-fast --test-threads=4` exit 0; `CARGO_BUILD_JOBS=2 cargo test
+--doc --workspace` exit 0 (the D-195 gate); `cargo deny check`
+exit 0.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 1×P3; the reviewer re-derived each list from the
+command bodies, byte-checked the parenthetical across line wraps at
+all four sites, verified the comment-only diff, both oracle ends
+(24 → 28) with the T-499 arithmetic, the empty test diff and the
+out-of-scope boundary, and every D-436 anchor; report
+`.opencode/review-r1.md`). Disposition: P3-1 TAKEN — the
+settings_set list's trailing clause named the action-log mapper's
+`ActionLog` arms inside "the reachable §10 answers", but the journal
+insert can produce only `StorageError::Sql` (insert wraps one
+`INSERT … RETURNING` and maps through `StorageError::from`,
+action_log.rs:896-929, the # Errors doc at 893-895; the bounds twins
+are constructed only by the list read's `validate_query_bounds`,
+action_log.rs:1166-1186) — the clause reworded to the
+mapper-separation rationale carrying that fact, by the same amend;
+the post-review amend re-ran the full check chain on the final tree
+(all five commands below this entry's checks line exit 0; nextest
+2321 passed / 0 failed, doc tests 100).
