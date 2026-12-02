@@ -1212,6 +1212,20 @@ impl TargetPath {
 /// story above stays the honest answer for every OTHER shape of
 /// mid-run change.
 ///
+/// The window the anchor still leaves open, BY RULING (T-467,
+/// D-412): a component swapped for a REAL directory — not a link —
+/// between this resolution and the anchored write passes every
+/// no-follow probe (a directory is exactly what the walk demands),
+/// and the write lands in that directory: the walk verifies the
+/// chain's shape, not the identity of its inodes across time. The
+/// accepted threat model is unprivileged symlink races; a
+/// real-directory swap requires WRITE ACCESS to the parent tree —
+/// an adversary holding that owns the tree outright, and carrying
+/// the target's `(dev, ino)` across the phase boundaries to close
+/// the window would defend the write against the tree's owner. The
+/// ruling lives in DECISIONS.md (D-412); no test closes what the
+/// ruling accepts.
+///
 /// # Errors
 ///
 /// [`TargetPathError`], one variant per §10 `E_TARGET_*` code plus the

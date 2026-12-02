@@ -66775,3 +66775,49 @@ sha256sum), then audited the tests. Dispositions:
   would panic on it — the encoding pair asymmetric): TAKEN — the
   matching `decode_site` arm added and the `CHILD_SITE` doc list
   names the literal.
+
+### D-412 — the owner's ruling on `resolve_target_path`'s residual window: the real-directory component swap is ACCEPTED — the anchored-walk threat model covers unprivileged symlink races, a real-directory swap requires write access to the parent tree, and carrying `(dev, ino)` across the API boundaries would defend the write against the tree's owner — 2026-12-01
+
+**Source.** The final report of T-400 (D-364), triaged 2026-12-01 as
+follow-up card T-467; the owner ruled the residual window ACCEPTED —
+document the boundary, do not extend the API.
+
+**The window (what stays open).** The anchored write (D-364)
+re-walks `resolve_target_path`'s answer component by component,
+no-follow, bound to open handles: a component swapped to a SYMLINK
+refuses the walk with the typed anchor step. What the walk cannot
+see: a component replaced by a REAL directory between the preflight
+resolution and the anchored write — every no-follow probe then
+answers exactly what a healthy tree answers, and the write lands in
+that directory. The walk verifies the chain's SHAPE, not the
+identity of its inodes across time.
+
+**The threat model (why it is accepted).** The anchored walk defends
+against UNPRIVILEGED symlink races — the adversary's tool is a link
+planted where the pipeline expects an ordinary entry, and the
+no-follow walk refuses it without any privilege at all. A
+real-directory swap is another class: it requires WRITE ACCESS to
+the parent directory (creating a real directory there is an ordinary
+owner operation). On that level the adversary owns the tree — can
+create, replace and rearrange its entries at will, and does not need
+a race to alter what the write produces. Extending the API to carry
+`(dev, ino)` across the phase boundaries would bind the write to the
+resolved identity — protection aimed at the tree's owner, an
+adversary outside the model the fs layer is built against.
+
+**The rejected alternative (recorded, not taken).** Closing the
+window entirely means `resolve_target_path` answers a carried
+identity (the target's `(dev, ino)` from its probes) and the anchor
+verifies identity, not shape, before the write. Rejected per the
+ruling: it spends a seam (a second answer shape through every phase
+boundary) to defend against the one adversary the model explicitly
+puts out of scope. The D-092 answer shape (`TargetPath`) stays as
+is.
+
+**Where the boundary is named (rule 11).** The "Races are honest
+(TOCTOU)" section of `resolve_target_path`
+(`crates/eunomia-fs/src/paths.rs`) documents the residual window in
+place and points here. No regression test is written: the ruling
+ACCEPTS the window, so the card's former check (a test substituting
+a real directory) is lifted by the ruling, not left unmet; the
+honest-answer posture remains the documented guarantee.
