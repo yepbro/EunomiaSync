@@ -55,8 +55,9 @@
 // safe during a sync — a warm snapshot could predate the backend's
 // last dirty recalc); a failed projects read stands the join DOWN —
 // the event-folded set is kept, the rows render from the columns the
-// projects store kept, and the projects region's error surface owns
-// the story. The projects store's own dirty flags
+// projects store kept, and the refusal stays recorded on that store
+// (no mid-session surface renders it yet — D-402's W1). The projects
+// store's own dirty flags
 // are NOT event-driven (T-153's fold owns availability alone): they
 // reconcile through its reads, and wiring the dirty events into the
 // columns is the matrix card's recorded follow-up.
@@ -79,7 +80,20 @@
 // (the T-154 rule) before installing. `completed` installs the summary
 // and folds the run-dependent status facts (MAIN-027: only a `success`
 // verdict moves the derived last-success time; the partial flag reads
-// the verdict — this answer IS the newest terminal run). The D-25
+// the verdict — this answer IS the newest terminal run), then fires
+// the post-run columns read. The per-project stamps (OUT-020/DB-024)
+// ride NO §7.10 event — `state://file-changed` carries the §5.7 pair
+// alone — so the family's own read is their only live carrier
+// (T-452/D-402: the panel's old side-effect reload, re-homed; the
+// D-348 reading-2 clarification — the declined load() was declined as
+// the FLAGS' mechanism, which the event owns, and the stamps ride no
+// event at all). Gate scoping (round-1 P2-1): the read's installs of THIS
+// store's facts (status, last result) are generation-gated — a
+// superseded read installs nothing here. The COLUMNS' install is the
+// projects store's own and ungated (its `load` quirk — D-402's W3),
+// so an overlapping OLDER projects read can still land an older
+// snapshot over a newer one; gating that install is the projects
+// store's recorded follow-up. The D-25
 // `needsConfirmation` arm resets the live state and re-reads
 // `sync_last_result` (the wire: the gate-stop's row is already
 // terminal — the previous summary would be a lie); a failed refresh
@@ -255,7 +269,8 @@ export const useSyncStore = defineStore('sync', () => {
    * set is kept, and on a cold start that set is EMPTY), so the dirty
    * count is not a fact anyone served. A consumer rendering the count
    * must not claim it — the panel hides the pill while this holds
-   * (the projects region's own error surface owns the story). The
+   * (the refusal is recorded on the projects store; no mid-session
+   * surface renders it yet — D-402's W1). The
    * fact follows the load's generation gate (a superseded read
    * installs nothing) and is additive: no existing fact changes.
    */
@@ -702,6 +717,22 @@ export const useSyncStore = defineStore('sync', () => {
         lastSuccessAt.value = stamp.raw
         lastSuccessAtLabel.value = stamp.label
       }
+      // The post-run columns read (T-452, the D-402 ruling): the run's
+      // own answer carries the summary and the derived status facts,
+      // but the per-project stamps (OUT-020/DB-024) ride NO event —
+      // `state://file-changed` carries the §5.7 pair alone — so the
+      // columns' `last_synced_at` reach the store only through
+      // `projects_list`. The refresh is THIS family's designated
+      // post-run step (the D-339 reading-5 reload, re-homed from the
+      // panel: every run entry gets it structurally, and the "the
+      // panel is the only run starter" convention stops being
+      // load-bearing). Fire-and-forget: the outcome returns now. This
+      // store's facts install from the newest generation only (a
+      // yet-newer run or read supersedes this one); the columns'
+      // install is the projects store's own ungated one (D-402's W3 —
+      // the recorded follow-up), so an older overlapping projects read
+      // can still land an older snapshot.
+      void load()
       return { ok: true, kind: 'completed', summary }
     } finally {
       // The optimistic flip reconciles on EVERY exit — the mapper

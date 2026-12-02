@@ -1173,7 +1173,16 @@ describe('useSyncStore.run', () => {
     release()
     await loadPromise
     await runPromise
-    expect(store.dirtyCount).toBe(1)
+    // The fold's window closed with fresh facts: the completed run
+    // fired the post-run columns read (T-452/D-402 — its sync_status
+    // hangs on the same gate, so it settles only after release), the
+    // run cleaned the world, and the read's re-derivation is the truth
+    // the folded set defers to. The fold's LIVENESS was pinned above;
+    // the pill follows the world. The drain makes the read's install
+    // deterministic (the house settle idiom): a world the run did not
+    // clean would leave the folded id standing and redden here.
+    await settleColumns(() => store.dirtyCount === 0)
+    expect(store.dirtyCount).toBe(0)
     store.stopDirtyWatching()
   })
 
@@ -1271,6 +1280,139 @@ describe('useSyncStore.run', () => {
     expect(store.loadFailed).toBe(false)
     expect(store.dirtyCount).toBe(2)
     expect(store.dirtyRows.map((row) => row.id)).toEqual([rows[0].id, rows[1].id])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// run — the post-run columns refresh (T-452, D-402): the stamps ride no
+// §7.10 event (`state://file-changed` carries the §5.7 pair alone), so
+// the family's own read is their live carrier. The pins mount NO
+// component — a run through the bare store must update the projects
+// columns, the structural guarantee the panel's old side-effect reload
+// could not give.
+// ---------------------------------------------------------------------------
+
+/**
+ * Settles the completed arm's fire-and-forget columns read, bounded by
+ * the named predicate: exceeding the bound fails the test loudly
+ * instead of passing on a race (the house settle-drain idiom,
+ * D-295/D-290).
+ */
+async function settleColumns(until: () => boolean): Promise<void> {
+  for (let round = 0; round < 50; round += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    if (until()) return
+  }
+  throw new Error('the post-run columns read did not settle within the drain bound')
+}
+
+/**
+ * A bounded wait for ABSENCE assertions (the house passMacrotasks
+ * idiom): the mutant's window — the fired read's install — must be
+ * given time to act before "nothing moved" is asserted.
+ */
+async function passMacrotasks(turns: number): Promise<void> {
+  for (let round = 0; round < turns; round += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+}
+
+describe('useSyncStore.run — the post-run columns refresh (T-452, OUT-020)', () => {
+  it('a completed run updates the projects columns with no component mounted', async () => {
+    cleanVerdicts()
+    const projects = useProjectsStore()
+    const store = useSyncStore()
+    await projects.load()
+    // Pre-run world: never synced — no fabricated stamp anywhere.
+    for (const column of projects.columns) expect(column.lastSyncedAt).toBeNull()
+
+    const outcome = await store.run()
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok || outcome.kind !== 'completed') return
+    expect(outcome.summary.finishedAt).not.toBeNull()
+    const finishedAt = outcome.summary.finishedAt as string
+    // The mock stamps written/unchanged rows with the SAME instant the
+    // summary's finished_at carries, so the columns read must serve
+    // exactly it — a mutant dropping the refresh leaves the nulls and
+    // reddens at the drain.
+    await settleColumns(() =>
+      projects.columns.every((column) => column.lastSyncedAt === finishedAt),
+    )
+  })
+
+  it('OUT-020, the partial world: the stamp-moving statuses (written/unchanged) move, the failed and skipped ones keep their stamps', async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    const failedStamp = '2026-11-01T09:00:00.000Z'
+    const skippedStamp = '2026-10-02T08:00:00.000Z'
+    rows[0].writeFails = true
+    rows[0].lastSyncedAt = failedStamp
+    rows[1].available = false
+    rows[1].unavailableReason = 'missing'
+    rows[1].lastSyncedAt = skippedStamp
+    // The unchanged arm joins the stamp-moving statuses (OUT-020's
+    // second mover): the setting flips on and the row's target matches
+    // its build — phase 1 decides `unchanged`, and the stamp moves all
+    // the same.
+    await mockCommands.settingsSet([{ key: 'sync.skip_identical', value: 'true' }])
+    rows[2].targetMatchesBuild = true
+    const projects = useProjectsStore()
+    const store = useSyncStore()
+    await projects.load()
+
+    const outcome = await store.run()
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok || outcome.kind !== 'completed') return
+    // One unchanged row over one failed and one skipped: §9.4's
+    // verdict is partial, and OUT-020 moves ONLY the unchanged column —
+    // a mutant refreshing on the success verdict alone leaves it null
+    // and reddens at the drain. The STATUS is pinned through the run's
+    // own summary (the observable the pipeline reports): without it the
+    // stamp-moving assertion alone cannot tell the unchanged decision
+    // from a plain write — the stamp moves either way, only the status
+    // names the arm.
+    expect(outcome.summary.verdict).toBe('partial')
+    expect(outcome.summary.rows.find((row) => row.projectId === rows[2].id)?.status).toBe(
+      'unchanged',
+    )
+    const finishedAt = outcome.summary.finishedAt as string
+    await settleColumns(() =>
+      projects.columns.every((column) => {
+        if (column.id === rows[0].id) return column.lastSyncedAt === failedStamp
+        if (column.id === rows[1].id) return column.lastSyncedAt === skippedStamp
+        return column.lastSyncedAt === finishedAt
+      }),
+    )
+  })
+
+  it('an aborted run moves no column stamp — the pre-write stop wrote nothing', async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    const keptStamp = '2026-11-01T09:00:00.000Z'
+    rows[0].lastSyncedAt = keptStamp
+    const projects = useProjectsStore()
+    const store = useSyncStore()
+    await projects.load()
+
+    // The cancel latch inside the live window (the run body runs to its
+    // first await synchronously) — the honest staging the aborted arm's
+    // own test uses.
+    const runPromise = store.run()
+    const cancel = await mockCommands.syncCancel()
+    expect(cancel.outcome).toBe('cancelled')
+    const outcome = await runPromise
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok || outcome.kind !== 'completed') return
+    expect(outcome.summary.verdict).toBe('aborted')
+    // The post-run read still fires (the completed arm) and must serve
+    // OUT-020's truth: nothing written, nothing moves. The bounded
+    // wait gives a mutant that stamps from the summary's finished_at
+    // its full window before the absence is asserted — it would take
+    // the kept stamp away and redden.
+    await passMacrotasks(10)
+    for (const column of projects.columns) {
+      expect(column.lastSyncedAt).toBe(column.id === rows[0].id ? keptStamp : null)
+    }
   })
 })
 

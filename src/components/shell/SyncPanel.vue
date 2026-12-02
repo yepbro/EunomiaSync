@@ -57,10 +57,15 @@
 // the load context key; the run's refusals present with the run
 // context key (D-339 reading 4) and clear when an attempt lands —
 // the next attempt replaces them, an ok outcome clears the standing
-// one (the alert must not outlive the run it described). A
-// completed run triggers a refresh read so the counter and the stamp
-// follow the world without the events facade (D-339 reading 5) — the
-// store's generation gate makes a superseded refresh install nothing.
+// one (the alert must not outlive the run it described). A completed
+// run is followed by the sync store's OWN post-run read: the columns'
+// OUT-020 stamps ride no §7.10 event, so the store fires the columns
+// read from its completed arm (T-452, D-402 — the panel's old
+// side-effect reload, re-homed; D-339 reading 5's mechanism now
+// family-owned). The store's newest generation installs its own facts
+// (a superseded read is skipped); the columns' install itself is the
+// projects store's own ungated one — the D-402 W3 follow-up. The
+// panel keeps its mount load only.
 //
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -172,9 +177,11 @@ watch(
  * here (App.vue passes the exposed seam), and the D-25 confirmation's
  * re-call joins them with `confirm_empty=true` (D-352 reading 4). The
  * refusal — when the wire serves one — presents in the panel's error
- * region; a completed run triggers the refresh read that re-derives
- * the dirty facts (D-339 reading 5); a `needsConfirmation` answer
- * opens the asking window with the wire's ids.
+ * region; a completed run is followed by the store's own post-run
+ * read (D-402 — the store re-derives the dirty facts and the column
+ * stamps; D-339 reading 5's reload, re-homed to the family); a
+ * `needsConfirmation` answer opens the asking window with the wire's
+ * ids.
  */
 async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
   runError.value = null
@@ -185,7 +192,9 @@ async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
   // and the alert must not outlive it (round-1 P3-5). A refusal
   // replaces whatever stood (the more recent fact wins).
   runError.value = outcome.ok ? null : outcome.error
-  if (outcome.ok && outcome.kind === 'completed') void sync.load()
+  // No post-run reload here: the completed arm of the store's run()
+  // fires the columns read itself (T-452/D-402) — a second one from
+  // the panel would only double the reads.
   if (outcome.ok && outcome.kind === 'needsConfirmation') {
     awaitingIds.value = outcome.projectIds
     emptyConfirm.show({
@@ -211,8 +220,9 @@ const showStamp = computed(
  * The counter pill renders once the count is a read fact (reading 3)
  * AND the dirty join stood up: a failed projects read leaves the
  * folded set unknown-claimed (empty on a cold start) — the pill must
- * not claim zero then (round-1 P3-6; the store's `joinFailed` fact,
- * the projects region's error surface owns the story).
+ * not claim zero then (round-1 P3-6; the store's `joinFailed` fact —
+ * the refusal is recorded on the projects store, no mid-session
+ * surface renders it yet, D-402's W1).
  */
 const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.joinFailed)
 

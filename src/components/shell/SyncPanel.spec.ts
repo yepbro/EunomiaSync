@@ -24,10 +24,11 @@
 //    start attempted through the live-disabled button — the user
 //    gesture, not merely the property — delivers no second `sync_run`
 //    command; a completed run
-//    re-derives the counter through the refresh read (the dirty set
-//    follows the world without the events facade — D-339 reading 5;
-//    the mock's after-sync pass clears the rows' flags, the read is
-//    what makes the pill match), a success moves the stamp in and a
+//    re-derives the counter through the store's own post-run read
+//    (T-452/D-402 — the store's completed arm fires the columns read;
+//    the dirty set follows the world, D-339 reading 5's reload
+//    re-homed; the mock's after-sync pass clears the rows' flags, the
+//    read is what makes the pill match), a success moves the stamp in and a
 //    partial attempt moves it never (the mock's MAIN-027 mirror),
 //    a refused run presents its §7.10 envelope in the panel's error
 //    region and frees the button (reading 4), and a failed status
@@ -412,8 +413,9 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       expect(wrapper.find('.sync-progress').text()).toContain('2 of 8')
 
       // The replaced command never ran the mock's body, so the
-      // refresh read that follows a completed run must find the
-      // world the answer describes — the tests own the world's
+      // store's post-run read (the completed arm's own columns read,
+      // T-452/D-402) must find the world the answer describes — the
+      // tests own the world's
       // facts (the cleanVerdicts posture): the run row and the
       // success time land in the stand-in's memory before the
       // read, exactly what the real backend's committed row makes
@@ -431,8 +433,8 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       expect(wrapper.find('.sync-progress').attributes('hidden')).toBeDefined()
       // The completed answer's folds are visible: the success verdict
       // moved the stamp in (the summary's finished_at, MAIN-027's
-      // rule at the panel level), and the refresh read confirms it —
-      // the stamp survives the refresh (the read is the truth, and
+      // rule at the panel level), and the post-run read confirms it —
+      // the stamp survives the read (the read is the truth, and
       // here the truth agrees with the fold).
       expect(wrapper.find('.sync-last strong').exists()).toBe(true)
       expect(wrapper.find('.sync-last strong').text()).toBe(
@@ -514,8 +516,8 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
     await flushPromises()
 
     // The mock's after-sync pass cleared the rows' dirty flags; the
-    // panel's refresh read re-derived the set from the fresh columns.
-    // A mutant dropping the refresh leaves the stale "2" — red.
+    // store's post-run read (D-402) re-derived the set from the fresh
+    // columns. A mutant dropping the refresh leaves the stale "2" — red.
     expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')
     expect(wrapper.find('.sync-counter .badge').text()).toBe('0')
   })
@@ -775,9 +777,9 @@ describe('SyncPanel: the Unsynced changes dialog (T-200, MAIN-026)', () => {
     // The window closed (the owner hides it before the run starts).
     expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(false)
     // The run landed through that entry: the stamp moved in and the
-    // refresh read re-derived the counter (the mock's after-sync pass
-    // cleared the flags — the completed-run e2e of the panel battery,
-    // started from the dialog).
+    // store's post-run read re-derived the counter (the mock's
+    // after-sync pass cleared the flags — the completed-run e2e of the
+    // panel battery, started from the dialog).
     expect(wrapper.find('.sync-last strong').exists()).toBe(true)
     expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')
   })
@@ -927,8 +929,9 @@ describe('SyncPanel: the empty-build confirmation (T-202, D-25)', () => {
       // step 6: the first call carried null, the confirmed one true).
       expect(calls).toEqual([null, true])
       // The ask closed and the completed run folded: the stamp moved
-      // in (MAIN-027) and the refresh read re-derived the counter (the
-      // mock's after-sync pass cleared the flags — D-339 reading 5).
+      // in (MAIN-027) and the store's post-run read re-derived the
+      // counter (the mock's after-sync pass cleared the flags —
+      // D-339 reading 5's reload, re-homed, D-402).
       expect(wrapper.find('dialog.modal').exists()).toBe(false)
       expect(wrapper.find('.sync-last strong').exists()).toBe(true)
       expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')

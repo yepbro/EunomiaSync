@@ -65431,3 +65431,221 @@ dropped — A's stale clean snapshot lands last, the marking reads 'ok',
 pin red; the P3-1 delivery with the registration moved after the read
 (the listener never live before the failure) — the post-failure
 delivery folds nothing, pin red.
+
+### D-402 — T-452: the honest last-synced stamp — the post-run columns read becomes the sync family's designated step (run()'s completed arm), the panel's side-effect reload is retired, and D-348 reading 2 is clarified: the §5.7 event owns the flags, the read owns the stamps — 2026-12-01
+
+Sources: card T-452 (the T-178 follow-up, D-348's recorded line);
+docs/spec.md MAIN-028 (the P0 column stamp), §5.7/SYS-008 (the
+`state://file-changed` pair), OUT-020/DB-024 (written/unchanged stamp,
+skipped/failed keep), MAIN-024 (the panel sentence: "After the run,
+per-project times update only for 'written' and 'unchanged'"), §7.10
+(`sync_status`'s four read facts, the event list); DECISIONS.md D-348
+(reading 2), D-298, D-339 (reading 5, the refresh's origin), D-283 and
+D-187 (the no-widening house line); the code at the taking:
+SyncPanel.vue's run() (the refresh line — the card's "SyncPanel:127"
+had drifted to line 188), stores/sync/store.ts (run/load, the
+generation gate), stores/projects/store.ts (the columns read and its
+error posture), ipc/events.ts, ipc/mock/commands.ts (the OUT-020
+mirror: written/unchanged take the stamp in the same arm that builds
+the summary).
+
+PROBLEM: after a real sync the column header's last-sync time
+(MAIN-028, a P0 fact) updated only by a side effect — the sync panel's
+run() handler fired `sync.load()` after a completed answer, and that
+full reload re-read `projects_list`, whose rows carry
+`last_synced_at`. The `state://file-changed` event (the D-348 fold)
+carries the §5.7 pair alone and never moves a stamp; D-348 reading 2
+declined a post-run load() in the sync store as duplicating the
+event's work. The card asked for readings first: does the panel
+refresh cover every outcome; if the design holds, rule it the
+designated mechanism (an honest no-code close), otherwise pick a form.
+
+READINGS (rule 1, every fact checked at the taking):
+
+1. **Coverage of the panel refresh is complete — for every outcome
+   that can move a stamp.** The refresh fires on `outcome.ok &&
+outcome.kind === 'completed'`, and the `completed` kind carries
+   EVERY terminal verdict (the mappers' VERDICTS: success, partial,
+   failed, aborted, interrupted; the wire's only other arm is
+   `needsConfirmation`) — and stamping happens per §9.4 phase 3/4
+   inside a completed answer's pipeline. `needsConfirmation` stops the
+   run BEFORE the backups (§9.4 phase 1 step 6) — nothing is written
+   and no stamp can move (the mock's `abortedSummaryOf` touches no
+   row; the real pipeline's cancel check sits pre-write, so an
+   `aborted` run never carries partial writes either — the
+   uncancellable tail finishes on its own). The refusals return before
+   any pipeline runs; the `E_SYNC_RUNNING` arm proves ANOTHER run is
+   live, and every recorded production run entry lands in the panel's
+   ONE `run()` (the button, App.vue's §11.3 shortcut through the
+   exposed seam, the Unsynced changes dialog's emit; the two
+   `sync.run()` showcases are DEV-only), so that run's own completing
+   call carries the refresh.
+2. **The staleness windows are two, and only one is a design flaw.**
+   W1 — a refused projects read inside the refresh keeps the previous
+   columns: the stamps stay stale until the next successful projects
+   read. The refusal is RECORDED (the projects store's
+   `loadError`/`loadFailed`) and the sync panel hides the pill over the
+   stood-down join — but no mid-session surface renders the projects
+   envelope today: `loadError`'s only reader is App.vue's startup
+   probe (round-1 P2-2 corrected this record's earlier "the projects
+   region's error surface" claim — that surface is not landed; its
+   wiring stays the recorded follow-up line). W1 needs no new
+   mechanism from this card. W2 — the refresh lives in a COMPONENT
+   handler, so its correctness rests on the recorded convention "the
+   panel is the only run starter": nothing structurally enforces it,
+   and a future run entry (an automation card, a matrix-level control)
+   would silently lose the refresh — MAIN-028's P0 stamp would lie.
+   W2 is the card's named fragility; complete coverage alone does not
+   make the design acceptable.
+   2b. **W3 (round-1 P2-1, recorded — the fix is outside this zone): the
+   columns' install is the projects store's own and UNGATED.** The
+   sync store's generation gate protects only this store's facts
+   (installStatus/installLastResult are gated in `load`); the projects
+   store's `load` installs `columns.value = toProjectList(entries)`
+   without its generation check (its archived twin IS gated), so two
+   overlapping projects reads can land the OLDER snapshot over the
+   newer one — two back-to-back runs firing the post-run read are the
+   reachable case, and the stamps could transiently regress until the
+   next read. The mechanism predates this card (the panel's old
+   side-effect reload had the same window); this card re-homes the
+   trigger and scopes its comments truthfully (round-1 P2-1/P3-3).
+   Gating the columns' install is the projects store's own follow-up
+   card (the zone is T-281's this window).
+3. **No event family owns the stamp.** `state://file-changed` carries
+   `external_changed`/`file_deleted` only (the §5.7 pair, SYS-008);
+   dirty and availability carry their own verdicts; nothing in §7.10
+   carries `last_synced_at`. The stamp's only wire carriers are
+   `projects_list` (the columns read) and `project_get` (the settings
+   modal's prefill). D-348 reading 2's declination premise — "would
+   duplicate the event's work" — holds for the FLAGS (the event's job;
+   a post-run read re-serving the same watch-cache snapshot for them
+   WOULD be the duplication) and does not hold for the STAMPS, which
+   no event carries; the same reading's own sentence already re-homed
+   the post-run load() to "the sync/dirty family's card".
+4. **The panel's recorded premise is stale (rule 11 debt).** The
+   comment justified the refresh "without the events facade (D-339
+   reading 5)" — the facade exists since T-417/D-373, the store
+   subscriptions' production wiring is still unlanded (no `watch*`
+   caller outside the stores and their specs at the taking — that
+   wiring is its own card), and the stamp rationale was never written
+   down anywhere.
+
+RULING — form (а), the post-run columns read as the sync family's
+designated step: the completed arm of the sync store's `run()` fires
+the same full refresh the panel used (`projects_list` +
+`sync_status` + `sync_last_result`, the store's own `load()` under its
+generation gate), fire-and-forget — the outcome returns to the caller
+first, the columns settle exactly as any read does. Every run entry
+gets the refresh structurally; the "only starter" convention stops
+being load-bearing (W2 closed); W1 stands as the documented
+read-failure posture, unchanged. This CLARIFIES D-348 reading 2 rather
+than reversing it: the declined post-run load() was declined as
+T-178's §5.7 mechanism (the flags' duplication); the stamp read
+duplicates nobody's work, and landing it in the family is the re-home
+that reading itself anticipated. The D-348 fold stays untouched — the
+event keeps refining the flags live between reads; the read is the
+truth the events refine (the stores' documented posture; the
+generation gate and the buffering contain the mid-read deliveries).
+Form (б) — widening `state://file-changed` with the stamp — is
+declined twice over: the wire-side files are frozen zones this window
+(T-440/T-446: src-tauri/**, bindings.ts, src/ipc/mock/**), and on the
+merits it would widen §7.10 with a per-row fact the columns read
+already serves, against the D-283/D-187 no-widening line. The panel
+keeps its mount load and loses its post-run line (no double read; the
+presentation duties — the run refusal strip, the D-25 ask —
+unchanged).
+
+Solution: src/stores/sync/store.ts — the completed arm fires the
+refresh with the ruling comment, and the header's run-posture
+paragraph names it; src/components/shell/SyncPanel.vue — the post-run
+line is removed and the two comments re-homed (the header block and
+the run() doc); the spec header comments follow (rule 11). No
+frozen-zone file was touched; the projects store is consumed through
+its existing public `load()` (the sync store's every-load precedent,
+no new surface).
+
+Testing: pins over the observable world only (the columns' stamps, the
+header's rendered sub-line), no call-count oracles (the
+behavior-not-implementation rule). The store spec's new describe "the
+post-run columns refresh" carries three pins, each mounting NO
+component (a bare-store run must move the columns — the structural
+guarantee): a completed run drives every column's stamp to the run's
+own `finished_at` (the mock stamps written/unchanged rows with the
+same instant the summary carries, so the read must serve exactly it);
+the OUT-020 partial world (one `writeFails` row, one unavailable row,
+one written) leaves the failed and skipped stamps at their staged
+values while the written column moves; the aborted world (the cancel
+latch inside the live window) moves nothing — asserted after a bounded
+wait that gives a wrong client-side stamper its full window. The
+header spec's new describe "the post-run stamp follows the sync run"
+carries the component pins over the REAL mock: a bare-store run moves
+a never-synced clean column from "no sync yet" to
+`formatDayMonthTime` of the new stamp, and the OUT-020 world leaves
+the failed column's tooltip-level stamp at its previous value while
+the written column's moves. All the settle helpers are bounded drains
+that fail loudly on expiry (the house idiom, D-295/D-290). One
+pre-existing run test changed shape honestly: "events arriving during
+a run fold live after the era retires" pinned the folded dirty id
+surviving a completed run — a timing coincidence of the old
+panel-owned refresh; its fold-liveness pin (mid-run) is untouched and
+its tail now drains the post-run read and pins the re-derived truth
+(the run cleaned the world, the read is the truth the fold defers to).
+
+Falsification, cp-snapshot mutations with sha256-verified restores
+(the D-381 lesson — never `git checkout --` over unsaved work):
+M1 (the `void load()` call removed from the completed arm) reddens
+EIGHT pins (the round-2 P3-1 count, reproduced): the store's two
+refresh pins, the adjusted no-stranded-buffer tail, the panel
+battery's three refresh pins (the pill re-derivation on the button
+surface, the dialog surface, and the confirmed re-call), and both
+header pins; the aborted pin stays green (it guards the world, not
+the refresh — see its comment). M2 (the refresh gated on the
+`success` verdict — the plausible "partial must not restamp" mistake)
+reddens exactly the two partial-world pins (store and header). M3
+(the positive control: the mock's cancel arm stamps the rows — the
+regression the aborted pin exists to catch) reddens the aborted pin.
+M4 (the partial pin's mock-oracle control, the round-1 P3-2
+disclosure: the mock's failed arm stamps the `writeFails` row — the
+regression the failed half exists to catch) reddens the failed half of
+the partial-world pin.
+The unchanged status is exercised in the same pin (the
+`sync.skip_identical` setting flipped on and the row's target matching
+its build decide `unchanged` — OUT-020's second mover moves all the
+same, its status pinned through the run's own summary row — round-2
+P3-2); the written mover is the success pin's own world. All
+mutations restored byte-identical before the task commit.
+
+Review round 1. opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 4×P3 (report .opencode/reviews/t452-r1.md; the
+reviewer reproduced M1–M3 in a scratch copy and ran the full suite,
+2603 green). Dispositions: P2-1 TAKEN as a record/comment correction
+(W3 recorded above with the follow-up card line; the gate claims in
+store.ts and SyncPanel.vue scoped to this store's own facts — the
+columns' install named as the projects store's ungated quirk). P2-2
+TAKEN (W1's false "projects region's error surface" claim corrected —
+the refusal is recorded, the pill hides, the surface is not landed).
+P3-1 TAKEN (the header spec's drain predicates now gate on the STORE's
+columns — the mock rows the run stamps synchronously made the old
+predicates decorative). P3-2 TAKEN (M4 disclosed; the unchanged arm
+landed in the partial-world pin). P3-3 TAKEN (the store header's
+split sentence reworded). P3-4 DECLINED (pre-existing shape: the
+panel's old `void sync.load()` carried the identical fire-and-forget
+exposure, and the stores' shared unhandled-rejection policy is
+follow-up material, not this card's delta). Fixes amended into the
+single task commit.
+
+Review round 2. opencode-go/hy4-flash, ACCEPT WITH FIXES — 0×P0,
+0×P1, 1×P2, 3×P3 (report .opencode/reviews/t452-r2.md; the reviewer
+re-ran the full suite — 2603 green — and reproduced M2/M3/M4 in a
+scratch copy). Dispositions: P2-1 TAKEN (the round-1 P3-3 residue —
+the header parenthetical's fragment ending reworded into a clause).
+P3-1 TAKEN (the M1 record now counts EIGHT red pins — the panel
+battery's three refresh pins named; reproduced in this tree, same
+eight). P3-2 TAKEN (the unchanged arm's STATUS now pinned through the
+run's own summary row — the stamp-moving assertion alone could not
+tell the unchanged decision from a plain write). P3-3 TAKEN (the
+three surviving "projects region's error surface" comment claims
+corrected to the W1 truth — the refusal is recorded, no mid-session
+surface renders it). The round-1 declined P3-4 re-examined and left
+declined (no new evidence). Fixes amended into the single task
+commit.

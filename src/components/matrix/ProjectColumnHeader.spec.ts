@@ -35,6 +35,7 @@ import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actio
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
+import { useSyncStore } from '../../stores/sync/store'
 import { mockState, resetMockState, type MockAssignmentRow } from '../../ipc/mock/state'
 import type { MockLibraryRow, MockProjectRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
@@ -1441,6 +1442,110 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     // blind clean stamp.
     expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
     expect(wrapper.find('.proj-sub.st-warn').exists()).toBe(false)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The post-run stamp (T-452, OUT-020 at the header): a sync run      *
+ * driven through the BARE sync store — no panel mounted — moves the  *
+ * clean column's stamp (the store's completed-arm read, D-402), and  *
+ * a failed column keeps its previous one.                            *
+ * ------------------------------------------------------------------ */
+
+describe('the post-run stamp follows the sync run (T-452, OUT-020)', () => {
+  /**
+   * Stages the two-active-project world with every run flag owned (the
+   * cleanVerdicts posture — the generator seeds mixed §5.7 markings
+   * and phase-3 flags by design): all writable, never-synced unless
+   * the mutate says otherwise.
+   */
+  const stageRunWorld = async (
+    mutate: (staged: MockProjectRow[]) => void,
+  ): Promise<MockProjectRow[]> => {
+    // TINY_PROFILE's project count includes the archived row (one
+    // active) — this battery needs two columns, so the count widens.
+    resetMockState({ ...TINY_PROFILE, projects: 3 })
+    const staged = mockState()
+      .projects.filter((row) => row.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    if (staged.length < 2) throw new Error('world has fewer than two active projects')
+    for (const row of staged) {
+      row.available = true
+      row.unavailableReason = null
+      row.dirty = false
+      row.externalChanged = false
+      row.fileDeleted = false
+      row.unwatchedReason = null
+      row.lastSyncedAt = null
+      row.targetMatchesBuild = false
+      row.emptyBuildOverNonEmptyFile = false
+      row.writeFails = false
+    }
+    mutate(staged)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    return staged
+  }
+
+  /** Settles the sync store's post-run columns read, bounded (the
+   *  house settle-drain idiom, D-295/D-290). */
+  const settleStamps = async (until: () => boolean): Promise<void> => {
+    for (let round = 0; round < 50; round += 1) {
+      await flushPromises()
+      if (until()) return
+    }
+    throw new Error('the post-run columns read did not settle within the drain bound')
+  }
+
+  it('a completed run moves the clean column from "no sync yet" to the new stamp — no panel mounted', async () => {
+    const rows = await stageRunWorld(() => {})
+    const { wrapper } = mountHeader(BulkHarness, rows[0]!.id)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subNeverSynced'))
+
+    const store = useSyncStore()
+    const outcome = await store.run()
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok || outcome.kind !== 'completed') return
+    // The store's own post-run read (D-402) is what re-renders the
+    // header: the drain gates on the STORE's columns (the read's
+    // install — never on the mock rows, which the run stamps
+    // synchronously; a mutant dropping the refresh leaves the
+    // never-synced note and reddens here).
+    const projects = useProjectsStore()
+    await settleStamps(() => projects.columns.every((column) => column.lastSyncedAt !== null))
+    await nextTick()
+    expect(subLine(wrapper)).toBe(formatDayMonthTime(rows[0]!.lastSyncedAt as string))
+    expect(wrapper.find('.proj-sub svg').exists()).toBe(false)
+  })
+
+  it('OUT-020 at the header: the failed column keeps its stamp while the written one moves', async () => {
+    const OLD = '2026-11-01T09:00:00.000Z'
+    const rows = await stageRunWorld((staged) => {
+      staged[1]!.writeFails = true
+      staged[1]!.lastSyncedAt = OLD
+    })
+    const written = mountHeader(BulkHarness, rows[0]!.id)
+    const failed = mountHeader(BulkHarness, rows[1]!.id)
+    expect(subLine(written.wrapper)).toBe(headerText('matrix.header.subNeverSynced'))
+    expect(subLine(failed.wrapper)).toBe(formatDayMonthTime(OLD))
+
+    const store = useSyncStore()
+    const outcome = await store.run()
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok || outcome.kind !== 'completed') return
+    // One written row over one failed: §9.4's verdict is partial. The
+    // drain gates on the STORE's column of the written row (the read's
+    // install — never on the mock row, which the run stamps
+    // synchronously).
+    expect(outcome.summary.verdict).toBe('partial')
+    const projects = useProjectsStore()
+    await settleStamps(() => projects.byId.get(rows[0]!.id)?.lastSyncedAt != null)
+    await nextTick()
+    expect(subLine(written.wrapper)).toBe(formatDayMonthTime(rows[0]!.lastSyncedAt as string))
+    // OUT-020: the failed column keeps the previous stamp — no
+    // fabricated freshness on the row the run could not write.
+    expect(subLine(failed.wrapper)).toBe(formatDayMonthTime(OLD))
   })
 })
 
