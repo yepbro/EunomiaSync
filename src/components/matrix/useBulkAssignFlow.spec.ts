@@ -16,8 +16,9 @@
 // never named (MAIN-007’s own story) and its cell stays custom; the
 // unavailable column is excluded from the send (the row-8 law, end to
 // end); the 0-affected apply hits no wire and still settles the notice;
-// the notice clears at the next start. The pure classification behind
-// these pins is table-tested in row-bulk.spec.ts.
+// the notice clears at the next start, and a settle landing after it is
+// dropped — the epoch gate's interleaving pin (T-451). The pure
+// classification behind these pins is table-tested in row-bulk.spec.ts.
 //
 // Reachability note: no refusal arm exists in this battery — the flow’s
 // shapes cannot compose a wire refusal (the variant rides only when
@@ -318,6 +319,71 @@ describe('the apply arm below the threshold (the REAL mock IPC)', () => {
     for (const id of ids) {
       expect(store.cellFor(id, pid).state).toBe('main')
     }
+  })
+
+  it('a notice settling after the next start never buries the fresh start (the epoch gate, T-451)', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const first = projectIdOf(0)
+    const second = projectIdOf(1)
+    const rowA = instructionRows()[0]!
+    const rowB = instructionRows()[1]!
+    // The mixed plan: row A already holds its main at BOTH projects
+    // (the notice's already arm), row B is none at both (the send's
+    // affected arm) — the two runs' notices then name DIFFERENT
+    // project sets, so the pins read exact sentences.
+    seedAssignment(first, rowA.id, {
+      kind: 'variant',
+      value: rowA.variants.find((v) => v.isMain)!.id,
+    })
+    seedAssignment(second, rowA.id, {
+      kind: 'variant',
+      value: rowA.variants.find((v) => v.isMain)!.id,
+    })
+    await Promise.all([store.load(), useProjectsStore().load()])
+    // Run #1 checks the first project only: affected = row B @ first
+    // (row A is already there) — its send parks in flight (the gate),
+    // its notice unsettled while the world moves on.
+    const real = store.assignmentsBulk.bind(store)
+    let release: (() => void) | undefined
+    vi.spyOn(store, 'assignmentsBulk').mockImplementationOnce(
+      (ids, pids, enabled, variantId) =>
+        new Promise((resolve) => {
+          release = () => resolve(real(ids, pids, enabled, variantId))
+        }),
+    )
+    const { ui, flow } = mountFlow()
+    ui.selectedRowIds.value = new Set([rowA.id, rowB.id])
+
+    await applySelection(flow, [first])
+    expect(flow.notice.value).toBeNull()
+
+    // Run #2: a fresh start — the epoch moves, the notice area is
+    // clean; the dialog reopens over both projects.
+    ui.selectedRowIds.value = new Set([rowA.id, rowB.id])
+    flow.start()
+    await nextTick()
+    expect(flow.notice.value).toBeNull()
+
+    // The late answer lands — into the OLD epoch: dropped. Its text
+    // would have named the first project only; the fresh start stays
+    // clean.
+    release?.()
+    await flushPromises()
+    expect(flow.notice.value).toBeNull()
+
+    // Run #2 completes: after run #1's fold row B @ first is main, so
+    // run #2's affected set is row B @ second only — the send runs for
+    // real, and ITS notice settles in the CURRENT epoch with the
+    // two-project already set (the literal, not a null-ness guess).
+    flow.selection.value = [first, second]
+    flow.dialog.hide('apply')
+    await flushPromises()
+    const firstName = useProjectsStore().byId.get(first)!.name
+    const secondName = useProjectsStore().byId.get(second)!.name
+    expect(flow.notice.value).toBe(
+      i18n.global.t('shell.bulk.alreadyNotice', { names: `${firstName}, ${secondName}` }),
+    )
   })
 
   it('the send carries the WHOLE selection even when a checked project already holds the row (reading 6 — the backend classifies the cross product)', async () => {

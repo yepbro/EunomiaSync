@@ -752,8 +752,9 @@ watch(library, (rows) => {
          D-347 reading 8): a STATUS line, not an error — the bulk
          succeeded and some checked projects were left unchanged (the
          variant-backed pairs; custom cells are MAIN-007's own story
-         and never named). It clears at the next flow start
-         (startBulkAssign's first line); the ⚠ visual rides the same
+         and never named). It clears at the next flow start — the
+         epoch bump's line (T-451), and a notice settling from the
+         previous run is dropped there; the ⚠ visual rides the same
          warning pattern, the role stays the polite status. -->
     <p v-if="bulkNotice" role="status" class="add-warning">
       <span aria-hidden="true">⚠</span>

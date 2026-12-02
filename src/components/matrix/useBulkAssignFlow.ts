@@ -100,6 +100,13 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
   const selection = ref<readonly string[]>([])
   const variantId = ref<string | null>(null)
   const notice = ref<string | null>(null)
+  /**
+   * The flow's epoch (T-451): every start moves it; a notice settling
+   * from an older epoch is dropped — a late answer never buries a
+   * fresh start's clean state (the loadGeneration idiom). Plain
+   * mutable: nothing here needs reactivity.
+   */
+  let flowEpoch = 0
 
   /**
    * The arm the open confirmation stands over — the plan SNAPSHOTTED at
@@ -113,6 +120,7 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
    *  payload from the served columns and — for exactly one selected
    *  row — its main-first variant choices. */
   const start = (): void => {
+    flowEpoch += 1
     notice.value = null
     const library = useLibraryStore()
     const projects = useProjectsStore()
@@ -188,7 +196,11 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
    * (a stale id is not a name). Custom-only projects were never in the
    * projection (MAIN-007's exclusion — reading 8's scope).
    */
-  const settleNotice = (plan: RowBulkPlan): void => {
+  const settleNotice = (plan: RowBulkPlan, atApply: number): void => {
+    // The epoch gate (T-451): a notice from an older flow run is
+    // dropped — a late answer never buries a fresh start's clean
+    // state.
+    if (atApply !== flowEpoch) return
     if (plan.alreadyProjectIds.length === 0) return
     const projects = useProjectsStore()
     const names = plan.alreadyProjectIds
@@ -204,6 +216,7 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
    * notice from the plan's projection.
    */
   const send = async (plan: RowBulkPlan): Promise<void> => {
+    const atSend = flowEpoch
     const outcome = await useLibraryStore().assignmentsBulk(
       plan.instructionIds,
       plan.projectIds,
@@ -211,7 +224,7 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
       plan.variantId,
     )
     if (!outcome.ok) return
-    settleNotice(plan)
+    settleNotice(plan, atSend)
   }
 
   // The assign window's answer (the T-149 contract: the owner inspects
@@ -227,7 +240,7 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
         // The no-op posture (D-324 reading 3): nothing hits the wire;
         // the projection alone settles the notice (the all-already
         // apply's honest answer), silence when nothing is warned.
-        settleNotice(plan)
+        settleNotice(plan, flowEpoch)
         return
       }
       if (plan.affectedCount >= BULK_CONFIRM_THRESHOLD) {

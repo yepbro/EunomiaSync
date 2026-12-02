@@ -67379,3 +67379,33 @@ changed, so rule 4's mutation check has no target for them (the
 pins' falsifiability is the reviewer's own mutation run above);
 fmt/clippy/the eunomia-fs suite re-ran green after the fixes, before
 the amend.
+
+### D-417 — T-451: the bulk flow's notice carries the run's epoch — a start moves it, a send stamps its own, and a stale settle is dropped (the late answer never buries a fresh start) — 2026-12-02
+
+**The hole** (D-347's round-2 P3-2, the recorded follow-up): run #1's
+send could settle its already-notice after run #2 had started — the
+late answer overrode the fresh start's clean notice area.
+
+**The reading.** One epoch per flow: a plain mutable counter
+(`flowEpoch`), bumped at every `start()` BEFORE the served-seam guard
+(so an inert start also retires the previous run's answer — the same
+line that always cleared the notice), stamped at each send's entry
+(the finer of the two shapes: a confirm-window's snapshot send stamps
+at ITS entry — the confirmation's native top layer makes the toolbar
+unreachable while it stands, so no older interleaving is observable),
+and read synchronously in the no-op arm. `settleNotice` compares with
+`!==`: a stale settle returns without touching `notice`. The idiom is
+the house generation gate (the sync store's `loadGeneration`, the
+popover's cycle token T-355) — plain mutable, no reactivity.
+
+**The pin.** The interleaving scenario (the two runs' notices name
+DIFFERENT project sets, so the assertions read exact sentences): run
+#1's send parks across run #2's start — the late notice is dropped
+(the stays-null assertion); run #2's own notice settles with the
+two-project literal. Both halves of the gate redden it (the gate
+removed; the bump removed).
+
+**Scope note.** The pendingPlan/confirm snapshot's survival across a
+start is the pre-existing posture, untouched: the confirmation's
+native top layer makes the toolbar unreachable while it stands, so
+the send-entry stamp covers every reachable interleaving.
