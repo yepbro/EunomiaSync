@@ -47,12 +47,13 @@ import type { VueWrapper } from '@vue/test-utils'
 // project (it declares no node types; the project-palette.spec
 // pattern). At runtime vitest runs in Node, so the import resolves.
 import { readFileSync } from 'node:fs'
-import { defineComponent, nextTick, provide, type AppConfig } from 'vue'
+import { defineComponent, nextTick, provide } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import MatrixHeadingRow from './MatrixHeadingRow.vue'
 import MatrixInstructionRow from './MatrixInstructionRow.vue'
 import MatrixGrid from './MatrixGrid.vue'
 import MatrixCell from './MatrixCell.vue'
+import { createMatrixWarnFilter } from './warn-filter'
 import { i18n } from '../../i18n'
 import { formatDateTime } from '../../date'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
@@ -156,24 +157,25 @@ const uiProvided = (): Record<symbol, unknown> => ({ [matrixUiKey]: useMatrixUi(
  * (MatrixInstructionRow.vue's bare-mount posture) and the bare host's
  * box is what the tooltip assertions read, so the row mounts cannot
  * take the layer through the mount options. Vue warns "injection not
- * found" on that designed posture; the handler swallows only that one
+ * found" on that designed posture; the filter swallows only that one
  * warning class and re-emits every other diagnostic loudly (a
  * targeted filter, never blanket silence — the D-336 declined
- * direction).
+ * direction; the mechanic is the shared createMatrixWarnFilter,
+ * D-432).
  */
-const bareFloatingWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
-  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
-  console.warn(`[Vue warn]: ${msg}\n${trace}`)
-}
+const bareFloatingWarnHandler = createMatrixWarnFilter([
+  'injection "Symbol(eunomia.matrix-floating-layer)" not found',
+])
 
-/** The same filter plus the actions inject: the wiring-loudness mount
- *  carries a served id OUTSIDE the provider on purpose (the throw is
- *  the pin), so its injection warnings are the tested posture's
- *  by-product. */
-const bareWiringWarnHandler: AppConfig['warnHandler'] = (msg, instance, trace) => {
-  if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
-  bareFloatingWarnHandler(msg, instance, trace)
-}
+/** The wiring-loudness mount carries a served id OUTSIDE the provider
+ *  on purpose (the throw is the pin), so its injection warnings are
+ *  the tested posture's by-product: an independent instance with the
+ *  complete allowlist — the bare-floating set plus the actions class
+ *  (D-432). */
+const bareWiringWarnHandler = createMatrixWarnFilter([
+  'injection "Symbol(eunomia.matrix-floating-layer)" not found',
+  'injection "Symbol(eunomia.matrix-actions)" not found',
+])
 
 const mountHeading = (
   heading: MatrixHeadingTree,

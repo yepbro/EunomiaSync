@@ -24,8 +24,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, nextTick, provide, type AppConfig } from 'vue'
+import { defineComponent, nextTick, provide } from 'vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
+import { createMatrixWarnFilter } from './warn-filter'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
 import { formatDateTime, formatDayMonthTime } from '../../date'
@@ -82,28 +83,30 @@ const track = (wrapper: VueWrapper): VueWrapper => {
  * host, whose menu box the assertions read; providing the layer
  * through the mount options would need a host-rendering rig and
  * would move the tests off their subject. Vue warns "injection not
- * found" on that designed posture; the handler swallows only that
- * one warning class and re-emits every other diagnostic loudly (a
+ * found" on that designed posture; the filter swallows only that one
+ * warning class and re-emits every other diagnostic loudly (a
  * targeted filter, never blanket silence — the D-336 declined
- * direction).
+ * direction; the mechanic is the shared createMatrixWarnFilter,
+ * D-432).
  */
-const bareFloatingWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
-  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
-  console.warn(`[Vue warn]: ${msg}\n${trace}`)
-}
+const bareFloatingWarnHandler = createMatrixWarnFilter([
+  'injection "Symbol(eunomia.matrix-floating-layer)" not found',
+])
 
-/** The filter extended with one more designed-not-found class: the
- *  wiring-loudness mounts carry a served id with exactly one of the
- *  two owners on purpose (the mount-time throw is the pin), so the
- *  missing owner's injection warning is the tested posture's
- *  by-product. */
-const withAllowedInjection = (marker: string): AppConfig['warnHandler'] => {
-  const base = bareFloatingWarnHandler
-  return (msg, instance, trace) => {
-    if (msg.includes(`injection "${marker}" not found`)) return
-    base(msg, instance, trace)
-  }
-}
+/** The wiring-loudness mounts carry a served id with exactly one of
+ *  the two owners on purpose (the mount-time throw is the pin), so
+ *  the missing owner's injection warning is the tested posture's
+ *  by-product: each wiring filter is the bare-floating set plus that
+ *  owner's class — an independent instance with its complete
+ *  allowlist (D-432). */
+const wiringActionsWarnHandler = createMatrixWarnFilter([
+  'injection "Symbol(eunomia.matrix-floating-layer)" not found',
+  'injection "Symbol(eunomia.matrix-actions)" not found',
+])
+const wiringUiWarnHandler = createMatrixWarnFilter([
+  'injection "Symbol(eunomia.matrix-floating-layer)" not found',
+  'injection "Symbol(eunomia.matrix-ui)" not found',
+])
 
 const project = (): Project => ({
   name: 'yepbro/site',
@@ -720,7 +723,7 @@ describe('the served seam (D-324 reading 4)', () => {
           // purpose — the throw is the oracle; its injection warning
           // is the tested posture's by-product (the D-336/T-443
           // targeted-filter reading).
-          config: { warnHandler: withAllowedInjection('Symbol(eunomia.matrix-actions)') },
+          config: { warnHandler: wiringActionsWarnHandler },
         },
       }),
     ).toThrow('outside the App-level matrix actions provider')
@@ -734,7 +737,7 @@ describe('the served seam (D-324 reading 4)', () => {
         props: { project: project(), projectId: 'project-1' },
         global: {
           plugins: [i18n],
-          config: { warnHandler: withAllowedInjection('Symbol(eunomia.matrix-ui)') },
+          config: { warnHandler: wiringUiWarnHandler },
         },
       }),
     ).toThrow('without the matrix UI provider')
@@ -1253,7 +1256,7 @@ const mountSeed = (project: Project): VueWrapper =>
           // design): the floating-layer AND the ui inject are the
           // documented nullable ones — the served-id loudness guard
           // stays live (no id is carried here).
-          warnHandler: withAllowedInjection('Symbol(eunomia.matrix-ui)'),
+          warnHandler: wiringUiWarnHandler,
         },
       },
     }),

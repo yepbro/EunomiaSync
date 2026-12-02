@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { defineComponent, nextTick, ref, type AppConfig } from 'vue'
+import { defineComponent, nextTick, ref } from 'vue'
 import MatrixCell from './MatrixCell.vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import { useDismiss } from './floating'
+import { createMatrixWarnFilter } from './warn-filter'
 import { i18n } from '../../i18n'
 import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
@@ -66,16 +67,16 @@ afterEach(() => {
  * component's documented posture) whose box the assertions read. The
  * bare posture is provider-FREE by design: the consumers' actions/ui
  * injects are the documented nullable ones (no ids are carried, so
- * the loudness guards never arm). The handler swallows exactly those
+ * the loudness guards never arm). The filter swallows exactly those
  * warning classes and re-emits every other diagnostic loudly (a
- * targeted filter, never blanket silence).
+ * targeted filter, never blanket silence; the mechanic is the shared
+ * createMatrixWarnFilter, D-432).
  */
-const bareMountWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
-  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
-  if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
-  if (msg.includes('injection "Symbol(eunomia.matrix-ui)" not found')) return
-  console.warn(`[Vue warn]: ${msg}\n${trace}`)
-}
+const bareMountWarnHandler = createMatrixWarnFilter([
+  'injection "Symbol(eunomia.matrix-floating-layer)" not found',
+  'injection "Symbol(eunomia.matrix-actions)" not found',
+  'injection "Symbol(eunomia.matrix-ui)" not found',
+])
 
 const mountCell = (project: Project): VueWrapper =>
   track(

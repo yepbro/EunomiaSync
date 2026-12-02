@@ -16,8 +16,9 @@
 // first cell's unmount closes the second cell's open layer.
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { nextTick, type AppConfig } from 'vue'
+import { nextTick } from 'vue'
 import MatrixCell from './MatrixCell.vue'
+import { createMatrixWarnFilter } from './warn-filter'
 import { i18n } from '../../i18n'
 import type { Assignment, LibraryInstruction } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
@@ -58,15 +59,15 @@ const assignment: Assignment = { state: 'main', dirty: false }
  * the mounts cannot take the layer through the mount options. The
  * bare posture is provider-free by design — the cell's actions inject
  * is the other documented nullable one (no ids are carried, so the
- * loudness guard never arms). The handler swallows exactly those two
+ * loudness guard never arms). The filter swallows exactly those two
  * warning classes and re-emits every other diagnostic loudly (a
- * targeted filter, never blanket silence).
+ * targeted filter, never blanket silence; the mechanic is the shared
+ * createMatrixWarnFilter, D-432).
  */
-const bareMountWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
-  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
-  if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
-  console.warn(`[Vue warn]: ${msg}\n${trace}`)
-}
+const bareMountWarnHandler = createMatrixWarnFilter([
+  'injection "Symbol(eunomia.matrix-floating-layer)" not found',
+  'injection "Symbol(eunomia.matrix-actions)" not found',
+])
 
 const mountCell = (proj: Project) =>
   mount(MatrixCell, {

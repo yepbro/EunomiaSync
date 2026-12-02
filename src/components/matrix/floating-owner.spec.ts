@@ -49,7 +49,7 @@ import { FloatingLayerKey, useFloatingLayer, type Anchor, type FloatingLayerApi 
 import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import { i18n } from '../../i18n'
-import type { AppConfig } from 'vue'
+import { createMatrixWarnFilter } from './warn-filter'
 import type {
   Assignment,
   AssignmentMatrix,
@@ -154,17 +154,17 @@ const track = (wrapper: VueWrapper): VueWrapper => {
  * provider-FREE by design: along with the floating layer, the cell's
  * actions inject and the header's ui inject are the documented
  * nullable ones (no ids / no projectId are carried, so the
- * mount-time loudness guards never arm). The handler swallows exactly
+ * mount-time loudness guards never arm). The filter swallows exactly
  * those three warning classes and re-emits every other diagnostic
  * loudly (a targeted filter, never blanket silence — the D-336
- * declined-direction reading).
+ * declined-direction reading; the mechanic is the shared
+ * createMatrixWarnFilter, D-432).
  */
-const bareMountWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
-  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
-  if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
-  if (msg.includes('injection "Symbol(eunomia.matrix-ui)" not found')) return
-  console.warn(`[Vue warn]: ${msg}\n${trace}`)
-}
+const bareMountWarnHandler = createMatrixWarnFilter([
+  'injection "Symbol(eunomia.matrix-floating-layer)" not found',
+  'injection "Symbol(eunomia.matrix-actions)" not found',
+  'injection "Symbol(eunomia.matrix-ui)" not found',
+])
 
 const owner = useFloatingLayer()
 

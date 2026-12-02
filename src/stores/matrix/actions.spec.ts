@@ -12,7 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h, provide, type AppConfig } from 'vue'
+import { defineComponent, h, provide } from 'vue'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import {
@@ -28,6 +28,7 @@ import { mockAppError } from '../../ipc/mock/errors'
 import { mockState, resetMockState } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
+import { createMatrixWarnFilter } from '../../components/matrix/warn-filter'
 import type { Dialogs } from '../../components/ui/useDialogs'
 
 const mounted: VueWrapper[] = []
@@ -807,13 +808,13 @@ describe('the typed InjectionKey (the T-149 idiom)', () => {
     // The mount's warnings are the tested posture's by-products (the
     // D-336/T-443 targeted-filter reading): the inject not-found on
     // the deliberately missing provider, and the missing-template
-    // notice the thrown setup leaves behind. The handler swallows
-    // exactly those two and re-emits every other diagnostic loudly.
-    const orphanMountWarnings: AppConfig['warnHandler'] = (msg, _instance, trace) => {
-      if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
-      if (msg.includes('Component is missing template or render function')) return
-      console.warn(`[Vue warn]: ${msg}\n${trace}`)
-    }
+    // notice the thrown setup leaves behind. The filter swallows
+    // exactly those two and re-emits every other diagnostic loudly
+    // (the shared mechanic, D-432).
+    const orphanMountWarnings = createMatrixWarnFilter([
+      'injection "Symbol(eunomia.matrix-actions)" not found',
+      'Component is missing template or render function',
+    ])
     expect(() =>
       mount(OrphanProbe, { global: { config: { warnHandler: orphanMountWarnings } } }),
     ).toThrow('outside the App-level matrix actions provider')

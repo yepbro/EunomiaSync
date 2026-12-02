@@ -68614,3 +68614,74 @@ report `.opencode/review-r2.md`). Disposition:
   — the full check chain re-run green on the amended tree instead.
 
 The review phase is complete (two rounds, two models).
+
+### D-432 — T-498: the eleven per-site matrix warn-filter definitions become instances of one factory — per-site causes and allowlists stay at the sites, the mechanics move to `src/components/matrix/warn-filter.ts` (D-425's follow-up (3) taken by owner ruling) — 2026-12-02
+
+**The card.** D-425's follow-up (3) — the T-443 round-1 review's P3-2
+idea, declined then with cause ("a shared helper would either
+genericize the causes away or become a new cross-file surface") — is
+taken NOW by owner ruling: eleven `AppConfig['warnHandler']`
+definitions in eight matrix specs (actions.spec, ui.spec,
+floating-owner.spec, floating-layers.spec,
+floating-owner-fallback.spec, ProjectColumnHeader.spec ×2,
+MatrixTreeRows.spec ×2, MatrixCell.spec ×2) repeat the same
+swallow-and-re-emit mechanic (swallow only the designed classes,
+re-emit everything else via `console.warn`) behind per-site causes
+and allowlists.
+
+**The reading (rule 1's fork, ruled before code).** Reading (а): a
+handler FACTORY with per-site parameters, in a shared test-helper
+module — the causes and the allowlist classes stay per-site, only the
+mechanic is shared. Reading (б) — a helper with one universal
+allowlist — is DECLINED (it generalizes the causes away; it is the
+exact shape the T-443 review rejected). Both T-443 risks are refuted
+by construction: (1) the cause cannot genericize because it never
+enters the helper — it stays the instance's own comment at its site,
+transferred verbatim; (2) the new cross-file surface is accepted and
+minimized by ruling — see the residence paragraph. A cause PARAMETER
+on the factory was considered and declined within (а): the cause does
+nothing in the handler, so a parameter would be dead surface, while
+the D-425 invariant demands the cause documented AT the site.
+
+**The parameter form (verbatim transfer, no reinvented text).** The
+factory takes the allowlist as the EXACT message substrings the sites
+use today (`injection "Symbol(eunomia.matrix-floating-layer)" not
+found` and friends, plus the orphan probes'
+`Component is missing template or render function`). Two
+generalizations were declined: deriving the strings from the
+imported injection keys (the factory would learn Vue's message
+template — shared matching knowledge beyond the mechanic), and
+shared allowlist constants in the helper module (the classes would
+re-centralize — reading (б) through the back door). The base-plus-
+extension handlers (`bareWiringWarnHandler` in MatrixTreeRows.spec
+and MatrixCell.spec, `withAllowedInjection` in
+ProjectColumnHeader.spec) become independent factory instances with
+their COMPLETE explicit allowlists — no composition helper; each
+instance's swallow set is readable at the instance, which is the
+audit surface the D-425 pose wants.
+
+**The residence (the actual test-utility arrangement).** The repo
+has no test-utils directory; its one shared test-support module
+(`src/mount-app.ts`) lives as a plain module next to the zone it
+serves, under a TEST-ONLY header. Six of the eight consumer files
+sit in `src/components/matrix/`, and the bare-mount subject (the
+matrix components) lives there too, so the helper lands at
+`src/components/matrix/warn-filter.ts`; the two `src/stores/matrix/`
+specs import it across (`../../components/matrix/warn-filter`) — a
+direction the stores specs already use (`actions.spec` imports
+`components/ui/app-dialogs`). A new top-level `src/test-support/`
+directory was declined: a new directory is a new surface, the thing
+the T-443 review warned about.
+
+**The invariants (the D-425 pose, restated as the factory's
+contract).** Every instance documents its own cause in its own
+comment; the filter swallows ONLY the classes its instance passes;
+the re-emit branch (`console.warn` of `[Vue warn]: ${msg}\n${trace}`)
+is shared once and preserved for ALL instances — an unfamiliar
+warning stays loud. The oracles are D-425's, unchanged: the matrix
+suite under `vitest run --reporter=default` prints 0 `[Vue warn]`
+lines; the full suite prints exactly 1 (the pre-existing
+useDialogs.spec by-product, outside this task's zone). The mutations
+follow D-425's: dropping an allowlist entry from an instance returns
+that instance's warnings (red oracle); feeding the factory an
+unfamiliar class surfaces it through the re-emit branch.

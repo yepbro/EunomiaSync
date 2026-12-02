@@ -10,9 +10,10 @@
 // creates and provides the owner and EXPOSES it, probes that inject.
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { defineComponent, h, provide, type AppConfig } from 'vue'
+import { defineComponent, h, provide } from 'vue'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
+import { createMatrixWarnFilter } from '../../components/matrix/warn-filter'
 import {
   injectMatrixUi,
   matrixUiKey,
@@ -99,13 +100,13 @@ describe('the typed InjectionKey (the T-149 idiom)', () => {
     // The mount's warnings are the tested posture's by-products (the
     // D-336/T-443 targeted-filter reading): the inject not-found on
     // the deliberately missing provider, and the missing-template
-    // notice the thrown setup leaves behind. The handler swallows
-    // exactly those two and re-emits every other diagnostic loudly.
-    const orphanMountWarnings: AppConfig['warnHandler'] = (msg, _instance, trace) => {
-      if (msg.includes('injection "Symbol(eunomia.matrix-ui)" not found')) return
-      if (msg.includes('Component is missing template or render function')) return
-      console.warn(`[Vue warn]: ${msg}\n${trace}`)
-    }
+    // notice the thrown setup leaves behind. The filter swallows
+    // exactly those two and re-emits every other diagnostic loudly
+    // (the shared mechanic, D-432).
+    const orphanMountWarnings = createMatrixWarnFilter([
+      'injection "Symbol(eunomia.matrix-ui)" not found',
+      'Component is missing template or render function',
+    ])
     expect(() =>
       mount(OrphanProbe, { global: { config: { warnHandler: orphanMountWarnings } } }),
     ).toThrow('outside the App-level matrix UI provider')
