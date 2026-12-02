@@ -66826,6 +66826,8 @@ ACCEPTS the window, so the card's former check (a test substituting
 a real directory) is lifted by the ruling, not left unmet; the
 honest-answer posture remains the documented guarantee.
 
+### D-413 — CI 46822674092: the e2e geometry spec's scroll premise died with T-444's served-tree adoption — set S fits the grid at every viewport, so the spec rides a second, M-world server — 2026-12-02
+
 ### D-415 — CI 46822674092: the T-466 window test's green control handed the anchor a raw fixture spelling — the D-378 class on the rename→verify window, with the symlinked TMPDIR as the Linux-runnable oracle for the platform leg — 2026-12-02
 
 Sources: CI run 46822674092 (branch `cifix-46822674092` off main 46d9cc4;
@@ -66958,3 +66960,161 @@ Dispositions:
   sentence now says "the green control's own `.expect`; three
   post-write asserts follow it" — checkable against
   `git show 236d7ba^:crates/eunomia-fs/tests/fault_injection.rs`.
+
+Sources: CI run 46822674092's e2e job (the log `ci-failed.log`, the
+second of the run's two reds): `e2e/matrix-grid.spec.ts:33` "the matrix
+grid lays out: rows scroll inside the grid under a sticky, opaque
+header" — the styled-grid poll (`expect.poll(…).toBe(true)`, the
+predicate at the spec's lines 46–58) answered false for the full 5000
+ms ("Timeout 5000ms exceeded while waiting on the predicate"; the
+`.toBe(true)` at :58:6); the run's other five e2e specs green. The
+diagnosis below is reproduced locally (the red is deterministic on
+this box, `pnpm run e2e` exit 1 before the fix) through a scratch
+debug spec — created by the dead session, extended for the
+per-conjunct measurements, deleted before the commit (the scratch
+rule).
+
+FACTS (rule 2; measured in this worktree):
+
+- The poll's four conjuncts split cleanly: the first row's computed
+  position IS `absolute`, its `offsetParent` IS `.grid-body` — the
+  layout facts hold; the failing conjunct is
+  `gridEl.scrollHeight > gridEl.clientHeight`: BOTH read 336. The
+  body renders 12 rows at the 28 px floor — 12 × 28 = 336 of spacer,
+  and the grid's own height is 336: the grid is NOT a constrained
+  scroll container in this world.
+- WHY 12: since T-444 (13bac78, D-403) the matrix's first column
+  adopts the SERVED tree — `App.vue` feeds the grid
+  `mapServedTreeRows(libraryStore.rows)`, and the mock's
+  `library_get` serves set S: `FIXTURE_PROFILE_S` is 12 instructions
+  - 1 heading, 1 of them hidden — 12 visible rows. Pre-T-444 the
+    rows were the DEV seed's (`src/dev/seed/library.ts`: 24
+    instructions + 9 headings = 33 rows) — the spec header's "8
+    projects, 33 rows" premise, stale since the adoption (rule 11's
+    re-truth lands with this fix).
+- The grid CANNOT overflow with that content at any viewport: the
+  scroller is content-sized (matrix-frame.css `.matrix-grid { flex:
+0 1 auto }` — its own comment: "a short grid (the empty states)
+  sits in flow at its natural height, a tall one (the L set) shrinks
+  and scrolls here") inside `.app`'s `100dvh` column floored at
+  `min-block-size: 600px` (styles/base.css) — measured at viewport
+  heights 800/400/360/320: the grid stays exactly 336 tall at every
+  one (below 600 the app column itself keeps the 600 floor, clipping
+  at the window, so the grid's window never drops under ~490 px >
+  336). A viewport change therefore cannot restore the premise.
+- The app's behavior is the DESIGNED one (the CSS comment's own
+  "short grid sits in flow" law); the test's premise is what broke.
+- The M world restores it (measured on the second server):
+  `aria-rowcount` 206 — 205 visible rows, spacer 5740 = 205 × 28,
+  the grid's window 695 at the spec's 1280 × 800 — the overflow the
+  poll asserts, with an order of magnitude of margin. The COLUMNS
+  are the dev seed's 8 in BOTH worlds (`aria-colcount` 10 = 8 + the
+  pinned pair; T-444 adopted the rows, not the columns), so the
+  spec's horizontal facts (P2-2's corner) ride real overflow either
+  way (measured scrollWidth 1540 under S, 3049 under M, both past
+  the 1280 viewport).
+
+READINGS (rule 1, taken before the fix):
+
+1. **The fix is the test's world, not the app and not the seed.**
+   Alternatives, rejected on evidence: growing set S changes the
+   DEFAULT dev world and the smoke pins' facts — an owner decision,
+   not a CI fix; switching the whole e2e run to set M was tried and
+   measured: two smoke specs go red (the sync counter's zero-dirty
+   pin reads "2828 projects with unsynced changes" — the run's own
+   observed string — instead of "no projects…" with the 0 badge; the
+   counter is a load-bearing precondition of the MAIN-027 spec);
+   shrinking the viewport is impossible (the 600 px app floor, fact
+   above); a timeout lift is beside the point (the predicate is
+   FALSE, not slow — and in the M world it settles inside the
+   default 5000 ms; no pin moves).
+2. **The second server is the honest shape.** Playwright 1.65.1
+   supports a `webServer` ARRAY (types/test.d.ts:
+   `webServer?: TestConfigWebServer | TestConfigWebServer[]`), so
+   `playwright.config.ts` now declares BOTH worlds: the S server
+   (port 1420 — the smoke world, byte-identical to before) and the M
+   server (port 1421, `VITE_IPC_FIXTURES: 'm'`, the same direct-vite
+   spawn shape the D-018 SIGTERM lesson fixed). Playwright owns both
+   lifecycles — a spec-managed child would re-implement the health
+   check and teardown with the zombie risk D-018 already paid for.
+   `matrix-grid.spec.ts` adopts its world with a file-level
+   `test.use({ baseURL: 'http://localhost:1421' })`; the config-level
+   pin keeps an ambient `VITE_IPC_FIXTURES` from moving EITHER
+   world — the round-1 P2-1 rationale, extended to the second entry.
+3. **The spec's header now claims what it measures (rule 11).** The
+   stale "seed data (8 projects, 33 rows)" claim is replaced by the
+   world's own numbers: set M — §12.2's mid-size scroll set (200
+   instructions + 20 headings; 205 visible rows after the hidden
+   gate, 5740 px of content) — and the reason the S world cannot
+   carry the spec (12 visible rows, 336 px, fits every window the
+   600 px floor permits). The poll, the scroll-move delta, the P2-3
+   height pair and the P2-2 corner pair are UNCHANGED — they were
+   correct; only the world was wrong.
+4. **The falsifiability oracle is the world itself.** Mutation: the
+   spec's `baseURL` pointed back at the S server reddens the same
+   predicate (measured: the poll at the spec's line 73, 1 failed,
+   exit 1; restored — green, exit 0). The test therefore fails when
+   its world loses the overflow, which is exactly the regression
+   class the spec exists to catch — the premise pin rides the
+   config's two declared worlds, not an ambient knob.
+
+Checks (this worktree, synchronous, exit codes gated): `pnpm run e2e`
+— 6/6 green (the geometry spec in the M world, the five smoke specs
+in the S world); the mutation run above (red, then green after the
+byte-identical restore); the pre-commit battery (`cargo fmt --check`,
+`pnpm lint`, `pnpm format:check`, `pnpm typecheck`) green;
+`pnpm test` green (the numbers in the task report); after the review
+round, additionally `TAURI_DEV_HOST=127.0.0.1 pnpm run e2e` — 6/6
+green (the P3-2 collision scenario, dead under the fix).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 1×P2, 3×P3 on this half; report
+`/home/brooks/projects/business/EunomiaSync/.opencode/reviews/
+cifix46822674092-r1.md`). The reviewer re-ran the e2e (6/6),
+typecheck, lint and format, re-measured BOTH worlds (S: 13
+aria-rowcount, 336/336, width 1540; M: 206 aria-rowcount, spacer
+5740, window 695, width 3049, aria-colcount 10 in both), and
+verified the arithmetic against the generator's own source (the
+hidden pass `i % 13 == 12` hides 15 of M's 200 instructions — 205
+visible). Dispositions:
+
+- P2 TAKEN — the new comments in playwright.config.ts and
+  matrix-grid.spec.ts said "220 visible rows / 6160 px" and "the
+  same 1540-px content width either way"; the measured facts are 205
+  visible rows / 5740 px and the width PAIR 1540 (S) / 3049 (M) —
+  the commit message and this record already carried the right
+  numbers, the comments were the outlier (rule 11). Both comment
+  sites now state 220 served less the hidden gate's 15 = 205
+  visible, 5740 px of spacer, and the measured width pair with the
+  reason the corner assertion needs it (both widths overflow the
+  1280 viewport).
+- P3 TAKEN — the corner-half parenthetical claimed "the seed's 8
+  columns cannot scroll past a viewport" — true in the S world the
+  spec was written in, stale in M (3049 − 1280 = 1769 px of
+  travel). Re-truthed: the full-width row background's far edge
+  stays a css-source-pin fact by SCOPE (this spec pins the corner's
+  stickiness and opacity), not by impossibility.
+- P3 TAKEN (reshaped) — port 1421 collides with vite.config's
+  device-dev HMR pin (hmr.port 1421 under an ambient TAURI_DEV_HOST):
+  the S server's HMR takes 1421 and the M server's strict port dies.
+  The reviewer's reproduction was re-confirmed here. The first fix
+  attempt — deleting the key from a copied env object handed to
+  webServer.env — was a NO-OP, and the mechanism is worth the
+  record: Playwright merges the config env OVER the parent's
+  (lib/runner/index.js: `env: { ...DEFAULT_ENVIRONMENT_VARIABLES,
+...process.env, ...this._options.env }`), so a key the config env
+  merely omits SURVIVES from the parent — only an overwriting value
+  can neutralize it. The landed form overrides TAURI_DEV_HOST to ''
+  in BOTH entries: vite.config's own read
+  (`const host = process.env.TAURI_DEV_HOST`) is falsy on the empty
+  string, the device-dev HMR pin never applies to the e2e spawns,
+  and each server binds only its own HTTP port. Verified with the
+  variable ambient: `TAURI_DEV_HOST=127.0.0.1 pnpm run e2e` — 6/6,
+  exit 0. The port stays 1421 (nothing else binds it with the pin
+  neutralized); the config comment documents the merge semantics so
+  the next env-override author does not rediscover them the hard
+  way.
+- P3 TAKEN — the M entry's comment now documents its local-reuse
+  caveat (the same class the smoke spec's header documents for
+  1420: a locally reused 1421 server keeps the world it was started
+  with).

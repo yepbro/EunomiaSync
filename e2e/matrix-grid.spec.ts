@@ -10,8 +10,26 @@ import { expect, test, type Page } from '@playwright/test'
 // spec measures the live grid in Chromium (the mock-backed Vite
 // server per §15.1) so the next layout regression cannot.
 //
-// The seed data (8 projects, 33 rows) is enough: the assertions ride
-// the scroll mechanics, not the data volume.
+// The WORLD is set M (the second webServer in playwright.config, port
+// 1421 — D-413): since T-444/D-403 the grid's first column adopts
+// the SERVED tree, and the S world serves 12 visible rows — 336 px of
+// content, which the content-sized grid (flex: 0 1 auto inside the
+// 600 px-floored app column) fits at every viewport, so its scroll
+// facts below could never go green there (CI 46822674092's red). Set
+// M restores the premise this spec was written on: 220 rows served
+// (200 instructions + 20 headings), 15 instructions hidden — 205
+// visible rows, 5740 px of spacer against the ~695 px window — the
+// DEV seed's 33 rows held the same role pre-T-444. The columns are
+// the dev seed's 8 in both worlds (T-444 adopted the rows, not the
+// columns), and both worlds' content widths overflow the 1280
+// viewport (1540 px under S, 3049 px under M), which is what the
+// corner assertion below needs.
+//
+// The assertions ride the scroll mechanics, not the data volume: M
+// guarantees the overflow, and every check below pins WHICH box
+// scrolls and which stays pinned.
+
+test.use({ baseURL: 'http://localhost:1421' })
 
 const rectOf = (
   page: Page,
@@ -105,8 +123,10 @@ test('the matrix grid lays out: rows scroll inside the grid under a sticky, opaq
   // header stays at the scroller's left edge and carries an opaque
   // background — the sliding project headers must disappear under it.
   // (The full-width row's background past one viewport of travel is a
-  // css-source-pin fact — the seed's 8 columns cannot scroll past a
-  // viewport to observe it live.)
+  // css-source-pin fact, not measured here: the M world's 3049-px
+  // content does scroll past a viewport now, but this spec pins the
+  // corner's stickiness and opacity — the row background's far edge
+  // stays pinned at the css source.)
   await grid.evaluate((el) => {
     el.scrollLeft = 150
     el.dispatchEvent(new Event('scroll'))
