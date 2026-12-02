@@ -67871,9 +67871,17 @@ test-side only, zero drift risk today, not worth a card unless
 the fixtures multiply; (3) round-1's P3-3: db_tests' Journal-arm
 pin never asserts `os_message` is null — the recorded no-message
 shape is only half-pinned (the dangerous half, stored text, IS
-pinned); one `assert_eq!(wire["details"]["os_message"], null)`
-in `the_join_failure_mapper_labels_each_arm_class_only` when
-db_tests.rs's zone opens.
+pinned); one `assert_eq!(hostile_wire["details"]["os_message"], null)`
+on the class-only `SyncRunsJournalWrite` fallback
+(db_tests.rs:762-779, base 47401c9), NOT on
+`journal_sql` (db_tests.rs:744-760 — `E_DISK_FULL`/`DiskFull`
+with the classifier's SQLite text in `os_message`). Both sit in
+the Journal block (db_tests.rs:736-780) of
+`sync_runs_failures_map_to_the_wire_through_the_one_mapper`,
+not in the sibling classifier table test
+`sqlite_failures_map_to_registry_codes_and_the_wire_form`
+(db_tests.rs:524-630); the assert stays for when db_tests.rs's
+zone opens.
 
 Round-1 review addendum (D-423, same task; report
 `.opencode/review-r1.md`, opencode-go/deepseek-v4.1-flash —
