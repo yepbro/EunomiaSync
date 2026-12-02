@@ -45,7 +45,9 @@
 // wire's default read — ALG-001's order): the matrix's need. SINCE
 // T-439 (D-396 reading 1) it also serves the include_archived read
 // (`loadArchived`, D-10's assigned widening): the archived window's
-// rows, folded by `toArchivedRows` — DB-014's first-class identity.
+// rows and — since T-470/D-422 — the Diagnostics section's name
+// snapshot (the section's own mount trigger), folded by
+// `toArchivedRows` — DB-014's first-class identity.
 
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
@@ -380,7 +382,11 @@ export const useProjectsStore = defineStore('projects', () => {
    * `projects_list(true)` — one fetch per opening (the window is
    * mount-on-demand, T-149), the active rows of the same answer
    * ignored (the ACTIVE columns' truth is `load()`'s, never this
-   * read's). The failure posture is `load`'s minus the event
+   * read's). Since T-470/D-422 the Diagnostics section triggers the
+   * same read at ITS mount (the names snapshot's archived half — no
+   * startup warmer exists for this list); overlapping triggers
+   * collapse by the generation gate below. The failure posture is
+   * `load`'s minus the event
    * machinery (no event family serves archived rows — both
    * subscriptions fold into the active columns only): the last good
    * list is kept, the §7.10 envelope recorded when the contract held,

@@ -34,8 +34,10 @@ import type { LibraryHeadingRow, LibraryInstructionRow } from '../../stores/libr
 /** Any small world: the section reads only db_verify and the journal
  * page; the fixtures' project rows are never rendered here — except
  * by the T-428 name resolution, which needs one ACTIVE row (the
- * resolved-name pin) and one ARCHIVED row (the raw-id degradation
- * pin: the store serves active columns only, D-383 reading 5). */
+ * resolved-name pin) and one ARCHIVED row (the archived-name
+ * resolution pin: the snapshot spans the store's both lists since
+ * T-470/D-422 — the section's own mount read loads the archived
+ * rows). */
 const PROFILE: FixtureProfile = {
   seed: 11,
   projects: 2,
@@ -616,7 +618,7 @@ describe('the diagnostic records (the LOG-005 diagnostic half)', () => {
   })
 })
 
-describe('the violation project names (T-428, D-383 readings 5–6)', () => {
+describe('the violation project names (T-428, D-383 readings 5–6; all-states T-470/D-422)', () => {
   /** Runs the check over the staged violations and answers the first
    * violation row's text. */
   async function firstViolationRow(
@@ -655,42 +657,93 @@ describe('the violation project names (T-428, D-383 readings 5–6)', () => {
 
   it('a project id the store does not hold degrades to the raw id, both sites', async () => {
     // The deleted-entity case: today's raw form, verbatim.
-    const row = (
-      await firstViolationRow([
-        {
-          invariant: 'DB-014',
-          entity_type: 'project',
-          entity_id: 'deleted-uuid',
-          project_id: 'deleted-uuid',
-          detail: { kind: 'archivedAtMismatch', on_active: true },
-        },
-      ])
-    ).text()
-    expect(row).toContain('Project: deleted-uuid')
-    expect(row).toContain('deleted-uuid')
+    const row = await firstViolationRow([
+      {
+        invariant: 'DB-014',
+        entity_type: 'project',
+        entity_id: 'deleted-uuid',
+        project_id: 'deleted-uuid',
+        detail: { kind: 'archivedAtMismatch', on_active: true },
+      },
+    ])
+    expect(row.text()).toContain('Project: deleted-uuid')
+    // The entity site keeps the CODE face for the raw id (the
+    // plain-text arm renders resolved names only) — pinned through
+    // the element, so a regression that renders nothing there instead
+    // of the raw id reddens too (the round-1 audit nit).
+    const rawCode = row.find('code')
+    expect(rawCode.exists()).toBe(true)
+    expect(rawCode.text()).toBe('deleted-uuid')
   })
 
-  it('an archived project degrades to the raw id (the store serves active columns)', async () => {
-    // D-383 reading 5's own oracle: the section's snapshot is the
-    // projects store's by-id — active columns only — so the
-    // DB-014/DB-015 subject family (archived rows) stays raw here.
-    const projects = useProjectsStore()
-    await projects.load()
+  it('an archived project resolves to its name, both sites, with no store priming (the all-states snapshot)', async () => {
+    // T-470/D-422's own oracle: the section's snapshot spans the
+    // store's archived rows too, so the DB-014/DB-015 subject family
+    // resolves like any active project (the degradation is left for
+    // truly unknown ids). The test primes NO store read: the
+    // section's mount trigger (loadArchived, D-422 reading 1) is the
+    // production path — a regression that drops the trigger or the
+    // archived half reddens here.
     const archived = mockState().projects.find((candidate) => candidate.state === 'archived')!
-    const row = (
-      await firstViolationRow([
-        {
-          invariant: 'DB-014',
-          entity_type: 'project',
-          entity_id: archived.id,
-          project_id: archived.id,
-          detail: { kind: 'archivedAtMismatch', on_active: false },
-        },
-      ])
-    ).text()
-    expect(row).toContain(`Project: ${archived.id}`)
-    expect(row).toContain(archived.id)
-    expect(row).not.toContain(archived.name)
+    const row = await firstViolationRow([
+      {
+        invariant: 'DB-014',
+        entity_type: 'project',
+        entity_id: archived.id,
+        project_id: archived.id,
+        detail: { kind: 'archivedAtMismatch', on_active: false },
+      },
+    ])
+    expect(row.text()).toContain(`Project: ${archived.name}`)
+    // The entity site is pinned through its own span — a bare
+    // `toContain(name)` would be subsumed by the project line above
+    // (the round-2 audit): the resolved name renders PLAIN there, so
+    // the code face must be gone once the snapshot carries the id.
+    const entity = row.find('.diag-violation-entity')
+    expect(entity.text()).toContain(archived.name)
+    expect(entity.find('code').exists()).toBe(false)
+    expect(row.text()).not.toContain(archived.id)
+  })
+
+  it('an id both lists hold (the mid-restore overlap) resolves to the ACTIVE fact', async () => {
+    // D-422 reading 2's ruled order, pinned — by POSITION, not by
+    // freshness: the store's restore flow reloads the ACTIVE columns
+    // first and filters the archived list second, so one render can
+    // hold the same id in BOTH lists, and the ruled winner is the
+    // ACTIVE list by being LAST in the merge. This world's
+    // chronology is deliberately inverted (the archived read lands
+    // after the move-and-rename, so the archived fact is the FRESHER
+    // one here): the section's own mount read re-synchronizes
+    // `archived` with the mock world, so the only overlap a component
+    // test can hold has the archived side fresher — the pin proves
+    // the ruled positional winner anyway; swapping the spread order
+    // reddens it alone. (The round-2 audit: the names differ only
+    // when a rename landed between the two REAL store reads — no
+    // hand-written store state.)
+    const projects = useProjectsStore()
+    const moved = mockState().projects.find((candidate) => candidate.state === 'active')!
+    const activeName = moved.name
+    await projects.load()
+    moved.state = 'archived'
+    moved.name = `${activeName} renamed`
+    await projects.loadArchived()
+    const row = await firstViolationRow([
+      {
+        invariant: 'DB-014',
+        entity_type: 'project',
+        entity_id: moved.id,
+        project_id: moved.id,
+        detail: { kind: 'archivedAtMismatch', on_active: false },
+      },
+    ])
+    expect(row.text()).toContain(`Project: ${activeName}`)
+    // The entity site through its own span (the subsumption lesson of
+    // the round-2 audit): the name renders plain, no code face.
+    const entity = row.find('.diag-violation-entity')
+    expect(entity.text()).toContain(activeName)
+    expect(entity.find('code').exists()).toBe(false)
+    expect(row.text()).not.toContain(`${activeName} renamed`)
+    expect(row.text()).not.toContain(moved.id)
   })
 
   it('a non-project entity id stays raw even when the store holds names', async () => {

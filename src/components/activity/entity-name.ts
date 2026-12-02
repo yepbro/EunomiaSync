@@ -12,7 +12,8 @@
 // component derives its snapshot from whatever it already holds
 // (D-383 reading 5: the Activity window from its all-states list and
 // the library rows; the Diagnostics section from the projects store's
-// by-id), and the builder never dials the wire.
+// BOTH lists — the active by-id plus the archived rows, T-470/D-422),
+// and the builder never dials the wire.
 //
 // The OUTPUT is honest: a name only when the snapshot carries it,
 // null otherwise — a deleted or unknown id, a kind the stores do not

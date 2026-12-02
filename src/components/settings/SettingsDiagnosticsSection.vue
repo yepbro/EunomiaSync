@@ -27,8 +27,11 @@
 //   counts only, SEC-008 — and the detail sentence per kind). A
 //   violation's PROJECT id resolves through the entity-name resolver
 //   when the projects store carries it — the scoped project line and
-//   the project-typed entity id — and degrades to the raw id when it
-//   does not (T-428, D-383 readings 5–6).
+//   the project-typed entity id — across BOTH states (T-470/D-422:
+//   the store's archived rows join the active by-id in the snapshot,
+//   the section's own mount read loads them) and degrades to the raw
+//   id only for an id neither list carries (T-428, D-383 readings
+//   5–6).
 // - THE DIAGNOSTIC RECORDS (LOG-005's diagnostic half): one page of
 //   activity_list with include_diagnostic: true — the wire's
 //   explicit opt-in, diagnostic entries NEVER travel without it
@@ -145,20 +148,26 @@ const verdictHidden = computed(() => checkError.value !== null)
 
 // --- The violations' display facts (the typed catalog) --------------------
 
-// The violations' project-name snapshot (T-428, D-383 reading 5): the
-// projects store's by-id — the section's sanctioned source, warm from
-// the shell's startup probe. The store serves the ACTIVE columns, so
-// an archived project's violation (DB-014/DB-015's own subject) degrades
-// to the raw id — reading 2's honest form, never a fabricated name.
+// The violations' project-name snapshot (T-428, D-383 reading 5; the
+// all-states widening T-470/D-422): the projects store's BOTH lists —
+// the by-id ACTIVE columns (warm from the shell's startup probe) and
+// the archived rows (D-396's include_archived read, loaded by the
+// section's own mount trigger below — the store's archived list has
+// no startup warmer). Archived first, active last: the states are
+// disjoint, and the one reachable overlap (a mid-restore render,
+// store.ts's reload-then-filter order) makes the fresher ACTIVE fact
+// the winner. An id neither list carries — the deleted-entity id —
+// stays the only raw-id degradation (D-422 reading 3).
 const projectsStore = useProjectsStore()
 const library = useLibraryStore()
 const violationNames = computed<EntityNames>(() => ({
   // The library half rides the ONE snapshot builder (T-471: the
   // instruction/variant/heading ids resolve their names — D-383
   // reading 6's recorded follow-up lands here); the projects half
-  // keeps the store's by-id (the archived degradation stands).
+  // spans the store's BOTH lists (archived first, active last —
+  // D-422 reading 2).
   ...libraryNameMaps(library.rows),
-  projects: projectNameMap([...projectsStore.byId.values()]),
+  projects: projectNameMap([...projectsStore.archived, ...projectsStore.byId.values()]),
 }))
 
 /** One row's display facts, derived once per answer (not per
@@ -166,9 +175,10 @@ const violationNames = computed<EntityNames>(() => ({
  * entity kind key (or null — the raw kind renders), the resolved
  * entity name (T-471: the four kinds route through the shared
  * snapshot — instruction/variant/heading from the library's tree,
- * project from the store's by-id; D-383 reading 6's project-only
- * scope is superseded), or null — the raw id renders; and the
- * detail's sentence (or null — the fact line renders nothing). */
+ * project from the store's both lists, T-470/D-422; D-383 reading 6's
+ * project-only scope is superseded), or null — the raw id renders;
+ * and the detail's sentence (or null — the fact line renders
+ * nothing). */
 const violationViews = computed(() =>
   violations.value.map((violation) => {
     const fact: ViolationFact | null = violationFact(violation)
@@ -241,6 +251,15 @@ async function loadRecords(): Promise<void> {
 
 onMounted(() => {
   void loadRecords()
+  // The archived half of the names snapshot (T-470/D-422 reading 1):
+  // the store's archived list has no startup warmer (D-396's
+  // one-fetch-per-opening posture), so the section's own mount read
+  // serves it — an archived project's DB-014/DB-015 violation would
+  // otherwise degrade to the raw id in the common path. The read
+  // never rejects (the store settles every path internally); a
+  // refusal keeps the last good list and the raw-id degradation
+  // stands, honestly.
+  void projectsStore.loadArchived()
 })
 
 /** The closed result vocabulary and its chip keys (the activity

@@ -62591,7 +62591,10 @@ forked. The readings, ruled before any code (rule 1):
   wire commands, and no surface loads a store FOR NAMES' SAKE — a
   dialog that dials `library_get` to label a journal row would be a
   new read flow the card does not ask for. An unloaded store is the
-  degradation case, not an error.
+  degradation case, not an error. [Qualified by T-470/D-422: the
+  Diagnostics section triggers the projects store's EXISTING
+  include_archived read at its mount — no new wire command, no
+  per-row name fetch; the read's consumer list is what widened.]
 - _Reading 2 — the degradation: today's raw forms, verbatim._ An
   entity that does not resolve — a deleted or unknown id, an
   entity kind the stores do not name (assignment, exclusion, sync_run,
@@ -62629,7 +62632,10 @@ forked. The readings, ruled before any code (rule 1):
   Diagnostics section builds its projects map from the projects
   store's by-id (its sanctioned source, warm from the startup probe;
   an ARCHIVED project's violation — DB-014/DB-015's own subject —
-  degrades to the raw id, reading 2's form). The library names ride
+  degrades to the raw id, reading 2's form). [Superseded for
+  Diagnostics by T-470/D-422: the snapshot spans the store's archived
+  rows too, and the section triggers the archived read at its mount;
+  the degradation is the unknown-id form.] The library names ride
   the Activity window only; the Diagnostics section resolves project
   ids alone (the card's letter).
 - _Reading 6 — the Diagnostics scope: project ids, both render
@@ -67575,6 +67581,138 @@ vacuous true-over-true emission ruled out); the subscription-before-
 load order (a diff emitted while the startup read is parked still
 folds after it releases).
 
+### D-422 — T-470: the Diagnostics names snapshot covers all states — the section triggers the store's archived read at its mount, the merged map lets the active read win, and the raw-id degradation is left for unknown ids alone — 2026-12-02
+
+**Problem.** D-383 reading 5 wired the Diagnostics section's project
+names to the projects store's `byId` — the ACTIVE columns — so an
+archived project's DB-014/DB-015 violation (the invariants' own
+subject family) degraded to the raw id. T-439/D-396 gave the store
+the include_archived read (`archived`, `loadArchived`); D-383's
+follow-up (3) carried the option as this card. The store's `archived`
+has NO startup warmer — it is mount-on-demand by design (the
+archived window's one-fetch-per-opening) — so a snapshot that merely
+READS the store would resolve archived names only after the user
+happened to open the Archived window or hit a relink refusal: the
+degradation would survive in the common path, against the card's own
+letter ("degradation remains only for truly unknown ids").
+
+**Verified facts** (rule 2, the installed sources): the store serves
+`archived: readonly ArchivedRow[]` (src/stores/projects/store.ts,
+T-439) — id, name, color (src/stores/projects/types.ts:143-150);
+`ArchivedRow` is structurally the resolver's `ProjectNameSource`
+(id+name, entity-name.ts:99-102); the section mounts per Settings
+opening (src/App.vue:921 — `v-if`; BaseModal's `showModal()`), so a
+mount-time trigger is the same one-fetch-per-opening discipline
+D-396 reading 1 recorded for the window; `loadArchived` never
+rejects (every path settles internally — the §7.10 envelope lands in
+`archivedError`, the failed flag set whatever the rejection was), so
+the fire-and-forget idiom carries no unhandled-rejection tail; the
+restore flow reloads the ACTIVE columns first and filters `archived`
+second in one synchronous continuation (store.ts `restoreProject`),
+so a mid-restore render can hold one id in BOTH lists and the merge
+order decides the winner.
+
+Readings chosen before implementation (rule 1):
+
+1. **The section triggers the archived read at its mount, beside the
+   records read.** `onMounted` gains `void projectsStore.loadArchived()`
+   (the file's fire-and-forget idiom; the read never rejects). The
+   section is the only surface whose own subject — the DB-014/DB-015
+   violations — is archived rows, and the store's archived list has no
+   other warmer; leaving the read to the Archived window alone keeps
+   the degradation alive in the common path. The trigger is
+   mount-scoped, not per-run: the Settings dialog blocks the app while
+   mounted, so the archived set cannot change behind the section's
+   back except through the Settings-owned Archived window — whose
+   restore runs `load()` plus the archived filter, and the snapshot
+   recomputes reactively. A failed read surfaces nowhere: the names
+   are display convenience, not a §7.10 ask of this section (the
+   region stays the three asks'), the store keeps its last good list,
+   and the display degrades to the raw id honestly.
+2. **The snapshot merges BOTH lists, archived first, active last.**
+   `projectNameMap([...projectsStore.archived, ...projectsStore.byId.values()])`:
+   the states are disjoint by the backend's invariant, so the order is
+   indifference in the healthy world; the one reachable overlap is the
+   mid-restore render above, where the row has JUST become active —
+   the active (fresher, event-refined) read wins by being last. One
+   names machine, no second source: the section keeps the ONE
+   snapshot the records half already reads (the T-469 posture).
+3. **The degradation stays only for truly unknown ids.** An id
+   neither list carries renders raw (the deleted-entity form, D-383
+   reading 2); an archived id resolves like an active one — same
+   sites (the scoped project line and the project-typed entity id,
+   D-383 reading 6), same plain-text form.
+
+**The record corrections** (rule 11): D-383 reading 5's Diagnostics
+half ("an ARCHIVED project's violation degrades to the raw id") is
+superseded by this record — the active read stays the active names'
+source, the archived half joins it; the section's header and
+snapshot comments re-true; `entity-name.ts`'s snapshot-builder note
+re-points ("the Diagnostics section from the projects store's by-id"
+→ the two lists); the store header's "the archived window's rows"
+note gains the section's consumer.
+
+**Tests** (the card's letter, the T-428 pin pattern): the archived
+pin flips — a staged DB-014 violation over the fixture's archived
+row renders the NAME on both sites, and the test primes NO store
+read (the section's own mount read is the production trigger, so the
+pin proves the trigger too); the active pin and the unknown-id pin
+stand unchanged; the ТЗ's mutation — dropping `archived` from the
+snapshot — must redden exactly the archived pin. The ruled merge
+order (reading 2) carries its own pin: a world where one id lands in
+BOTH lists (the mock row moves and renames between the two real
+store reads — the rename is the only way the two facts differ, since
+one project row carries one name) must resolve to the ACTIVE fact;
+swapping the spread order reddens that pin alone.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, ACCEPT — 0×P0/P1/P2,
+4×P3; the reviewer reproduced the battery (2719/2719) and three
+mutations independently, including the ТЗ's own):
+
+- P3-1 (D-383 reading 5 left contradicted in place — the house
+  convention is an inline marker, reading 6's `[Widened by T-471…]`
+  precedent): ACCEPTED — reading 5 gained the inline supersession
+  marker pointing at this record.
+- P3-2 (the record's `entity-name.ts:101` citation is off by one —
+  the type is declared on :102): ACCEPTED — re-cited as :99-102.
+- P3-3 (the active-last merge order was an untested invariant — the
+  reviewer's swap mutation stayed green): ACCEPTED — the overlap pin
+  above; the swap mutation now reddens exactly it (verified in the
+  amend).
+- P3-4 (the App.vue relink-offer watcher's one-shot name read can be
+  superseded by the section's new trigger, rendering the raw id in
+  the offer — reachable only while a `projects_list` flight is
+  superseded mid-watch, impact the documented honest fallback):
+  DECLINED as a change — the window is practically unreachable (a
+  local SQLite read resolves in milliseconds; the refusal that arms
+  the watcher can only be minted while Settings is closed, and the
+  offer already names the raw id honestly when the row is absent),
+  and the proposed fix (make `loadArchived` answer its rows) widens
+  the store's API for a cosmetic edge. Recorded as the
+  orchestrator's follow-up.
+
+Review round 2 (opencode-go/hy4-flash, ACCEPT — 0×P0/P1/P2, 3×P3;
+the reviewer reproduced the touched spec (33/33), the full battery
+(2720/2720) and traced both mutations logically; the declined
+round-1 P3-4 was re-checked and not re-raised):
+
+- P3-1 (the archived and overlap pins' second positive assertion —
+  `toContain(name)` — subsumed by `Project: {projectId}`, the exact
+  shape the round-1 audit fixed on the unknown pin): ACCEPTED — both
+  pins now assert the entity site through its own span
+  (`.diag-violation-entity` carries the name, no `code` face there).
+- P3-2 (the overlap pin's comment claimed "the active fact wins as
+  the fresher one" while the staged chronology makes the ARCHIVED
+  read the fresher): ACCEPTED as a comment fix — the staging cannot
+  be inverted (the section's own mount read re-synchronizes
+  `archived` with the mock world, so a component-testable overlap
+  always has the archived side fresher); the comment now says the
+  pin proves the ruled POSITIONAL winner, and why the world is
+  staged inverted.
+- P3-3 (D-383 reading 1's absolute "no surface loads a store FOR
+  NAMES' SAKE" left unqualified while this commit adds exactly such
+  a trigger): ACCEPTED — reading 1 gained the inline qualifier
+  (existing read, no new wire command; the consumer list widened).
 ### D-424 — T-485: the reachable lists of the ten DB-command failure loggers that never named the honest no-database answer now carry the D-397 shoulder — the set restored by grep from T-440's lost report, every line verified against the command's code — 2026-12-02
 
 Problem: T-440's round-2 P2 sweep updated the eleven logger docs
