@@ -50,6 +50,18 @@
 //   'confirm' re-calls the run with `confirm_empty=true` through THIS
 //   panel's one entry (reading 4); Cancel/Esc decline — no re-call,
 //   the asker's run row is already terminal (D-138).
+// - The run summary window (MAIN-024's "When it finishes, a summary
+//   opens", T-462 — D-357's follow-up (a)): a completed run whose
+//   verdict is a §9.4 phase-4 finish (step 3: success/partial/failed;
+//   step 5's "show the summary") opens the window from THIS panel's
+//   one run entry — the owner is the run outcome's consumer (the
+//   T-149 owner rule). The edges stay closed: a refusal ran nothing,
+//   the D-25 ask is not a finish, and an aborted run (the pre-write
+//   stop — E_DISK_FULL's phase-1 free-space check or the phase-2
+//   E_BACKUP_FAILED — or the cancel latch) never reached the finish.
+//   The window is
+//   self-contained — the void payload (D-357 reading 1) reads the
+//   store's lastRun, which the completed arm just installed.
 //
 // The facts render only once the store's load has settled, and a
 // failed read hides them behind the panel's error surface (D-339
@@ -76,8 +88,11 @@ import { useDialog } from '../ui/useDialog'
 import type { AppErrorWire } from '../../ipc'
 import { useProjectsStore } from '../../stores/projects/store'
 import { useSyncStore, type RunOutcome } from '../../stores/sync/store'
+import type { SyncVerdict } from '../../stores/sync/types'
 import UnsyncedChangesDialog from '../sync/UnsyncedChangesDialog.vue'
 import type { UnsyncedChangesResult } from '../sync/UnsyncedChangesDialog.vue'
+import SyncSummaryDialog from '../sync/SyncSummaryDialog.vue'
+import type { SyncSummaryResult } from '../sync/SyncSummaryDialog.vue'
 
 const sync = useSyncStore()
 const projects = useProjectsStore()
@@ -111,6 +126,31 @@ function onDialogRun(): void {
   unsyncedDialog.hide('close')
   void run()
 }
+
+/**
+ * The run summary window's state (T-462, MAIN-024): this panel is the
+ * owner — the run outcome's consumer (the T-149 owner rule; D-357's
+ * follow-up (a) names exactly this arm). The window mounts only while
+ * open and reads the store's `lastRun` itself (the self-contained
+ * void payload, D-357 reading 1).
+ */
+const summaryDialog = useDialog<void, SyncSummaryResult>()
+
+/**
+ * The verdicts a §9.4 phase-4 finish answers (step 3): only a run that
+ * reached its own finish opens the summary (MAIN-024's "When it
+ * finishes"; step 5's "show the summary" is this finish's own act).
+ * An aborted run — the pre-write stop (the phase-1 free-space
+ * E_DISK_FULL, the phase-2 E_BACKUP_FAILED) or
+ * the cancel latch — never reached it; the D-25 gate-stop's stored row
+ * is contractually `aborted` too, and `interrupted` is the crash
+ * recovery's own verdict, never a live run's answer.
+ */
+const SUMMARY_VERDICTS: ReadonlySet<SyncVerdict> = new Set<SyncVerdict>([
+  'success',
+  'partial',
+  'failed',
+])
 
 /**
  * The D-25 empty-build confirmation window (T-202): this panel is the
@@ -203,6 +243,15 @@ async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
       cancelLabel: t('sync.emptyConfirmCancel'),
       tone: 'danger',
     })
+  }
+  // The finish's own act (§9.4 phase 4 step 5; MAIN-024): a completed
+  // run whose verdict is a phase-4 finish opens the summary — the
+  // payload is void (the window reads the store's lastRun, the fold
+  // THIS answer installed). A refusal ran nothing; the ask above is
+  // not a finish; an aborted verdict never reached the finish
+  // (SUMMARY_VERDICTS' own reading).
+  if (outcome.ok && outcome.kind === 'completed' && SUMMARY_VERDICTS.has(outcome.summary.verdict)) {
+    summaryDialog.show(undefined)
   }
   return outcome
 }
@@ -319,4 +368,13 @@ const dirtyCountText = computed(() => n(sync.dirtyCount))
       </ul>
     </template>
   </ConfirmDialog>
+
+  <!-- The run summary window (T-462, MAIN-024: "When it finishes, a
+       summary opens"): the panel is the owner (the run outcome's
+       consumer — the T-149 owner rule), mounted only while open. It
+       stacks over any open window through BaseModal's registry (the
+       §11.3 order — the topmost window owns Esc; the D-260 shortcut
+       gate counts it like every open window). Self-contained: the
+       void payload reads the store's lastRun itself. -->
+  <SyncSummaryDialog v-if="summaryDialog.open" :dialog="summaryDialog" />
 </template>

@@ -21,9 +21,9 @@ export type SyncSummaryResult = 'close'
 // SyncSummaryTable child over the mapper's joined rows
 // (`toSummaryDisplayRows` — the projects columns' names by id, the
 // archived row's honest fallback, the E_* code + §10 hint per
-// skipped/failed row). The mock-up's one dialog carries two views; the
-// pending view lives in UnsyncedChangesDialog since T-200, so this
-// window keeps only the summary.
+// skipped/failed row). The mock-up's one dialog carries two halves;
+// the live list half lives in UnsyncedChangesDialog since T-200, so
+// this window keeps only the result view.
 //
 // The backup failure's cold face (T-204, BKP-005/S10, D-363): a
 // run-level `E_BACKUP_FAILED` code carries the no-write reassurance

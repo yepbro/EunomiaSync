@@ -14,9 +14,11 @@ export type UnsyncedChangesResult = 'close'
 // The live "Unsynced changes" dialog (T-200, MAIN-026, S9, UI-002):
 // the mock-up's #sync-summary-dialog PENDING view (docs/prototype/
 // index.html 3328–3355) made live over the T-367 list skeleton —
-// UnsyncedChangesList renders the rows (the shared render; the
-// SyncSummaryDialog pending view renders the same component from its
-// demo payload). The window is a thin wrapper in the D-334 idiom:
+// UnsyncedChangesList renders the rows — this window is that list
+// block's only live home (the summary window keeps the result half
+// alone since T-203/D-357, through its own SyncSummaryTable; the
+// seed's demo payload died with it). The window is a thin wrapper in
+// the D-334 idiom:
 // everything visible derives from the sync store's facts, nothing is
 // a prop.
 //
@@ -219,7 +221,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<UnsyncedChange
     <form method="dialog">
       <h2 :id="titleId">{{ t('sync.pendingTitle') }}</h2>
 
-      <!-- The mock-up's pending view: the subtitle, the live list, the hint. -->
+      <!-- The mock-up's #ss-pending-list block: the subtitle, the live list, the hint. -->
       <p class="modal-text">{{ t('sync.pendingSubtitle') }}</p>
       <UnsyncedChangesList v-if="showList" :rows="pendingRows" />
       <p class="ps-hint">{{ t('sync.pendingHint') }}</p>

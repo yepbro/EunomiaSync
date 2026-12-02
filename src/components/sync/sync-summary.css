@@ -10,8 +10,8 @@
  * here). The mode wrapper's `#ss-result` id selector becomes a class
  * (the D-212 id→class precedent), as does the `#sync-summary-dialog`
  * footer rule (the `.sync-summary-dialog` class on the BaseModal
- * root); the pending view's rules left with T-203 — the live pending
- * window is UnsyncedChangesDialog (T-200), this file serves the
+ * root); the pending-only wrapper rules left with T-203 — the live
+ * list window is UnsyncedChangesDialog (T-200), this file serves the
  * summary window and the shared list table (UnsyncedChangesList). The
  * op/status chips ride the ported `.chip` base
  * (src/components/matrix/matrix-rows.css) and the results table reuses

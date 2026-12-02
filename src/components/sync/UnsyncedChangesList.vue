@@ -6,8 +6,9 @@
 // table, plus the "Everything is synced." empty state (the demo's
 // hidden toggling: the list and the empty paragraph swap, UI-12's
 // idiom). The sync card's own list component (the T-367 structure):
-// SyncSummaryDialog renders it in the pending view; the live
-// "Unsynced changes" dialog (T-200) renders it over the store's rows.
+// its only live home is the "Unsynced changes" dialog (T-200) over
+// the store's rows — the summary window (T-203/D-357) renders the
+// result half through SyncSummaryTable instead.
 // No behavior: the rows are props, nothing filters or refreshes them;
 // the v-for keys on the row id (names are legally non-unique, §6.9 —
 // the T-200 round-1 P2).

@@ -113,6 +113,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import SyncPanel from './SyncPanel.vue'
 import UnsyncedChangesDialog from '../sync/UnsyncedChangesDialog.vue'
+import SyncSummaryDialog from '../sync/SyncSummaryDialog.vue'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
 import { formatDateTime } from '../../date'
@@ -552,6 +553,27 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
     // partial — the derived time moves never, the note shows.
     expect(wrapper.find('.sync-last').text()).toContain('Last attempt: partial')
     expect(wrapper.find('.sync-last strong').exists()).toBe(false)
+    // partial IS a §9.4 phase-4 finish (step 3): the summary opens
+    // (MAIN-024) — a mutant narrowing SUMMARY_VERDICTS to 'success'
+    // leaves this red.
+    expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+  })
+
+  it('a failed run (every write refused) is a finish too: the summary opens', async () => {
+    // §9.4 phase 4 step 3's third arm: no project written or left
+    // unchanged — the run still REACHED the finish, so MAIN-024's
+    // summary opens (the badge renders the honest failed word,
+    // D-357 reading 2).
+    stageWritable()
+    stageDirty(2)
+    for (const row of activeRows()) row.writeFails = true
+    const wrapper = await mountPanel()
+
+    await runButtonOf(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+    expect(wrapper.find('.ss-run-badge').text()).toBe('failed')
   })
 
   it('a refused run presents its envelope and frees the button (reading 4)', async () => {
@@ -928,11 +950,14 @@ describe('SyncPanel: the empty-build confirmation (T-202, D-25)', () => {
       // The re-call is a full new run WITH the flag (§9.4 phase 1
       // step 6: the first call carried null, the confirmed one true).
       expect(calls).toEqual([null, true])
-      // The ask closed and the completed run folded: the stamp moved
-      // in (MAIN-027) and the store's post-run read re-derived the
-      // counter (the mock's after-sync pass cleared the flags —
-      // D-339 reading 5's reload, re-homed, D-402).
-      expect(wrapper.find('dialog.modal').exists()).toBe(false)
+      // The ask closed, and the finished re-call opened the summary —
+      // the modal now open is THAT window (T-462, MAIN-024's "When it
+      // finishes"), not the ask — and the completed run folded: the
+      // stamp moved in (MAIN-027) and the store's post-run read
+      // re-derived the counter (the mock's after-sync pass cleared the
+      // flags — D-339 reading 5's reload, re-homed, D-402).
+      expect(wrapper.findAll('h2').some((h2) => h2.text() === 'Empty sync result')).toBe(false)
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
       expect(wrapper.find('.sync-last strong').exists()).toBe(true)
       expect(counterTextOf(wrapper)).toContain('no projects with unsynced changes')
     } finally {
@@ -1020,6 +1045,125 @@ describe('SyncPanel: the empty-build confirmation (T-202, D-25)', () => {
       expect(wrapper.find('.sync-last strong').exists()).toBe(true)
     } finally {
       restore()
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2c. The run summary window (T-462, MAIN-024: "When it finishes, a
+// summary opens" — D-357's follow-up (a)): the panel's ONE run entry
+// owns the opening, gated on the §9.4 phase-4 finish (step 3's
+// success/partial/failed; step 5's "show the summary"). The harness
+// runs the REAL dialog over the REAL store (the Unsynced block's
+// posture): the pin is the window's presence, not its inner render —
+// the render itself is SyncSummaryDialog.spec's.
+// ---------------------------------------------------------------------------
+
+describe('SyncPanel: the run summary window (T-462, MAIN-024)', () => {
+  it('a finished run opens the summary window (§9.4 phase 4 step 5)', async () => {
+    stageWritable()
+    stageDirty(2)
+    const wrapper = await mountPanel()
+    expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+
+    await runButtonOf(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+    // The window serves THIS run: the outcome badge is the catalog's
+    // own success word — the run's verdict, not a stale attempt's.
+    expect(wrapper.find('.ss-run-badge').text()).toBe('success')
+  })
+
+  it('an aborted run opens no summary — the stop never reached the finish', async () => {
+    stageWritable()
+    // The cancel latch lands inside the live window (the store.spec
+    // aborted idiom): the wrapper latches while the run stands in its
+    // first await — the mock's flag is set synchronously, so the one
+    // consultation sees it and answers the aborted summary.
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = async (confirmEmpty: boolean | null) => {
+      const runPromise = real(confirmEmpty)
+      await ipc.commands.syncCancel()
+      return runPromise
+    }
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('a refused run opens no summary — nothing ran', async () => {
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = async () => {
+      throw mockAppError('E_DB_LOCKED', 'errors.db_locked')
+    }
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('.sync-panel-error .app-error').exists()).toBe(true)
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('the D-25 ask is not a finish: the gate opens the ask, the summary stays closed', async () => {
+    stageWritable()
+    activeRows()[0].emptyBuildOverNonEmptyFile = true
+    const wrapper = await mountPanel()
+    await runButtonOf(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('dialog.modal').exists()).toBe(true)
+    expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+  })
+
+  it('a run finishing while the Unsynced window is open stacks the summary on top (§11.3 order)', async () => {
+    stageWritable()
+    stageDirty(2)
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = () => held
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      // The pill opens mid-run (the D-342 reading 3): the window stays
+      // open over the live run.
+      await wrapper.find('.sync-counter').trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(true)
+
+      // The run finishes under the open window: the summary stacks on
+      // top (BaseModal's registry — the topmost window owns Esc); the
+      // Unsynced window stays open beneath.
+      const summary = wireSummaryFor({ run_id: 'run-stack', verdict: 'success' })
+      mockState().lastSyncSuccessAt = summary.finished_at
+      mockState().lastSyncRun = { summary, errorCode: null }
+      release({ outcome: 'completed', summary })
+      await flushPromises()
+      expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(true)
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+
+      // The §11.3 order, behaviorally: Esc closes the TOPMOST window
+      // (the summary) and the Unsynced window beneath stays.
+      const target = document.activeElement ?? document.body
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+      expect(wrapper.findComponent(UnsyncedChangesDialog).exists()).toBe(true)
+    } finally {
+      ipc.commands.syncRun = real
     }
   })
 })

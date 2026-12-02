@@ -420,14 +420,14 @@ describe('the shell’s §11.3 rows through the real App (T-151)', () => {
     const shell = await mountShell()
     const event = press('Enter', { ctrl: true, shift: true })
     await flushPromises()
-    // The app acted — the keydown is the app's (preventDefault) —
-    // and no window opened (the run's dialogs are T-200/T-203's).
+    // The app acted — the keydown is the app's (preventDefault) — and
+    // the finished run's OWN window opened: the summary (T-462,
+    // MAIN-024's "When it finishes, a summary opens"; the T-200 pill
+    // window is the click's entry, not the run's).
     expect(event.defaultPrevented).toBe(true)
-    expect(shell.findAll('dialog.modal')).toHaveLength(0)
-    // The dispatch reached the panel's exposed run() and a real mock
-    // run landed: the stand-in's run-row memory is non-null on every
-    // terminal arm (completed, partial, even the D-25 gate stop).
     expect(mockState().lastSyncRun).not.toBeNull()
+    expect(shell.findAll('dialog.modal')).toHaveLength(1)
+    expect(shell.get('h2').text()).toBe('Sync summary')
   })
 
   it('the Ctrl+, row opens the Settings window at the shell (T-206 lands the row)', async () => {

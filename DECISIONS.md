@@ -66355,3 +66355,106 @@ applied to this world, not the recorded sequence itself — different
 verdict world); P3-2 the mock's finish tick now passes N for both
 members (the production literal spelling; the tests' literals hold
 either way).
+
+### D-409 — T-462: the run's finish opens the summary — the panel's one run entry gains the MAIN-024 show() gated on the §9.4 phase-4 verdicts, the stale "no window" pins re-trued, and the oracle-forced comment true-up crossed the card's file zone — 2026-12-01
+
+Problem: MAIN-024's "When it finishes, a summary opens" had its
+window planted (T-203/D-357) but no opener — runs completed without a
+summary. D-357's follow-up (a) named the missing wiring: SyncPanel's
+`run()` outcome arm must `show()` the window.
+
+READINGS (rule 1):
+
+1. **The owner is the panel, not the app registry.** The card's
+   premise ("App.vue: syncSummary.show(...)") did not hold:
+   SyncSummaryDialog is not an `appDialogs` registry kind — no
+   production owner existed at all (only the DEV showcase). The T-149
+   owner rule puts the window with the run outcome's consumer:
+   SyncPanel declares `useDialog<void, SyncSummaryResult>()`, mounts
+   the dialog in its own template — the D-342 panel-local idiom (the
+   UnsyncedChangesDialog posture). App.vue stays untouched (the T-461
+   freeze never at risk).
+
+2. **The gate is the §9.4 phase-4 finish: success/partial/failed.**
+   The finished verdicts are step 3's three terminal words; step 5's
+   "show the summary" IS that finish's act. An `aborted` run — the
+   pre-write stop (the phase-1 free-space E_DISK_FULL, the phase-2
+   E_BACKUP_FAILED) or the cancel latch —
+   never reached it; the D-25 gate-stop's stored row is contractually
+   `aborted` too, and `interrupted` is the crash recovery's verdict,
+   never a live run's answer. The refusal arm (`ok: false`) ran
+   nothing. `SyncPanel`'s `SUMMARY_VERDICTS` pins the closed set; the
+   payload is void (D-357 reading 1 — the window reads the `lastRun`
+   fold the completed arm just installed). The dialog gate needs no
+   code: BaseModal's stacked registry owns the §11.3 topmost-owns-Esc
+   order, and `useAnyDialogOpen` counts local windows already
+   (BaseModal's own inclusion note) — a run finishing under an open
+   window stacks the summary on top, pinned in SyncPanel.spec.
+
+FORCED DEVIATIONS (rule 10 — outside the card's file zone):
+
+- `src/components/sync/SyncSummaryDialog.vue` +
+  `src/components/sync/sync-summary.css`: comment-only rewordings.
+  The card's oracle (`grep 'pending view' src/components/sync` —
+  empty) hits two TRUE comments that merely carry the phrase; the
+  oracle wins over the zone list, and the wording keeps the facts.
+- `src/components/shell/useShortcuts.spec.ts` (the T-199 pin): the
+  "no window opened" assertion went stale BY this card's behavior —
+  the run now legitimately opens its summary. Re-trued to the honest
+  shape: the keydown prevented, the run landed, exactly one modal
+  (the summary, `h2` = "Sync summary").
+
+INCIDENT (recorded for the process): a mid-task mutation restore used
+`git checkout -- src/components/shell/SyncPanel.vue` and wiped the
+card's own uncommitted edits along with the mutant. Restored by
+re-applying the edits (the conversation holds the exact hunks); the
+mutation results were unaffected (the mutant ran red before the
+wipe). Lesson: mutation restores go through the edit tool,
+byte-identical — never through git discard on a file carrying
+uncommitted card work.
+
+TEST PLAN (rule 4): SyncPanel.spec's new block pins the opening per
+arm over the REAL mock/store — a finished run opens the window (the
+badge is the catalog's own "success" word); an aborted run (the
+cancel latch inside the live window, the store.spec idiom) opens
+none; a refused run opens none; the D-25 ask opens the ask and not
+the summary; a run finishing under the open Unsynced window stacks
+the summary on top, and Esc closes the TOPMOST window only (the
+summary closes, the Unsynced one stays). ALL THREE finish arms pin
+the opening: the success block, the pre-existing partial test (the
+summary-presence assert added) and a failed world (every write
+refused — the badge is the catalog's "failed" word). The T-202
+confirm-re-run pin re-trued: the ask's own h2 absence + the summary's
+presence replace the stale "no modal at all". Mutations (all red,
+then restored): M1 the `show()` removed → 3 pins red; M2 the verdict
+gate dropped (`true`) → the aborted pin red; M2' the set narrowed to
+`['success']` → the partial and failed pins red; M3 `show()` moved
+into the ask arm → the ask pins red (incl. the two pre-existing gate
+pins). M3' RECORDED WRONG THEN CORRECTED (round-1 P2-1): dropping the
+`kind === 'completed'` check alone is NOT "runtime-equivalent" — the
+expression `outcome.summary.verdict` THROWS (TypeError, reading
+'verdict' of undefined: the ask arm carries no `summary`) before
+`Set.has` is consulted; the mutant looked green only because the ask
+window had already opened before the finish arm ran and Vue swallows
+the handler's rejection. The kind clause is runtime-load-bearing (it
+guards the property access) as well as the type narrowing — kept;
+the ask arm's closure is pinned by M3's shape.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, accept with fixes —
+0×P0, 1×P1, 1×P2, 3×P3; report `.opencode/reviews/t462-r1.md`, the
+copy in the main tree's `.opencode/reviews/`). DISPOSITIONS — taken
+in this amend: P1-1 the partial/failed opening pins + M2' (above);
+P2-1 the M3' correction (above); P3-1 the stack test's behavioral Esc
+pin (above); P3-2 the E_DISK_FULL phase label (reading 2 + the
+SyncPanel comments, above); P3-3 the sync-summary.css sentence
+reworded to "the pending-only wrapper rules left with T-203" (the
+oracle phrase avoided). DECLINED: none.
+
+Checks: `pnpm run lint` (exit 0; the 3 pre-existing MatrixCell
+warnings, T-444's zone), `pnpm run format:check` (exit 0 after the
+Prettier pass over SyncPanel.vue), `pnpm run typecheck` (exit 0);
+`pnpm run test` — first pass: 2 failures OUTSIDE the card (MatrixGrid
+L-set timeouts, the D-319/D-393 load-flake class) plus the stale
+useShortcuts pin above; the constrained rerun `pnpm vitest run
+--maxWorkers=2`: 96 files / 2668 tests green (both runs recorded).
+Oracle: `grep 'pending view' src/components/sync` — empty.
