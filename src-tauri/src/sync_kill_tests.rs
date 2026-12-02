@@ -262,8 +262,8 @@ const CHILD_SWITCH: &str = "EUNOMIA_SYNC_KILL_CHILD";
 /// The parent's data root — the database and backups the child opens.
 const CHILD_DATA_ROOT: &str = "EUNOMIA_SYNC_KILL_CHILD_DATA_ROOT";
 /// Where the child parks the run, encoded as one site literal
-/// (`pause:staging-settled`, `pause:write-entry`, `after-write`,
-/// `after-backup`) — see [`ParkSite`].
+/// (`pause:staging-settled`, `pause:write-entry`, `pause:replaced`,
+/// `after-write`, `after-backup`) — see [`ParkSite`].
 const CHILD_SITE: &str = "EUNOMIA_SYNC_KILL_CHILD_SITE";
 /// The resolved path the park is gated on: the write's target for the
 /// write-side sites, the copy's source for the backup-side site.
@@ -363,6 +363,10 @@ fn decode_site(site: &str, target: PathBuf) -> ParkSite {
             point: PausePoint::WriteEntry,
             target,
         },
+        "pause:replaced" => ParkSite::PausePoint {
+            point: PausePoint::Replaced,
+            target,
+        },
         "after-write" => ParkSite::AfterWrite { target },
         "after-backup" => ParkSite::AfterBackup { target },
         other => panic!("an unknown park site reached the child: {other:?}"),
@@ -373,6 +377,7 @@ fn encode_point(point: PausePoint) -> &'static str {
     match point {
         PausePoint::StagingSettled => "staging-settled",
         PausePoint::WriteEntry => "write-entry",
+        PausePoint::Replaced => "replaced",
     }
 }
 

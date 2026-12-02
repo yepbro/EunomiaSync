@@ -728,6 +728,15 @@ where
         ));
     }
 
+    // The rename→verify window (the D-364 follow-up, T-466): the
+    // replace has landed and the folder entry is durable — the verify
+    // re-read has not. An armed pause parks here, so a test can swap
+    // the target's ENTRY inside the documented window and drive the
+    // anchored verify read's no-follow refusal (typed
+    // `E_VERIFY_FAILED`) deterministically.
+    #[cfg(any(test, feature = "fault-injection"))]
+    fault_injection::pause_if_armed(fault_injection::PausePoint::Replaced);
+
     // Step 6: verify what the disk holds, not what the buffer held.
     #[cfg(any(test, feature = "fault-injection"))]
     fault_injection::corrupt_target_if_armed(target);

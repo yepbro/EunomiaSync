@@ -90,8 +90,11 @@
 //!   T-F2's window (the staging file is written and settled, the
 //!   rename has not happened), [`PausePoint::WriteEntry`] is the
 //!   seam between the backup phase (§9.4 phase 2) and the write
-//!   (§9.5). A paused call parks until released; a kill test kills
-//!   the paused process and inspects the disk.
+//!   (§9.5), and [`PausePoint::Replaced`] is the rename→verify
+//!   window (the replace has landed, the verify re-read has not —
+//!   the D-364 follow-up's point, T-466). A paused call parks until
+//!   released; a kill test kills the paused process and inspects
+//!   the disk.
 //!
 //! # The armed-fault discipline
 //!
@@ -242,6 +245,17 @@ pub enum PausePoint {
     /// single-file granularity) leaves the backups complete and the
     /// target untouched.
     WriteEntry,
+    /// The seam between the §9.5 replace rename (step 4; the
+    /// folder-entry sync of step 5 has already run) and the verify
+    /// re-read (step 6): the target holds the new content whole and
+    /// no staging file exists — the old-or-new invariant has already
+    /// flipped to the new side, so a kill here leaves the new bytes
+    /// on disk unverified (the next sync's write converges). A test
+    /// parked here swaps the target's ENTRY inside the documented
+    /// rename→verify window — the D-364 follow-up's point (T-466):
+    /// the anchored verify read's no-follow refusal
+    /// (`E_VERIFY_FAILED`) becomes deterministic.
+    Replaced,
 }
 
 /// An armed pause plan: which point parks the operation, after how

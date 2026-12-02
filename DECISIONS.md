@@ -66679,3 +66679,99 @@ timeout is D-322's; D-342 carries no timeout record); P3-2 the green
 runs' file/test counts appended; P3-3 the settle sentence names the
 awaited seed import; P3-4 the commit subject re-prefixed `docs:`
 (the diff is record-only).
+
+### D-411 — T-466: the rename→verify window gets its fault point — the anchored pipeline's no-follow verify branch is deterministically testable — 2026-12-01
+
+Source: card T-466 (the D-364 round-1 P3 follow-up taken as a flash
+task; the triage quote: "a replace→verify pause point would pin it").
+
+Problem: the anchored pipeline's verify read is `openat` `O_NOFOLLOW`
+under the parent handle (atomic.rs `read_back_digest`, the Unix arm),
+so an entry swapped to a symlink inside the rename→verify window is
+refused (ELOOP) rather than read through — D-364 reading 6's delta —
+but the delta had no deterministic test: the fault-injection module's
+pause points stopped at [`StagingSettled`] (before the rename) and
+[`WriteEntry`] (before the write), and the `CorruptTarget` hook runs
+on the write thread itself (its pathname append cannot plant a swap
+while the write is parked, and its open follows links). The refusal
+shape existed only as the module docs' paragraph.
+
+Solution: the third pause point. `fault_injection.rs` gains
+[`PausePoint::Replaced`] — the seam after the §9.5 replace rename
+(step 4, with the folder-entry sync of step 5 already run) and before
+the verify re-read (step 6); its disk contract is the flipped
+old-or-new invariant (the new content whole, no staging file — a kill
+there leaves the new bytes unverified, the next sync converges).
+`atomic.rs` inserts one cfg-gated
+`pause_if_armed(PausePoint::Replaced)` call between step 5 and step 6
+(production builds never compile it — the standing
+`any(test, feature = "fault-injection")` gate, D-101's release
+guarantee untouched). The app crate's kill harness
+(`sync_kill_tests.rs` `encode_point`) matches `PausePoint`
+exhaustively: one `"replaced"` arm keeps the workspace compiling (the
+harness drives no Replaced park — its site map is unchanged).
+
+Tests (tests/fault_injection.rs, the integration level, the public
+API, the production entry `write_target_file_anchored`):
+
+- `an_entry_swapped_in_the_rename_verify_window_refuses_the_nofollow_verify_read`
+  (Unix): the worker parks at `Replaced`; the position pins (the
+  target already holds the new bytes, the staging file is consumed)
+  discriminate the point from T-F2's window; the bait link then takes
+  the target's NAME; the released write answers
+  `VerifyFailed`/`Unreadable` with the platform's ELOOP riding (the
+  paths.rs errno table: Linux 40, macOS 62 — the round-1 review's
+  P1). Pinned further:
+  the planted link is NOT removed by the failed write (§9.5 step 7
+  never touches the post-replace target), the external bait is
+  byte-identical, no debris. The green control: after the guard died
+  with the worker, a clean anchored write replaces the link entry
+  (rename semantics, final components never followed) and lands.
+- `an_external_write_in_the_rename_verify_window_fails_the_check_and_keeps_the_backup`
+  (every leg): the REAL phase-2 backup in the fixture, the park, then
+  the external write (the settled target becomes the EMPTY content);
+  the released write answers `VerifyFailed`/`Digest` with the FIPS
+  180-2 oracles on both sides (expected: "abc"'s vector; actual: the
+  empty input's vector — what is on disk, never a self-derived
+  mirror). Pinned: the file is deliberately NOT deleted and the
+  backup copy keeps the old bytes (§10's remedy intact — the card's
+  "the backup preserved, the file does not match" letter); the green
+  control closes the seam.
+
+Mutations (rule 4, snapshot copy/restore, byte-identical after):
+M1 — the `Replaced` pause hook removed ("не инжектировать"): both
+window tests red (the pause disarmed before its point — the write
+runs through unparked); M2 — `O_NOFOLLOW` dropped from the verify
+read's `openat`: the entry-swap test red with the DIGEST shape (the
+read followed the planted link and hashed the external bait — the
+D-364 delta reproduced verbatim), the no-follow pin's oracle. Both
+reverted; the targeted suite 13/13 green after.
+
+Checks (synchronous, `CARGO_BUILD_JOBS=2`, exit codes gated):
+`cargo fmt --all -- --check` exit 0; `cargo clippy --workspace
+--all-targets -- -D warnings` exit 0 (after the encode_point arm);
+`cargo nextest run --no-fail-fast --test-threads=4` exit 0 (2314,
+including the two new); `cargo test --doc --workspace` exit 0 (D-195);
+`cargo deny check` exit 0.
+
+Review round 1 (`deepseek-v4.1-flash`, report
+`.opencode/reviews/t466-r1.md` — CHANGES REQUESTED; 0xP0, 1xP1,
+0xP2, 1xP3). The reviewer re-ran fmt/clippy/the targeted suite/ the
+doc-tests (all exit 0), the eunomia-fs crate suite (290/290), D-101's
+release-absence scan (release rlib: 0 `fault_injection` symbols; the
+feature-enabled control: 1481) and BOTH mutations itself (M1 both
+window tests red; M2 the entry-swap test red with the DIGEST shape
+whose actual digest equals sha256 of the external bait, verified with
+sha256sum), then audited the tests. Dispositions:
+
+- P1 (the ELOOP pin `Some(40)` reddens both macOS CI legs — macOS
+  spells ELOOP at 62, the project's own errno table
+  `paths.rs`/`is_filesystem_loop` records the fact as verified
+  against xnu's `bsd/sys/errno.h`): TAKEN. The pin is cfg-gated per
+  rule 3 (`62` on `target_os = "macos"`, `40` elsewhere), the test
+  comment now cites the table instead of asserting a false platform
+  fact, and the D-411 sentence is re-truthed.
+- P3 (`encode_point` can emit `pause:replaced` but `decode_site`
+  would panic on it — the encoding pair asymmetric): TAKEN — the
+  matching `decode_site` arm added and the `CHILD_SITE` doc list
+  names the literal.

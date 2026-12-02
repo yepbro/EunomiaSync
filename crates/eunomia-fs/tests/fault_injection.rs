@@ -29,7 +29,15 @@
 //!   worker thread is inspected from outside — the disk state in
 //!   the window is exactly what a kill would leave — then released;
 //!   the skip counter selects a later arrival, and the pause is
-//!   one-shot.
+//!   one-shot;
+//! * the rename→verify window (the D-364 follow-up, T-466): the
+//!   pause parks the write AFTER the replace and BEFORE the verify
+//!   re-read — an entry swapped to a symlink inside the window is
+//!   refused by the anchored verify read's no-follow open (typed
+//!   `E_VERIFY_FAILED`, ELOOP riding, the link never read through),
+//!   and an external write in the window is caught by the digest
+//!   check with the file kept and the backup intact; the green path
+//!   at the same seam closes both tests.
 //!
 //! The real kill scenarios (SIGKILL against a child parked at these
 //! points, NFR-024) are separate tasks: these tests pin the POINTS —
@@ -60,16 +68,28 @@ use std::time::Duration;
 
 use eunomia_core::backup_name::BackupTime;
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
-use eunomia_fs::atomic::{AtomicWriteError, WriteStep, write_target_file};
+use eunomia_fs::atomic::{
+    AtomicWriteError, VerifyMismatch, WriteStep, write_target_file, write_target_file_anchored,
+};
 use eunomia_fs::backup::{BackupError, BackupOutcome, BackupTarget, backup_target_file};
 use eunomia_fs::fault_injection::{
     self, AtomicFault, AtomicStep, LockedReplacePlan, PausePlan, PausePoint,
 };
 use eunomia_fs::free_space::FreeSpaceError;
+use eunomia_fs::paths::resolve_target_path;
 use eunomia_fs::temp_files::is_app_tmp_file;
 use eunomia_fs::write_access::{WriteAccessError, check_write_access};
 
 use tempfile::TempDir;
+
+/// The FIPS 180-2 vector for "abc" — the independent oracle for the
+/// written content's digest.
+const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+/// The FIPS 180-2 vector for the empty input — the oracle for what
+/// the injected external write of the rename→verify window left on
+/// disk.
+const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// How long a test waits for a worker thread's cooperation: far more
 /// than a healthy run needs, so a miss means a bug, not a flake.
@@ -660,4 +680,281 @@ fn the_pause_skip_counter_selects_the_later_arrival() {
         b"new-a-2"
     );
     assert_eq!(entry_names(&repo), ["A.md", "B.md"]);
+}
+
+// ---- the rename→verify window (the D-364 follow-up, T-466) -----------
+
+/// The pause parks the anchored write AFTER the replace and BEFORE
+/// the verify re-read — the window the module docs document ("an
+/// external editor writing between the rename and the verification")
+/// but no fault point could reach deterministically (D-364's
+/// deliberate gap, closed by this task). Two attacks, driven from
+/// outside while the write is parked:
+///
+/// * an ENTRY swap — a symlink planted at the target's name — must
+///   be refused by the verify read's no-follow open (typed
+///   `E_VERIFY_FAILED` with the OS code riding), never read through;
+/// * an external WRITE — the settled bytes replaced — must fail the
+///   digest check with the file kept and the backup intact (§10's
+///   remedy), the mismatch's actual side answering the FIPS oracle
+///   of what is on disk.
+///
+/// Both tests close on the green path at the same seam: after the
+/// guard died with the worker, a clean anchored write lands.
+#[cfg(unix)]
+#[test]
+fn an_entry_swapped_in_the_rename_verify_window_refuses_the_nofollow_verify_read() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().expect("a temporary directory must be creatable");
+    let root = dir.path().join("repo");
+    fs::create_dir(&root).expect("creating the fixture root must work");
+    existing(&root, "AGENTS.md", b"the original");
+    // The external bait, planted for real: a same-named file with
+    // distinct bytes — what a verify read that FOLLOWED the planted
+    // link would have answered (the digest shape, not the refusal).
+    let external = dir.path().join("external");
+    fs::create_dir(&external).expect("the external fixture must be creatable");
+    fs::write(external.join("AGENTS.md"), b"EXTERNAL DATA")
+        .expect("planting the external file must work");
+    let resolved = resolve_target_path(&root, "AGENTS.md").expect("the target must resolve");
+
+    let (control_tx, control_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let worker = {
+        let target = resolved.path().to_owned();
+        let control_tx = control_tx;
+        thread::spawn(move || {
+            let (_guard, control) = fault_injection::arm_pause(PausePlan {
+                point: PausePoint::Replaced,
+                skip: 0,
+            });
+            control_tx
+                .send(control)
+                .expect("handing the control over must work");
+            let outcome = write_target_file_anchored(&target, b"abc", plenty_free());
+            done_tx
+                .send(outcome)
+                .expect("reporting the outcome must work");
+        })
+    };
+
+    let control = control_rx
+        .recv_timeout(WAIT)
+        .expect("the worker must arm the pause");
+    assert_eq!(
+        control.wait_for_arrival(WAIT),
+        Some(PausePoint::Replaced),
+        "the write must park between the rename and the verify"
+    );
+
+    // The window's position pins: the rename already happened (the
+    // target holds the new bytes — a pause parked one step earlier,
+    // T-F2's window, would leave them old) and the rename consumed
+    // the staging file.
+    let target = resolved.path().to_owned();
+    assert_eq!(
+        fs::read(&target).expect("the replaced target must be readable"),
+        b"abc",
+        "the rename has happened: the target holds the new bytes"
+    );
+    assert_eq!(
+        entry_names(&root),
+        ["AGENTS.md"],
+        "the rename consumed the staging file"
+    );
+    assert!(
+        done_rx.try_recv().is_err(),
+        "the worker must be parked before the verify read"
+    );
+
+    // THE SWAP: the bait link takes the target's NAME — the entry
+    // attack of the rename→verify window. The verify read re-opens
+    // the entry no-follow under the parent handle, so the link is
+    // the entry it must refuse.
+    fs::remove_file(&target).expect("removing the replaced entry must work");
+    symlink(external.join("AGENTS.md"), &target).expect("planting the swap must work");
+
+    control.release();
+    worker.join().expect("the worker must not panic");
+    let err = done_rx
+        .recv_timeout(WAIT)
+        .expect("the released write must report")
+        .expect_err("the swapped entry must fail the verify read");
+
+    let AtomicWriteError::VerifyFailed(failed) = &err else {
+        panic!("the swapped entry must be VerifyFailed, got: {err:?}");
+    };
+    assert!(
+        matches!(&failed.mismatch, VerifyMismatch::Unreadable { .. }),
+        "the no-follow read refuses the link instead of reading it: {:?}",
+        failed.mismatch
+    );
+    // ELOOP's spelling is platform-defined (paths.rs's errno table,
+    // `is_filesystem_loop`): Linux 40, macOS 62 (xnu's
+    // `bsd/sys/errno.h`). The exact code rides for the §10 log line;
+    // a verify read that followed the link answers the digest shape
+    // instead — this code is the no-follow oracle.
+    #[cfg(target_os = "macos")]
+    let eloop = 62;
+    #[cfg(not(target_os = "macos"))]
+    let eloop = 40;
+    assert_eq!(err.os_code(), Some(eloop));
+    // The post-replace target is not the module's to delete (§10's
+    // remedy is the backup): the planted link is still the entry.
+    assert!(
+        fs::symlink_metadata(&target)
+            .expect("the swapped entry must still exist")
+            .file_type()
+            .is_symlink(),
+        "the planted link was not removed by the failed write"
+    );
+    // The bait is untouched, and no debris anywhere.
+    assert_eq!(
+        fs::read(external.join("AGENTS.md")).expect("the external file must be readable"),
+        b"EXTERNAL DATA",
+        "the link was never followed — the external file is untouched"
+    );
+    assert_eq!(entry_names(&external), ["AGENTS.md"]);
+    assert_eq!(entry_names(&root), ["AGENTS.md"]);
+
+    // The guard died with the worker. The green control at the same
+    // seam: a clean anchored write replaces the planted link entry
+    // (rename semantics — final components are never followed) and
+    // lands verified.
+    write_target_file_anchored(&target, b"abc", plenty_free())
+        .expect("a write after the guard dropped must land — no pause leaked");
+    assert_eq!(fs::read(&target).expect("the write must land"), b"abc");
+    assert!(
+        fs::symlink_metadata(&target)
+            .expect("the entry must exist")
+            .file_type()
+            .is_file(),
+        "the anchored rename replaced the link entry with the real file"
+    );
+    assert_eq!(entry_names(&root), ["AGENTS.md"]);
+}
+
+#[test]
+fn an_external_write_in_the_rename_verify_window_fails_the_check_and_keeps_the_backup() {
+    // The digest half of the window: the module docs' documented
+    // scenario, made deterministic by the pause. §10's letter is
+    // pinned whole — the verdict is `E_VERIFY_FAILED`, the file is
+    // deliberately NOT deleted, and the backup copy (phase 2's real
+    // product) keeps the old bytes as the remedy.
+    let dir = TempDir::new().expect("a temporary directory must be creatable");
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo).expect("creating the fixture repo must work");
+    let target = existing(&repo, "AGENTS.md", b"old");
+    let data_dir = dir.path().join("data");
+    fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
+    let resolved = resolve_target_path(&repo, "AGENTS.md").expect("the target must resolve");
+
+    let (control_tx, control_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let worker = {
+        let target = resolved.path().to_owned();
+        let data_dir = data_dir.clone();
+        let control_tx = control_tx;
+        thread::spawn(move || {
+            let (_guard, control) = fault_injection::arm_pause(PausePlan {
+                point: PausePoint::Replaced,
+                skip: 0,
+            });
+            control_tx
+                .send(control)
+                .expect("handing the control over must work");
+            backup_call(&target, &data_dir)
+                .expect("the backup phase must complete before the write");
+            let outcome = write_target_file_anchored(&target, b"abc", plenty_free());
+            done_tx
+                .send(outcome)
+                .expect("reporting the outcome must work");
+        })
+    };
+
+    let control = control_rx
+        .recv_timeout(WAIT)
+        .expect("the worker must arm the pause");
+    assert_eq!(
+        control.wait_for_arrival(WAIT),
+        Some(PausePoint::Replaced),
+        "the write must park between the rename and the verify"
+    );
+    // The window's position pins: the backup is complete, the
+    // rename has happened, the staging file is consumed.
+    assert_eq!(
+        backup_contents(&data_dir),
+        [b"old".to_vec()],
+        "phase 2's copy is complete and verified"
+    );
+    assert_eq!(
+        fs::read(&target).expect("the replaced target must be readable"),
+        b"abc",
+        "the rename has happened: the target holds the new bytes"
+    );
+    assert_eq!(
+        entry_names(&repo),
+        ["AGENTS.md"],
+        "the rename consumed the staging file"
+    );
+    assert!(
+        done_rx.try_recv().is_err(),
+        "the worker must be parked before the verify read"
+    );
+
+    // THE INJECTION: the external write in the window — the settled
+    // target becomes the EMPTY content, whose FIPS 180-2 digest is
+    // the independent oracle for the mismatch's actual side.
+    fs::write(&target, b"").expect("the external write must work");
+
+    control.release();
+    worker.join().expect("the worker must not panic");
+    let err = done_rx
+        .recv_timeout(WAIT)
+        .expect("the released write must report")
+        .expect_err("the tampered target must fail the check");
+
+    let AtomicWriteError::VerifyFailed(failed) = &err else {
+        panic!("a digest mismatch must be VerifyFailed, got: {err:?}");
+    };
+    assert_eq!(
+        failed.expected_sha256_hex, ABC_SHA256,
+        "the expected side is the digest of what this run wrote"
+    );
+    let VerifyMismatch::Digest { actual_sha256_hex } = &failed.mismatch else {
+        panic!(
+            "the mismatch must carry the actual digest: {:?}",
+            failed.mismatch
+        );
+    };
+    assert_eq!(
+        actual_sha256_hex, EMPTY_SHA256,
+        "the actual side is the FIPS oracle of what is on disk"
+    );
+    // §10's remedy: the file is deliberately NOT deleted, and the
+    // backup copy keeps the old bytes.
+    assert_eq!(
+        fs::read(&target).expect("the file must stay"),
+        b"",
+        "the written-over bytes must not be removed by the module"
+    );
+    assert_eq!(
+        backup_contents(&data_dir),
+        [b"old".to_vec()],
+        "the backup survives as §10's remedy"
+    );
+    assert_eq!(entry_names(&repo), ["AGENTS.md"], "no debris");
+
+    // The guard died with the worker. The green control at the same
+    // seam: a clean anchored write lands.
+    write_target_file_anchored(&target, b"abc", plenty_free())
+        .expect("a write after the guard dropped must land — no pause leaked");
+    assert_eq!(fs::read(&target).expect("the write must land"), b"abc");
+    assert_eq!(
+        backup_contents(&data_dir),
+        [b"old".to_vec()],
+        "the write phase does not add copies"
+    );
+    assert_eq!(entry_names(&repo), ["AGENTS.md"]);
 }
