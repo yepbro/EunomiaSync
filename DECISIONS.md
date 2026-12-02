@@ -66458,3 +66458,90 @@ L-set timeouts, the D-319/D-393 load-flake class) plus the stale
 useShortcuts pin above; the constrained rerun `pnpm vitest run
 --maxWorkers=2`: 96 files / 2668 tests green (both runs recorded).
 Oracle: `grep 'pending view' src/components/sync` — empty.
+
+### D-410 — T-461: the T-181 toggle pin's load weight diagnosed and legalized under the standing D-394 ceiling — the work IS the pins (the mount floor + six pinned grid re-renders), the 15 s file-wide ceiling covers this window's observed load peak 5× over, and no bucket machinery is added — 2026-12-01
+
+Sources: card T-461 (the triage flash: five window observations of
+the T-181/D-321 App.spec "Show hidden toggle" pin over its then-5 s
+cap — 5587 ms at mw2, 5.4–5.6 s at default parallelism, solo stable
+green); D-321 (the pin); D-369 (the T-205 recurrence record: "the
+worker contention itself was pushing the 5 s cap over", the
+`--maxWorkers=1` run green); D-394 (the ceiling ALREADY landed —
+T-430's file-wide `vi.setConfig({ testTimeout: 15000 })`, commit
+c3b68de, "a ceiling, not an oracle"); the recorded class (T-380's
+precedent, re-recorded by T-214/D-351, T-179's LOAD NOT CODE
+verdict; the same catch by T-183/T-202/T-204/T-416).
+
+Diagnosis (solo file run, one worker, profiled at machine load
+9–15): the pin measured **2339 ms** — the file's heaviest (the
+runner-up 1160 ms, the T-363 shell; the sibling D-14 battery
+1046 ms). The weight decomposes as the mounted-shell floor — the
+seed barrel + the full App render in happy-dom, paid by every
+mounted-shell pin in the file (~0.7–1.2 s each) — plus T-181's own
+pinned interactions: three toggle switches, one caret click, two
+search set/clears, each a full-grid re-render (~+1.2 s over the
+sibling). NOT settle chains (mountApp awaits the seed module import
+and a single flushPromises; setValue/trigger ride their own
+nextTick) and NOT fixtures (the ui.tree_collapse row reset is O(1)).
+
+Irreducibility: every interaction is a D-321 pin arm — the concealed
+no-recount count, the reveal marking (the chips, the kept
+assignment, the T-174 variant sentinel), the scope-independent
+total, the collapse interplay, the search bypass, the zero-command
+oracle; removing or coalescing any weakens the pin (rule 4), and the
+render side is App.vue — a frozen zone this card may not trade. The
+brief's preferred "reduce the work" path is closed by design; the
+honest path is legalization.
+
+Ruling (the brief's cap path — confirmed standing): the cap is
+ALREADY lifted file-wide by D-394's ceiling, and the card's brief
+predates it (the 5.4–5.6 s observations are pre-ceiling). T-461's
+delta is the diagnosis above and the adequacy proof under the
+window's REAL load — five full-suite `--maxWorkers=2` runs, the pin
+green in all five: 1764 ms (load avg 11.7–12.9, exit 0, 96 files /
+2663 tests), 1917 ms (14.2–15.0, exit 0, 96/2663), 2828 ms
+(15.1–18.8; the run's only reds were three FOREIGN MatrixGrid
+keyboard-nav timeouts, the D-319/D-393 load class — the first 30 s
+`MatrixGrid.spec` timeout is recorded in D-322 — 3 failed /
+2660 passed), 2125 ms (17.6–19.7; one foreign timeout, same class,
+cured by rerun, 1 failed / 2662 passed), 2863 ms (17.3–24.3, exit 0,
+96/2663). Max observed this window **2863 ms — 5.2× over this
+window's peak**; the widest observation the project has recorded for
+these very pins is D-394's 1–9 s swing, so the worst-known margin is
+15 s / 9 s ≈ **1.67×** — the ceiling is a ceiling with real
+headroom, not a re-roll lottery at any load yet observed. The
+round-1 review's own read-only re-run (solo worker, load 14.23)
+measured the pin at 4522 ms and the D-14 sibling at 3266 ms — the
+relative decomposition reproduces (the +1256 ms delta ≈ the "+1.2 s"
+above) and T-181 stayed the file's heaviest there too; recorded here
+as same-class evidence. No bucket/shard machinery is added:
+vite.config.ts
+carries no test.projects/shards splitting, the class is covered, and
+a new sharding mechanism for a covered class is machinery without a
+defect; the mw2 constraint stays the recorded run-mechanics posture,
+not config. App.spec.ts is byte-untouched by this card — the pin's
+assertions stand verbatim, and the solo timing is identical by
+construction (re-verified in this entry's checks).
+
+Checks: `pnpm run lint`, `pnpm run format:check`,
+`pnpm run typecheck` — exit 0 ×3; `pnpm vitest run src/App.spec.ts`
+solo — 48/48, the pin green; the full-suite mw2 records above (three
+exit 0 at 96 files / 2663 tests, two exit 1 on the foreign
+D-319/D-393 load class only, one of them at load 24.3; every run's
+T-181 line quoted in the card's report).
+No cargo — no Rust file touched.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH FIXES
+— 0×P0, 0×P1, 1×P2, 4×P3; report `.opencode/reviews/t461-r1.md`,
+copied to the main tree): the T-181 pin audit PASS — the spec is
+byte-identical across the commit (both blobs hash 5ad012c1…, 21
+`expect(` at HEAD and HEAD~1, every arm present). All findings are
+record-accuracy, ALL TAKEN, amended into this entry: P2-1 the "5.2×"
+headline scoped to this window's peak and the worst-known D-394
+swing (1–9 s → the ≈1.67× worst-case margin) recorded beside the
+reviewer's 4522 ms re-run (above); P3-1 the class pointer corrected
+to the D-319/D-393 load class (the first 30 s `MatrixGrid.spec`
+timeout is D-322's; D-342 carries no timeout record); P3-2 the green
+runs' file/test counts appended; P3-3 the settle sentence names the
+awaited seed import; P3-4 the commit subject re-prefixed `docs:`
+(the diff is record-only).
