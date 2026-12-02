@@ -23,6 +23,12 @@ export default defineConfig(() => ({
       VITE_IPC_MOCK: '1',
       VITE_IPC_FIXTURES: 's',
     },
+    // The 0-[Vue warn] gate (T-501/D-433): a worker-side console.warn
+    // counter that fails the file on any [Vue warn] past the per-site
+    // filters — the only verified failure form firing in BOTH reporter
+    // environments (the full mechanism and citations live in the
+    // setup file's header). Adds no other test configuration (D-421).
+    setupFiles: ['./src/test/vue-warn-gate.ts'],
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

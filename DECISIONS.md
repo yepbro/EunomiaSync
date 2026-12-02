@@ -68920,6 +68920,188 @@ follow D-425's: dropping an allowlist entry from an instance returns
 that instance's warnings (red oracle); feeding the factory an
 unfamiliar class surfaces it through the re-emit branch.
 
+### D-433 — T-501: the 0-`[Vue warn]` gate lands as a worker-side `console.warn` interception in a setup file — the reporter-side hooks are blind in one of the two environments, and the useDialogs loudness pin's warning is instance-less so no `warnHandler` net can see it — 2026-12-02
+
+**Source.** D-425's follow-ups (1) and (2): the committed repo-level
+`[Vue warn]` gate (the fixed grep oracle becomes a pin that fails the
+run), and the one pre-existing non-matrix warning —
+`inject() can only be used inside setup()` from
+src/components/ui/useDialogs.spec.ts, the by-product of its own
+loudness pin (`useAppDialogs()` called bare in
+"open() outside a provider scope is the wiring bug useAppDialogs
+exists for"; the pin's `toThrow` passes after the warning prints).
+
+**The verified facts** (rule 2, the installed sources: vitest 4.1.12,
+@vue/runtime-core 3.5.45; D-425's opening re-checked current; the
+chunk filenames are content-hash-bound, so these citations are valid
+for vitest 4.1.12 only — re-derive them on any vitest upgrade):
+
+- D-425's agent-environment opening holds: `isAgent` (std-env) selects
+  the `"agent"` reporter —
+  node_modules/vitest/dist/chunks/coverage.DM_a_rWm.js:455 — which is
+  MinimalReporter with `silent: "passed-only"`
+  (chunks/index.UpGiHP7g.js:3867-3871, the ReportersMap entry :4241).
+  Measured again on this tree: the `--reporter=default` full run
+  prints exactly 1 `[Vue warn]` (the useDialogs one); the plain agent
+  run prints 0 — the fixed grep oracle is blind in the agent
+  environment, so the gate must not depend on what the reporter
+  prints.
+- **`onConsoleLog` is reporter-side and gated behind the silent
+  check.** Exactly ONE call site exists in the installed dist:
+  `DefaultReporter.shouldLog` (chunks/index.UpGiHP7g.js:2430-2433),
+  and the `silent === "passed-only"` early return sits ABOVE it
+  (:2429) — under MinimalReporter the hook is never reached for a
+  passed test's logs (the failed-task log replay at :2239 prints
+  logs directly WITHOUT consulting the hook). A gate built on
+  `onConsoleLog` is green on any warning emitted by passing tests in
+  the agent environment — the false negative the card opened with.
+  Declined.
+- **The Vue `warnHandler` is consulted only when a current instance
+  exists.** `warn$1` reads `instance && instance.appContext.config.
+warnHandler` (@vue/runtime-core/dist/runtime-core.esm-bundler.js:24)
+  and falls through to `console.warn(...)` otherwise (:51). The
+  useDialogs warning is INSTANCE-LESS — `inject()` outside setup with
+  an empty warning stack warns at :877-878 of the same file — so a
+  `warnHandler`-based net can never see the very warning this task
+  must handle (and the same blind spot covers every future
+  instance-less warning). Declined as the gate's net.
+- **The worker's `console` is vitest's own custom Console, installed
+  before any test code runs.** The worker setup replaces
+  `globalThis.console` with `createCustomConsole()`
+  (chunks/base.B6Opl8PE.js:61-62), whose stdout/stderr Writables
+  buffer and forward every call over RPC
+  (chunks/console.3WNpx0tS.js, `sendLog` → `rpc.onUserConsoleLog`);
+  the reporter's `silent` decides only whether the main process
+  PRINTS what arrived. Every Vue warning funnels through
+  `console.warn` (runtime-core.esm-bundler.js:51) inside the worker —
+  so a setup-file interception of `console.warn` sees every warning
+  in BOTH environments, regardless of reporter.
+- **Per-file counter semantics.** Top-level `isolate` defaults true
+  (only the `vmForks`/`vmThreads`/`typescript` pools force it false —
+  coverage.DM_a_rWm.js:379), so the setup file is re-evaluated per
+  test file and the counter starts at zero for each file.
+
+**The ruling (readings chosen before implementation, rule 1).**
+Reading (b)'s shape — a global setup file — with the interception
+point pinned to the worker's `console.warn`, NOT the Vue
+`warnHandler`:
+
+- The gate (`src/test/vue-warn-gate.ts`, wired through
+  `test.setupFiles` in vite.config.ts) wraps `console.warn` in the
+  worker, counts calls whose first argument starts with the bare
+  `[Vue warn]` prefix (round 1 widened it from the colon form — most
+  warnings carry `[Vue warn]: ` (runtime-core.esm-bundler.js:45),
+  but two installed channels print WITHOUT the colon: the compiler's
+  `defaultOnWarn`
+  (@vue/compiler-core/dist/compiler-core.esm-bundler.js:1304-1305)
+  and `normalizeCssVarValue` on the useCssVars path
+  (@vue/shared/dist/shared.esm-bundler.js:574-580) — "any [Vue warn]"
+  must mean the prefix, not the colon-shaped subset),
+  forwards EVERY call unchanged (nothing silenced —
+  the reporter keeps printing what it would print), and an `afterAll`
+  registered in the same setup file throws when the file's count is
+  non-zero — the file fails, the run reddens. The failure form is
+  the counter-in-`afterAll` variant of the card's fork
+  (`onConsoleLog`-return + throw declined by the single-call-site
+  fact above; `warnHandler` interception declined by the
+  instance-less blind spot). The reporter-independent counting is
+  the property the two environments demand; verified by mutation in
+  both.
+- The gate adds NO test configuration: no `testTimeout`, no pool or
+  worker caps, no file-include change (D-421's ruling untouched) —
+  `setupFiles` is the only new key.
+- Compatibility with the matrix per-site filters (T-443/D-425, NOT
+  touched here): their per-mount `warnHandler`s swallow the designed
+  classes BEFORE any console call — the gate never sees them; their
+  re-emit branch forwards every other class INTO `console.warn`, i.e.
+  into the gate — a future real warning reddens exactly as D-425's
+  oracle wanted.
+- **useDialogs handling: the targeted site filter, not a gate
+  allowlist.** D-425 offered both forms; the allowlist entry would
+  silence the `inject() can only be used inside setup()` class
+  REPO-WIDE (any future instance-less `inject()` misuse anywhere
+  would be swallowed by the gate), while a filter at the cause site
+  suppresses only the loudness pin's own by-product and stays loud
+  for the same class everywhere else (the D-336/D-425 posture: each
+  handler documents its own cause at its site). The T-443 pattern is
+  applied with one verified deviation, recorded here: the T-443
+  filters hang a `warnHandler` off the mount, and a mount-time
+  handler cannot see an instance-less warning — so the site filter
+  wraps `console.warn` around the single loudness test instead,
+  allowlists exactly that one class, re-emits every other class into
+  the (already-wrapped) gate chain, and restores the saved function
+  in a `finally`.
+
+**The baseline (measured on this tree, `--reporter=default` per
+D-425).** 97 files / 2725 tests green; exactly 1 `[Vue warn]` — the
+useDialogs one; the plain agent run: 0 printed lines.
+
+**Mutations (rule 4, both reverted immediately after their red).**
+M-A — an unknown `[Vue warn]` class injected by a throwaway spec
+(`console.warn('[Vue warn]: mutation — an unknown warning class')`
+in a passing test): RED in BOTH environments — the plain agent run
+(MinimalReporter) and the `--reporter=default` run each fail the file
+with the gate's error; the reporter-independent counting is the
+verified property, not a claim. M-B — the useDialogs site filter
+uninstalled (the raw pin call runs): RED on the file — the pin's
+warning reaches the gate and fails it, so the filter is load-bearing
+and the gate is falsifiable. M-C (after the round-1 P2-1 widening) —
+a NO-COLON class injected by a throwaway spec
+(`console.warn('[Vue warn] mutation — no-colon channel')`): RED on
+the file; under the pre-fix colon matcher the same line stayed green
+(the reviewer's reproduction), so the widening is the verified fix.
+
+**The recorded boundaries** (round 1; honest limits, not gates to
+weaken). (1) An ALL-SKIPPED spec's import-time warning escapes the
+gate: a suite with no executed test runs no hooks, so the afterAll
+never fires — the gate's contract is "any `[Vue warn]` in a file that
+runs at least one test"; a warning at a skipped file's import time
+stays the `--reporter=default` grep's catch. (2) The gate's per-file
+reset rests on the default `isolate: true` and its last-word position
+on the default `sequence.hooks: 'stack'` — a non-default
+`--no-isolate` or `--sequence.hooks=list|parallel` run can leak
+counts or tail-hook warnings; the project's checks run the defaults.
+
+**Review round 1** (`deepseek-v4.1-flash`, report
+`.opencode/review-r1.md` — ACCEPT WITH FIXES; 0×P0, 0×P1, 1×P2,
+5×P3; the reviewer re-verified every file:line citation in this
+entry against the installed sources, re-ran M-A and M-B, reproduced
+the no-colon emission sites (compiler-core/shared), the skipped-suite
+hole, the bound-copy restore and the hook-order sensitivity, and ran
+the full suite green in both environments). DISPOSITIONS — P2-1
+TAKEN: the matcher widened to the bare `[Vue warn]` prefix (the two
+no-colon channels cited above), M-C added; P3-1 TAKEN as the
+recorded boundary (1) — no cheap worker-side fix exists for a
+hookless suite, and the D-421 posture forbids config workarounds;
+P3-2 TAKEN: the site filter now saves/restores the exact function
+reference instead of a `bind` copy (behavior was already correct;
+the record's "restores the saved function" is now literally true);
+P3-3 TAKEN as the recorded boundary (2) and the setup-file header
+note; P3-4 TAKEN: the `:2239` parenthetical reworded (the replay
+prints without consulting the hook); P3-5 TAKEN: the
+validity-scoped citation note in this entry's header.
+
+**Review round 2** (`hy4-flash`, report `.opencode/review-r2.md` —
+APPROVED; 0×P0, 0×P1, 0×P2, 0×P3). The reviewer re-audited all six
+round-1 dispositions in the amended commit (every fix verified in
+code, none re-litigated), re-checked the source citations against
+the installed packages — adding the nuance that the vitest CLI help
+string misstates the `sequence.hooks` default as "parallel" while
+the runtime resolves "stack"
+(coverage.DM_a_rWm.js:479, the value this entry cites) — re-ran the
+full suite green in `--reporter=default` (97/97 files, 2725/2725
+tests, 0 `[Vue warn]` lines) and independently reproduced all three
+mutations (M-A and M-C red in BOTH reporter modes, M-B red) plus
+both recorded boundaries (the all-skipped import-time escape at exit
+0; the tail-hook warning caught under the default stack order and
+escaping under `--sequence.hooks=list`), and confirmed the diff
+adds only `setupFiles` (D-421 untouched; the matrix specs absent).
+The residual risks are judged, not findings: the two recorded
+boundaries stay records per the D-421 posture; the first-argument
+matcher covers every installed Vue channel (all emit the string
+first) and is re-derived on upgrade together with the citations.
+The review phase is complete (two rounds, two models).
+
 ### D-434 — T-499: the six pre-D-397 logger docs still carrying the old single-path no-database form now carry the D-397 two-path sentence (D-424's form ruling applied to its own named follow-up set), and scan_start_failed's class list distinguishes the SEC-003 refusal from the availability class — 2026-12-02
 
 Problem: D-424's form ruling recorded the six old-form sites as its

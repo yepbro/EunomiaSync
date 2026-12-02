@@ -81,7 +81,36 @@ afterEach(() => {
 
 describe('useDialogs', () => {
   it('open() outside a provider scope is the wiring bug useAppDialogs exists for', () => {
-    expect(() => useAppDialogs()).toThrow(/outside the App-level dialog provider/)
+    // The bare call IS the wiring bug — but before it throws, the
+    // instance-less inject() inside useAppDialogs() warns through
+    // console.warn directly: no mount exists to hang a warnHandler
+    // off, and runtime-core's warn$1 consults the handler only with a
+    // current instance (D-433). This site filter is the T-443 posture
+    // carried to the console level: it allowlists exactly the pin's
+    // own by-product class and re-emits every other class into the
+    // gate chain (src/test/vue-warn-gate.ts); the saved function is
+    // restored even when the assertion fails.
+    // The saved reference (not a bound copy) is what gets restored:
+    // at this point console.warn is the gate's wrapper (the setup
+    // file ran before this spec), and the finally must put back
+    // exactly that function (round-1 P3-2).
+    const saved = console.warn
+    const siteFilter: typeof saved = (...args) => {
+      const first = args[0]
+      if (
+        typeof first === 'string' &&
+        first.startsWith('[Vue warn]: inject() can only be used inside setup()')
+      ) {
+        return
+      }
+      saved(...args)
+    }
+    console.warn = siteFilter
+    try {
+      expect(() => useAppDialogs()).toThrow(/outside the App-level dialog provider/)
+    } finally {
+      console.warn = saved
+    }
   })
   it('mounts a kind only when opened — a closed window costs nothing', async () => {
     const { wrapper, dialogs } = mountHarness()
