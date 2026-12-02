@@ -19,6 +19,9 @@
 // the notice clears at the next start, and a settle landing after it is
 // dropped — the epoch gate's interleaving pin (T-451). The pure
 // classification behind these pins is table-tested in row-bulk.spec.ts.
+// The WRITER side of the feed (the grid writing the served tokens the
+// start() resolution consumes) is pinned in served-tree.spec.ts and —
+// end to end, the real markup included — in App.spec.ts (T-453).
 //
 // Reachability note: no refusal arm exists in this battery — the flow’s
 // shapes cannot compose a wire refusal (the variant rides only when
@@ -80,22 +83,22 @@ const track = (wrapper: VueWrapper): VueWrapper => {
   return wrapper
 }
 
-/** The flow harness: App.vue’s posture minus the shell — the ui owner
- *  rides in as the dependency (the T-153/T-155 idiom) and the flow’s
- *  surface is exposed for the arms' drivers. */
+/** The flow harness: App.vue's posture minus the shell — the ui owner
+ *  rides in as the dependency (the T-153/T-155 idiom) and the flow's
+ *  surface is exposed for the arms' drivers. The notice's RENDERED
+ *  markup left with T-453: the real app became drivable in tests (the
+ *  served tokens feed the flow), so the status-line pin lives in
+ *  App.spec.ts over App.vue's own markup — this harness's mirror
+ *  shrank away exactly as its old comment's promise recorded. The
+ *  battery below pins the notice through the flow's ref surface. */
 const FlowHarness = defineComponent({
   setup(_, { expose }) {
     const ui = useMatrixUi()
     const flow = useBulkAssignFlow({ ui })
     expose({ ui, flow })
-    return { flow, notice: flow.notice }
+    return {}
   },
-  // The notice line mirrors App.vue's rendered markup (round-1 P3-3):
-  // the real app's copy is unreachable in tests until T-212 feeds the
-  // served world (the flow is inert over the seed), so this harness
-  // carries the same one-line shape; when the conversion card wires the
-  // real app, this mirror and its follow-up note shrink away.
-  template: '<div><p v-if="notice" role="status" class="add-warning">{{ notice }}</p></div>',
+  template: '<div></div>',
 })
 
 const mountFlow = (): { wrapper: VueWrapper; ui: MatrixUi; flow: BulkAssignFlow } => {
@@ -789,35 +792,6 @@ describe('the already-assigned notice (S6’s Alt, D-347 reading 8)', () => {
     expect(spy).not.toHaveBeenCalled()
     const firstName = useProjectsStore().byId.get(first)?.name
     expect(flow.notice.value).toBe(`Already assigned (left unchanged): ${firstName}`)
-  })
-
-  it('the notice renders as a status line and disappears at the next start (round-1 P3-3)', async () => {
-    resetMockState(TINY_PROFILE)
-    const store = useLibraryStore()
-    const first = projectIdOf(0)
-    const second = projectIdOf(1)
-    const row = instructionRows()[0]!
-    seedAssignment(first, row.id, {
-      kind: 'variant',
-      value: row.variants.find((v) => v.isMain)!.id,
-    })
-    await Promise.all([store.load(), useProjectsStore().load()])
-    const { ui, flow, wrapper } = mountFlow()
-    ui.selectedRowIds.value = new Set([row.id])
-
-    expect(wrapper.find('p[role="status"]').exists()).toBe(false)
-    await applySelection(flow, [first, second])
-    await settleUntil(() => flow.notice.value !== null)
-
-    const line = wrapper.find('p[role="status"]')
-    expect(line.exists()).toBe(true)
-    expect(line.text()).toBe(flow.notice.value)
-    expect(flow.notice.value).toContain('Already assigned')
-
-    ui.selectedRowIds.value = new Set([row.id])
-    flow.start()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('p[role="status"]').exists()).toBe(false)
   })
 
   it('the notice clears at the next start', async () => {

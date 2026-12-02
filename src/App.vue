@@ -208,10 +208,12 @@ const {
 // `bulk-assign`, this component owns the flow through the composable
 // (the useScanFlow posture) — the multi-select window, the shared
 // 10+ confirmation and the S6 "already assigned" notice render here.
-// The flow is the SERVED seam's (D-347 reading 4): with the selection
-// unresolved in the library store (the selection's name tokens) the
-// entry stays inert — nothing opens, nothing sends; the real-data
-// wiring is the matrix conversion card's (number pending, D-399). The
+// The flow is the SERVED seam's (D-347 reading 4), and the seam is FED
+// since T-453/D-428: the selection tokens are the served DB-002 ids
+// (ui.ts's selectionToken — the grid writes them), each resolves
+// through the library store's byId, and the flow is live in the real
+// app; the seed demo world's name tokens resolve to nothing and the
+// entry stays inert there — nothing opens, nothing sends. The
 // toolbar's chip counts the ui
 // owner's whole selection set (reading 1's two display domains: the
 // chip speaks for the set, the grid's select-all for the visible

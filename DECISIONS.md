@@ -68358,6 +68358,232 @@ audit, report `.opencode/review-r1.md`). Disposition:
   falsifies. The full check chain was re-run green on the amended
   tree.
 
+### D-428 — T-453: the bulk flow's served-ids wiring — the selection set converts to the id-first token (`selectionToken`), the identity note states both sets' actual identity, and the S4/S6 smoke pending re-trues — 2026-12-02
+
+**The obligation** (the triage commitment folded into the card, from
+T-444's follow-up): the identity note in `src/stores/matrix/ui.ts`
+described both session sets with one half-outdated story — the collapse
+set had moved to the DB-002 id (tree.ts:242 `collapseToken = row.id ??
+row.name`, live since T-444/D-403), the selection set was still on
+names (MatrixGrid's writers and readers keyed `entry.row.name`;
+`reconcileSelectedTokens` intersected by `row.name`) — so the note's
+"the id once the conversion card serves id-keyed view-models, the name
+until then" described a boundary that no longer existed for one of the
+two sets it governed.
+
+**Readings (rule 1 — the actual forms verified by code before the
+ruling; the card's line numbers had drifted, the sites were localized
+by grep):**
+
+1. **The flow's side was already id-shaped.** `useBulkAssignFlow.start()`
+   resolves every selected token through the library store's `byId`
+   (keyed by the served row id — store.ts:213) and refuses the whole
+   start on one unresolved token (the all-or-nothing guard, D-347
+   reading 4); `planOf()` sends the same tokens as the instruction ids.
+   The battery already ran the live flow over the mock IPC's served
+   ids — the REAL app stayed inert only because the grid fed names.
+2. **The grid's side was still name-shaped.** Every selection write
+   and read in MatrixGrid.vue keyed `entry.row.name`: the row checkbox's
+   `:selected`/`@toggle-select` (the template), the select-all's
+   checked/indeterminate derivations and its wholesale replacement, and
+   the Shift+↑/↓ range walk. The seed rows carry no `id`, so the names
+   WERE correct tokens in the demo world — the vocabulary, not the
+   sites, was the gap.
+3. **The reconcile watch keyed names too** (`reconcileSelectedTokens`
+   ui.ts:103) — after any one-sided conversion it would have dropped a
+   live selection wholesale (every id failing the name-set match), so
+   the conversion MUST move both the writers and the hygiene in one
+   change.
+4. **The collapse precedent settles the law's shape** (D-403 reading
+   5): one id-first token derivation per set — the served id when the
+   row carries one, the display name otherwise — each serving world
+   internally consistent, no migration. D-403 explicitly left the
+   selection set out of its own scope ("its conversion is the
+   cell/column family's; D-347's posture") — this card is that
+   conversion's card for the selection set.
+
+**The ruling:** the selection set adopts the collapse twin's law. The
+derivation is ONE exported function, `selectionToken` in ui.ts — the
+identity note's own module — (`row.id ?? row.name`, typed to the row's
+structural shape), consumed by every selection writer and reader: the
+grid's checkbox/select-all/range sites, App.vue's reconcile bridge,
+and — through the tokens it now receives — the bulk flow's byId seam.
+Readings taken on the home:
+
+- ui.ts over tree.ts: the grid already imports the ui store (the
+  import direction stays downward — components import stores, never
+  the reverse for values), the reconcile that keys on the derivation
+  lives in ui.ts, and the identity note it implements sits there;
+  tree.ts's `collapseToken` stays the collapse twin at its D-403
+  recorded home with the law cross-referenced in both doc comments.
+  A shared store→component value import (the alternative) would have
+  inverted the house's direction for a one-line law.
+- The FOCUS domain deliberately does NOT convert: `focusedCell` /
+  `anchorRow` stay grid-local NAME tokens (D-329 reading 1 — their
+  truth is the DOM, nothing outside the grid consumes them). The
+  range walk's ANCHOR is a name; the RANGE it writes is tokens. The
+  grid's header comment now states the two domains explicitly.
+
+**Implementation (as landed):** ui.ts gains `selectionToken` + the
+rewritten identity note (below); `reconcileSelectedTokens` keys the
+served set through it (rows typed `{ kind; name; id? }` — App.vue's
+`MatrixRow[]` feed stays assignable); MatrixGrid.vue converts the five
+selection sites and re-trues the selection/focus comments; App.vue's
+bulk-flow comment re-trues (the D-403 reading-7 remaining-conversion
+mention: the flow's real-data wiring is THIS card's); the flow's
+served-seam comments re-true (fed since T-453; the seed demo's world
+stays inert — its name tokens resolve to nothing, the recorded
+posture). No behavior change in the flow itself: the seam's guard,
+the epoch gate, the fire-time derivation and the notice arms are
+untouched.
+
+**The identity note, after the ruling** (ui.ts — the obligation's
+deliverable): BOTH sets key on the id-first row token — collapse
+through tree.ts's `collapseToken` (live since T-444/D-403), selection
+through `selectionToken` (live since T-453/D-428); the live world's
+tokens are the served DB-002 ids, the seed demo's are names; the
+session sets never migrate (D-316), the persisted collapse list's
+meaning changed with T-444 (D-394: stored name tokens are inert), and
+the selection set is session-only (D-14) so its conversion needed no
+migration either.
+
+**Tests** (component batteries over the served fixtures):
+
+- served-tree.spec.ts — the selection twin of its D-394 collapse pin:
+  the checkbox writes the served id (never the name), the checked fact
+  renders from the id (a name in the set checks no row), select-all
+  replaces with the visible rows' ids. The mount helper hoisted to
+  module scope, both grid describes share it.
+- MatrixGrid.spec.ts — the Shift+↓ range over id-carrying rows writes
+  the served ids (the range writer is its own site in
+  `extendRangeSelection`; the kb battery's machinery reused,
+  `mountGrid`'s rows widened to the `MatrixRow` union — the seed
+  fixtures stay assignable, D-403's own posture).
+- ui.spec.ts — the reconcile over served tokens: ids survive, a
+  seed-era name drops, heading ids drop, all-stale answers the honest
+  empty set; the seed-world pins stay (names still tokens there).
+- App.spec.ts — the end-to-end chain over the mock IPC (the card's
+  "flow live: start → answers → notice" oracle): row checkbox → chip →
+  `#bulk-assign-btn` → the dialog's served columns → apply → ONE
+  `assignments_bulk` call carrying `[instruction.id], checkedIds,
+true, null` → the "already assigned" notice rendering in App.vue's
+  REAL markup (the S6 Alt's kept-alternative shape asserted through
+  `cellFor`). Plus the reconcile watch on live data: a store fold
+  removing the selected row's reload drops the token and the chip
+  clears. The dialog's submit-close is replayed in the UA's shape
+  (the AboutDialog.spec posture — happy-dom does not implement dialog
+  form submission). The flow harness's notice mirror shrank away —
+  its own comment's recorded promise ("when the conversion card wires
+  the real app") — the rendered pin moved to the real markup here.
+- Mutations (rule 4): `selectionToken → row.name` reddens 6 pins
+  across ui.spec/served-tree.spec/App.spec (restored green); the
+  grid's template reverted to `entry.row.name` reddens the writer pins
+  and the end-to-end chain — the card's "не подать ids" mutation —
+  (restored green).
+
+**Docs (rule 11):** manual-smoke re-trued — the intro's stale "the
+matrix grid still renders the DEV seed" paragraph now states the
+staged feeding (first column T-444, selection+bulk T-453; cells and
+columns remain the conversion families') and adds S6 to the
+real-IPC-mode list; the §10 keyboard entry's inert-flow clause
+re-trued; **S4**: the false "the matrix column is still seed-fed"
+phrase removed — the pending now names only its true remaining halves
+(the CELLS' served assignment facts — the cell family's card — and
+the real-IPC run); **S6**: the inert-flow pending is GONE — the entry
+states the flow is fed since T-453/D-428, the steps run against the
+running mock-IPC app, and only the real-IPC-mode run remains (the
+S3b/S4 posture). The card's "S4/S6 pending сняты" is satisfied as:
+the pending REASONS this card closes are removed; the remaining
+halves stay stated truthfully — deleting them outright would have
+made the doc lie (rule 11 outranks the card's shorthand).
+
+Check chain (exit codes): lint 0, format:check 0, typecheck 0,
+`pnpm test` 0 (97 files / 2728 tests); frontend-only diff — the Rust
+chain not applicable (no .rs touched).
+
+Follow-ups for the orchestrator: (1) the column conversion family
+(T-452's zone) — the project columns stay seed-fed in DEV; (2) the
+cell conversion family — S4/S5's cell halves still wait their served
+assignment facts; (3) S6's real-IPC-mode run (with the other
+mock-proven surfaces) once the real IPC mode ships its smoke wave.
+
+**Round 1 review (opencode-go/deepseek-v4.1-flash) — dispositions
+(all in the amended commit):**
+
+- P2-1 TAKEN: the select-all header's two derivations
+  (`selectAllChecked`/`selectAllIndeterminate`) had no served-world
+  pin — the reviewer's mutation (reverting only those readers)
+  survived the whole suite. The served-tree select-all test now pins
+  the header's unchecked+indeterminate on a partial id set, checked on
+  the full set, both false on the clear (verified: the mutation
+  reddens the new pin).
+- P2-2 TAKEN: S6 was over-cleared — "the steps below run against the
+  running mock-IPC app" ignored that the Prepare needs a
+  custom-text project (the cell family's inert entry) and the dialog's
+  options ride the store while the rendered columns stay seed-fed.
+  Re-worded honestly: the chain is live and mock-IPC-proven; the
+  scenario's Prepare and its cell-side pass lines wait the cell and
+  column families; the real-IPC run stays pending; S6 named in the
+  intro's waiting list.
+- P2-3 TAKEN (the anchor half): duplicate display names are reachable
+  in the live world (LIB-002's visible-scoped uniqueness; no DDL
+  unique index), and a name-keyed anchor would re-anchor the Shift
+  range at the FIRST name-twin — a span the user did not click, now
+  send-relevant. The ANCHOR converts to the token domain
+  (`anchorRow` stores/compares `selectionToken`; every anchor write
+  site holds the real row — the clicked row in onGridClick, the
+  position-resolved row in the lazy resolve), pinned by a
+  duplicate-name twin test in the kb battery. The roving FOCUS stays
+  the D-329 name domain deliberately: its twin ambiguity is
+  grid-local (which twin's ring shows among identical names), NOT
+  send-relevant — the span positions derive from indexes, so a
+  keyboard-only walk follows the ring the user sees; the
+  focus-domain conversion would drag the cell family's files
+  (MatrixCell's focus comparisons) into this card's zone. Recorded
+  here as the reading; the focus-twin nuance rides the cell family's
+  conversion if it ever matters.
+- P3-1 TAKEN: `selectionToken`'s JSDoc misstated the call graph (no
+  watch in ui.ts; App.vue calls `reconcileSelectedTokens`, not the
+  token) — reworded.
+- P3-2 TAKEN: S4's inserted clause claimed "this scenario's own
+  selection gestures are live" — the scenario's steps are cell picks;
+  reworded (the bulk flow that can stage the scenario's assignments
+  is live).
+- P3-3 TAKEN: the removed harness mirror also pinned the notice
+  clearing IN MARKUP; the App e2e test now restarts the flow after
+  the notice assertions and pins the status line's absence.
+- P3-4 TAKEN: the smoke summary's frozen date bumped to 2026-12-02.
+- The audit's count correction: the `selectionToken → row.name`
+  mutation reddens SEVEN pins across the four spec files (2 ui.spec,
+  3 served-tree, 1 App e2e, 1 MatrixGrid range) — the body above
+  recorded 6 over three files (the run's scope); the range pin is
+  part of the set.
+
+**Round 2 review (opencode-go/hy4-flash) — disposition (in the
+amended commit):**
+
+- P2-1 TAKEN — a NEW argument, not a round-1 re-report: the anchor fix
+  covered only the checkbox-click arm; the KEYBOARD arm still resolved
+  its FROM position by name, so a Shift+↓ from a focused twin's cell
+  spanned from the FIRST name-match and the lazy anchor inherited the
+  wrong twin — send-relevant now. FIXED beyond the reviewer's one-line
+  proposal: the landFocusOnCell loop itself re-resolves by name and
+  yanks DOM focus (the adoption's token with it) to the first twin —
+  so the fix adds `focusedRowToken` (written by onGridFocusin and the
+  walk, compared in the adoption's skip guard — twins share the name
+  but not the token) and resolves the walk's FROM position AND the
+  land's row through it (a stale token falls back to the ring's name
+  resolution). Pinned by the no-click twin pin (focus twin-b's cell,
+  Shift+↓ → the span twin-b..tail, never twin-a); the round-1 twin pin
+  re-trued (the span now advances past the clicked twin). Mutation:
+  severing the token path reddens both twin pins (restored green).
+  The RING stays the name domain (D-329) — with duplicate names the
+  tabindex=0 fact itself is ambiguous in the render (both twins
+  match the name comparison; a pre-existing rendering nuance, the
+  grid's row `:key` included) — recorded, NOT silently claimed
+  "not send-relevant" any more: the send-relevant half (anchor,
+  fromRow, land) is token-keyed as of this fix.
+
 ### D-429 — T-492: the kill battery's sixth row parks on the rename→verify window (D-411's point gets its crash test), and new pause points now require positional window pins — 2026-12-02
 
 **Source.** Card T-492 (the kill-battery extension of NFR-024;

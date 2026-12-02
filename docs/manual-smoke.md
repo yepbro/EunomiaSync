@@ -650,11 +650,10 @@ unavailable project, and one hidden instruction (Show hidden off).
 4. Shift+Down over a few rows: the keyboard range writes the owner's
    row selection (`selectedRowIds`) — SINCE T-183 the row checkboxes,
    the header select-all and the toolbar chip render it, so the range
-   is visible as it extends; the checkbox state itself stays
-   component-battery territory until the real-data matrix lands
-   (T-212), because the seed world's rows carry no served ids and the
-   bulk flow behind the chip stays inert by the recorded seam
-   (D-347 reading 4). A plain arrow keeps the selection; clicking any
+   is visible as it extends; the tokens are the served ids since
+   T-453 (D-428) and the bulk flow behind the chip resolves them —
+   the S6 run exercises the whole chain. A plain arrow keeps the
+   selection; clicking any
    checkbox re-anchors the next range at the clicked row.
 5. Enter on an assigned cell opens the variant picker; Escape returns
    the focus to the cell's checkbox (the ring stays on the same
@@ -952,7 +951,7 @@ states, never new claims.
 
 **Pending surfaces.** The entries are written against the spec's
 surfaces (§7, §8, §11). The summary below is the state as of
-2026-12-01; each entry's own Landed/Pending line is the finer
+2026-12-02; each entry's own Landed/Pending line is the finer
 per-surface truth, and the summary follows it sentence for sentence.
 The main-window surfaces have landed window by window
 since this section was first written: the "+ Add project" flow and
@@ -971,11 +970,15 @@ menu's bulk pair (T-184), the bulk-assign selection and dialog
 backup-failure error alert and the §9.4 close-confirmation dialog
 with the macOS Quit surgery (T-203, T-204, T-205, T-402).
 
-A landed window is not a finished scenario: the matrix grid still
-renders the DEV seed — the store-adoption card (T-212) feeds it the
-served tree — so the grid-visible halves of S1/S2, the row-fed
-flows of S3/S3a and the real-data runs of S4–S6 wait fed-side until
-then. The other pending halves their entries name: the settings
+A landed window is not a finished scenario: the matrix's feeding has
+landed in stages — the first column rides the served tree since
+T-444 (D-403) and the row selection with the toolbar's bulk flow ride
+the served tokens since T-453 (D-428) — while the CELLS still render
+the honest none-composition and the project columns stay seed-fed in
+DEV (the cell and column conversion families), so S4/S5's cell halves,
+S6's custom-text Prepare and the grid-visible halves of S1/S2 wait
+those families' cards. The
+other pending halves their entries name: the settings
 read surface behind the column-header pencil (S1), the editor's
 plain-library shell entry (S3) and the drag card (S3a), the
 state://dirty event wiring for the live follow between reads (S9 —
@@ -984,7 +987,7 @@ seams wired with T-455), the post-run
 summary opening (S7/S10), a mid-run
 Cancel control and the per-column state icons (S7), and the
 real-IPC-mode runs for the surfaces proven so far over the real
-mock IPC (S3b/S4). Each entry below names its surfaces and their
+mock IPC (S3b/S4/S6). Each entry below names its surfaces and their
 state in its own line — the Landed note lists the live halves, the
 Pending line names what keeps the remaining steps unexercisable;
 where such a line names a spec §16 milestone, it names the entry's
@@ -1380,10 +1383,15 @@ the main variant (LIB-023's successor move). Component tests pin all
 of it over the real mock IPC backend. The editor's variant list landed
 earlier (T-194: the delete confirmation with the affected-projects
 count live); the variant commands and the `assignment_set` backend are
-registered (T-329/T-331). Pending: the matrix column is still seed-fed
-— the conversion card (T-212) must map the served assignment facts
-into the grid's cells before the steps below are executable against
-the real app, and the real IPC mode has not shipped this surface's
+registered (T-329/T-331). Since T-453 (D-428) the row-selection and
+bulk-assignment surfaces run on the served ids — the bulk flow that
+can stage this scenario's assignments over the served rows is live.
+Pending: the matrix CELLS still render
+the honest none-composition (D-403 reading 4) — the cell conversion
+family must map the served assignment facts into the grid's cells
+before the steps below (the per-cell variant picks) are executable
+against the real app — and the
+real IPC mode has not shipped this surface's
 run; the mock-mode component tests prove the UI contract, not the Rust
 commands' live behavior.
 
@@ -1495,13 +1503,22 @@ The selection and dialog surfaces landed (T-183/D-347): the row
 checkboxes, the header select-all (indeterminate on a partial
 selection), the "N rows selected" chip and the "Assign to projects…"
 dialog are live and pinned by the component battery over the REAL mock
-IPC (`useBulkAssignFlow.spec.ts`). The manual run below still waits
-with the real-data matrix wave (T-212's feeding): the seed world's rows
-carry no served ids, so the flow behind the chip stays inert by the
-recorded seam (D-347 reading 4) — exactly the S5 posture above.
+IPC (`useBulkAssignFlow.spec.ts`). SINCE T-453 (D-428) the flow behind
+the chip is FED: the rows carry the served ids (the grid's
+selectionToken writes) and the flow's served seam resolves them — the
+selection → dialog → send → notice chain is live and mock-IPC-proven
+end to end in `App.spec.ts` (the real shell's markup included).
 
 `assignments_bulk` (T-331) is registered and applies the whole
-row/column product in one transaction.
+row/column product in one transaction. Pending: the scenario as
+written below is not yet executable — the Prepare needs project 3
+carrying per-project custom text, and the custom flow's cell entry is
+inert until the cell conversion family wires the served id pair (the
+S4 posture; the dialog's project options also ride the projects store
+while the rendered columns stay seed-fed in DEV — the column family's
+card) — and the real-IPC-mode run (the intro's real-IPC-mode half —
+the surfaces above are proven over the mock IPC, not yet against the
+Rust commands).
 
 **Prepare.** Three projects: project 1 assigned (Main); project 2
 carrying a different variant of the same instruction (S4's setup

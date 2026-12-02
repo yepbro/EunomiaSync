@@ -7,6 +7,7 @@ import { mockState, resetMockState } from './ipc/mock/state'
 import { FIXTURE_PROFILE_S } from './ipc/fixtures/generator'
 import { mockAppError } from './ipc/mock/errors'
 import { useProjectsStore } from './stores/projects/store'
+import { useLibraryStore } from './stores/library/store'
 import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
 import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
 
@@ -149,6 +150,159 @@ describe('App (the main-window shell, T-363)', () => {
     expect(button.attributes('hidden')).toBeUndefined()
     // Unchecking clears the chip back (the controlled round trip).
     await box.setValue(false)
+    expect(wrapper.find('.selected-chip').attributes('hidden')).toBeDefined()
+    expect(wrapper.find('#bulk-assign-btn').attributes('hidden')).toBeDefined()
+  })
+
+  it('the served selection drives the bulk flow end to end — checkbox, chip, dialog, send, notice (T-453)', async () => {
+    // Two variants per instruction: the S6 Alt's kept-shape oracle
+    // needs an ALTERNATIVE to seed with (Set S's single variant would
+    // make the seeded pair indistinguishable from a main assignment).
+    resetMockState({ ...FIXTURE_PROFILE_S, variantsPerInstruction: 2 })
+    // The S6 Alt's world: one clean instruction (no pre-seeded pair in
+    // ANY active project — the fixture's own six assignments touch
+    // other rows) already holds its main variant in the FIRST active
+    // project. The seed precedes the mount so the read folds the
+    // stored pair.
+    const state = mockState()
+    const seeded = new Set(state.assignments.map((a) => `${a.projectId}:${a.instructionId}`))
+    const activeProjects = state.projects
+      .filter((project) => project.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    const instruction = state.library.find(
+      (row): row is Extract<typeof row, { kind: 'instruction' }> =>
+        row.kind === 'instruction' &&
+        row.state === 'active' &&
+        activeProjects.every((project) => !seeded.has(`${project.id}:${row.id}`)),
+    )
+    if (instruction === undefined) throw new Error('the world has no clean active instruction')
+    // The seeded pair carries the ALTERNATIVE variant (the S6 Alt's
+    // "a different variant is not replaced" — a main-variant pair is
+    // indistinguishable from a plain main assignment in the store's
+    // view-model, so it would not pin the kept-shape oracle).
+    const alternative = instruction.variants.find(
+      (variant) => !variant.isMain && variant.state === 'active',
+    )
+    if (alternative === undefined) throw new Error('the instruction has no active alternative')
+    const firstProject = activeProjects[0]!
+    const STAMP = '2026-11-30T00:00:00.000Z'
+    state.assignments.push({
+      projectId: firstProject.id,
+      instructionId: instruction.id,
+      target: { kind: 'variant', value: alternative.id },
+      createdAt: STAMP,
+      updatedAt: STAMP,
+    })
+
+    // The app's own pinia (the T-177 posture): the test's store handles
+    // are the mounted shell's stores.
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = await mountApp({ attach: true, pinia })
+    const store = useLibraryStore()
+    // The call-through spy (the flow battery's posture): the REAL
+    // write runs — the fold and the notice's answer both settle.
+    const spy = vi.spyOn(store, 'assignmentsBulk')
+
+    // 1. The grid's real write path: the row checkbox.
+    const rowNode = wrapper
+      .findAll('[role="row"]')
+      .find((node) => node.text().includes(instruction.title))
+    if (rowNode === undefined) throw new Error('the served grid rendered no row for the target')
+    await rowNode.get('input.row-sel').setValue(true)
+    expect(wrapper.find('.selected-chip').text()).toBe('1 row selected')
+
+    // 2. The chip's button opens the flow's window over the served
+    //    columns — the served seam RESOLVED the token (a name-token
+    //    regression leaves this dialog unopened and the test red).
+    await wrapper.find('#bulk-assign-btn').trigger('click')
+    await flushPromises()
+    const projectBoxes = wrapper.findAll('.bulk-projects input[type="checkbox"]')
+    // Three projects minus the archived one — the active columns.
+    expect(projectBoxes).toHaveLength(activeProjects.length)
+    const checkedIds: string[] = []
+    for (const box of projectBoxes) {
+      await box.setValue(true)
+      checkedIds.push((box.element as HTMLInputElement).value)
+    }
+
+    // 3. The apply: the flow derives at fire time and sends ONE
+    //    transaction below the threshold. happy-dom does not implement
+    //    dialog form submission (the BaseModal.spec header), so the
+    //    Chromium submit-close is replayed — the UA shape every native
+    //    dialog spec uses (AboutDialog.spec's posture): the typed
+    //    result is exercised, not assumed from the markup.
+    const apply = wrapper.get('.modal-actions button.btn-primary')
+    expect(apply.attributes('value')).toBe('apply')
+    const dialogEl = apply.element.closest('dialog')
+    if (!(dialogEl instanceof HTMLDialogElement)) throw new Error('no dialog element')
+    dialogEl.returnValue = 'apply'
+    dialogEl.open = false
+    dialogEl.dispatchEvent(new Event('close'))
+    // The drain (the sync predicate — the flow's send fires from a
+    // pre-flush watcher, so at least one flush must always run).
+    for (let i = 0; i < 50 && spy.mock.calls.length === 0; i += 1) await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(1)
+    // The whole selection rides: the row id (the served vocabulary) ×
+    // the checked columns in their order, enabled, the wire's null.
+    expect(spy.mock.calls[0]).toEqual([[instruction.id], checkedIds, true, null])
+
+    // 4. The S6 Alt notice renders in the REAL markup: the variant
+    //    pair's project named, the role=status line under the shell.
+    for (let i = 0; i < 50; i += 1) {
+      if (wrapper.find('p[role="status"]').exists()) break
+      await flushPromises()
+    }
+    const line = wrapper.find('p[role="status"]')
+    expect(line.exists()).toBe(true)
+    const firstName = useProjectsStore().byId.get(checkedIds[0]!)!.name
+    expect(line.text()).toContain('Already assigned')
+    expect(line.text()).toContain(firstName)
+    // The variant was not replaced (S6's Alt): the seeded cell keeps
+    // the alternative variant's exact stored shape.
+    expect(store.cellFor(instruction.id, firstProject.id)).toEqual({
+      state: 'variant',
+      variantId: alternative.id,
+      isEmpty: false,
+    })
+
+    // The next start clears the notice IN THE MARKUP (the round-1
+    // P3-3 pin — the removed harness mirror's third fact): the
+    // selection survives the apply, so the restart is drivable here.
+    await wrapper.find('#bulk-assign-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('p[role="status"]').exists()).toBe(false)
+  })
+
+  it('the reconcile watch drops a selected token when a store fold removes the row (T-453: live data)', async () => {
+    resetMockState(FIXTURE_PROFILE_S)
+    const state = mockState()
+    const victim = state.library.find(
+      (row): row is Extract<typeof row, { kind: 'instruction' }> =>
+        row.kind === 'instruction' && row.state === 'active',
+    )
+    if (victim === undefined) throw new Error('the world has no active instruction')
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = await mountApp({ attach: true, pinia })
+    const store = useLibraryStore()
+    const rowNode = wrapper
+      .findAll('[role="row"]')
+      .find((node) => node.text().includes(victim.title))
+    if (rowNode === undefined) throw new Error('the served grid rendered no row for the victim')
+    await rowNode.get('input.row-sel').setValue(true)
+    expect(wrapper.find('.selected-chip').text()).toBe('1 row selected')
+
+    // The fold: the row leaves the served world (the delete's next
+    // read posture) and the store reloads — App.vue's watch must drop
+    // the stale token (a stale chip is a lie, D-347 reading 9).
+    state.library = state.library.filter((row) => row !== victim)
+    await store.load()
+    for (let i = 0; i < 50; i += 1) {
+      if (wrapper.find('.selected-chip').attributes('hidden') !== undefined) break
+      await flushPromises()
+    }
     expect(wrapper.find('.selected-chip').attributes('hidden')).toBeDefined()
     expect(wrapper.find('#bulk-assign-btn').attributes('hidden')).toBeDefined()
   })

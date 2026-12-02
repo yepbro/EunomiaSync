@@ -113,7 +113,19 @@
 // clicks as a wholesale replacement — unchecked → the visible ids,
 // checked or indeterminate → the empty set (reading 2; the DOM's own
 // indeterminate-click flips `checked` to true, which IS the
-// resolve-partial-to-all arm). Escape-from-select is the
+// resolve-partial-to-all arm). SINCE T-453/D-428 every selection
+// write and read keys on ui.ts's selectionToken — the served DB-002
+// id in the live world, the seed demo's name in its own (the
+// collapseToken twin) — so the bulk flow's served seam resolves the
+// tokens through the library store's byId. The send-relevant half of
+// the keyboard walk is token-keyed too: the range ANCHOR and the
+// focused ROW's token (below) resolve the true row even among
+// duplicate display names (the round-1 P2-3 / round-2 P2-1
+// readings), while the RING itself (focusedCell, D-329) stays the
+// grid-local NAME domain — its truth is the DOM, nothing outside the
+// grid consumes it, and among identical names it may land on either
+// twin (a recorded nuance, not a send fact).
+// Escape-from-select is the
 // CELL's arm (MatrixCell, D-329 reading 8); Enter/Space remain the
 // landed cell rules (T-172/D-314); the select's and the buttons'
 // keys stay native (D-318 reading 1).
@@ -172,7 +184,7 @@ import type { AppErrorWire } from '../../ipc'
 import type { Project } from '../../stores/projects/types'
 import type { GridColumn } from './MatrixInstructionRow.vue'
 import { matrixActionsKey } from '../../stores/matrix/actions'
-import { injectMatrixUi } from '../../stores/matrix/ui'
+import { injectMatrixUi, selectionToken } from '../../stores/matrix/ui'
 import { useDialog } from '../ui/useDialog'
 
 const props = defineProps<{
@@ -502,12 +514,30 @@ const gridHeight = computed(() => totalHeight(visibleRows.value.length))
 // --- nothing outside the grid consumes them — the RANGE itself is
 // --- the owner's existing selectedRowIds (§7.4), written wholesale.
 
-/** The roving focus's identity: the row and column NAME tokens (the
- *  serving layer's own identity — ui.ts's identity note). */
+/** The roving focus's identity: the row and column NAME tokens — the
+ *  grid-local focus domain (D-329 reading 1), deliberately NOT the
+ *  sets' selectionToken/collapseToken vocabulary (ui.ts's identity
+ *  note): nothing outside the grid consumes these. */
 const focusedCell = ref<{ readonly row: string; readonly column: string } | null>(null)
 
-/** The Shift+↑/↓ range anchor: the anchor ROW's name; null = unset. */
+/** The Shift+↑/↓ range anchor: the anchor ROW's selectionToken (the
+ *  sets' vocabulary — it decides which rows the bulk flow can
+ *  receive, the round-1 P2-3 reading); null = unset. */
 const anchorRow = ref<string | null>(null)
+
+/**
+ * The focused ROW's selectionToken — the send-relevant half of the
+ * focus identity (the round-2 P2-1 reading). The roving RING stays
+ * the name domain above (D-329: its truth is the DOM, and among
+ * duplicate display names it may land on either twin — a grid-local
+ * nuance); but the range walk's FROM position must resolve the TRUE
+ * focused row, because the span it derives feeds the bulk flow's
+ * sends. Written wherever the grid holds the real row (the focusin
+ * adoption's aria-indexed row, this walk's own moved-to row); a stale
+ * token (the row filtered away) falls back to the name resolution —
+ * the same fallback resolvedFocus's ring already takes.
+ */
+const focusedRowToken = ref<string | null>(null)
 
 /**
  * The visible instruction rows with their position in the walk — the
@@ -590,6 +620,14 @@ const focusFact = computed<{ readonly row: string; readonly column: string }>(()
  * into the owner's selectedRowIds (a NEW Set — the owner's
  * replacement rule, never a mutation). The anchor resolves lazily:
  * unset or filtered away — the pre-move focus row (the demo's law).
+ * The ANCHOR rides the sets' token vocabulary (T-453/D-428; the
+ * round-1 P2-3 reading — it decides which rows the bulk flow can
+ * receive, so a duplicate display name must not re-anchor the span at
+ * the wrong twin: the anchor is compared and stored through
+ * selectionToken, and every write site holds the real row, never a
+ * looked-up name). The FOCUS stays the grid-local NAME domain
+ * (D-329 reading 1); the span positions derive from indexes, so the
+ * keyboard-only walk follows the ring the user sees.
  */
 const extendRangeSelection = (
   rows: readonly { readonly row: MatrixInstructionTree; readonly at: number }[],
@@ -597,27 +635,31 @@ const extendRangeSelection = (
   toRow: number,
 ): void => {
   let anchor = anchorRow.value
-  if (anchor === null || !rows.some((entry) => entry.row.name === anchor)) {
-    anchor = rows[fromRow]!.row.name
+  if (anchor === null || !rows.some((entry) => selectionToken(entry.row) === anchor)) {
+    anchor = selectionToken(rows[fromRow]!.row)
     anchorRow.value = anchor
   }
-  const anchorIndex = rows.findIndex((entry) => entry.row.name === anchor)
+  const anchorIndex = rows.findIndex((entry) => selectionToken(entry.row) === anchor)
   const from = Math.min(anchorIndex, toRow)
   const to = Math.max(anchorIndex, toRow)
   const range: string[] = []
-  for (let i = from; i <= to; i += 1) range.push(rows[i]!.row.name)
+  for (let i = from; i <= to; i += 1) range.push(selectionToken(rows[i]!.row))
   ui.selectedRowIds.value = new Set(range)
 }
 
 // --- ROW SELECTION (T-183, §7.4, D-347 readings 1–2): the per-row
 // --- toggles and the header's select-all, all writes WHOLESALE (a new
-// --- Set — the ui owner's replacement rule).
+// --- Set — the ui owner's replacement rule). The tokens are
+// --- selectionToken's (T-453/D-428): served ids in the live world,
+// --- seed names in the demo.
 
 /**
  * One row checkbox's toggle: the token joins or leaves the set —
  * built as a NEW set each write (never mutated in place). Rows
  * filtered away are untouched (reading 1: the selection persists
  * across search/filter/collapse; only the user's gestures clear).
+ * The token is the caller's selectionToken derivation (the template
+ * passes it) — the sets' vocabulary, T-453/D-428.
  */
 const onRowSelectToggle = (token: string, selected: boolean): void => {
   const next = new Set(ui.selectedRowIds.value)
@@ -636,7 +678,7 @@ const onRowSelectToggle = (token: string, selected: boolean): void => {
 const selectAllChecked = computed(() => {
   const rows = instructionRows.value
   const selected = ui.selectedRowIds.value
-  return rows.length > 0 && rows.every((entry) => selected.has(entry.row.name))
+  return rows.length > 0 && rows.every((entry) => selected.has(selectionToken(entry.row)))
 })
 
 /** The partial arm: some visible rows selected, not all. */
@@ -644,7 +686,7 @@ const selectAllIndeterminate = computed(() => {
   const rows = instructionRows.value
   if (rows.length === 0) return false
   const selected = ui.selectedRowIds.value
-  const checked = rows.filter((entry) => selected.has(entry.row.name)).length
+  const checked = rows.filter((entry) => selected.has(selectionToken(entry.row))).length
   return checked > 0 && checked < rows.length
 })
 
@@ -660,7 +702,7 @@ const onSelectAllChange = (event: Event): void => {
   const target = event.target
   if (!(target instanceof HTMLInputElement)) return
   ui.selectedRowIds.value = target.checked
-    ? new Set(instructionRows.value.map((entry) => entry.row.name))
+    ? new Set(instructionRows.value.map((entry) => selectionToken(entry.row)))
     : new Set<string>()
 }
 
@@ -681,7 +723,14 @@ const moveFocus = (stepRow: number, stepColumn: number, extend: boolean): void =
   const columns = navigableColumns.value
   const focus = resolvedFocus.value
   if (rows.length === 0 || columns.length === 0 || focus === null) return
-  const fromRow = rows.findIndex((entry) => entry.row.name === focus.row)
+  // The FROM position resolves the TRUE focused row through its token
+  // (the round-2 P2-1 reading: a duplicate display name must not walk
+  // from the first name-match — the span feeds the bulk flow's sends).
+  // A stale token (the row filtered away) falls back to the ring's
+  // name resolution — the same fallback resolvedFocus takes.
+  const token = focusedRowToken.value
+  let fromRow = token !== null ? rows.findIndex((entry) => selectionToken(entry.row) === token) : -1
+  if (fromRow < 0) fromRow = rows.findIndex((entry) => entry.row.name === focus.row)
   const fromColumn = columns.findIndex((entry) => entry.project.name === focus.column)
   if (fromRow < 0 || fromColumn < 0) return
   const toRow = fromRow + stepRow
@@ -690,6 +739,7 @@ const moveFocus = (stepRow: number, stepColumn: number, extend: boolean): void =
   if (toColumn < 0 || toColumn >= columns.length) return
   if (extend) extendRangeSelection(rows, fromRow, toRow)
   focusedCell.value = { row: rows[toRow]!.row.name, column: columns[toColumn]!.project.name }
+  focusedRowToken.value = selectionToken(rows[toRow]!.row)
   if ((rowVirt.value.scrollRect?.height ?? 0) > 0) {
     rowVirt.value.scrollToIndex(rows[toRow]!.at, { align: 'auto' })
   }
@@ -775,10 +825,20 @@ const onGridFocusin = (event: FocusEvent): void => {
   const row = visibleRows.value[Number(rowIndex) - 2]
   const column = visibleProjects.value[Number(colIndex) - 3]
   if (row === undefined || row.kind !== 'instruction' || column === undefined) return
+  // The row's token rides beside the name identity (the round-2 P2-1
+  // reading): duplicate display names share `next` but not the token,
+  // so the skip guard compares both — twin-a → twin-b must write.
+  const nextToken = selectionToken(row)
   const next = { row: row.name, column: column.name }
   const current = focusedCell.value
-  if (current === null || current.row !== next.row || current.column !== next.column) {
+  if (
+    current === null ||
+    current.row !== next.row ||
+    current.column !== next.column ||
+    focusedRowToken.value !== nextToken
+  ) {
     focusedCell.value = next
+    focusedRowToken.value = nextToken
   }
 }
 
@@ -799,7 +859,12 @@ const onGridClick = (event: MouseEvent): void => {
   const rowEl = target.closest('[role="row"]')
   const rowIndex = rowEl === null ? null : rowEl.getAttribute('aria-rowindex')
   const row = rowIndex === null ? undefined : visibleRows.value[Number(rowIndex) - 2]
-  anchorRow.value = row !== undefined && row.kind === 'instruction' ? row.name : null
+  // The clicked row's TOKEN, never its display name (the round-1
+  // P2-3 reading: duplicate names are reachable in the live world —
+  // a name-twin re-anchoring the span at the first twin would select
+  // rows the user did not click, and the bulk flow now sends that
+  // span).
+  anchorRow.value = row !== undefined && row.kind === 'instruction' ? selectionToken(row) : null
 }
 
 /**
@@ -825,7 +890,16 @@ const landFocusOnCell = async (): Promise<void> => {
   if (focus === null) return
   const active = document.activeElement
   if (active !== null && active !== document.body && !scrollerEl.contains(active)) return
-  const rowEntry = instructionRows.value.find((entry) => entry.row.name === focus.row)
+  // The land resolves the TRUE focused row through its token (the
+  // round-2 P2-1 reading): a name resolution among duplicate display
+  // names would yank DOM focus (and the adoption's token with it) to
+  // the first twin. A stale token falls back to the ring's name
+  // resolution.
+  const rowToken = focusedRowToken.value
+  const rowEntry =
+    (rowToken !== null
+      ? instructionRows.value.find((entry) => selectionToken(entry.row) === rowToken)
+      : undefined) ?? instructionRows.value.find((entry) => entry.row.name === focus.row)
   const columnIndex = visibleProjects.value.findIndex((project) => project.name === focus.column)
   if (rowEntry === undefined || columnIndex < 0) return
   const cellEl = scrollerEl.querySelector(
@@ -1180,8 +1254,8 @@ const liveMessage = computed(() => {
           :columns="colWindow"
           :row-assignments="assignments[entry.row.name]"
           :focus-cell="focusFact"
-          :selected="ui.selectedRowIds.value.has(entry.row.name)"
-          @toggle-select="onRowSelectToggle(entry.row.name, $event)"
+          :selected="ui.selectedRowIds.value.has(selectionToken(entry.row))"
+          @toggle-select="onRowSelectToggle(selectionToken(entry.row), $event)"
         />
       </div>
     </div>

@@ -9,14 +9,18 @@
 // derivation and the send are the pure module's (row-bulk.ts) and the
 // store's (`assignmentsBulk`, one call = one transaction, §7.4's AC).
 //
-// THE SERVED SEAM (D-347 reading 4 — the T-184 mirror, D-324 reading
-// 4's unfed-seam posture): `start()` requires EVERY selected token to
-// resolve to a served instruction row (the library store's `byId` —
-// loaded exactly when the matrix is store-fed). In the seed world the
-// tokens are the demo model's names and nothing resolves: the click
-// stays inert — nothing opens, nothing sends. Feeding the real app is
-// T-212's recorded follow-up; the flow's battery pins the live behavior
-// over the REAL mock IPC.
+// THE SERVED SEAM (D-347 reading 4 — the T-184 mirror): `start()`
+// requires EVERY selected token to resolve to a served instruction row
+// (the library store's `byId` — loaded exactly when the matrix is
+// store-fed). SINCE T-453/D-428 the seam is FED: the grid writes the
+// selection tokens through ui.ts's selectionToken (the served DB-002
+// ids in the live app), the resolution succeeds and the flow is live.
+// The seed demo world keeps its own posture: its tokens are the demo
+// model's names, nothing resolves, the click stays inert — nothing
+// opens, nothing sends. The flow's battery pins both worlds over the
+// REAL mock IPC; the rendered notice's pin lives in App.spec.ts (the
+// real markup — the flow harness's mirror shrank away with this
+// wiring, its own comment's recorded promise).
 //
 // THE ARM ORDER (D-347 reading 7): the derivation runs at APPLY time
 // (the dialog's close — fire time, no latch: the then-current facts,
@@ -53,7 +57,8 @@ import { buildRowBulkPlan, type RowBulkPlan } from './row-bulk'
 
 /** The flow's surface (the owner binds the dialogs and the models). */
 export type BulkAssignFlow = {
-  /** The toolbar entry's arm (the unfed seam stays inert). */
+  /** The toolbar entry's arm (the unresolved-token seam stays inert —
+   *  the seed demo's world; the live world's served ids resolve). */
   start(): void
   /** The multi-select window's state (the owner mounts it while open). */
   readonly dialog: Dialog<BulkAssignPayload, BulkAssignResult>
@@ -118,7 +123,10 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
 
   /** The toolbar entry (D-347 reading 4): the served seam's guard, the
    *  payload from the served columns and — for exactly one selected
-   *  row — its main-first variant choices. */
+   *  row — its main-first variant choices. FED since T-453/D-428: the
+   *  grid's selection tokens are the served ids (selectionToken), so
+   *  the resolution below succeeds in the live app; the seed demo's
+   *  name tokens resolve to nothing and the start stays inert there. */
   const start = (): void => {
     flowEpoch += 1
     notice.value = null
@@ -128,8 +136,9 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
     const rows: LibraryInstructionRow[] = []
     for (const token of selected) {
       const row = library.byId.get(token)
-      // The unfed seam (the seed world: the tokens are names, nothing
-      // resolves) — the click stays inert, nothing opens, nothing sends.
+      // The unresolved-token arm (the seed world: the tokens are
+      // names, nothing resolves) — the click stays inert, nothing
+      // opens, nothing sends.
       if (row === undefined || row.kind !== 'instruction') return
       rows.push(row)
     }

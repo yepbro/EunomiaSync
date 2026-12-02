@@ -16,8 +16,9 @@
 // checkbox writes `showHidden`; the grid's hidden gate consumes it).
 // SINCE T-183/D-347 the row-selection set is live too: the grid's row
 // checkboxes and select-all write `selectedRowIds`, the toolbar chip
-// counts it, and the shell's bulk flow (useBulkAssignFlow) consumes
-// it behind the served seam.
+// counts it, and the shell's bulk flow (useBulkAssignFlow) consumes it
+// — the served seam resolved by the tokens since T-453/D-428 (the
+// identity note below).
 //
 // SINCE T-430/D-394 the COLLAPSE set persists between launches —
 // UI-004's second half: App.vue's one-line bridge
@@ -27,17 +28,24 @@
 // session view state (D-14: the filters survive the window's re-open
 // in a session, never a launch).
 //
-// Identity: the sets hold the serving layer's row identity token —
-// the DB-002 row id once the matrix conversion card serves the store's
-// id-keyed view-models (the end state, D-112's posture), the demo data
-// model's own key (the name — the seed AssignmentMatrix's key) until
-// then. The writers and readers always face the SAME serving layer
-// (App.vue's single source), so the tokens cannot mix worlds; the
-// session sets never migrate (D-316), and the persisted collapse list
-// carries the same vocabulary with no migration either — the
-// serving-world conversion card owns the meaning change of the stored
-// tokens (D-394). Sets are replaced wholesale (a new Set), never
-// mutated in place, so the reactivity edges stay obvious.
+// Identity (the T-453 ruling, D-428): BOTH sets key on the id-first
+// row token — the served DB-002 id when the row carries one (the live
+// world: every mapped row does, D-403 reading 5), the seed demo's
+// display name otherwise. The collapse set derives through tree.ts's
+// collapseToken (live since T-444/D-403 — MatrixHeadingRow's caret and
+// the grid's collapse walk); the selection set derives through
+// selectionToken BELOW (live since T-453 — the grid's checkbox,
+// select-all and Shift-range writers and readers, the App.vue
+// reconcile watch, and the bulk flow's served seam resolving each
+// token through the library store's byId). The writers and readers
+// always face the SAME serving layer (App.vue's single source), so the
+// tokens cannot mix worlds; the session sets never migrate (D-316),
+// and the persisted collapse list's meaning changed with the T-444
+// adoption (D-394): stored name tokens match no id and are inert —
+// the section renders expanded. The selection set is session-only
+// (D-14) — never persisted, so the conversion needed no migration
+// either. Sets are replaced wholesale (a new Set), never mutated in
+// place, so the reactivity edges stay obvious.
 //
 // The provide/inject idiom is app-dialogs.ts's (T-149): a typed
 // InjectionKey, a throwing injector (a call outside the provider scope
@@ -53,7 +61,12 @@ export interface MatrixUi {
   readonly showHidden: Ref<boolean>
   /** The ids of projects the filter conceals from the matrix; empty = all show. */
   readonly hiddenProjectIds: Ref<ReadonlySet<string>>
-  /** The ids of the selected instruction rows (the §7.4 bulk operations). */
+  /**
+   * The selection tokens of the selected instruction rows (§7.4's bulk
+   * operations): selectionToken's vocabulary — the served DB-002 ids
+   * in the live world, the seed demo's names in its own (the identity
+   * note above).
+   */
   readonly selectedRowIds: Ref<ReadonlySet<string>>
   /** The ids of the collapsed section headings (their rows concealed). */
   readonly collapsedSectionIds: Ref<ReadonlySet<string>>
@@ -87,20 +100,43 @@ export function injectMatrixUi(): MatrixUi {
 }
 
 /**
- * The selection-set hygiene (T-183/D-347 reading 9): drops every token
- * no served instruction row carries — an instruction deleted while
- * selected must not keep counting (a stale chip is a lie). The rows
- * ride the SAME serving layer the tokens came from, so the worlds
- * cannot mix (the identity note above). Answers `null` when nothing
- * needs dropping — the caller writes only on a real change (no no-op
- * writes). Pure: the App.vue watch and this table share one derivation.
+ * The selection set's identity token (T-453, D-428 — the selection twin
+ * of tree.ts's collapseToken, the same law): the served DB-002 id when
+ * the row carries one (the live world — the mapped rows all do, D-403
+ * reading 5), the display name otherwise (the seed demo's). ONE
+ * derivation for every selection writer and reader — the grid's row
+ * checkboxes, the select-all, the Shift-range walk (its anchor
+ * included), and the reconcile function below (driven by App.vue's
+ * library watch) all call it — so the tokens cannot mix within a
+ * world, and the bulk flow's served seam resolves each token through
+ * the library store's byId (the ids). The derivation lives HERE,
+ * beside the identity note it implements and beside the reconcile that
+ * keys on it; the collapse set's twin stays in tree.ts (D-403's
+ * recorded home) with the law cross-referenced, not shared through a
+ * store→component import.
+ */
+export const selectionToken = (row: {
+  readonly kind: string
+  readonly name: string
+  readonly id?: string
+}): string => row.id ?? row.name
+
+/**
+ * The selection-set hygiene (T-183/D-347 reading 9; the token law
+ * T-453/D-428): drops every token no served instruction row carries —
+ * an instruction deleted while selected must not keep counting (a
+ * stale chip is a lie). The rows ride the SAME serving layer the
+ * tokens came from, so the worlds cannot mix (the identity note
+ * above). Answers `null` when nothing needs dropping — the caller
+ * writes only on a real change (no no-op writes). Pure: the App.vue
+ * watch and this table share one derivation.
  */
 export function reconcileSelectedTokens(
-  rows: readonly { readonly kind: string; readonly name: string }[],
+  rows: readonly { readonly kind: string; readonly name: string; readonly id?: string }[],
   selected: ReadonlySet<string>,
 ): ReadonlySet<string> | null {
   if (selected.size === 0) return null
-  const served = new Set(rows.filter((row) => row.kind === 'instruction').map((row) => row.name))
+  const served = new Set(rows.filter((row) => row.kind === 'instruction').map(selectionToken))
   const surviving = [...selected].filter((token) => served.has(token))
   if (surviving.length === selected.size) return null
   return new Set(surviving)

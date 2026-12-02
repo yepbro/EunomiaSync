@@ -281,39 +281,41 @@ const SERVED_WORLD: readonly LibraryTreeRow[] = [
 
 const GRID_PROJECTS = [project('parser-core', 'PARSER')]
 
-describe('the served tree through the grid (the adoption oracle)', () => {
-  const mounted: VueWrapper[] = []
-  afterEach(() => {
-    for (const wrapper of mounted.splice(0)) wrapper.unmount()
-  })
+/** The served grid mount, shared by both grid describes (the selection
+ *  battery reuses the adoption oracle's exact fixture). */
+const mountedGrids: VueWrapper[] = []
+afterEach(() => {
+  for (const wrapper of mountedGrids.splice(0)) wrapper.unmount()
+})
 
-  const mountServedGrid = (): { wrapper: VueWrapper; ui: MatrixUi } => {
-    const owner = useMatrixUi()
-    const rows = mapServedTreeRows(SERVED_WORLD)
-    const wrapper = mount(MatrixGrid, {
-      global: {
-        plugins: [i18n],
-        provide: {
-          [matrixUiKey]: owner,
-          // The rows carry ids: the fragments' mount contract demands
-          // the actions provider (the T-173 loudness).
-          [matrixActionsKey]: createMatrixActions(),
-        },
+const mountServedGrid = (): { wrapper: VueWrapper; ui: MatrixUi } => {
+  const owner = useMatrixUi()
+  const rows = mapServedTreeRows(SERVED_WORLD)
+  const wrapper = mount(MatrixGrid, {
+    global: {
+      plugins: [i18n],
+      provide: {
+        [matrixUiKey]: owner,
+        // The rows carry ids: the fragments' mount contract demands
+        // the actions provider (the T-173 loudness).
+        [matrixActionsKey]: createMatrixActions(),
       },
-      props: {
-        projects: GRID_PROJECTS,
+    },
+    props: {
+      projects: GRID_PROJECTS,
+      rows,
+      assignments: noneAssignmentMatrix(
         rows,
-        assignments: noneAssignmentMatrix(
-          rows,
-          GRID_PROJECTS.map((p) => p.name),
-        ),
-      },
-      attachTo: document.body,
-    })
-    mounted.push(wrapper)
-    return { wrapper, ui: owner }
-  }
+        GRID_PROJECTS.map((p) => p.name),
+      ),
+    },
+    attachTo: document.body,
+  })
+  mountedGrids.push(wrapper)
+  return { wrapper, ui: owner }
+}
 
+describe('the served tree through the grid (the adoption oracle)', () => {
   it('renders the LIB-032 warning icon on exactly the skip-flagged heading (the card oracle)', () => {
     const { wrapper } = mountServedGrid()
     const warns = wrapper.findAll('.skip-warn')
@@ -373,5 +375,70 @@ describe('the served tree through the grid (the adoption oracle)', () => {
     const names = wrapper.findAll('.grid-body [role="row"]').map((row) => row.text())
     expect(names.some((text) => text.includes('Chipped'))).toBe(false)
     expect(names.some((text) => text.includes('General'))).toBe(true)
+  })
+})
+
+describe('the row selection over the served tokens (T-453/D-428 — the bulk flow’s feed)', () => {
+  const rowCheck = (wrapper: VueWrapper, name: string) => {
+    const row = wrapper.findAll('[role="row"]').find((node) => node.text().includes(name))
+    if (row === undefined) throw new Error(`no rendered row for ${name}`)
+    return row.get<HTMLInputElement>('input.row-sel')
+  }
+
+  it('the checkbox writes the SERVED id — never the display name (the mutation pin)', async () => {
+    const { wrapper, ui } = mountServedGrid()
+    await rowCheck(wrapper, 'Naming').setValue(true)
+    // The write lands the DB-002 id: the token the bulk flow's seam
+    // resolves through byId. The display name must NOT be the token —
+    // a name-token write would leave the real app's flow inert.
+    expect(ui.selectedRowIds.value.has('i-named')).toBe(true)
+    expect(ui.selectedRowIds.value.has('Naming')).toBe(false)
+    expect([...ui.selectedRowIds.value]).toEqual(['i-named'])
+    // Unchecking removes the id again.
+    await rowCheck(wrapper, 'Naming').setValue(false)
+    expect(ui.selectedRowIds.value.size).toBe(0)
+  })
+
+  it('the checked fact renders FROM the id — a name in the set checks no row', async () => {
+    const { wrapper, ui } = mountServedGrid()
+    ui.selectedRowIds.value = new Set(['i-chipped'])
+    await nextTick()
+    expect(rowCheck(wrapper, 'Chipped').element.checked).toBe(true)
+    expect(rowCheck(wrapper, 'Naming').element.checked).toBe(false)
+    // The vocabulary pin: the display name is not a token in the
+    // served world — the same string that selected a seed row
+    // selects nothing here.
+    ui.selectedRowIds.value = new Set(['Chipped'])
+    await nextTick()
+    expect(rowCheck(wrapper, 'Chipped').element.checked).toBe(false)
+  })
+
+  it('select-all replaces the set with the VISIBLE rows’ served ids', async () => {
+    const { wrapper, ui } = mountServedGrid()
+    const box = wrapper.get<HTMLInputElement>('input[aria-label="Select all rows"]')
+    // The header's own derivations over the tokens (the round-1 P2-1
+    // pin): one id in the set → unchecked + indeterminate; the full
+    // visible set → checked; empty → both false. A name-keyed
+    // regression of either derivation leaves the header dead although
+    // rows are selected.
+    ui.selectedRowIds.value = new Set(['i-named'])
+    await nextTick()
+    expect(box.element.checked).toBe(false)
+    expect(box.element.indeterminate).toBe(true)
+    box.element.checked = true
+    await box.trigger('change')
+    // Every mapped instruction row's id, wholesale — never a name.
+    expect([...ui.selectedRowIds.value]).toEqual(['i-named', 'i-chipped', 'i-empty'])
+    for (const name of ['Naming', 'Chipped', 'Empty main']) {
+      expect(rowCheck(wrapper, name).element.checked).toBe(true)
+    }
+    expect(box.element.indeterminate).toBe(false)
+    expect(box.element.checked).toBe(true)
+    // The clear arm empties the set and the header follows.
+    box.element.checked = false
+    await box.trigger('change')
+    expect(ui.selectedRowIds.value.size).toBe(0)
+    expect(box.element.checked).toBe(false)
+    expect(box.element.indeterminate).toBe(false)
   })
 })

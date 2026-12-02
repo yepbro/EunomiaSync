@@ -114,6 +114,7 @@ describe('the typed InjectionKey (the T-149 idiom)', () => {
 })
 
 describe('reconcileSelectedTokens — the selection-set hygiene (T-183, D-347 reading 9)', () => {
+  /** The seed world's rows: no ids — the tokens are the names. */
   const rows = (): { kind: string; name: string }[] => [
     { kind: 'heading', name: 'General' },
     { kind: 'instruction', name: 'Language of responses' },
@@ -141,6 +142,40 @@ describe('reconcileSelectedTokens — the selection-set hygiene (T-183, D-347 re
 
   it('every token stale — the honest empty set', () => {
     const next = reconcileSelectedTokens(rows(), new Set(['gone-a', 'gone-b']))
+    expect(next).toEqual(new Set())
+  })
+})
+
+describe('reconcileSelectedTokens over the served tokens (T-453/D-428 — the id vocabulary)', () => {
+  /** The live world's rows: the mapped served shapes (ids on). */
+  const servedRows = (): {
+    kind: string
+    name: string
+    id?: string
+  }[] => [
+    { kind: 'heading', id: 'h-root', name: 'General' },
+    { kind: 'instruction', id: 'i-lang', name: 'Language of responses' },
+    { kind: 'instruction', id: 'i-tone', name: 'Response tone' },
+  ]
+
+  it('the served ids survive; the display names are not tokens — a name in the set drops', () => {
+    // The vocabulary pin (the mutation oracle): the selection holds
+    // one id and one seed-era name; the name matches no served token
+    // (the ids) and drops, the heading id is not an instruction row
+    // and would drop too.
+    const next = reconcileSelectedTokens(
+      servedRows(),
+      new Set(['i-lang', 'Language of responses', 'h-root']),
+    )
+    expect(next).toEqual(new Set(['i-lang']))
+  })
+
+  it('answers null when every id is served — the no-op short-circuit on ids', () => {
+    expect(reconcileSelectedTokens(servedRows(), new Set(['i-lang', 'i-tone']))).toBeNull()
+  })
+
+  it('every id stale — the honest empty set (the deleted-instruction fold)', () => {
+    const next = reconcileSelectedTokens(servedRows(), new Set(['i-gone', 'i-also-gone']))
     expect(next).toEqual(new Set())
   })
 })

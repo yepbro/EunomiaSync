@@ -25,6 +25,7 @@ import { nextTick } from 'vue'
 import { readFileSync } from 'node:fs'
 import MatrixGrid from './MatrixGrid.vue'
 import { CHECK_W, NAME_W, PINNED_W, PROJ_W, colX, totalHeight, totalWidth } from './grid-metrics'
+import type { MatrixRow } from './tree'
 import { i18n } from '../../i18n'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
@@ -91,10 +92,12 @@ const library: readonly LibraryRow[] = [
 /**
  * A "not assigned" cell for every instruction × project pair: the row
  * components read `assignments[row.name][project.name]` directly, so
- * a missing cell is a crash, not a rendered empty cell.
+ * a missing cell is a crash, not a rendered empty cell. (The rows are
+ * read for kind/name only — the served-token battery passes MatrixRow
+ * literals, not just the seed's LibraryRow.)
  */
 const assignmentsFor = (
-  rows: readonly LibraryRow[],
+  rows: readonly { readonly kind: string; readonly name: string }[],
   projects: readonly Project[],
 ): AssignmentMatrix => {
   const matrix: Record<string, Record<string, Assignment>> = {}
@@ -187,7 +190,9 @@ let ui: MatrixUi | null = null
 
 const mountGrid = (props: {
   projects: readonly Project[]
-  rows: readonly LibraryRow[]
+  // The MatrixRow union: the seed fixtures stay assignable (D-403's
+  // own posture) and the served-token battery passes id-carrying rows.
+  rows: readonly MatrixRow[]
   assignments: AssignmentMatrix
 }): VueWrapper => {
   const owner = useMatrixUi()
@@ -1707,6 +1712,49 @@ const kbRows: readonly LibraryRow[] = [
 
 const kbTrio = [project('p0'), project('p1'), project('p2')]
 
+/** The served twins of the kb rows — the same shapes carrying the
+ *  DB-002 ids (T-453/D-428's range-walk pin world). */
+const kbServedRows: readonly MatrixRow[] = [
+  { kind: 'heading', id: 'kbh-a', name: 'KbA', depth: 0 },
+  {
+    kind: 'instruction',
+    id: 'kb-srv-1',
+    name: 'kb-1',
+    depth: 1,
+    text: 'One.',
+    hidden: false,
+    variants: [],
+  },
+  {
+    kind: 'instruction',
+    id: 'kb-srv-2',
+    name: 'kb-2',
+    depth: 1,
+    text: 'Two.',
+    hidden: false,
+    variants: [],
+  },
+  { kind: 'heading', id: 'kbh-b', name: 'KbB', depth: 0 },
+  {
+    kind: 'instruction',
+    id: 'kb-srv-3',
+    name: 'kb-3',
+    depth: 1,
+    text: 'Three.',
+    hidden: false,
+    variants: [],
+  },
+  {
+    kind: 'instruction',
+    id: 'kb-srv-4',
+    name: 'kb-4',
+    depth: 1,
+    text: 'Four.',
+    hidden: false,
+    variants: [],
+  },
+]
+
 /** The row-8 world's column: the derived unavailable fact (D-311). */
 const unavailable = (name: string): Project => ({ ...project(name), status: 'unavailable' })
 
@@ -1756,6 +1804,40 @@ const roving = (wrapper: VueWrapper): { row: string; col: string; el: Element } 
     el: cell.element,
   }
 }
+
+/** The duplicate-name twin world (the round-1 P2-3 / round-2 P2-1
+ *  pins): two rendered instruction rows share the display name, only
+ *  the tokens tell them apart. */
+const kbTwinRows: readonly MatrixRow[] = [
+  { kind: 'heading', id: 'kbh-t', name: 'KbT', depth: 0 },
+  {
+    kind: 'instruction',
+    id: 'twin-a',
+    name: 'Twin',
+    depth: 1,
+    text: 'First twin.',
+    hidden: false,
+    variants: [],
+  },
+  {
+    kind: 'instruction',
+    id: 'twin-b',
+    name: 'Twin',
+    depth: 1,
+    text: 'Second twin.',
+    hidden: false,
+    variants: [],
+  },
+  {
+    kind: 'instruction',
+    id: 'tail-1',
+    name: 'Tail',
+    depth: 1,
+    text: 'Tail row.',
+    hidden: false,
+    variants: [],
+  },
+]
 
 describe('MatrixGrid: the keyboard navigation (§11.3, MAIN-010, T-175)', () => {
   it('the roving tabindex at mount: exactly one 0 — the first navigable cell — the rest −1', async () => {
@@ -1937,6 +2019,114 @@ describe('MatrixGrid: the keyboard navigation (§11.3, MAIN-010, T-175)', () => 
     await settleKeys()
     expect(roving(wrapper)).toMatchObject({ row: '4', col: '5' })
     expect(selected()).toEqual(['kb-1'])
+  })
+
+  it('the served rows’ Shift+↓ range writes the SERVED ids — never the names (T-453/D-428)', async () => {
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbServedRows,
+      assignments: assignmentsFor(kbServedRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    await focusedRegion(wrapper)
+    const selected = (): string[] => [...(ui!.selectedRowIds.value ?? [])].sort()
+
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    // The span kb-1..kb-2 in the sets' vocabulary: the DB-002 ids the
+    // bulk flow's seam resolves. A name-token write here would leave
+    // the real app's flow inert (the mutation oracle — the range
+    // writer is its own site in extendRangeSelection).
+    expect(selected()).toEqual(['kb-srv-1', 'kb-srv-2'])
+    expect(selected()).not.toContain('kb-1')
+
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    expect(selected()).toEqual(['kb-srv-1', 'kb-srv-2', 'kb-srv-3'])
+  })
+
+  it('a duplicate display name re-anchors the range at the CLICKED twin’s token — not the first name-match (round-1 P2-3)', async () => {
+    // Duplicate names are reachable in the live world (LIB-002's
+    // uniqueness is scoped to the visible; a name taken while its twin
+    // is hidden is a legal create). The anchor decides which rows the
+    // bulk flow can receive — it keys on the token, so the clicked
+    // twin's id, never the first name-match, spans the range.
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbTwinRows,
+      assignments: assignmentsFor(kbTwinRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    // Twin-b's cell root focused DIRECTLY — the roving contract's own
+    // assertions stay out of this pin: duplicate display names trip the
+    // grid's name-keyed row :key (a pre-existing rendering nuance, not
+    // what's under test). The anchor machinery is the subject.
+    const twinBCell = wrapper
+      .findAll('.c-cell')
+      .find(
+        (cell) =>
+          cell.attributes('aria-colindex') === '3' &&
+          cell.element.closest('[role="row"]')?.getAttribute('aria-rowindex') === '4',
+      )
+    if (twinBCell === undefined) throw new Error('the twin-b cell did not render')
+    ;(twinBCell.element as HTMLElement).focus()
+    await settleKeys()
+    const selected = (): string[] => [...(ui!.selectedRowIds.value ?? [])].sort()
+
+    // Click the SECOND twin's row checkbox (row-sel 1 of 3): the write
+    // lands its id, the click re-anchors at its token.
+    const boxes = wrapper.findAll('input.row-sel')
+    expect(boxes).toHaveLength(3)
+    const secondTwin = boxes[1]!
+    await secondTwin.setValue(true)
+    secondTwin.element.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
+    await settleKeys()
+    expect(selected()).toEqual(['twin-b'])
+
+    // Shift+↓ from the anchor: the span starts at the CLICKED twin's
+    // position and advances to the moved-to row. A name-keyed anchor
+    // (or a name-resolved fromRow) would write twin-a into the span —
+    // rows the user did not click.
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    expect(selected()).toEqual(['tail-1', 'twin-b'])
+    expect(selected()).not.toContain('twin-a')
+  })
+
+  it('a Shift+↓ from a focused twin’s CELL (no checkbox click) spans from the TRUE twin — the focus row’s token, not the first name-match (round-2 P2-1)', async () => {
+    // The round-1 anchor fix covered the click arm; the keyboard arm
+    // resolves its FROM position through the focused row's token
+    // (onGridFocusin holds the real row). Without it the walk starts
+    // at the first name-match and the lazy anchor inherits the wrong
+    // twin — the span the bulk flow would send.
+    const wrapper = mountGrid({
+      projects: kbTrio,
+      rows: kbTwinRows,
+      assignments: assignmentsFor(kbTwinRows, kbTrio),
+    })
+    await measureGrid(wrapper, 1280, 800)
+    // Focus twin-b's CELL directly — no checkbox click, anchorRow
+    // stays null; the focusin adoption is the only writer.
+    const twinBCell = wrapper
+      .findAll('.c-cell')
+      .find(
+        (cell) =>
+          cell.attributes('aria-colindex') === '3' &&
+          cell.element.closest('[role="row"]')?.getAttribute('aria-rowindex') === '4',
+      )
+    if (twinBCell === undefined) throw new Error('the twin-b cell did not render')
+    ;(twinBCell.element as HTMLElement).focus()
+    await settleKeys()
+    const selected = (): string[] => [...(ui!.selectedRowIds.value ?? [])].sort()
+    expect(selected()).toEqual([])
+
+    pressKey('ArrowDown', true)
+    await settleKeys()
+    // The span from twin-b (the true focused twin) to the moved-to
+    // row — never twin-a. A name-resolved fromRow would span
+    // twin-a..twin-b (the lazy anchor inheriting the wrong twin).
+    expect(selected()).toEqual(['tail-1', 'twin-b'])
+    expect(selected()).not.toContain('twin-a')
   })
 
   it('a checkbox click re-anchors at the clicked row; the next Shift+arrow spans from it', async () => {
