@@ -29,6 +29,23 @@ import { useOsTheme } from './theme'
 
 const readSource = (name: string): string => readFileSync(new URL(name, import.meta.url), 'utf8')
 
+// T-483: the component's own danger-mix percentage, read from the
+// component's source — the mirror below recomputes whatever
+// AppErrorAlert paints, so a mix retune flows into the expectations
+// automatically (the manual "change the 10 in the call in step" is
+// gone). Strict: a missed match fails the run loudly instead of
+// silently testing a default.
+const alertMixPct = (() => {
+  const source = readSource('../components/AppErrorAlert.vue')
+  const match = source.match(/var\(--danger\) (\d+)%/)
+  if (!match) {
+    throw new Error(
+      'AppErrorAlert.vue: no `var(--danger) N%` color-mix found — the contrast mirror has nothing to recompute',
+    )
+  }
+  return Number(match[1])
+})()
+
 const themeCss = readSource('./theme.css')
 const mainCss = readSource('./main.css')
 const mainTs = readSource('../main.ts')
@@ -242,13 +259,15 @@ describe.each([
 // The AppErrorAlert's surfaces cross-checked against the shell's --ink
 // text color (the T-143 contract, recomputed per T-449/D-400): the
 // alert background is no longer a component literal — the scoped styles
-// paint `color-mix(in srgb, var(--danger) 10%, var(--surface))`, the
-// house soft-danger surface — so the mirror below recomputes that mix
+// paint the danger-over-surface mix at the percentage read below
+// (alertMixPct), the house soft-danger surface — so the mirror below
+// recomputes that mix
 // from the SHIPPED theme.css tokens parsed above (opaque sRGB colors
 // mix per gamma-encoded channel and round to nearest: plain byte math;
 // a ±1/255 rounding difference cannot move an AA margin). A token
-// retune flows into the check automatically; if the component's mix
-// percentage changes, change the 10 in the call in step. The envelope
+// retune flows into the check automatically, and so does a mix
+// retune: the component's percentage is read from its source
+// (alertMixPct, T-483) — no hand-synced 10 left here. The envelope
 // <pre> background stays a component literal per theme. The alert
 // surface rides the tokens, so it follows the data-theme attribute;
 // the envelope override still switches on the raw media query in the
@@ -269,17 +288,18 @@ describe('AppErrorAlert surfaces keep AA contrast against the theme ink', () => 
   it('mixSrgb reproduces reference vectors before the mirrors may trust it', () => {
     // The contrast checker's own standard (a reimplemented formula is
     // pinned before it feeds assertions): the 50% black-over-white
-    // midpoint #808080, plus the two shipped mixes the component's
-    // declaration computes today. An edit to the slices or the
-    // rounding turns these red before the palette checks drift.
+    // midpoint #808080, plus two reference mixes (a 10% sample) that
+    // pin the formula's slices and rounding. An edit to the slices or
+    // the rounding turns these red before the palette checks drift.
     expect(mixSrgb('#000000', 50, '#ffffff')).toBe('#808080')
     expect(mixSrgb('#d52222', 10, '#ffffff')).toBe('#fbe9e9')
     expect(mixSrgb('#f87171', 10, '#16213a')).toBe('#2d2940')
   })
 
-  /** The alert background: the component's 10%-danger-over-surface mix. */
+  /** The alert background: the component's danger-over-surface mix
+   * (the percentage read from the component's source — alertMixPct). */
   const alertBackground = (tokens: Record<string, string>): string =>
-    mixSrgb(token(tokens, 'danger'), 10, token(tokens, 'surface'))
+    mixSrgb(token(tokens, 'danger'), alertMixPct, token(tokens, 'surface'))
 
   const alertSurfaces: Record<'light' | 'dark', { ink: string; surfaces: string[] }> = {
     light: { ink: token(lightTokens, 'ink'), surfaces: [alertBackground(lightTokens), '#f3f4f6'] },
