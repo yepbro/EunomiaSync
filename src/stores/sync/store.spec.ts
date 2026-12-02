@@ -1214,10 +1214,169 @@ describe('useSyncStore.run', () => {
     await loadPromise
     const outcome = await runPromise
     expect(outcome.ok).toBe(true)
-    // The run's exit reset the live region; a NEW event folds live.
+    // The run's exit reset the live region. A NEW event arriving now
+    // is a delivery-reordered straggler of the finished run: the
+    // answer is the newest fact in the store, so the emit DROPS — the
+    // region stays reset and the flag stays down (the resurrect this
+    // epilogue used to pin as "a NEW event folds live" is exactly the
+    // bug the store now defends against, T-497/D-431; fold-live inside
+    // a LIVE run stays covered by the battery's other cases). The
+    // bounded wait settles the fired post-run read first: the emit
+    // below hits the drop directly, not through a drain.
+    await passMacrotasks(10)
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 2 })
+    expect(store.progress).toBeNull()
+    expect(store.isRunning).toBe(false)
+    store.stopProgressWatching()
+  })
+
+  it('a tick arriving after the run answer drops — the answer is the newest fact (T-497)', async () => {
+    cleanVerdicts()
+    const store = useSyncStore()
+    await store.load()
+    store.watchProgress({ onProgress: mockEvents.syncProgress.on })
+    // The answer held in flight: a tick emitted under it folds live —
+    // the run IS live, and the post-answer guard must not touch the
+    // live world (the fold-live posture the battery pins elsewhere).
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    // The ORIGINAL captured BEFORE the spy — the gate's continuation
+    // must call the real command, not re-enter the mock implementation
+    // (a self-referencing spy is an endless microtask chain — D-272).
+    const realSyncRun = mockCommands.syncRun
+    vi.spyOn(ipc.commands, 'syncRun').mockImplementation(
+      () => gate.then(() => realSyncRun(null)) as Promise<never>,
+    )
+    const runPromise = store.run()
+    mockEvents.syncProgress.emit({ phase: 'write', done: 2, total: 4 })
+    expect(store.isRunning).toBe(true)
+    expect(store.progress).toEqual({ phase: 'write', done: 2, total: 4 })
+    // The run's own answer completes the run: the live state resets.
+    release()
+    const outcome = await runPromise
+    expect(outcome.ok).toBe(true)
+    expect(store.isRunning).toBe(false)
+    expect(store.progress).toBeNull()
+    // The post-run columns read settles first: the late tick below hits
+    // the drop directly, not through a drain (the house bounded-wait
+    // idiom — give the fired read its full window before asserting).
+    await passMacrotasks(10)
+    // A delivery-reordered straggler of the finished run: SYS-003
+    // records the emission order (nothing emits after the finish tick,
+    // D-407) but the transport's delivery order is recorded by nobody —
+    // the ANSWER is the newest fact in the store, so the tick
+    // resurrects nothing: the region stays reset and the Run button
+    // stays enabled.
+    mockEvents.syncProgress.emit({ phase: 'write', done: 3, total: 4 })
+    expect(store.isRunning).toBe(false)
+    expect(store.progress).toBeNull()
+    store.stopProgressWatching()
+  })
+
+  it('a tick arriving after the gate stop drops — the needsConfirmation answer concluded the run (T-497)', async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    rows[0].emptyBuildOverNonEmptyFile = true
+    const store = useSyncStore()
+    await store.load()
+    store.watchProgress({ onProgress: mockEvents.syncProgress.on })
+    // The gate stop's row is already terminal: the needsConfirmation
+    // answer concludes the run like a completed one — its reset is the
+    // third conclusion site, pinned by the post-answer drop.
+    const outcome = await store.run()
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok || outcome.kind !== 'needsConfirmation') return
+    expect(store.isRunning).toBe(false)
     expect(store.progress).toBeNull()
     mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 2 })
+    expect(store.isRunning).toBe(false)
+    expect(store.progress).toBeNull()
+    store.stopProgressWatching()
+  })
+
+  it('a tick arriving after a refused run drops — the nothing-is-live undo concluded too (T-497)', async () => {
+    cleanVerdicts()
+    const store = useSyncStore()
+    await store.load()
+    store.watchProgress({ onProgress: mockEvents.syncProgress.on })
+    // A refusal other than E_SYNC_RUNNING proves nothing is live: the
+    // failure undo is the third conclusion site — a straggler of an
+    // older run must not resurrect through it.
+    vi.spyOn(ipc.commands, 'syncRun').mockRejectedValue(
+      mockAppError('E_DB_CORRUPT', 'error.db.corrupt', {}),
+    )
+    const outcome = await store.run()
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error?.code).toBe('E_DB_CORRUPT')
+    expect(store.isRunning).toBe(false)
+    expect(store.progress).toBeNull()
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 2 })
+    expect(store.isRunning).toBe(false)
+    expect(store.progress).toBeNull()
+    store.stopProgressWatching()
+  })
+
+  it('a read proving a run live supersedes the conclusion — ticks fold again (T-497)', async () => {
+    cleanVerdicts()
+    const store = useSyncStore()
+    await store.load()
+    store.watchProgress({ onProgress: mockEvents.syncProgress.on })
+    const outcome = await store.run()
+    expect(outcome.ok).toBe(true)
+    expect(store.isRunning).toBe(false)
+    // The world stated directly: ANOTHER run holds the flag (the mock
+    // world's own live-run posture, the test 334 idiom). The read
+    // installs is_running:true — the conclusion is superseded, the
+    // world is live again; a later idle read leaves NO conclusion
+    // standing (the answer observed is gone), so the next tick folds:
+    // the arrival-liveness pose lives where no conclusion speaks.
+    mockState().syncing = true
+    await store.load()
+    expect(store.isRunning).toBe(true)
+    mockState().syncing = false
+    await store.load()
+    expect(store.isRunning).toBe(false)
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 2 })
+    expect(store.isRunning).toBe(true)
     expect(store.progress).toEqual({ phase: 'write', done: 1, total: 2 })
+    store.stopProgressWatching()
+  })
+
+  it('the buffered post-answer twin drops at the drain — the drain is not a resurrect path (T-497)', async () => {
+    cleanVerdicts()
+    const store = useSyncStore()
+    await store.load()
+    store.watchProgress({ onProgress: mockEvents.syncProgress.on })
+    const outcome = await store.run()
+    expect(outcome.ok).toBe(true)
+    expect(store.isRunning).toBe(false)
+    // The straggler arrives while a READ is in flight: it buffers, and
+    // the drain replays it over the freshly installed idle world — the
+    // conclusion key must drop it THERE too (the drain is the load
+    // machinery's replay, not a liveness proof of its own).
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    // The ORIGINAL captured BEFORE the spy — the gate's continuation
+    // must call the real read, not re-enter the mock implementation
+    // (a self-referencing spy is an endless microtask chain — D-272).
+    const realSyncStatus = mockCommands.syncStatus
+    vi.spyOn(ipc.commands, 'syncStatus').mockImplementation(
+      () => gate.then(() => realSyncStatus()) as Promise<SyncStatusWire>,
+    )
+    const loadPromise = store.load()
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 2 })
+    expect(store.progress).toBeNull() // buffered under the hung read
+    release()
+    await loadPromise
+    // The read installed the idle world; the drain dropped the
+    // straggler — the answer is still the newest fact.
+    expect(store.isRunning).toBe(false)
+    expect(store.progress).toBeNull()
     store.stopProgressWatching()
   })
 

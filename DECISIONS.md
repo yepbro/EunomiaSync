@@ -68469,3 +68469,148 @@ hash half against the converging run's own frozen DB-020 fingerprint
 (the phase-4 suite's oracle shape, `frozen_fingerprint`), with M3
 demonstrating the red; the sibling epilogues' shared `.0`-only
 posture is a follow-up, not this row's change.
+
+### D-431 — T-497: the sync store drops a progress tick that arrives after the run's own terminal answer — "arrival = liveness proof" superseded for the post-answer world, the store defends itself against a delivery order nobody records — 2026-12-02
+
+Problem: `applyProgress` folded any tick with `loading === false`
+unconditionally — it installed `progress` and flipped `isRunning` to
+true. After `sync_run`'s answer (the run start's `retireEra` cleared
+`loading`; the completed arm's reconciliation reset `isRunning`/`progress`),
+a delivery-reordered tick resurrected a "live" run inside a finished
+world: the panel's region showed a dead run's phase and the Run button
+stayed disabled until the next load. Reachability: D-407 records the
+EMISSION order (nothing emits after the finish tick — the terminal
+state is the command's answer), but the transport's DELIVERY order
+(the answer overtaking a tick en route to the webview) is recorded by
+no upstream contract and was never verified by us. With the shell
+wiring (the store subscribes through `ipc.events`, the emitting source
+lives in main) the path is real in production; in the mock world it is
+unreachable (the mock's `syncRun` emits every tick before the answer
+resolves). The old behavior was pinned twice: the era test's epilogue
+("a NEW event folds live") and the `applyProgress` doc comment ("the
+event's arrival IS the liveness proof").
+
+Ruling (the superseded pose, narrowed by evidence): "arrival =
+liveness proof" holds only while the store has folded NO terminal
+`sync_run` answer. Once the run's own answer has folded the live state
+down — the completed arm's reconciliation, the needsConfirmation
+reset, or the nothing-is-live failure undo — THE ANSWER is the newest
+fact in the store, and a tick arriving after it is a
+delivery-reordered straggler of a finished run: it DROPS silently (a
+tick carries no error surface to report). The drop discards the
+straggler WHOLESALE — it precedes the mapper, so even a
+contract-violating payload trips no throw there (the mapper's loud
+throw is the fold path's contract check; mapping a straggler just to
+throw would give a finished world's noise an error surface). The drop
+keys on a store-internal run-concluded fact, NOT on the bare
+`isRunning === false` state. The card's formula ("at `!loading` and
+`!isRunning` the tick drops") read bare was checked against the
+battery and REJECTED; the verified evidence — each candidate run
+ISOLATED under the bare-formula mutation, because a full-file run
+cascades (an early drop throws before `stopProgressWatching`, the
+leaked listener double-applies later emissions, and the rest of the
+file reddens as artifacts): the bare guard reddens "folds a progress
+event into the live region and flips the flag", "replaces the progress
+wholesale", "buffers a mid-load event and replays it over the
+installed status", "keeps the live region over a mid-run read", the
+stale-facts setup of "completes: the summary installs", and
+"E_SYNC_RUNNING with nothing newer known" — six pins folding ticks
+into worlds where NO terminal answer has spoken, the pose the ruling
+does NOT supersede; "E_SYNC_RUNNING: a fold during the refusal window"
+and "E_SYNC_RUNNING with no fold during the window" (the era replay
+rides the optimistic flag) stay green — the concluded-fact key is what
+separates the two groups. The key satisfies every card criterion at
+once: the new pin red-first, the existing battery green, the drop
+scoped to exactly the post-answer world.
+
+The legitimate protection stands untouched: the mid-load-run case is
+the generation/era machinery's — the run start's `retireEra` drops the
+buffer and clears `loading`, so the live run's own ticks fold against
+the optimistic flag, and the load's drain replays only for the newest
+generation (a load superseded by a run's answer never drains — the
+answer's generation bump retires it; the drain that CAN run over a
+concluded world is the post-run columns read's, and it is covered by
+its own pin). The load's buffering/replay mechanics are unchanged —
+the drain still routes through `applyProgress`, and the concluded-fact
+key makes the buffered post-answer twin drop at the drain too (the
+same ruling, one code path). Out of scope, unchanged: the mock, the
+Rust emitter, the transport, `events.spec`.
+
+Pins: the deferred-`syncRun` pin (the gate-promise idiom of the
+neighbors) — the tick folds while the answer is held (the live run
+folds live; the guard does not touch it), the answer completes the run
+(`isRunning` false, `progress` null), and a post-answer emit leaves
+both down; the three conclusion sites each pinned by the same
+post-answer drop (the needsConfirmation answer's; the nothing-is-live
+failure undo's; and the `installStatus` clear through the
+read-supersedes pin, which installs `is_running: true` over a concluded
+run, then an idle read, and expects the NEXT tick to FOLD); the
+buffered post-answer twin pinned at the load's drain (the straggler
+emitted under a held post-answer read drops at the replay); and the
+era test's epilogue re-truthed — the post-answer emit drops (was: "a
+NEW event folds live"; fold-live inside a live run stays covered by
+the battery's other cases). The `applyProgress` doc comment re-truthed
+in the same change (rule 11). Falsification (rule 4), demonstrated on
+this tree, one mutation per pin: removing the guard reddens the main
+pin, the re-truthed epilogue and the drain-twin pin; deleting the
+needsConfirmation set reddens its pin; deleting the failure undo's set
+reddens its pin; deleting the `installStatus` clear reddens the
+read-supersedes pin; each restore greens the battery (60 store tests).
+
+CHECKS on the commit tree, gated on the real exit codes: `pnpm lint`
+exit 0; `pnpm format:check` exit 0; `pnpm typecheck` exit 0; `pnpm
+test` exit 0 (97 files / 2721 tests at the first commit; re-run green
+after the round-1 fixes).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, REQUEST_CHANGES —
+0×P0, 0×P1, 2×P2, 3×P3; the reviewer independently traced every
+`applyProgress` caller, the panel consumers, the mock stream and the
+Rust command surface, ran the full suite 2721/2721; report
+`.opencode/review-r1.md`). Disposition:
+
+- P2-1 TAKEN — the entry's bare-formula evidence list was wrong for
+  three of the named pins ("a fold during the refusal window"'s
+  asserted emit rides the optimistic flag; the era-replay pin's tick
+  is buffered and replayed under it; the re-truthed era test drops
+  under either rule) and omitted the 306 replay pin. The ruling
+  paragraph now records the isolated-run-verified red set {"folds a
+  progress event", "replaces the progress wholesale", "buffers a
+  mid-load event", "keeps the live region", the completes pin's
+  stale-facts setup, "E_SYNC_RUNNING with nothing newer known"} and
+  the green set {the two asserted-emits E_SYNC_RUNNING pins}; the
+  design conclusion (the concluded-fact key) stands.
+- P2-2 TAKEN — the three conclusion sites and the `installStatus`
+  clear are now pinned (three new tests); each deletion mutation
+  reddens its own pin (demonstrated, exit 1 each), the battery stays
+  green.
+- P3-1 TAKEN — the buffered post-answer twin is pinned at the drain
+  (gate-promise over the post-answer read; guard removal reddens it).
+- P3-2 TAKEN — the contradictory drain sentences re-scoped: a
+  superseded load never drains; the drain that can run over a
+  concluded world (the post-run read's) is the pinned one.
+- P3-3 TAKEN (as documentation) — the wholesale-discard trade-off is
+  now stated in the ruling paragraph; mapping before the drop was
+  rejected (it would give a finished world's noise an error surface).
+
+Reviewer's audit note acknowledged: the recorded red run's line (1264)
+predates the epilogue re-truthing that shifted the pin down the file;
+the committed assertion sits at 1273 — the same assertion, the same
+failure (`expected true to be false`).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, APPROVE — 0×P0, 0×P1, 0×P2,
+1×P3; the reviewer re-traced every `applyProgress` caller and every
+`sync://progress` emission path, verified the amended bare-formula
+evidence by tracing all six named red pins and both green pins, and
+re-ran the full chain green — 2725/2725, the store battery 60/60;
+report `.opencode/review-r2.md`). Disposition:
+
+- P3-1 TAKEN — the commit message's stale test counts ("56 store
+  tests, 2721 total" — the pre-round-1 numbers) corrected to the
+  amended tree's real counts (60 store / 2725 total) in the amended
+  message, and its "settled-read idle" wording qualified (a world
+  where no answer has spoken — a bare idle read never clears a
+  conclusion; only `is_running: true` does). Message-only amend, the
+  tree byte-identical; per its nature no runtime pin can redden on it
+  — the full check chain re-run green on the amended tree instead.
+
+The review phase is complete (two rounds, two models).

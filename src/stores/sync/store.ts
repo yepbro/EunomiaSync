@@ -263,6 +263,23 @@ export const useSyncStore = defineStore('sync', () => {
    */
   let loadGeneration = 0
 
+  /**
+   * Whether the store has folded a terminal `sync_run` answer that
+   * took the live state down (the completed arm's reconciliation, the
+   * needsConfirmation reset, or the nothing-is-live failure undo) and
+   * no newer liveness fact has superseded it (the optimistic start of
+   * a new attempt; a read installing `is_running: true`). The answer
+   * is then the NEWEST fact in the store: a progress tick arriving
+   * afterwards is a delivery-reordered straggler of the finished run —
+   * the emission order is recorded upstream (nothing emits after the
+   * finish tick, D-407), but the transport's delivery order is
+   * recorded by nobody, so the store defends itself and drops the
+   * straggler (D-431). Deliberately NOT keyed on `isRunning` alone:
+   * the same false state is also the pre-first-run world's, where a
+   * tick still is the liveness proof (SYS-003) and folds.
+   */
+  let runConcluded = false
+
   const projectsStore = useProjectsStore()
 
   /**
@@ -346,7 +363,9 @@ export const useSyncStore = defineStore('sync', () => {
    * Installs a `sync_status` answer's facts. `isRunning: false` also
    * retires the live progress (the run is over — no event will fire);
    * a true answer keeps whatever the events folded (a load during a
-   * live run must not blank the region mid-run).
+   * live run must not blank the region mid-run) and supersedes any
+   * folded run conclusion — the world is live again, ticks fold (see
+   * `applyProgress`, D-431).
    */
   function installStatus(wire: SyncStatusWire): void {
     const view = toRunStatus(wire)
@@ -354,7 +373,11 @@ export const useSyncStore = defineStore('sync', () => {
     lastSuccessAt.value = view.lastSuccessAt
     lastSuccessAtLabel.value = view.lastSuccessAtLabel
     lastAttemptPartial.value = view.lastAttemptPartial
-    if (!view.isRunning) progress.value = null
+    if (!view.isRunning) {
+      progress.value = null
+    } else {
+      runConcluded = false
+    }
   }
 
   /**
@@ -451,10 +474,20 @@ export const useSyncStore = defineStore('sync', () => {
   /**
    * Folds one `sync://progress` payload into the live run's facts: the
    * phase and the k-of-N numbers install wholesale (one event, one
-   * scale — MAIN-026's region reads one scale per run), and the event's
-   * arrival IS the liveness proof (SYS-003: progress fires only under a
-   * live run) — `isRunning` flips true with it. A payload whose numbers
-   * disagree is a contract bug: the mapper throws loudly.
+   * scale — MAIN-026's region reads one scale per run). Liveness: a
+   * payload folds into a run the store already knows live, or proves
+   * liveness itself while no terminal `sync_run` answer has folded
+   * (SYS-003: progress fires only under a live run — `isRunning` flips
+   * true with it). Once the run's own answer has folded the live state
+   * down (`runConcluded`), arrival no longer proves liveness: the
+   * emission order is recorded upstream (D-407) but the transport's
+   * delivery order is recorded by nobody, so a tick arriving then is a
+   * reordered straggler of the finished run and DROPS — the answer is
+   * the newest fact in the store, and folding the straggler would
+   * resurrect a dead run's region and lock the panel's Run button
+   * until the next load (D-431). The drop is silent: a tick carries no
+   * error surface to report. A payload whose numbers disagree is a
+   * contract bug: the mapper throws loudly.
    *
    * While a load is in flight the payload is BUFFERED, not folded: the
    * event is newer than the `is_running` snapshot the read installs, so
@@ -464,6 +497,11 @@ export const useSyncStore = defineStore('sync', () => {
   function applyProgress(payload: SyncProgressEventWire): void {
     if (loading) {
       pendingProgress.push(payload)
+      return
+    }
+    if (!isRunning.value && runConcluded) {
+      // The terminal answer is the newest fact (D-431): the straggler
+      // of the finished run resurrects nothing.
       return
     }
     progress.value = toProgressView(payload)
@@ -637,6 +675,9 @@ export const useSyncStore = defineStore('sync', () => {
    */
   async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
     isRunning.value = true
+    // A new attempt begins: its ticks fold live again — the optimistic
+    // flip supersedes any previously folded conclusion (D-431).
+    runConcluded = false
     // The optimistic start blanks the region (a stale k-of-N must not
     // flash under the new run) — but if the answer proves ANOTHER run
     // holds the flag, the blanked region was that run's: restore the
@@ -661,9 +702,11 @@ export const useSyncStore = defineStore('sync', () => {
           if (progress.value === null) progress.value = suspendedProgress
         }
       } else {
-        // Nothing is live: undo the optimistic flip.
+        // Nothing is live: undo the optimistic flip — the answer is
+        // the newest fact, so late stragglers of older runs drop.
         isRunning.value = false
         progress.value = null
+        runConcluded = true
       }
       return { ok: false, error }
     }
@@ -673,6 +716,9 @@ export const useSyncStore = defineStore('sync', () => {
     if (outcome.outcome === 'needsConfirmation') {
       isRunning.value = false
       progress.value = null
+      // The gate-stop's row is already terminal: this answer concluded
+      // the run — late stragglers drop (see `applyProgress`, D-431).
+      runConcluded = true
       // The gate-stop's run row is already terminal: re-read so the
       // stored summary is THE newest attempt, not the previous one.
       // The read installs under its own fresh generation AND the
@@ -739,9 +785,12 @@ export const useSyncStore = defineStore('sync', () => {
     } finally {
       // The optimistic flip reconciles on EVERY exit — the mapper
       // throw included (a wire lie throws loudly, but the panel's
-      // disabled button must not wedge with it).
+      // disabled button must not wedge with it). The run's own answer
+      // concluded the run: the newest fact — late stragglers drop
+      // (see `applyProgress`, D-431).
       isRunning.value = false
       progress.value = null
+      runConcluded = true
     }
   }
 
