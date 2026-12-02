@@ -15,6 +15,7 @@ import type {
   ActivityEntryWire,
   AppErrorWire,
   LibraryTreeItemWire,
+  SyncProgressEventWire,
   UpdateStartupStatusWire,
 } from '../contract'
 
@@ -3344,6 +3345,124 @@ describe('syncRun (the mock stand-in, T-118/D-144)', () => {
     if (answered.outcome !== 'completed') return
     expect(answered.summary.verdict).toBe('aborted')
     expect(answered.error_code).toBeNull()
+  })
+
+  it('streams the sync://progress mirror of the production run (T-448/D-202)', async () => {
+    // The delivery oracle (the wire vocabulary and D-202's counting
+    // rule applied to this world): three rows — one unchanged (the
+    // flag under the seeded-on skip_identical), one default (written),
+    // one unavailable (skipped). N = 3; phase 1 decides skipped +
+    // unchanged (k opens at 2 at the backups boundary), the write
+    // boundary still reads 2, the one ready row's write advances k to
+    // 3, and finish announces every verdict decided. Nothing emits
+    // after finish — the terminal state is the command's ANSWER, the
+    // summary (the scan posture). The expected stream is the wire
+    // vocabulary spelled out by hand for this world's verdicts (the
+    // same rule D-202's recorded production sequence follows over its
+    // own 1-unchanged/2-written world), never computed from the
+    // stand-in's own counters.
+    const rows = activeRows()
+    expect(rows).toHaveLength(3)
+    rows[0]!.targetMatchesBuild = true
+    rows[2]!.available = false
+    rows[2]!.unavailableReason = 'missing'
+    const seen: SyncProgressEventWire[] = []
+    const stop = mockEvents.syncProgress.on((payload) => seen.push(payload))
+    let outcome: Awaited<ReturnType<typeof commands.syncRun>>
+    try {
+      outcome = await commands.syncRun(null)
+    } finally {
+      stop()
+    }
+    expect(outcome.outcome).toBe('completed')
+    if (outcome.outcome !== 'completed') return
+    expect(seen).toEqual([
+      { phase: 'preflight', done: 0, total: 3 },
+      { phase: 'backups', done: 2, total: 3 },
+      { phase: 'write', done: 2, total: 3 },
+      { phase: 'write', done: 3, total: 3 },
+      { phase: 'finish', done: 3, total: 3 },
+    ])
+    // The terminal tick's counters are the run's own totals (the live
+    // "k of N" region closes on the scale it opened with) — the
+    // literals, not the summary's fields: the oracle stays independent
+    // of the code that built the answer (rule 4).
+    expect(seen[seen.length - 1]).toEqual({ phase: 'finish', done: 3, total: 3 })
+  })
+
+  it('the per-write report counts a refused write too: an attempt decides its project (T-448/D-202)', async () => {
+    // The production counter rule verbatim: success and failure both
+    // produce a row, so a `writeFails` row's refusal advances k the
+    // same as a write — and the run still finishes (OUT-020), its
+    // finish tick carrying the full N.
+    const rows = activeRows()
+    expect(rows).toHaveLength(3)
+    rows[0]!.writeFails = true
+    const seen: SyncProgressEventWire[] = []
+    const stop = mockEvents.syncProgress.on((payload) => seen.push(payload))
+    let outcome: Awaited<ReturnType<typeof commands.syncRun>>
+    try {
+      outcome = await commands.syncRun(null)
+    } finally {
+      stop()
+    }
+    expect(outcome.outcome).toBe('completed')
+    if (outcome.outcome !== 'completed') return
+    expect(outcome.summary.verdict).toBe('partial')
+    expect(seen).toEqual([
+      { phase: 'preflight', done: 0, total: 3 },
+      { phase: 'backups', done: 0, total: 3 },
+      { phase: 'write', done: 0, total: 3 },
+      { phase: 'write', done: 1, total: 3 },
+      { phase: 'write', done: 2, total: 3 },
+      { phase: 'write', done: 3, total: 3 },
+      { phase: 'finish', done: 3, total: 3 },
+    ])
+  })
+
+  it('a cancel mid-run stops the stream at preflight, without the terminal tick (T-448/D-202)', async () => {
+    // The production cancel pin's mirror (the stop-path
+    // truthfulness): a run stopped at the cancel consultation never
+    // reached the backups, so its stream is the preflight opener
+    // alone — no backups/write boundary, no per-write tick, no
+    // finish. The latch posture is the existing cancel test's own
+    // (the live window's yield is the seam the cancel lands through).
+    const rows = activeRows()
+    rows[2]!.available = false
+    rows[2]!.unavailableReason = 'missing'
+    const seen: SyncProgressEventWire[] = []
+    const stop = mockEvents.syncProgress.on((payload) => seen.push(payload))
+    try {
+      const run = commands.syncRun(null)
+      void commands.syncCancel()
+      const outcome = await run
+      expect(outcome.outcome).toBe('completed')
+      if (outcome.outcome !== 'completed') return
+      expect(outcome.summary.verdict).toBe('aborted')
+    } finally {
+      stop()
+    }
+    expect(seen).toEqual([{ phase: 'preflight', done: 0, total: 3 }])
+  })
+
+  it('a D-25 gated run emits the preflight opener alone: the gate answers before the backups (T-448/D-202)', async () => {
+    // The production gate pin's mirror: an emission names a phase the
+    // run actually reached — the gate stops the run before the
+    // backups boundary, so the stream holds the opener and nothing
+    // else (the same posture the cancelled run's stream shows).
+    const rows = activeRows()
+    rows[0]!.emptyBuildOverNonEmptyFile = true
+    const seen: SyncProgressEventWire[] = []
+    const stop = mockEvents.syncProgress.on((payload) => seen.push(payload))
+    try {
+      await expect(commands.syncRun(null)).resolves.toEqual({
+        outcome: 'needsConfirmation',
+        projects: [rows[0]!.id],
+      })
+    } finally {
+      stop()
+    }
+    expect(seen).toEqual([{ phase: 'preflight', done: 0, total: 3 }])
   })
 })
 

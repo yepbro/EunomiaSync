@@ -65695,3 +65695,101 @@ T-442.
 Follow-up for the board: reword the two violation-catalog comments to the
 five-kind truth (drop the count/line-range form, point at the producer),
 or fold into the next task that touches those files.
+
+### D-407 — T-448: the mock `syncRun` streams the `sync://progress` mirror — D-202's honest boundary retired, the arrival shape carried by the live-window yield, and the frozen consumer docs left stale for their owner — 2026-12-01
+
+Problem: D-202's recorded mock-side boundary — `mockEvents.syncProgress`
+landed (bus + accessor) but NO mock source drove it — left the mock
+world without live sync progress: the real backend streams
+`sync://progress` during a run (SYS-003/MAIN-026), so DEV inspection
+and the e2e live region (T-446's "k of N") had nothing to observe.
+The card: the mock `syncRun` emits the production stream's mirror, the
+D-202 posture comments re-truthed, the tick sequence + terminal tick +
+cancel stop pinned.
+
+Solution — the stream mirrors the production run's own shape:
+
+- _The production shape, verified on the code (rule 2)._ Four
+  boundaries + per-write reports: `preflight` 0/N before phase 1,
+  `backups` decided/N after the D-25 gate and the cancel consultation,
+  `write` decided/N before phase 3, one report per completed write
+  attempt riding phase 3 (a refusal counts — an attempt decides its
+  project), `finish` N/N before phase 4 with `progress_total` passed
+  for BOTH members literally (commands.rs's finish boundary — the
+  structural N/N spelling the mock mirrors). Nothing emits after the
+  finish tick — the terminal state is the command's ANSWER, the
+  summary (the scan posture). The decided base is phase 1's terminal
+  verdicts (skipped + unchanged; ready excluded), advanced once per
+  ready row. No rate twin (the mock scan walk's own recorded limit:
+  the emissions ARE the observable, the 100 ms bound is the Rust
+  seam's test).
+- _The arrival shape is the yield's, not the call frame's._ The
+  preflight opener emits AFTER the live-window's first
+  `await Promise.resolve()`, not inside the `invoke` call's
+  synchronous frame — the production ticks reach the webview as events
+  of the run's async execution, never mid-call-frame. This placement
+  is load-bearing: the sync store's era contract (frozen zone,
+  `store.spec.ts`'s "the era retires buffered PROGRESS" pin) asserts
+  `store.progress` stays null immediately after `store.run()` is
+  called, and `run()`'s `retireEra()` clears `loading` BEFORE awaiting
+  `syncRun` — an in-frame tick would fold instantly and red the frozen
+  suite. The bus ORDER is unchanged: preflight is still the first tick
+  and precedes the gate/cancel returns, so the stop-path streams are
+  exactly `[(preflight, 0, N)]` (the D-202 boundary-truthfulness rule
+  and the production gate/cancel pins' shape).
+- _The comment re-truthing is complete in the mock zone._
+  `commands.ts`'s syncRun docstring and header fidelity paragraph,
+  `events.ts`'s three source-posture spots, and `events.spec.ts`'s
+  close-confirmation pin (the last source-less accessor now) all state
+  the new fact.
+
+Frozen-zone deviation, recorded (rule 10): the consumer-side docs that
+state the OLD posture are now stale and are NOT touched here —
+`src/stores/sync/store.ts`'s header (the `SyncProgressEvents` seam
+line and the "source-less two" remark) and `src/stores/sync/
+store.spec.ts`'s header ("no runtime source emits — the audit's
+recorded posture"). The files are T-452's frozen zone; the owner
+re-truths them when the zone opens. FOLLOW-UP for T-452: update the
+two headers (the mock bus's `sync://progress` source is the `syncRun`
+stand-in since T-448; only `sync://close-confirmation` stays
+source-less) — and note the store's run-path folds live ticks fine
+(the era test stays green against the emitting mock: the finally-blank
+washes the stream on the answer).
+
+Tests (`commands.spec.ts`, the syncRun describe): the delivery
+sequence pin (the wire vocabulary and D-202's counting rule spelled by
+hand for the test's own world — unchanged/written/skipped over N=3:
+`[(preflight,0,3),(backups,2,3),(write,2,3),(write,3,3),(finish,3,3)]`),
+the refused-write pin (an attempt counts: the failed row's tick
+advances k, the run still finishes, finish N/N), the cancel pin (the
+stream is the opener alone, no terminal tick — the scan mock's latch
+posture), and the D-25 gate pin (the opener alone — the gate answers
+before the backups boundary). The terminal-counter assertion is
+literal (`finish 3/3`), never derived from the summary the code built
+(rule 4). Mutation groups (all red-then-reverted, snapshot
+copy/restore): M1 the preflight emitter removed → all four pins red;
+M2 the per-write emitter removed → the delivery and refused-write
+pins red; M3 a wrong finish `done` → the terminal pins red.
+
+Checks: `pnpm run lint`, `pnpm run format:check`,
+`pnpm run typecheck` (exit 0 ×3); `pnpm run test` — first pass red
+OUTSIDE the mock zone (the frozen store spec's era pin, the in-frame
+preflight fold described above, plus five cascade failures from its
+leaked listener), green after the arrival-shape placement; final
+`pnpm vitest run --maxWorkers=2` 96 files / 2658 tests green (the
+first full-suite pass also caught one MatrixGrid load timeout, the
+D-319/D-393 class — green on the constrained rerun; both runs
+recorded).
+
+Review round 1 (`deepseek-v4.1-flash`, report
+`.opencode/reviews/t448-r1.md` — VERDICT: findings; 0×P0, 0×P1,
+3×P2, 2×P3): all five taken — P2-1 this entry (the DECISIONS record +
+the T-452 follow-up); P2-2 the `events.spec.ts` close-confirmation
+pin's stale "`sync://progress` posture" parenthetical re-truthed;
+P2-3 the terminal-counter assertion rewritten to literals (the
+summary-derived form was the rule-4 mirror); P3-1 the delivery pin's
+provenance comment corrected (the list is D-202's counting RULE
+applied to this world, not the recorded sequence itself — different
+verdict world); P3-2 the mock's finish tick now passes N for both
+members (the production literal spelling; the tests' literals hold
+either way).

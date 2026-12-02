@@ -221,8 +221,9 @@ describe('mockEvents', () => {
     // The payload is EMPTY (the unit struct: `null` on the wire, the
     // generated TS type) — the dialog's content is static
     // localization and the spec names no dynamic fact it needs. No
-    // mock source drives it (the mock has no window machinery, the
-    // `sync://progress` posture): this pin and the bus registration
+    // mock source drives it (the mock has no window machinery — the
+    // last source-less accessor since T-448 gave `sync://progress`
+    // its `syncRun` source): this pin and the bus registration
     // are the mock contract.
     const listener = vi.fn()
     const payload: SyncCloseConfirmationEventWire = null

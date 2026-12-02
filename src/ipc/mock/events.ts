@@ -23,10 +23,10 @@
 // `runMockDirtyRecalc` beside it, the D-121 service's mock
 // lineage). The payload types and Rust registrations of all six
 // already exist; every map member carries its mock source or its
-// recorded source-less posture (`sync://progress` and
-// `sync://close-confirmation` — the mock has no window machinery and
-// the emitting backends are the Rust pipeline's and the close
-// interception's).
+// recorded source-less posture (`sync://close-confirmation` alone —
+// the mock has no window machinery and the emitting backend is the
+// close interception's; `sync://progress` joined its source in
+// T-448 — the `syncRun` stand-in streams the production mirror).
 //
 // The bus itself stays deliberately plain: a small typed
 // publish/subscribe bus with listener lifetimes (subscribe →
@@ -34,10 +34,12 @@
 // components wrap it in their own subscriptions. The mock's event
 // SOURCE for project availability lives in `./state`
 // (`applyMockAvailability`, the D-112 diff semantics); the mock
-// `syncRun` emits no progress the same way the mock `scanRun`
-// stand-in emits none — the accessors are the mock contract, the
-// emitting backend is the Rust pipeline's (the scan twin's posture,
-// D-202's honest boundary). Tests for event names without mock
+// `syncRun` streams the `sync://progress` mirror since T-448 the same
+// way the mock scan walk emits its per-step progress — the production
+// shape over the mock world (the accessors stay the mock contract;
+// D-202's honest boundary — no mock source driving the bus — is
+// retired, the emitting backend remains the Rust pipeline's for the
+// REAL webview). Tests for event names without mock
 // sources instantiate their own strictly-typed buses with local
 // payload maps.
 
@@ -102,10 +104,13 @@ export function createEventBus<Events extends Record<string, unknown>>(): EventB
  * `src/bindings.ts` (re-exported through `../contract` as the
  * `*_Serialize` wire halves — the shapes the Rust side emits).
  * `state://project-availability` (T-079/D-112), `scan://progress`
- * (T-076/D-153), `sync://progress` (T-119/D-202) and
+ * (T-076/D-153), `sync://progress` (T-119/D-202; its mock source is
+ * the `syncRun` stand-in since T-448 — the production stream's
+ * mirror) and
  * `sync://close-confirmation` (T-123/D-219 — the proposed name, the
  * spec naming no event; no mock source drives it, the mock has no
- * window machinery — the `sync://progress` posture). `state://file-
+ * window machinery — the posture `sync://progress` itself held
+ * before T-448). `state://file-
  * changed` joined with its mock source (T-261/D-298, D-137's follow-up
  * 3: the watch-service twin in `./state`), and `state://dirty` with
  * its own (T-423: the dirty-recalc twin `runMockDirtyRecalc` in

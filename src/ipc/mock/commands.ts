@@ -34,7 +34,10 @@
 // gate (row flags, `confirm_empty` honored), the cancel point (the
 // `aborted` summary, the `sync.run_cancelled` entry) and the
 // point-of-no-return `tooLate` arm are mirrored, with per-project
-// `unchanged`/`failed` verdicts and the run id on every sync entry.
+// `unchanged`/`failed` verdicts, the run id on every sync entry, and —
+// since T-448 — the `sync://progress` stream mirroring the production
+// run's four boundaries and per-write reports (D-202's shape; the
+// boundary-truthfulness rules included).
 // NOT modelled: the error abort's `sync.run_aborted` entry (the mock
 // has no `Err` path after its phase 0) and the SYS-005 gate on every
 // command but the run itself (`project_archive`/`project_relink`/
@@ -3170,7 +3173,19 @@ export const mockCommands: IpcCommands = {
    * twin of phase 1 step 5) counts as good and takes phase 4's stamp,
    * `failed` (a refused write) stops one project, never the run
    * (OUT-020: its state keeps its previous values), `skipped` for the
-   * unavailable. The finish is the store's counted rule over
+   * unavailable. The `sync://progress` stream mirrors the production
+   * run's own (T-448, D-202's honest boundary retired): the
+   * `preflight` 0/N opener before phase 1, the `backups` and `write`
+   * boundaries at phase 1's decided count (a gated or cancelled run
+   * answers before them — its stream ends at preflight, the
+   * boundary-truthfulness rule), the per-write reports riding each
+   * ready row's terminal verdict (a refused write counts too — a
+   * write attempt decides its project), and the `finish` N/N closer
+   * before phase 4 — nothing emits after it, the terminal state is
+   * the command's ANSWER, the summary (the scan posture). No rate
+   * twin (the mock scan walk's own limit): the emissions ARE the
+   * observable, the 100 ms bound is the Rust seam's test. The finish
+   * is the store's counted rule over
    * written+unchanged (`success`/`partial`/`failed`, the empty run
    * message), and every sync entry carries the run id — the
    * run-level ones name the run through the `sync_run` entity
@@ -3222,12 +3237,33 @@ export const mockCommands: IpcCommands = {
               : 'ready',
         )
       }
+      // The decided count (k's base, the production reading): phase 1's
+      // terminal verdicts — every skipped/unchanged row; the ready rows
+      // join as phase 3's write attempts complete (success and failure
+      // both decide their project). One base, read by the backups and
+      // write boundaries and advanced by the per-write reports.
+      let progressDone = rows.filter((row) => decided.get(row) !== 'ready').length
+      const progressTotal = rows.length
       const confirmation = rows
         .filter((row) => decided.get(row) === 'ready' && row.emptyBuildOverNonEmptyFile)
         .map((row) => row.id)
       // The live window (the scanStart pattern): the yield is what
-      // makes `syncCancel` and the second-start guard observable.
+      // makes `syncCancel` and the second-start guard observable — and
+      // what carries the stream's arrival shape (the production ticks
+      // reach the webview as events of the run's async execution,
+      // never inside the `invoke` call's synchronous frame — the
+      // store's era contract pins exactly this; the scan walk's steps
+      // ride the same yields).
       await Promise.resolve()
+      // The preflight boundary (T-119/D-202's production mirror,
+      // T-448): MAIN-026's region opens at zero — after the flag guard
+      // (a second-start refusal never claims a phase a refused run
+      // never reached) and before the D-25 gate, so a gated or
+      // cancelled run's stream still holds its opener (the
+      // boundary-truthfulness rule). It arrives after phase 1's
+      // decisions are computed but before any verdict is published
+      // (done: 0 is the wire truth until the backups boundary).
+      mockEvents.syncProgress.emit({ phase: 'preflight', done: 0, total: rows.length })
       // The D-25 gate (§9.4 phase 1 step 6): a non-empty confirmation
       // list without the flag stops the run BEFORE the backups — the
       // aborted row is the command's recorded reading of "changes
@@ -3268,10 +3304,21 @@ export const mockCommands: IpcCommands = {
         return { outcome: 'completed', summary }
       }
       state.syncPastNoReturn = true
+      // The backups boundary (T-119/D-202): phase 1's verdicts are the
+      // decided rows, so k opens at the decided count. It sits after
+      // the gate and the cancel consultation — a run stopped at either
+      // never reached the backups, and an emission names a phase the
+      // run actually reached (the boundary-truthfulness rule).
+      mockEvents.syncProgress.emit({ phase: 'backups', done: progressDone, total: progressTotal })
       // The point of no return is PASSED. The write window: a cancel
       // latching here is the `tooLate` arm (the run finishes on its
       // own — nothing consults the latch again).
       await Promise.resolve()
+      // The write boundary (T-119/D-202): phase 2 (not modelled here)
+      // decided no verdicts — a backup copies bytes, never a row — so
+      // k still reads the phase-1 count; the per-write reports below
+      // advance it.
+      mockEvents.syncProgress.emit({ phase: 'write', done: progressDone, total: progressTotal })
       // Phases 3+4 (the write step and the finish, one synchronous
       // tail): per-project verdicts, then the counted finish.
       const now = new Date().toISOString()
@@ -3311,6 +3358,11 @@ export const mockCommands: IpcCommands = {
             projectId: row.id,
             syncRunId: runId,
           })
+          // The per-write report (T-119/D-202): the write attempt
+          // completed — a refusal decides the project same as a success
+          // — so k advances one row and the tick rides it.
+          progressDone += 1
+          mockEvents.syncProgress.emit({ phase: 'write', done: progressDone, total: progressTotal })
           return {
             project_id: row.id,
             status: 'failed',
@@ -3339,6 +3391,13 @@ export const mockCommands: IpcCommands = {
           projectId: row.id,
           syncRunId: runId,
         })
+        // The per-write report rides only the WRITTEN rows (the ready
+        // ones): an unchanged row's verdict is phase 1's own — it is
+        // already inside the decided base, so k does not move here.
+        if (verdict === 'ready') {
+          progressDone += 1
+          mockEvents.syncProgress.emit({ phase: 'write', done: progressDone, total: progressTotal })
+        }
         return {
           project_id: row.id,
           status: verdict === 'unchanged' ? 'unchanged' : 'written',
@@ -3347,6 +3406,14 @@ export const mockCommands: IpcCommands = {
           error_message: null,
         }
       })
+      // The finish boundary (T-119/D-202): phase 3 decided every
+      // remaining project, so N is the count — production passes
+      // progress_total for BOTH members literally (commands.rs's
+      // finish boundary), the structural N/N spelling, and the mock
+      // mirrors it. Nothing emits after this tick: the terminal state
+      // lands in the command's ANSWER, the summary (the scan
+      // `ProgressTracker` posture).
+      mockEvents.syncProgress.emit({ phase: 'finish', done: progressTotal, total: progressTotal })
       // The store's counted verdict over the finished rows (§9.4's
       // rule): written+unchanged are the good half; all good (the
       // empty run included) is `success`, none is `failed`, between
