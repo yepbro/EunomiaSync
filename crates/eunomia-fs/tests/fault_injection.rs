@@ -845,7 +845,7 @@ fn an_external_write_in_the_rename_verify_window_fails_the_check_and_keeps_the_b
     let dir = TempDir::new().expect("a temporary directory must be creatable");
     let repo = dir.path().join("repo");
     fs::create_dir(&repo).expect("creating the fixture repo must work");
-    let target = existing(&repo, "AGENTS.md", b"old");
+    existing(&repo, "AGENTS.md", b"old");
     let data_dir = dir.path().join("data");
     fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
     let resolved = resolve_target_path(&repo, "AGENTS.md").expect("the target must resolve");
@@ -881,6 +881,19 @@ fn an_external_write_in_the_rename_verify_window_fails_the_check_and_keeps_the_b
         Some(PausePoint::Replaced),
         "the write must park between the rename and the verify"
     );
+    // The canonical spelling the anchored entry's input contract
+    // demands (D-412, D-378's class, D-364 reading 4: the handed
+    // form is what `resolve_target_path` ANSWERED): the sibling
+    // test's own shape. The RAW fixture spelling —
+    // `dir.path().join(…)` — is follow-path material only, and CI
+    // 46822674092 caught it doing the anchored control write's job:
+    // on the hosted runners the raw spelling is exactly the form
+    // the anchor refuses — Windows 8.3 (`RUNNER~1` canonicalizes
+    // to the long form; the guard refuses the divergence) and macOS
+    // `/var` (the no-follow walk meets the `→ /private/var`
+    // symlink and answers ENOTDIR). A symlinked TMPDIR reproduces
+    // the macOS leg on Linux verbatim.
+    let target = resolved.path().to_owned();
     // The window's position pins: the backup is complete, the
     // rename has happened, the staging file is consumed.
     assert_eq!(

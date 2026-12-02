@@ -66825,3 +66825,136 @@ place and points here. No regression test is written: the ruling
 ACCEPTS the window, so the card's former check (a test substituting
 a real directory) is lifted by the ruling, not left unmet; the
 honest-answer posture remains the documented guarantee.
+
+### D-415 — CI 46822674092: the T-466 window test's green control handed the anchor a raw fixture spelling — the D-378 class on the rename→verify window, with the symlinked TMPDIR as the Linux-runnable oracle for the platform leg — 2026-12-02
+
+Sources: CI run 46822674092 (branch `cifix-46822674092` off main 46d9cc4;
+the log `ci-failed.log` in the worktree root — two independent reds in an
+otherwise green run; this entry is the test-matrix half, the e2e half is
+D-413): all three non-Linux test-matrix legs (windows-latest, macos-15,
+macos-15-intel) red on
+`an_external_write_in_the_rename_verify_window_fails_the_check_and_keeps_the_backup`
+(DECISIONS.md D-411, from card T-466) while both ubuntu legs and
+everything else in the job stayed green — platform, not functional. The
+panic (both platforms, fault_injection.rs:952 in the pre-fix tree —
+the green control's own `.expect`; three post-write asserts follow
+it in the test's closing block):
+
+- Windows: `a write after the guard dropped must land — no pause
+leaked: WriteFailed(WriteFailed { step: Anchor, path:
+"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpxXUDzO\repo", source: Custom
+{ kind: InvalidInput, error: "the target's folder diverged from the
+verified path: C:\Users\RUNNER~1\… canonicalizes to
+C:\Users\runneradmin\…" } })` — D-378's exact refusal, restated.
+- macOS (both legs): the same expect, `step: Anchor, path:
+"/var/folders/…/T/.tmpXXX/repo", source: Os { code: 20, kind:
+NotADirectory }`.
+
+FACTS (rule 2; verified in this worktree):
+
+- The failing write is the test's GREEN CONTROL (the clean anchored
+  write after the guard died with the worker) — its `target` was the
+  RAW fixture spelling: `existing(&repo, …)`'s return,
+  `dir.path().join("repo").join("AGENTS.md")`. The WORKER's anchored
+  write (the parked one) already handed `resolved.path().to_owned()`
+  — canonical — and completed on every leg; the digest oracle, the
+  parked window pins and the §10 remedy all asserted green before the
+  control write refused. One spelling, one write, one platform class.
+- The anchor's two arms refuse the raw form on the hosted runners by
+  CONSTRUCTION: the Unix walk (`atomic.rs` `open_verified_parent`)
+  re-opens every parent-chain component from `/` with
+  `O_DIRECTORY|O_NOFOLLOW` (Linux intermediates `O_PATH`) — the walk
+  proves "the path still names a chain of real directories", so a
+  symlink component in the handed spelling is refused (macOS TMPDIR
+  starts `/var/`, a symlink to `/private/var`); the Windows guard
+  pair compares `dunce::simplified(canonicalize(folder))` against the
+  handed form — the hosted TEMP is 8.3-spelled (`RUNNER~1`), the
+  canonicalizer's normalized answer expands it, and the divergence is
+  a refusal (D-378's verified std/dunce facts).
+- The input contract is the anchored entry's own (D-364 reading 4,
+  restated in D-378): "both sides canonical by construction — the
+  handed form is what `resolve_target_path` ANSWERED"
+  (`paths.rs:1252-1268` enforces it: the root resolves through
+  `canonicalize_raw` — "the canonical posture ENFORCED here rather
+  than assumed of the caller"). Production cannot hand the raw form
+  (D-378's caller census: both anchored-entry consumers hand the
+  resolver's answer); the fixture alone was out of contract.
+- A symlinked TMPDIR reproduces the macOS leg on Linux VERBATIM —
+  verified empirically in this worktree:
+  `TMPDIR=<symlink-to-real-dir> cargo nextest run -E
+'test(an_external_write)'` against the PRE-FIX shape (the main
+  thread's target hand-joined raw) fails with the CI's own bytes —
+  `WriteFailed { step: Anchor, source: Os { code: 20, kind:
+NotADirectory, message: "Not a directory" } }` — the same errno
+  code, kind and step the macos-15 legs reported; against the fixed
+  shape it passes. The platform leg therefore has a runnable local
+  oracle on this Linux box (rule 4's falsifiability, applied to the
+  platform axis rule 3 usually leaves to CI).
+
+READINGS (rule 1, taken before the fix):
+
+1. **The guard is right; the fixture was wrong — D-378's class, not
+   a new one.** The fix hands the green control the canonicalizer's
+   own spelling: the main thread's `target` becomes
+   `resolved.path().to_owned()` — the sibling test's exact shape
+   (`an_entry_swapped_in_the_rename_verify_window…`, the same
+   file, the same binding after the park assertion). `existing`'s
+   raw return is dropped (the binding was its only consumer); the
+   fixture's raw spellings remain solely as follow-path material —
+   `fs::create_dir`, `existing`'s own write, `resolve_target_path`'s
+   INPUT (which canonicalizes), `entry_names`'s `read_dir` — none of
+   which the anchor ever sees. Weakening the guard to tolerate the
+   raw form would blunt exactly the verdict D-364/D-378 built; the
+   contract's force stays on the caller, and the fixture now plays
+   the caller's role honestly, as the T-400 platform fixture learned
+   to in D-378.
+2. **The T-466 test's exposure is structural, and now named.** The
+   test drives TWO anchored writes (the worker's parked one and the
+   main thread's green control) — the committed shape gave them
+   different spellings, so the control alone could go red while the
+   worker's half stayed green on every leg. The canonical spelling
+   makes the pair symmetric; the doc comment above the binding
+   carries the class, both platform spellings, and the
+   symlinked-TMPDIR oracle so the next fixture author meets the
+   contract at the site, not in a CI log.
+3. **The mutation-red is the CI incident itself, replayed locally.**
+   Rule 4's oracle for this fix: the pre-fix shape under the
+   symlinked TMPDIR reddens the test with the CI's verbatim refusal
+   (code 20, `NotADirectory`, the Anchor step) and the fixed shape
+   passes — the test is falsifiable against the platform axis ON
+   LINUX, no hosted leg needed. The byte-identical snapshot
+   restore is the usual mutation hygiene (copy before, `cmp` after).
+
+Checks (this worktree, synchronous, CARGO_BUILD_JOBS=2, gates on the
+real exit status per D-041 — the numbers recorded in the task
+report): `cargo fmt --all -- --check`; `cargo clippy --workspace
+--all-targets -- -D warnings`; `cargo nextest run --no-fail-fast`
+(the full battery, including the three window tests);
+`cargo test --doc --workspace`; `cargo deny check`. The hosted legs
+themselves are CI-only territory: the incident run is the red-first
+evidence, and the green lands with the next CI run of the branch —
+this session does not push. The symlinked-TMPDIR oracle (green with
+the fix, red with the mutation) is the local stand-in for both.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 1×P3 on this half; report
+`/home/brooks/projects/business/EunomiaSync/.opencode/reviews/
+cifix46822674092-r1.md`). The reviewer re-ran fmt, the eunomia-fs
+clippy/suite (290/290), the symlinked-TMPDIR run (PASS on the fixed
+tree), and built an INDEPENDENT oracle: a throwaway /tmp crate with
+a path dependency on eunomia-fs, driving the raw and the canonical
+spellings through `write_target_file_anchored` under the symlinked
+TMPDIR — the raw form refused with the CI's exact bytes (Anchor,
+code 20, `NotADirectory`), the canonical form `Ok`, D-412's
+runnable-oracle claim proven outside the test under review. The
+anchored-entry caller census across the workspace: every call site
+hands a canonical path (atomic_platform.rs via `canonicalize`,
+atomic.rs's inline suite and the sync crate via `resolved.path()`).
+Dispositions:
+
+- P3 TAKEN — the record called pre-fix :952 "the test's own LAST
+  line"; three post-write asserts follow the control write's
+  `.expect` (the landed bytes, the backup copy, no debris). The
+  sentence now says "the green control's own `.expect`; three
+  post-write asserts follow it" — checkable against
+  `git show 236d7ba^:crates/eunomia-fs/tests/fault_injection.rs`.
