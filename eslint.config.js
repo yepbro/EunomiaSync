@@ -78,6 +78,17 @@ export default tseslint.config(
     },
   },
   {
+    // T-476: the camelCase prop form (contextKey="…") is valid Vue but
+    // escapes the i18n scan's regex — the blind spot T-441 recorded.
+    // The tree is kebab-case-clean (the rule fires nowhere today), so
+    // the raise costs nothing and gates the form at the root: template
+    // attributes are kebab-case, or the lint gate refuses.
+    files: ['**/*.vue'],
+    rules: {
+      'vue/attribute-hyphenation': 'error',
+    },
+  },
+  {
     // UI-020: templates carry no user-visible raw text — vue-i18n keys only.
     files: ['**/*.vue'],
     name: 'eunomia/i18n',

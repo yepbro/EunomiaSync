@@ -61,12 +61,15 @@ const T_CALL_LITERAL = /\bt\(\s*(['"])([^'"\n]+)\1/g
 // attribute — matching either would flag non-keys as missing.
 // Expression-valued bindings stay the same accepted false-negative
 // class as the `t()` scan above; every context-key site in the tree
-// today is a static literal (grep-verified, T-441). One more accepted
-// false negative, review round 1 (T-441): the camelCase prop spelling
+// today is a static literal (grep-verified, T-441). One more scan
+// blind spot, gated at lint since T-476 (review round 1, T-441): the
+// camelCase prop spelling
 // `contextKey="…"` is a legal attribute (Vue's compiler preserves the
 // name, the runtime camelizes it into the prop) and the scan sees only
-// the kebab spelling — repo style is kebab (`vue/attribute-hyphenation`
-// warns) and no such site exists (grep-verified); extending the regex
+// the kebab spelling — repo style is kebab and no such site exists
+// (grep-verified); since T-476 `vue/attribute-hyphenation` is an
+// error, the lint gate is what forbids the form the scan cannot see.
+// Extending the regex
 // to the camelCase form is not possible without a parser (inside
 // `<script setup>` `contextKey` is an ordinary identifier), so a
 // dynamic `:context-key` binding stays the general escape hatch.
