@@ -13,7 +13,9 @@
 // carries tabindex="0" — the axe scrollable-region-focusable fix
 // (WCAG 2.1.1) — so once focused (tab) the arrow keys scroll the
 // clamped long text natively; the dismissal ignores focus entirely
-// (useDismiss listens for clicks and Escape only), and the focused
+// (useDismiss listens for clicks and Escape only) — but the close
+// itself returns focus to the trigger (T-457, the D-329 idiom) — and
+// the focused
 // ring is the global UI-021 one with the grid's inset offset
 // (matrix-popover.css, D-356 reading 2). Positioning computes from
 // this component's own element plus the anchor data —
@@ -241,6 +243,7 @@ const displayRows = computed<readonly DisplayRow[]>(() =>
     class="variants-popover"
     role="group"
     tabindex="0"
+    data-floating-box
     :aria-label="t('matrix.popover.label')"
     :style="positionStyle"
   >

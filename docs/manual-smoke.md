@@ -547,7 +547,10 @@ ruling (the follow behavior approved — 2026-11-29; a resize
 re-clamps while the trigger stays visible), and the unit suite's
 limits — the specs stub the trigger rects and the viewport,
 so a real pointer, a real scroll gesture and real focus movement stay
-manual. T-405 adds the
+manual. The close's focus return rides the D-329 modal idiom (T-457,
+one owner mechanism: the popover and the menu return to their
+triggers, the steal guard, the tooltip excluded — step 8's focus
+halves stay manual where the platform decides them). T-405 adds the
 keyboard-scrollable container (WCAG 2.1.1 / the axe
 scrollable-region-focusable rule — D-356): step 4's tab-and-arrows
 gesture is that card's.
@@ -572,7 +575,10 @@ css — is pinned by the component battery meanwhile.)
    box's inside edge), then press the arrow keys: the box's text
    scrolls and the layer stays open at its position (T-405 — the
    keyboard-scrollable container; the DOM half, tabindex="0" and the
-   inset focus css, is pinned by the component battery).
+   inset focus css, is pinned by the component battery). Then press
+   Escape: the popover closes and the eye takes the focus ring back
+   (the focus return, T-457 — the box's keyboard user never falls to
+   the document).
 5. Open the popover and resize the window: while the trigger stays
    in the viewport the popover re-clamps inside the new viewport and
    stays open; the same for the column "⋮" menu at a viewport's right
@@ -591,14 +597,24 @@ css — is pinned by the component battery meanwhile.)
    visible.
 8. Open any layer and press Escape; then open one and click outside
    it (and on another layer's trigger): each closes, the trigger's
-   aria-expanded reads false.
+   aria-expanded reads false, and the keyboard focus returns to the
+   layer's own trigger (the eye/the "⋮" — the focus return, T-457).
+   A dismissal click onto ANOTHER control leaves that control
+   focused (the return never steals an existing focus); a click on
+   the grid's blank space keeps the grid's own focus (the region is
+   focusable — the return fires only when the click takes none).
+   The one platform fact a real pointer answers: whether a
+   mousedown focuses a button on this OS, which decides the
+   H2-replacement arm's return.
 9. Open the column menu twice on two different columns: each fresh
    open puts keyboard focus on the new menu's first item.
 
 **Pass.** Every step behaves as stated — the layer is never left
 stranded at a stale position (MAIN-032's clamp), at most one layer is
-visible at any moment (review H2), and focus lands in each freshly
-opened menu (the demo's app.js ~1115 fact).
+visible at any moment (review H2), focus lands in each freshly
+opened menu (the demo's app.js ~1115 fact), and a closing popover or
+menu hands the keyboard focus back to its own trigger (the focus
+return, T-457).
 
 ## 10. The matrix's keyboard navigation on a real OS (any OS)
 

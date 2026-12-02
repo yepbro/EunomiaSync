@@ -102,7 +102,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div ref="box" class="column-menu" :aria-label="t('matrix.menu.label')" :style="positionStyle">
+  <div
+    ref="box"
+    class="column-menu"
+    data-floating-box
+    :aria-label="t('matrix.menu.label')"
+    :style="positionStyle"
+  >
     <button v-for="item in items" :key="item.id" type="button" @click="onItem(item.id)">
       {{ item.label }}
     </button>

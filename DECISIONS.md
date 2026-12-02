@@ -67409,3 +67409,50 @@ removed; the bump removed).
 start is the pre-existing posture, untouched: the confirmation's
 native top layer makes the toolbar unreachable while it stands, so
 the send-entry stamp covers every reachable interleaving.
+
+### D-418 — T-457: a floating layer's close returns keyboard focus to its opening trigger — one owner mechanism, three guard arms, the tooltip excluded — 2026-12-02
+
+**The hole** (the T-405 P3-4b and T-179 P3-3 follow-ups, the
+owner-widened scope): closing a popover or the column menu dropped
+keyboard focus to the document — Escape from the popover's focused
+scroll box, every menu close (a item's action, Escape, outside
+click), and the H2 replacement — the keyboard flow broke.
+
+**The reading.** ONE mechanism at the layer owner
+(`floating.ts`'s `returnFocusToTrigger`, consumed by `clearLayer`
+and by `open()`'s H2 replacement): a popover/menu layer clearing
+returns focus to the trigger that opened it — the D-329 modal
+idiom (BaseModal's opener-return). Three guard arms keep the return
+from stealing:
+
+1. focus that has ALREADY moved elsewhere (a click onto another
+   control — mousedown precedes the dismissal's click) is left where
+   it is: `activeElement` outside the body, the trigger and every
+   `[data-floating-box]` surface suppresses the return;
+2. the `tooltip` kind is excluded outright — hover flows move no
+   focus (D-393 reading 1);
+3. a disconnected trigger degrades the house way — BaseModal's own
+   gone-opener posture is the silent no-op (the body fall the modal
+   itself accepts).
+
+`focus({ preventScroll: true })`: a policy close (the trigger
+scrolled out of view) must not scroll the page back to restore a
+focus it is dismissing. The H2 replacement's return is deliberately
+KIND-BLIND: a hover-armed tooltip replacing a FOCUSED popover hands
+the keyboard user back to their opener — the recovery, not a
+hover-driven move (the reading pinned, `floating-owner.spec.ts`).
+
+**The wiring.** The surface boxes carry `data-floating-box`
+(VariantPopover/ColumnMenu roots) for the containment arm — the
+attribute exists for the guard alone, nothing else reads it. The
+replacement-return on a platform that does not focus a button on
+mousedown is the one fact a real pointer answers — the manual-smoke
+§9 focus steps record it.
+
+**The pins** (floating-owner.spec.ts): Escape from the popover's
+focused scroll box → the eye; Escape from the menu → the "⋮"; a
+menu item's action → the "⋮"; the outside-click pair (a blank-area
+click returns, another control is not stolen from); the tooltip
+exclusion (the blurred-activeElement oracle); the replacement
+reading (the focused popover + a tooltip replacement → the eye).
+The mutation (the return removed) reddens all four focus pins.

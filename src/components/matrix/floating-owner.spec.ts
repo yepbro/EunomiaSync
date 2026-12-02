@@ -16,6 +16,11 @@
 //     literals, T-187's declared policies);
 //   - a replaced layer's stale dismissal cannot kill its successor
 //     (the close-trigger guard, D-294 reading 5);
+//   - the close returns focus to the opening trigger (T-457, the
+//     D-329 idiom): the popover's scroll box, the menu's item action
+//     and Escape, the outside-click pair with the steal guard (a
+//     focus already moved elsewhere is left), the tooltip kind
+//     excluded;
 //   - each fresh open remounts the renderer, so the menu's
 //     focus-first-item demo fact (app.js ~1115) re-fires;
 //   - through the frame's provider the ONE host renders the layer and
@@ -276,6 +281,124 @@ describe('the one-layer invariant is global across kinds (H2, D-294)', () => {
     await nextTick()
     expect(cell.find('.variants-popover').exists()).toBe(false)
     expect(cell.find('.cell-icon--eye').attributes('aria-expanded')).toBe('false')
+  })
+})
+
+describe('the close returns focus to the opening trigger (T-457, the D-329 idiom)', () => {
+  it('Escape from the popover’s focused scroll box returns focus to the eye', async () => {
+    const cell = mountCell(project('proj-a', 'A'))
+    await cell.find('.cell-icon--eye').trigger('click')
+    const box = cell.find('.variants-popover')
+    expect(box.exists()).toBe(true)
+    // The keyboard path: the scroll box itself takes the focus (its
+    // tabindex, T-405) — the Escape dismisses from THERE.
+    ;(box.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(box.element)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(cell.find('.variants-popover').exists()).toBe(false)
+    expect(document.activeElement).toBe(cell.find('.cell-icon--eye').element)
+  })
+
+  it('Escape from the menu returns focus to the "⋮"', async () => {
+    const header = mountHeader(project('proj-b', 'B'))
+    await header.find('.col-menu-btn').trigger('click')
+    const menu = header.find('.column-menu')
+    expect(menu.exists()).toBe(true)
+    ;(menu.find('button').element as HTMLElement).focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(header.find('.column-menu').exists()).toBe(false)
+    expect(document.activeElement).toBe(header.find('.col-menu-btn').element)
+  })
+
+  it('a menu item’s action returns focus to the "⋮" (the select closes the layer)', async () => {
+    const header = mountHeader(project('proj-b', 'B'))
+    await header.find('.col-menu-btn').trigger('click')
+    const item = header.find('.column-menu button')
+    ;(item.element as HTMLElement).focus()
+    await item.trigger('click')
+    await nextTick()
+    expect(header.find('.column-menu').exists()).toBe(false)
+    expect(document.activeElement).toBe(header.find('.col-menu-btn').element)
+  })
+
+  it('an outside click on a blank area returns focus to the trigger; a click onto another control is not stolen from', async () => {
+    const cell = mountCell(project('proj-a', 'A'))
+    const other = document.createElement('button')
+    other.textContent = 'another control'
+    document.body.append(other)
+    try {
+      await cell.find('.cell-icon--eye').trigger('click')
+      expect(cell.find('.variants-popover').exists()).toBe(true)
+      // The blank-area click: nothing takes focus, the trigger does.
+      document.body.click()
+      await nextTick()
+      expect(cell.find('.variants-popover').exists()).toBe(false)
+      expect(document.activeElement).toBe(cell.find('.cell-icon--eye').element)
+
+      // Re-open and dismiss by clicking ONTO another control: its own
+      // focus (mousedown precedes the dismissal) wins — the return
+      // does not steal it back.
+      await cell.find('.cell-icon--eye').trigger('click')
+      expect(cell.find('.variants-popover').exists()).toBe(true)
+      other.focus()
+      other.click()
+      await nextTick()
+      expect(cell.find('.variants-popover').exists()).toBe(false)
+      expect(document.activeElement).toBe(other)
+    } finally {
+      other.remove()
+    }
+  })
+
+  it('the tooltip kind moves no focus on its closes (hover flows, D-393 reading 1)', () => {
+    // The pre-close focus is BLURRED: the steal guard alone would
+    // refuse a return into the body from any focused element, so this
+    // pin's oracle must be the KIND exclusion alone — with the
+    // exclusion line deleted the trigger would take focus and this
+    // pin reddens (round-1 P2-1).
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    expect(document.activeElement).toBe(document.body)
+    const trigger = document.createElement('button')
+    document.body.append(trigger)
+    stubTriggerRect(trigger, rect(10, 10))
+    try {
+      owner.open({ kind: 'tooltip', text: 'hint' }, trigger)
+      expect(owner.state.value?.kind).toBe('tooltip')
+      owner.close()
+      expect(owner.state.value).toBeNull()
+      // The hover surface's dismissal leaves the document's focus
+      // exactly where it was (body).
+      expect(document.activeElement).toBe(document.body)
+    } finally {
+      trigger.remove()
+    }
+  })
+
+  it('a hover-armed tooltip replacing a focused popover hands focus back to the popover’s opener (the replacement reading, T-457)', async () => {
+    const cell = mountCell(project('proj-a', 'A'))
+    const other = document.createElement('button')
+    document.body.append(other)
+    stubTriggerRect(other, rect(10, 10))
+    try {
+      await cell.find('.cell-icon--eye').trigger('click')
+      const box = cell.find('.variants-popover')
+      ;(box.element as HTMLElement).focus()
+      expect(document.activeElement).toBe(box.element)
+      // The hover-armed replacement (the row's 400 ms timer opens a
+      // tooltip while the popover's box holds the keyboard focus): the
+      // OUTGOING popover's return is deliberately kind-blind — its
+      // keyboard user gets the opener back even when a hover flow
+      // closed the surface (the reading recorded in the owner's
+      // comment).
+      owner.open({ kind: 'tooltip', text: 'hint' }, other)
+      await nextTick()
+      expect(owner.state.value?.kind).toBe('tooltip')
+      expect(document.activeElement).toBe(cell.find('.cell-icon--eye').element)
+    } finally {
+      other.remove()
+    }
   })
 })
 

@@ -35,6 +35,11 @@
  *     sit outside the rows, and a scroll that carries a layer's
  *     trigger out of the viewport (or out of the document) closes the
  *     layer instead of stranding it.
+ *   - T-457's close contract (landed): a popover/menu close returns
+ *     focus to its opening trigger — the steal guard (a focus already
+ *     moved elsewhere is left), the tooltip kind excluded, preventScroll
+ *     on the restore; the surface boxes carry data-floating-box for
+ *     the containment arm.
  */
 import {
   EffectScope,
@@ -307,6 +312,8 @@ export function createFloatingLayer(): FloatingLayerApi {
 
   /** Clears the state and stops listening — the close path's tail. */
   const clearLayer = (): void => {
+    const s = state.value
+    if (s !== null) returnFocusToTrigger(s)
     state.value = null
     detachListeners()
   }
@@ -374,13 +381,46 @@ export function createFloatingLayer(): FloatingLayerApi {
   // singleton's creation), live inside one (the frame's).
   onScopeDispose(clearLayer, true)
 
+  /**
+   * The focus-return half of the close (T-457, the D-329 modal idiom —
+   * BaseModal's opener-return): a popover/menu closing returns focus
+   * to the trigger that opened it, so the keyboard flow never falls to
+   * body. Two guards keep the return from stealing: focus that has
+   * ALREADY moved elsewhere (a click onto another control focused it —
+   * mousedown precedes the dismissal's click) is left where it is, and
+   * the tooltip kind is excluded outright (hover flows move no focus).
+   * A disconnected trigger degrades the house way — BaseModal's own
+   * gone-opener posture is the silent no-op. preventScroll: a policy
+   * close (the trigger scrolled out of view) must not scroll the page
+   * back to restore a focus it is dismissing.
+   */
+  const returnFocusToTrigger = (s: FloatingLayerState): void => {
+    if (s.kind === 'tooltip') return
+    const trigger = s.trigger
+    if (!(trigger instanceof HTMLElement) || !trigger.isConnected) return
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      !trigger.contains(active) &&
+      ![...document.querySelectorAll('[data-floating-box]')].some((box) => box.contains(active))
+    ) {
+      return
+    }
+    trigger.focus({ preventScroll: true })
+  }
+
   return {
     state,
 
     open(open, trigger) {
       // Replacing IS closing: the previous layer's renderer unmounts
       // through its own v-if when the state swaps (the H2 invariant,
-      // global across kinds — D-294).
+      // global across kinds — D-294). The replaced trigger regains
+      // focus unless the new opening already took it (the steal guard,
+      // T-457).
+      const outgoing = state.value
+      if (outgoing !== null) returnFocusToTrigger(outgoing)
       state.value = { ...open, trigger, anchor: anchorOf(trigger), seq: ++openSeq }
       if (!listening) {
         document.addEventListener('scroll', onScroll, { capture: true, passive: true })
