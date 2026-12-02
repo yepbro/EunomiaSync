@@ -54343,7 +54343,9 @@ READINGS (rule 1):
    (the gate-stop's aborted row folds through the store's own
    refresh), and the asking window is a follow-up card.
 7. **The counter pill's words go through the plural catalog, the
-   badge number stays raw.** The skeleton's shape (and the INBOX
+   badge number stays raw.** [Superseded by T-437: the badge number
+   now goes through `n()` — the Show-hidden chip's parity, the
+   T-181 form.] The skeleton's shape (and the INBOX
    follow-up's signal) is kept: the badge renders the raw count
    (aria-hidden — the words next to it carry the information), the
    text line renders the three-form catalog message with the count
