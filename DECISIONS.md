@@ -67150,3 +67150,226 @@ visible). Dispositions:
   caveat (the same class the smoke spec's header documents for
   1420: a locally reused 1421 server keeps the world it was started
   with).
+
+### D-416 — CI 46865697564: the probe token's XOR fold let its axes cancel each other — the attempt step, the counter step and a reachable nanos delta folded two consecutive draws to one token, so every input now avalanches through its own multiplicative mix — 2026-12-02
+
+Sources: CI run 46865697564 (push `20040a5`, branch
+`cifix-46865697564` off main `20040a5`; every other job and matrix leg
+green — e2e 41 s, all builds, the windows/macOS/ubuntu-24.04 test
+legs): the ubuntu-latest test-matrix leg reddened on ONE test,
+`write_access::tests::the_probe_token_is_eight_lowercase_hex_characters_every_time`
+(`crates/eunomia-fs/src/write_access.rs:1033`):
+
+    assert_ne!(probe_token(0), probe_token(1));
+    // panicked: left: "75861de8"  right: "75861de8"
+
+FACTS (rule 2; the algebra verified on a standalone scratch program
+run in this worktree, later deleted — the scratch rule):
+
+- The pre-fix fold (`write_access.rs:385-393`) XORs six 32-bit terms
+  into one `u32`: the nanos' low and high 32-bit halves, the pid, the
+  attempt rotated left 8, the sequence's low half and its high half
+  rotated left 16. XOR over shared bits is not injective: any axis's
+  difference can be cancelled by the same bit pattern arising on
+  another axis.
+- The incident's algebra, exactly: the attempt step 0→1 contributes
+  `rl8(1) ^ rl8(0) = 0x100`; the counter step s→s+1 (s even)
+  contributes `0x1`; a nanos delta of exactly `0x101` (bits 0 and 8,
+  no carries when the base's bits 0..8 are clear) contributes
+  `0x101`; `0x101 ^ 0x100 ^ 0x1 = 0` — two consecutive draws fold to
+  ONE token, the printed "75861de8" twice. The bad deltas are NOT a
+  uniform 2^-32 coincidence: they form a small structured set in the
+  257–783 ns window (`0x101`, `0x103`, `0x107`, `0x10f`, … per
+  sequence residue; `0x201`/`0x301` for the other attempt steps) —
+  exactly where two adjacent `probe_token` calls land on a loaded
+  runner. Measured empirically: the frozen pair
+  `fold_token(n, 4242, 0, 90) == fold_token(n + 0x101, 4242, 1, 91)`
+  (n = `1_742_000_000_000_000_000`, bits 0..14 clear) is EQUAL under
+  the old fold — deterministic, no clock luck.
+- Worse, measured: on the consecutive-draw family (nanos +1, sequence
+  +1, attempt cycling 0..2 — the shape a tight loop of live calls
+  produces), the old fold collapses: 10 000 draws yield only 27
+  distinct tokens (all-pairs deficit 9973), and 19 686 of the 49 984
+  neighbor pairs (deltas 1, 2, 3, 4, 6) collide — the nanos and
+  sequence terms advance by the same delta per draw, so their XOR
+  differences cancel pairwise and the attempt's period-3 cycle is
+  nearly the only survivor. The token's real entropy on consecutive
+  draws was far below the 32-bit grammar budget.
+- The T-375 doc bound ("the 32-bit fold repeats only across sequences
+  2^32 apart, unreachable within one process's life") is FALSE as
+  shipped: it holds only for the sequence axis ALONE (same nanos,
+  same pid, same attempt), while the axes in combination cancel at
+  any sequences — the incident pair is 90→91. The T-375 review's P2
+  already removed one probabilistic `assert_ne!` of this shape
+  (probe_token(0) twice at a 1 ns reading gap); the class was open
+  all along.
+
+READINGS (rule 1, taken before the fix):
+
+1. **The class fix is the fold, not the test.** The pinned
+   `assert_ne!(probe_token(0), probe_token(1))` states the production
+   requirement: `probe_folder` retries a `create_new` collision with
+   attempt+1 (`PROBE_ATTEMPTS` = 3, "one fresh token rules out an
+   accidental collision"), so a fold that repeats the name on the
+   retry defeats the retry. Weakening the pin would green the CI by
+   deleting the guarantee ("green at any cost"); the fold must make
+   consecutive draws distinct without reachable compensation. The pin
+   stays.
+2. **Full injectivity is impossible and not required; the correct
+   closure is avalanche mixing (the brief's option (a)).** The
+   grammar is D-088's 8 lowercase hex characters (`TMP_TOKEN_LEN` = 8) — 32 bits for a domain that spans the clock; the spec's own
+   model is "8 random characters" (9.5 step 2), whose pairwise
+   collision floor IS 2^-32. So the fix avalanches each input through
+   its own splitmix64-style multiplicative mix (xor-shift, odd
+   wrapping multiply, xor-shift — the public-domain constants, no
+   crate, no unsafe), takes the XOR of the avalanched inputs as the
+   state, and prints the state's high 32 bits. Every axis's
+   contribution is full-width pseudorandom, so no small structured
+   delta on one axis can cancel another; collisions collapse to the
+   uniform 2^-32 truncation coincidence — the grammar's own budget,
+   the same odds two independent random tokens carry — with
+   `create_new` plus the bounded retry as the real safety (the
+   posture the module docs already state).
+3. **The dedicated-bits alternative was weighed and rejected.** Four
+   hex of mix plus four hex of the counter's low half would make
+   same-process distinctness deterministic (the low bits of
+   consecutive counters always differ) — but it halves the
+   cross-process entropy to 16 bits (siblings reading the same tick
+   collide at 2^-16 instead of 2^-32) and abandons the "random
+   characters" shape for a determinism the spec never demanded. The
+   T-375 deterministic same-tick claim was an artifact of the very
+   XOR structure that failed; it is retired honestly (reading 4),
+   not preserved at entropy cost.
+4. **The docs re-truth with the fix (rule 11).** `probe_token`'s doc
+   claimed "two callers in one process reading one clock tick fold
+   different tokens … the 32-bit fold repeats only across sequences
+   2^32 apart" — under the avalanche fold the same-tick draws differ
+   in the 64-bit state (each avalanche is a bijection) and collide
+   only at the 32-bit truncation, 2^-32 per pair, the grammar's own
+   budget. The doc and the failing test's comment now say exactly
+   that; the per-process counter stays (it still separates same-tick
+   draws at the state level), its "2^32 apart" bound is gone.
+5. **The oracles are sized so the pins themselves cannot flake
+   (rule 4).** (a) The incident's exact algebra as a frozen
+   counterexample on the pure `fold_token` seam: three pairs
+   (attempt 0→1 with nanos +0x101, the mirrored cross-probe 1→0, and
+   1→2 with +0x301) — measured EQUAL under the old fold, distinct
+   under the new — a deterministic mutation oracle, no clock
+   dependence. (b) A 10 000-draw sweep (nanos +1, sequence +1,
+   attempt cycling 0..2, base and counter start with clear low bits)
+   asserting `assert_ne!` on the fixed neighbor deltas 1, 2, 3, 4, 6:
+   under the old fold 19 686 pairs redden (the collapse above); under
+   the new fold the checked-pair count is 49 984 × 2^-32 ≈ 1.2 ×
+   10^-5 per run — the grammar's budget, not an elevated class. NOTE:
+   the brief's "10 000 consecutive pairs — zero collisions" read as
+   ALL-pairs distinctness would itself flake at the birthday bound
+   C(10^4, 2)/2^32 ≈ 1.2% per run — a new CI flake wearing a pin's
+   clothes; the landed sweep keeps the 10 000-draw width but checks
+   the fixed neighbor set, and the all-pairs count was verified zero
+   for these chosen inputs locally (a fact of the constants, not an
+   assertion the CI leans on). (c) The existing pins stay green
+   unchanged: the 100-draw format loop, the seam pin
+   `probe_token_counter_separates_identical_inputs` (sequence 7 vs 8
+   — verified to separate under the new fold), and the live
+   `assert_ne!(probe_token(0), probe_token(1))`, now backed by the
+   unstructured mix.
+
+Solution (implemented exactly on those readings): `fold_token` now
+avalanches each input through its own splitmix64-style round
+(`avalanche`: `x.wrapping_add(0x9E37_79B9_7F4A_7C15)`, xor-shift-30,
+× `0xBF58_476D_1CE4_E5B9`, xor-shift-27, × `0x94D0_49BB_1331_11EB`,
+xor-shift-31 — the public-domain constants, wrapping arithmetic, no
+unsafe, no new dependency), XORs the five avalanched inputs (the
+nanos' low and high 64-bit halves, the pid, the attempt, the
+sequence) into one `u64` state, and prints the state's high 32 bits
+as the 8 hex characters — the grammar (D-088, `TMP_TOKEN_LEN` = 8)
+and every production caller are untouched. The docs re-truth with
+it: `fold_token`'s and `probe_token`'s comments now state the
+avalanche property and the honest 2^-32 truncation floor (the
+deterministic same-tick and "2^32 apart" claims retired, reading 4),
+and the failing test's comment names the seam pin that carries the
+class closure. Two pins land at the seam:
+`fold_token_rejects_the_incident_s_compensating_delta` (three frozen
+counterexample pairs — the incident's exact algebra) and
+`fold_token_stays_distinct_across_ten_thousand_consecutive_draws`
+(the 10 000-draw neighbor sweep, deltas 1, 2, 3, 4, 6). The existing
+pins are untouched: the 100-draw format loop, the live
+`assert_ne!(probe_token(0), probe_token(1))`, and the T-375 seam pin
+(`probe_token_counter_separates_identical_inputs`).
+
+Mutation (rule 4; the body restored byte-identically after the run,
+`cmp`-verified): the old six-term XOR body swapped back into
+`fold_token` reddens exactly the two new pins — the counterexample
+with the incident's own equality, and the sweep at its first
+assertion (draws 0 and 3, "26aaca57" twice) — while the two
+pre-existing pins stay green under both folds (their classes are
+fold-agnostic: format and sequence separation); nextest exit 100 on
+the mutation, exit 0 restored (2316/2316). No clock luck anywhere:
+the counterexample is frozen inputs, the sweep's red pairs are
+structural.
+
+Checks (this worktree, synchronous, CARGO_BUILD_JOBS=2, gates on the
+real exit status per D-041): `cargo fmt --all -- --check` — exit 0;
+`cargo clippy --workspace --all-targets -- -D warnings` — exit 0;
+`cargo nextest run --no-fail-fast --test-threads=4` — exit 0, 2316
+passed (2314 + the two new pins); `cargo test --doc --workspace` —
+exit 0; `cargo deny check` — exit 0 (advisories, bans, licenses,
+sources all ok). The hosted legs are CI-only territory: the incident
+run is the red-first evidence, the green lands with the branch's
+next CI run — this session does not push.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash → opencode-go/
+hy4-flash → zai-coding-plan/glm-5.3#max, the first two models
+unavailable at invocation; verdict APPROVE — 0×P0, 0×P1, 0×P2, 3×P3,
+all documentation precision; report `.opencode/reviews/
+cifix46865697564-r1.md`, prompt `…-r1-prompt.md`, stdout log
+`…-r1.stdout.log`). The reviewer re-derived the collision algebra
+independently (hand arithmetic plus a scratch reimplementation of
+BOTH folds outside the repo), re-ran the mutation (exit 100: the
+counterexample pin and the sweep's first assertion — draws 0 and 3,
+"26aaca57" twice — red, the two pre-existing pins green; byte-
+identical restore verified by cmp and a checksum, exit 0), audited
+for elevated-collision families (per-bit flip balance on the printed
+bits across the incident's delta shapes, a 200 000-sample
+adjacent-draw census, a sibling-pid same-nanosecond census, a 10 000
+draw all-pairs check — no reachable family found), re-ran the gates
+(fmt 0, clippy 0, eunomia-fs 292/292, doc-tests 100/100) and swept
+the repo for stale claims (none left; `fold_token` has no caller
+outside write_access.rs). Every D-416 number reproduced exactly
+(49 984 / 19 686 / 27 / 9973 / the exit pair). Dispositions:
+
+- P3 TAKEN — the `avalanche` doc named "Steele, Wyman & Lea" as the
+  mixer's authors; the canonical provenance is Steele, Lea & Flood
+  ("Fast Splittable Pseudorandom Number Generators", OOPSLA 2014) —
+  no "Wyman" appears in any splitmix64 attribution. The one-word fix
+  is landed.
+- P3 TAKEN — the same doc's step enumeration ("xor-shift, odd
+  multiply, xor-shift, odd multiply, xor-shift") omitted the leading
+  golden-gamma add the code performs (`wrapping_add(0x9E37_…)`); the
+  enumeration now starts with it.
+- P3 TAKEN (the reviewer's optional fix, taken deliberately) — XOR
+  commutativity leaves one EXACT collision class: the state depends
+  only on the multiset of the five avalanched axis values, so a
+  permutation of the inputs between two draws folds identically (the
+  reviewer verified this empirically). It is unreachable (in-process:
+  fixed pid, monotone counter, nanos' high half zero until the 2550s;
+  cross-process: each probe count equal to the sibling's pid at the
+  same nanosecond — and `create_new` + retry answers it anyway), it
+  is not a delta family (the "no reachable input delta elevates it"
+  claim stands as scoped), and the old fold had the same property
+  (inherited, not a regression) — but `fold_token`'s doc now states
+  the class and its unreachability instead of leaving it implicit
+  (rule 11).
+- The reviewer's non-findings worth keeping: the token prints the
+  HIGH 32 bits, so splitmix64's known weak LOW output bits are
+  discarded; the pre-epoch clock case cancels in differences
+  (`avalanche(0)` is a constant offset); the check-evasion audit
+  confirmed the ONLY removed lines were the old fold body, the false
+  "2^32 apart" doc paragraph and the stale comment — zero assertion
+  lines touched.
+
+The review fixes are doc-comment text only — no behavior, no test
+changed, so rule 4's mutation check has no target for them (the
+pins' falsifiability is the reviewer's own mutation run above);
+fmt/clippy/the eunomia-fs suite re-ran green after the fixes, before
+the amend.
