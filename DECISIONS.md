@@ -68189,6 +68189,91 @@ round-1 review's P3-2 idea — a shared warn-filter helper for the
 eight per-site handlers, worth it only when a message-class change
 forces the first synchronized edit.
 
+### D-426 — T-488: the `NotARepoError::NoGitEntry` gloss and its Display rendering cover the scan's own-root construction (D-179), not the walk invariant alone — 2026-12-02
+
+Problem: the variant gloss (paths.rs, the `NoGitEntry` arm) and the
+Display arm described only the walk invariant — "the folder and every
+ancestor up to the filesystem root were probed and none has a `.git`
+entry" — while the scan commit raises the SAME variant for a second
+construction: the repository-root gate of `scan_commit_impl`
+(`scan.rs:1101-1123`) runs `find_git_root` and, when the walk answers
+with a root that is not the folder itself (`is_own_root` false, the
+`path_key` comparison at `scan.rs:1382-1390`, the gate arm at
+`scan.rs:1110`), constructs the variant itself with the canonical
+folder's lossy text (`path: canonical.to_string_lossy().into_owned()`,
+`scan.rs:1111-1113`) — a folder that resolves to an ANCESTOR's root
+is refused with `E_NOT_A_REPO` instead of being registered as a
+subfolder under a silently chosen ancestor (the pin: `scan_tests.rs`,
+`a_folder_whose_own_git_is_gone_is_refused_even_inside_a_repository`).
+The same divergence class T-456 fixed in commands.rs (the
+`repo_lookup_failed` doc, commit 2fe6116 — its round-1 P2 had the
+NoGitEntry gloss cover the scan's own-root construction in that
+command-layer doc; this task supplements the variant's own home the
+same way); rule 11 (docs must not lie) for the paths.rs text.
+
+The edit (comment-only): the gloss now names both constructions and
+what they share — the walk's negative lookup, and the scan's own-root
+gate, where the walk DID answer but with the ancestor's root and the
+scan registers only a folder that is its own root; both are the
+`E_NOT_A_REPO` situation at the command layer (`commands.rs:4397`
+maps `NoGitEntry { .. }` to `ErrorCode::NotARepo`, the arm blind to
+the construction) and neither involves a failed OS call (the scan
+construction raises the variant by hand after a SUCCESSFUL
+`find_git_root`, so `io_error()`/`os_code()` answering `None` — the
+contract test's pins — hold for both). The Display arm carries a
+comment instead of a rewording: the walk-shaped string ("no .git
+entry in … or any of its ancestors") is the one rendering for both
+constructions — literal for the walk, and FALSE in the ancestor
+clause for the scan refusal (an ancestor is the very root the walk
+answered with), the text naming only the refused folder; the
+contract test (`the_root_lookup_error_contract_follows_the_module_style`)
+pins the exact string, so reshaping it per construction is a
+behavior change, outside this comment-only task.
+
+Deliberately out of zone (follow-up): the `path()` accessor doc's
+third clause ("the canonicalized folder whose ascent found no
+repository") is walk-only phrasing that reads false for the scan
+construction (the ascent FOUND a repository — an ancestor's); it is
+a shared accessor doc, not the variant gloss or the Display doc the
+card named, so it stays for a follow-up card. The Display string
+itself and its contract-test pin are the same follow-up family: an
+own-root-aware rendering (or a per-construction message) is a
+behavior change requiring the coordinated string+test edit.
+
+Comment-only diff (no code line changed). CHECKS on the fix tree,
+all gated on the real exit codes: `CARGO_BUILD_JOBS=2 cargo fmt
+--all -- --check` exit 0; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` exit 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` exit 0 — 2319 passed / 0 failed;
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` exit 0 (100 doc
+tests: 88 + 12, the D-195 gate — the diff being doc comments is
+exactly why this run is critical); `cargo deny check` exit 0.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 0×P2, 3×P3; the reviewer re-verified every doc claim
+against the code — the ten-check table all ✅ — confirmed the
+comment-only diff by hunk filtering, re-ran `cargo fmt --all --
+--check` exit 0, and audited the tests explicitly: "the diff
+contains NO tests", the two cited pins checked to exist and to pin
+what the docs claim; report `.opencode/review-r1.md`). Dispositions:
+
+- P3-1 TAKEN — the Display-arm comment (and this entry's matching
+  sentence) now state the ancestor clause is FALSE for the scan
+  construction — an ancestor is the very root the walk answered
+  with — not merely that the own-root fact is absent; the follow-up
+  paragraph records the coordinated string+pin change.
+- P3-2 TAKEN — the hand-built variant is quoted in its actual lossy
+  form (`path: canonical.to_string_lossy().into_owned()`), the
+  `String` field's documented form.
+- P3-3 TAKEN — the provenance softened to what the record supports:
+  the same divergence CLASS T-456 fixed in commands.rs (2fe6116,
+  whose round-1 P2 had the gloss cover the own-root construction in
+  that command-layer doc); the commit message reworded by the same
+  amend.
+
+(T-488, D-426)
+
 ### D-427 — T-486: the cross-layer byte-equality pin for the color refusal — the command layer's `params["reason"]` literal and `ProjectFieldError::UnknownColor`'s `#[error]` Display are pinned equal by a mock-IPC test — 2026-12-02
 
 Problem: the claim that `project_update`'s off-palette refusal

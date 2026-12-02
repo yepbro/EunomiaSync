@@ -946,8 +946,14 @@ pub enum NotARepoError {
     },
     /// The folder and every ancestor up to the filesystem root were
     /// probed and none has a `.git` entry: the folder is not inside a
-    /// repository — the `E_NOT_A_REPO` situation. No OS call failed,
-    /// so there is no io error to carry.
+    /// repository — the walk's negative lookup. The scan commit's
+    /// own-root gate (D-179) raises the same variant for the second
+    /// construction, a folder that resolves to an ANCESTOR's root:
+    /// the walk answers, but with the ancestor's root, and the scan
+    /// registers only a folder that is its own root, never a subfolder
+    /// under a silently chosen ancestor. Both constructions are the
+    /// `E_NOT_A_REPO` situation at the command layer, and neither
+    /// involves a failed OS call, so there is no io error to carry.
     NoGitEntry {
         /// The canonicalized folder the walk started from (lossy
         /// form, the same text the log line shows).
@@ -1001,6 +1007,16 @@ impl fmt::Display for NotARepoError {
                 write!(f, "cannot inspect {path} for a .git entry: {source}")
             }
             NotARepoError::NoGitEntry { path } => {
+                // One walk-shaped rendering for both constructions
+                // that raise the variant (the gloss has the pair):
+                // literal for the walk's negative lookup, and reused
+                // for the scan commit's own-root refusal (D-179),
+                // where the "or any of its ancestors" clause is
+                // FALSE — an ancestor is the very root the walk
+                // answered with — and the text names the refused
+                // folder without the own-root fact. The contract
+                // test pins this exact string; reshaping it per
+                // construction is a behavior change, not a comment.
                 write!(f, "no .git entry in {path} or any of its ancestors")
             }
         }
