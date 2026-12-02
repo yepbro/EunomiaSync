@@ -1700,9 +1700,12 @@ pub(crate) fn dialog_pick_folder_failed(error: &AppError) {
 /// the global flag (T-105), the `E_VALIDATION` SEC-003 rejection of
 /// a path from nowhere, `E_NOT_A_REPO` for a folder outside any
 /// repository, `E_PROJECT_UNAVAILABLE` for a refused probe, the
-/// `E_VALIDATION` envelope of a §6.9 field, and the store fallbacks).
-/// `error` level: the log line is the failure's durable half. The
-/// typed outcomes that are NOT failures — the repo-root offer, the
+/// `E_VALIDATION` envelope of a §6.9 field, the store fallbacks, and
+/// the honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397)). `error` level: the log line is the failure's
+/// durable half. The typed outcomes that are NOT failures — the
+/// repo-root offer, the
 /// duplicate message, the archive-restore offer — are success-shaped
 /// responses and deliberately log nothing (nothing happened; the
 /// journal records events, and a refusal wrote none), and a
@@ -1749,11 +1752,13 @@ pub(crate) fn exclusions_list_failed(error: &AppError) {
 /// row matches (a stale screen's row), the shared base classifier's
 /// SQL classes (`ProjectsError::Sql` through the list/delete reads,
 /// `StorageError::Sql` through the journal insert — busy exhaustion,
-/// a corrupt database, a constraint abort), and the store fallback of
-/// a corrupt exclusion cell (`ProjectsCorrupt`). A successful removal
-/// is the journal's own `project.changed` entry, written inside the
-/// operation's transaction (D-051) — never duplicated into the file
-/// log (the info+user+ok unmirrored shape).
+/// a corrupt database, a constraint abort), the store fallback of
+/// a corrupt exclusion cell (`ProjectsCorrupt`), and the honest
+/// no-database answer (the corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397).
+/// A successful removal is the journal's own `project.changed`
+/// entry, written inside the operation's transaction (D-051) — never
+/// duplicated into the file log (the info+user+ok unmirrored shape).
 pub(crate) fn exclusion_remove_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::projects",
@@ -2348,8 +2353,13 @@ pub(crate) fn sync_run_degraded(
 /// law): every `Err` path of the command — the `E_SYNC_RUNNING`
 /// second-start refusal, the SEC-003 rejection, a vanished root,
 /// the settings/registry read, the blocking-pool join — flows
-/// through here with the error's own §7.10 vocabulary. `error`
-/// level per §10's every-error rule. A *successful* scan logs
+/// through here with the error's own §7.10 vocabulary. The
+/// settings/registry read opens with the managed-database resolution
+/// (the per-scan snapshot), so the honest no-database answer (the
+/// corrupt recovery state's `NoDatabase` fallback, or a
+/// typed-refusal session's parked envelope — D-397) is reachable at
+/// this edge. `error` level per §10's every-error rule. A
+/// *successful* scan logs
 /// nothing: a read-only walk that answers its result is not an
 /// event (the `AlreadyPresent` posture); the cancelled stop is the
 /// decision's own info line ([`scan_cancelled`]).
@@ -2374,8 +2384,13 @@ pub(crate) fn scan_start_failed(error: &AppError) {
 /// fallbacks of the one-transaction batch (busy exhaustion, a corrupt
 /// cell, a rolled-back row) and the blocking-pool joins — flows
 /// through here with the error's own §7.10 vocabulary, in the
-/// `project_add_failed` shape. `error` level per §10's every-error
-/// rule. The typed non-add outcomes (`already_added`, `archived`) and
+/// `project_add_failed` shape. The database resolves before any
+/// probe (`managed_db`, the recovery-mode-consistent order), so the
+/// honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397) is reachable at this edge ahead of the SEC-003
+/// rejection. `error` level per §10's every-error rule. The typed
+/// non-add outcomes (`already_added`, `archived`) and
 /// the empty selection are success-shaped answers and log nothing; the
 /// excluded branch is a write — it lifts the exclusion, registers the
 /// row and journals `project.added` + `exclusion.removed` (D-196) —
@@ -3057,9 +3072,11 @@ fn log_rotation_failed(step: RotationStep, path: &Path, error: &io::Error) {
 /// (`LibraryError::Sql` through the writes and the section lookup,
 /// `StorageError::Sql` through the journal insert, the
 /// `RevisionError::Sql`/settings reads — busy exhaustion, a corrupt
-/// database, a constraint abort). A successful create is the journal
-/// entry itself (D-051's mirror policy — info+user+ok is not
-/// mirrored to the file log).
+/// database, a constraint abort), and the honest no-database answer
+/// (the corrupt recovery state's `NoDatabase` fallback, or a
+/// typed-refusal session's parked envelope — D-397). A successful
+/// create is the journal entry itself (D-051's mirror policy —
+/// info+user+ok is not mirrored to the file log).
 pub(crate) fn instruction_create_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::library",
@@ -3077,7 +3094,10 @@ pub(crate) fn instruction_create_failed(error: &AppError) {
 /// answers are the typed `E_VALIDATION` refusals of a stale id, a
 /// heading id, a NOCASE-twin name or a §6.9 field violation, and the
 /// shared base classifier's SQL classes through the write, the
-/// version recording and the journal insert. A successful rename is
+/// version recording and the journal insert, and the honest
+/// no-database answer (the corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397).
+/// A successful rename is
 /// the journal entry itself; the verified no-op (a same-name rename,
 /// D-188) writes nothing and logs nothing.
 pub(crate) fn instruction_update_failed(error: &AppError) {
@@ -3095,9 +3115,12 @@ pub(crate) fn instruction_update_failed(error: &AppError) {
 /// The `instruction_hide` command failed (T-328, §10's every-error
 /// rule): the `instruction_create_failed` shape — the reachable §10
 /// answers are the typed `E_VALIDATION` refusals of a stale id or a
-/// heading id, and the shared base classifier's SQL classes. A
-/// successful hide is the journal entry itself; the verified no-op
-/// (a repeated hide, D-188) writes nothing and logs nothing.
+/// heading id, the shared base classifier's SQL classes, and the
+/// honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397). A successful hide is the journal entry
+/// itself; the verified no-op (a repeated hide, D-188) writes
+/// nothing and logs nothing.
 pub(crate) fn instruction_hide_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::library",
@@ -3115,10 +3138,12 @@ pub(crate) fn instruction_hide_failed(error: &AppError) {
 /// answers are the typed `E_VALIDATION` refusals of a stale id, a
 /// heading id, or a NOCASE-twin name a visible instruction took while
 /// the row was hidden (§6.9's clause surfacing at the restore, the
-/// store's own), and the shared base classifier's SQL classes. A
-/// successful restore is the journal entry itself; the verified no-op
-/// (a restore of an active row, D-188) writes nothing and logs
-/// nothing.
+/// store's own), the shared base classifier's SQL classes, and the
+/// honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397). A successful restore is the journal entry
+/// itself; the verified no-op (a restore of an active row, D-188)
+/// writes nothing and logs nothing.
 pub(crate) fn instruction_restore_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::library",
@@ -3212,7 +3237,10 @@ pub(crate) fn backups_list_failed(error: &AppError) {
 /// `backups_list_failed` shape. This line is the refused export —
 /// the typed `E_VALIDATION` of an unknown id, `E_RESTORE_SOURCE_MISSING`
 /// of a gone copy, the `E_VERIFY_FAILED` of bytes that are not the
-/// record's, or the §9.5 write's own code — never a fact about the
+/// record's, the §9.5 write's own code, or the honest no-database
+/// answer of the opening database resolution (the corrupt recovery
+/// state's `NoDatabase` fallback, or a typed-refusal session's
+/// parked envelope — D-397) — never a fact about the
 /// destination's content (a refused write left it whole). A clean
 /// export logs nothing: the user pressed the button and got a file.
 pub(crate) fn backup_save_failed(error: &AppError) {
@@ -3231,7 +3259,11 @@ pub(crate) fn backup_save_failed(error: &AppError) {
 /// same check — failed to RUN (T-131, §10's every-error rule): the
 /// payload is the error's own §7.10 vocabulary, in the
 /// `backups_list_failed` shape. This line is the failure of the CHECK
-/// itself (a SQL error), never the finding of a violation: a
+/// itself (a SQL error) or — on the command arm, which resolves the
+/// database — the honest no-database answer of that opening
+/// resolution (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397), never the finding of a violation: a
 /// violation writes its own error-level journal entry and mirror
 /// line (DB-017, `db_verify.rs`), and a clean check deliberately logs
 /// nothing (the `mark_interrupted_runs` zero-case pattern — a healthy

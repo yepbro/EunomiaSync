@@ -67574,3 +67574,126 @@ file-changed arm targets a row whose served flag is FALSE — the
 vacuous true-over-true emission ruled out); the subscription-before-
 load order (a diff emitted while the startup read is parked still
 folds after it releases).
+
+### D-424 — T-485: the reachable lists of the ten DB-command failure loggers that never named the honest no-database answer now carry the D-397 shoulder — the set restored by grep from T-440's lost report, every line verified against the command's code — 2026-12-02
+
+Problem: T-440's round-2 P2 sweep updated the eleven logger docs
+whose enumerations NAMED the no-database answer (the old
+"`NoDatabase` fallback (recovery mode)" form) to the two-path D-397
+sentence, and recorded the rest as a follow-up candidate: "the logger
+docs whose enumerations NEVER named the no-database answer —
+pre-existing omissions this change did not create (e.g.
+`exclusion_remove_failed`'s list)". The T-440 report file itself is
+not in the repository, so this task restored the set by its own
+complete grep over HEAD: every command-failure logger doc in
+`logging.rs` that enumerates reachable classes (in the
+"reachable §10 answers" / "every `Err` path" / refused-export
+vocabulary) and carries no "no-database" mention.
+
+The restored set — TEN production doc sites, each verified against
+the command's actual recovery posture (rule 2, cite at the line):
+`project_add_failed` (the flow's answers end "and the store
+fallbacks" — commands.rs resolves `managed_db` BEFORE the offer
+branch, "so recovery mode answers consistently", the comment at
+commands.rs:3875-3878, the call at commands.rs:3879),
+`exclusion_remove_failed` (the card's named example —
+`reject_during_sync` then `managed_db`, commands.rs:4685-4686),
+`scan_start_failed` (the settings/registry read is
+`load_scan_inputs` → `managed_db`, scan.rs:1451),
+`scan_commit_failed` ("resolved BEFORE any probe, so recovery mode
+answers its honest fallback consistently", the comment at
+scan.rs:1039-1041, the call at scan.rs:1042),
+`instruction_create_failed` (validators then `managed_db`,
+commands.rs:6092), `instruction_update_failed` (commands.rs:6181),
+`instruction_hide_failed` (commands.rs:6253), and
+`instruction_restore_failed` (commands.rs:6304) — the hide/restore
+bodies open with `managed_db` — `backup_save_failed` (`managed_db` is
+the FIRST line of the body, backups.rs:335), and `db_verify_failed`
+(`managed_db` first, db_verify.rs:708 — the startup session-tail arm
+of the doc's first line runs over a managed `Db`, so the shoulder
+belongs to the command arm only, which is how the re-trued sentence
+reads). Every one of the ten answers the funnel's two no-database
+arms (the corrupt recovery state's anonymous `NoDatabase` fallback,
+or a typed-refusal session's parked envelope — D-397's
+`managed_db`, commands.rs:612-624), so the added shoulder carries the
+D-397 canonical sentence: the parenthetical "(the corrupt recovery
+state's `NoDatabase` fallback, or a typed-refusal session's parked
+envelope — D-397)" is verbatim at all ten, the full sentence verbatim
+at eight, with a factual locating lead-in at the two
+opening-resolution sites (`backup_save_failed` "of the opening
+database resolution"; `db_verify_failed` the command-arm scoping —
+the review round-1 P3-2/P3-3 wording).
+
+**The form ruling.** The old short form ("and the honest no-database
+fallback") still carried by six pre-D-397 neighbors
+(`exclusions_list_failed`, `projects_reorder_failed`,
+`project_archive_failed`, `project_restore_failed`,
+`project_relink_failed`, `project_update_failed`) names a single-path
+answer — precisely the "made false by omission" shape D-397's round-2
+P2 fixed elsewhere; adding it to new sites would re-create the
+omission. The neighbors this task follows are the eleven D-397-swept
+sites — the recorded house text for this exact fact.
+
+Boundary (what the grep deliberately left out): the recovery commands'
+`recovery_failed` — `run_recovery` guards on `try_state::<Db>()` and
+runs its own `Db::open` (commands.rs:254, the guard at 282, the open
+at 318), D-397's boundary
+keeps recovery ALLOWED in the refused session, so no no-database
+answer is reachable there and the doc omits it correctly; the
+non-database commands' "owns no database access" docs (still exactly
+true, D-397's (b) bucket); the honest posture docs that name their
+non-reachability explicitly (`dirty_check_failed`'s "the `managed_db`
+refusals have no loop-side path today",
+`file_watch_mutation_refresh_degraded`'s "a database is proven",
+D-144); and the enumeration-less one-liner docs (`activity_list`,
+`settings_get`/`settings_set`, `backups_list`, the `heading_*`/
+`items_move`/`assignment_*`/`revisions_*` lines, the variant write
+one-liners — whose FAMILY block already carries the D-397 sentence):
+no reachable list exists to shoulder, so a future full-enumeration
+sweep owns them, not this doc-sweep task. The six old-form sites'
+update to the two-path sentence is likewise a follow-up (they HAVE a
+shoulder; the sweep criterion of this card is "never named").
+
+Comment-only diff (no code line changed). CHECKS on the fix tree,
+all gated on the real exit codes: `CARGO_BUILD_JOBS=2 cargo fmt
+--all -- --check` exit 0; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` exit 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` exit 0 — 2316 passed / 0 failed (both runs, the
+pre-review tree and the fix tree); `CARGO_BUILD_JOBS=2 cargo test
+--doc --workspace` exit 0 (100 doc tests: 88 + 12, the D-195 gate —
+the diff being doc comments is exactly why this run is critical);
+`cargo deny check` exit 0 (the run before the fixes; re-run after
+the amend tree's only delta is this entry's own prose).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, REQUEST_CHANGES —
+0×P0, 0×P1, 1×P2, 5×P3; the reviewer independently re-derived the
+set (126 `///` blocks, the enumeration vocabulary — no list without
+a shoulder; the ten sites exactly this commit's set), verified all
+ten postures against the command bodies, the comment-only diff, the
+test audit ("no tests in the diff — confirmed"), report
+`.opencode/review-r1.md`). Dispositions:
+
+- P2-1 TAKEN — the entry's per-command citations pointed at stale or
+  mis-anchored lines (the recovery-boundary range landed inside
+  `stop_run`, not `run_recovery`); every anchor re-derived at the
+  commit tree by the executor's own grep (the numbers above) and the
+  commit message's line list corrected by the same amend.
+- P3-2 TAKEN — `db_verify_failed`'s added clause scoped to the
+  command arm in the comment itself ("or — on the command arm, which
+  resolves the database —"), the startup arm logging over an
+  already-managed `Db`.
+- P3-3 TAKEN — the entry's "verbatim" claim narrowed (the
+  parenthetical verbatim at all ten, the full sentence at eight, the
+  two locating lead-ins named).
+- P3-4 TAKEN — the checks line above (exit codes recorded).
+- P3-1 NOT TAKEN (follow-up, not this card's set) — the six
+  old-form single-path sites stay: they HAVE a shoulder, the card's
+  criterion is "never named", and widening the commit would blur the
+  restored-set boundary the record exists to defend; the owner's
+  follow-up list carries the six-site two-path update.
+- P3-5 NOT TAKEN (follow-up, same reason) — the enumeration-less
+  one-liner DB loggers (`activity_list`, `settings_get`/
+  `settings_set`, `backups_list`; their commands do resolve
+  `managed_db`) belong to a future full-enumeration sweep or a
+  family block comment (the variant precedent). (T-485, D-424)
