@@ -4,7 +4,7 @@
 // (docs/spec.md:353–359 — DB-010…DB-016, never this module's output;
 // DB-013 has no data check, D-230 reading 3, so the sweep never
 // answers it), the detail fixtures are the wire DTO's own shapes
-// (bindings.ts:2516–2592, spelled field for field), and the rendered
+// (bindings.ts:2539–2615, spelled field for field), and the rendered
 // sentences come from the REAL vue-i18n instance resolving the real
 // catalog (settings.json).
 import { describe, expect, it } from 'vitest'
@@ -51,10 +51,10 @@ describe('the invariant table covers the whole sweep vocabulary (D-333 reading 3
 
 describe('the entity table covers the sweep-emitted vocabulary', () => {
   it('the labeled kinds are exactly the sweep-emitted set (the producer truth)', () => {
-    // The PRODUCER outranks the DTO comment: `db_verify.rs` emits
-    // EntityType::Heading for DB-011's mis-positioned heading rows
-    // (src-tauri/src/db_verify.rs:354–356), beside the four kinds the
-    // binding's comment names (bindings.ts:2453–2456).
+    // The binding's comment names the producer's truth since T-442:
+    // the five kinds at bindings.ts:2473–2477, heading included —
+    // `db_verify.rs` emits EntityType::Heading for DB-011's
+    // mis-positioned heading rows (src-tauri/src/db_verify.rs:357–358).
     expect(Object.keys(ENTITY_LABELS).sort()).toEqual(
       ['assignment', 'heading', 'instruction', 'project', 'variant'].sort(),
     )

@@ -3,7 +3,7 @@
 // display facts.
 //
 // The invariant ids are the backend's closed sweep vocabulary —
-// `"DB-010"` … `"DB-016"` (src/bindings.ts:2446–2451; DB-013 has no
+// `"DB-010"` … `"DB-016"` (src/bindings.ts:2468–2471; DB-013 has no
 // data check, D-230 reading 3, so the sweep never answers it). The
 // spellings travel the wire as plain strings, so this module owns the
 // frontend's twin: the `DB_INVARIANTS` tuple and the per-id rule label
@@ -14,15 +14,16 @@
 // no key: the display degrades to the raw id and never fabricates.
 //
 // The entity kinds are the action-log entity vocabulary the sweep
-// emits (the producer truth outranks the DTO comment: the binding
-// names four kinds at bindings.ts:2453–2456, but `db_verify.rs`
-// emits `EntityType::Heading` for a mis-positioned heading row —
-// DB-011's `kind` arm, src-tauri/src/db_verify.rs:354–356 — and
-// `Action::as_str`'s vocabulary carries "heading"). Labeled keys per
+// emits — the five kinds the binding itself names (bindings.ts:2473–
+// 2477: `"instruction"`, `"heading"`, `"variant"`, `"assignment"`,
+// `"project"`; the DTO comment carries the producer's truth since
+// T-442 — `db_verify.rs` emits `EntityType::Heading` for a
+// mis-positioned heading row, DB-011's `kind` arm,
+// src-tauri/src/db_verify.rs:357–358). Labeled keys per
 // member, the raw string for anything else.
 //
 // The detail sentence is an EXHAUSTIVE switch over the eight
-// `DbViolationDetail` kinds (bindings.ts:2516–2592): each kind lifts
+// `DbViolationDetail` kinds (bindings.ts:2539–2615): each kind lifts
 // its own params into one display sentence. A kind added to the wire
 // union fails `vue-tsc` on the `never` arm until it lands here; an
 // unknown RUNTIME kind (type-lagging wire drift) degrades to null —
@@ -157,7 +158,7 @@ export function detailFact(detail: DbViolationDetail): ViolationFact | null {
 
 /** The detail fact of one wire violation, null-safe over the DTO's
  * `detail` member (`DbViolationDetail | null` on the wire,
- * bindings.ts:2502–2508). */
+ * bindings.ts:2490–2494). */
 export function violationFact(violation: DbVerifyViolationWire): ViolationFact | null {
   return violation.detail === null || violation.detail === undefined
     ? null
