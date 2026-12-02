@@ -86,33 +86,16 @@ export type { SettingNumberField, SettingNumberRange, Settings } from '../../sto
  * only (the real wire types arrive through src/bindings.ts). The scan
  * walk's end-state stand-ins left with T-158: the live window's rows
  * are mapped from the wire (./../../components/projects/scan-mappers),
- * and the demo-walk data has no consumer (D-295 reading 10). The
- * Backups-tab row shape (BackupRow, below) left its demo data with
- * T-164: the tab reads its own page through the paged `backups_list`
- * (D-308); the type stays only for the payload contract's legacy
- * field. The exclusions shapes (ExcludedPath/ExclusionReason) left
+ * and the demo-walk data has no consumer (D-295 reading 10).
+ * The Backups tab's demo row shape left with T-164: the tab reads
+ * its own page through the paged `backups_list` (D-308); the type
+ * itself left here (T-465) — its payload field had already dropped
+ * with T-406 (D-368), so nothing passed it any more. The exclusions
+ * shapes (ExcludedPath/ExclusionReason) left
  * with T-167: the window reads its own `exclusions_list` (D-310
  * reading 1) and the wire's `ExclusionEntry` is the row shape. The
  * archived shapes left with T-439 (see the note above).
  */
-
-/**
- * The settings payload's legacy `backups` field shape (D-308 reading
- * 8): the settings Backups tab reads its own page through the paged
- * `backups_list` since T-164, so no renderer consumes these demo
- * display strings any more — the demo data module left with the tab's
- * card. The TYPE stays only because the payload contract still carries
- * the field (the frozen opener keeps passing it) until the App.vue
- * owner drops both.
- */
-export type BackupRow = {
-  readonly date: string
-  readonly when: string
-  readonly file: string
-  readonly size: string
-  /** The "#47" run label (display string). */
-  readonly run: string
-}
 
 /*
  * The service screens' shapes (T-367): the activity entries and the
