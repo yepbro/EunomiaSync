@@ -68022,3 +68022,169 @@ test audit ("no tests in the diff — confirmed"), report
   `settings_set`, `backups_list`; their commands do resolve
   `managed_db`) belong to a future full-enumeration sweep or a
   family block comment (the variant precedent). (T-485, D-424)
+
+### D-425 — T-443: the matrix specs stop drowning the console — the missing test-harness provides land, the designed-bare mounts get a targeted filter, the D-336 redirect reverts to the plain `pnpm run test` — 2026-12-02
+
+**The card.** D-336's follow-up: the Frontend unit tests step flooded the
+runner's log socket with `[Vue warn]` traces (1,024 `matrix-actions` +
+184 `matrix-floating-layer` warnings per Linux leg at the time, the
+fixture arrays dumped ~90 items per frame); the workflow-side redirect
+was the temporary fix. This change fixes the tests and reverts the
+workflow.
+
+**The inventory (rule 2: grep by the warnings, not by the two named
+points).** Running the matrix suite with vitest's default reporter on
+main 274dded produced 17,695 `[Vue warn]` lines in 48,087,035 lines /
+997,085,325 bytes (the CI flood of D-336 was 2.63M lines only because
+ENOBUFS killed the process mid-flush; a week of matrix tasks grew the
+count). Three injection keys, complete map: `eunomia.matrix-actions`
+17,278 (MatrixGrid.spec 17,098 — the grid's deliberately nullable
+inject warns per rendered cell; the rest are bare rows/cells/headers
+and the frame mounts), `eunomia.matrix-floating-layer` 384 (bare
+cells/rows/headers plus each bare mount's own `MatrixFloatingLayer`
+host child), `eunomia.matrix-ui` 22 (21 from the bare header's
+nullable inject, 1 from its orphan-probe pin in ui.spec — the other
+probe lives under the actions key). Non-injection warnings: 9 × "A
+plugin must either be a function or an object with an install
+function" — TWO MatrixTreeRows.spec describes ("the heading row's
+action buttons", "the level commands' boundary blocking") had no
+`beforeEach` assigning
+`flowPinia`, so `plugins: [undefined, i18n]` mounted (the render pins
+never reach a send, which is why the suite stayed green under the
+bug; the hole is order-masked in a full-file run and reappears under
+an isolated `-t`/`.only` run — the round-1 review's P2-1
+reproduction); both fixed with the neighbor describes' exact
+posture. 2 × "Component is
+missing template or render function" — the orphan-probe loudness pins
+(actions.spec/ui.spec), a by-product of the intentionally thrown setup.
+
+**The verification premise (rule 2, checked against the installed
+vitest 4.1.12 sources).** A local run under an agent environment
+silences console output: std-env's `isAgent` makes vitest pick the
+"agent" reporter, which is the MinimalReporter with
+`silent: "passed-only"` (node_modules/vitest/dist/chunks/
+coverage.DM_a_rWm.js:455, index.UpGiHP7g.js MinimalReporter). CI is
+not an agent environment and gets the DefaultReporter, which forwards
+every warning. Every local measurement in this task therefore runs
+`vitest run --reporter=default` — without it the flood is invisible
+and the oracle reads a false zero.
+
+**The fix, ruled per mount (rule 1's fork).** The matrix components
+deliberately support bare mounts (the DEV showcases): the grid's
+actions inject is the documented nullable one (MatrixGrid.vue —
+`injectMatrixActions()` would throw at mount), the floating-layer
+consumers fall back to the module singleton and render their own host
+(MatrixCell/MatrixInstructionRow/ProjectColumnHeader), and a served id
+without its provider is the mount-time wiring bug (the loudness
+pins). Two arms:
+
+- **Provide** where nothing relies on the absence: the unwired
+  `createMatrixActions()` stub into MatrixGrid.spec's `mountGrid`,
+  MatrixFrame.spec's and floating-owner.spec's `mountFrame`,
+  MatrixTreeRows.spec's `mountTreeGrid`/`mountInstruction` (the cells
+  inside the row inject too) — the MatrixTreeRows `mountFlowGrid`
+  posture; no test in these mounts dispatches through the actions
+  pair (the drag/dispatch seams have their own specs over fakes), so
+  the stub changes nothing observable and a stray dispatch throws
+  loudly. MatrixCell.spec's `mountCell` gets the stub as well (the
+  id-less battery never reaches it).
+- **Targeted filter** where the bare mount IS the tested subject or
+  its bare host renders the asserted box: floating-owner.spec (the
+  singleton semantics — providing would mount the tests out of their
+  subject), floating-layers.spec (the H2 one-layer-per-kind repro —
+  two consumers sharing the singleton), floating-owner-fallback.spec
+  (the no-provider fallback lifecycle itself), MatrixCell.spec (the
+  T-355 popover assertions read the bare cell's own host),
+  MatrixTreeRows.spec (the tooltip/menu boxes ride the bare rows'
+  hosts), ProjectColumnHeader.spec (the menu boxes; `mountSeed` is
+  the documented DEV-showcase posture), and the two orphan-probe
+  pins. The handler swallows ONLY the designed injection classes (and
+  the orphan probes' missing-template notice) and RE-EMITS every
+  other `[Vue warn]` via `console.warn` — a future real warning stays
+  loud and fails the volume oracle; blanket silencing stays declined
+  (the D-336 reading). Each handler documents its own cause at its
+  site.
+
+The `beforeEach` pinia fix lands with the provides (one commit, one
+subject: the console volume).
+
+**The revert.** The Frontend unit tests step is back to the plain
+`pnpm run test` and the artifact upload step is deleted — the exit
+condition D-336 recorded ("when the missing matrix provides are fixed
+and the console volume returns to normal, this step can go back to
+the plain `pnpm run test`") is fulfilled by the same change. The
+per-test duration lines reach the archived log again (the D-256/D-332
+slow-suite triage material the redirect swallowed). A short comment at
+the step records why the plain shape is load-bearing and what it
+returned from.
+
+**The manual-smoke ruling (card item 5, ruled at execution).** The
+paste-ready line describes the redirect mechanism's behavior (the
+tail-only red step, the failure-only artifact, the attempt-numbered
+rerun names). This change deletes that mechanism in the same commit —
+a line in docs/manual-smoke.md would describe a non-existent check,
+which rule 11 forbids. NOT added; this entry is the record. The
+mechanism lived for four days (757c1a5..274dded), was exercised live
+by the actual ENOBUFS reruns, and its upload gate/artifact naming
+never shipped a failure since — there is nothing left to hand-verify.
+
+**The oracle and the numbers.** The 0-`[Vue warn]` gate has no
+mechanism in the repo (no vitest `onConsoleLog` hook, no setup file;
+vite.config.ts is outside this task's sanctioned diff surface), so
+the check is the task's fixed grep over a `--reporter=default` run —
+the mechanism gap is reported as a follow-up. Measured: the matrix
+suite 48,087,035 lines / 997,085,325 bytes / 17,695 warnings → 63
+lines / 4,761 bytes / 0 warnings (about six orders of magnitude; the
+"three orders" the card hoped for is exceeded because the fixture
+dumps never print at all); the full suite 48,087,680 lines /
+997,148,298 bytes / 17,696 warnings → 729 lines / 69,599 bytes /
+1 warning — the one pre-existing, non-matrix `inject() can only be
+used inside setup()` from src/components/ui/useDialogs.spec.ts (its
+own loudness pin's by-product, outside this task's file zone;
+follow-up). The mutation checks (rule 4, all matrix-suite oracles,
+all restored after): removing the `mountGrid` actions stub → 17,098
+warnings return; removing the `flowPinia` `beforeEach` → the 9 plugin
+warnings return; narrowing `mountSeed`'s filter allowlist (dropping
+the ui class) → 14 ui warnings surface through the re-emit branch —
+the filter provably passes through what it does not allow.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 5×P3; the reviewer independently re-ran the oracle
+(matrix zone 0 warnings, the full suite exactly the one pre-existing
+useDialogs warning), re-derived every per-key/per-file count from the
+archived before-log, verified the ci.yml step byte-shape against the
+pre-incident 757c1a5^, the YAML parse, prettier/eslint/vue-tsc, the
+D-425 citations, and audited the test diff (no assertion weakened;
+every suppression matched against the components' documented
+bare-mount comments); report .opencode/review-r1.md). DISPOSITIONS —
+P2-1 TAKEN: a second describe without the `flowPinia` `beforeEach`
+("the level commands' boundary blocking") order-masked in a full-file
+run — reproduced by the reviewer under `-t "boundary blocking"`
+(7 plugin warnings) and fixed with the same posture; the inventory
+sentence above corrected accordingly. P3-1 TAKEN: the floating filter
+on the two HEADING mounts (mountHeading/mountFlowHeading) was inert —
+MatrixHeadingRow has no floating inject and renders no host — and the
+comment claimed otherwise; the config dropped, the comment reworded
+to rows only (the file re-run: still 0 warnings — the drop is
+verified safe). P3-2 DECLINED with cause: the eight warnHandler
+definitions stay per-site — each documents its own cause and allows
+exactly its site's designed classes, and a shared helper module would
+either genericize the causes away or become a new cross-file surface
+beyond the card; the drift risk is recorded as a follow-up idea for
+the orchestrator. P3-3 TAKEN: the "unwired stub / a stray dispatch
+throws" comments were inaccurate (createMatrixActions is mostly LIVE
+— only the unwired shapes throw); reworded in all five sites. P3-4
+TAKEN: the ui-key attribution sentence corrected (21 header + 1
+probe; the other probe lives under the actions key). P3-5: already
+recorded — the committed-gate follow-up below is the disposition.
+
+Follow-ups for the orchestrator: (1) a repo-level `[Vue warn]` gate —
+a vitest `onConsoleLog` (or setup-file warnHandler) failing the run on
+any `[Vue warn]`, so the grep oracle becomes a committed pin (touches
+vite.config.ts, outside this task's zone); (2) the pre-existing
+useDialogs.spec warning (the `inject()` outside setup by-product of
+its own loudness pin) — either the same targeted-filter treatment or
+absorb it into the gate above with its own allowlist entry; (3) the
+round-1 review's P3-2 idea — a shared warn-filter helper for the
+eight per-site handlers, worth it only when a message-class change
+forces the first synchronized edit.

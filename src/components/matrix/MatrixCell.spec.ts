@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { computed, defineComponent, provide } from 'vue'
+import { computed, defineComponent, provide, type AppConfig } from 'vue'
 import MatrixCell from './MatrixCell.vue'
 import { i18n } from '../../i18n'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
@@ -81,6 +81,33 @@ const track = (wrapper: VueWrapper): VueWrapper => {
   mounted.push(wrapper)
   return wrapper
 }
+
+/**
+ * The bare-mount warning filter (the D-336/T-443 reading): the cell's
+ * floating-layer inject is the documented NULLABLE one — bare mounts
+ * (the T-172 battery, this spec) fall back to the module singleton
+ * and render their own host, whose box the T-355 popover assertions
+ * read; providing the layer through the mount options would mount the
+ * tests right out of their subject. Vue warns "injection not found"
+ * on that designed posture; the handler swallows only that one
+ * warning class and re-emits every other diagnostic loudly (a
+ * targeted filter, never blanket silence — the D-336 declined
+ * direction).
+ */
+const bareFloatingWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
+  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
+  console.warn(`[Vue warn]: ${msg}\n${trace}`)
+}
+
+/** The same filter plus the actions inject: the wiring-loudness
+ *  mounts carry served ids OUTSIDE the provider on purpose (the throw
+ *  is the pin), so their one injection warning per key is the tested
+ *  posture's by-product. */
+const bareWiringWarnHandler: AppConfig['warnHandler'] = (msg, instance, trace) => {
+  if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
+  bareFloatingWarnHandler(msg, instance, trace)
+}
+
 const mountCell = (
   assignment: Assignment,
   status: ProjectStatus = 'ok',
@@ -89,7 +116,17 @@ const mountCell = (
   track(
     mount(MatrixCell, {
       props: { row, project: project(status), assignment },
-      global: { plugins: [i18n] },
+      // The actions owner rides the mount options (the App.vue
+      // posture — in the grid the provider sits above): the id-less
+      // cells here never reach it, and the provided owner keeps the
+      // nullable inject's warning out of the suite's console (the
+      // D-336 flood's source). The floating layer stays deliberately
+      // bare — the filter above is its documented posture.
+      global: {
+        plugins: [i18n],
+        provide: { [matrixActionsKey]: createMatrixActions() },
+        config: { warnHandler: bareFloatingWarnHandler },
+      },
       attachTo: document.body,
     }),
   )
@@ -541,7 +578,10 @@ const mountToggled = (
         instructionId: ids.instructionId,
         projectId: ids.projectId,
       },
-      global: { plugins: [pinia, i18n] },
+      global: {
+        plugins: [pinia, i18n],
+        config: { warnHandler: bareFloatingWarnHandler },
+      },
       attachTo: document.body,
     }),
   )
@@ -801,7 +841,7 @@ describe('the main-variant toggle sends assignment_set (T-173, over the REAL moc
           assignment: NONE,
           instructionId: ids.instructionId,
         },
-        global: { plugins: [pinia, i18n] },
+        global: { plugins: [pinia, i18n], config: { warnHandler: bareFloatingWarnHandler } },
       }),
     ).toThrow('both ids ride together')
   })
@@ -836,7 +876,7 @@ describe('the main-variant toggle sends assignment_set (T-173, over the REAL moc
           instructionId: 'instruction-x',
           projectId: 'project-x',
         },
-        global: { plugins: [i18n] },
+        global: { plugins: [i18n], config: { warnHandler: bareWiringWarnHandler } },
       }),
     ).toThrow('matrix actions provider')
   })
@@ -855,7 +895,10 @@ describe('the main-variant toggle sends assignment_set (T-173, over the REAL moc
           instructionId: ids.instructionId,
           projectId: ids.projectId,
         },
-        global: { plugins: [pinia, i18n] },
+        global: {
+          plugins: [pinia, i18n],
+          config: { warnHandler: bareFloatingWarnHandler },
+        },
         attachTo: document.body,
       }),
     )
@@ -887,7 +930,10 @@ describe('the main-variant toggle sends assignment_set (T-173, over the REAL moc
           instructionId: ids.instructionId,
           projectId: ids.projectId,
         },
-        global: { plugins: [pinia, i18n] },
+        global: {
+          plugins: [pinia, i18n],
+          config: { warnHandler: bareFloatingWarnHandler },
+        },
         attachTo: document.body,
       }),
     )
@@ -1086,7 +1132,10 @@ const mountPicker = (ids: { instructionId: string; projectId: string }): VueWrap
   track(
     mount(PickerHarness, {
       props: { instructionId: ids.instructionId, projectId: ids.projectId },
-      global: { plugins: [pinia, i18n] },
+      global: {
+        plugins: [pinia, i18n],
+        config: { warnHandler: bareFloatingWarnHandler },
+      },
       attachTo: document.body,
     }),
   )
@@ -1441,6 +1490,7 @@ describe('the variant picker sends the choice (T-174, over the REAL mock)', () =
         global: {
           plugins: [pinia, i18n],
           config: {
+            warnHandler: bareFloatingWarnHandler,
             errorHandler: (err: unknown) => {
               errors.push(err)
             },
@@ -1650,6 +1700,7 @@ describe('the eye toggles the popover and the payload carries the fetch ids (T-3
         global: {
           plugins: [createPinia(), i18n],
           config: {
+            warnHandler: bareFloatingWarnHandler,
             errorHandler: (err: unknown) => {
               errors.push(err)
             },
@@ -1752,7 +1803,10 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
           instructionId: ids.instructionId,
           projectId: ids.projectId,
         },
-        global: { plugins: [pinia, i18n] },
+        global: {
+          plugins: [pinia, i18n],
+          config: { warnHandler: bareFloatingWarnHandler },
+        },
         attachTo: document.body,
       }),
     )

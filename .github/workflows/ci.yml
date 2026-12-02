@@ -288,64 +288,20 @@ jobs:
           PY
           echo "--- eunomia-sync build script instructions cargo recorded ---"
           cat target/debug/build/eunomia-sync/*/run/stdout target/debug/build/eunomia-sync-*/output 2>/dev/null | grep -aE "link-arg|MANIFEST" || echo "(no link-arg lines recorded)"
-      # CI incident, run 46355900433 (D-336): this step went red on
-      # BOTH ubuntu legs twice (the original attempt and the --failed
-      # rerun — deterministic, not a flake) while the suite itself was
-      # green — 78/78 test files passed, zero failing tests. `Error:
-      # write ENOBUFS` (errno -105, syscall write) is the runner's log
-      # socket out of buffer space: the step's output was ~2.6M lines /
-      # ~285 MB per leg, 99.3% of it `[Vue warn]` component traces
-      # dumping the full 1000-item fixture arrays (1,217 injection
-      # warnings; the vitest reporter's own lines are ~115). Node died
-      # on an unhandled 'error' event on its stdout socket, mid-flush,
-      # and pnpm carried the crash out as exit 1. The output now goes
-      # to a file in $RUNNER_TEMP and the log socket sees only the
-      # runner's step framing plus a bounded ~200 KB tail — capped in
-      # BYTES, not lines, so a single long line (a JSON dump, a base64
-      # snapshot) cannot re-create the burst. The exit code is
-      # preserved by construction (rule 5): the capture sits in the
-      # `|| ec=$?` arm — the default `bash -e` cannot abort the script
-      # on the command's failure there — the tail carries `|| true`
-      # (its failure must never pre-empt the gate), and `exit $ec` is
-      # the step's last executed statement. No `cmd | tail` shape
-      # exists in this step: tail reads the file after the command has
-      # exited. The timeout is calibrated BELOW the job's 45-minute
-      # cap (the suite needs ~2 min on a healthy runner, the other
-      # steps ~10 min): a hung suite ends on the step's own terms with
-      # ec=124, the tail still prints and the artifact below still
-      # uploads — without it the job-level kill would leave neither.
-      # A terser reporter was declined: the volume is the tests' own
-      # console output, which every reporter forwards (D-336 records
-      # the reading).
+      # Frontend unit tests run plain again (T-443): the D-336
+      # log-to-file redirect + tail + failure-only artifact existed to
+      # survive a ~2.6M-line [Vue warn] flood that killed the runner's
+      # log socket with a green suite (run 46355900433). The flood's
+      # source — the matrix specs' missing test-harness provides — is
+      # fixed in the same change, so the console volume is back to the
+      # reporter's own output and the exit-condition D-336 recorded
+      # (plain `pnpm run test` returns once the volume normalizes) is
+      # fulfilled. A plain run keeps the reporter's per-test duration
+      # lines in the log — the D-256/D-332 slow-suite triage material
+      # the redirect used to swallow.
       - name: Frontend unit tests
         if: runner.os == 'Linux'
-        id: frontend-tests
-        run: |
-          ec=0
-          timeout -k 30s 1500s pnpm run test > "$RUNNER_TEMP/vitest.log" 2>&1 || ec=$?
-          echo "pnpm run test exited $ec"
-          tail -c 200000 "$RUNNER_TEMP/vitest.log" || true
-          exit $ec
-      # Failure-only companion of the step above: the redirect keeps
-      # the full output out of the runner log, so this artifact is what
-      # a future failure investigation reads — the ENOBUFS incident was
-      # root-caused from exactly that material. Gated on the test
-      # step's OWN outcome (steps.frontend-tests.outcome, not
-      # failure(), which any earlier step's failure would also arm):
-      # when it fires the step ran, so the redirect has created the
-      # log and if-no-files-found stays warn purely as belt-and-braces.
-      # The name carries matrix.os (the two ubuntu legs are separate
-      # jobs and artifact names collide inside a run) and run_attempt
-      # (a --failed rerun re-runs this step; a same-name re-upload
-      # fails).
-      - name: Upload frontend test log (failure only)
-        if: runner.os == 'Linux' && steps.frontend-tests.outcome == 'failure'
-        uses: actions/upload-artifact@v7
-        with:
-          name: frontend-test-log-${{ matrix.os }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/vitest.log
-          retention-days: 14
-          if-no-files-found: warn
+        run: pnpm run test
 
   # Stable required-check context: main's branch protection requires a
   # check literally named "test", while a matrix reports one check per

@@ -47,7 +47,9 @@ import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import MatrixFrame from '../shell/MatrixFrame.vue'
 import { FloatingLayerKey, useFloatingLayer, type Anchor, type FloatingLayerApi } from './floating'
 import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
+import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import { i18n } from '../../i18n'
+import type { AppConfig } from 'vue'
 import type {
   Assignment,
   AssignmentMatrix,
@@ -60,6 +62,12 @@ import type { Project } from '../../stores/projects/types'
 // (T-180/D-316) — the frame mounts carry a fresh owner in the mount
 // options (VTU hands symbol keys to app.provide); the cell and the
 // column header inject nothing of this owner and mount bare.
+// The actions owner rides the options too (the App.vue posture): the
+// grid's actions inject is deliberately nullable — a bare mount works
+// but warns per rendered cell (the D-336 flood's source). No frame
+// pin dispatches and the mounts carry no served ids; the owner is
+// mostly LIVE (its sends run through the real stores; only the
+// unwired shapes throw), which is why nothing here may reach it.
 const mountFrame = (
   props: {
     projects: readonly Project[]
@@ -73,7 +81,7 @@ const mountFrame = (
       global: {
         plugins: [i18n],
         stubs,
-        provide: { [matrixUiKey]: useMatrixUi() },
+        provide: { [matrixUiKey]: useMatrixUi(), [matrixActionsKey]: createMatrixActions() },
       },
       props,
       attachTo: document.body,
@@ -136,6 +144,28 @@ const track = (wrapper: VueWrapper): VueWrapper => {
   return wrapper
 }
 
+/**
+ * The bare-mount warning filter (the D-336/T-443 reading): this spec's
+ * SUBJECT is the module-singleton fallback the bare mounts exercise —
+ * the cell and the header fall back to the shared singleton owner and
+ * render their own host (MatrixCell.vue's documented bare-mount
+ * posture), so providing the layers through the mount options would
+ * mount the tests right out of their subject. The bare posture is
+ * provider-FREE by design: along with the floating layer, the cell's
+ * actions inject and the header's ui inject are the documented
+ * nullable ones (no ids / no projectId are carried, so the
+ * mount-time loudness guards never arm). The handler swallows exactly
+ * those three warning classes and re-emits every other diagnostic
+ * loudly (a targeted filter, never blanket silence — the D-336
+ * declined-direction reading).
+ */
+const bareMountWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
+  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
+  if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
+  if (msg.includes('injection "Symbol(eunomia.matrix-ui)" not found')) return
+  console.warn(`[Vue warn]: ${msg}\n${trace}`)
+}
+
 const owner = useFloatingLayer()
 
 const scroller = document.createElement('div')
@@ -165,7 +195,7 @@ const mountCell = (proj: Project): VueWrapper =>
   track(
     mount(MatrixCell, {
       props: { row: instruction, project: proj, assignment },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], config: { warnHandler: bareMountWarnHandler } },
       // Attached: clicks must bubble to the real document for the
       // dismiss and scroll paths (the floating-layers.spec pattern).
       attachTo: document.body,
@@ -176,7 +206,7 @@ const mountHeader = (proj: Project): VueWrapper =>
   track(
     mount(ProjectColumnHeader, {
       props: { project: proj },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], config: { warnHandler: bareMountWarnHandler } },
       attachTo: document.body,
     }),
   )

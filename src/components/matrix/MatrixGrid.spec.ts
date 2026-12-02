@@ -27,6 +27,7 @@ import MatrixGrid from './MatrixGrid.vue'
 import { CHECK_W, NAME_W, PINNED_W, PROJ_W, colX, totalHeight, totalWidth } from './grid-metrics'
 import { i18n } from '../../i18n'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
+import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
@@ -195,8 +196,21 @@ const mountGrid = (props: {
   // visibility rule) key on the trigger's isConnected — a detached
   // tree would close every layer at once (the floating-owner.spec.ts
   // frame-mount pattern).
+  // The actions owner rides the mount options too (the
+  // MatrixTreeRows.spec mountFlowGrid posture): the grid's actions
+  // inject is the deliberately NULLABLE one (MatrixGrid.vue — the
+  // showcase posture), so a bare mount works but warns
+  // "injection not found" per rendered cell — the flood that drowned
+  // CI (D-336). No test here dispatches (the drag/dispatch seams
+  // have their own specs) and these mounts carry no served ids; note
+  // the owner is mostly LIVE — its sends run through the real stores
+  // and only the unwired shapes throw — which is exactly why nothing
+  // in this file may reach it.
   const wrapper = mount(MatrixGrid, {
-    global: { plugins: [i18n], provide: { [matrixUiKey]: owner } },
+    global: {
+      plugins: [i18n],
+      provide: { [matrixUiKey]: owner, [matrixActionsKey]: createMatrixActions() },
+    },
     props,
     attachTo: document.body,
   })

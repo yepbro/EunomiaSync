@@ -17,6 +17,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import MatrixFrame from './MatrixFrame.vue'
 import { i18n } from '../../i18n'
 import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
+import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 
@@ -85,7 +86,18 @@ const mountFrame = (props: {
   assignments: AssignmentMatrix
 }): VueWrapper => {
   const frame = mount(MatrixFrame, {
-    global: { plugins: [i18n], provide: { [matrixUiKey]: useMatrixUi() } },
+    // The actions owner rides the mount options (the App.vue posture —
+    // in the shell App provides it above the frame): the grid's
+    // actions inject is deliberately nullable, so a bare mount works
+    // but warns per rendered cell (the D-336 flood's source). The
+    // region's contract never dispatches and these mounts carry no
+    // served ids — and the owner is mostly LIVE (its sends run
+    // through the real stores; only the unwired shapes throw), which
+    // is exactly why nothing here may reach it.
+    global: {
+      plugins: [i18n],
+      provide: { [matrixUiKey]: useMatrixUi(), [matrixActionsKey]: createMatrixActions() },
+    },
     props,
   })
   mounted.push(frame)

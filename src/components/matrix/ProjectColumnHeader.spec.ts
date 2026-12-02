@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, nextTick, provide } from 'vue'
+import { defineComponent, nextTick, provide, type AppConfig } from 'vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
@@ -72,6 +72,37 @@ const mounted: VueWrapper[] = []
 const track = (wrapper: VueWrapper): VueWrapper => {
   mounted.push(wrapper)
   return wrapper
+}
+
+/**
+ * The bare-mount warning filter (the D-336/T-443 reading): the
+ * header's floating-layer inject is the documented NULLABLE one —
+ * bare mounts (this spec's harnesses and the DEV-showcase seed
+ * posture) fall back to the module singleton and render their own
+ * host, whose menu box the assertions read; providing the layer
+ * through the mount options would need a host-rendering rig and
+ * would move the tests off their subject. Vue warns "injection not
+ * found" on that designed posture; the handler swallows only that
+ * one warning class and re-emits every other diagnostic loudly (a
+ * targeted filter, never blanket silence — the D-336 declined
+ * direction).
+ */
+const bareFloatingWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
+  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
+  console.warn(`[Vue warn]: ${msg}\n${trace}`)
+}
+
+/** The filter extended with one more designed-not-found class: the
+ *  wiring-loudness mounts carry a served id with exactly one of the
+ *  two owners on purpose (the mount-time throw is the pin), so the
+ *  missing owner's injection warning is the tested posture's
+ *  by-product. */
+const withAllowedInjection = (marker: string): AppConfig['warnHandler'] => {
+  const base = bareFloatingWarnHandler
+  return (msg, instance, trace) => {
+    if (msg.includes(`injection "${marker}" not found`)) return
+    base(msg, instance, trace)
+  }
 }
 
 const project = (): Project => ({
@@ -161,7 +192,10 @@ const mountHeader = (
   const wrapper = track(
     mount(harness, {
       props: { project: project(), projectId },
-      global: { plugins: [i18n] },
+      global: {
+        plugins: [i18n],
+        config: { warnHandler: bareFloatingWarnHandler },
+      },
       attachTo: document.body,
     }),
   )
@@ -680,7 +714,14 @@ describe('the served seam (D-324 reading 4)', () => {
     expect(() =>
       mount(UiOnlyHarness, {
         props: { project: project(), projectId: 'project-1' },
-        global: { plugins: [i18n] },
+        global: {
+          plugins: [i18n],
+          // The loudness pin mounts OUTSIDE the actions provider on
+          // purpose — the throw is the oracle; its injection warning
+          // is the tested posture's by-product (the D-336/T-443
+          // targeted-filter reading).
+          config: { warnHandler: withAllowedInjection('Symbol(eunomia.matrix-actions)') },
+        },
       }),
     ).toThrow('outside the App-level matrix actions provider')
   })
@@ -691,7 +732,10 @@ describe('the served seam (D-324 reading 4)', () => {
     expect(() =>
       mount(ActionsOnlyHarness, {
         props: { project: project(), projectId: 'project-1' },
-        global: { plugins: [i18n] },
+        global: {
+          plugins: [i18n],
+          config: { warnHandler: withAllowedInjection('Symbol(eunomia.matrix-ui)') },
+        },
       }),
     ).toThrow('without the matrix UI provider')
   })
@@ -787,6 +831,7 @@ describe('the file-preview entry points (T-359, MAIN-033, UI-002, D-203)', () =>
         global: {
           plugins: [i18n],
           config: {
+            warnHandler: bareFloatingWarnHandler,
             errorHandler(_err: unknown, _instance: unknown, info: string) {
               handled.push(info)
             },
@@ -847,7 +892,7 @@ describe('the file-preview entry points (T-359, MAIN-033, UI-002, D-203)', () =>
     const wrapper = track(
       mount(SeamHarness, {
         props: { project: project(), projectId },
-        global: { plugins: [i18n] },
+        global: { plugins: [i18n], config: { warnHandler: bareFloatingWarnHandler } },
         attachTo: document.body,
       }),
     )
@@ -883,6 +928,7 @@ describe('the file-preview entry points (T-359, MAIN-033, UI-002, D-203)', () =>
       global: {
         plugins: [i18n],
         config: {
+          warnHandler: bareFloatingWarnHandler,
           errorHandler(err: unknown) {
             handled.push(String(err))
           },
@@ -965,7 +1011,7 @@ const mountDrag = (sourceId: string | undefined, targetId: string | undefined): 
   track(
     mount(DragHarness, {
       props: { project: project(), sourceId, targetId },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], config: { warnHandler: bareFloatingWarnHandler } },
       attachTo: document.body,
     }),
   )
@@ -1200,7 +1246,16 @@ const mountSeed = (project: Project): VueWrapper =>
   track(
     mount(ProjectColumnHeader, {
       props: { project },
-      global: { plugins: [i18n] },
+      global: {
+        plugins: [i18n],
+        config: {
+          // The DEV-showcase posture (both providers absent by
+          // design): the floating-layer AND the ui inject are the
+          // documented nullable ones — the served-id loudness guard
+          // stays live (no id is carried here).
+          warnHandler: withAllowedInjection('Symbol(eunomia.matrix-ui)'),
+        },
+      },
     }),
   )
 

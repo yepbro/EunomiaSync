@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { defineComponent, nextTick, ref } from 'vue'
+import { defineComponent, nextTick, ref, type AppConfig } from 'vue'
 import MatrixCell from './MatrixCell.vue'
 import ProjectColumnHeader from './ProjectColumnHeader.vue'
 import { useDismiss } from './floating'
@@ -58,11 +58,30 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
 })
 
+/**
+ * The bare-mount warning filter (the D-336/T-443 reading): the H2
+ * invariant's repro NEEDS the bare mounts — two consumers sharing the
+ * module-singleton owner is exactly the "one layer per kind" fact
+ * under test, and each bare consumer renders its own host (the
+ * component's documented posture) whose box the assertions read. The
+ * bare posture is provider-FREE by design: the consumers' actions/ui
+ * injects are the documented nullable ones (no ids are carried, so
+ * the loudness guards never arm). The handler swallows exactly those
+ * warning classes and re-emits every other diagnostic loudly (a
+ * targeted filter, never blanket silence).
+ */
+const bareMountWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
+  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
+  if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
+  if (msg.includes('injection "Symbol(eunomia.matrix-ui)" not found')) return
+  console.warn(`[Vue warn]: ${msg}\n${trace}`)
+}
+
 const mountCell = (project: Project): VueWrapper =>
   track(
     mount(MatrixCell, {
       props: { row: instruction, project, assignment },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], config: { warnHandler: bareMountWarnHandler } },
       // Attached: the eye's click must bubble to the real document for
       // the dismiss path to run — a detached wrapper would pass the
       // dual-open assertions on the exclusive-slot invariant alone.
@@ -74,7 +93,7 @@ const mountHeader = (project: Project): VueWrapper =>
   track(
     mount(ProjectColumnHeader, {
       props: { project },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], config: { warnHandler: bareMountWarnHandler } },
       attachTo: document.body,
     }),
   )

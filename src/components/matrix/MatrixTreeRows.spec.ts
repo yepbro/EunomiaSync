@@ -47,7 +47,7 @@ import type { VueWrapper } from '@vue/test-utils'
 // project (it declares no node types; the project-palette.spec
 // pattern). At runtime vitest runs in Node, so the import resolves.
 import { readFileSync } from 'node:fs'
-import { defineComponent, nextTick, provide } from 'vue'
+import { defineComponent, nextTick, provide, type AppConfig } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import MatrixHeadingRow from './MatrixHeadingRow.vue'
 import MatrixInstructionRow from './MatrixInstructionRow.vue'
@@ -140,9 +140,40 @@ const mounted: VueWrapper[] = []
 
 // The heading row (and the grid) inject the matrix's UI-state owner
 // (T-180/D-316) — these mounts carry the fresh owner in the mount
-// options (VTU hands symbol keys to app.provide); the instruction row
-// injects nothing and mounts bare.
+// options (VTU hands symbol keys to app.provide). The INSTRUCTION
+// rows also inject the floating-layer owner through the documented
+// NULLABLE inject (T-368): bare row mounts fall back to the module
+// singleton and render their own host, whose tooltip box these tests
+// read — so the layer stays bare and the warning rides out through
+// the filter below. The heading row has no floating inject
+// (MatrixHeadingRow renders no layer consumer and no host), so its
+// mounts need no filter (round-1 review P3-1).
 const uiProvided = (): Record<symbol, unknown> => ({ [matrixUiKey]: useMatrixUi() })
+
+/**
+ * The bare-mount warning filter (the D-336/T-443 reading): the row's
+ * floating-layer inject is the documented nullable one
+ * (MatrixInstructionRow.vue's bare-mount posture) and the bare host's
+ * box is what the tooltip assertions read, so the row mounts cannot
+ * take the layer through the mount options. Vue warns "injection not
+ * found" on that designed posture; the handler swallows only that one
+ * warning class and re-emits every other diagnostic loudly (a
+ * targeted filter, never blanket silence — the D-336 declined
+ * direction).
+ */
+const bareFloatingWarnHandler: AppConfig['warnHandler'] = (msg, _instance, trace) => {
+  if (msg.includes('injection "Symbol(eunomia.matrix-floating-layer)" not found')) return
+  console.warn(`[Vue warn]: ${msg}\n${trace}`)
+}
+
+/** The same filter plus the actions inject: the wiring-loudness mount
+ *  carries a served id OUTSIDE the provider on purpose (the throw is
+ *  the pin), so its injection warnings are the tested posture's
+ *  by-product. */
+const bareWiringWarnHandler: AppConfig['warnHandler'] = (msg, instance, trace) => {
+  if (msg.includes('injection "Symbol(eunomia.matrix-actions)" not found')) return
+  bareFloatingWarnHandler(msg, instance, trace)
+}
 
 const mountHeading = (
   heading: MatrixHeadingTree,
@@ -166,7 +197,15 @@ const mountInstruction = (
 ): VueWrapper => {
   const projects = Array.from({ length: columns }, (_, i) => project(`p${i}`))
   const wrapper = mount(MatrixInstructionRow, {
-    global: { plugins: [i18n] },
+    global: {
+      plugins: [i18n],
+      // The cells inside the row inject the actions owner too (the
+      // nullable MatrixCell inject) — the id-less cells never reach
+      // it, and the provided owner keeps the per-cell warning out of
+      // the console (the D-336 flood's source).
+      provide: { [matrixActionsKey]: createMatrixActions() },
+      config: { warnHandler: bareFloatingWarnHandler },
+    },
     props: {
       row,
       columns: projects.map((projectRow, index) => ({
@@ -182,14 +221,23 @@ const mountInstruction = (
   return wrapper
 }
 
-/** The grid over the tree fixtures, the UI-state provider included. */
+/** The grid over the tree fixtures, the UI-state provider included —
+ *  and the actions owner (the MatrixGrid.spec mountGrid posture): the
+ *  grid's actions inject is deliberately nullable, so a bare mount
+ *  works but warns per rendered cell (the D-336 flood's source). No
+ *  grid pin here dispatches and the mounts carry no served ids; the
+ *  owner is mostly LIVE (its sends run through the real stores; only
+ *  the unwired shapes throw), which is why nothing here may reach it. */
 const mountTreeGrid = (props: {
   projects: readonly Project[]
   rows: readonly LibraryRow[]
   assignments: AssignmentMatrix
 }): VueWrapper => {
   const wrapper = mount(MatrixGrid, {
-    global: { plugins: [i18n], provide: uiProvided() },
+    global: {
+      plugins: [i18n],
+      provide: { ...uiProvided(), [matrixActionsKey]: createMatrixActions() },
+    },
     props,
   })
   mounted.push(wrapper)
@@ -790,7 +838,10 @@ const mountEyeRow = (row: MatrixInstructionTree): VueWrapper => {
       })),
       rowAssignments: assignmentsFor([row as unknown as LibraryRow], projects)[row.name] ?? {},
     },
-    global: { plugins: [eyePinia, i18n] },
+    global: {
+      plugins: [eyePinia, i18n],
+      config: { warnHandler: bareFloatingWarnHandler },
+    },
     attachTo: document.body,
   })
   mounted.push(wrapper)
@@ -978,7 +1029,10 @@ describe('the row eye asks, then sends (T-182, over the REAL mock)', () => {
           columns: [{ project: project('p0'), index: 0, x: 340 }],
           rowAssignments: {},
         },
-        global: { plugins: [i18n] },
+        global: {
+          plugins: [i18n],
+          config: { warnHandler: bareWiringWarnHandler },
+        },
       }),
     ).toThrow(/matrix actions provider/)
   })
@@ -1206,6 +1260,17 @@ const mountFlowGrid = (rows: readonly LibraryRow[], ownerUi = useMatrixUi()): Vu
 }
 
 describe("the heading row's action buttons (T-196, LIB-030/031/037; the level pairs T-197)", () => {
+  beforeEach(() => {
+    // The harness plugins' pinia (the LIB-037 describe's posture):
+    // without it flowPinia is undefined at the first mount — Vue
+    // warned "A plugin must either be a function…" per mount and the
+    // row's dialog sends would have no store (the D-336 volume's
+    // tail; the render pins here never reach a send, which is why
+    // the suite stayed green under the bug).
+    flowPinia = createPinia()
+    setActivePinia(flowPinia)
+  })
+
   it("the seven buttons render in order — the demo's trio, then the level pairs", () => {
     const wrapper = mountFlowHeading(servedHeading('h-1', 0))
     const order = wrapper.findAll('.name-wrap .hbtn').map((button) => button.classes()[1])
@@ -1555,7 +1620,11 @@ describe("the row's delete flow asks, then sends (T-196, UI-010, over the REAL m
           branchMinDepth: 0,
           branchMaxDepth: 4,
         },
-        global: { plugins: [i18n], provide: uiProvided() },
+        global: {
+          plugins: [i18n],
+          provide: uiProvided(),
+          config: { warnHandler: bareWiringWarnHandler },
+        },
       }),
     ).toThrow(/matrix actions provider/)
   })
@@ -1644,6 +1713,16 @@ describe("the row's add-child and rename flows (T-196, over the REAL mock)", () 
 // ---------------------------------------------------------------------------
 
 describe("the level commands' boundary blocking (T-197, LIB-032/ALG-062)", () => {
+  beforeEach(() => {
+    // The harness plugins' pinia (the first describe's posture): an
+    // isolated run (-t, a .only, a future shuffle) starts HERE —
+    // without the assignment flowPinia is undefined and the mount
+    // warns "A plugin must either be a function…" (round-1 review
+    // P2-1: the hole the first fix left in a second describe).
+    flowPinia = createPinia()
+    setActivePinia(flowPinia)
+  })
+
   it('the "Change level" pair blocks on the row\'s own 2–6 bounds', () => {
     // Level 2 (depth 0): the up arm cannot go shallower — disabled
     // with the LIB-032 reason on BOTH the tooltip and the label;
@@ -2328,6 +2407,7 @@ describe('the row name tooltip: the served row reads the MAIN variant (T-187, §
       global: {
         plugins: [i18n],
         provide: { [matrixActionsKey]: createMatrixActions() },
+        config: { warnHandler: bareFloatingWarnHandler },
       },
       props: {
         row,
@@ -2365,7 +2445,11 @@ describe('the row edit pencil opens the editor (T-187, MAIN-006)', () => {
     const spy = vi.spyOn(actions.row, 'openEditor').mockImplementation(() => {})
     const row = { ...instructionAt(0), id: 'row-1' }
     const wrapper = mount(MatrixInstructionRow, {
-      global: { plugins: [i18n], provide: { [matrixActionsKey]: actions } },
+      global: {
+        plugins: [i18n],
+        provide: { [matrixActionsKey]: actions },
+        config: { warnHandler: bareFloatingWarnHandler },
+      },
       props: {
         row,
         columns: [project('p0')].map((column, index) => ({
@@ -2389,7 +2473,11 @@ describe('the row edit pencil opens the editor (T-187, MAIN-006)', () => {
     const row = instructionAt(0)
     const projects = [project('p0')]
     const wrapper = mount(MatrixInstructionRow, {
-      global: { plugins: [i18n], provide: { [matrixActionsKey]: actions } },
+      global: {
+        plugins: [i18n],
+        provide: { [matrixActionsKey]: actions },
+        config: { warnHandler: bareFloatingWarnHandler },
+      },
       props: {
         row,
         columns: projects.map((column, index) => ({ project: column, index, x: 340 })),
