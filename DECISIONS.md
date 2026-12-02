@@ -23684,7 +23684,9 @@ The UNAVAILABLE half of production's `(state, available)` pair is
 deliberately NOT mirrored: `syncRun`'s skipped-row pin documents the
 mock's stand-in as serving the row's flags verbatim for unavailable
 rows — a pre-existing divergence this command did not cause, its own
-follow-up, not silently widened here. P2-2 (the mock's unknown-id
+follow-up, not silently widened here. [Superseded by T-447: the
+unavailable half IS mirrored now — the parity with the deliberate
+dirty-asymmetry and the new skipped-row pin.] P2-2 (the mock's unknown-id
 echo dropped D-115's cap while the Rust half bounded it): the refusal
 now echoes through the mock's own `boundedEcho` (the twin
 `commands.rs` documents), pinned with a 70-code-point id asserting
@@ -42827,8 +42829,8 @@ Readings (resolved before coding, rule 1):
    The mock has no filesystem, so the watch verdict's input (file
    bytes, existence) does not exist; the §5.7 row flags
    (`externalChanged`/`fileDeleted`) are the test-driven world,
-   exactly like `toColumnEntry` already serves them (active rows,
-   verbatim). The passes do not re-run the real classifier's gates
+   exactly like `toColumnEntry` already serves them (active,
+   available rows, verbatim). The passes do not re-run the real classifier's gates
    (the SYS-009 sync-history gate, the flags' mutual exclusivity):
    those are constructions of the real classifier over file facts; a
    mock row flagged both ways is served both ways, by the event and by
