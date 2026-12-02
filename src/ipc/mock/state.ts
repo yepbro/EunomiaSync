@@ -392,17 +392,25 @@ export function toAssignmentRecord(row: MockAssignmentRow): AssignmentRecordWire
  * The verdict halves are row-decidable like the real read's functions
  * (one truth with the backend): `dirty` is DB-014's archived arm
  * (D-128), and the §5.7 watch pair + the SYS-010 notice read `false/
- * false/null` for an ARCHIVED row (SYS-007's watch set — round 2's
- * P2-1) whatever its own flags still say, so a UI test that archives
- * a flagged row sees exactly what production serves. The UNAVAILABLE
- * half of production's pair is deliberately NOT mirrored here: the
- * mock's stand-in rows carry their flags verbatim for the unavailable
- * case (a documented pre-existing approximation, syncRun's own
- * skipped-row pin) — aligning it is its own follow-up, not this
- * command's change.
+ * false/null` for every row OUTSIDE SYS-007's watch set (round 2's
+ * P2-1, the unavailable half added by T-447) — an archived row, and
+ * an active row whose folder this read serves unavailable — whatever
+ * its own flags still say. The parity reason: the watch service
+ * watches only ACTIVE, AVAILABLE projects, so a stored flag on an
+ * unavailable row is a stale verdict from before the folder died (or
+ * a test's hand-set fact), and the read decides the row half BEFORE
+ * the cache exactly like production's `watch_verdict`/
+ * `unwatched_reason` — a stale marking must not leak onto a column
+ * that shows unavailable. `dirty` deliberately keeps the archived-
+ * only arm: production's dirty verdict has no unavailable arm, so an
+ * unavailable row keeps the service's last recorded dot. The row's
+ * own flags stay untouched either way — the read cleans; the rows
+ * remain the test-driven world state the mock watch passes classify
+ * (watch-set rows only).
  */
 export function toColumnEntry(row: MockProjectRow): ProjectColumnEntryWire {
   const archived = row.state === 'archived'
+  const watched = !archived && row.available
   return {
     id: row.id,
     name: row.name,
@@ -412,9 +420,9 @@ export function toColumnEntry(row: MockProjectRow): ProjectColumnEntryWire {
     available: row.available,
     unavailable_reason: row.unavailableReason,
     dirty: archived ? false : row.dirty,
-    external_changed: archived ? false : row.externalChanged,
-    file_deleted: archived ? false : row.fileDeleted,
-    unwatched_reason: archived ? null : row.unwatchedReason,
+    external_changed: watched ? row.externalChanged : false,
+    file_deleted: watched ? row.fileDeleted : false,
+    unwatched_reason: watched ? row.unwatchedReason : null,
     last_synced_at: row.lastSyncedAt,
   }
 }

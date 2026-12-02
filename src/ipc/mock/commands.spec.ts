@@ -966,6 +966,46 @@ describe('projectArchive', () => {
     expect(stored?.unwatchedReason).toBe('gone')
   })
 
+  it('serves an unavailable row with the row-decidable clean watch halves, whatever its flags said', async () => {
+    // T-447's unavailable half (the D-194 round-2 follow-up): the
+    // mock's read mirrors production's verdict functions — SYS-007's
+    // watch set is the ACTIVE, AVAILABLE projects', so a column whose
+    // folder died serves the clean §5.7 pair and no SYS-010 notice,
+    // whatever stale flags the row still carries (the service cannot
+    // have re-derived them: it watches only available roots). The row
+    // is deliberately loaded with every marking — including the
+    // mutually-exclusive pair, which only a hand-edited row can hold —
+    // precisely because the read must not trust any of them; the
+    // row's own flags stay untouched for the store-side assertions.
+    // The dirty dot deliberately SURVIVES on the served column:
+    // production's dirty verdict has no unavailable arm (only the
+    // DB-014 archived half), so an unavailable row keeps the
+    // service's last recorded dot.
+    const target = mockState().projects.find((row) => row.state === 'active' && row.available)
+    expect(target, 'an active, available fixture row').toBeDefined()
+    if (!target) return
+    target.dirty = true
+    target.externalChanged = true
+    target.fileDeleted = true
+    target.unwatchedReason = 'gone'
+    target.available = false
+    target.unavailableReason = 'missing'
+
+    const columns = await commands.projectsList(null)
+    const served = columns.find((column) => column.id === target.id)
+    expect(served?.available).toBe(false)
+    expect(served?.unavailable_reason).toBe('missing')
+    expect(served?.dirty).toBe(true)
+    expect(served?.external_changed).toBe(false)
+    expect(served?.file_deleted).toBe(false)
+    expect(served?.unwatched_reason).toBeNull()
+    const stored = mockState().projects.find((row) => row.id === target.id)
+    expect(stored?.dirty).toBe(true)
+    expect(stored?.externalChanged).toBe(true)
+    expect(stored?.fileDeleted).toBe(true)
+    expect(stored?.unwatchedReason).toBe('gone')
+  })
+
   it('converges over an existing exclusion row of the same path key', async () => {
     // D-194's convergence arm: an already-excluded path stays as it is
     // — the existing row keeps its own reason, and no duplicate lands.
@@ -2970,8 +3010,12 @@ describe('syncRun (the mock stand-in, T-118/D-144)', () => {
     // mock's post-sync row update models the backend's after-sync
     // pass — a written file matches its build again, so the markings
     // clear with `dirty` (D-137/D-144). A SKIPPED row is not written:
-    // its row state stays untouched (the stand-in's documented shape
-    // — the real backend never flags an unavailable project at all).
+    // its row state stays untouched (the row keeps the hand-set
+    // facts), and the READ still serves it the clean §5.7 pair and no
+    // SYS-010 notice (T-447's unavailable arm — SYS-007: nothing
+    // outside the watch set is watched, so the read answers the clean
+    // baseline whatever stale flags the row carries; the real backend
+    // never even flags an unavailable project at all).
     const rows = mockState().projects
     const actives = rows.filter((row) => row.state === 'active')
     expect(actives.length).toBeGreaterThanOrEqual(3)
@@ -2985,6 +3029,8 @@ describe('syncRun (the mock stand-in, T-118/D-144)', () => {
     skipped.available = false
     skipped.unavailableReason = 'missing'
     skipped.externalChanged = true
+    skipped.fileDeleted = true
+    skipped.unwatchedReason = 'limit'
 
     const outcome = await commands.syncRun(null)
     expect(outcome.outcome).toBe('completed')
@@ -2999,11 +3045,17 @@ describe('syncRun (the mock stand-in, T-118/D-144)', () => {
       expect(byId.get(row.id)?.dirty, `${row.name} was written`).toBe(false)
       expect(byId.get(row.id)?.last_synced_at, `${row.name} was written`).not.toBeNull()
     }
-    // The skipped row: not written, not stamped — and the mock leaves
-    // its row state alone (the documented approximation).
+    // The skipped row: not written, not stamped — the read serves the
+    // unavailable arm's clean watch halves, and the row itself keeps
+    // its flags (the read cleans; the store keeps the facts).
     expect(byId.get(skipped.id)?.last_synced_at).toBeNull()
-    expect(byId.get(skipped.id)?.external_changed).toBe(true)
+    expect(byId.get(skipped.id)?.external_changed).toBe(false)
     expect(byId.get(skipped.id)?.file_deleted).toBe(false)
+    expect(byId.get(skipped.id)?.unwatched_reason).toBeNull()
+    const storedSkipped = mockState().projects.find((row) => row.id === skipped.id)
+    expect(storedSkipped?.available).toBe(false)
+    expect(storedSkipped?.externalChanged).toBe(true)
+    expect(storedSkipped?.unwatchedReason).toBe('limit')
   })
 
   it('answers unchanged for a row whose target matches the build (T-394)', async () => {
