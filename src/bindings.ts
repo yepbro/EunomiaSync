@@ -2472,7 +2472,8 @@ export type DbVerifyViolation_Deserialize = {
 	invariant: string,
 	/**
 	 *  The offending row's kind, in the action-log entity vocabulary
-	 *  (`"instruction"`, `"variant"`, `"assignment"`, `"project"`).
+	 *  (`"instruction"`, `"heading"`, `"variant"`, `"assignment"`,
+	 *  `"project"`).
 	 */
 	entity_type: string,
 	/**
@@ -2507,7 +2508,8 @@ export type DbVerifyViolation_Serialize = {
 	invariant: string,
 	/**
 	 *  The offending row's kind, in the action-log entity vocabulary
-	 *  (`"instruction"`, `"variant"`, `"assignment"`, `"project"`).
+	 *  (`"instruction"`, `"heading"`, `"variant"`, `"assignment"`,
+	 *  `"project"`).
 	 */
 	entity_type: string,
 	/**

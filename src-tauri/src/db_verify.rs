@@ -139,7 +139,8 @@ pub(crate) struct DbVerifyViolation {
     /// no data check; see the module docs).
     pub(crate) invariant: String,
     /// The offending row's kind, in the action-log entity vocabulary
-    /// (`"instruction"`, `"variant"`, `"assignment"`, `"project"`).
+    /// (`"instruction"`, `"heading"`, `"variant"`, `"assignment"`,
+    /// `"project"`).
     pub(crate) entity_type: String,
     /// The offending row's identifier — the row's own id, or the
     /// compound `"{project_id}/{instruction_id}"` for assignment rows

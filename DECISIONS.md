@@ -65649,3 +65649,49 @@ corrected to the W1 truth — the refusal is recorded, no mid-session
 surface renders it). The round-1 declined P3-4 re-examined and left
 declined (no new evidence). Fixes amended into the single task
 commit.
+
+### D-404 — T-442: the `DbVerifyViolation` DTO doc names all five sweep entity kinds; the two T-210 comments that assert the four-kind state stay stale by zone ruling, deviated here — 2026-12-01
+
+Problem: the follow-up from T-210's round-1 review (its P3-3, D-333)
+landed as T-442 — the generated doc of the `DbVerifyViolation.entity_type`
+field (Rust source `src-tauri/src/db_verify.rs:141-143`; the wire copies
+`src/bindings.ts:2474-2477` and `2510-2513`) enumerated four kinds —
+`"instruction"`, `"variant"`, `"assignment"`, `"project"` — while the
+producer emits a fifth, `"heading"` (DB-011's mis-positioned heading rows,
+`db_verify.rs:354-356`, `EntityType::as_str` at
+`eunomia-store/src/action_log.rs:245`), so the public-contract doc lied
+(rule 11). T-442's brief froze the T-210 frontend files (the census pin is
+already producer-based) to the point of forbidding out-of-zone edits.
+
+Solution: the Rust doc now lists all five kinds (`"instruction"`,
+`"heading"`, `"variant"`, `"assignment"`, `"project"` — `heading` sits
+beside `instruction`, both `library_items` row kinds) and `bindings.ts`
+was regenerated through the D-034 export pin (run 1 red with the
+regeneration, run 2 exit 0; the full task chain green). Verified by
+source, not assumption (rule 2): the sweep's complete kind set is exactly
+those five — every `EntityType::` construction in `db_verify.rs` (7 sites,
+lines 317–601) crosses `as_str`; each of the five is pinned through the
+real `invoke_verify` in `db_verify_tests.rs` (`"heading"` at line 594), so
+no new test pin was needed. Code untouched — docs plus regeneration only.
+
+Deviated (rule 10): T-442's round-1 review (report
+`.opencode/reviews/t442-r1.md`, deepseek-v4.1-flash, verdict
+REQUEST_CHANGES: 0×P0, 0×P1, 1×P2, 1×P3) raised P2-1, justified in fact:
+the two T-210 comments in `src/components/settings/violation-catalog.ts`
+(16-21) and `violation-catalog.spec.ts` (54-58) still say "the binding
+names four kinds at bindings.ts:2453–2456" — false twice over now: the
+binding names five, and the cited lines were ALREADY stale before T-442
+(the four-kind doc sat at 2475/2510 in the pre-T-442 file; the 2453–2456
+refs date to D-333's 2026-11-29 bindings layout, drifted by later
+merges). Fixing them would edit files outside T-442's zone, which the
+brief forbids without a stop-and-report, so the deviation is recorded
+here instead and the fix is a two-line comment rewording — docs-only, no
+test or behavior change, the producer-truth pins themselves stay correct.
+The P3 (the "in the action-log entity vocabulary" framing could read as
+the whole nine-member vocabulary) was rejected: the statement is true,
+the parenthetical is this field's value set, and the framing predates
+T-442.
+
+Follow-up for the board: reword the two violation-catalog comments to the
+five-kind truth (drop the count/line-range form, point at the producer),
+or fold into the next task that touches those files.
