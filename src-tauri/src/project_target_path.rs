@@ -40,8 +40,9 @@
 //!
 //! Failures reach the log through
 //! [`logging::project_target_path_failed`] from the first day (§10's
-//! every-error rule; the `project_get` gap is not repeated); a
-//! successful read logs nothing.
+//! every-error rule; the gap `project_get` carried — since closed by
+//! T-418/D-370 — is not repeated here); a successful read logs
+//! nothing.
 
 use std::path::Path;
 
