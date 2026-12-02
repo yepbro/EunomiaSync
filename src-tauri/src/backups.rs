@@ -57,7 +57,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::commands::managed_db;
 use crate::db;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
 
 /// One Backups-tab row: BKP-004's "the date, file, size, and sync run
@@ -545,13 +545,10 @@ fn export_verify_refusal(record: &BackupRecord) -> AppError {
 /// a class-only kind label, never the stored value in the wire
 /// envelope (SEC-008; the `backup_records_to_app_error` twin).
 fn backup_name_to_app_error(_error: eunomia_core::backup_name::BackupNameError) -> AppError {
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("BackupRecordsCorrupt".to_owned()),
-        os_message: Some("a stored backup_path cell does not spell a §5.5 backup name".to_owned()),
-    });
-    app_error
+    d037_fallback(
+        "BackupRecordsCorrupt",
+        "a stored backup_path cell does not spell a §5.5 backup name",
+    )
 }
 
 /// Shapes a refused §9.5 export write onto the wire: the code comes

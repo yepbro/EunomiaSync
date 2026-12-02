@@ -67714,6 +67714,192 @@ round-1 P3-4 was re-checked and not re-raised):
   a trigger): ACCEPTED — reading 1 gained the inline qualifier
   (existing read, no new wire command; the consumer list widened).
 
+### D-423 — T-472: the closing sweep of the D-037 consolidation — the frozen-window and out-of-zone residuals folded into `d037_fallback`, and the structural constructor pin («no inline envelope outside errors.rs/db.rs-Journal/retention.rs») — 2026-12-02
+
+Problem: T-472's card (the D-388 follow-up its own final report
+recorded). D-388 left honest boundaries: the frozen-window sites
+(sync_close.rs's `SyncCloseStateMissing`, file_watch.rs's
+`send_error`/`mutation_refresh_timeout` — rule 10, a parallel
+window's merged work) and the out-of-zone candidates (backups.rs's
+`backup_name_to_app_error`, recovery.rs's `DbInitError` closure —
+outside that card's named files) kept their inline spellings, and
+the follow-up card recorded that a structural «no inline D-037
+envelope» pin «becomes writable only when the residuals fold».
+
+Audit (grep over the two constructor spellings
+`AppError::new(ErrorCode::DbLocked)` /
+`AppError::new(crate::errors::ErrorCode::DbLocked)` at the task's
+base 274dded, production sources): the five foldable sites are
+exactly the residuals D-388 recorded — sync_close.rs ×1,
+file_watch.rs ×2, backups.rs ×1, recovery.rs ×1. The kept spellings
+are also exactly D-388/D-274's records: db.rs's no-message
+`SyncRunsJournalWrite` arm (shape-different), retention.rs's
+`unclassified_storage_shape` (the D-274 single-instance ruling —
+outside this task's file zone too), and the variable-code
+constructors (the SQLite classifier, `RecoveryError::Io`'s
+kind-dispatch) that were never the family. Test-zone spellings:
+logging.rs carries 24 inline constructions in its cfg(test) region
+(the card and D-388's P3-3 said 23 — the honest count at this base
+is 24; both counts refer to the same exempt fixtures, no site was
+missed), and the `*_tests.rs` files (sync_phase2_tests.rs's seed
+mappers included) are outside any production scan by the house
+file-name rule.
+
+Rulings, recorded before the code (rule 1):
+
+- _All five sites fold; no new deliberate non-copy._ Each one
+  builds the byte-identical envelope the helper builds — fixed
+  label plus fixed or Display-derived message, `os_code: None`:
+  the three frozen sites are the missing-state family D-388
+  already folded elsewhere; `backup_name_to_app_error` is the
+  `storage_fallback` shape with the SAME label (`BackupRecordsCorrupt`)
+  its db.rs twin already routes through the helper (the site's own
+  doc names the twin); the `DbInitError` closure is the
+  `storage_fallback` shape verbatim (pre-bound label + the error's
+  Display as the diagnostic). There is no retention.rs-style
+  single-instance case to rule: retention's own kept shape stays
+  by D-274's standing ruling (out of zone here), and nothing else
+  remains.
+- _The local named builders stay as one-line delegations_ (the
+  `revision_fallback` shape D-274 kept, D-388 applied to the
+  missing-state family): `sync_close_state_missing`, `send_error`,
+  `mutation_refresh_timeout` and `backup_name_to_app_error` keep
+  their names, signatures and semantic docs — the fold replaces
+  the envelope BODY, the names carry which state is missing or
+  which seam refused. The site docs were written against the
+  semantics and stay as written (the D-388 rule-11 posture).
+- _The structural pin's exemptions._ The card mandates two; the
+  audit adds the third the card's phrasing folds into
+  «db.rs-Journal»: (1) `logging.rs`'s cfg(test) region — cut at
+  the first column-0 `#[cfg(test)]`, so the file's PRODUCTION
+  region stays scanned (an envelope grown there reddens the pin;
+  the indented `#[cfg(test)]` statement inside a production
+  function does not match the cut needle); the pin reads
+  comment-stripped sources, so doc text never matches — the
+  parallel T-485 doc sweep in that file is invisible to it by
+  construction; (2) the `*_tests.rs` blanket skip (the house
+  file-name rule; it carries sync_phase2_tests.rs's seed mappers);
+  (3) the three recorded homes themselves — `errors.rs` (the
+  builder), `db.rs` (the no-message Journal arm), `retention.rs`
+  (the D-274 shape). Test code inside any other scanned file is
+  NOT exempt: a future oracle there routes through
+  `d037_fallback`, never spells the constructor (the
+  i32-unity-pin discipline).
+
+Migration map: 5 envelope constructions re-pointed through
+`d037_fallback` — sync_close.rs ×1, file_watch.rs ×2 (the import
+line widened; the two fully-qualified constructions went
+unqualified with it), backups.rs ×1, recovery.rs ×1 (the closure
+body; `ErrorDetails` left that file's imports with the fold —
+`ErrorCode` stays for the Io classifier). No label or message
+string changed anywhere: the envelopes are byte-identical and the
+pre-existing pins stay the oracles — ipc's
+`sync_confirm_exit…state_is_not_managed` (code+kind, now
+strengthened with the message literal), the FileWatchTimeout seam
+pin, the FileWatchGone log-line pin, backups_tests' corrupt-path
+pin (likewise strengthened to the message literal).
+
+Tests: the two arms the audit found unpinned or message-less
+gained their pins (the D-274 rule — every fallback arm is an
+oracle): recovery_tests drives the `DbInit` generic half directly
+(the typed halves were already pinned — a synthetic
+`DbInitError::Open` whose `app_error()` is `None`, asserting the
+full wire: `E_DB_LOCKED`, the default key, empty params,
+`os_code: null`, the `DbInitError` label, and the diagnostic
+carrying the failure's own Display sentence — the label was
+previously pinned nowhere); file_watch's inline suite grew the
+full-envelope unit pin for both constructors at once (the
+retention.rs `the_fallback_shape_carries_the_reason` shape —
+code, key, params, os_code, both labels, both class-only
+sentences; the ipc seam pins covered code+kind only). The
+structural constructor pin lives in `errors_tests.rs`
+(`no_inline_d037_envelope_construction_outside_the_recorded_homes`),
+beside the unity pin — its own needles must not live in a scanned
+file (D-274's round against itself), and `errors_tests.rs` is the
+exempt suite. The pin counts the two constructor spellings over
+every workspace source (comment-stripped, CRLF-folded — the
+D-263 reader), with the recorded exemptions applied, and asserts
+the homes set is exactly `{errors.rs: 1, db.rs: 1, retention.rs:
+1}` in the walker's sorted order, as `PathBuf`s (the
+Windows-separator rule).
+
+Mutations, each red at exactly its own pin, each reverted
+byte-identical (cp-snapshot/restore, `cmp`-verified — the D-381
+rule): M1 — `sync_close.rs`'s fold reverted wholesale (the helper
+call back to the inline construction, the import line back to
+`ErrorCode`/`ErrorDetails` — a body-only revert does not compile)
+→ the constructor pin red (a fourth home appeared); M2 — the
+`send_error` label flipped to `"FileWatchGoneX"` → the new
+file_watch unit pin red at the label; M3 — the recovery closure's
+label flipped to `"DbInitErr"` → the new recovery_tests pin red
+at the kind. The byte-identity was verified mechanically the way
+D-274/D-388's rounds did it: every label and message of the five
+base sites extracted from 274dded and compared against HEAD's
+helper calls (0 missing, both sweeps — labels and sentences).
+
+Battery, all green by real exit code, CARGO_BUILD_JOBS=2: `cargo
+fmt --all -- --check`, `cargo clippy --workspace --all-targets
+-- -D warnings`, `cargo nextest run --no-fail-fast
+--test-threads=4`, `cargo test --doc --workspace` (D-195), `cargo
+deny check`. The sweep-oracle: grep for the two constructor
+spellings over production sources is empty outside the three
+recorded homes (errors.rs, db.rs's Journal arm, retention.rs) —
+and the pin now holds that oracle permanently, closing the
+D-388 blind spot it recorded («no structural pin now guards the
+inline fixed-label FORM itself»).
+
+Honest boundaries: the unity pin's blind spot stands as D-274
+recorded it (a renamed-AND-reworded builder copy slips), and the
+constructor pin shares the shape of it — a construction re-bound
+through a variable (`let code = ErrorCode::DbLocked;`), a
+variant-import re-spelling (`use … ErrorCode::DbLocked;` then
+`AppError::new(DbLocked)` — round-1's P3-4 note), or a re-worded
+constructor call slips the needles; the needles are the two
+spellings the three audits found, and widening them (a bare
+`DbLocked` needle false-positives on the pinned assertions and
+the Io classifier's fallback arm) needs a recorded ruling, not a
+silent edit. retention.rs's shape remains a fold candidate
+for its own card (D-274's ruling, out of this task's zone);
+folding it would shrink the pin's expected homes to two.
+
+Follow-ups for the board: (1) the retention.rs single instance —
+a one-line fold when its zone opens, and the constructor pin's
+expected set shrinks with it (the pin is written to be edited
+consciously, never silently); (2) logging.rs's 24 fixture
+constructions could route through the helper too someday —
+test-side only, zero drift risk today, not worth a card unless
+the fixtures multiply; (3) round-1's P3-3: db_tests' Journal-arm
+pin never asserts `os_message` is null — the recorded no-message
+shape is only half-pinned (the dangerous half, stored text, IS
+pinned); one `assert_eq!(wire["details"]["os_message"], null)`
+in `the_join_failure_mapper_labels_each_arm_class_only` when
+db_tests.rs's zone opens.
+
+Round-1 review addendum (D-423, same task; report
+`.opencode/review-r1.md`, opencode-go/deepseek-v4.1-flash —
+verdict APPROVE, no P0/P1/P2; 4×P3): the round re-verified the
+byte-identity mechanically against the base, reproduced the audit
+census (5 sites, 3 homes, logging.rs ×24), checked the cut against
+the real file (the indented marker at 1198 does not match; the
+first column-0 marker is 3270), confirmed every kept non-copy has
+its ruling and its pin, and re-ran the battery. Findings folded
+here, all by amend — P3-1 (taken): the helper doc's "every
+production site" overclaimed against its own non-copy inventory
+(rule 11) — the sentence now says "every foldable production
+site … the recorded non-copies below stay outside by RULING";
+P3-2 (taken): the logging cut was a generic first-`#[cfg(test)]`
+find that would fail SILENT on a future mid-file cfg(test) module
+— the cut now rides a literal anchor (`\n#[cfg(test)]\n
+pub(crate) mod test_support`) and a missing anchor panics the pin
+loudly (the fail-loud cut, the reviewer's own alternative);
+P3-4 (taken as the doc line): the variant-import re-spelling
+(`use … ErrorCode::DbLocked;`) added to the recorded blind-spot
+list above; P3-3 (deferred): the db_tests Journal-arm
+os_message-null assert is outside this task's file zone —
+follow-up (3) above. The anchor fix's mutation check: renaming
+`test_support` in logging.rs reddens the pin at the panic (the
+anchor moved), reverted byte-identical.
+
 ### D-424 — T-485: the reachable lists of the ten DB-command failure loggers that never named the honest no-database answer now carry the D-397 shoulder — the set restored by grep from T-440's lost report, every line verified against the command's code — 2026-12-02
 
 Problem: T-440's round-2 P2 sweep updated the eleven logger docs

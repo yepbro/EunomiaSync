@@ -1497,6 +1497,15 @@ fn backup_save_refuses_a_corrupt_backup_path_cell() {
             .and_then(|details| details.os_kind.as_deref()),
         Some("BackupRecordsCorrupt")
     );
+    assert_eq!(
+        refusal
+            .details
+            .as_ref()
+            .and_then(|details| details.os_message.as_deref()),
+        Some("a stored backup_path cell does not spell a §5.5 backup name"),
+        "the class-only sentence (D-423's fold's byte-identity oracle at \
+         message granularity, the db twin's shape)"
+    );
     assert!(
         seen.lock().expect("the recording lock").is_empty(),
         "the refusal precedes the dialog"

@@ -15936,6 +15936,12 @@ fn sync_confirm_exit_answers_the_honest_fallback_when_the_state_is_not_managed()
         serde_json::json!("SyncCloseStateMissing"),
         "the diagnostic names the missing managed state"
     );
+    assert_eq!(
+        error["details"]["os_message"],
+        serde_json::json!("the sync close state was not managed at startup"),
+        "the class-only sentence names the state's wiring stage (D-423's \
+         fold's byte-identity oracle at message granularity)"
+    );
     drop(app);
 }
 

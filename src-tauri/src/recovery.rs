@@ -60,7 +60,7 @@ use specta::Type;
 
 use crate::data_dirs;
 use crate::db::{self, DbInitError};
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, d037_fallback};
 
 /// The suffix that marks staging files of every copy scheme (the
 /// store's pre-migration/daily staging, this module's restore staging).
@@ -243,13 +243,7 @@ impl RecoveryError {
                 // typed §10 situation): the D-037 fallback shape — the
                 // least harmful of the twenty-one codes — with the init
                 // failure's own text as the diagnostic.
-                let mut error = AppError::new(ErrorCode::DbLocked);
-                error.details = Some(ErrorDetails {
-                    os_code: None,
-                    os_kind: Some("DbInitError".to_owned()),
-                    os_message: Some(init.to_string()),
-                });
-                error
+                d037_fallback("DbInitError", &init.to_string())
             }),
         }
     }

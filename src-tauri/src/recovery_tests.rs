@@ -522,6 +522,54 @@ fn a_copy_from_a_newer_app_is_rejected_as_too_new() {
     drop(temp);
 }
 
+#[test]
+fn a_generic_init_failure_answers_the_d037_fallback_with_its_own_text() {
+    // The `DbInit` arm's generic half (D-423's fold target, until now
+    // its only unpinned shoulder): the TYPED init failures (too-new,
+    // corrupt, the with-copy migration) answer through
+    // `DbInitError::app_error` — the tests above drive those — but an
+    // init failure with no typed §10 situation (an open error, a
+    // copyless migration) falls to the D-037 fallback with the init
+    // failure's own `Display` text as the diagnostic (the
+    // `storage_fallback` shape D-274 folded: pre-bound label +
+    // Display-derived message). Driven at the mapper directly — the
+    // command-level world would need a live database replaced by a
+    // file that fails `Db::open`'s reopen in a way no typed gate
+    // catches, a staging the harness cannot stage portably. The wire
+    // literals are the oracle: the code, the default key, no params,
+    // no OS fact, the fixed `DbInitError` label, and the diagnostic
+    // carrying the failure's own words (its path — the sentence the
+    // startup abort would print, D-027's reasoning, now the reason
+    // field instead).
+    let error = RecoveryError::DbInit(Box::new(DbInitError::Open {
+        path: PathBuf::from("/no/such/eunomiasync.sqlite3"),
+        source: Box::new(eunomia_store::storage::StorageError::Sql(
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+                Some("unable to open the reopened database".to_owned()),
+            ),
+        )),
+    }));
+
+    let wire = serde_json::to_value(error.app_error()).expect("the error must serialize");
+    assert_eq!(wire["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(wire["message_key"], serde_json::json!("errors.db_locked"));
+    assert_eq!(wire["params"], serde_json::json!({}));
+    assert_eq!(wire["details"]["os_code"], serde_json::json!(null));
+    assert_eq!(wire["details"]["os_kind"], serde_json::json!("DbInitError"));
+    let diagnostic = wire["details"]["os_message"]
+        .as_str()
+        .expect("the diagnostic is present");
+    assert!(
+        diagnostic.starts_with("failed to open or migrate the database at /no/such/"),
+        "the init failure's own sentence is the diagnostic, got: {diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("unable to open the reopened database"),
+        "the underlying failure's text travels inside it, got: {diagnostic}"
+    );
+}
+
 // ---- The preserve mechanics ------------------------------------------------
 
 #[test]

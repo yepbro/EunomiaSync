@@ -200,13 +200,14 @@ fn the_d037_fallback_builder_has_one_spelling_in_the_workspace() {
     // narrows it to copies that also kept the helper's exact body
     // spelling. Type or arity drift is a different shape entirely:
     // D-388 folded the fixed-label inline constructions of this
-    // envelope into the helper. What remains outside it is kept by
-    // RULING, not by shape — the no-message `SyncRunsJournalWrite` arm
-    // and the variable-code classifier are shape-different;
-    // `retention.rs`'s single instance and the frozen-window /
-    // out-of-zone residuals D-388 records are the SAME shape, kept by
-    // D-274's single-instance ruling and rule 10 (zone) — fold
-    // candidates for their own cards, not copies of this one.
+    // envelope into the helper, and D-423 folded that sweep's
+    // residuals — what remains outside it is kept by RULING, not by
+    // shape: the no-message `SyncRunsJournalWrite` arm and the
+    // variable-code classifier are shape-different; `retention.rs`'s
+    // single instance is the SAME shape, kept by D-274's
+    // single-instance ruling (outside the folding tasks' zones) —
+    // not a copy of this one. The CONSTRUCTOR spelling (inline
+    // envelope bodies) has its own pin below.
     let files = crate::config_tests::workspace_rust_sources();
     assert!(
         !files.is_empty(),
@@ -255,5 +256,122 @@ fn the_d037_fallback_builder_has_one_spelling_in_the_workspace() {
          errors.rs — a second copy of its signature or its exact kind \
          line is the drift class D-274 closed; route the arm through \
          `d037_fallback` instead"
+    );
+}
+
+#[test]
+fn no_inline_d037_envelope_construction_outside_the_recorded_homes() {
+    // The structural constructor pin (D-423, the pin D-388's
+    // follow-up card asked for): with the frozen-window and
+    // out-of-zone residuals folded, an inline construction of the
+    // D-037 envelope — `AppError::new(<…ErrorCode::DbLocked>)` —
+    // exists in exactly three recorded homes. `errors.rs` is the
+    // shared builder itself; `db.rs` is the no-message
+    // `SyncRunsJournalWrite` arm (the shape-different non-copy D-388
+    // rules, pinned in db_tests.rs); `retention.rs` is
+    // `unclassified_storage_shape` (the D-274 single-instance
+    // ruling, pinned in its own suite). Any OTHER production
+    // spelling is the drift class the consolidation closed: route
+    // the arm through `d037_fallback`. Arrange & Act: every
+    // workspace `.rs` source (comments stripped — the shared
+    // reader, D-263's CRLF-safe fold; DOC TEXT NEVER MATCHES, the
+    // pin sees only code). The `*_tests.rs` files are exempt (the
+    // house FILE-NAME rule — cfg(test) code never ships; it also
+    // covers `sync_phase2_tests.rs`'s ad-hoc seed mappers, the
+    // D-388 follow-up record). `logging.rs` is exempt only BELOW
+    // its cfg(test) anchor (the `test_support` module's opening
+    // line): the facade's fixtures build the envelope inline at
+    // two dozen sites (the `test_support`/`tests` modules), but its
+    // PRODUCTION region stays scanned — an envelope grown there
+    // reddens this pin, and a moved anchor fails the pin loudly
+    // (the panic below) instead of silently over-exempting.
+    // Test code inside any OTHER scanned file is not exempt:
+    // a future oracle there must route through `d037_fallback`,
+    // never spell the constructor literally (the i32-unity pin's
+    // same discipline). The needles are the two constructor
+    // spellings the audits found (unqualified and
+    // `crate::errors::`-qualified); a re-worded or re-bound
+    // construction (`let code = ErrorCode::DbLocked; …`) slips —
+    // the recorded blind spot the unity pin shares, though the
+    // qualified needle catches the fully-qualified spelling inside
+    // it too. The pin lives HERE (an exempt file) because its own
+    // needle text must not live in a scanned file (D-274's round
+    // against itself).
+    let files = crate::config_tests::workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let needles = [
+        "AppError::new(ErrorCode::DbLocked)",
+        "AppError::new(crate::errors::ErrorCode::DbLocked)",
+    ];
+    // `logging.rs`'s exemption anchor: the first of the file's two
+    // cfg(test) modules (`test_support`, then `tests`). A LITERAL
+    // anchor, not the first generic `#[cfg(test)]` (round-1 P3-2):
+    // a generic cut fails SILENT — a future column-0 cfg(test)
+    // module placed mid-file would exempt everything below it
+    // without any assertion noticing — while a missing literal
+    // anchor fails LOUD here, forcing the re-point as a conscious
+    // edit. The anchor lives in this exempt suite, not in a scanned
+    // file (the unity pin's rule).
+    const LOGGING_TEST_ANCHOR: &str = "\n#[cfg(test)]\npub(crate) mod test_support";
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let expected = [
+        (src.join("db.rs"), 1),
+        (src.join("errors.rs"), 1),
+        (src.join("retention.rs"), 1),
+    ];
+    let mut homes = Vec::new();
+    for file in &files {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("a listed source file must be readable");
+        let stripped = crate::config_tests::strip_comments(&text);
+        // `logging.rs`: the production region is everything above
+        // the anchor — the fixture modules below (test_support and
+        // `mod tests`) are the recorded exemption, the region above
+        // stays scanned. An indented `#[cfg(test)]` (a statement
+        // inside a production function) is not the anchor and never
+        // moves the cut.
+        let region: &str = if file.ends_with("src-tauri/src/logging.rs") {
+            match stripped.find(LOGGING_TEST_ANCHOR) {
+                Some(at) => &stripped[..at],
+                None => panic!(
+                    "logging.rs's cfg(test) anchor moved — re-point the \
+                     pin's cut (LOGGING_TEST_ANCHOR), do not widen it \
+                     silently"
+                ),
+            }
+        } else {
+            &stripped
+        };
+        let hits: usize = needles
+            .iter()
+            .map(|needle| region.matches(*needle).count())
+            .sum();
+        if hits > 0 {
+            homes.push((file.clone(), hits));
+        }
+    }
+
+    // Assert: exactly the three recorded homes, one construction
+    // each, in the walker's sorted order (compared as `PathBuf`s —
+    // the Windows-separator rule the unity pin records). A fourth
+    // entry, or a second construction in a home, is an inline
+    // envelope that must route through `d037_fallback` instead
+    // (its doc names the lineage and the kept non-copies).
+    assert_eq!(
+        homes, expected,
+        "the D-037 envelope's inline constructor is allowed only in \
+         its recorded homes (errors.rs's builder, db.rs's no-message \
+         Journal arm, retention.rs's D-274 shape) — anywhere else it \
+         is the drift class D-274/D-388/D-423 closed; route the arm \
+         through `d037_fallback` instead"
     );
 }

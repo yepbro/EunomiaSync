@@ -353,22 +353,26 @@ impl AppError {
 /// fixed-label inline constructions of the same envelope (the
 /// missing-state family and its kin across the sync phases, scan,
 /// session, updater and command layers; the inline `RevisionCorrupt`
-/// and its corrupt-cell cousins; `db.rs`'s join tail) — every
-/// production site of the envelope now routes through this helper
-/// with its own label and diagnostic, except the residuals D-388
-/// records (the frozen-window and out-of-zone sites, `retention.rs`'s
-/// D-274 shape). The structural unity pin in `errors_tests.rs` keeps
-/// it that way by scanning the workspace for a second copy of the
-/// signature or the exact kind line. What remains outside the helper
-/// is kept by RULING, not by shape: `db.rs`'s `SyncRunsJournalWrite`
-/// arm writes no `os_message` (a storage error's `Display` can embed
-/// stored text — SEC-008, and this helper always writes
-/// `Some(message)`) and `sqlite_error_to_app_error` carries the
-/// classifier's variable code verdict — those two are shape-different;
-/// `retention.rs`'s `unclassified_storage_shape` and the
-/// frozen-window/out-of-zone residuals D-388 records are the SAME
-/// shape, kept by D-274's single-instance ruling and rule 10 (zone),
-/// fold candidates for their own cards — not copies of this one.
+/// and its corrupt-cell cousins; `db.rs`'s join tail), and D-423
+/// closed that sweep's residuals (the frozen-window `sync_close` and
+/// `file_watch` sites, the out-of-zone `backups` mapper and the
+/// `recovery` `DbInitError` closure) — every foldable production
+/// site of the envelope now routes through this helper with its own
+/// label and diagnostic, and the recorded non-copies below stay
+/// outside by RULING, never by oversight. Two structural pins in
+/// `errors_tests.rs` keep it that
+/// way: the unity pin scans the workspace for a second copy of the
+/// signature or the exact kind line, and the constructor pin holds
+/// the inline form to the recorded homes. What remains outside the
+/// helper is kept by RULING, not by shape: `db.rs`'s
+/// `SyncRunsJournalWrite` arm writes no `os_message` (a storage
+/// error's `Display` can embed stored text — SEC-008, and this
+/// helper always writes `Some(message)`) and
+/// `sqlite_error_to_app_error` carries the classifier's variable
+/// code verdict — those two are shape-different; `retention.rs`'s
+/// `unclassified_storage_shape` is the SAME shape, kept by D-274's
+/// single-instance ruling (outside the folding tasks' zones) — not
+/// a copy of this one.
 ///
 /// The class-only diagnostic discipline (rule 8) lives at the CALL
 /// sites: the kind labels the producing family (`"ProjectsCorrupt"`,

@@ -218,7 +218,7 @@ use crate::availability::{ProjectAvailabilityEvent, Verdict};
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
 use crate::dirty_recalc::build_snapshot_to_app_error;
-use crate::errors::AppError;
+use crate::errors::{AppError, d037_fallback};
 use crate::logging;
 
 /// SYS-007's debounce: every watch delivery waits this window before
@@ -1652,13 +1652,7 @@ async fn await_ack(
 /// The honest "the watch service is not answering" fallback — the
 /// D-037 class-only diagnostic shape.
 fn send_error() -> AppError {
-    let mut error = AppError::new(crate::errors::ErrorCode::DbLocked);
-    error.details = Some(crate::errors::ErrorDetails {
-        os_code: None,
-        os_kind: Some("FileWatchGone".to_owned()),
-        os_message: Some("the file-watch service is not running".to_owned()),
-    });
-    error
+    d037_fallback("FileWatchGone", "the file-watch service is not running")
 }
 
 /// The bounded mutation seam's expiry answer — [`send_error`]'s
@@ -1669,13 +1663,10 @@ fn send_error() -> AppError {
 /// warn line is T-278's card — whether that line also covers this
 /// timeout class is that card's decision (D-156's boundary).
 fn mutation_refresh_timeout() -> AppError {
-    let mut error = AppError::new(crate::errors::ErrorCode::DbLocked);
-    error.details = Some(crate::errors::ErrorDetails {
-        os_code: None,
-        os_kind: Some("FileWatchTimeout".to_owned()),
-        os_message: Some("the watch pass did not answer within the mutation budget".to_owned()),
-    });
-    error
+    d037_fallback(
+        "FileWatchTimeout",
+        "the watch pass did not answer within the mutation budget",
+    )
 }
 
 #[cfg(test)]
@@ -1744,6 +1735,48 @@ mod tests {
                 .mutation_budget,
             Duration::from_millis(1)
         );
+    }
+
+    #[test]
+    fn the_two_not_answering_answers_carry_the_d037_envelope() {
+        // The seam's two `Err` constructors (D-423's fold): the
+        // full-envelope oracle the ipc pins leave at kind-and-code
+        // granularity — the label AND the class-only sentence are
+        // the wire contract the add flow's degrade line and the
+        // expiry answer read, so both are pinned as literals here
+        // (the `retention.rs` `the_fallback_shape_carries_the_reason`
+        // shape: a direct drive of the private constructor, no
+        // visibility widened). `os_code` is `None` by the family's
+        // shape — no OS fact exists for "the service is not
+        // answering".
+        for (name, error, kind, message) in [
+            (
+                "the gone refusal",
+                send_error(),
+                "FileWatchGone",
+                "the file-watch service is not running",
+            ),
+            (
+                "the expiry answer",
+                mutation_refresh_timeout(),
+                "FileWatchTimeout",
+                "the watch pass did not answer within the mutation budget",
+            ),
+        ] {
+            assert_eq!(error.code.as_str(), "E_DB_LOCKED", "{name}: the code");
+            assert_eq!(error.message_key, "errors.db_locked", "{name}: the key");
+            assert!(error.params.is_empty(), "{name}: no params");
+            let Some(details) = error.details else {
+                panic!("{name}: the details carry the cause")
+            };
+            assert_eq!(details.os_code, None, "{name}: no OS fact");
+            assert_eq!(details.os_kind.as_deref(), Some(kind), "{name}: the label");
+            assert_eq!(
+                details.os_message.as_deref(),
+                Some(message),
+                "{name}: the class-only sentence"
+            );
+        }
     }
 
     // ---- the diff semantics (D-112's shape over the clean baseline) ---

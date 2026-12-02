@@ -148,7 +148,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
 use crate::commands::SyncWriteGate;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, d037_fallback};
 use crate::logging;
 use crate::sync_running::SyncRunning;
 
@@ -613,13 +613,10 @@ pub(crate) async fn sync_confirm_exit_with<R: Runtime>(
 /// `sync_cancel` shape): the D-037 fallback with the class-only
 /// diagnostic naming the state.
 fn sync_close_state_missing() -> AppError {
-    let mut error = AppError::new(ErrorCode::DbLocked);
-    error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("SyncCloseStateMissing".to_owned()),
-        os_message: Some("the sync close state was not managed at startup".to_owned()),
-    });
-    error
+    d037_fallback(
+        "SyncCloseStateMissing",
+        "the sync close state was not managed at startup",
+    )
 }
 
 #[cfg(test)]
