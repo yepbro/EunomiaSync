@@ -67516,3 +67516,36 @@ call), the no-arm plain alert, the no-restore close, the
 repeat-refusal re-offer, and the refused restore landing its
 envelope in the region. The mutation (the offer suppressed)
 reddens the offer and cancel-close pins.
+
+### D-420 — T-455: the shell's events wiring — the four subscriptions precede the first load, the registration read runs at setup behind the probe's generation — 2026-12-02
+
+**The wiring.** App.vue's setup subscribes all four seams before any
+load (D-348 reading 5's order): the sync store's progress and
+close-confirmation seams, the projects store's availability and
+file-changed seams — the adapters map the facade's `IpcEvent.on`
+members onto the stores' narrow shapes, one line each. The dirty
+seam (state://dirty) is deliberately NOT wired: its production
+consumer is the dirty-events card's line (no store in this wiring
+folds dirty diffs).
+
+**The registration read.** `watchFileChanges` is async and performs
+its own `projects_list` load at the call: the shell's FIRST
+database-backed read is now that registration read, run at setup —
+the startup probe's read supersedes it by generation (the store's
+install-then-drain order; the probe's verdict stays the mode
+classifier). The call is `void`ed per the file's fire-and-forget
+idiom; a refused registration load surfaces loudly (the store's
+mapper-throw posture), never silently.
+
+**The release.** The subscriptions ride the setup scope; the stores'
+stop handles run at the app's `onUnmounted` — the production posture
+(App lives the process) doubles as the test shells' bus hygiene (the
+mock bus is a module singleton; the App.spec pins count zero
+listeners after each unmount).
+
+**The pins** (App.spec): the progress tick folds through the shell's
+wiring; the availability and file-changed diffs fold live (the
+file-changed arm targets a row whose served flag is FALSE — the
+vacuous true-over-true emission ruled out); the subscription-before-
+load order (a diff emitted while the startup read is parked still
+folds after it releases).

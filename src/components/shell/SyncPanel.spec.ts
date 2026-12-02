@@ -401,10 +401,10 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       expect(wrapper.find('.sync-progress').attributes('hidden')).toBeUndefined()
 
       // The progress text's arm (round-1 P3-4): with the store
-      // subscribed to a progress source — over the facade seam
-      // (T-417/D-373), the store's production subscription — a folded
+      // subscribed to a progress source, a folded
       // event renders the "k of N" line
-      // (MAIN-030's live region) beside the animation.
+      // (MAIN-030's live region) beside the animation. The production
+      // source is the shell's events wiring (T-455).
       const store = useSyncStore()
       const bus = createEventBus<{ 'sync://progress': SyncProgressEventWire }>()
       const progress = busEvent(bus, 'sync://progress')
@@ -486,8 +486,8 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
 
       // The live run stands untouched: the region is up (the
       // optimistic flip's world — no progress facts ride the held
-      // answer, the store's production subscription is the consumer
-      // cards' line; the facade seam exists since T-417/D-373).
+      // answer; the production source is the shell's events wiring,
+      // T-455).
       expect(wrapper.find('.sync-progress').attributes('hidden')).toBeUndefined()
 
       // Releasing completes THE one run: the button frees on the

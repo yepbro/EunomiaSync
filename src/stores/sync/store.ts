@@ -31,8 +31,8 @@
 // D-112 follow-up; T-417's card). This domain has THREE event
 // sources, so the store takes THREE seams as parameters (the T-153
 // idiom, one per source): `SyncProgressEvents` (sync://progress — the
-// mock bus's accessor exists, no runtime source: the emitting backend
-// is the Rust pipeline's), `DirtyEvents` (state://dirty — the mock
+// mock's `syncRun` streams the mirror since D-407; the Rust pipeline's
+// own emitter is production's), `DirtyEvents` (state://dirty — the mock
 // accessor exists since T-423 and its source emits: the dirty-recalc
 // twin `runMockDirtyRecalc` in the mock's `./state`, the D-121
 // lineage — the commit seam arms it on every committed mock mutation
@@ -41,11 +41,13 @@
 // bus's accessor exists, no runtime source: the emitting backend is
 // the close interception, D-219; T-205/D-369). The facade's
 // `ipc.events` serves both backends since T-417; the app passes the
-// seams from it — today no production caller subscribes yet (the
-// panel's live wiring is its own card), and the tests pass the mock
-// bus's accessors (the dirty one now end to end, the source-less two
-// hand-rolled). The store itself imports no bindings and no mock
-// module (the mock layer must stay out of the production bundle).
+// progress and close-confirmation seams from it (the shell's wiring,
+// T-455) — the dirty seam's production consumer remains the
+// dirty-events card's line — and the tests pass the mock
+// bus's accessors (the dirty one now end to end, the
+// source-less close-confirmation one hand-rolled). The store itself
+// imports no bindings and no mock module (the mock layer must stay
+// out of the production bundle).
 //
 // The dirty rows cross stores: the dirty id set is THIS store's (the
 // event diffs fold into it), but the rows are the set JOINED with the

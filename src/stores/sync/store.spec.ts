@@ -3,8 +3,9 @@
 // backend (vite.config.ts's env), so `ipc.commands` IS the mock here.
 // The THREE event seams are driven the way the store consumes them
 // (the T-153 idiom): `sync://progress` through the real mock bus's
-// accessor (the accessor exists, no runtime source emits — the
-// audit's recorded posture), `state://dirty` through the real mock
+// accessor (the mock's `syncRun` streams the mirror since D-407 —
+// the same accessor the shell's wiring consumes, T-455),
+// `state://dirty` through the real mock
 // emitter (`mockEvents.stateDirty` — the source landed, T-423: the
 // dirty-recalc twin's pass publishes and the store folds the wire
 // vocabulary end to end) beside hand-rolled strictly-typed buses over

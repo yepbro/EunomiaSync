@@ -977,10 +977,11 @@ served tree — so the grid-visible halves of S1/S2, the row-fed
 flows of S3/S3a and the real-data runs of S4–S6 wait fed-side until
 then. The other pending halves their entries name: the settings
 read surface behind the column-header pencil (S1), the editor's
-plain-library shell entry (S3) and the drag card (S3a), the sync
-store's production subscription over the T-417/D-373 facade seam —
-the real-backend event wiring (S7/S9), which gates the "k of N"
-region text (S7) — the post-run summary opening (S7/S10), a mid-run
+plain-library shell entry (S3) and the drag card (S3a), the
+state://dirty event wiring for the live follow between reads (S9 —
+the consumer card's line; the progress and close-confirmation
+seams wired with T-455), the post-run
+summary opening (S7/S10), a mid-run
 Cancel control and the per-column state icons (S7), and the
 real-IPC-mode runs for the surfaces proven so far over the real
 mock IPC (S3b/S4). Each entry below names its surfaces and their
@@ -1542,12 +1543,12 @@ button, the progress region, the last-sync stamp and the counter
 pill over the sync store; the summary window's component landed with
 T-203/D-357 over the run's answer and the cold `sync_last_result`
 read. But nothing opens the summary after a completed run yet (the
-run entry's owner is the opener — the recorded follow-up), any
+run entry's owner is the opener — the recorded follow-up), and any
 Cancel control that would call `sync_cancel` mid-run is not landed
-(MAIN-024's row names none), and the run's "k of N" text waits for the
-sync store's production subscription over the facade seam (the seam
-exists since T-417/D-373; the store wiring is the consumer cards'
-line): the region shows the animation alone.)
+(MAIN-024's row names none). The run's "k of N" text is LIVE: the
+sync store's production subscription over the facade seam landed
+with the shell's events wiring (T-455), and the region renders the
+stream's ticks (the browser-level pin rides smoke's T-480 test).
 
 The manual check a Cancel control gains when one lands
 (T-337/D-234): cancel a run mid-flight (before the backups) and open
@@ -1561,28 +1562,23 @@ cancel test in `ipc_tests.rs` pins the entry's shape); this line
 waits with the panel.
 
 **§9.4's "Closing the window or exiting the app during a sync" — the
-dialog half landed (T-205/D-369); the line stays pending
-end-to-end.** The backend half is registered (the
+dialog half landed (T-205/D-369); the end-to-end line is exercisable
+(the wiring landed, T-455).** The backend half is registered (the
 `sync://close-confirmation` ask, the `sync_confirm_exit` command, the
 write-in-flight wait and the exit); the confirmation dialog is landed
 too — the shell's local ConfirmDialog (the primary tone; confirm
 sends `sync_confirm_exit`, cancel/Esc sends nothing) over the sync
-store's seam. The REAL-backend wiring of that seam waits for the sync
-store's production subscription (the facade seam exists since
-T-417/D-373; the store wiring is the consumer cards' line), so the
-flow is still not exercisable end-to-end by hand (the app exposes no
-dev-tools event hook — `window.__TAURI__` is not injected,
-`withGlobalTauri` is off): the automated battery pins the behavior at
-the component level (the store seam's specs drive the mock bus
-accessor; App.spec opens the ask from the mock event and pins both
-answer arms). The manual check this scenario gains when that
-subscription lands: start a sync over a slow volume (or a large
-project), close the window mid-run — the close is intercepted and the
-dialog appears; confirm — the app exits only after the current
-project's file and its row are written (the run row becomes
-`interrupted` at the next startup, §9.4's recovery paragraph); cancel
-— the window stays and the run finishes. With no sync running,
-closing the window exits the app as usual (no dialog).
+store's seam. The sync store's production subscription over the
+T-417/D-373 facade seam landed with the shell's events wiring (T-455
+— the subscriptions precede the first load, D-348 reading 5's
+order), so the flow is exercisable end-to-end by hand: start a sync
+over a slow volume (or a large project), close the window mid-run —
+the close is intercepted and the dialog appears; confirm — the app
+exits only after the current project's file and its row are written
+(the run row becomes `interrupted` at the next startup, §9.4's
+recovery paragraph); cancel — the window stays and the run finishes.
+With no sync running, closing the window exits the app as usual (no
+dialog).
 
 **macOS: the quit gestures ride the same machine (T-402/D-380).** On
 macOS the menubar's Quit item is the app's OWN custom item (the
@@ -1591,14 +1587,13 @@ in the predefined one's place, accelerator Cmd+Q), so both the menu
 item and its Cmd+Q key equivalent route through the §9.4 machine
 instead of the native `terminate:` that used to kill a live run
 silently (D-275): with a sync live, Cmd+Q emits the same
-`sync://close-confirmation` ask the window close does (the dialog's
-own end-to-end pending line above applies here verbatim — the
+`sync://close-confirmation` ask the window close does (the §9.4
+paragraph above is exercisable since the wiring landed, T-455 — the
 automated seam battery pins the road: the ask is emitted and held, no
 exit until the dialog answers); with no sync live, Cmd+Q exits
 immediately; after a confirmed exit a second Cmd+Q is absorbed
-silently while the current write finishes. The manual check when the
-subscription lands is the S7 run with Cmd+Q in the window close's
-place.
+silently while the current write finishes. The manual check is the
+S7 run with Cmd+Q in the window close's place.
 
 **macOS today, no dialog needed (the menu surgery's own oracles —
 the automated battery pins the seam and source-scans the wiring, so

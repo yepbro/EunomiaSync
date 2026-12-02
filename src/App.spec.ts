@@ -1490,10 +1490,10 @@ describe('App — the other §10 startup refusals (T-220)', () => {
 
 // The close-during-sync ask (T-205, §9.4's closing paragraph, D-369):
 // the shell-local ConfirmDialog over the sync store's third seam. The
-// store's production subscription over that seam is the consumer
-// wiring's follow-up (the facade seam itself exists since
-// T-417/D-373), so these specs are the wiring the app will get: the
-// store watches the REAL mock bus accessor, the test emits what the
+// store's production subscription over that seam landed with the
+// shell's events wiring (T-455) — these specs drive the same mock bus
+// accessor the shell subscribes to: the store watches the REAL mock
+// bus accessor, the test emits what the
 // backend's interception emits. Mid-file imports: the describe-local
 // dependencies join their describe (the MatrixFrame pattern above).
 import { mockEventBus, mockEvents } from './ipc/mock/events'
@@ -1537,7 +1537,11 @@ describe('App — the close-during-sync ask (T-205, D-369)', () => {
     expect(mockEventBus.listenerCount()).toBe(0)
   })
 
-  /** A shell whose sync store watches the mock bus accessor. */
+  /** A shell whose sync store watches the mock bus accessor. The
+   *  pre-mount subscribe exists only for the pre-mount fold pin (the
+   *  ask lands before the shell mounts); everywhere else the shell's
+   *  own wiring replaces this subscription at setup (the store's
+   *  replace-first rule, T-455). */
   async function mountWithSeam(): Promise<VueWrapper> {
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -1799,6 +1803,94 @@ describe('the relink refusal restore offer (T-464, DB-015)', () => {
     expect(shell.get('.add-flow-region').text()).toContain('E_DB_LOCKED')
     // The row stays archived (nothing moved).
     expect(projects.archived.some((row) => row.id === archived.id)).toBe(true)
+  })
+})
+
+describe('the events wiring (T-455: the facade reaches the stores)', () => {
+  const attached: VueWrapper[] = []
+
+  beforeEach(() => {
+    resetMockState(FIXTURE_PROFILE_S)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    for (const shell of attached.splice(0)) shell.unmount()
+    // The wiring's listeners release at the unmount (the shells' own
+    // hygiene) — the module-singleton bus leaves nothing behind.
+    expect(mockEventBus.listenerCount()).toBe(0)
+  })
+
+  it('a sync://progress tick folds into the sync store through the shell’s wiring', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const sync = useSyncStore()
+    expect(sync.progress).toBeNull()
+
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 3 })
+    await flushPromises()
+    expect(sync.progress).toEqual({ phase: 'write', done: 1, total: 3 })
+  })
+
+  it('the projects store folds the availability and file-changed diffs live', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const projects = useProjectsStore()
+    await projects.load()
+    // The file-changed arm's target must be a row whose served flag is
+    // FALSE (set S's fixture index 0 is the already-external row — a
+    // true-over-true emission would be vacuous, round-1 P2-1): the
+    // first row whose flag is clear, with the pre-state asserted.
+    const target = projects.columns.find((column) => !column.externalChanged)!
+    expect(target.externalChanged).toBe(false)
+
+    mockEvents.stateProjectAvailability.emit({
+      changes: [{ project_id: target.id, available: false, unavailable_reason: 'missing' }],
+    })
+    await flushPromises()
+    expect(projects.byId.get(target.id)?.status).toBe('unavailable')
+
+    mockEvents.stateFileChanged.emit({
+      changes: [{ project_id: target.id, external_changed: true, file_deleted: false }],
+    })
+    await flushPromises()
+    expect(projects.byId.get(target.id)?.externalChanged).toBe(true)
+  })
+
+  it('the subscription predates the first load — a diff emitted while the startup read is parked still folds (the order, D-348 reading 5)', async () => {
+    resetMockState(FIXTURE_PROFILE_S)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const realList = ipc.commands.projectsList
+    let release: (() => void) | undefined
+    ipc.commands.projectsList = ((archived: boolean) => {
+      if (archived) return realList(archived)
+      return new Promise((resolve) => {
+        release = () => resolve(realList(archived))
+      })
+    }) as typeof ipc.commands.projectsList
+    try {
+      const shell = await mountApp({ attach: true, pinia })
+      attached.push(shell)
+      const projects = useProjectsStore()
+      // The startup read is PARKED (the mount's probe): the wiring is
+      // already live — the setup ran before this load. The diff emits
+      // into the pre-load window.
+      const target = mockState().projects.find((candidate) => candidate.state === 'active')!
+      mockEvents.stateProjectAvailability.emit({
+        changes: [{ project_id: target.id, available: false, unavailable_reason: 'parked' }],
+      })
+      await flushPromises()
+      release?.()
+      await flushPromises()
+      expect(projects.byId.get(target.id)?.status).toBe('unavailable')
+    } finally {
+      ipc.commands.projectsList = realList
+    }
   })
 })
 

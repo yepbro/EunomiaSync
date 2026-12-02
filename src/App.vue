@@ -105,6 +105,7 @@ import {
   computed,
   defineAsyncComponent,
   onMounted,
+  onUnmounted,
   provide,
   ref,
   shallowRef,
@@ -114,6 +115,7 @@ import {
 import { useI18n } from 'vue-i18n'
 import { useOsTheme } from './assets/theme'
 import {
+  events,
   ipc,
   isDbTooNewEnvelope,
   isMigrationFailureEnvelope,
@@ -304,8 +306,8 @@ const openSettings = (): void => settingsDialog.show(undefined)
 // window-level concern: the whole app exits). The TRIGGER is the sync
 // store's third seam's fact (`sync://close-confirmation`, the backend
 // interception's ask, D-219 — the store's production subscription
-// over that seam is the consumer wiring's own follow-up; the facade
-// seam itself exists since T-417/D-373); the
+// over that seam rides the events wiring at this setup, T-455; the
+// subscriptions precede the first load, D-348 reading 5); the
 // renderer is the shared ConfirmDialog (the D-352 idiom: the payload
 // composed from the sync catalog at show() time, the primary tone —
 // confirming is the safe arm, the current write finishes before the
@@ -532,6 +534,33 @@ const dbCreatedFresh = ref(false)
 // columns (the store's own semantics); the matrix's real-data
 // rendering stays the conversion card's.
 const projectsStore = useProjectsStore()
+
+// The events wiring (T-455, D-373's facade reaches its consumers):
+// the four subscriptions BEFORE the first load (D-348 reading 5's
+// order — a read's diff folds against the subscription's snapshot; a
+// subscription after the first load loses the events the read's
+// window spans). App lives the whole process, so the subscriptions
+// ride the setup scope (rule 7's whole-region guard); the stores'
+// stop handles release them at the unmount — the test shells' hygiene
+// (the mock bus is a module singleton).
+syncStore.watchProgress({ onProgress: events.syncProgress.on })
+syncStore.watchCloseConfirmation({ onCloseConfirmation: events.syncCloseConfirmation.on })
+projectsStore.watchAvailability({
+  onAvailabilityChange: events.stateProjectAvailability.on,
+})
+// The registration read (the seam's own load, T-281/D-401) runs at
+// this setup — BEFORE the startup probe's read, which supersedes
+// it by generation (the verdict stays the probe's; D-348 reading
+// 5's "before the first load" covers a read the wiring itself
+// starts). Fire-and-forget: a refused registration load surfaces
+// as an unhandled rejection, so the void is the file's idiom.
+void projectsStore.watchFileChanges({ onFileChanged: events.stateFileChanged.on })
+onUnmounted(() => {
+  syncStore.stopProgressWatching()
+  syncStore.stopCloseConfirmationWatching()
+  projectsStore.stopAvailabilityWatching()
+  projectsStore.stopFileChangesWatching()
+})
 
 // The relink refusal's restore offer (T-464, DB-015): the matrix
 // header's Locate refusals land in the projects store's writeError —

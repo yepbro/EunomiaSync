@@ -15,7 +15,7 @@
 //   mapper; the raw DB-002 strings stay on the wire side.
 //
 // The events seam: the store takes each subscription as a parameter
-// (`watchAvailability`, `watchFileChanges`): the MAIN-028 wiring card
+// (`watchAvailability`, `watchFileChanges`): the shell's wiring (T-455)
 // passes the facade's `ipc.events` accessors (`src/ipc/events`,
 // T-417/D-373 — serving both backends), and the tests pass the mock
 // bus's accessors

@@ -15,10 +15,9 @@
 //   throws loudly by its own contract.
 // - The run-progress region (MAIN-030): shown while a run ticks; the
 //   "k of N" text renders only while the store holds progress facts —
-//   without them (the optimistic start, or the sync store's
-//   production subscription — the facade seam exists since
-//   T-417/D-373) the region shows the animation
-//   alone. "k of N" is a polite live region, the spinner is
+//   without them (the optimistic start) the region shows the animation
+//   alone; the wired stream (App.vue's events wiring, T-455) folds the
+//   ticks in production. "k of N" is a polite live region, the spinner is
 //   decorative and drops its animation under reduced motion (UI-022,
 //   D-257 — the spec file keeps the motion battery).
 // - The last-sync slot (MAIN-027, §9.4 phase 4 step 4): the last
