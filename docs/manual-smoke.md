@@ -539,7 +539,10 @@ column-menu behavior: closed on outside click, Escape, another layer
 opening, or the trigger leaving the viewport (or the document); while
 the trigger stays visible the layer follows it, with its position
 recomputed on scroll; the box clamps to the viewport; the long text
-is scrollable), MAIN-006's viewport-clamp sentence, the D-294 owner
+is scrollable), MAIN-006's viewport-clamp sentence (the name
+tooltip's clamp-and-flip half rides this same owner — T-187/D-393;
+its scroll/resize policy is close, not the popover's follow), the
+D-294 owner
 ruling (the follow behavior approved — 2026-11-29; a resize
 re-clamps while the trigger stays visible), and the unit suite's
 limits — the specs stub the trigger rects and the viewport,
@@ -575,13 +578,21 @@ css — is pinned by the component battery meanwhile.)
    stays open; the same for the column "⋮" menu at a viewport's right
    edge. A resize that pushes the trigger itself out of view closes
    the layer (the same visibility rule a scroll follows).
-6. Open the column menu, then click another cell's eye: the menu
+6. Rest the pointer on a row's name cell near the window's bottom
+   edge and hold through the 400 ms delay: the tooltip opens below
+   the cell, flips ABOVE it when the box would cross the window's
+   bottom edge and stays clamped inside the viewport at the side
+   edges — the real-geometry half the stubbed-viewport specs cannot
+   reach (T-187/D-393). While a tooltip stands, scroll the matrix or
+   resize the window: the tooltip closes at once — the tooltip's
+   policy is close, not the popover's follow.
+7. Open the column menu, then click another cell's eye: the menu
    closes, the popover opens — exactly one floating layer is ever
    visible.
-7. Open any layer and press Escape; then open one and click outside
+8. Open any layer and press Escape; then open one and click outside
    it (and on another layer's trigger): each closes, the trigger's
    aria-expanded reads false.
-8. Open the column menu twice on two different columns: each fresh
+9. Open the column menu twice on two different columns: each fresh
    open puts keyboard focus on the new menu's first item.
 
 **Pass.** Every step behaves as stated — the layer is never left
@@ -876,6 +887,40 @@ posture.
 back) and let the next launch create/keep the working one; nothing
 else persists.
 
+## 15. Collapsing sections survives a restart (any OS)
+
+Landed since T-430 (D-394, the `ui.tree_collapse` §6.5 key): the
+collapse persistence is pinned over the REAL mock IPC (the
+save-on-change round trip, the restart simulation, the
+restore-oracle) — what the suite cannot reach is a real restart of
+the real app over a real settings database.
+
+Token caveat: the collapse tokens are the serving layer's identity
+vocabulary — the DB-002 row ids in the live app today (T-444/D-403:
+the served heading rows all carry ids); names belong to the DEV
+gallery's demo world. Tokens persisted before the adoption are
+names, match no id and are inert — the section renders expanded
+(tree.ts's collapseToken; D-316/D-394).
+
+**Prepare.** A library of at least two headings, each holding an
+instruction (so a section's fold is visible).
+
+**Do.**
+
+1. Collapse one section's caret and expand another (the matrix
+   starts all-expanded). Each toggle applies at once — §6.5's
+   apply-on-change, no Save button — and the caret carries no error
+   region (a dropped save degrades to session-only collapse
+   honestly).
+2. Restart the app: the collapsed/expanded pattern is exactly the
+   one the previous session left.
+
+**Pass.** The restore is per-section exact — the persisted set is
+the last session's set (D-394's restore-oracle, carried to the real
+app); stale tokens (a heading renamed or deleted after its collapse
+was saved) are inert — they match nothing and never break the
+restore.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for
@@ -890,9 +935,8 @@ states, never new claims.
 **Pending surfaces.** The entries are written against the spec's
 surfaces (§7, §8, §11). The summary below is the state as of
 2026-12-01; each entry's own Landed/Pending line is the finer
-per-surface truth, and the summary follows it sentence for sentence
-except where a note is itself recorded stale — S3a's level-surface
-line, superseded by T-197/D-385, the case D-390's scope note owns. The main-window surfaces have landed window by window
+per-surface truth, and the summary follows it sentence for sentence.
+The main-window surfaces have landed window by window
 since this section was first written: the "+ Add project" flow and
 the settings window it opens (T-157, T-160) with the Backups tab's
 read and OS save-dialog export (T-164, T-354), the scan window
@@ -1187,15 +1231,12 @@ Source: spec §7.3 LIB-030…034; §7.4 MAIN-015…023; §6.2/6.4;
 ALG-060…062; DB-005/DB-011; §7.10 `heading_create`,
 `heading_update`, `heading_delete`, `items_move`.
 
-Pending since T-196 (the heading lifecycle landed): the
-drag-and-drop interactions and the level surfaces — "Change level"
-and "Shift branch level ±1" have no UI yet (LIB-032's manual
-commands, spec §16 M2/M3) — AND the row-fed flows until the matrix
-conversion serves the tree: the app feeds the grid the DEV seed's
-id-less rows, so the row "+"/pencil/trash render with their disable
-STATES but their flows stay inert, and a header-"+" create is
-written to the store without the matrix showing it (the adoption
-card T-212 connects the store to the grid). The row flows and the
+Since T-196 the heading lifecycle landed, and the matrix's tree is
+served (T-444/D-403): the rows carry their DB-002 ids, so the T-197
+re-leveling surfaces are live end to end — the "Change level" and
+"Shift branch level ±1" buttons render their disable STATES and the
+sends are real (D-385's fed-side caveat predates the adoption). The
+row flows and the
 delete confirmation are proven fed-side by the component batteries
 (HeadingDialog.spec.ts, MatrixTreeRows.spec.ts, store.spec.ts —
 over the REAL mock IPC). Executable today: the header "+" opens the
@@ -1229,9 +1270,14 @@ should not exist yet).
    A's section). Drag A's whole branch onto C (its last child), then
    onto the library header (the first root at level 2) — PENDING
    (the drag card).
-5. Try the level surfaces: change B's level, "Shift branch level ±1",
-   an H2 down, an H6-containing branch up — PENDING (the level
-   card).
+5. Rest on a heading row: the "Change level" pair renders with the
+   exact from → to labels — at the bounds the refused direction is
+   disabled with the boundary reason (an H2 up, an H6 down); the
+   "Shift branch level ±1" pair reads the branch's bounds (a branch
+   containing an H6 refuses "down", one containing an H2 refuses
+   "up"). The disable STATES render and the sends are live (the
+   served rows carry their DB-002 ids — T-444/D-403); the changed
+   level lands in the store.
 6. Restart the app and reread the library — PENDING for the heading
    writes (the T-212 adoption).
 
