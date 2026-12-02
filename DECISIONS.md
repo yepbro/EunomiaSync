@@ -62630,7 +62630,11 @@ forked. The readings, ruled before any code (rule 1):
   `entity_type === "project"`. The instruction/variant/heading
   violation ids stay raw identifiers (SEC-008's identifier class;
   the card names only project) — recorded as the follow-up the
-  orchestrator may card.
+  orchestrator may card. [Widened by T-471: that follow-up landed —
+  the snapshot carries the library's instruction/variant/heading
+  maps (the ONE builder, `libraryNameMaps`), the resolver routes
+  all four kinds, and the raw-id degradation stays only for ids no
+  snapshot carries.]
 
 Tests: entity-name.spec.ts — the four resolvable kinds resolve from
 the snapshot (the store view-model shapes as fixtures), every

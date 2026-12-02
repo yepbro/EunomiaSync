@@ -28,6 +28,8 @@ import type { ActivityEntryWire, DbVerifyViolationWire } from '../../ipc/contrac
 import { mockState, resetMockState, setMockDbViolations } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { useProjectsStore } from '../../stores/projects/store'
+import { useLibraryStore } from '../../stores/library/store'
+import type { LibraryHeadingRow, LibraryInstructionRow } from '../../stores/library/types'
 
 /** Any small world: the section reads only db_verify and the journal
  * page; the fixtures' project rows are never rendered here — except
@@ -760,6 +762,116 @@ describe('the record names (T-469: the same snapshot the violations display read
     // renders beside the plain label (D-302) — a regression that
     // suppressed it reddens here.
     expect(row.text()).toContain('deleted-uuid')
+  })
+})
+
+describe('the violation names across the four kinds (T-471: the library snapshot)', () => {
+  /** Runs the check over the staged violations and answers every
+   * violation row. */
+  async function violationRowsFor(
+    staged: DbVerifyViolationWire[],
+  ): Promise<ReturnType<VueWrapper['findAll']>> {
+    setMockDbViolations(staged)
+    const wrapper = mountSection()
+    await flushPromises()
+    click(wrapper, 'settings.diagnosticsRun')
+    await flushPromises()
+    return wrapper.findAll('.diag-violation')
+  }
+
+  it('the instruction/variant/heading ids resolve through the library snapshot; an unknown id stays raw', async () => {
+    // The shared PROFILE carries no headings — this describe's world
+    // grows one (the resolution pins need all three library kinds).
+    resetMockState({ ...PROFILE, headings: 1 })
+    const projects = useProjectsStore()
+    await projects.load()
+    const library = useLibraryStore()
+    await library.load()
+    const instruction = library.rows.find(
+      (row): row is LibraryInstructionRow => row.kind === 'instruction',
+    )!
+    const heading = library.rows.find((row): row is LibraryHeadingRow => row.kind === 'heading')!
+    const variant = instruction.variants[0]!
+    const named = mockState().projects.find((candidate) => candidate.state === 'active')!
+    const rows = await violationRowsFor([
+      {
+        invariant: 'DB-010',
+        entity_type: 'instruction',
+        entity_id: instruction.id,
+        project_id: null,
+        detail: null,
+      },
+      {
+        invariant: 'DB-010',
+        entity_type: 'variant',
+        entity_id: variant.id,
+        project_id: null,
+        detail: null,
+      },
+      {
+        invariant: 'DB-010',
+        entity_type: 'heading',
+        entity_id: heading.id,
+        project_id: null,
+        detail: null,
+      },
+      {
+        invariant: 'DB-010',
+        entity_type: 'project',
+        entity_id: named.id,
+        project_id: null,
+        detail: null,
+      },
+      {
+        invariant: 'DB-010',
+        entity_type: 'variant',
+        entity_id: 'unknown-variant-id',
+        project_id: null,
+        detail: null,
+      },
+    ])
+    expect(rows).toHaveLength(5)
+    // The resolved names render as plain text; the raw ids are gone.
+    expect(rows[0]!.text()).toContain(instruction.title)
+    expect(rows[0]!.text()).not.toContain(instruction.id)
+    expect(rows[1]!.text()).toContain(variant.name)
+    expect(rows[1]!.text()).not.toContain(variant.id)
+    expect(rows[2]!.text()).toContain(heading.title)
+    expect(rows[2]!.text()).not.toContain(heading.id)
+    expect(rows[3]!.text()).toContain(named.name)
+    // The honest degradation: an id no snapshot carries stays the raw
+    // code face (reading 6's own arm, unchanged).
+    expect(rows[4]!.text()).toContain('unknown-variant-id')
+  })
+
+  it('the snapshot is the wiring: dropping the library names degrades the rows to raw ids', async () => {
+    // The mutation arm (rule 4) staged as its own pin: with the
+    // library rows absent the same ids answer the raw code face —
+    // the resolver routes, it never fabricates. The world grows the
+    // heading too (the shared PROFILE carries none).
+    resetMockState({ ...PROFILE, headings: 1 })
+    const projects = useProjectsStore()
+    await projects.load()
+    const library = useLibraryStore()
+    await library.load()
+    const instruction = library.rows.find(
+      (row): row is LibraryInstructionRow => row.kind === 'instruction',
+    )!
+    const rows = await violationRowsFor([
+      {
+        invariant: 'DB-010',
+        entity_type: 'instruction',
+        entity_id: instruction.id,
+        project_id: null,
+        detail: null,
+      },
+    ])
+    expect(rows[0]!.text()).toContain(instruction.title)
+
+    library.rows = []
+    await flushPromises()
+    expect(rows[0]!.text()).toContain(instruction.id)
+    expect(rows[0]!.text()).not.toContain(instruction.title)
   })
 })
 

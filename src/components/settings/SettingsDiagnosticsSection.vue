@@ -78,7 +78,13 @@ import type { CatalogKey } from '../../i18n'
 import { formatDateTime } from '../../date'
 import { ACTIVITY_PAGE_LIMIT } from '../activity/useActivityWindow'
 import { activityRowLabel, type ActivityResult } from '../activity/activity-catalog'
-import { entityName, projectNameMap, type EntityNames } from '../activity/entity-name'
+import {
+  entityName,
+  libraryNameMaps,
+  projectNameMap,
+  type EntityNames,
+} from '../activity/entity-name'
+import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import AppErrorAlert from '../AppErrorAlert.vue'
 import {
@@ -145,19 +151,24 @@ const verdictHidden = computed(() => checkError.value !== null)
 // an archived project's violation (DB-014/DB-015's own subject) degrades
 // to the raw id — reading 2's honest form, never a fabricated name.
 const projectsStore = useProjectsStore()
+const library = useLibraryStore()
 const violationNames = computed<EntityNames>(() => ({
-  instructions: new Map(),
-  headings: new Map(),
-  variants: new Map(),
+  // The library half rides the ONE snapshot builder (T-471: the
+  // instruction/variant/heading ids resolve their names — D-383
+  // reading 6's recorded follow-up lands here); the projects half
+  // keeps the store's by-id (the archived degradation stands).
+  ...libraryNameMaps(library.rows),
   projects: projectNameMap([...projectsStore.byId.values()]),
 }))
 
 /** One row's display facts, derived once per answer (not per
  * re-render): the rule label key (or null — the raw id renders), the
  * entity kind key (or null — the raw kind renders), the resolved
- * names for the row's two project-id render sites (or null — the raw
- * id renders; D-383 reading 6), and the detail's sentence (or null —
- * the fact line renders nothing). */
+ * entity name (T-471: the four kinds route through the shared
+ * snapshot — instruction/variant/heading from the library's tree,
+ * project from the store's by-id; D-383 reading 6's project-only
+ * scope is superseded), or null — the raw id renders; and the
+ * detail's sentence (or null — the fact line renders nothing). */
 const violationViews = computed(() =>
   violations.value.map((violation) => {
     const fact: ViolationFact | null = violationFact(violation)
@@ -165,10 +176,7 @@ const violationViews = computed(() =>
       violation,
       ruleKey: invariantLabelKey(violation.invariant),
       entityKey: entityLabelKey(violation.entity_type),
-      entityName:
-        violation.entity_type === 'project'
-          ? entityName(violationNames.value, 'project', violation.entity_id)
-          : null,
+      entityName: entityName(violationNames.value, violation.entity_type, violation.entity_id),
       projectName:
         violation.project_id !== null
           ? entityName(violationNames.value, 'project', violation.project_id)
