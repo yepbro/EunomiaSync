@@ -67456,3 +67456,43 @@ click returns, another control is not stolen from); the tooltip
 exclusion (the blurred-activeElement oracle); the replacement
 reading (the focused popover + a tooltip replacement → the eye).
 The mutation (the return removed) reddens all four focus pins.
+
+### D-419 — T-464: the relink refusal's archived arm opens the restore offer — the shell's region watcher, the currency check, and the gates — 2026-12-02
+
+**The wiring.** The matrix header's Locate refusal lands in the
+projects store's `writeError`; the shell watches the envelope's
+REPLACEMENT: when it carries the archived arm's
+`params.existing_project_id`, the region gains the restore offer
+(RestoreProjectDialog — the add-flow's own `archived_duplicate`
+idiom). One offer per refusal envelope (every producer nulls and
+replaces `writeError`, so a repeat refusal is a fresh reference and
+re-offers); the refusal stays visible beneath the ask; closing the
+offer without restore leaves the refusal standing.
+
+**The deliberate design points.**
+
+- The dialog names the row through an ON-DEMAND
+  `loadArchived()` at the refusal (a startup pre-load was the
+  rejected alternative — the read happens when the fact is needed);
+  an id the archived window does not hold falls back to the raw id
+  honestly. The read's await is a window the world can move: the
+  currency check (`writeError !== refusal` after the await) keeps a
+  superseded envelope's offer from opening — the generation-gate
+  discipline.
+- A confirmed restore sends through the store's `restoreProject`
+  (the identity owner), and the restore's OWN refusal lands in
+  `writeError` from the shell — the matrix-side refusal surface is
+  this region, while the store's `restoreProject` records nothing by
+  design (D-282/UI-011: the archived window is the refusal's surface
+  for ITS caller, and recording behind a window stack would flash
+  the envelope in the matrix's flows region). A successful restore
+  leaves the stale relink refusal standing until the next flow start
+  clears it (the standing posture; the card's gates do not pin a
+  success-clear).
+
+**The pins** (App.spec): the offer + the confirmed send (the
+on-demand read asserted through a fresh archived `projectsList`
+call), the no-arm plain alert, the no-restore close, the
+repeat-refusal re-offer, and the refused restore landing its
+envelope in the region. The mutation (the offer suppressed)
+reddens the offer and cancel-close pins.

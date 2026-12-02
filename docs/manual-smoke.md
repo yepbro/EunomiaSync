@@ -791,13 +791,15 @@ step 6 produces it.)
    the matrix.
 7. With `rB` archived, Locate `rA` onto `rB`'s old path: the refusal
    now carries the archived arm — the envelope's technical details
-   show `existing_project_id` (the restore offer's recorded
-   follow-up consumes it later; today the class-only reason is the
-   visible text).
+   show `existing_project_id` and the restore offer opens over the
+   still-standing region alert, naming `rB`; Cancel closes the offer
+   and leaves the refusal standing; Restore brings `rB` back active
+   and its path leaves the exclusions so the next scan finds it.
 
 **Pass.** Every step behaves as stated (D-09's flow, §7.10's gates);
 the refusal envelopes render in the ONE region alert with the §10
-advice rows (UI-011); the successful relink's recovery is visible in
+advice rows (UI-011), and the archived arm's refusal opens the
+restore offer over it (T-464); the successful relink's recovery is visible in
 the header without any color-only signal (NFR-020); no step leaves a
 stale error showing once a new attempt starts.
 

@@ -130,6 +130,10 @@ import StartupErrorScreen from './components/startup/StartupErrorScreen.vue'
 import AppErrorAlert from './components/AppErrorAlert.vue'
 import ConfirmDialog from './components/ui/ConfirmDialog.vue'
 import RestoreProjectDialog from './components/projects/RestoreProjectDialog.vue'
+import type {
+  RestoreProjectPayload,
+  RestoreProjectResult,
+} from './components/projects/RestoreProjectDialog.vue'
 import ScanDialog from './components/projects/ScanDialog.vue'
 import ActivityDialog from './components/activity/ActivityDialog.vue'
 import type { ActivityDialogResult } from './components/activity/ActivityDialog.vue'
@@ -528,6 +532,52 @@ const dbCreatedFresh = ref(false)
 // rendering stays the conversion card's.
 const projectsStore = useProjectsStore()
 
+// The relink refusal's restore offer (T-464, DB-015): the matrix
+// header's Locate refusals land in the projects store's writeError —
+// the SAME region renders it below. When the refusal's envelope
+// carries the archived arm's `existing_project_id`, the region gains
+// the restore offer (the add-flow's own archived_duplicate idiom):
+// one offer per refusal envelope, the error stays visible beneath the
+// ask, a confirmed restore runs through the store's restoreProject
+// (the matrix-side refusal surface is this region — the store's
+// restoreProject records nothing by design, D-282/UI-011), and
+// closing the offer without restore leaves the refusal standing.
+const relinkRestoreOffer = useDialog<RestoreProjectPayload, RestoreProjectResult>()
+const offeredRelinkRestoreId = ref<string | null>(null)
+watch(
+  () => projectsStore.writeError,
+  async (refusal) => {
+    if (refusal === null) return
+    const id = refusal.params?.existing_project_id
+    if (typeof id !== 'string' || id === '') return
+    // The dialog names the project: the archived window's own read
+    // answers the row (the id alone would render raw); an unknown id
+    // falls back to the raw form honestly. The read's await is a
+    // window another refusal (or a region clear) can move — the
+    // currency check keeps a superseded envelope's offer from opening
+    // (the generation-gate discipline).
+    await projectsStore.loadArchived()
+    if (projectsStore.writeError !== refusal) return
+    offeredRelinkRestoreId.value = id
+    const name = projectsStore.archived.find((row) => row.id === id)?.name ?? id
+    relinkRestoreOffer.show({ projectName: name })
+  },
+)
+watch(
+  () => relinkRestoreOffer.open,
+  (open) => {
+    if (open) return
+    const confirmed = relinkRestoreOffer.result === 'restore'
+    const id = offeredRelinkRestoreId.value
+    offeredRelinkRestoreId.value = null
+    if (!confirmed || id === null) return
+    void (async () => {
+      const outcome = await projectsStore.restoreProject(id)
+      if (!outcome.ok) projectsStore.writeError = outcome.error
+    })()
+  },
+)
+
 /**
  * The startup probe (T-219 the recovery verdict, T-220 the message
  * pair): loads the store, reads the refusal into the three disjoint
@@ -732,8 +782,8 @@ watch(library, (rows) => {
          the OS picker or the archive ask has closed, so the outside-
          dialog surface is visible and announced). The DB-015 archived
          refusal travels whole: params.existing_project_id rides the
-         envelope (the technical-details half); the restore offer is
-         the recorded follow-up. -->
+         envelope, and the region's restore offer consumes it (the
+         archived arm opens the offer — T-464, D-419). -->
     <div v-if="projectsStore.writeError" class="add-flow-region">
       <AppErrorAlert :error="projectsStore.writeError" context-key="projects.matrix.context" />
     </div>
@@ -864,6 +914,7 @@ watch(library, (rows) => {
     <ConfirmDialog v-if="addRootOffer.open" :dialog="addRootOffer" />
     <ConfirmDialog v-if="addDuplicateNotice.open" :dialog="addDuplicateNotice" />
     <RestoreProjectDialog v-if="addRestoreOffer.open" :dialog="addRestoreOffer" />
+    <RestoreProjectDialog v-if="relinkRestoreOffer.open" :dialog="relinkRestoreOffer" />
 
     <!-- The close-during-sync ask (T-205, §9.4, D-369): the shell's
          local window above; the ask opens from the sync store's fact

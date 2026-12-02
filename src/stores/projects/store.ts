@@ -335,9 +335,10 @@ export const useProjectsStore = defineStore('projects', () => {
    * through a written verdict (D-208 point 7). A refusal answers the
    * envelope in the outcome AND records it into `writeError` (the
    * region alert); the DB-015 archived arm carries
-   * `params.existing_project_id` — `project_restore`'s own input, the
-   * offer's recorded follow-up. Each call is a flow start: the
-   * previous attempt's envelope clears first.
+   * `params.existing_project_id` — `project_restore`'s own input,
+   * and the shell's region offer consumes it (T-464/D-419). Each
+   * call is a flow start: the previous attempt's envelope clears
+   * first.
    */
   async function relinkProject(projectId: string, path: string): Promise<WriteOutcome> {
     writeError.value = null

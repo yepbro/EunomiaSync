@@ -1661,6 +1661,147 @@ describe('App — the close-during-sync ask (T-205, D-369)', () => {
   })
 })
 
+describe('the relink refusal restore offer (T-464, DB-015)', () => {
+  const attached: VueWrapper[] = []
+
+  beforeEach(() => {
+    resetMockState(FIXTURE_PROFILE_S)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    for (const shell of attached.splice(0)) shell.unmount()
+  })
+
+  /** The DB-015 refusal: the archived arm's id rides the params. */
+  const relinkRefusal = (existingId: string) =>
+    mockAppError('E_VALIDATION', 'errors.path_key_taken', {
+      path: '/srv/taken',
+      existing_project_id: existingId,
+    })
+
+  it('a refusal carrying the archived arm opens the offer over the standing region; the confirmed restore sends project_restore', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const projects = useProjectsStore()
+    const listSpy = vi.spyOn(ipc.commands, 'projectsList')
+    await Promise.all([projects.load(), projects.loadArchived()])
+    const archived = projects.archived[0]!
+    expect(archived, 'the S fixture holds one archived row').toBeDefined()
+    const restoreSpy = vi.spyOn(ipc.commands, 'projectRestore')
+
+    // The name resolution reads the archived window AT the refusal
+    // (the on-demand read, T-464's reading): a fresh archived call
+    // fires after this point, before the dialog appears.
+    listSpy.mockClear()
+
+    projects.writeError = relinkRefusal(archived.id)
+    await flushPromises()
+    await flushPromises()
+
+    expect(listSpy).toHaveBeenCalledWith(true)
+
+    // The offer names the archived row; the region keeps the refusal
+    // standing beneath the ask (the add-flow's posture) — `.get()`
+    // throws when the region is gone, which is this pin's failure arm.
+    const dialog = shell.findAll('dialog.modal[open]')
+    expect(dialog).toHaveLength(1)
+    expect(dialog[0]!.text()).toContain(archived.name)
+    expect(shell.get('.add-flow-region').attributes('class')).toContain('add-flow-region')
+
+    await dialog[0]!.find('button[value="restore"]').trigger('click')
+    await flushPromises()
+    expect(restoreSpy).toHaveBeenCalledTimes(1)
+    expect(restoreSpy.mock.calls[0]).toEqual([archived.id])
+    // The restore's own reload: the row leaves the archived window.
+    expect(projects.archived.some((row) => row.id === archived.id)).toBe(false)
+  })
+
+  it('a refusal without the archived arm renders the plain alert and no offer', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const projects = useProjectsStore()
+    await projects.loadArchived()
+
+    projects.writeError = mockAppError('E_VALIDATION', 'errors.path_key_taken', {
+      path: '/srv/taken',
+    })
+    await flushPromises()
+    await flushPromises()
+
+    expect(shell.findAll('dialog.modal[open]')).toHaveLength(0)
+    // The no-arm refusal still renders the plain region alert (the
+    // same `.get()` failure arm).
+    expect(shell.get('.add-flow-region').attributes('class')).toContain('add-flow-region')
+  })
+
+  it('closing the offer without restore keeps the region error standing', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const projects = useProjectsStore()
+    await Promise.all([projects.load(), projects.loadArchived()])
+    const archived = projects.archived[0]!
+    const restoreSpy = vi.spyOn(ipc.commands, 'projectRestore')
+
+    projects.writeError = relinkRefusal(archived.id)
+    await flushPromises()
+    await flushPromises()
+    const dialog = shell.findAll('dialog.modal[open]')
+    expect(dialog).toHaveLength(1)
+
+    await dialog[0]!.find('button[value="cancel"]').trigger('click')
+    await flushPromises()
+    expect(shell.findAll('dialog.modal[open]')).toHaveLength(0)
+    expect(restoreSpy).not.toHaveBeenCalled()
+    // The refusal keeps standing after the offer closes (the card's
+    // gate — the same `.get()` failure arm).
+    expect(shell.get('.add-flow-region').attributes('class')).toContain('add-flow-region')
+
+    // The repeat-refusal gate (T-464): a SECOND armed envelope — the
+    // same id — re-opens the same offer (the envelope replacement is
+    // the watcher's trigger; a future dedupe would redden here).
+    projects.writeError = relinkRefusal(archived.id)
+    await flushPromises()
+    await flushPromises()
+    expect(shell.findAll('dialog.modal[open]')).toHaveLength(1)
+  })
+  it('a refused restore lands its envelope in the region (the matrix-side refusal surface)', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const projects = useProjectsStore()
+    await Promise.all([projects.load(), projects.loadArchived()])
+    const archived = projects.archived[0]!
+    // The confirm's send refuses (the real command replaced): the
+    // refusal's own envelope is the region's fact — the failure branch
+    // of the confirmed restore (T-464's restore-refusal surface).
+    vi.spyOn(ipc.commands, 'projectRestore').mockImplementation(() =>
+      Promise.reject(mockAppError('E_DB_LOCKED', 'errors.db_locked', { op: 'project_restore' })),
+    )
+
+    projects.writeError = relinkRefusal(archived.id)
+    await flushPromises()
+    await flushPromises()
+    const dialog = shell.findAll('dialog.modal[open]')
+    expect(dialog).toHaveLength(1)
+
+    await dialog[0]!.find('button[value="restore"]').trigger('click')
+    await flushPromises()
+    // The region shows the restore's OWN refusal now (the relink
+    // envelope replaced by the restore's).
+    expect(shell.get('.add-flow-region').text()).toContain('E_DB_LOCKED')
+    // The row stays archived (nothing moved).
+    expect(projects.archived.some((row) => row.id === archived.id)).toBe(true)
+  })
+})
+
 // The scan window's live progress (T-417, D-373): the shell wires the
 // facade's scanProgress accessor into the flow, whose run-scoped
 // subscription folds every tick — the counters and the current path
