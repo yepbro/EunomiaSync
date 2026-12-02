@@ -1729,8 +1729,10 @@ pub(crate) fn project_add_failed(error: &AppError) {
 /// the reachable classes are the store fallback of a corrupt
 /// exclusion cell (the `ProjectsCorrupt` diagnostic), the shared base
 /// classifier's SQL classes (`ProjectsError::Sql` — busy exhaustion,
-/// a corrupt database), and the honest no-database fallback. `error`
-/// level per the facade contract; a successful read is never
+/// a corrupt database), and the honest no-database
+/// answer (the corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397).
+/// `error` level per the facade contract; a successful read is never
 /// journaled and logs nothing (reading is not an event — the
 /// `activity_list` rationale).
 pub(crate) fn exclusions_list_failed(error: &AppError) {
@@ -1781,8 +1783,10 @@ pub(crate) fn exclusion_remove_failed(error: &AppError) {
 /// renumbering, `StorageError::Sql` through the journal insert — busy
 /// exhaustion, a corrupt database, a constraint abort), the store
 /// fallback of a corrupt projects cell (`ProjectsCorrupt`), and the
-/// honest no-database fallback. A successful reorder is the journal's
-/// own `project.changed` entry, written inside the operation's
+/// honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397). A successful reorder is the journal's own
+/// `project.changed` entry, written inside the operation's
 /// transaction (D-051) — never duplicated into the file log (the
 /// info+user+ok unmirrored shape); the verified no-op (a re-sent
 /// unchanged order) writes nothing and logs nothing.
@@ -1809,8 +1813,10 @@ pub(crate) fn projects_reorder_failed(error: &AppError) {
 /// `StorageError::Sql` through the journal insert — busy exhaustion,
 /// a corrupt database, a constraint abort), the store fallback of a
 /// corrupt projects/exclusions cell (`ProjectsCorrupt`), and the
-/// honest no-database fallback. A successful archive is the journal's
-/// own `project.archived` entry, written inside the operation's
+/// honest no-database answer (the corrupt recovery state's
+/// `NoDatabase` fallback, or a typed-refusal session's parked
+/// envelope — D-397). A successful archive is the journal's own
+/// `project.archived` entry, written inside the operation's
 /// transaction (D-051/D-194) — never duplicated into the file log
 /// (the info+user+ok unmirrored shape); the verified convergence (a
 /// re-send on an already-archived row) writes nothing and logs
@@ -1838,10 +1844,11 @@ pub(crate) fn project_archive_failed(error: &AppError) {
 /// `StorageError::Sql` through the journal insert — busy exhaustion,
 /// a corrupt database, a constraint abort), the store fallback of a
 /// corrupt projects/exclusions cell (`ProjectsCorrupt`), the honest
-/// no-database fallback, and the never-fatal watch-refresh refusal
-/// (a degraded pass warns through
-/// [`file_watch_mutation_refresh_degraded`], never this line — the
-/// restore stands). A successful restore is the journal's own
+/// no-database answer (the corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397),
+/// and the never-fatal watch-refresh refusal (a degraded pass warns
+/// through [`file_watch_mutation_refresh_degraded`], never this line
+/// — the restore stands). A successful restore is the journal's own
 /// `project.restored` entry, written inside the operation's
 /// transaction (D-051/D-205) — never duplicated into the file log
 /// (the info+user+ok unmirrored shape); the verified convergence (a
@@ -1870,11 +1877,13 @@ pub(crate) fn project_restore_failed(error: &AppError) {
 /// shared base classifier's SQL classes (`ProjectsError::Sql`
 /// through the row read and the path transition, `StorageError::Sql`
 /// through the journal insert — busy exhaustion, a corrupt database,
-/// a constraint abort), the store fallback of a corrupt projects cell
-/// (`ProjectsCorrupt`), the honest no-database fallback, and the
-/// never-fatal watch-refresh refusal (a degraded pass warns through
-/// [`file_watch_mutation_refresh_degraded`], never this line — the
-/// relink stands). A successful relink is the journal's own
+/// a constraint abort), the store fallback of a corrupt projects
+/// cell (`ProjectsCorrupt`), the honest no-database answer (the
+/// corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397),
+/// and the never-fatal watch-refresh refusal (a degraded pass warns
+/// through [`file_watch_mutation_refresh_degraded`], never this line
+/// — the relink stands). A successful relink is the journal's own
 /// `project.changed` entry, written inside the operation's
 /// transaction (D-051/D-208) — never duplicated into the file log
 /// (the info+user+ok unmirrored shape); the verified convergence (a
@@ -1903,11 +1912,13 @@ pub(crate) fn project_relink_failed(error: &AppError) {
 /// classes (`ProjectsError::Sql` through the row read and the field
 /// update, `StorageError::Sql` through the journal insert — busy
 /// exhaustion, a corrupt database, a constraint abort), and the honest
-/// no-database fallback. A successful save is the journal's own
-/// `project.changed` entry, written inside the operation's
-/// transaction (D-051/D-201) — never duplicated into the file log
-/// (the info+user+ok unmirrored shape); the verified no-op (a re-send
-/// of the stored values) writes nothing and logs nothing.
+/// no-database answer (the corrupt recovery state's `NoDatabase`
+/// fallback, or a typed-refusal session's parked envelope — D-397).
+/// A successful save is the journal's own `project.changed` entry,
+/// written inside the operation's transaction (D-051/D-201) — never
+/// duplicated into the file log (the info+user+ok unmirrored shape);
+/// the verified no-op (a re-send of the stored values) writes nothing
+/// and logs nothing.
 pub(crate) fn project_update_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::projects",
@@ -2351,9 +2362,14 @@ pub(crate) fn sync_run_degraded(
 
 /// The `scan_start` command's ONE failure edge (T-076, the D-096
 /// law): every `Err` path of the command — the `E_SYNC_RUNNING`
-/// second-start refusal, the SEC-003 rejection, a vanished root,
-/// the settings/registry read, the blocking-pool join — flows
-/// through here with the error's own §7.10 vocabulary. The
+/// second-start refusal, the SEC-003 refusal of a path off the
+/// allowlists (a vanished root lands in this refusal, not in an
+/// availability envelope: the canonicalize failure answers the
+/// recorded "not allowlisted" policy verdict whatever the disk/path
+/// OS reason — the `E_PROJECT_UNAVAILABLE` class belongs to the
+/// commit-side probes), the settings/registry read, the
+/// blocking-pool join — flows through here with the error's own
+/// §7.10 vocabulary. The
 /// settings/registry read opens with the managed-database resolution
 /// (the per-scan snapshot), so the honest no-database answer (the
 /// corrupt recovery state's `NoDatabase` fallback, or a

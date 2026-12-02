@@ -68685,3 +68685,82 @@ useDialogs.spec by-product, outside this task's zone). The mutations
 follow D-425's: dropping an allowlist entry from an instance returns
 that instance's warnings (red oracle); feeding the factory an
 unfamiliar class surfaces it through the re-emit branch.
+
+### D-434 — T-499: the six pre-D-397 logger docs still carrying the old single-path no-database form now carry the D-397 two-path sentence (D-424's form ruling applied to its own named follow-up set), and scan_start_failed's class list distinguishes the SEC-003 refusal from the availability class — 2026-12-02
+
+Problem: D-424's form ruling recorded the six old-form sites as its
+P3-1 follow-up: `exclusions_list_failed`, `projects_reorder_failed`,
+`project_archive_failed`, `project_restore_failed`,
+`project_relink_failed`, `project_update_failed` — each HAS a
+no-database shoulder, but the old short form ("and the honest
+no-database fallback") names a single-path answer, the "made false
+by omission" shape D-397's round-2 P2 fixed elsewhere: after D-397
+the funnel's no-database answer is two-path (the anonymous
+`NoDatabase` fallback of the corrupt recovery state, or a
+typed-refusal session's parked envelope). Plus the card's folded
+finding: `scan_start_failed`'s failure enumeration named "a vanished
+root" as its own class, not distinguishing the SEC-003 refusal (the
+access-policy answer) from the availability class (the disk/path
+envelope).
+
+Solution, comment-only (no code line changed): the six docs carry
+the full D-397 sentence in the swept neighbors' recorded house form
+— "the honest no-database answer (the corrupt recovery state's
+`NoDatabase` fallback, or a typed-refusal session's parked envelope
+— D-397)" — verbatim, at each site's original list position
+(end-of-list at `exclusions_list_failed`, `projects_reorder_failed`,
+`project_archive_failed`, `project_update_failed`; mid-list at
+`project_restore_failed` and `project_relink_failed`, ahead of the
+never-fatal watch-refresh item, the `project_target_path_failed`
+wrap). Addresses were taken by grep on the fn names, not the card's
+line numbers (the D-424 P2-1 lesson). `scan_start_failed`'s
+enumeration now reads the SEC-003 refusal of a path off the
+allowlists, with the vanished root explicitly landing in that
+refusal — verified against the tree (rule 2): the gate is
+`session_paths::validate_ui_path` (scan.rs:770), whose canonicalize
+failure answers the recorded "not allowlisted" policy verdict
+whatever the OS reason (session_paths.rs:136-140, the rejection at
+277-288), so no availability envelope is reachable on this edge —
+`E_PROJECT_UNAVAILABLE` belongs to the commit-side discovered-set
+probes (scan.rs:942/956; scan_start_with has no UNAVAILABLE
+producer, scan.rs:751-864).
+
+Oracles: `grep 'the honest no-database fallback' logging.rs` — the
+two remaining matches are the cfg(test) pins (5975, 6035); the
+assembled doc text carries the old form nowhere. `grep 'typed-refusal
+session' logging.rs` — 24 production matches, the six new ones at
+1734/1787/1817/1848/1883/1916 (24 = the 18 pre-existing matching
+lines — 8 of the D-397-swept eleven, three of whose docs wrap the
+phrase across lines (`project_build_preview_failed`,
+`project_get_failed`, `sync_last_result_failed`), plus all ten of
+D-424's ten — plus these six; the card's "17 total" estimate
+undercounted the existing neighbors, the +6 delta itself is exact),
+each new occurrence kept on one line so the grep stays the oracle.
+
+CHECKS on the code-final tree (the only later delta is this entry's
+prose, md-only per the 2026-11-22 ruling; the post-review amend
+re-runs the chain on the final tree): `CARGO_BUILD_JOBS=2 cargo fmt
+--all -- --check` exit 0; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` exit 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` exit 0 — 2321 passed / 0 failed;
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` exit 0 (100 doc
+tests: 88 + 12, the D-195 gate); `cargo deny check` exit 0.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 1×P3; the reviewer reassembled every `///` block across
+line wraps to byte-check the sentence at all six sites, verified the
+comment-only diff, both oracles, the scan_start class claims against
+scan.rs/session_paths.rs, the out-of-scope boundary, the empty test
+diff and the commit message; report `.opencode/review-r1.md`).
+Disposition: P3-1 TAKEN (verified against the parent blob by the
+executor's own per-block accounting — D-424's ten match exactly ten
+raw lines, the remaining eight are the D-397-swept lines) — the
+oracle paragraph's provenance parenthetical was a false
+decomposition (it read as if the four named groups summed to 18,
+but the instruction/backup loggers are D-424's own ten and the
+variant family block is among the D-397 lines); reworded to the
+verified arithmetic above by the same amend. The post-review amend
+re-ran the full check chain on the final tree (all five commands,
+exit codes below this entry's checks line still hold; nextest 2321
+passed / 0 failed, doc tests 100).
