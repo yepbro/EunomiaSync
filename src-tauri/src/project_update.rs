@@ -261,11 +261,11 @@ async fn project_update_impl<R: Runtime>(
         None => None,
     };
     // `validate_color` is the only gate a color passes (DB-040; the
-    // §6.2 column has no CHECK). Its error's own Display interpolates
-    // the sent value — caller input that must not ride the envelope
-    // whole — so this refusal states the class and echoes the value
-    // bounded instead (Rule 8; the `activity_list` action-filter
-    // shape).
+    // §6.2 column has no CHECK). Its error has been class-only since
+    // D-358: the Display states the class and never interpolates the
+    // sent value (rule 8). This refusal keeps the validator's class
+    // wording verbatim and echoes the caller's literal bounded
+    // (D-115's device; the `activity_list` action-filter shape).
     let color = match color {
         Some(sent) => Some(validate_color(&sent).map_err(|_| {
             rejected_field(
