@@ -22,6 +22,7 @@
 //! no-op send runs none.
 
 use eunomia_core::hash::build_hash;
+use eunomia_core::project_validators::ProjectFieldError;
 use eunomia_store::action_log::{
     Action, EntityType, Level, LogRecord, Outcome, Visibility, recent,
 };
@@ -700,6 +701,52 @@ fn an_off_palette_color_saves_nothing() {
         "nothing was saved"
     );
     assert_eq!(changed_journal(&database), Vec::new());
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn the_color_refusal_keeps_the_validators_class_wording_verbatim() {
+    // The D-358 cross-layer pin (T-486): the command layer's refusal
+    // wording for an off-palette color — the hard-coded literal handed
+    // to `rejected_field` in project_update.rs — must stay BYTE-EQUAL
+    // to the core validator's class Display (`ProjectFieldError::
+    // UnknownColor`'s `#[error]` string in eunomia-core's
+    // project_validators.rs). D-358's agreement holds only while both
+    // layers say the same words: either layer drifting its wording
+    // alone breaks the equality and reds this test. The observed side
+    // crosses the real mock-IPC path (params["reason"] on the wire,
+    // the assert's actual operand); the oracle side is the core
+    // enum's Display, so the bytes compared are the ones the webview
+    // receives against the core literal.
+    let (temp, app) = project_update_app();
+    let database = database_of(&app);
+    let repo_path = temp.path().join("repo").display().to_string();
+    let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
+    let webview = main_webview(&app);
+
+    let error = invoke_project_update(
+        &webview,
+        &project.id,
+        serde_json::json!("New Name"),
+        serde_json::json!("NEWL"),
+        serde_json::json!("purple"),
+        serde_json::json!("new description"),
+    )
+    .expect_err("an off-palette color must be refused");
+    let reason = error["params"]["reason"]
+        .as_str()
+        .expect("the E_VALIDATION envelope must carry the reason as a string");
+    assert_eq!(
+        reason,
+        ProjectFieldError::UnknownColor.to_string(),
+        "the layers drifted: the command layer's refusal wording \
+         (src-tauri's project_update.rs, params[\"reason\"] on the \
+         wire) must stay byte-equal to eunomia-core's ProjectFieldError\
+         ::UnknownColor Display (the #[error] literal)"
+    );
+
     // Windows teardown rule.
     drop(app);
     drop(temp);

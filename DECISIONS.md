@@ -68188,3 +68188,79 @@ absorb it into the gate above with its own allowlist entry; (3) the
 round-1 review's P3-2 idea — a shared warn-filter helper for the
 eight per-site handlers, worth it only when a message-class change
 forces the first synchronized edit.
+
+### D-427 — T-486: the cross-layer byte-equality pin for the color refusal — the command layer's `params["reason"]` literal and `ProjectFieldError::UnknownColor`'s `#[error]` Display are pinned equal by a mock-IPC test — 2026-12-02
+
+Problem: the claim that `project_update`'s off-palette refusal
+"keeps the validator's class wording verbatim" (D-358's
+"agreed upon by both layers" posture, rule 8's class-only
+diagnostics) was true on the tree — the byte-equality was confirmed
+by the T-454 reviewer's read — but pinned by NO test:
+`an_off_palette_color_saves_nothing` asserts the envelope's `code`,
+`field` and `value` and never reads `params["reason"]`, so either
+layer could drift its wording alone and every check would stay
+green — exactly the drift risk this card exists to close.
+
+The pin: `the_color_refusal_keeps_the_validators_class_wording_verbatim`
+(src-tauri/src/project_update_tests.rs, next to the off-palette
+color test) invokes `project_update` over the real mock-IPC path
+with an off-palette color (`purple`) and asserts `error["params"]
+["reason"]` — the command layer's hard-coded literal handed to
+`rejected_field` (src-tauri/src/project_update.rs:274, carried
+verbatim onto the wire; `bounded_echo` bounds only the `value`
+param) — BYTE-EQUAL to `ProjectFieldError::UnknownColor.to_string()`
+(eunomia-core's project_validators.rs:296, the thiserror `#[error]`
+Display: "the color is not one of the 12 palette colors (DB-040)").
+The compared sides are two independent sources in two crates — the
+wire bytes the webview receives vs. the enum's Display — never a
+variable with itself, and the failure message names both layers
+with both byte strings.
+
+Falsification (rule 4), demonstrated on this tree before the
+commit, each mutation temp-edited → red run → byte-identical
+restore (the mutation file's git diff empty afterwards): dropping
+the ` (DB-040)` suffix from the CORE literal (project_validators.rs)
+reds the test (nextest exit 100); the same drop on the COMMAND
+literal (project_update.rs:274) reds it identically. The diff is
+test-only (+45 lines in project_update_tests.rs) — no production
+code line changed, per the card.
+
+The pin's scope note (the verified inventory, grep over the commit
+tree): TWO production sites carry the sentence — the pinned Rust
+pair above — plus ONE dev-mock copy in the frontend's mock IPC
+(src/ipc/mock/commands.ts:2347, the webview mock's `reason`), which
+is outside this card's zone and stays untouched (a follow-up to pin
+the mock's copy against the same oracle belongs to the frontend
+owner). The remaining copies are TEST oracles and stay: core's own
+Display tests (project_validators.rs:1248, :1422) and
+src-tauri/src/logging.rs:5980/:6002 (the failure-line test's fixture
+and `log.contains` assertion).
+
+CHECKS on the commit tree, gated on the real exit codes (every
+command with CARGO_BUILD_JOBS=2): `cargo fmt --all -- --check`
+exit 0; `cargo clippy --workspace --all-targets -- -D warnings`
+exit 0; `cargo nextest run --no-fail-fast --test-threads=4`
+exit 0 — 2320 passed / 0 failed; `cargo test --doc --workspace`
+exit 0 (100 doc tests: 88 + 12, the D-195 gate); `cargo deny
+check` exit 0. The runs' only tree delta afterwards is this
+entry's own prose, which none of the five tools read.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 1×P3; the reviewer independently re-derived the
+inventory by repo-wide grep (finding additionally the prose hits:
+the doc comment at project_validators.rs:292, the section comment
+at :1197, docs/prototype/index.html:2960 — not runtime copies),
+verified both pin sides and the mechanisms, performed the test
+audit, report `.opencode/review-r1.md`). Disposition:
+
+- P3-1 TAKEN — the pin's comment called the wire value "the
+  expected side" while it is the assert's ACTUAL operand (the
+  oracle is the core Display); reworded to "the observed side …
+  the assert's actual operand; the oracle side is the core enum's
+  Display". Comment-only fix (the test's executable content
+  byte-unchanged); per its nature no runtime pin can redden on it —
+  instead BOTH mutations were re-demonstrated on the fixed tree
+  (core drop and command drop, each nextest exit 100, each
+  byte-identical restore), proving the amended tree still
+  falsifies. The full check chain was re-run green on the amended
+  tree.
