@@ -14,12 +14,26 @@ export type ArchiveProjectPayload = {
   /** The project's origin — a scan-found project's line gains the
    * exclusions clause (PRJ-017). OPTIONAL since T-177/D-360 reading 5:
    * the wire's `projects_list` serves no `added_via` (the
-   * `ProjectColumnEntry` fact), so the matrix header's ask — the
-   * unavailable project's Archive action — cannot state the clause and
-   * omits the member (the seed prop's origin is demo data that must
-   * not leak into a live ask); absent means no clause. The ask's own
-   * origin read (a `project_get` prefill) is the recorded follow-up. */
+   * `ProjectColumnEntry` fact), so a live ask cannot carry it upfront
+   * (the seed prop's origin is demo data that must not leak into a
+   * live ask); absent means the clause waits for the wire read below.
+   * SINCE T-463 the ask reads its own origin: the served id rides
+   * `projectId`, the dialog fetches `project_get` on mount and the
+   * settled answer's `added_via` states (or refutes) the clause. This
+   * member stays for the seed world (the showcase, the spec payloads)
+   * and is the fallback while the read has not spoken. */
   readonly origin?: ProjectOrigin
+  /**
+   * The served project id (T-463) — the address of the ask's own
+   * origin read (`project_get`, D-293's per-entity prefill read,
+   * built for the settings modal whose caller wiring is still a
+   * recorded follow-up — D-304 reading 6). The live ask (the matrix
+   * header's Archive action) always carries it; the seed world omits
+   * it — no id, no read (the demo data never touches the wire),
+   * exactly the header's inert-unfed posture. Absent keeps this
+   * dialog pure-payload.
+   */
+  readonly projectId?: string
 }
 export type ArchiveProjectResult = 'cancel' | 'archive' | 'close'
 </script>
@@ -44,15 +58,40 @@ export type ArchiveProjectResult = 'cancel' | 'archive' | 'close'
 // result maps onto the canonical arms at the same seam: hide(confirm)
 // resolves the owner's 'archive'; cancel/close pass through.
 //
-// The store's archive ACTION is deliberately not wired: this card is
-// the dialog (the ТЗ's acceptance names the gate and the Enter path
-// alone) — the matrix/consumer card that opens this dialog will call
-// the store on its 'archive' result.
-import { computed } from 'vue'
+// THE ORIGIN PREFILL (T-463, the D-360 reading-5 follow-up closed):
+// the payload carries only the address (`projectId`) and the dialog
+// reads its own origin on mount — the FilePreviewDialog posture (the
+// window is mount-on-demand, so one fetch per opening and there is no
+// overlapping-read hazard to token-guard). The clause is additive
+// honesty, never a gate: while the read is in flight the line renders
+// without it (no loading surface — the milliseconds-range contract,
+// FilePreviewDialog's recorded posture), a settled `scan` answer
+// appends it, a `manual` answer leaves the line as it was, and ANY
+// refusal (a §7.10 envelope or a wiring bug alike) simply never shows
+// the clause — this ask owns no error region, the ask stays fully
+// alive (the ТЗ's "отказ — ask работает"; the header's quiet posture,
+// D-360 reading 4). Once the read has SPOKEN its word is final — the
+// settled answer corrects the payload's seed origin (the stored row
+// is the truth; the opener's claim is demo data) and a settled
+// non-member, like a refusal, withdraws a seed clause rather than
+// resurrecting it. A drifted `added_via` literal (outside the §6.2
+// vocabulary) narrows to null — a wire lie must not render as a
+// clause. The settle edits the composed copy IN PLACE (the stable
+// payload below): the line re-renders while the typed-name gate's
+// state — the user's typed text included — stays untouched (the
+// round-1 P1-1 posture). A late answer after the ask closed lands in
+// dead refs and is inert (one read per mount — nothing to guard).
+//
+// The store's archive ACTION is deliberately not wired here: the
+// consumer card landed (T-177/D-360) — the matrix header translates
+// this dialog's 'archive' result through its `header.archive` action
+// into `store.archiveProject`; this window never calls the store.
+import { computed, onMounted, reactive, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ConfirmDialog from '../ui/ConfirmDialog.vue'
 import type { ConfirmPayload, ConfirmResult } from '../ui/ConfirmDialog.vue'
 import type { Dialog } from '../ui/useDialog'
+import { ipc } from '../../ipc'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -68,44 +107,113 @@ const payload = computed((): ArchiveProjectPayload => {
   return value
 })
 
+// --- The origin read (T-463) ---------------------------------------------
+
+/** The §6.2 `added_via` vocabulary (the stored spelling), narrowed —
+ * the settings-facts mapper's honesty rule at ask scale: the clause
+ * reads the member, a drifted literal narrows to null and renders
+ * nothing. */
+const ORIGIN_MEMBERS: readonly ProjectOrigin[] = ['manual', 'scan']
+const narrowOrigin = (raw: string): ProjectOrigin | null =>
+  ORIGIN_MEMBERS.find((member) => member === raw) ?? null
+
+/** The wire's origin, null until the read settles a vocabulary
+ * member (and null forever on a refusal — the clause never renders
+ * from a failed read). */
+const wireOrigin = ref<ProjectOrigin | null>(null)
+
+/** Whether the ask's own read has SPOKEN — settled (member or drift)
+ * or refused. Until then the payload's seed origin rules (the
+ * pre-T-463 behavior); once spoken, the wire's word is final — a
+ * settled `manual`, a drifted literal or a refusal withdraws the
+ * clause, and the seed origin can never resurrect it after the
+ * answer. */
+const wireSpoken = ref(false)
+
+onMounted(() => {
+  const projectId = payload.value.projectId
+  if (projectId === undefined) return
+  void ipc.commands
+    .projectGet(projectId)
+    .then((answer) => {
+      wireSpoken.value = true
+      wireOrigin.value = narrowOrigin(answer.added_via)
+    })
+    .catch(() => {
+      // The ask owns no error region: a refused read — envelope or
+      // wiring bug — leaves the line without the clause and the ask
+      // fully alive (the quiet posture, D-360 reading 4).
+      wireSpoken.value = true
+      wireOrigin.value = null
+    })
+})
+
 /** The explanation line: intro + the scan clause + the way back —
  * composed from catalog keys like the demo composes it (app.js
- * ~3280). */
+ * ~3280). The clause's origin: the payload's seed origin while the
+ * read has not spoken (and when no id rode the payload at all — the
+ * seed world's inert arm), the settled wire answer after that — the
+ * stored truth wins and its "not a member" word is final. */
 const message = computed(() => {
   const intro = t('projects.archive.intro', { name: payload.value.projectName })
-  const scanClause = payload.value.origin === 'scan' ? t('projects.archive.scanSuffix') : ''
+  const origin = wireSpoken.value ? wireOrigin.value : payload.value.origin
+  const scanClause = origin === 'scan' ? t('projects.archive.scanSuffix') : ''
   return intro + scanClause + t('projects.archive.wayBack')
 })
 
-/** The renderer's payload, composed fresh from this dialog's state:
- * the finished catalog copy (the renderer owns none of its own) plus
- * the typed gate's target — the project's name. */
-const confirmPayload = computed((): ConfirmPayload => ({
-  title: t('projects.archive.title'),
-  message: message.value,
-  confirmLabel: t('projects.archive.confirm'),
-  cancelLabel: t('projects.archive.cancel'),
-  tone: 'danger',
-  confirmName: payload.value.projectName,
-  nameLabel: t('projects.archive.inputLabel'),
-}))
+/**
+ * The renderer's payload — ONE stable object for this mount, its
+ * fields updated in place by the watcher below. The stability is the
+ * contract's load-bearing half (the round-1 P1-1): the renderer's
+ * reset watcher keys on the payload IDENTITY ("a fresh question
+ * restarts the gate", ConfirmDialog's recorded semantics), and a
+ * computed here would hand it a fresh object the moment the origin
+ * read lands — wiping a name the user had already typed into the
+ * destructive-action gate and re-disabling the confirm mid-ask. With
+ * the stable object the settling clause edits `message` in place:
+ * the line re-renders (the renderer reads the fields reactively)
+ * while the gate's state — the typed text included — stays exactly
+ * as the user left it.
+ */
+const confirmPayload = reactive({
+  title: '',
+  message: '',
+  confirmLabel: '',
+  cancelLabel: '',
+  tone: 'danger' as const,
+  confirmName: '',
+  nameLabel: '',
+})
+
+watchEffect(() => {
+  confirmPayload.title = t('projects.archive.title')
+  confirmPayload.message = message.value
+  confirmPayload.confirmLabel = t('projects.archive.confirm')
+  confirmPayload.cancelLabel = t('projects.archive.cancel')
+  confirmPayload.tone = 'danger'
+  confirmPayload.confirmName = payload.value.projectName
+  confirmPayload.nameLabel = t('projects.archive.inputLabel')
+})
 
 /**
  * The owner's dialog object viewed as the renderer's Dialog: the
- * getters project the owner state through the composed payload, hide()
+ * getters project the owner state through the stable payload, hide()
  * is the result translation. `show` throws — the OWNER drives show()
- * (T-149); the renderer only reads and hides. A re-show with the
- * identical ArchiveProjectPayload object while staying open produces
- * no reactive signal in the renderer's reset watcher (the composed
- * payload does not recompute) — the D-276 recorded ownerless case;
- * every caller constructs its payload inline.
+ * (T-149); the renderer only reads and hides. The payload's stable
+ * identity means the renderer's reset watcher never fires from this
+ * ask's own composition — not on the origin read's settle (the
+ * P1-1 posture above), and not on a live re-show with a DIFFERENT
+ * owner payload either (the fields update in place instead; the
+ * re-show has no live caller — the owners mount-on-demand, so every
+ * opening is a fresh mount — and the identical-object re-show stays
+ * the D-276 recorded ownerless case).
  */
 const confirmDialog: Dialog<ConfirmPayload, ConfirmResult> = {
   get open() {
     return props.dialog.open
   },
   get payload() {
-    return confirmPayload.value
+    return confirmPayload
   },
   get result(): ConfirmResult | null {
     const result = props.dialog.result

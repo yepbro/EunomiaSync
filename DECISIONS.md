@@ -66356,6 +66356,140 @@ verdict world); P3-2 the mock's finish tick now passes N for both
 members (the production literal spelling; the tests' literals hold
 either way).
 
+### D-408 — T-463: the archive ask reads its own origin — the payload gains the served id, the dialog prefills `added_via` through `project_get` and the PRJ-017 clause states (or refutes) itself — 2026-12-01
+
+The card: T-177/D-360 reading 5's recorded follow-up — the served
+archive ask (the matrix header's unavailable-project Archive action)
+could not state the PRJ-017 exclusions clause, because the wire's
+`projects_list` serves no `added_via` and the payload's `origin` was
+omitted. `project_get` (D-293) carries `added_via`; this card wires
+the ask's own read.
+
+Readings (rule 1, pinned before the code):
+
+1. **The prefill lives in the dialog, not the owner — the
+   FilePreviewDialog posture.** The payload gains the address only
+   (`projectId?: string`; the T-149 contract — identity, not facts),
+   and the dialog fetches on mount. The dialog is mount-on-demand
+   (`v-if` while open), so one fetch per opening and there is no
+   overlapping-read hazard to token-guard (the FilePreviewDialog's
+   recorded reasoning); the header's `startArchive` passes the same
+   served id it already snapshots into `pendingArchiveId`
+   (confirm-what-you-saw — one snapshot, two consumers). An
+   owner-side prefill would need a re-`show` or a reactive payload
+   mutation to land the late answer — both fight the useDialog
+   contract; the self-contained window reads its own facts.
+2. **The clause is additive honesty, never a gate.** While the read
+   is in flight the line renders without the clause (the
+   milliseconds-range contract — no loading surface, the
+   FilePreviewDialog posture); a settled `scan` answer appends it; a
+   `manual` answer leaves the line as it was. The absence of the
+   clause never disables anything — the typed-name gate and the
+   results contract are untouched by the read (the existing
+   dialog-spec battery keeps passing unchanged).
+3. **A refused read is quiet — the ask owns no error region.** ANY
+   rejection (a §7.10 envelope or a wiring bug alike) leaves the
+   line without the clause and the ask fully alive (the ТЗ's
+   "отказ — ask работает"; the header's quiet posture, D-360 reading
+   4). This differs deliberately from the ArchivedProjectsDialog's
+   facts fan-out, which records envelopes into ITS region — that
+   window owns an error region, this confirm ask does not.
+4. **The settled wire answer wins over the payload's seed origin**
+   (`wireOrigin ?? payload.origin`). The stored row is the truth;
+   the opener's claim is demo data the settled answer corrects.
+   While the read has not spoken (or refused, or no id rode the
+   payload — the seed world's inert arm), the payload origin rules,
+   exactly the pre-T-463 behavior.
+5. **A drifted `added_via` literal narrows to null and renders
+   nothing.** The §6.2 vocabulary ('manual' | 'scan') is the clause's
+   own narrow (the settings-facts mapper's honesty rule at ask
+   scale): a wire lie must not render as a clause.
+6. **No new locale key.** The ТЗ's "новый ключ оговорки PRJ-017"
+   resolved to REUSE: `projects.archive.scanSuffix` already exists
+   (landed T-165) with the spec-derived text ("; its path goes to the
+   exclusions list" — the §6.4 archive row's wording) and is pinned
+   by the copy battery. A second key with the same text would be a
+   duplicate carrier (the copy is the catalog's, asserted as rendered
+   behavior); the clause text never changes with this card.
+
+The header's manual-arm pin (T-177's "the served ask cannot state the
+clause") is re-truthed, not deleted: the ask CAN state the clause now,
+so the pin stages an explicitly manual-born row (the fixture rows
+hydrate scan-born — the default was silent before) and drains the
+settled read before asserting; the scan arm gains its own end-to-end
+pin (the served id read, the clause settles in).
+
+Tests: the dialog spec's prefill describe — the reading pin (the
+payload id, once), scan → clause, manual → no clause, refused read →
+no clause AND the gate/results alive (confirm still sends 'archive'),
+drifted literal → no clause, no id → no read (the seed world stays
+off the wire), wire-wins-over-seed; the header spec — the manual-arm
+re-pin (settled world) and the scan-arm end-to-end (the served id is
+read, the clause settles in, cancel drops the arm). The happy paths
+drive the REAL mock backend (rows staged by direct mutation, the §5.7
+posture); spies record the call or refuse/drift one read over the
+facade seam.
+
+Mutation battery (each applied to the implementation, the named pin
+red, the restore verified byte-identical via cmp): M1 the answer
+discarded (`wireOrigin` stays null — "не читать added_via") → reds
+exactly the three clause pins (the dialog scan pin, the wire-wins
+pin, the header scan pin), 3 failed / 79 passed; M2 the composition
+flipped to payload-first (`payload.origin ?? wireOrigin`) → reds
+exactly the wire-wins pin, 1 failed / 81 passed.
+
+Checks: `pnpm run lint` (exit 0; the 3 warnings are MatrixCell.vue's
+pre-existing `vue/require-default-prop` set — T-444's frozen zone),
+`pnpm run format:check`, `pnpm run typecheck` (exit 0 ×3); `pnpm run
+test` — 96 files / 2677 tests green on the first pass, no flakes.
+
+Review round 1 (`deepseek-v4.1-flash`, report
+`.opencode/reviews/t463-r1.md` — VERDICT: approve with fixes; 0×P0,
+1×P1, 0×P2, 3×P3): all four taken.
+
+- P1-1 (the one real bug): the composed renderer payload was a
+  computed — a fresh object every recompute — and the renderer's
+  reset watcher keys on the payload IDENTITY ("a fresh question
+  restarts the gate", ConfirmDialog's recorded semantics), so the
+  settle of a scan answer wiped a name the user had already typed
+  and re-disabled the confirm mid-ask. Fix: the renderer payload is
+  ONE stable `reactive` object for the mount, its fields updated in
+  place by a `watchEffect` — the settling clause edits `message` in
+  place, the line re-renders, the typed-name gate's state (the typed
+  text included) stays untouched. Reading 2 is re-truthed by this
+  paragraph: the gate is untouched by the read BECAUSE the payload
+  identity never churns — the clause settles reactively, not by
+  re-asking. New pin: typing across a deferred read keeps the field,
+  the enabled confirm and the confirmable result. Mutation M3 (the
+  computed payload restored — identity churn): reds exactly the new
+  pin, 1 failed / 22 passed; restore byte-identical.
+- P3-2 taken as code (the stronger arm): a `wireSpoken` flag now
+  separates "the read has not spoken" from "the read spoke and the
+  answer was not a member" — once spoken, the wire's word is FINAL:
+  a settled `manual`, a drifted literal or a refusal withdraws the
+  clause, and the payload's seed origin can never resurrect it.
+  Reading 5's "narrows to null and renders nothing" holds without
+  qualification now. New pin: seed origin `scan` + a drifted spoken
+  answer → the clause is withdrawn (the in-flight seed clause
+  observed first, the withdrawal after the settle). Mutation M4 (the
+  spoken flag dropped from the composition): reds exactly the
+  withdrawal pin, 1 failed / 22 passed; restore byte-identical.
+- P3-1 taken: the two stale comments re-truthed — the "consumer card
+  will call the store" paragraph states the landed wiring (T-177/
+  D-360: the header's `header.archive` → `store.archiveProject`,
+  this window never calls the store), and the `project_get` mention
+  no longer claims the settings modal as a live caller (its caller
+  wiring is D-304 reading 6's recorded follow-up).
+- P3-3 resolved by the P3-2 code: the drift pin's guard is the
+  spoken composition (the withdrawal pin reds under M4), and the
+  old drift pin's comment stays a behavior claim ("a wire lie never
+  renders"), not a narrow-mechanism claim.
+
+The reviewer's own full-suite run had one unrelated 5 s timeout in
+`AddProjectFlow.spec.ts` (a file this commit does not touch; green
+alone on their rerun) — the load-flake class of D-319/D-393; this
+session's full runs were green without it.
+
 ### D-409 — T-462: the run's finish opens the summary — the panel's one run entry gains the MAIN-024 show() gated on the §9.4 phase-4 verdicts, the stale "no window" pins re-trued, and the oracle-forced comment true-up crossed the card's file zone — 2026-12-01
 
 Problem: MAIN-024's "When it finishes, a summary opens" had its

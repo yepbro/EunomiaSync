@@ -1686,21 +1686,27 @@ describe('the D-09 unavailable pair (T-177, D-360)', () => {
     }
   })
 
-  it('Archive… asks through the landed dialog with the served name — no exclusions clause (the wire serves no origin)', async () => {
+  it('Archive… asks through the landed dialog with the served name — a manual-born row states no exclusions clause', async () => {
     const world = await stageProject((row) => {
       row.available = false
       row.unavailableReason = 'missing'
+      // The fixture rows hydrate scan-born; the arm under pin is
+      // explicit (the §5.7 posture).
+      row.addedVia = 'manual'
     })
     const store = useProjectsStore()
     const archive = vi.spyOn(store, 'archiveProject')
     const { wrapper } = mountHeader(BulkHarness, world.id)
 
     await actionButton(wrapper, 'Archive').trigger('click')
+    // The ask reads its own origin now (T-463): drain the settled
+    // `project_get` answer so the pin covers the settled world, not
+    // just the in-flight one.
+    await flushPromises()
     const line = dialogText(wrapper)
     expect(line).toContain(`"${world.name}"`)
-    // Reading 5 (D-360): the served ask cannot state the PRJ-017
-    // clause — the wire's projects_list serves no origin — and the
-    // seed prop's demo origin must not leak in.
+    // A manual-born answer states no PRJ-017 clause (the scan arm);
+    // the seed prop's demo origin never leaks in either way.
     expect(line).not.toContain('exclusions')
     // The typed-name gate targets the SERVED name (the UI-010 gate).
     const confirm = wrapper.find('button[value="confirm"]')
@@ -1717,6 +1723,31 @@ describe('the D-09 unavailable pair (T-177, D-360)', () => {
     expect(wrapper.find('.modal-text').exists()).toBe(false)
     expect(archive).not.toHaveBeenCalled()
     expect(subLine(wrapper)).toBe(headerText('matrix.header.subUnavailable'))
+  })
+
+  it('the served ask reads its own origin — a scan-born row states the PRJ-017 clause once the read settles (T-463)', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.unavailableReason = 'missing'
+      row.addedVia = 'scan'
+    })
+    const read = vi.spyOn(ipc.commands, 'projectGet')
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+
+    await actionButton(wrapper, 'Archive').trigger('click')
+    // The reading pin: the ask reads the SERVED id — the dialog's
+    // origin read rides the payload's address (confirm-what-you-saw's
+    // ask-time snapshot, the pendingArchiveId discipline).
+    await settleUntil(() => read.mock.calls.some((call) => call[0] === world.id))
+    // The settled scan answer states the clause the upfront wire fact
+    // could not (D-360 reading 5's honest gap, closed by the prefill).
+    await settleUntil(() => dialogText(wrapper).includes('exclusions'))
+    expect(dialogText(wrapper)).toContain('its path goes to the exclusions list')
+
+    // Cancel: the arm drops (the ask stays the flow's own dialog).
+    await clickDialogButton(wrapper, 'cancel')
+    await flushPromises()
+    expect(wrapper.find('.modal-text').exists()).toBe(false)
   })
 
   it('the tap-target and focus rules exist at the source (NFR-019, UI-021; the round-1 P3-2 pin)', () => {

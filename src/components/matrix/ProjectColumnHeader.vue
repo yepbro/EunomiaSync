@@ -388,9 +388,14 @@ const startLocate = (): void => {
  * `v-if` at this header's root while open (the BulkConfirmDialog
  * posture — BaseModal is a native top-layer dialog). The ask builds
  * from the SERVED column's name (identity by id); a missing column is
- * the inert arm — the ask does not open. The payload carries no
- * origin: the wire serves none (reading 5), and the seed prop's is
- * demo data (the D-338 reading-8 principle).
+ * the inert arm — the ask does not open. SINCE T-463 the payload also
+ * carries the served id: the wire's `projects_list` still serves no
+ * `added_via` (reading 5's wire fact — and the seed prop's origin
+ * stays demo data, the D-338 reading-8 principle), so the ask cannot
+ * state the PRJ-017 clause upfront; the dialog reads its own origin
+ * through `project_get` (D-293's per-entity read) and the settled
+ * `scan` answer appends the clause (the D-360 reading-5 recorded
+ * follow-up, closed here).
  */
 const archiveAsk = useDialog<ArchiveProjectPayload, ArchiveProjectResult>()
 
@@ -398,7 +403,8 @@ const archiveAsk = useDialog<ArchiveProjectPayload, ArchiveProjectResult>()
  * The arm the open ask stands over — the ask-time id snapshot
  * (confirm-what-you-saw): the confirmed send carries exactly it, even
  * if the prop rebinds while the window is open. A plain variable on
- * purpose (the pendingBulk discipline).
+ * purpose (the pendingBulk discipline). The same snapshot rides the
+ * payload for the dialog's origin read.
  */
 let pendingArchiveId: string | null = null
 
@@ -408,7 +414,7 @@ const startArchive = (): void => {
   const column = servedColumn.value
   if (column === undefined) return
   pendingArchiveId = projectId
-  archiveAsk.show({ projectName: column.name })
+  archiveAsk.show({ projectName: column.name, projectId })
 }
 
 // The ask's answer: 'archive' sends the snapshot; 'cancel'/'close'
