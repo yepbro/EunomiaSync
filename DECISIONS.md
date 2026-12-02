@@ -65812,6 +65812,123 @@ landed; the mutation probe covered the scanner). P3-1 TAKEN (this
 record now carries the mutation log and the checks paragraph). No
 declined findings. Fixes amended into the single task commit.
 
+### D-406 — T-459: D-121's deliberate logging gap closed — `dirty_check_failed`/`dirty_emit_failed` land in the `availability_*` shape with inspect_err wiring on both service paths; the preview facade doc names its `TargetPathNotUtf8` arm — 2026-12-01
+
+Sources: card T-459 (the D-370 follow-up (a): the dirty-service facade
+pair, unblocked when T-418's zone freed); D-121 ("Deliberate logging
+gap" — the pair could not land while a parallel window owned
+`logging.rs`; the failure paths degrade safely without them, at-least-once);
+D-370 (the fresh landing shape — `project_get_failed`, edge + inspect_err
+wiring + line pin + mutation battery); `availability.rs` (the wiring form
+the pair mirrors: the fire-and-forget loop logs, the awaited caller keeps
+its own durable half).
+
+Readings chosen (rule 1): no open ambiguity — the shape was decided by
+D-121's "the `availability_*` shape" and the house pair precedent. Two
+posture decisions taken from the neighbors' records: the CHECK edge
+belongs to the service loop ONLY (the fire-and-forget consumer that
+swallows the failure), not to `recalc_and_emit` itself — the sync
+pipeline's direct await owns its durable half (the class-only
+`DirtyReport.failure` record in `sync_phase4.rs`), so wiring inside the
+pass would double-log the awaited path (the `file_watch_pass_failed`
+posture, quoted in its own doc); and the emit edge sits at the emit arm
+inside `recalc_and_emit` (every caller gets it, as availability does at
+its `if let Err`).
+
+Landing: `src-tauri/src/logging.rs` — `dirty_check_failed` (error level,
+target `eunomia::dirty`, the five-field §7.10 payload: `code`, `params`,
+`os_code`, `os_kind`, `os_message`) and `dirty_emit_failed` (warn — a
+missed UI update, not lost state; the tauri error's Display is the whole
+payload), both in the state-services neighborhood after
+`file_watch_mutation_refresh_degraded`; `src-tauri/src/dirty_recalc.rs` —
+the service loop's swallowed pass failure now goes through
+`.inspect_err(logging::dirty_check_failed)` and the emit arm through
+`event.emit(app).inspect_err(logging::dirty_emit_failed)`; the
+"Logging gap, recorded honestly" paragraph, the panics paragraph's
+closing sentence and `spawn_service`'s doc are trued up to the landed
+truth (rule 11) — the degradation posture itself is unchanged (a failed
+pass records nothing, the next trigger re-runs it). Doc fix (rule 11):
+`project_build_preview_failed` now lists the `TargetPathNotUtf8`
+broken-invariant arm of `sync_phase0::target_path_text` beside the
+snapshot-read classes — the preview impl's answer spells the join through
+that seam (project_build_preview.rs:197), and the neighbor
+`project_target_path_failed` already named it for the same reason.
+
+Tests (the falsifiable half): two line pins in `logging.rs` —
+`the_dirty_check_failure_line_carries_the_code_and_payload` (drives the
+honest `NoDatabase` fallback and a class-only corrupt-cell fallback
+through the real file subscriber; asserts the target, the message ×2,
+`code="E_DB_LOCKED"` ×2, `params={}` ×2, and the full OS-fact set) and
+`the_dirty_emit_failure_line_carries_the_error_display` (a real
+`tauri::Error` vector; asserts WARN level, the message, and the error's
+Display form, target included). Mutation battery (each mutant restored
+byte-identical, cmp-verified): M1 the edge's `params` field dropped →
+the pin initially SURVIVED (both driven vectors carry empty params, so
+the deletion was unobservable — the D-370 round-1 P1 class) → the pin
+now asserts `params={}` twice, the field's presence in the line shape,
+and the re-run mutant is red; M2 the loop's `.inspect_err` wiring
+removed → `cargo clippy -D warnings` red on the lib target
+(dead_code — `pub(crate) fn dirty_check_failed` with no production
+caller, the D-370 M2 guard); M3 the emit arm's `.inspect_err` removed →
+clippy red the same way on `dirty_emit_failed`; M4 `warn!`→`error!`
+escalation in `dirty_emit_failed` → the emit pin red (`WARN` never
+renders). A successful pass logs nothing: structural (the recording
+path carries no tracing call), the family's standing sentence; the
+empty-diff silence is the diff contract's, already pinned in
+`dirty_recalc.rs`.
+
+Checks all exit 0 on the final tree: `CARGO_BUILD_JOBS=2 cargo fmt
+--all -- --check`; `cargo clippy --workspace --all-targets -- -D
+warnings`; `cargo nextest run --no-fail-fast --test-threads=4` (1133
+tests); `cargo test --doc --workspace` (D-195); `cargo deny check`.
+Zone compliance: `project_target_path.rs`, `commands.rs`, `bindings.ts`
+and the other frozen zones untouched — no wire change, no command
+signature change.
+
+Follow-ups for the board: none from this card — D-121's recorded gap
+is closed and D-370's follow-up (a) with it. D-370's follow-up (b)
+(the `project_target_path.rs` module-doc true-up) stays that file's
+owner's (T-460's zone).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, CHANGES REQUESTED —
+0×P0, 1×P1, 0×P2, 4×P3; report
+`.opencode/reviews/t459-r1.md`). DISPOSITIONS:
+
+- _P1-1 TAKEN_ — the trued-up panics-paragraph sentence claimed the
+  loop line makes the two lock-`expect` panics visible; it cannot (a
+  panic there unwinds the awaited future and ends the consumer task —
+  no `Err` ever exists for `.inspect_err` to see), contradicting the
+  paragraph's own first sentence. The sentence now scopes the claim to
+  pass ERRORS (the surfaced join failure and the pass's `Err` classes)
+  and states the in-task-panic boundary explicitly.
+- _P3-1 TAKEN_ — both pins' target assertion strengthened from the
+  `eunomia::dirty` substring to `eunomia::dirty:` (the fmt layer
+  renders the target followed by a colon), killing the same-prefix
+  retarget mutant (`eunomia::dirty_recalc`) that was green before;
+  verified by mutation (both pins red on the mutant, restored
+  byte-identical, cmp).
+- _P3-2 TAKEN_ — the check pin's second vector now drives the
+  production mapper (`build_snapshot_to_app_error` over the corrupt
+  cell's `BuildSnapshotError::Library` arm) instead of a hand-built
+  fallback, so the asserted spelling is the one the pass actually
+  emits (the D-370 drive-the-production-shape posture; the mapper
+  produces the same `LibraryCorrupt` class and message).
+- _P3-3 TAKEN_ — the emit pin asserts the message exactly once;
+  verified by a duplication mutant (a second `warn!` call inside the
+  edge → the pin red on the count; restored byte-identical, cmp).
+- _P3-4 REJECTED (scope)_ — the exactly-once wiring position (loop
+  only, so the awaited path logs once) being guarded against removal
+  but not mislocation matches the D-370 precedent's accepted posture
+  (the reviewer's own classification: a note, not a blocker); a
+  mock-app failing-awaited-pass test is an integration-scale pin for a
+  future task, not this flash card.
+
+Checks re-run green after the fixes (all exit 0): `cargo fmt --all --
+--check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run --no-fail-fast --test-threads=4` (the full
+battery), `cargo test --doc --workspace`, `cargo deny check`. The
+fixes amended into the task's single commit.
+
 ### D-407 — T-448: the mock `syncRun` streams the `sync://progress` mirror — D-202's honest boundary retired, the arrival shape carried by the live-window yield, and the frozen consumer docs left stale for their owner — 2026-12-01
 
 Problem: D-202's recorded mock-side boundary — `mockEvents.syncProgress`

@@ -1928,7 +1928,11 @@ pub(crate) fn project_update_failed(error: &AppError) {
 /// ([`crate::dirty_recalc::build_snapshot_to_app_error`]'s arms —
 /// the shared SQLite base classifier for `Sql`, the D-037 fallback
 /// for a corrupt vocabulary cell, class-only text, SEC-008's rule:
-/// stored library text never reaches the log line). A successful
+/// stored library text never reaches the log line) and of the
+/// answer's target-path TEXT spelling — the `TargetPathNotUtf8`
+/// broken-invariant arm of [`crate::sync_phase0::target_path_text`]
+/// (the §9.4 phase-1-step-2 join the answer carries, spelled by the
+/// same single TEXT seam the sync's run rows record). A successful
 /// read is never journaled and logs nothing (reading is not an event
 /// — the `activity_list` rationale); the answer's text is content,
 /// not a diagnostic, and never rides a log line either.
@@ -2807,6 +2811,59 @@ pub(crate) fn file_watch_mutation_refresh_degraded(error: &AppError) {
         "the watch refresh after the project mutation degraded; the \
          committed state stands and the next watch anchor re-derives \
          the set"
+    );
+}
+
+/// The dirty recalculation service's pass FAILED (T-459, closing
+/// D-121's recorded logging follow-up, §10's every-error rule at the
+/// fire-and-forget trigger that has no caller to return to — the
+/// service loop): the pass recorded nothing into the diff cache and
+/// the next trigger re-runs it (at-least-once), so the state is never
+/// lost, only late. The payload is the error's own §7.10 vocabulary —
+/// the code literal, its interpolation params, the OS facts — in the
+/// `availability_check_failed` shape. The reachable answers are the
+/// pass's own read failures: the snapshot read's classified store
+/// errors ([`crate::dirty_recalc::build_snapshot_to_app_error`]'s
+/// arms — the shared SQLite base classifier, the corrupt-vocabulary
+/// D-037 fallbacks, class-only text, SEC-008's rule: stored library
+/// text never reaches the log line), the project-list read's SQL
+/// classes, the executor's busy-exhaustion class, and the
+/// blocking-join fallbacks (OperationPanicked/OperationCancelled/
+/// OperationFailed — a panicked chunk's own message rides `os_message`).
+/// The `managed_db` refusals have no loop-side path today — a pass
+/// only runs over a managed database (the session tail's contract,
+/// D-186) — and an AWAITED pass failure is deliberately NOT logged
+/// here: the sync pipeline's direct await owns its durable half (the
+/// class-only `DirtyReport.failure` record and the run's own failure
+/// lines), the `file_watch_pass_failed` posture. A *successful* pass
+/// logs nothing — an empty diff is silent by contract (the diff
+/// contract in `dirty_recalc.rs`).
+pub(crate) fn dirty_check_failed(error: &AppError) {
+    tracing::error!(
+        target: "eunomia::dirty",
+        code = error.code.as_str(),
+        params = ?error.params,
+        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
+        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+        "the dirty recalculation pass failed; nothing was recorded and the next trigger retries"
+    );
+}
+
+/// Emitting the `state://dirty` event failed (T-459, the same
+/// follow-up): the pass itself succeeded — its diff was computed and
+/// is returned to the awaited caller — but the UI update did not
+/// leave the process, and the cache deliberately stays unrecorded so
+/// the next trigger re-detects and re-emits it (at-least-once, the
+/// diff contract in `dirty_recalc.rs`). `warn`, not `error`, for
+/// exactly the `availability_emit_failed` reason: a missed UI update,
+/// not lost state. The tauri error is the whole payload — it carries
+/// no user paths.
+pub(crate) fn dirty_emit_failed(error: &tauri::Error) {
+    tracing::warn!(
+        target: "eunomia::dirty",
+        error = %error,
+        "emitting the dirty event failed; the cache stays stale and the next pass re-emits"
     );
 }
 
@@ -5919,6 +5976,97 @@ mod tests {
                 && log.contains("os_message=Some(\"no database is running (recovery mode?)\")")
                 && log.contains("os_code=None"),
             "the recovery-mode line carries the fallback code and diagnostic, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn the_dirty_check_failure_line_carries_the_code_and_payload() {
+        // The dirty service's pass-failure edge (T-459, D-121's
+        // recorded follow-up), in the project pin shape: the two
+        // classes this pin drives are the honest no-database fallback
+        // (E_DB_LOCKED with the `NoDatabase` diagnostic) and the
+        // snapshot read's corrupt-cell arm — driven through the
+        // PRODUCTION mapper (`build_snapshot_to_app_error`), so the
+        // asserted spelling is the one the pass actually emits, the
+        // class in `os_kind`, never the stored value (SEC-008); the
+        // classified store errors travel the same one-line shape. A
+        // successful pass logs nothing — an empty diff is silent by
+        // contract, and that half is structural (no tracing call
+        // exists on the recording path).
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let mut no_database = AppError::new(crate::errors::ErrorCode::DbLocked);
+        no_database.details = Some(crate::errors::ErrorDetails {
+            os_code: None,
+            os_kind: Some("NoDatabase".to_owned()),
+            os_message: Some("no database is running (recovery mode?)".to_owned()),
+        });
+        let corrupt_cell = crate::dirty_recalc::build_snapshot_to_app_error(
+            eunomia_store::build_snapshot::BuildSnapshotError::Library(
+                eunomia_store::library::LibraryError::Member {
+                    column: "state",
+                    found: "half-hidden".to_owned(),
+                },
+            ),
+        );
+
+        tracing::subscriber::with_default(subscriber, || {
+            dirty_check_failed(&no_database);
+            dirty_check_failed(&corrupt_cell);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("eunomia::dirty:")
+                && log.matches("the dirty recalculation pass failed").count() == 2
+                && log.matches("code=\"E_DB_LOCKED\"").count() == 2
+                // The params field is part of the line's shape even
+                // where the class carries none (the store/join errors
+                // are class-only, SEC-008): an empty map still renders
+                // `params={}` — the field-deleting mutant must die.
+                && log.matches("params={}").count() == 2
+                && log.contains("os_code=None")
+                && log.contains("os_kind=Some(\"NoDatabase\")")
+                && log.contains("os_message=Some(\"no database is running (recovery mode?)\")")
+                && log.contains("os_kind=Some(\"LibraryCorrupt\")")
+                && log.contains("a stored state cell is outside its vocabulary"),
+            "both driven check-failure shapes carry the message, the code \
+             literal and the full OS-fact set, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn the_dirty_emit_failure_line_carries_the_error_display() {
+        // The emit half's warn (T-459): a refused `state://dirty`
+        // emission is a missed UI update, not lost state — the cache
+        // deliberately stays stale so the next pass re-emits — and
+        // the line is WARN on purpose (an `warn!`→`error!`
+        // escalation renders ` ERROR `, never ` WARN `), with the
+        // tauri error's Display form as the whole payload (no user
+        // paths). The vector is a real `tauri::Error` value; `main`
+        // is the app's real webview label, a fixed test literal.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
+            .expect("building the subscriber must work");
+        let error = tauri::Error::WindowLabelAlreadyExists("main".to_owned());
+
+        tracing::subscriber::with_default(subscriber, || {
+            dirty_emit_failed(&error);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("eunomia::dirty:")
+                && log.contains(" WARN ")
+                && log.matches("emitting the dirty event failed").count() == 1
+                && log.contains("a window with label `main` already exists"),
+            "the degraded line is WARN, exactly once, and carries its message and the \
+             error's Display form, got: {log}"
         );
         drop(temp);
     }

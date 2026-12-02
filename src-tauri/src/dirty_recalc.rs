@@ -91,8 +91,12 @@
 //! reasoned broken-invariant `expect`s below (both mark this module's
 //! own composition bugs, not data conditions); a panic elsewhere in
 //! the pass surfaces as the blocking-join error the service
-//! swallows. The facade lines that would make both failures visible
-//! in the log are the recorded follow-up (below).
+//! swallows. The service loop's log line
+//! ([`logging::dirty_check_failed`], T-459) is what makes a swallowed
+//! pass *error* — the surfaced join failure and the pass's own `Err`
+//! classes alike — visible in the file log; an in-task panic still
+//! ends the consumer task, as above, and no `Err` ever exists for
+//! the line to carry.
 //!
 //! **The bus is the coalescing debounce.** [`DirtyState::new`] hands
 //! out one `tauri::async_runtime` mpsc channel of capacity **1**:
@@ -129,14 +133,18 @@
 //! integration test) and is the recorded follow-up (D-267): its one
 //! stop line waits for the file to leave its frozen zone.
 //!
-//! **Logging gap, recorded honestly:** this window's parallel task
-//! owns `logging.rs`, so the facade lines this service deserves (a
-//! `dirty_check_failed`/`dirty_emit_failed` pair in the
-//! `availability_*` shape) cannot be added here; the failure paths
-//! degrade safely without them — a failed pass records nothing, and
-//! the next trigger re-runs it (the at-least-once contract). The
-//! follow-up belongs to the first task allowed to edit `logging.rs`
-//! and is recorded in DECISIONS.md.
+//! **Failures are visible in the log (T-459, D-121's recorded
+//! follow-up closed):** the `logging.rs` facade pair this service
+//! once lacked now exists — the service loop's swallowed pass
+//! failure logs through [`logging::dirty_check_failed`], and a
+//! refused emit logs through [`logging::dirty_emit_failed`]. The
+//! awaited sync caller keeps its own durable half (the class-only
+//! `DirtyReport.failure` record in `sync_phase4.rs`), so the check
+//! edge carries the fire-and-forget loop's failures only — every
+//! class the caller OBSERVES is logged exactly once. The degradation
+//! posture is unchanged: a failed pass records nothing, and the next
+//! trigger re-runs it (the at-least-once contract) — the lines are
+//! its durable half, not a behavior change.
 //!
 //! **Recovery mode** (no database, the T-024 state) answers the
 //! honest `NoDatabase` error through the same
@@ -165,6 +173,7 @@ use eunomia_store::projects::ListScope;
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
 use crate::errors::{AppError, d037_fallback};
+use crate::logging;
 
 /// DB-022's window: a committed transaction's recalculation runs no
 /// sooner than this after the commit that triggered it, and triggers
@@ -554,15 +563,16 @@ pub(crate) async fn recalc_and_emit<R: Runtime>(
         let event = DirtyEvent {
             changes: changes.clone(),
         };
-        if let Err(_error) = event.emit(app) {
+        if event
+            .emit(app)
+            .inspect_err(logging::dirty_emit_failed)
+            .is_err()
+        {
             // Deliberately NOT recording the verdicts: the cache stays
             // stale so the next trigger re-detects and re-emits this
             // diff (the module docs' at-least-once contract). The
             // recalculation itself succeeded — the failure is the UI
             // plumbing's, so the changes still go back to the caller.
-            // The `warn` facade line belongs to the logging follow-up
-            // recorded in the module docs (the parallel window owns
-            // `logging.rs`).
             return Ok(changes);
         }
     }
@@ -580,7 +590,7 @@ pub(crate) async fn recalc_and_emit<R: Runtime>(
 /// [`recalc_and_emit`], repeat. A failed pass is counted and
 /// swallowed — there is no caller to return to, the cache recorded
 /// nothing, and the next trigger re-runs it (at-least-once); the
-/// `error` facade line is the same recorded follow-up.
+/// failure logs through [`logging::dirty_check_failed`].
 ///
 /// The startup trigger is sent **before** the spawn, so it can never
 /// race the task's first `recv`: the capacity-1 bus holds it. A
@@ -663,7 +673,9 @@ pub(crate) fn spawn_service_with_window<R: Runtime>(
                     Trigger::Commit | Trigger::Immediate => {}
                 }
             }
-            let _ = recalc_and_emit(&app).await;
+            let _ = recalc_and_emit(&app)
+                .await
+                .inspect_err(logging::dirty_check_failed);
             app.state::<DirtyState>().note_pass();
         }
         // The stop's ack is answered LAST (T-342): the loop only ends
