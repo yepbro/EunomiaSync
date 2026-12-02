@@ -11,7 +11,7 @@
     },
     "outcomeNote": {
       "success": "Every active project was written or left unchanged.",
-      "partial": "Last attempt: partial — skips and failures do not stop the run (D-09, §9.4).",
+      "partial": "Last attempt: partial — skips and failures do not stop the run.",
       "failed": "No project was written or left unchanged — each project's reason is in the table.",
       "aborted": "The run was stopped before it finished; each project keeps its recorded outcome.",
       "interrupted": "The app exited during the run and the attempt was recovered — run the sync again to finish it."

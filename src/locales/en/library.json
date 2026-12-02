@@ -120,8 +120,8 @@
       "titleAddUnder": "Add sub-section under {name}",
       "titleRename": "Rename section",
       "nameLabel": "Section name",
-      "hint": "Name: 1–200 characters, one line (§6.9).",
-      "errName": "Name is required — 1–200 characters, one line (§6.9).",
+      "hint": "Name: 1–200 characters, one line.",
+      "errName": "Name is required — 1–200 characters, one line.",
       "cancel": "Cancel",
       "save": "Save"
     },

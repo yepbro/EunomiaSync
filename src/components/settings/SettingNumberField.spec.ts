@@ -154,7 +154,7 @@ describe.each([
     expect(errors).toHaveLength(1)
     // The composed sentence: the visible label and the range ends (an
     // independent literal — the demo's runtime composition).
-    expect(errors[0]?.text()).toBe(`${label}: an integer from ${range.min} to ${range.max} (§6.5).`)
+    expect(errors[0]?.text()).toBe(`${label}: an integer from ${range.min} to ${range.max}.`)
     expect(input(wrapper).attributes('aria-invalid')).toBe('true')
   })
 

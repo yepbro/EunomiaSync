@@ -3,7 +3,7 @@
     "addSection": "Add top-level section",
     "header": {
       "titleOk": "{project} — last successful sync: {stamp}",
-      "titleExternal": "{project} — target file changed outside the app (see 5.7). Last successful sync: {stamp}",
+      "titleExternal": "{project} — target file changed outside the app. Last successful sync: {stamp}",
       "titleUnavailable": "{project} — folder unavailable (moved or drive disconnected). Last successful sync: {stamp}",
       "titleDeleted": "{project} — target file {file} not found. Last successful sync: {stamp}",
       "titleDeletedNoFile": "{project} — the target file was not found. Last successful sync: {stamp}",

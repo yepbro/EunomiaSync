@@ -66828,6 +66828,34 @@ honest-answer posture remains the documented guarantee.
 
 ### D-413 — CI 46822674092: the e2e geometry spec's scroll premise died with T-444's served-tree adoption — set S fits the grid at every viewport, so the spec rides a second, M-world server — 2026-12-02
 
+### D-414 — T-474's locale-artifact oracle: the reusable scan that keeps spec references out of the user-facing locale strings — 2026-12-02
+
+**The class.** Production locale strings (the `src/locales` JSON
+catalogs — the base `en.json` and everything under `en/`) are
+user-visible text: spec artifacts — decision ids (`D-09`) and
+section references (`§6.5`, `see 5.7`) — do not belong in them. The
+DEV gallery's `dev.json` is exempt (its whole surface is DEV-gated).
+
+**The oracle** (the process record, for future cleanup cards):
+
+- ID-forms (catches bare ids, comma-lists and ranges inside one
+  parenthesis):
+  `grep -rEno '\([^()]*(D-[0-9]+|[A-Z]{2,5}-[0-9]{3})[^()]*\)' src/locales --include='*.json' | grep -v dev.json`
+  — expected count 0.
+- Section references (the regex above does not catch them — plain
+  `§x.y` carries no id):
+  `grep -rn '(§\|(see ' src/locales --include='*.json' | grep -v dev.json`
+  — expected count 0.
+
+**The T-474 baseline** (2026-12-02, at the cleanup commit): before —
+1 ID-form (`sync.json` partial line, `(D-09, §9.4)`) and 5
+section-ref lines — 4 `§`-refs and one `(see …)` (`settings.json`
+×2, `library.json` ×2, `matrix.json` ×1); after — 0 and 0. Pins
+asserting the changed strings were updated with the texts
+(AppSettingsDialog, SettingNumberField, ProjectColumnHeader,
+HeadingDialog specs); spec code comments citing spec sections are
+documentation, not rendered strings — out of the class.
+
 ### D-415 — CI 46822674092: the T-466 window test's green control handed the anchor a raw fixture spelling — the D-378 class on the rename→verify window, with the symlinked TMPDIR as the Linux-runnable oracle for the platform leg — 2026-12-02
 
 Sources: CI run 46822674092 (branch `cifix-46822674092` off main 46d9cc4;

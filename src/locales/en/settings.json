@@ -32,7 +32,7 @@
     "checkUpdates": "Check for updates",
     "diagnosticsTitle": "Diagnostics",
     "diagnosticsRun": "Run integrity check",
-    "diagnosticsRunHint": "Checks the database invariants now (§6.3). Violations are written to the journal at the error level — nothing is repaired automatically.",
+    "diagnosticsRunHint": "Checks the database invariants now. Violations are written to the journal at the error level — nothing is repaired automatically.",
     "diagnosticsIdle": "The check has not run yet in this window.",
     "diagnosticsHealthy": "No invariant violations found.",
     "diagnosticsRecordsTitle": "Diagnostic journal",
@@ -75,7 +75,7 @@
     "statusLine": "Settings are applied immediately — there is no Save button.",
     "loading": "Loading settings…",
     "error": {
-      "numberRange": "{label}: an integer from {min} to {max} (§6.5).",
+      "numberRange": "{label}: an integer from {min} to {max}.",
       "exclusionEmpty": "Enter a folder name — empty or whitespace-only names are not allowed.",
       "exclusionDuplicate": "\"{name}\" is already in the excluded list.",
       "diagnosticsCheckContext": "The invariant check could not run.",

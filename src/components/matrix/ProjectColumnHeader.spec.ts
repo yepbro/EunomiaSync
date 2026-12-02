@@ -1334,7 +1334,7 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     expect(subLine(wrapper)).toBe(headerText('matrix.header.subExternal'))
     expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
     expect(wrapper.find('.c-proj').attributes('title')).toBe(
-      `${world.name} — target file changed outside the app (see 5.7). Last successful sync: ${formatDateTime(SYNCED_AT)}`,
+      `${world.name} — target file changed outside the app. Last successful sync: ${formatDateTime(SYNCED_AT)}`,
     )
   })
 

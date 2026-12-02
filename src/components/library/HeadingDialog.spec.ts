@@ -228,7 +228,7 @@ describe('HeadingDialog — the §6.9 save-time name gate (D-341 reading 7)', ()
       // The inline field error (the demo's single message), the
       // window stands, the wire untouched.
       expect(nameErrorParagraph(wrapper).text()).toBe(
-        'Name is required — 1–200 characters, one line (§6.9).',
+        'Name is required — 1–200 characters, one line.',
       )
       expect(nameInput(wrapper).attributes('aria-invalid')).toBe('true')
       expect(wrapper.find('h2').exists()).toBe(true)
