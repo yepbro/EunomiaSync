@@ -89,7 +89,8 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
  *  T-184's column bulk pair, D-324; T-182's row hide/restore pair,
  *  D-334; T-196's heading delete, D-341; T-197's heading level
  *  commands; T-188's custom-text clear, D-355; T-177's header D-09
- *  pair, D-360; T-198's rows' drag move pair, D-398) — live sends, no
+ *  pair, D-360; T-198's rows' drag move pair, D-398; T-478's header
+ *  preview seam, D-384's recorded follow-up) — live sends, no
  *  longer stubs; the loudness walk skips them. The keys are
  *  SECTION-SCOPED (`section.action`): action names are NOT unique
  *  across sections since T-198 — `move` names header.move's column
@@ -102,6 +103,8 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
  *  wired, it throws only outside the dialogs provider. `openEditor`
  *  stays IN the walk for the same reason (T-187 — the same dialogs
  *  provider posture; its wiring pins live in the T-187 describe).
+ *  `previewFile` joins them (T-478 — the same dialogs provider
+ *  posture; its seam pins live in the header's preview describe).
  */
 const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'cell.assignVariant',

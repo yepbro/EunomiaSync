@@ -93,9 +93,10 @@ const project = (): Project => ({
 })
 
 /** The bulk-flow harness: the App.vue posture — the ONE actions owner,
- *  the ONE ui owner and the ONE app-dialogs owner provided (T-359: the
- *  preview entry requires the registry too — a carried id without it
- *  is the loud wiring bug), the header mounted with the served id, and
+ *  the ONE ui owner and the ONE app-dialogs owner provided (the
+ *  registry owner rides the actions factory's input since T-478 — the
+ *  missing-owner throw lives at the preview CALL, not at the mount),
+ *  the header mounted with the served id, and
  *  the registry's render point below the header (App.vue's stack
  *  markup). The ui is exposed for the search/show-hidden arms, the
  *  dialogs owner for the preview-entry assertions. */
@@ -109,7 +110,7 @@ const BulkHarness = defineComponent({
     const ui = useMatrixUi()
     const dialogs = useDialogs<AppDialogs>(appDialogComponents)
     const openDialogs = dialogs.current
-    provide(matrixActionsKey, createMatrixActions())
+    provide(matrixActionsKey, createMatrixActions(dialogs))
     provide(matrixUiKey, ui)
     provide(appDialogsKey, dialogs)
     expose({ ui, dialogs })
@@ -811,9 +812,56 @@ describe('the file-preview entry points (T-359, MAIN-033, UI-002, D-203)', () =>
     expect(dialogs?.current.value).toEqual([])
   })
 
-  it('a carried id without the app-dialogs provider throws at mount (the wiring is loud)', () => {
-    // The full matrix wiring minus the registry — the preview entry's
-    // own provider requirement (the bulk arm's loudness rule, T-359).
+  it('the preview rides the actions seam — the provider’s arm is the one call (T-478)', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const projectId = projectIdOf()
+    // The seam harness: the actions factory receives a registry
+    // recorder — the header's call must LAND in it (the direct-call
+    // mutation cannot: without the app-dialogs provider the header's
+    // old path throws, and this pin reddens).
+    const opened: Array<{ kind: string; payload: unknown }> = []
+    const SeamHarness = defineComponent({
+      components: { ProjectColumnHeader },
+      props: {
+        project: { type: Object, required: true },
+        projectId: { type: String, default: undefined },
+      },
+      setup() {
+        provide(
+          matrixActionsKey,
+          createMatrixActions({
+            open: (kind: keyof AppDialogs, payload: unknown) => {
+              opened.push({ kind, payload })
+              return Promise.resolve(undefined as never)
+            },
+          }),
+        )
+        provide(matrixUiKey, useMatrixUi())
+        return {}
+      },
+      template: '<div><ProjectColumnHeader :project="project" :project-id="projectId" /></div>',
+    })
+    const wrapper = track(
+      mount(SeamHarness, {
+        props: { project: project(), projectId },
+        global: { plugins: [i18n] },
+        attachTo: document.body,
+      }),
+    )
+
+    await wrapper.get('.proj-preview').trigger('click')
+    await flushPromises()
+
+    expect(opened).toEqual([{ kind: 'projects.preview', payload: { projectId } }])
+  })
+
+  it('a carried id without the app-dialogs provider: the mount survives, the preview call throws at the seam (the loudness moved into the action, T-478)', async () => {
+    // The full matrix wiring minus the registry — the registry owner
+    // moved INTO the actions factory's input (T-478): the header
+    // mounts, and the loudness fires at the CALL through the seam.
     resetMockState(TINY_PROFILE)
     const FullMinusDialogs = defineComponent({
       components: { ProjectColumnHeader },
@@ -829,12 +877,32 @@ describe('the file-preview entry points (T-359, MAIN-033, UI-002, D-203)', () =>
       template: '<div><ProjectColumnHeader :project="project" :project-id="projectId" /></div>',
     })
     setActivePinia(createPinia())
-    expect(() =>
-      mount(FullMinusDialogs, {
-        props: { project: project(), projectId: 'project-1' },
-        global: { plugins: [i18n] },
-      }),
-    ).toThrow('outside the App-level dialog provider')
+    const handled: string[] = []
+    const wrapper = mount(FullMinusDialogs, {
+      props: { project: project(), projectId: 'project-1' },
+      global: {
+        plugins: [i18n],
+        config: {
+          errorHandler(err: unknown) {
+            handled.push(String(err))
+          },
+        },
+      },
+      attachTo: document.body,
+    })
+    try {
+      // The loudness moved into the action (T-478): the click's
+      // handler throws THROUGH the seam — the app's collector is what
+      // sees it (the unfed test's own posture).
+      await wrapper.get('.proj-preview').trigger('click')
+      await flushPromises()
+      expect(
+        handled.some((line) => line.includes('MatrixActions.header.previewFile')),
+        `the preview call must throw through the seam; got: ${handled.join(' | ')}`,
+      ).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
   })
 })
 
@@ -879,11 +947,13 @@ const DragHarness = defineComponent({
     targetId: { type: String, default: undefined },
   },
   setup() {
-    provide(matrixActionsKey, createMatrixActions())
+    // The registry owner rides the actions factory's input (T-478):
+    // one owner, passed to the factory AND provided — the drag tests
+    // never drive the preview arm, but the posture matches App.vue's.
+    const dialogs = useDialogs<AppDialogs>(appDialogComponents)
+    provide(matrixActionsKey, createMatrixActions(dialogs))
     provide(matrixUiKey, useMatrixUi())
-    // The App.vue posture (T-359): a carried id requires the app
-    // dialogs registry too — the preview entry's provider.
-    provide(appDialogsKey, useDialogs<AppDialogs>(appDialogComponents))
+    provide(appDialogsKey, dialogs)
     return {}
   },
   template:

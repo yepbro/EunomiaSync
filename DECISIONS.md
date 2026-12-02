@@ -55741,10 +55741,21 @@ variantId|null)` call — one transaction (§7.4's AC; S6's "Success:
     the variant choices carry `{ id: string | null; name: string }`
     where `id === null` IS the main row (the wire's own selector — the
     `isMain` flag becomes the null discriminant, one field for one
+    `isMain` flag becomes the null discriminant, one field for one
     fact); the checkbox values and the radio values are the ids. The DEV
     showcase maps the seed projects into the option shape (the demo's
     display identity, documented at the mapping — the seed world never
-    sends).
+    sends). [Widened by T-450: the options also carry the availability
+    fact — `BulkProjectOption.unavailable` — the dialog's marking
+    explains row-bulk's unavailable law; the ONE derivation is
+    `row-bulk.ts`'s exported `columnAvailable`, consumed by both the
+    payload build and the apply-time plan. The option TYPE is the
+    named `BulkProjectOption` export since the same commit.]
+    fact — `BulkProjectOption.unavailable` — the dialog's marking
+    explains row-bulk's unavailable law; the ONE derivation is
+    `row-bulk.ts`'s exported `columnAvailable`, consumed by both the
+    payload build and the apply-time plan. The option TYPE is the
+    named `BulkProjectOption` export since the same commit.]
 
 Scope line: the column menu's pair is T-184's (landed); the row-level
 `row.assignToProjects` stub stays a stub — its first caller is not this
@@ -62803,10 +62814,10 @@ Readings chosen (before implementation, rule 1):
 - **Both entry points live exactly when the served id is carried**
   (the T-184 family posture): unfed, the icon click and the menu item
   close the menu and write nothing (the demo grid is seed-fed until
-  the T-212 conversion). A carried id REQUIRES the app-dialogs
-  provider — `useAppDialogs()` throws at mount without it (the bulk
-  arm's loudness rule extended to the registry seam; the existing
-  bulk/drag harnesses gained the provider, the App.vue posture).
+  the T-212 conversion). [Amended by T-478: the app-dialogs provider
+  is no longer a MOUNT requirement of the header — the registry
+  owner moved into the actions factory's input, and the loudness
+  fires at the CALL through the seam.]
 - **The header calls `useAppDialogs()` directly**, not through the
   matrix actions' `MatrixDialogOpener`: `stores/matrix/**` is a
   frozen zone this window (T-428's neighborhood). The actions'
@@ -62818,7 +62829,12 @@ Readings chosen (before implementation, rule 1):
   now serves. Follow-up card: re-route the header's entry through
   `actions.header.previewFile` (and retire the stub's loudness pin
   with the wiring) when the freeze lifts — the observable behavior
-  is identical today.
+  is identical today. [Closed by T-478: the re-route landed (the
+  header holds no registry; the opener rides the factory's `dialogs`
+  param), and the walk entry deliberately STAYS in the loudness walk
+  — the no-provider throw carries the same path prefix, the
+  openCustomEditor posture — deviating from this reading's "retire
+  the pin with the wiring".]
 - **The warnings show** (MarkdownPreview's default): the build text
   is composed from the library's user-authored variant texts, so a
   D-15 warning is reader-adjacent fact — the editor Preview tab's

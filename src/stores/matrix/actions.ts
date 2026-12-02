@@ -17,7 +17,8 @@
 // (`openCustomEditor`/`clearCustomText`) with T-188 (D-355), the
 // header's D-09 pair (`locate`/`archive`) with T-177 (D-360), the
 // header's column-order pair (`move`/`moveTo`) with T-179 (D-366),
-// the row's editor entry (`row.openEditor`) with T-187, and the
+// the header's preview entry (`header.previewFile`) with T-478, the
+// row's editor entry (`row.openEditor`) with T-187, and the
 // rows' drag move pair (`row.move`/`heading.move` — `items_move`
 // behind both) with T-198 (D-398).
 // The throw is the contract — a call that reaches a stub is a wiring
@@ -342,8 +343,9 @@ function stub(action: string): never {
  * `project_archive` send, and the header's column-order pair (T-179)
  * composes the complete active list and sends `projects_reorder`, and
  * the row's editor entry (T-187) opens the `library.editor` dialog's
- * instruction mode; the rest are still unwired shapes whose behavior
- * cards own them (see the module notes).
+ * instruction mode, and the header's preview entry (T-478) opens the
+ * `projects.preview` window over the served id; the remaining unwired
+ * shapes' behavior cards own them (see the module notes).
  */
 export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions {
   return {
@@ -509,7 +511,21 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
     },
     header: {
       openSettings: () => stub('header.openSettings'),
-      previewFile: () => stub('header.previewFile'),
+      // The file-preview seam lands (T-478, MAIN-033): the window is
+      // the app registry's 'projects.preview' over the served id — the
+      // id is the payload's whole fact (the window reads its own
+      // preview, the self-contained posture). The opener arrives
+      // through the factory's dialogs param (App.vue's own registry
+      // owner); a call reaching the action without it throws — the
+      // loudness rule, never an inert click. Fire-and-forget: the
+      // window resolves itself on close, a refusal never leaves the
+      // call site (the fetch happens inside the window).
+      previewFile: (projectId) => {
+        if (dialogs === undefined) {
+          throw new Error('MatrixActions.header.previewFile outside the app dialogs provider')
+        }
+        void dialogs.open('projects.preview', { projectId })
+      },
       // The column bulk pair (T-184, D-324 readings 2 and 5): the
       // caller derives the affected ids (the visible, custom-free set
       // — MAIN-007), the action sends `assignments_bulk` for ONE

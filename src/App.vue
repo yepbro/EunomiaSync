@@ -446,7 +446,8 @@ const {
  *  the grid's select-all speaks for the visible window). */
 const selectedCount = computed(() => matrixUi.selectedRowIds.value.size)
 /** The ONE actions owner (T-153) — carrying the dialogs owner so the
- *  cell's custom-editor entry (T-188) opens the app-level window. */
+ *  cell's custom-editor entry (T-188) and the header's preview entry
+ *  (T-478) open the app-level windows. */
 provide(matrixActionsKey, createMatrixActions(dialogs))
 
 /** The tracked projects (the filter options; the columns per seed). */

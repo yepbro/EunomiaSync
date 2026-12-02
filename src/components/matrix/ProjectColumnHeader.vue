@@ -30,7 +30,8 @@
 // the ONE MatrixActions object — the send's ids are the confirmed
 // snapshot. Custom cells (replace or extend) enter NO arm (MAIN-007);
 // the outcome is fire-and-forget (the family's quiet posture, D-314
-// P2-5). "Preview file…" routes through the app dialogs (T-359) —
+// P2-5). "Preview file…" rides the actions seam (T-359, the seam
+// landed T-478) —
 // the read window both entry points share.
 // THE COLUMN ORDER (T-179, PRJ-019/020, D-366): the "Move left /
 // Move right" menu pair routes to `header.move`, and the header cell
@@ -109,7 +110,6 @@ import { injectMatrixActions } from '../../stores/matrix/actions'
 import { matrixUiKey } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
-import { useAppDialogs } from '../ui/app-dialogs'
 import { useDialog } from '../ui/useDialog'
 import { formatDayMonthTime } from '../../date'
 import { isProjectColor } from '../../lib/project-colors'
@@ -162,27 +162,22 @@ if (props.projectId !== undefined && providedUi === undefined) {
 }
 const actions = props.projectId === undefined ? undefined : injectMatrixActions()
 
-// --- The file-preview window seam (T-359, MAIN-033): both entry
-// --- points (the icon, the menu's first item) open the ONE app-level
-// --- 'projects.preview' window over the served id.
-// Live exactly when the served id is carried, like the actions lookup
-// above: `useAppDialogs()` throws outside the App-level provider, so
-// a carried id without it is loud at mount (the bulk arm's wiring
-// rule — never half-inert); bare mounts (no id — the showcases, the
-// specs) run without the provider and stay inert.
-const dialogs = props.projectId === undefined ? undefined : useAppDialogs()
+// --- The file-preview window seam (T-359, MAIN-033; the actions seam
+// --- lands T-478): both entry points (the icon, the menu's first
+// --- item) call the ONE actions arm — the provider's registry owns
+// --- the 'projects.preview' window over the served id.
 
 /**
  * The preview arm: the window is the registry's (App.vue renders the
  * stack); the id is the payload's whole fact — the window reads its
- * own preview (the self-contained posture). The promise is
- * unconsumed: the window resolves itself on close, and a refusal
- * never leaves this call site (the fetch happens inside the window).
+ * own preview (the self-contained posture). The call rides the
+ * actions seam (T-478): the provider's arm holds the registry owner,
+ * the header never touches it directly.
  */
 const startPreview = (): void => {
   const projectId = props.projectId
-  if (projectId === undefined || dialogs === undefined) return
-  void dialogs.open('projects.preview', { projectId })
+  if (projectId === undefined || actions === undefined) return
+  actions.header.previewFile(projectId)
 }
 
 // --- The live column facts (T-176, D-338 reading 1): the served seam
