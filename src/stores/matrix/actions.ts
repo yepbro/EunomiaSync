@@ -40,6 +40,7 @@ import { inject, type InjectionKey } from 'vue'
 import { useLibraryStore, type WriteOutcome } from '../library/store'
 import { useProjectsStore } from '../projects/store'
 import { reorderedActiveIds, type ColumnDropSide } from '../projects/reorder'
+import { fireAndForget } from '../../lib/fire-and-forget'
 import type { MoveTarget } from '../../ipc/contract'
 import type { Dialogs } from '../../components/ui/useDialogs'
 import type { AppDialogs } from '../../components/ui/app-dialogs'
@@ -392,12 +393,14 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
         if (column === undefined) {
           throw new Error('MatrixActions.cell.openCustomEditor: no project column has this id')
         }
-        void dialogs.open('library.editor', {
-          instructionId,
-          projectId,
-          mode: 'custom',
-          projectName: column.name,
-        })
+        fireAndForget(
+          dialogs.open('library.editor', {
+            instructionId,
+            projectId,
+            mode: 'custom',
+            projectName: column.name,
+          }),
+        )
       },
       // The custom text's confirmed deletion (T-188, MAIN-007,
       // D-355 reading 3): assignment_set_custom's clear arm right
@@ -430,7 +433,7 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
         if (dialogs === undefined) {
           throw new Error('MatrixActions.row.openEditor outside the app dialogs provider')
         }
-        void dialogs.open('library.editor', { instructionId, mode: 'instruction' })
+        fireAndForget(dialogs.open('library.editor', { instructionId, mode: 'instruction' }))
       },
       // The row's hide/restore sends (T-182, D-334): instruction_hide
       // and instruction_restore right away — the CONFIRMATION lives at
@@ -524,7 +527,7 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
         if (dialogs === undefined) {
           throw new Error('MatrixActions.header.previewFile outside the app dialogs provider')
         }
-        void dialogs.open('projects.preview', { projectId })
+        fireAndForget(dialogs.open('projects.preview', { projectId }))
       },
       // The column bulk pair (T-184, D-324 readings 2 and 5): the
       // caller derives the affected ids (the visible, custom-free set
@@ -559,7 +562,7 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
           { kind: 'direction', direction },
         )
         if (ids === null) return
-        void store.reorderProjects(ids)
+        fireAndForget(store.reorderProjects(ids))
       },
       moveTo: (projectId, targetProjectId, side) => {
         const store = useProjectsStore()
@@ -569,7 +572,7 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
           { kind: 'to', targetProjectId, side },
         )
         if (ids === null) return
-        void store.reorderProjects(ids)
+        fireAndForget(store.reorderProjects(ids))
       },
       // The D-09 pair (T-177, D-360 readings 3–4): locate is the add
       // flow's mirror at the actions layer — the pick first

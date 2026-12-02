@@ -69181,6 +69181,162 @@ re-ran the full check chain on the final tree (all five commands,
 exit codes below this entry's checks line still hold; nextest 2321
 passed / 0 failed, doc tests 100).
 
+### D-435 — T-493: the unified fire-and-forget seam — every intentionally-unobserved promise rejects through one helper (`fireAndForget`, `src/lib/fire-and-forget.ts`, catch → class-only `console.error`), the bare-`void promise` posture retired — 2026-12-02
+
+Problem: the fire-and-forget postures fragmented (D-402 round-1 P3-4,
+declined there as its own policy follow-up, owner ruling 2026-12-02:
+one helper). Production sites discarded promises with a bare `void` —
+a contract-bug rejection (a mapper throw outside any try) escapes as
+an unhandled rejection: a console-only straggler with no single point
+to volume or evolve. Nine production sites in four files
+(`src/stores/matrix/actions.ts` five — three `dialogs.open`, two
+`reorderProjects`; `src/stores/matrix/collapse-persistence.ts` one —
+`settings.load`; `src/stores/sync/store.ts` one — `load`;
+`src/components/matrix/useBulkAssignFlow.ts` two — `send`). The
+explicit-catch counter-examples diverged too: `useScanFlow`'s
+`scanCancel` swallow is silent, `src/ipc/events.ts` logs under its own
+per-site tags. Review round 1 widened the census: six more .ts sites
+of the same class hid from the card's line-start oracle behind
+mid-line `void`s — `useAddProjectFlow.ts` (two `void guarded(...)` —
+the offer-resolution tails; `attempt` throws on contract drift, and
+`runRestore` awaits `refreshColumns` outside its catch — plus the
+`start: () => void run()` entry) and `useScanFlow`'s three return
+arrows (`start`/`rescan` can reject on the settings read, `commit` on
+the columns read); all six migrated in the same round.
+
+Readings (rule 1 — the design forks resolved before code):
+
+1. **Signature: eager** — `fireAndForget(promise: Promise<unknown>):
+void`; the caller creates the promise (`fireAndForget(load())`),
+   the helper attaches the rejection handler synchronously in the
+   same tick. There is no unhandled-rejection window: Node reports a
+   rejection unhandled only after the current microtask checkpoint
+   drains without a handler, and the handler is on before it. The
+   lazy thunk form (`fireAndForget(() => promise)`) buys nothing for
+   catch-and-log — creation timing is identical (the same
+   synchronous tick) — and would complicate every call site and
+   invite conditional-fire misuse; the eager form makes the
+   `void X()` → `fireAndForget(X())` migration mechanical. The
+   parameter type pins the footgun: passing an uncalled thunk
+   (`fireAndForget(start)`) is a type error.
+2. **Handling: one sync `.catch` → `console.error('a fire-and-forget
+promise rejected', reason)`** — the message is fixed and
+   class-only (rule 8: no site data, no user content, nothing
+   interpolated); the reason rides as the console's structured
+   second argument, never formatted into the message (the events.ts
+   posture). Recorded dependency (round-1 P3-1): the class-only
+   guarantee covers THIS helper's message; the reason's content is
+   the producer's rule-8 responsibility — nothing in the tree
+   enforces producer-side class-only errors, and the helper
+   deliberately passes the reason through verbatim (hiding it would
+   make contract bugs undebuggable). A
+   resolved promise logs nothing. The helper keeps no state, does
+   not rethrow, and adds no UI surface (the region error surfaces
+   are T-434's, out of scope here).
+3. **Placement: `src/lib/fire-and-forget.ts`**, spec co-located.
+   `src/lib/` is the shared frontend utility point (project-colors
+   precedent), imported by components relatively and reachable from
+   stores; the helper is dependency-free plain TS (no Vue import),
+   so stores, composables and components can all use it.
+
+Ruling for new sites (the policy D-402 P3-4 deferred to this entry):
+every fire-and-forget promise in the .ts production layer goes
+through the helper; a bare `void promise` discard there is a review
+finding. The exception class: a site with its OWN failure disposition
+(a site-specific log tag, a `.then` bookkeeping chain, a recorded
+deliberate silence) keeps its explicit `.catch`, justified in the
+site's comment. Scope honesty (round-1 P2-1, the owner scope call):
+this entry's census and ruling cover the .ts layer only — the .vue
+layer still holds ~69 call-form `void promise(...)` sites (several of
+them rejectable store reads, e.g. `SyncPanel.vue`'s `void sync.load()`
+— the D-402 P3-4's own example), and the card oracle's
+`--include=*.ts` is blind to them by construction; migrating that
+layer is a separate sweep follow-up (matrix .vue files are a parallel
+window's zone), recorded as this entry's follow-up — the ruling's
+"every" reads as "every .ts production site" until that sweep lands.
+
+Migration: the nine sites above, plus the round-1 census additions
+(the `useAddProjectFlow` pair of `guarded` tails and its `start`
+entry, the three `useScanFlow` return arrows) — fifteen .ts sites in
+six files, each discard now `fireAndForget(X(...))` (behavior change:
+a contract-bug rejection is now console-logged at the single seam
+instead of straggling). Counter-examples: `useScanFlow.ts`
+`scanCancel` MERGED into the
+helper — its silence was the point of divergence; the site's own
+comment already calls a rejection a wiring bug, and the loud-wiring-
+bug posture wins ("marks nothing" stays true: nothing reaches the
+UI, console diagnostics are developer-facing). `events.ts`
+`stopListening` and the subscription chain KEPT as the exception
+class: `stopListening`'s per-site tag is the recorded round-1 P3-5
+fix (a uniform helper message would let an unsubscribe failure
+masquerade as the subscription one again), and the subscription
+chain's `.then` bookkeeping is not a bare discard.
+
+Oracles, two greps after the migration. The card's line-start oracle
+`grep -rnE "^ *void " src --include=*.ts | grep -v spec`: four lines,
+none a bare promise discard (`violation-catalog.ts`'s `void
+exhaustive` never-guard, the mock's `void acceptRepoRoot` parameter
+reference, `events.ts`'s two explicit-catch sites). The round-1
+call-form census `grep -rnE '(^|[^A-Za-z_$.])void
+[A-Za-z_$][A-Za-z0-9_$.]*\(' src --include=*.ts | grep -v spec`
+(the oracle that actually sees the class — the card's own misses
+mid-line `void`s): exactly one line left, `events.ts:77`'s
+explicit-catch exception; `src/dev/` holds one more
+(`SyncPendingShowcase.vue`) but is `import.meta.env.DEV`-gated — not
+production. The census is .ts-only: the .vue layer is the recorded
+follow-up above. Mutation (re-verified after the round-1 pin fix):
+removing the helper's `.catch` reds the spec — both `console.error`
+spy assertions fail, AND the process-level `unhandledRejection` pin
+fails at its own assertion (Node emits only at the event-loop
+boundary, so the pin crosses one `setTimeout`-0 macrotask turn
+before asserting; microtask drains alone never reach the checkpoint
+and would make the pin theatre — the round-1 P2-2 defect, fixed).
+
+CHECKS on the pre-commit tree: `pnpm lint` exit 0 (3 pre-existing
+`MatrixCell.vue` prop warnings, no errors — T-433's zone);
+`pnpm format:check` exit 0; `pnpm typecheck` exit 0; `pnpm test`
+exit 0 — 98 files, 2739 passed / 0 failed. Mutation probe (the
+helper's catch detached, rule 4): `vitest run
+src/lib/fire-and-forget.spec.ts` exit 1 — 3 of 4 tests red, the pin
+among them at its `not.toHaveBeenCalled` assertion (the probe
+observed the emission); restored, exit 0 again.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, REQUEST_CHANGES —
+0×P0, 1×P1, 2×P2, 1×P3; report `.opencode/review-r1.md`).
+Dispositions: P1-1 TAKEN — the six oracle-blind .ts sites migrated
+(`useAddProjectFlow.ts` 280/295/300, `useScanFlow.ts` 465-467;
+verified by reading: `attempt` throws on contract drift,
+`runRestore` awaits `refreshColumns` outside its catch, `run` can
+reject; the widened census now shows only the events.ts exception);
+P2-1 TAKEN as a scope recording — the ruling reworded to the .ts
+layer, the ~69 .vue sites recorded as a sweep follow-up (owner scope
+call: the card's surface was .ts, and matrix .vue files are a
+parallel window's zone); P2-2 TAKEN — the pin now crosses a
+macrotask turn, the mutation re-verified red at the pin's own
+assertion, the spec header and this entry's mutation sentences
+corrected (rule 11); P3-1 TAKEN — the reason-content dependency
+recorded in reading 2. The round-2 amend re-ran the full check
+chain (below).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, APPROVE — 0×P0, 0×P1,
+1×P2, 2×P3; the reviewer re-ran both oracles, verified the macrotask
+timing empirically (microtask-only → 0 emissions; one `setTimeout(0)`
+→ observed), reproduced the mutation in an isolated copy with the pin
+redding at its own assertion, and matched D-435's check numbers;
+report `.opencode/review-r2.md`). Dispositions: P2-1 TAKEN — the
+helper's header comment stated the universal ruling the D record had
+deliberately scoped; reworded to the .ts layer with the D-435 .vue
+sweep follow-up named (rule 11 — the comment developers read first
+must not claim more than the tree satisfies); P3-1 TAKEN — the
+"production errors are class-only by rule 8 themselves" parenthetical
+reworded to the recorded dependency form; P3-2 TAKEN as a relabel —
+the pin test renamed to the helper-level pin and the spec header
+states it explicitly (the sites' whole behavioral change is "the
+rejection reaches this helper"; the site-level census rides the grep
+oracles — a per-site store-mock probe would re-test the helper's own
+contract through a mock). The post-review amend re-ran the full
+check chain on the final tree (the numbers below).
+
 ### D-436 — T-500: the four enumeration-less DB-command failure loggers that named no classes and no no-database answer (`activity_list_failed`, `settings_get_failed`, `settings_set_failed`, `backups_list_failed`) now carry full reachable lists with the D-397 shoulder — D-424's P3-5 follow-up taken as the owner's full-enumeration sweep (the family-block alternative declined) — 2026-12-02
 
 Problem: D-424's boundary left the enumeration-less one-liner docs

@@ -52,6 +52,7 @@ import { useProjectsStore } from '../../stores/projects/store'
 import type { MatrixUi } from '../../stores/matrix/ui'
 import { columnAvailable } from './row-bulk'
 import { useDialog, type Dialog } from '../ui/useDialog'
+import { fireAndForget } from '../../lib/fire-and-forget'
 import { BULK_CONFIRM_THRESHOLD } from './column-bulk'
 import { buildRowBulkPlan, type RowBulkPlan } from './row-bulk'
 
@@ -257,7 +258,7 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
         confirmDialog.show({ text: countLine(plan) })
         return
       }
-      void send(plan)
+      fireAndForget(send(plan))
     },
   )
 
@@ -270,7 +271,7 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
       const pending = pendingPlan
       pendingPlan = null
       if (pending === null || confirmDialog.result !== 'continue') return
-      void send(pending)
+      fireAndForget(send(pending))
     },
   )
 

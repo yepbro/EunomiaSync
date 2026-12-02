@@ -39,6 +39,7 @@
 
 import { watch } from 'vue'
 import { useSettingsStore } from '../settings/store'
+import { fireAndForget } from '../../lib/fire-and-forget'
 import type { MatrixUi } from './ui'
 
 /**
@@ -52,8 +53,10 @@ export function useCollapsePersistence(matrixUi: MatrixUi): void {
   // The startup read (journal-free; each bridge setup starts its own —
   // a remount re-reads, the generation gate makes later loads
   // supersede earlier ones, and the Settings window's load-on-open
-  // supersedes both).
-  void settings.load()
+  // supersedes both). Fire-and-forget through the helper (D-435): a
+  // contract-bug rejection is console-logged at the one seam, never
+  // an unhandled rejection.
+  fireAndForget(settings.load())
 
   // The adoption gate: true once the stored set has been applied (or
   // skipped as untimely), true when a toggle landed before any

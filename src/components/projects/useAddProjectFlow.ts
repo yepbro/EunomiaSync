@@ -58,6 +58,7 @@
 import { ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { asAppErrorWire, ipc, type AppErrorWire } from '../../ipc'
+import { fireAndForget } from '../../lib/fire-and-forget'
 import type { AddedProjectWire, ProjectAddResultWire } from '../../ipc/contract'
 import { useProjectsStore } from '../../stores/projects/store'
 import type { ConfirmPayload, ConfirmResult } from '../ui/ConfirmDialog.vue'
@@ -277,7 +278,7 @@ export function useAddProjectFlow(options: AddProjectFlowOptions = {}): AddProje
       const confirmed = rootOffer.result === 'confirm'
       const picked = offeredPick
       offeredPick = null
-      if (confirmed && picked !== null) void guarded(() => attempt(picked, true))
+      if (confirmed && picked !== null) fireAndForget(guarded(() => attempt(picked, true)))
     },
   )
 
@@ -292,12 +293,12 @@ export function useAddProjectFlow(options: AddProjectFlowOptions = {}): AddProje
       const confirmed = restoreOffer.result === 'restore'
       const id = offeredRestoreId
       offeredRestoreId = null
-      if (confirmed && id !== null) void guarded(() => runRestore(id))
+      if (confirmed && id !== null) fireAndForget(guarded(() => runRestore(id)))
     },
   )
 
   return {
-    start: () => void run(),
+    start: () => fireAndForget(run()),
     error,
     warning,
     rootOffer,

@@ -81,6 +81,7 @@ import { toScanResults } from './scan-mappers'
 import type { ScanResultsView } from './scan-mappers'
 import type { ScanPayload, ScanResult } from './ScanDialog.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 /**
  * The `scan://progress` subscription, as the flow consumes it — the
@@ -452,16 +453,22 @@ export function useScanFlow(options: { events?: ScanProgressEvents } = {}): Scan
     (open) => {
       if (open) return
       if (!runLive) return
-      void ipc.commands.scanCancel().catch(() => {
-        // The contract answers null always; nothing to present.
-      })
+      // Merged into the fire-and-forget seam (D-435): the old silent
+      // swallow diverged from every other catch posture; a rejection
+      // stays a wiring bug that marks nothing in the UI, and is now
+      // console-logged at the one seam instead of vanishing.
+      fireAndForget(ipc.commands.scanCancel())
     },
   )
 
   return {
-    start: () => void start(),
-    rescan: () => void rescan(),
-    commit: () => void commit(),
+    // The flow's entries keep the fire-and-forget posture, through the
+    // seam (D-435): start/rescan can reject on the settings read (the
+    // mapper-throw posture), commit on the columns read — a rejection
+    // is console-logged at the one seam, never an unhandled rejection.
+    start: () => fireAndForget(start()),
+    rescan: () => fireAndForget(rescan()),
+    commit: () => fireAndForget(commit()),
     error,
     dialog,
     state,

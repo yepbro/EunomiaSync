@@ -124,6 +124,7 @@ import type {
   SyncStatusWire,
 } from '../../ipc/contract'
 import { useProjectsStore } from '../projects/store'
+import { fireAndForget } from '../../lib/fire-and-forget'
 import {
   foldDirtyEvent,
   toDirtyRows,
@@ -779,8 +780,10 @@ export const useSyncStore = defineStore('sync', () => {
       // yet-newer run or read supersedes this one); the columns'
       // install is the projects store's own ungated one (D-402's W3 —
       // the recorded follow-up), so an older overlapping projects read
-      // can still land an older snapshot.
-      void load()
+      // can still land an older snapshot. Fire-and-forget through the
+      // helper (D-435): a contract-bug rejection is console-logged at
+      // the one seam, never an unhandled rejection.
+      fireAndForget(load())
       return { ok: true, kind: 'completed', summary }
     } finally {
       // The optimistic flip reconciles on EVERY exit — the mapper
