@@ -46,6 +46,7 @@ import type { LibraryInstructionRow } from '../../stores/library/types'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import type { MatrixUi } from '../../stores/matrix/ui'
+import { columnAvailable } from './row-bulk'
 import { useDialog, type Dialog } from '../ui/useDialog'
 import { BULK_CONFIRM_THRESHOLD } from './column-bulk'
 import { buildRowBulkPlan, type RowBulkPlan } from './row-bulk'
@@ -133,6 +134,10 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
         id: column.id,
         name: column.name,
         color: column.color,
+        // The marking's fact (T-450) through the ONE derivation
+        // (row-bulk's exported probe — no second availability machine):
+        // the dialog only explains, the apply-time plan re-derives.
+        unavailable: !columnAvailable(column.status),
       })),
       variants: single === null ? undefined : variantChoices(single),
     })

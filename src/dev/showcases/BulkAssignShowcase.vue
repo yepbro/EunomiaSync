@@ -26,6 +26,7 @@ dialog.show({
     id: project.name,
     name: project.name,
     color: project.color,
+    unavailable: false,
   })),
 })
 const selection = ref<readonly string[]>([])

@@ -233,8 +233,13 @@ describe('the served seam (D-347 reading 4)', () => {
 })
 
 describe('the live start’s payload (the served columns, the main-first variants)', () => {
-  it('the projects ride the served columns in order — id, name, color', async () => {
+  it('the projects ride the served columns in order — id, name, color, the availability fact', async () => {
     resetMockState(TINY_PROFILE)
+    // One unavailable column in the world (a row whose folder the read
+    // serves unavailable): the payload's marking fact (T-450) must ride
+    // the same derivation the apply-time plan uses — a hardcoded false
+    // would redden here.
+    mockState().projects[0]!.available = false
     const projects = useProjectsStore()
     await Promise.all([useLibraryStore().load(), projects.load()])
     const { ui, flow } = mountFlow()
@@ -244,9 +249,24 @@ describe('the live start’s payload (the served columns, the main-first variant
 
     expect(flow.dialog.open).toBe(true)
     const columns = projects.columns
-    expect(flow.dialog.payload?.projects).toEqual(
-      columns.map((column) => ({ id: column.id, name: column.name, color: column.color })),
-    )
+    // The literal per-column expectation (the staged fact: the first
+    // world row is unavailable, the rest available) — no mirror of the
+    // implementation's expression (rule 4).
+    const [first, ...rest] = columns
+    expect(flow.dialog.payload?.projects).toEqual([
+      {
+        id: first!.id,
+        name: first!.name,
+        color: first!.color,
+        unavailable: true,
+      },
+      ...rest.map((column) => ({
+        id: column.id,
+        name: column.name,
+        color: column.color,
+        unavailable: false,
+      })),
+    ])
   })
 
   it('several selected rows carry no variant block', async () => {

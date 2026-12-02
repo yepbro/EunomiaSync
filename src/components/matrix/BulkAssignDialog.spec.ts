@@ -24,8 +24,8 @@ import { useDialog } from '../ui/useDialog'
 const mounted: VueWrapper[] = []
 
 const options = (): BulkAssignPayload['projects'] => [
-  { id: 'p-1', name: 'EunomiaSync', color: '#2563eb' },
-  { id: 'p-2', name: 'Site', color: '#16a34a' },
+  { id: 'p-1', name: 'EunomiaSync', color: '#2563eb', unavailable: false },
+  { id: 'p-2', name: 'Site', color: '#16a34a', unavailable: false },
 ]
 
 const variants = (): BulkAssignPayload['variants'] => [
@@ -120,6 +120,46 @@ describe('BulkAssignDialog: the project multi-select (the ids model)', () => {
     expect(rows[0]!.textContent).toContain('EunomiaSync')
     const dot = rows[0]!.querySelector<HTMLElement>('.proj-color')
     expect(dot?.style.getPropertyValue('--c')).toBe('#2563eb')
+  })
+})
+
+describe('BulkAssignDialog: the unavailable marking (T-450)', () => {
+  /** One available and one unavailable option: the marking explains
+   *  why a checked row will not enter the send (row-bulk's
+   *  unavailable law), it never forbids the check. */
+  const markingOptions = (): BulkAssignPayload['projects'] => [
+    { id: 'p-1', name: 'Live', color: '#2563eb', unavailable: false },
+    { id: 'p-2', name: 'Offline', color: '#16a34a', unavailable: true },
+  ]
+
+  it('an unavailable option renders the circle-slash and the sr text; an available one carries no marking', () => {
+    mountDialog({ projects: markingOptions() })
+    const rows = allQuery<HTMLLabelElement>('label.bulk-row')
+    expect(rows).toHaveLength(2)
+    const live = rows[0]!
+    const off = rows[1]!
+    expect(live.classList.contains('bulk-row--unavailable')).toBe(false)
+    expect(live.querySelector('.bulk-off-icon')).toBeNull()
+    expect(live.querySelector('.visually-hidden')).toBeNull()
+    expect(off.classList.contains('bulk-row--unavailable')).toBe(true)
+    expect(off.querySelector('.bulk-off-icon')).not.toBeNull()
+    // The sr text rides the column header's own key — one status
+    // sentence across the surfaces (no invented tooltip copy).
+    expect(off.querySelector('.visually-hidden')?.textContent).toBe('unavailable')
+  })
+
+  it('the checkbox stays live on an unavailable option — the marking explains, it does not forbid', async () => {
+    const { selection } = mountDialog({ projects: markingOptions() })
+    const boxes = allQuery<HTMLInputElement>('.bulk-projects input')
+    // The forbidden mutation here is the control going disabled: the
+    // pin asserts the enabled + un-aria-disabled pair (the MatrixCell
+    // idiom) and drives a REAL click — which a disabled control
+    // suppresses — so the marking cannot quietly forbid the check.
+    expect(boxes[1]!.disabled).toBe(false)
+    expect(boxes[1]!.getAttribute('aria-disabled')).toBeNull()
+    boxes[1]!.click()
+    await nextTick()
+    expect([...selection.value]).toEqual(['p-2'])
   })
 })
 

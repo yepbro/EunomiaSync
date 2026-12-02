@@ -103,8 +103,10 @@ export type RowBulkInput = {
  * derivation — the grid's exact probe composition (`navigableColumns`,
  * D-329 reading 3): a synthetic `none` cell, the column status in, the
  * `unavailable` flag out. Never re-derived from the status directly.
+ * Exported since T-450: the bulk dialog's option marking consumes the
+ * same answer, no second availability machine.
  */
-const columnAvailable = (status: ProjectStatus): boolean =>
+export const columnAvailable = (status: ProjectStatus): boolean =>
   !deriveCellState({ state: 'none', dirty: false }, { text: '', variants: [] }, { status })
     .unavailable
 

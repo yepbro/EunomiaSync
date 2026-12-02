@@ -66,3 +66,21 @@
 .column-menu button:hover {
   background: var(--row-hover);
 }
+
+/* The unavailable option's marking (T-450): the header's own
+   unavailable signal is the danger-tinted circle-slash (NFR-020 — the
+   icon and the sr text carry the fact without color); this dimming is
+   the dialog's own supplement. The dimming spares the input — the
+   live checkbox keeps its full-ink border (WCAG 1.4.11's 3:1) and the
+   label text keeps AA at 0.7. */
+.bulk-row--unavailable > span,
+.bulk-row--unavailable > svg {
+  opacity: 0.7;
+}
+
+.bulk-row--unavailable .bulk-off-icon {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+  color: var(--danger);
+}

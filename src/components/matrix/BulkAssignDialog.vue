@@ -2,15 +2,15 @@
 // The dialog's contract types (T-149): the payload the owner's
 // show() carries and the form's submit values + the canonical 'close'.
 // SINCE T-183 (D-347 reading 10) the contract is the served world's:
-// the project options are `Pick<ProjectColumn, 'id' | 'name' | 'color'>`
-// (the identity rides the id, never the display name — actions.ts's
-// identity rule), the variant choices carry the wire's id with
-// `null` = the main row (the wire's own active-main selector, D-314's
-// posture — one field for one fact), and the two answers the flow
-// needs — the checked project ids and the picked variant — ride
-// v-model (the ScanDialog posture). The dialog stays presentational:
-// no sends inside, the flow's composable derives and sends at close.
-import type { ProjectColumn } from '../../stores/projects/types'
+// the project options are the identity trio plus the availability fact
+// (T-450; the identity rides the id, never the display name —
+// actions.ts's identity rule), the
+// variant choices carry the wire's id with `null` = the main row (the
+// wire's own active-main selector, D-314's posture — one field for one
+// fact), and the two answers the flow needs — the checked project ids
+// and the picked variant — ride v-model (the ScanDialog posture). The
+// dialog stays presentational: no sends inside, the flow's composable
+// derives and sends at close.
 
 /** One variant choice of the single-instruction block. */
 export type BulkVariantChoice = {
@@ -22,9 +22,20 @@ export type BulkVariantChoice = {
   readonly name: string
 }
 
+/** One project option of the multi-select: the column's identity trio
+ *  plus the availability fact (T-450) — the marking explains why a
+ *  checked row will not enter the send; the derivation stays the
+ *  flow's own truth at apply time. */
+export type BulkProjectOption = {
+  readonly id: string
+  readonly name: string
+  readonly color: string
+  readonly unavailable: boolean
+}
+
 export type BulkAssignPayload = {
   /** The projects to multi-select, the column order. */
-  readonly projects: readonly Pick<ProjectColumn, 'id' | 'name' | 'color'>[]
+  readonly projects: readonly BulkProjectOption[]
   /** The variant choices; rendered only for one selected row (the main
    *  choice rides first — the demo's display shape). */
   readonly variants?: readonly BulkVariantChoice[]
@@ -114,6 +125,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<BulkAssignResu
             v-for="project in payload.projects"
             :key="project.id"
             class="ps-check-row bulk-row"
+            :class="{ 'bulk-row--unavailable': project.unavailable }"
           >
             <input
               type="checkbox"
@@ -123,6 +135,28 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<BulkAssignResu
             />
             <span class="proj-color" :style="{ '--c': project.color }" aria-hidden="true"></span>
             <span>{{ project.name }}</span>
+            <!-- The unavailable marking (T-450): the column header's own
+                 circle-slash and sr text (the same `subUnavailable` key)
+                 explain why a checked row will not enter the send — the
+                 checkbox stays live, the apply-time derivation is the
+                 truth. -->
+            <svg
+              v-if="project.unavailable"
+              class="ic bulk-off-icon"
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <path
+                d="M4.6 11.4l6.8-6.8"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+              />
+            </svg>
+            <span v-if="project.unavailable" class="visually-hidden">{{
+              t('matrix.header.subUnavailable')
+            }}</span>
           </label>
         </div>
       </fieldset>

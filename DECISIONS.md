@@ -55729,9 +55729,15 @@ variantId|null)` call — one transaction (§7.4's AC; S6's "Success:
    reconcile reads the SAME serving layer App.vue feeds the grid, so the
    tokens cannot mix worlds.
 10. **The dialog contract widening (BulkAssignDialog).** The payload's
-    projects become the served options — `Pick<ProjectColumn, 'id' |
-'name' | 'color'>` (the store's column type, schema-derived; the
+    projects become the served options — the column identity trio
+    (the store's column type, schema-derived; the
     identity rides the id, never the name — actions.ts's identity rule);
+    SINCE T-450 the options also carry the availability fact
+    (`BulkProjectOption.unavailable`) — the dialog's marking explains
+    row-bulk's unavailable law to the user, and `row-bulk.ts`'s
+    `columnAvailable` is the one derivation both the payload build and
+    the apply-time plan consume (the checkbox stays live: the marking
+    explains, the plan remains the truth);
     the variant choices carry `{ id: string | null; name: string }`
     where `id === null` IS the main row (the wire's own selector — the
     `isMain` flag becomes the null discriminant, one field for one
