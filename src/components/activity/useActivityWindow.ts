@@ -137,9 +137,10 @@ export function buildActivityQuery(
 
 /**
  * Is this rejection the §7.10 envelope the contract promises? The
- * established discriminative guard (the ArchivedProjectsDialog twin;
- * the shared extraction awaits its own card) — a non-envelope
- * rejection is a wiring bug, not a presentable error.
+ * established discriminative guard — the shared extraction landed
+ * as the facade's `asAppErrorWire` (src/ipc/index.ts, the
+ * ArchivedProjectsDialog's import); a non-envelope rejection is a
+ * wiring bug, not a presentable error.
  */
 function asActivityError(value: unknown): AppErrorWire | null {
   if (typeof value !== 'object' || value === null) return null
