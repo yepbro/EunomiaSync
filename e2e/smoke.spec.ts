@@ -4,6 +4,8 @@ declare global {
   interface Window {
     /** The run-flip record the completion observer installs (the MAIN-027 test). */
     runFlip?: { started: boolean; returned: boolean }
+    /** The k-of-N texts the progress observer records (the T-480 test). */
+    progressTexts?: string[]
   }
 }
 
@@ -100,11 +102,11 @@ test('a successful run installs the formatted last-sync stamp (MAIN-027)', async
   const runButton = page.getByRole('button', { name: 'Run sync' })
   const progress = page.locator('.sync-progress')
   // The progress region's accessibility contract (MAIN-030): a polite
-  // live region while the run ticks. The mock's run stand-in emits no
-  // `sync://progress` events (its write tail is two microtask yields),
-  // so the "k of N" text waits for facts the mock never serves — the
-  // region shows the animation alone; the k-of-N rendering belongs to
-  // the unit suite's driven events, this pin holds the region's shape.
+  // live region while the run ticks. The mock streams the
+  // `sync://progress` mirror since T-448 (D-407), and the shell's
+  // events wiring folds it into the store (T-455) — the region's
+  // "k of N" text is a browser fact now (the T-480 test below pins
+  // its growth); this pin holds the region's accessibility shape.
   await expect(progress).toHaveAttribute('aria-live', 'polite')
   // The DEV-only screen gallery (T-363) is dev-server chrome, not app
   // UI: its fixed launcher sits at the window's bottom-left, exactly
@@ -189,6 +191,85 @@ test('a successful run installs the formatted last-sync stamp (MAIN-027)', async
   // (the run had nothing to clean) — the counter re-renders beside the
   // stamp, the panel's honest pair after one successful run.
   await expect(page.locator('.sync-counter')).toContainText('no projects with unsynced changes')
+})
+
+// The live region's k-of-N facts (T-480, D-407): the mock's syncRun
+// streams `sync://progress` (the T-448 landing), and the shell's
+// events wiring (T-455) folds the stream into the store — the
+// region's text is a FACT now, not the animation alone. In the cold
+// world every active row is READY (no target matches — no run
+// memory), so the stream grows 0/N → N/N naturally: no staging, the
+// run alone is the driver. The observer records the region's texts
+// AS THEY MUTATE (the run's whole life is microtasks — the painted
+// states are read after it; the record is what proves the growth).
+// The browser-level fact is the point (the store's folds are the
+// unit battery's): the real region renders the stream's ticks.
+test('the live region carries the run’s k-of-N facts from the mock stream (T-480)', async ({
+  page,
+}) => {
+  await page.goto('/')
+  // The settled load first (the cold-start pin's order): the zero
+  // counter is this world's precondition.
+  await expect(page.locator('.sync-counter')).toContainText('no projects with unsynced changes')
+  await expect(page.locator('.sync-counter .badge')).toHaveText('0')
+  const devGallery = page.locator('.dev-gallery')
+  await devGallery.waitFor({ state: 'attached' })
+  await devGallery.evaluate((element) => element.remove())
+
+  // The region's text recorder (the MAIN-030 observer idiom, extended
+  // with the k-of-N texts): installed BEFORE the run, so the ticks are
+  // recorded as they mutate — not read after the world is done. The
+  // array is assigned UNCONDITIONALLY: a missing region reads as zero
+  // recorded ticks (the pin's own diagnostic), not a type error.
+  await page.evaluate(() => {
+    const texts: string[] = []
+    const region = document.querySelector('.sync-progress')
+    if (region !== null) {
+      const observer = new MutationObserver(() => {
+        const value = region.textContent ?? ''
+        if (value !== '' && texts[texts.length - 1] !== value) texts.push(value)
+      })
+      observer.observe(region, { childList: true, characterData: true, subtree: true })
+    }
+    Object.assign(window, { progressTexts: texts })
+  })
+
+  const runButton = page.getByRole('button', { name: 'Run sync' })
+  const progress = page.locator('.sync-progress')
+  await runButton.click()
+
+  // The settled gate (the MAIN-027 test's): the run's answer folded,
+  // the button returned, the region hidden.
+  await expect(page.locator('.sync-last')).toBeVisible()
+  await expect(runButton).toBeEnabled()
+  await expect(progress).toBeHidden()
+
+  // The recorded k-of-N facts: the preflight 0/N opener and the
+  // terminal N/N count. The write tail (the boundary + the per-write
+  // reports + the finish) executes in one synchronous stretch, so its
+  // intermediate values coalesce into the terminal paint — the
+  // recorded pair is the opener and the terminal count (the
+  // intermediate-tick pin needs the mock's arrival shape widened: the
+  // owner's ruling, T-480's INBOX escalation). The totals are pinned:
+  // constant across the ticks, the served world's two active columns.
+  const texts = await page.evaluate(() => window.progressTexts)
+  expect(
+    texts?.length,
+    `the region recorded the ticks: ${(texts ?? []).join(' | ')}`,
+  ).toBeGreaterThanOrEqual(2)
+  const pairs = (texts ?? []).map((text) => {
+    const match = text.match(/^(\d+) of (\d+)$/)
+    if (match === null) throw new Error(`the region text is not k-of-N: ${text}`)
+    return { done: Number.parseInt(match[1]!, 10), total: Number.parseInt(match[2]!, 10) }
+  })
+  expect(pairs.every((pair, index) => index === 0 || pair.done >= pairs[index - 1]!.done)).toBe(
+    true,
+  )
+  expect(pairs[0]!.done).toBe(0)
+  expect(pairs.map((pair) => pair.total)).toEqual([2, 2])
+  expect(Math.max(...pairs.map((pair) => pair.done))).toBe(2)
+  // The clean world stays clean (the run had nothing to write).
+  await expect(page.locator('.sync-counter .badge')).toHaveText('0')
 })
 
 // UI-021 (T-145): the theme follows the OS setting and switches LIVE —
