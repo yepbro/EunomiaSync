@@ -67517,6 +67517,31 @@ repeat-refusal re-offer, and the refused restore landing its
 envelope in the region. The mutation (the offer suppressed)
 reddens the offer and cancel-close pins.
 
+### D-421 — the owner's ruling on T-477 (the vitest flake under load): no configuration change — a run that flakes under the standard load is rerun once — 2026-12-02
+
+**Source.** The T-477 card (triaged 2026-12-01; the diagnostics
+T-359/D-384 round-1 P2-1 and T-431), put to the owner with the
+options briefing (the global worker/timeout caps; a loaded-run
+profile; the global `testTimeout` inversion; the per-file
+ceilings). The owner ruled: close the card, change nothing.
+
+**The ruling.** The 5 s default `testTimeout` stays; no pool or
+worker caps land; the D-394 file-wide ceiling stays App.spec's own
+(NOT extended globally — the widening was declined). A full vitest
+run that flakes under the standard load is RERUN ONCE — a rerun
+under a normal load that greens is the accepted pass; a rerun that
+reddens again on the same pin is a real signal (the pin's own
+slow-drift fact, then a targeted card for that pin).
+
+**The recorded facts.** The heavy mounted-shell pins swing 1–9 s
+under load against the 5 s default (the D-394 harness note); the
+empirical record: four full vitest batteries green on the default
+config during the 2026-12-02 windows (2698→2719 tests).
+
+**The escalation trail.** The T-480 growth-oracle question (the
+mock's arrival shape vs the re-scoped card) is a SEPARATE card (the
+INBOX) — this ruling does not cover it.
+
 ### D-420 — T-455: the shell's events wiring — the four subscriptions precede the first load, the registration read runs at setup behind the probe's generation — 2026-12-02
 
 **The wiring.** App.vue's setup subscribes all four seams before any
