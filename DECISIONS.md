@@ -74942,3 +74942,118 @@ re-verified as fixed. Disposition:
   emitted" phrase sits on :201), re-verified against the installed
   tree before the correction landed; the citation itself now records
   the correction. The citation clause notes the verified range.
+
+### D-471 — T-537: the PRJ-012 scheme/position mock twins get the file-name class's pair pin — the FE fs-oracle pins close D-457's follow-up (b); the Rust side is already the battery's own reason oracles — 2026-12-03
+
+The card: D-457's follow-up (b), taken from T-506's final report. The
+PRJ-012 scheme/position mock twins had NO oracle: a lone mock drift
+would leave the DEV/e2e world answering with words the backend never
+sends, every check green — the same gap the file-name class had
+before T-506. The classes are D-204's command-only vocabulary
+refusals (no core validator Display exists for either — D-457's own
+classification), so the file-name class's pair form applies, not the
+color/name/label Display form.
+
+The fact-check (rule 2; the card's line numbers had drifted): the
+command literals live in `parse_scheme`'s refusal
+(src-tauri/src/project_update.rs:419 — "the scheme must be one of
+A, B, C (spec 7.5)") and `parse_extra_file`'s (:453 — "the position
+must be start or end (spec 6.5)"); the mock twins at
+src/ipc/mock/commands.ts:2400 (projectUpdate's scheme rejectWith) and
+:409 (validateExtraOption's position reason). The Rust side was
+ALREADY pinned before this task: the battery's own reason oracles
+assert params["reason"] byte-equal to the literals
+(src-tauri/src/project_update_tests.rs:2098-2102 for the scheme,
+:2274-2278 for the position — the exact shape D-457 counted as the
+file-name class's Rust pin at :2199-2203). The T-506 file-name form
+therefore lands with the mock side only: NO new Rust test is added —
+adding one would duplicate an existing battery assert, and the
+wire-side byte-equality is already guarded. The diff is test-only on
+the mock-oracle side plus this record; no production line changed
+(project_update.rs and commands.ts are byte-identical to the base —
+the mutations below were temp edits, restored).
+
+The pins (src/ipc/mock/commands.spec.ts): `schemeRefusalLiteral`
+(:140) and `positionRefusalLiteral` (:153) read the literals out of
+project_update.rs, each regex anchored on the call's own shape —
+`"scheme", &bounded_echo(literal),` and
+`&bounded_echo(&patch.position),` after the owning fn (the D-445
+strict-anchor posture: a SHAPE change — an argument reordered or
+renamed, the literal extracted to a const — throws loudly instead
+of silently testing a default, while the `\s*` argument joins
+tolerate a whitespace-only reflow by design; each anchor's
+file-wide lazy scan has exactly one candidate today — one
+`fn parse_scheme`, one `&bounded_echo(&patch.position),` — so no
+wrong sentence can be captured, the file-name oracle's accepted
+posture). The pin tests (:2008 scheme, :2030 position) sit
+next to the T-506 file-name pin and drive the mock IPC's
+`projectUpdate` — scheme `D`; extra_local
+`{enabled: true, position: "middle"}` — asserting
+`params.reason` byte-equal to the oracle. Neither sentence is copied
+into the spec — a wording change in the Rust literal flows in while
+a lone mock drift turns the pin red.
+
+Falsification (rule 4), each mutation temp-edited → red run →
+byte-identical restore (git status clean of the mutated file
+afterwards):
+
+- M1 (the Rust shoulder, scheme): the parse_scheme literal drops
+  " (spec 7.5)" → the battery's own oracle reds
+  (an_invalid_scheme_saves_nothing, nextest exit 100) AND the
+  frontend scheme pin reds (vitest exit 1 — the fs oracle read the
+  mutated literal; the mock copy stayed unchanged).
+- M1b (the mock shoulder, scheme): the twin drops the suffix → the
+  frontend scheme pin reds (vitest exit 1; expected the command
+  literal, received the mock's drifted copy).
+- M2 (the Rust shoulder, position): the parse_extra_file literal
+  drops "or end" → an_invalid_extra_position_saves_nothing reds
+  (nextest exit 100) AND the frontend position pin reds (vitest
+  exit 1).
+- M2b (the mock shoulder, position): the twin drops its suffix →
+  the frontend position pin reds (vitest exit 1).
+
+CHECKS on the pinned tree, gated on the real exit codes, every cargo
+command from the REPO ROOT with CARGO_BUILD_JOBS=2: `cargo fmt --all
+-- --check` exit 0; `cargo clippy --workspace --all-targets -- -D
+warnings` exit 0; `cargo nextest run --no-fail-fast
+--test-threads=4` exit 0 (2323 run: 2323 passed); `cargo test --doc
+--workspace` exit 0; `cargo deny check` exit 0. Frontend: `pnpm
+lint` exit 0 (the three pre-existing MatrixCell.vue prop warnings,
+not this diff's files); `pnpm format:check` exit 0; `pnpm typecheck`
+exit 0; `pnpm test` exit 0 (103 files / 2872 tests — the pins add 2
+tests).
+
+Out of scope, unchanged: the settings twins' interpolating drift
+(commands.ts:190/:198/:227) stays the separate INBOX card (D-452,
+carried through D-457); D-457's follow-up (a) (the five templated
+§6.9 twins) stays recorded. This entry closes follow-up (b).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 2×P3; the reviewer re-derived the pair inventory by
+repo-wide grep (exactly two production sites per sentence, the
+battery's test literals under D-427's "test oracles stay", no core
+Display for either vocabulary), re-ran ALL FOUR mutations — each
+red, each restored byte-identically, md5-verified, git status clean
+— re-ran nextest from the root (2323 passed) and pnpm test (103
+files / 2872) green, verified the regex captures and their single
+candidates in Node, audited the pins, and confirmed the "no new
+Rust test" reading independently; report
+`.opencode/reviews/t537-r1.md`). Dispositions, folded into this
+amend:
+
+- P3-1 TAKEN — the posture sentence above overclaimed "a reflow
+  throws loudly": the `\s*` argument joins tolerate a
+  whitespace-only reflow; what throws is a shape change. The
+  record now states the shape-change property and the tolerance
+  explicitly. The spec comments keep the house wording the T-506
+  file-name oracle landed with (the reviewer's own note: the same
+  form was noted and accepted there) — comment text unchanged.
+- P3-2 TAKEN — the uniqueness clause is now part of the record:
+  one `fn parse_scheme` and one `&bounded_echo(&patch.position),`
+  candidate each, so the lazy scans cannot capture a wrong
+  sentence today.
+
+The amend is record-only over the fully checked tree (no
+executable line changed — the D-455 md-mode discipline); `pnpm
+format:check` exit 0 and the two new pins re-ran green on the
+amended tree.

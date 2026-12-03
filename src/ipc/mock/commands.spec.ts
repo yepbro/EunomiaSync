@@ -126,6 +126,43 @@ const baseNameRefusalLiteral = (() => {
   return match[1]
 })()
 
+// T-537: the PRJ-012 scheme/position refusals are the D-204
+// command-only classes (no core validator Display exists for either
+// vocabulary — D-457's follow-up (b)), so their two production
+// spelling sites are the src-tauri command literals and THIS mock's
+// twins of them, the file-name class's own pair shape. The oracles
+// read those literals out of project_update.rs, anchored on each
+// call's own shape (the strict-anchor posture of D-445 — a reflow
+// throws loudly rather than silently testing a default), and the
+// Rust side of each pair is held by the battery's own reason oracle
+// (an_invalid_scheme_saves_nothing / an_invalid_extra_position_
+// saves_nothing in src-tauri/src/project_update_tests.rs).
+const schemeRefusalLiteral = (() => {
+  const source = readSource('../../../src-tauri/src/project_update.rs')
+  const match = source.match(
+    /fn parse_scheme[\s\S]*?"scheme",\s*&bounded_echo\(literal\),\s*"([^"]+)"/,
+  )
+  if (!match) {
+    throw new Error(
+      'project_update.rs: no parse_scheme refusal literal found — the scheme pin has no oracle',
+    )
+  }
+  return match[1]
+})()
+
+const positionRefusalLiteral = (() => {
+  const source = readSource('../../../src-tauri/src/project_update.rs')
+  const match = source.match(
+    /fn parse_extra_file[\s\S]*?&bounded_echo\(&patch\.position\),\s*"([^"]+)"/,
+  )
+  if (!match) {
+    throw new Error(
+      'project_update.rs: no parse_extra_file refusal literal found — the position pin has no oracle',
+    )
+  }
+  return match[1]
+})()
+
 beforeEach(() => {
   resetMockState(PROFILE)
 })
@@ -1966,6 +2003,58 @@ describe('projectUpdate', () => {
     expect(rejection?.code).toBe('E_VALIDATION')
     expect(rejection?.params?.field).toBe('base_name')
     expect(rejection?.params?.reason).toBe(baseNameRefusalLiteral)
+  })
+
+  it('keeps the scheme refusal at the command literal wording (T-537)', async () => {
+    // The scheme class's own sentence (D-204 point 2's vocabulary
+    // refusal over §7.5's closed A/B/C): like the file-name class, a
+    // D-204 command-only class — no core validator Display exists
+    // for it — so the class's two production spelling sites are the
+    // src-tauri command literal (pinned by the Rust battery's own
+    // reason oracle, an_invalid_scheme_saves_nothing) and THIS
+    // mock's twin of it. The oracle here is the command literal read
+    // from project_update.rs (schemeRefusalLiteral above) — never a
+    // copy in this spec — so neither side can drift alone.
+    const row = activeRow()
+    const rejection = await commands
+      .projectUpdate(row.id, null, null, null, null, 'D', null, null, null)
+      .then(
+        () => undefined,
+        (error: AppErrorWire) => error,
+      )
+    expect(rejection?.code).toBe('E_VALIDATION')
+    expect(rejection?.params?.field).toBe('scheme')
+    expect(rejection?.params?.reason).toBe(schemeRefusalLiteral)
+  })
+
+  it('keeps the extra-file position refusal at the command literal wording (T-537)', async () => {
+    // The position twin of the scheme pin above (D-204 point 2 over
+    // §6.5's closed start/end): the envelope names the extra_local
+    // WIRE field — the object the modal's control tree names — with
+    // the offending position echoed bounded. Same command⇔mock pair
+    // shape, same fs oracle (positionRefusalLiteral above), the Rust
+    // side held by an_invalid_extra_position_saves_nothing's own
+    // reason oracle.
+    const row = activeRow()
+    const rejection = await commands
+      .projectUpdate(
+        row.id,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        { enabled: true, position: 'middle' },
+        null,
+      )
+      .then(
+        () => undefined,
+        (error: AppErrorWire) => error,
+      )
+    expect(rejection?.code).toBe('E_VALIDATION')
+    expect(rejection?.params?.field).toBe('extra_local')
+    expect(rejection?.params?.reason).toBe(positionRefusalLiteral)
   })
 
   it('treats U+FEFF as the visible character Rust treats it as (round 2 P3-2)', async () => {
