@@ -70750,3 +70750,50 @@ tasks merge (stated explicitly rather than silently skipped).
 
 (The Tests, Mutation, Checks and Review records append below as they
 land — the entry rides the commit and the reviews by amend.)
+
+### D-443 — T-517: the two UI-011 smoke lines land in manual-smoke.md verbatim from D-439 — the matrix write-refusal announcement and the alert/strip non-overlap join §12's checklist — 2026-12-02
+
+Problem: the two smoke lines existed only in D-439's record ("nowhere
+actionable" — a checklist is not a file): the keyboard/screen-reader
+pass over write refusals and the small-window non-overlap check of
+the region alert against the sync strip were not written into
+docs/manual-smoke.md. The file was T-491's frozen zone when T-434's
+round-1 P2-1 recorded them (D-439); the file is free now.
+
+Change: the two lines are planted VERBATIM as §12's steps 8 and 9
+(the unavailable-project scenario — the file's one scenario whose
+Pass already asserts the UI-011 region alert as its surface, with
+step 7 the adjacent T-434-family line: the restore offer over the
+still-standing alert). Place chosen by the file's current structure,
+not by numbers (the task's rule). The verbatim texts, unchanged:
+
+- "(1) T-434/D-439: force a matrix write refusal (DEV mock) — the
+  region alert below the grid announces (role=alert mounts), the
+  four UI-011 answers are present; a successful retry clears it."
+- "(2) T-434/D-439: with the region alert standing, the sync panel's
+  strip (a run refusal) and the alert paint as separate regions — no
+  overlap at the smallest supported window."
+
+Verification: grep 'T-434/D-439' over docs/manual-smoke.md — exactly
+2 hits; the place agrees with the scenario's structure (the steps run
+on the same screen and surface). The smoke PASS itself is out of
+scope (the lines are the checklist; the run follows the regular
+smoke schedule). Prettier green; suites not run on this task (the
+window's owner instruction — the single full run lands after both
+tasks merge).
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)
+
+Review (the window's single round — both commits, 5b52cdd and
+011333c, reviewer opencode-go/deepseek-v4.1-flash, 2026-12-02):
+APPROVE — no P0/P1/P2 findings; two P3 notes. P3-1, recorded here as
+the entry's caveat: §12's Pending gate (the T-212 column conversion)
+and the section's real-OS run shape mean steps 8 and 9 are not
+executable as part of §12's single run today — step 8 is a DEV-mock
+check (`VITE_IPC_MOCK=1`) and runs separately from steps 1–7, and
+both wait on the column conversion with the rest of the entry; the
+verbatim texts stay unchanged. P3-2 (pre-existing, outside both
+tasks' scope): S7 step 1's "watch the button disable during the run"
+(manual-smoke.md:1699) contradicts §10's D-437 pose — a follow-up
+card is filed in the board's INBOX for the owner's triage.

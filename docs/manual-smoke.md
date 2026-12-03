@@ -816,6 +816,12 @@ step 6 produces it.)
    still-standing region alert, naming `rB`; Cancel closes the offer
    and leaves the refusal standing; Restore brings `rB` back active
    and its path leaves the exclusions so the next scan finds it.
+8. (1) T-434/D-439: force a matrix write refusal (DEV mock) — the
+   region alert below the grid announces (role=alert mounts), the
+   four UI-011 answers are present; a successful retry clears it.
+9. (2) T-434/D-439: with the region alert standing, the sync panel's
+   strip (a run refusal) and the alert paint as separate regions —
+   no overlap at the smallest supported window.
 
 **Pass.** Every step behaves as stated (D-09's flow, §7.10's gates);
 the refusal envelopes render in the ONE region alert with the §10
