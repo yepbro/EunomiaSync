@@ -71074,3 +71074,155 @@ P3-1 DECLINED — the strict attribute-above-variant regex throwing
 loudly on a rustfmt-visible layout change is the intended fail-loud
 posture (the T-483 idiom); a backward-scanning fallback adds
 machinery against a hypothetical and would loosen the anchor.
+
+### D-449 — T-519: the twin worktree parents get one spelling — every NEW worktree lives under `~/worktrees/EunomiaSync`, the typo parent `~/worktrees/EunomaSync` finishes t-481/t-507/t-509, keeps the halted cifix-46822674092 pending the owner, then dies — 2026-12-03
+
+Sources: the owner's escalation ruling (chat, 2026-12-03) on the
+"catalogs-twins" question, and the T-496 incident that prompted it —
+two directories of ONE work pointed at a single admin-dir, hence a
+shared index; the fix landed in the wrong directory and was restored
+by hand by md5; the standing risk is a misrouted `git add -A` from the
+twin directory. Rule 2 (verify, never assume): the map below was
+re-derived in this worktree, not copied from the brief. Note the ONE
+letter that separates the parents: `Eunom-a-Sync` (typo, old) vs
+`Eunom-ia-Sync` (correct, future). Every path in this record is fully
+spelled; no relative path from a foreign directory is used.
+
+INVENTORY BEFORE (exit 0), `git worktree list` — nine registered
+entries:
+
+- `/home/brooks/projects/business/EunomiaSync` 7ff65e0 [main] — the
+  main tree, frozen for this task;
+- `/home/brooks/.zcode/worktrees/ac4c/EunomiaSync` 7d979ee
+  (detached HEAD) — a FOREIGN TOOL's worktree, named only, never
+  touched;
+- `/home/brooks/worktrees/EunomaSync/cifix-46822674092` 20040a5
+  [cifix-46822674092];
+- `/home/brooks/worktrees/EunomaSync/cifix-46865697564` e8a7499
+  [cifix-46865697564];
+- `/home/brooks/worktrees/EunomaSync/t-481` 7ff65e0 [t-481];
+- `/home/brooks/worktrees/EunomaSync/t-507` 7ff65e0 [t-507];
+- `/home/brooks/worktrees/EunomaSync/t-509` 7ff65e0 [t-509];
+- `/home/brooks/worktrees/EunomiaSync/html-pages` cc24a86
+  [html-pages] — the frozen visual mock-up;
+- `/home/brooks/worktrees/EunomiaSync/t-519` 7ff65e0 [t-519] — this
+  task, the first `t-NNN` worktree in the correct parent (`html-pages`
+  predates it).
+
+`ls /home/brooks/worktrees/EunomaSync/` (typo parent) → exactly
+`cifix-46822674092`, `cifix-46865697564`, `t-481`, `t-507`, `t-509`.
+`ls /home/brooks/worktrees/EunomiaSync/ | grep -v review-t` (correct
+parent) → `cifix-46822674092`, `html-pages`, `t-462`, `t-519` —
+of these only `html-pages` and `t-519` were registered. The names
+matched the expected map; the two unregistered directories differed:
+`t-462` was a STALE directory (`fatal: not a git repository`), while
+`/home/brooks/worktrees/EunomiaSync/cifix-46822674092` was a LIVE second
+checkout of the registered branch — its `.git` file points at
+`.../.git/worktrees/cifix-46822674092`, whose own `gitdir` file points
+back at the typo-parent path, so ONE admin dir and ONE index serve two
+directories (the exact T-496 shape). That nature was established during
+the review (rule 2) and is corrected here; it was initially misread as
+a stale orphan.
+
+RULING (as recorded): all NEW worktrees of this project go to
+`/home/brooks/worktrees/EunomiaSync/t-NNN` — the parent with the
+"i". The three live sessions t-481/t-507/t-509 finish where they
+started (the typo parent); they are FROZEN for this task. Also
+frozen: `html-pages`, the `.zcode` foreign worktree, the main tree,
+and `refs/stash` (no `git stash` command was run).
+
+ACTIONS, each gated on the real exit code and on a target check
+(`git -C <path> rev-parse --show-toplevel` / `ls -d <path>` before
+every destructive command):
+
+- The status of `/home/brooks/worktrees/EunomaSync/cifix-46822674092`
+  printed ` M DECISIONS.md`; `git diff --stat` — 423 lines changed,
+  290 insertions / 133 deletions (two D-entry blocks moved). That is
+  NON-IGNORED uncommitted content, so this part was STOPPED per the
+  card: the worktree AND its branch `cifix-46822674092` (verified
+  merged — `git merge-base --is-ancestor` against main, exit 0) are
+  left exactly as found. No `git worktree remove`, no `git branch -d`,
+  no `--force` here.
+- The status of `/home/brooks/worktrees/EunomaSync/cifix-46865697564`
+  printed nothing (exit 0), and the branch was verified merged into
+  main. Removal of that worktree exit 0; `git branch -d cifix-46865697564`
+  exit 0 ("Deleted branch cifix-46865697564 (was e8a7499)").
+- Orphan `/home/brooks/worktrees/EunomiaSync/t-462`: `git branch --list t-462`
+  printed nothing, and its status answered `fatal: not a git repository`
+  (exit 128) — a stale admin-dir, not a live checkout.
+  `rm -rf` on that path exit 0; a follow-up `ls -ld` confirmed "No such
+  file or directory".
+- Unregistered second checkout
+  `/home/brooks/worktrees/EunomiaSync/cifix-46822674092` (the
+  correct-parent DOUBLE of the still-registered typo-parent cifix
+  worktree, sharing its admin dir and index): NOT removed — the card's
+  precondition ("the registered copy is already removed by the previous
+  step") failed because that step was stopped above. Left intact for
+  the owner; removing either half alone would leave the shared index
+  as the T-496 hazard again.
+
+`git worktree repair` exit 0, then `git worktree prune` exit 0,
+both run from this worktree. The follow-up listing exited 0 and
+shows EIGHT entries: the main tree, the `.zcode` worktree,
+`cifix-46822674092`, `t-481`, `t-507`, `t-509` under the typo
+parent, and `html-pages` + `t-519` under the correct parent. The
+typo parent was therefore NOT reduced to only the three live
+sessions — the one retained cifix entry is the deliberate exception
+above, not a pruning failure. Every registered entry was probed
+with `git -C <path> status --short`: all eight exit 0 (the frozen
+live sessions answer with their own in-flight modifications —
+untouched by this task).
+
+REVIEW ARTIFACTS (inventory only, nothing deleted or moved — that
+needs an explicit owner decision): 61 files at the root of
+`/home/brooks/worktrees/EunomiaSync/` — 41 `review-t-*.md` and 20
+`*.log` (all of the form `review-t-*.stdout.log`). Names run from
+`review-t-002-round1.md` to `review-t-494-round2.md`, spanning 14
+distinct task numbers: 002–011, 014, 238, 381, 494; 14 of the files
+are `*-prompt*` variants (e.g. `review-t-004-prompt-r1.md`). Probable
+source: review reports and
+CLI stdout left at the parent's root by past sessions; no owner is
+recorded in the files, so a cleanup ruling is required first.
+
+CONVENTION: from now on every new worktree path is fully written as
+`/home/brooks/worktrees/EunomiaSync/t-NNN` with the "i"; before
+`rm -rf`, `git worktree remove` or `git branch -d`, verify the exact
+target with `git -C <path> rev-parse --show-toplevel` or `ls -d
+<path>`. The one-letter difference has already cost this project
+one misrouted fix (T-496).
+
+DEATH PLAN FOR THE TYPO PARENT: the orchestrator lifts the freeze on
+t-481 / t-507 / t-509 as each finishes in place; once those sessions
+are gone, `/home/brooks/worktrees/EunomaSync/` is to be removed —
+but only AFTER the retained `cifix-46822674092` worktree is resolved
+by the owner (commit, deliberately discard the modified DECISIONS.md,
+or accept the loss) and its branch/worktree are removed. This task
+does not perform either step.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, CHANGES REQUIRED —
+1×P1, 0×P0, 0×P2, 3×P3; report
+`.opencode/reviews/t519-r1.md`). The reviewer re-ran the real state
+checks (single-file diff, worktree list, branch census, review-file
+inventory, format gate) and found one factual error in THIS entry.
+Dispositions, all folded into the amend of the same commit:
+
+- P1 TAKEN — the inventory called both unregistered directories
+  "orphans (stale directories with no live admin-dir)"; the
+  correct-parent cifix double is a LIVE second checkout sharing the
+  registered typo-parent worktree's admin dir and index. The reviewer's
+  `.git` / `gitdir` chain was re-verified here (both files, `rev-parse --git-dir`
+  and status exit 0, `.git` mtime 2026-12-01 22:48 — before this task, so
+  not a `repair` artifact). The inventory, the action bullet and
+  the heading now state the shared-index (T-496) shape, and the death
+  plan still requires the owner to resolve both halves.
+- P3 TAKEN — "FIRST worktree in the correct parent" ignored `html-pages`;
+  now "first `t-NNN` worktree".
+- P3 TAKEN — the heading's "only finishes t-481/t-507/t-509 and then
+  dies" hid the retained cifix; it now names the pending exception.
+- P3 TAKEN — the stray `review-t-004-prompt-r1.md` parenthetical inside
+  the task-number span is replaced by the measured count (14 prompt
+  variants).
+
+CHECKS: this task is md-only — the diff is DECISIONS.md alone, so
+no suites were run and none are claimed; `pnpm format:check` is
+the only gate (the result is reported in the task report).
