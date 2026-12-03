@@ -72952,6 +72952,319 @@ commit, TWO review rounds on two different models, every finding
 dispositioned (round 1: one P3 TAKEN; round 2: none), no open
 findings. (T-518, D-456 — the record is closed.)
 
+### D-458 — T-512: the matrix's assignment cells adopt the served assignment facts — the grid feeds the library store's id-keyed sparse matrix through the token keys, the cell's served id pair rides the fed props (both halves or none), the view derivation widens to the served `AssignmentCell` union, and the smoke's cell-family pendings re-true — 2026-12-03
+
+**The obligation** (the triage commitment, from D-428's follow-up (2) and
+D-453's follow-up (1)): the matrix's cells stayed seed-fed in DEV — the
+served feed had reached the rows (T-444/D-403), the selection
+(T-453/D-428) and the columns (T-511/D-453), but the CELLS still
+rendered the honest none-composition (D-403 reading 4): every live cell
+showed the unassigned square, the per-cell sends stayed inert (no id
+pair passed into MatrixCell), and S3's assignment step, S4/S5's cell
+halves and S6's custom-text Prepare kept their honest pending marks
+(T-491/D-438).
+
+**Readings (rule 1 — the actual sites re-localized by grep, the card's
+line numbers drifted; every claim below verified against the working
+tree before the ruling):**
+
+1. **The served assignment facts exist and are already id-keyed.** The
+   library store derives `matrix` — the sparse `AssignmentCellMatrix`
+   over the rows' labels through `cellFromLabel` (store.ts:237-248) —
+   and exports `cellFor` (store.ts:251-253, `NONE_CELL` where no
+   assignment stands). The store types (library/types.ts:238-292)
+   already modeled the served cell union (`none`; `main`/`variant` with
+   `variantId`+`isEmpty`; `custom` replace; `custom` extend with
+   `baseVariantId`+`baseIsEmpty`) and carried the "the wire serves no
+   per-cell dirty fact" note. Nothing is fabricated: the read side is
+   `library_get`'s inline `project_labels` (the store header's one-read
+   posture).
+2. **The view derivation forecast this card.** cell-state.ts's SCOPE
+   note (D-311 reading 2 as narrowed; the note's pre-change lines
+   :25-39, since rewritten by this card's own widening) names the served
+   cell "a different shape — no `dirty`, ids instead of display names,
+   and the emptiness verdict as the served `isEmpty` flags (ALG-002's
+   backend oracle, which must never be re-derived from text
+   client-side)" and assigns the adoption: "maps `AssignmentCell` + the
+   served flags into this derivation's input — or widens the input
+   then". The seed derivation reads emptiness from TEXTS
+   (`instruction.text === null`, `variant.text === ''`); the mapped
+   matrix rows' variants carry `text: ''` as a MARKER (served-tree.ts
+   at the parent; the mapping line now :129 — D-187: nothing renders
+   it), so a served cell routed through the seed derivation unchanged
+   would mark EVERY variant cell empty — the client-side emptiness
+   derivation the store forbids, reintroduced through the marker.
+   Widening the input is the recorded arm.
+3. **The rows' variants carry no ids yet — the live cell's own
+   narrowings demand them.** MatrixCell's `popoverEntries`
+   (MatrixCell.vue:273 at this tree; :256-292 at the parent) and the
+   variant-change send's `servedVariantId` (:520-533; :502-512 at the
+   parent) narrow `'id' in v` off the ROW's
+   variants and throw on a live cell whose row carries none ("the
+   served variant id is missing on a live cell" — the T-174 loudness
+   contract, satisfiable only when the mapping serves the ids). The
+   mapped `MatrixInstructionTree.variants` carried `{ name, text }`
+   (tree.ts:187 at the parent; the widened shape now :192) — D-403's
+   "the row's variants carry it once the served
+   rows do — structural subtyping, no new prop" awaited exactly this
+   widening.
+4. **The matrix key moves off names — the token law fits without a new
+   vocabulary.** The grid resolved a row's slice as
+   `assignments[entry.row.name]` and the row fragment resolved each
+   cell as `rowAssignments[column.project.name]` (the parent's
+   MatrixGrid.vue:1452 / MatrixInstructionRow.vue:654; the token-keyed
+   forms now MatrixGrid.vue:1463 and the row's `cellFor` :261) — D-453
+   reading 3 left these "the CELL
+   family's seam", §6.9's duplicate-name warning making twin names
+   reachable (D-428 round-1 P2-3's row-twin reading). The house law for
+   exactly this shape is the id-first token (D-428 reading 4: "one
+   id-first token derivation per set — the served id when the row
+   carries one, the display name otherwise — each serving world
+   internally consistent"): the row key rides `selectionToken(row)`
+   (ui.ts:126-130, `row.id ?? row.name`), the column key rides
+   `projectToken(project)` (ui.ts:145-146), and App.vue feeds ONE
+   world's matrix at a time (the single-source posture), so the tokens
+   cannot mix. No token-keyed merge is fabricated: the store's matrix is
+   ids only, the seed's is names only, and each world's resolution is
+   internally consistent through the same derivations the sets already
+   use.
+5. **The id pair feeds BOTH or NEITHER.** MatrixCell's mount contract
+   throws on a half pair inside a provider (MatrixCell.vue:170-185 at
+   this tree — the half-pair guard throws at :184, the
+   round-1 P2-3 fix) and on ids without a provider (:174). The
+   mixed mounts are real: the kb battery feeds id-carrying rows with
+   SEED projects (MatrixGrid.spec's `kbServedRows`/`kbTwinRows` over the
+   `project('p0')` fixtures — the D-428 range-walk world), and the
+   galleries/specs feed seed rows with seed projects. Feeding `row.id`
+   and the column id raw would throw those mounts. The feeding gate is
+   therefore the pair's own shape: `instructionId` and `projectId`
+   travel together — both present (a served row × a served column: the
+   mapping guarantees the row id, `ProjectColumn` always carries one) or
+   both absent (any seed participant — the T-173 unfed-seam posture: the
+   buttons render but stay inert). A REAL half feed inside the served
+   world stays a mount-time throw (the wiring-bug loudness keeps its
+   teeth); a mixed-world mount is the galleries'/specs' inert posture,
+   not a wiring bug.
+6. **The focus domain stays name-keyed — recorded, with the
+   send-relevant half already converted.** The inherited nuance (D-428
+   round 2: "the focus-twin nuance rides the cell family's conversion if
+   it ever matters") resolves as STAYS: the roving ring (`focusedCell`,
+   MatrixGrid.vue:561 at this tree, its `resolvedFocus`/`focusFact`
+   comparisons and the row fragment's `cellFocus` name comparison,
+   MatrixInstructionRow.vue:238-242) is grid-local DOM truth (D-329
+   reading 1) and drives no send — the cell's send is addressed by the
+   id pair this card feeds, which travels with the rendered row/column,
+   never with the ring — and its send-relevant walk half (the anchor,
+   `focusedRowToken`, the FROM/land positions) is ALREADY token-keyed
+   since D-428 round 2. Among duplicate names the tabindex=0 fact stays
+   ambiguous in the render (both twins match the name comparison — the
+   D-428 round-2 recorded nuance, the row `:key` included,
+   MatrixGrid.vue:1436); this card changes nothing about that
+   reachability (twin names were reachable before — LIB-002's
+   visible-scoped uniqueness, no DDL unique index), and converting the
+   ring would drag the row fragment's focus prop shape, the focusin
+   adoption and the land walk for no observable gain: the walk follows
+   positions, so a keyboard-only user follows the ring they see. If the
+   twin ambiguity ever matters, it is a grid-wide focus card, not the
+   cell conversion's rider.
+7. **The extend base can name the MAIN variant — the view contract's
+   `null` spelling must survive the conversion.** `cellFromLabel`
+   (mappers.ts:189-195) resolves the extend base through `variantOf`
+   with no isMain check, and the editor's opening states the main IS a
+   base (InstructionEditorDialog.vue:443-452: "a replace cell and an
+   unassigned one take the instruction's ACTIVE MAIN — exactly the base
+   the store's extend write resolves for those shapes"). The view's
+   `CellState.extend.base` contract is "`null` = the main variant"
+   (cell-state.ts:96-100; the seed's absent `Assignment.base`), so the
+   served arm spells the base `null` exactly when the base id names the
+   row's main variant (`mainVariantId` — the mapped rows carry it,
+   tree.ts:166) and the alternative's name otherwise.
+8. **The `noneAssignmentMatrix` composition retires with the feed.** Its
+   only consumers are App.vue's feed and served-tree.spec's mount helper
+   (grep: two sites, no unit pins of its own); the store's `matrix`
+   replaces the first, the served battery's mount hands a literal sparse
+   id-keyed matrix, and the seed gallery keeps its own seed `assignments`
+   fixture (untouched). The two `deriveCellState` probes outside the
+   cells (row-bulk.ts:110, MatrixGrid's `navigableColumns`:608-616 at
+   this tree) pass
+   seed-shaped NONE literals — both stay assignable under the widened
+   union, byte-identical calls.
+
+**The ruling:** App.vue's cell feed becomes the library store's `matrix`
+(the store's own computed — every label fold re-renders the cells; the
+`assignmentProjectNames` stability compute retires with the name keys);
+the grid passes the row slice through `selectionToken` and the row
+fragment resolves each cell by `projectToken` (the served world: the
+sparse store matrix with the `NONE_CELL` default; the seed world: the
+full demo matrix, the defensive seed-NONE default); the row fragment
+feeds MatrixCell's `instructionId`/`projectId` through the both-or-none
+gate; MatrixCell's `assignment` prop widens to the seed ∪ served union
+and its `row` prop to `MatrixInstructionTree` (the T-170/D-305 cast
+retires — the cell family's own move, the D-453 forced-deviation note's
+named zone); the view derivation widens to the union input, the served
+arms resolving display names from the row's variants by the served ids
+(a miss is a contract bug — thrown, the store's `variantOf` posture),
+emptiness from the CELL's own served flags (never from text), the extend
+base spelled per reading 7, and `changed: false` on every served arm
+(the wire serves none); the mapping carries the variant ids; and the
+smoke's cell-family pendings re-true (S3's assignment step, S4/S5's
+cell halves, S6's Prepare, §4's dependency, the preamble's
+staged-feeding sentence; the intro's real-IPC list gains S5). The
+T-212 wordings re-true per D-453's follow-up (1): MatrixCell's
+"the grid is seed-fed today" became false in the cell sense with this
+card (a forced deviation by type in D-453; the wording's owner is this
+card).
+
+**Implementation (as landed):** cell-state.ts widens
+`CellStateInstruction` (`variants` gain `id?`; the type gains
+`mainVariantId?`), exports `CellStateAssignment = Assignment |
+AssignmentCell`, and `deriveCellState` discriminates `'dirty' in
+assignment` (the seed switch byte-stable) from the served switch (the
+five arms per readings 2 and 7; both throws carry the class-only
+wording — the stored ids never interpolate, rule 8); tree.ts widens
+`MatrixInstructionTree.variants` to `{ name; text; id? }` (the seed rows
+omit the id); served-tree.ts's `instructionRow` maps
+`id: variant.id` verbatim and the `noneAssignmentMatrix` composition is
+deleted (reading 8); MatrixGrid.vue widens the `assignments` prop to
+`AssignmentMatrix | AssignmentCellMatrix` and hands the row slice
+through `selectionToken(entry.row)`; MatrixInstructionRow.vue widens
+`rowAssignments` to the cell-record union, resolves per column by
+`projectToken` with the per-world NONE defaults, feeds the id pair
+through the both-or-none gate, and drops the `row as LibraryInstruction`
+cast (the prop widened on the cell); MatrixCell.vue widens `assignment`
+to the union and `row` to `MatrixInstructionTree`, and re-trues its
+T-212 wordings; App.vue feeds `libraryStore.matrix` and drops the
+composition and its stability compute.
+
+**Tests** (the D-428 battery forms; 17 new pins): cell-state.spec.ts —
+the served arm table (none/main/variant/custom/extend, the emptiness
+flags, the extend-base main → `null`, the unresolved-variantId throw,
+the unresolved-base throw, the no-changed-fact pin, the seed arms'
+discrimination probe) beside the untouched seed table; served-tree
+spec — the cell adoption oracle over the REAL grid: the assigned cell
+renders FROM the served sparse matrix (checked, the served select),
+the unassigned pairs render none, the name-keyed vocabulary renders
+nothing (the mutation pin), the id pair reaches the cell (a checkbox
+click sends ONE `assignment_set` carrying the served ids; the variant
+select sends the served variant id), the replace-mode custom arm
+renders from a served label (the S5/S6 arm); App.spec.ts — the
+end-to-end chain over the mock IPC: the fixture's own pairs render
+checked through the real shell (the clean pairs none), the ON toggle
+round-trips (the served ids on the wire, the fold re-renders), the OFF
+toggle drops the stored pair, and a staged custom-text label renders
+the disabled "Custom" cell (the S6 Prepare arm); the T-181 battery's
+LIB-006 pin re-aimed to the served truth (the kept assignment's
+visible fact is the cell itself — the T-199 precedent).
+
+Mutations (rule 4 — each red at its target, restored byte-identical,
+cmp-verified): M1 the seed feed restored (App.vue's computed back to
+the name-keyed none-composition, the pre-T-512 shape): 5 reds — the
+four App cell pins (the fixture pairs, the ON toggle, the OFF toggle,
+the staged custom label) plus the re-aimed T-181 LIB-006 pin (the
+revealed row's cell renders unchecked again). M2 the id pair severed
+(the row fragment's gate returns undefined always): 4 reds — the two
+served-tree send pins (the checkbox click, the variant select) and the
+two App toggle pins; every render pin stays green (the resolution is
+independent of the pair). M3 the served derivation's variant-name
+resolution dropped (the id leaks through as the "name"): 3 reds — the
+variant-name pin, the extend-base pin, and the contract-throw pin.
+M4 the mapping's variant ids dropped (the mapped rows' variants lose
+`id`): 1 red — the grid-fed variant-select send pin (the cell's own
+`'id' in v` loudness throw caught it — the T-174 contract's teeth).
+
+**Docs (rule 11):** manual-smoke re-trued — the preamble's staged
+feeding names the cell feed (T-512/D-458) and drops the S3/S4/S5/S6
+cell-family wait clause; the intro's real-IPC list gains S5;
+§4's dependency states all three feeds served; S3's Landed note, step
+4 and both Pass bullets lose the PENDING clauses; S4's pending narrows
+to the real-IPC run; S5's pending re-trues (the id pair fed; the
+real-IPC run stays); S6's Prepare wait closes (the custom flow's cell
+entry live; the custom text stages through the cell's own "+"), the
+real-IPC run stays. Code-side re-trues: MatrixCell's five T-212
+wordings (the parent carried five occurrences, :41, :49, :118, :250,
+:494) and its spec's five, the row fragment's cast comment and the
+`rowAssignments` doc, the grid's assignments-prop doc and its
+kb-mount comment, served-tree.ts's header, App.vue's feed comment,
+tree.ts's variants doc, cell-state.ts's SCOPE note. MatrixCell.spec's
+live-harness comments re-trued in the same sweep (the cell's own spec
+is the cell family's zone).
+
+Check chain (exit codes): lint 0 (0 errors; the 3 pre-existing
+vue/require-default-prop warnings in MatrixCell.vue), format:check 0,
+typecheck 0, `pnpm test` 0 (102 files / 2860 tests — 17 new pins over
+the task's base); frontend-only diff — the Rust chain not applicable
+(no .rs touched).
+
+Follow-ups for the orchestrator: (1) the real-IPC-mode smoke wave for
+the mock-proven surfaces (S3b/S4/S5/S6 — the intro's list, one wider
+now); (2) S9's state://dirty consumer card (its smoke line stands);
+(3) the grid's row `:key` and the roving ring's name-keyed twin
+ambiguity — a pre-existing rendering nuance (reading 6), a grid-wide
+focus card only if it ever matters.
+
+**Round 1 review (opencode-go/deepseek-v4.1-flash) — no P0/P1; 1×P2,
+5×P3 (report `.opencode/reviews/t512-r1.md`). Dispositions — all six
+TAKEN, in the amended commit:**
+
+- P2-1 TAKEN: three stale pre-conversion comments survived the feed
+  flip (rule 11): App.vue's file-header cell clause and the
+  MatrixFrame template comment ("the cells the honest
+  none-composition") both now state the served feed since
+  T-512/D-458, and projects/types.ts's `MatrixProject` doc now
+  restricts the name-keyed "deliberately" claim to the grid-local
+  focus domain (the cell matrix rides the tokens since this card).
+  types.ts joined the commit's file list for that comment re-true
+  (the D-453 P2-1 ARCHITECTURE.md precedent — the claim moves with
+  the behavior in the same change).
+- P3-1 TAKEN: D-458's file:line anchors now name their state
+  explicitly — current-tree anchors where the claim is about the
+  landed code (MatrixCell's guards :170-185, popoverEntries :273,
+  servedVariantId :520-533, focusedCell :561, cellFocus :238-242, the
+  grid's token lookup :1463, the row's `cellFor` :261, the mapping's
+  marker line :129, tree's variants :192, navigableColumns :608-616,
+  the row `:key` :1436) and explicit parent-state anchors
+  (`dcea5a9`) where the reading quotes the gap this card closed
+  (readings 2-4); the T-212 count corrected to FIVE MatrixCell
+  occurrences (all re-trued, current grep 0).
+- P3-2 TAKEN: MatrixGrid.spec's `assignmentsFor` comment no longer
+  claims "a missing cell is a crash" (the NONE defaults exist since
+  this card) — it states the seed totality as the demo matrix's own
+  full-matrix posture and names the kb battery's id-row mounts as the
+  deliberate none-default world.
+- P3-3 TAKEN: cell-state.ts's SCOPE note no longer claims the served
+  arms read `baseIsEmpty` — the flag rides the union but this view
+  contract does not consume it (the extend arm reads
+  `baseVariantId`/`mainVariantId`).
+- P3-4 TAKEN: the row fragment's `cellFor` now keys the record
+  through `projectToken` itself (one derivation of the token law)
+  and branches only the per-world NONE default on the `'id' in
+project` discrimination.
+- P3-5 TAKEN: the two orphaned comment-wrap fragments in
+  MatrixCell.spec.ts re-flowed.
+- The audit's verdict: all new pins falsifiable (literal-table oracles
+  and real-DOM grid oracles, no implementation echoes); the
+  reviewer's own M4 spot check reddened exactly the named pin and was
+  restored cmp-identical.
+
+**Round 2 review (opencode-go/hy4-flash) — APPROVED; 0×P0, 0×P1,
+0×P2, 0×P3, nothing to disposition (report
+`.opencode/reviews/t512-r2.md`).** The reviewer verified the single
+amended commit and the clean tree, confirmed every round-1
+disposition landed in the diff (including the corrected five-count
+T-212 parent census), re-ran the check chain, audited the battery's
+oracles as independent (literal fixtures, real-DOM grid oracles, no
+implementation echoes) and judged all four mutation claims consistent
+with their named pins — re-running M3 on its own initiative
+(`variantName` → the id passthrough): 3 reds exactly as recorded,
+restored byte-identical (`cmp` verified, clean status). No third
+round per the house rule.
+
+The amended commit's final chain re-run after the round-2
+dispositions: lint 0, format:check 0, typecheck 0, `pnpm test` 0
+(102 files / 2860 tests).
+
+(T-512, D-458)
+
 ### D-459 — T-520: the S7 smoke step 1 stops telling the Run button to "disable" — the line re-trued to the D-437 announced-resting-state pose its §10 sibling already states — 2026-12-03
 
 Problem: docs/manual-smoke.md's S7 step 1 ("First sync, everything

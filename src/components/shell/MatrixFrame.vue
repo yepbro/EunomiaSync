@@ -26,7 +26,7 @@ export type { MatrixRegionError } from '../matrix/region-error'
 import { useI18n } from 'vue-i18n'
 import MatrixGrid from '../matrix/MatrixGrid.vue'
 import type { MatrixRegionError } from '../matrix/region-error'
-import type { AssignmentMatrix } from '../../stores/library/types'
+import type { AssignmentCellMatrix, AssignmentMatrix } from '../../stores/library/types'
 import type { MatrixRow } from '../matrix/tree'
 import type { MatrixProject } from '../../stores/projects/types'
 
@@ -40,8 +40,10 @@ defineProps<{
    *  store) or the seed demo rows in the gallery and the specs; both
    *  worlds flow through the same MatrixRow union. */
   readonly rows: readonly MatrixRow[]
-  /** The assignment cells, keyed by instruction then project name. */
-  readonly assignments: AssignmentMatrix
+  /** The assignment cells, keyed by the serving world's own token —
+   *  the library store's sparse id-keyed matrix in the live app
+   *  (T-512/D-458), the seed demo's full name-keyed one in its own. */
+  readonly assignments: AssignmentMatrix | AssignmentCellMatrix
   /** The region's UI-011 error fact (D-439), resolved in App.vue;
    *  null at rest. */
   readonly regionError?: MatrixRegionError | null

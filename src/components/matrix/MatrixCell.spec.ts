@@ -477,9 +477,10 @@ describe("Enter opens the select's variant picker (§11.3, MAIN-001)", () => {
 // checkbox's click and the cell's own Space send assignment_set through
 // MatrixActions over the REAL mock IPC — the AC's falsifiable oracle is
 // the wire call with the right ids AND the fold answering in
-// store.cellFor. The cell's rendering props stay the seed shapes (the
-// conversion that feeds served facts into the grid is T-212's); the
-// served id pair rides the optional props.
+// store.cellFor. The served id pair rides the optional props; the
+// GRID feeds it since T-512/D-458 (the row fragment's both-or-none
+// gate) — the direct mounts here exercise the fed pair without the
+// grid around it.
 // ---------------------------------------------------------------------------
 
 /** A small pinned world: no pre-seeded assignments — every test states
@@ -533,9 +534,9 @@ const ToggleHarness = defineComponent({
 /**
  * The LIVE harness (the round-1 P2-1 pin's shape): the assignment prop
  * is a reactive projection of `store.cellFor` — the none↔assigned half
- * of the conversion card's props mapping (the full served mapping is
- * T-212's). This is the intended live shape: the checked binding
- * follows the fold.
+ * of the grid's served resolution (the full mapping lives in the grid's
+ * feed since T-512/D-458). This is the intended live shape: the checked
+ * binding follows the fold.
  */
 const LiveHarness = defineComponent({
   components: { MatrixCell },
@@ -989,10 +990,11 @@ describe('the main-variant toggle sends assignment_set (T-173, over the REAL moc
 // falsifiable oracles: the send with the right ids and variantId AND the
 // fold answering in store.cellFor; unassigning (the landed toggle's OFF)
 // without any variant deletion; the option list refreshed after a
-// variant_delete by another action. The LIVE harness projects the row and
-// the assignment from the store — the intended live shape the conversion
-// card (T-212) will productionize; the static-harness pins cover the
-// arms the live world cannot reach (a stale id, the seed row shapes).
+// variant_delete by another action. The LIVE harness projects the row
+// and the assignment from the store — the intended live shape the
+// grid's feed has productionized since T-512/D-458; the static-harness
+// pins cover the arms the live world cannot reach (a stale id, the
+// seed row shapes).
 // ---------------------------------------------------------------------------
 
 /** The static picker row: the seed shape whose alternative carries the
@@ -1962,8 +1964,9 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
 
   it('an extend cell deletes through the same confirmation — the main returns, not the base (D-355 reading 3)', async () => {
     // The extend world is unreachable through today's UI (the seed
-    // carries none; the served grid is T-212's) — built through the
-    // mock's own command; the pin guards the store/wire contract.
+    // carries none; the served grid feeds it since T-512/D-458) —
+    // built through the mock's own command; the pin guards the
+    // store/wire contract.
     // The base is deliberately NOT the main (a variant target first,
     // the extend over it): a base-equal-main world would pass a
     // base-restoring mutant too (the round-1 P2-1 fix).
@@ -1994,8 +1997,8 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
     // The cleared mode is the SERVED truth (the label fold): the
     // chip and the aria-disabled announcement are renders OF that
     // state — a main cell carries neither (the row-2 and T-357
-    // batteries pin the render), and re-serving it to the grid is
-    // the matrix conversion's own seam (T-212).
+    // batteries pin the render), and the grid re-serves the fold to
+    // the cells since T-512/D-458 (the id-keyed store matrix).
     const foldedRow = store.byId.get(ids.instructionId)
     if (foldedRow === undefined || foldedRow.kind !== 'instruction') throw new Error('row left')
     expect(

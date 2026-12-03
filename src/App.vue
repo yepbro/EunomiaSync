@@ -27,8 +27,8 @@
 // through the shell's own computed). The DEV seed reaches the app ONLY
 // as the gallery's fixtures and the specs' data model — no seed import
 // remains in this file (the build's dist/ grep is the standing
-// proof); the CELLS' real-data wiring stays the cell family's
-// (the honest none-composition). The ONE landed command read is `app_info` on
+// proof); SINCE T-512/D-458 the CELLS ride the same served world (the
+// library store's id-keyed sparse matrix below). The ONE landed command read is `app_info` on
 // mount (T-168, extended by T-219 and T-221): one answer, three facts
 // — the NFR-023 root warning's `running_as_root`, the recovery
 // screen's and notice's `data_dir`, and the §5.5 fresh-database flag
@@ -154,7 +154,7 @@ import { settingsFactsFromAdded, settingsFactsFromGet } from './components/proje
 import { useProjectsStore } from './stores/projects/store'
 import { useSyncStore } from './stores/sync/store'
 import { useLibraryStore } from './stores/library/store'
-import { mapServedTreeRows, noneAssignmentMatrix } from './components/matrix/served-tree'
+import { mapServedTreeRows } from './components/matrix/served-tree'
 import { appDialogComponents, appDialogsKey, type AppDialogs } from './components/ui/app-dialogs'
 import { useDialogs } from './components/ui/useDialogs'
 import { useDialog } from './components/ui/useDialog'
@@ -163,7 +163,6 @@ import { useShortcuts } from './components/shell/useShortcuts'
 import { createMatrixActions, matrixActionsKey } from './stores/matrix/actions'
 import { matrixUiKey, reconcileSelectedTokens, useMatrixUi } from './stores/matrix/ui'
 import { useCollapsePersistence } from './stores/matrix/collapse-persistence'
-import type { AssignmentMatrix } from './stores/library/types'
 import type { MatrixRow } from './components/matrix/tree'
 import type { MatrixProject } from './stores/projects/types'
 import { fireAndForget } from './lib/fire-and-forget'
@@ -558,46 +557,18 @@ const projectsStore = useProjectsStore()
 const projects = computed<readonly MatrixProject[]>(() => projectsStore.columns)
 
 /**
- * The assignment cells, keyed by instruction name then project name —
- * the honest NONE matrix over the mapped rows × the fed projects
- * (served-tree.ts's `noneAssignmentMatrix`, D-403 reading 4): the
- * grid resolves a row's cells as `assignments[row.name][project.name]`
- * and the seed matrix holds only the demo's names — without the
- * composition a served row's render would throw. Every cell is
- * `{ state: 'none', dirty: false }` and the cells' sends stay inert
- * exactly as today (no id pair passes into MatrixCell — the cell
- * family's wiring). The cell conversion replaces this composition
- * with the store's id-keyed derivation; the columns are the store's
- * served list since T-511, and the composition still keys by NAME —
- * the cell family's seam (§6.9's duplicate-name warning makes twin
- * names reachable, so the id-keyed matrix is that family's own
- * reading).
+ * The assignment cells — the library store's own SPARSE id-keyed
+ * matrix (T-512/D-458; the store derives it from the rows' labels
+ * through `cellFromLabel`, cells only where an assignment stands, and
+ * every label fold re-renders it): the grid resolves a row's slice by
+ * `selectionToken` and each cell by `projectToken`, so the live
+ * world's cells render the served facts and the fed id pairs make the
+ * cell sends live. The honest none-composition this feed once composed
+ * (D-403 reading 4's interim) retired with the conversion — the seed
+ * demo keeps its own full name-keyed fixture for the gallery and the
+ * specs.
  */
-const assignments = computed<AssignmentMatrix>(() =>
-  noneAssignmentMatrix(library.value, assignmentProjectNames.value),
-)
-
-/**
- * The composition's project-name list, referentially stable across the
- * store's status folds (the round-1 P3-7): an availability/file-changed
- * fold replaces the columns array but rarely the NAME SET, and the
- * none-composition is keyed by names — so this compute holds its
- * previous array identity until a name actually moves, and the
- * assignments compute above skips its rebuild (at the gallery's set L
- * a status fold would otherwise rebuild the whole instructions ×
- * projects product for an identical key set).
- */
-const assignmentProjectNames = computed<readonly string[]>((previous) => {
-  const names = projects.value.map((project) => project.name)
-  if (
-    previous !== undefined &&
-    previous.length === names.length &&
-    names.every((name, at) => name === previous[at])
-  ) {
-    return previous
-  }
-  return names
-})
+const assignments = computed(() => libraryStore.matrix)
 
 /**
  * The matrix region's UI-011 error fact (T-434/D-439): the ONE
@@ -920,9 +891,11 @@ watch(library, (rows) => {
     <!-- The library rows and assignment cells (T-364): the frame
          renders them in its tbody. SINCE T-444 (D-403) the rows are
          the mapped served tree (the library store through
-         served-tree.ts) and the cells the honest none-composition;
-         SINCE T-511 the project columns are the projects store's
-         served list too. With an empty library the UI-012
+         served-tree.ts); SINCE T-511 the project columns are the
+         projects store's served list, and SINCE T-512 (D-458) the
+         cells are the library store's served assignment facts (the
+         id-keyed sparse matrix, the cells' id pairs fed). With an
+         empty library the UI-012
          no-instructions empty state shows; the empty state's
          "Add project" button joins the toolbar entry through the
          same emit. -->

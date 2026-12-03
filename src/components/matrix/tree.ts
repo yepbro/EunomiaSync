@@ -183,8 +183,17 @@ export type MatrixInstructionTree = {
    *  seed). Served rows carry `variantCount` and the ACTIVE list (the
    *  main identified by its flag, not by its place) — a mapping that
    *  serves only the alternatives here would undercount if
-   *  `variantCount` were forgotten (the round-1 P3-4's wording). */
-  readonly variants: readonly { readonly name: string; readonly text: string }[]
+   *  `variantCount` were forgotten (the round-1 P3-4's wording). SINCE
+   *  T-512/D-458 the optional variant `id` rides too (the seed rows
+   *  omit it): the mapped rows carry the served variant id the live
+   *  cell's reads narrow off (`'id' in v` — the T-174 send's
+   *  `servedVariantId`, the popover's entries), and the view
+   *  derivation resolves a served cell's display names by it. */
+  readonly variants: readonly {
+    readonly name: string
+    readonly text: string
+    readonly id?: string
+  }[]
   /** LIB-001's count fact (T-171): the ACTIVE variants (DB-010's own
    *  scope) — the chip's source when served (the store type's own
    *  comment names `variantCount` "the card's LIB-001 chip").

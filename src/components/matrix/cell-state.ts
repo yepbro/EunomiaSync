@@ -22,23 +22,25 @@
 // inner-state wrapper and duplicate every switch), and row 8 is a
 // column-level condition (the project's status), not a cell fact.
 //
-// SCOPE (D-311 reading 2 as narrowed by the round-1 review's P2-1):
-// this is the SEED-world derivation — the assignment input is the
-// seed `Assignment` and the emptiness facts are the seed's texts
-// (`text === null` / `text === ''`), which is exactly what the demo
-// data model carries. The SERVED cell (the store's id-keyed
-// `AssignmentCell`) is a different shape — no `dirty`, ids instead of
-// display names, and the emptiness verdict as the served `isEmpty`
-// flags (ALG-002's backend oracle, which must never be re-derived
-// from text client-side, the store types' own header rule). The
-// adoption card that moves the cell onto the wire maps
-// `AssignmentCell` + the served flags into this derivation's input —
-// or widens the input then; fabricating texts to fit TODAY's shape
-// would reintroduce the client-side emptiness derivation the store
-// forbids. The row/project inputs are structural already
-// (`MatrixInstructionTree` and `ProjectColumn` type-check as-is).
+// SCOPE (D-311 reading 2 as narrowed by the round-1 review's P2-1; the
+// union widened by T-512/D-458): this is the derivation of BOTH serving
+// worlds — the assignment input is `CellStateAssignment` (the seed
+// `Assignment` ∪ the store's id-keyed `AssignmentCell`). The seed arms
+// read the seed's texts (`text === null` / `text === ''`), exactly what
+// the demo data model carries; the served arms read the CELL's own
+// served `isEmpty` flag (ALG-002's backend oracle, never re-derived
+// from text client-side, the store types' own header rule — the
+// extend cell's `baseIsEmpty` rides the union but this view contract
+// does not consume it) and resolve the display names from the
+// instruction row's
+// variants by the served ids (a miss is a contract bug — thrown). The
+// T-512 widening is the adoption cell-state.ts forecast: fabricating
+// texts to fit the seed shape would have reintroduced the client-side
+// emptiness derivation the store forbids. The row/project inputs are
+// structural already (`MatrixInstructionTree` and `ProjectColumn`
+// type-check as-is).
 
-import type { Assignment } from '../../stores/library/types'
+import type { Assignment, AssignmentCell } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
 import type { CatalogKey } from '../../i18n'
 
@@ -51,12 +53,30 @@ import type { CatalogKey } from '../../i18n'
  * shape they hold). `text: null` is the seed's empty-main fact
  * (MAIN-009); the variants carry their texts, whose emptiness is the
  * seed's empty-variant shape (LIB-014/D-13 — an empty variant is not
- * a state of its own, the derivation derives it).
+ * a state of its own, the derivation derives it). The optional `id`
+ * and `mainVariantId` facts are the SERVED world's identity (tree.ts's
+ * T-512 widening): the served arms resolve display names from the
+ * variants by the served ids and spell the extend base through the
+ * main's id; the seed rows omit both and never reach those reads.
  */
 export type CellStateInstruction = {
   readonly text: string | null
-  readonly variants: readonly { readonly name: string; readonly text: string }[]
+  readonly variants: readonly {
+    readonly name: string
+    readonly text: string
+    readonly id?: string
+  }[]
+  readonly mainVariantId?: string
 }
+
+/**
+ * The assignment input, both serving worlds (T-512/D-458): the seed's
+ * name-keyed `Assignment` (the demo's `dirty` hint rides it) and the
+ * store's id-keyed `AssignmentCell` (emptiness as the served flags, no
+ * dirty fact — the wire serves none). The discrimination is `'dirty'
+ * in assignment`: every seed arm carries the flag, no served arm does.
+ */
+export type CellStateAssignment = Assignment | AssignmentCell
 
 /**
  * One matrix cell's whole state (§11.2), discriminated on `kind` —
@@ -144,12 +164,15 @@ export type CellStateTranslate = (key: string, values?: Record<string, unknown>)
 
 /**
  * The cell's state (§11.2) from its three served inputs — the R4
- * ruling's ONE derivation. The unavailable flag derives from the
- * project's status (D-211 ruling 7: derived here, never stored); the
- * changed flag is the assignment's own session-baseline hint; the
- * kind derives from the assignment's discriminated state plus the
- * instruction's empty facts:
+ * ruling's ONE derivation, both worlds since T-512/D-458. The
+ * unavailable flag derives from the project's status (D-211 ruling 7:
+ * derived here, never stored); the changed flag is the seed
+ * assignment's own session-baseline hint (the served cells carry no
+ * dirty fact — the wire serves none — so the served arms are always
+ * `changed: false`); the kind derives from the assignment's
+ * discriminated state plus the emptiness facts:
  *
+ * SEED world (`'dirty' in assignment`):
  *   - `main` on an instruction whose `text === null` is the EMPTY
  *     main — the `empty` arm with `variant: null` (MAIN-009/LIB-014);
  *   - a `variant` assignment whose named variant carries `text: ''`
@@ -159,13 +182,34 @@ export type CellStateTranslate = (key: string, values?: Record<string, unknown>)
  *   - a `custom` assignment splits by its mode: replace → `custom`,
  *     extend → `extend` with `base: null` when `Assignment.base` is
  *     absent (the main-variant base, the settled T-364 fallback).
+ *
+ * SERVED world (the store's `AssignmentCell`): the emptiness reads the
+ * CELL's own flags (ALG-002's backend oracle, never re-derived from
+ * text — reading 2), and the display names resolve from the row's
+ * variants by the served ids:
+ *   - `main`/`variant` split by the cell's `isEmpty` flag into the
+ *     plain arm or the `empty` arm (`variant: null` for an empty
+ *     main);
+ *   - a served `variant`/extend base naming no variant of the row is a
+ *     contract bug — thrown, never degraded (the store's `variantOf`
+ *     posture: the LIB-023 successor move keeps the labels re-pointed
+ *     at active variants);
+ *   - `custom` replace → `custom`; `custom` extend → `extend` with the
+ *     base variant's name, spelled `null` when the base id names the
+ *     row's main variant (the view contract: `null` = the main —
+ *     reading 7; the seed's absent-`base` twin).
  */
 export function deriveCellState(
-  assignment: Assignment,
+  assignment: CellStateAssignment,
   instruction: CellStateInstruction,
   project: Pick<Project, 'status'>,
 ): CellState {
   const unavailable = project.status === 'unavailable'
+  // The world discrimination (the union's one shape split): the seed
+  // arms all carry the demo's `dirty` flag, no served arm does.
+  if (!('dirty' in assignment)) {
+    return deriveServedCellState(assignment, instruction, unavailable)
+  }
   const flags = { changed: assignment.dirty, unavailable }
   switch (assignment.state) {
     case 'none':
@@ -183,6 +227,57 @@ export function deriveCellState(
     case 'custom':
       if (assignment.mode === 'extend') {
         return { kind: 'extend', base: assignment.base ?? null, ...flags }
+      }
+      return { kind: 'custom', ...flags }
+    default: {
+      const exhaustive: never = assignment
+      throw new Error(`unknown assignment state: ${String(exhaustive)}`)
+    }
+  }
+}
+
+/**
+ * The SERVED world's arms (T-512/D-458, the readings 2 and 7): the
+ * cell's own flags decide emptiness, the row's variants resolve the
+ * display names by id. A label naming no active variant is the
+ * contract broken — a throw, never a silently degraded cell (class-only
+ * diagnostics: the stored ids never interpolate, rule 8).
+ */
+function deriveServedCellState(
+  assignment: AssignmentCell,
+  instruction: CellStateInstruction,
+  unavailable: boolean,
+): CellState {
+  const flags = { changed: false, unavailable }
+  const variantName = (variantId: string): string => {
+    const named = instruction.variants.find((candidate) => candidate.id === variantId)
+    if (named === undefined) {
+      throw new Error('a served cell names a variant the row does not carry')
+    }
+    return named.name
+  }
+  switch (assignment.state) {
+    case 'none':
+      return { kind: 'none', ...flags }
+    case 'main':
+      if (assignment.isEmpty) return { kind: 'empty', variant: null, ...flags }
+      return { kind: 'main', ...flags }
+    case 'variant': {
+      const name = variantName(assignment.variantId)
+      if (assignment.isEmpty) return { kind: 'empty', variant: name, ...flags }
+      return { kind: 'variant', variant: name, ...flags }
+    }
+    case 'custom':
+      if (assignment.mode === 'extend') {
+        // The view contract spells the main-variant base `null` (the
+        // seed's absent-`base` twin — reading 7): the editor's fresh-
+        // "+" extend arm stores the ACTIVE MAIN's id, and the tooltip
+        // must name "Main", not the variant's current display name.
+        const base =
+          assignment.baseVariantId === instruction.mainVariantId
+            ? null
+            : variantName(assignment.baseVariantId)
+        return { kind: 'extend', base, ...flags }
       }
       return { kind: 'custom', ...flags }
     default: {

@@ -227,11 +227,11 @@ frontend mounts it when its startup probe answers the recorded
 no-database envelope, the destructive pair confirms through the shared
 renderer, and a resolved action re-probes back into the main window.
 Dependency: the pass facts below are observed on the matrix, whose
-rows have been served with their DB-002 ids since T-444 (D-403) and
-whose project COLUMNS are the projects store's served list since
-T-511 — while the CELLS still compose the honest none-composition
-(D-403 reading 4), so the assignment step waits with the cell family
-and the item is not fully runnable yet.
+rows have been served with their DB-002 ids since T-444 (D-403), whose
+project COLUMNS are the projects store's served list since
+T-511 (D-453), and whose CELLS are the library store's served
+assignment facts since T-512 (D-458) — the assignment step in the Do
+below is live, so the item is runnable end to end.
 
 **Prepare.** App closed. A project with one assigned instruction,
 synced once — its unsynced-changes dot clear, no external-change mark.
@@ -1000,11 +1000,11 @@ with the macOS Quit surgery (T-203, T-204, T-205, T-402).
 A landed window is not a finished scenario: the matrix's feeding has
 landed in stages — the first column rides the served tree since
 T-444 (D-403), the row selection with the toolbar's bulk flow ride
-the served tokens since T-453 (D-428), and the project columns ride
-the projects store's served list since T-511 — while the CELLS still
-render the honest none-composition (the cell conversion family), so
-S3's assignment step, S4/S5's cell halves and S6's custom-text
-Prepare wait the cell family's card. S1/S2's grid-visible halves and
+the served tokens since T-453 (D-428), the project columns ride
+the projects store's served list since T-511 (D-453), and the CELLS
+ride the library store's served assignment facts since T-512 (D-458 —
+the id-keyed sparse matrix, the cells' served id pairs fed), so the
+per-cell sends are live. S1/S2's grid-visible halves and
 the column-header pencil's settings read surface closed with the
 column feed (T-511). The editor's row pencil and S3a's heading/drag
 flows are live on the served rows (T-444/D-403, T-198/D-398). The
@@ -1015,7 +1015,7 @@ seams wired with T-455), the post-run
 summary opening (S7/S10), a mid-run
 Cancel control and the per-column state icons (S7), and the
 real-IPC-mode runs for the surfaces proven so far over the real
-mock IPC (S3b/S4/S6). Each entry below names its surfaces and their
+mock IPC (S3b/S4/S5/S6). Each entry below names its surfaces and their
 state in its own line — the Landed note lists the live halves, the
 Pending line names what keeps the remaining steps unexercisable;
 where such a line names a spec §16 milestone, it names the entry's
@@ -1230,12 +1230,12 @@ envelopes; the created instruction lands at the picked section's end
 in the stored tree and shows in the served matrix's first column
 (T-444/D-403). The instruction editor opens from a served row's pencil
 (`library.editor` in instruction mode, the row's DB-002 id in the
-payload — T-187/D-393, live since T-444/D-403). Still pending: the
-matrix CELLS only (spec §16 M2/M3 — the grid composes the honest
-none-composition, D-403 reading 4, so the created row's cell does not
-show the assignment until the cell conversion family lands); the
-project columns are the projects store's served list since T-511,
-release builds included. The create/rename/lifecycle backend is registered —
+payload — T-187/D-393, live since T-444/D-403). SINCE T-512 (D-458) the
+matrix CELLS are served too — the grid renders the library store's
+id-keyed assignment matrix and the cells' served id pairs are fed, so
+the assignment step's send is live (spec §16 M2/M3's cell halves
+closed). The project columns are the projects store's served list
+since T-511, release builds included. The create/rename/lifecycle backend is registered —
 `instruction_create`/`instruction_update`/`instruction_hide`/
 `instruction_restore` (T-328), `assignment_set` (T-331) — so the
 assignment step and its DB-022 dirty flip have their backend in
@@ -1258,9 +1258,9 @@ instruction already in the library — the duplicate probe's target
    save.
 3. In the same instruction's editor, try renaming the variant to 101
    characters — rejected inline; restore the name.
-4. Assign it to the project: click the cell or press Space — PENDING
-   with the cell conversion family: a live cell carries no served id
-   pair, so the send returns before any write (D-403 reading 4).
+4. Assign it to the project: click the cell or press Space — live
+   since T-512 (D-458): the cell carries the served id pair and the
+   send writes right away (MAIN-011).
 5. Without running sync, watch the sync panel and the target folder
    for a minute.
 
@@ -1274,15 +1274,13 @@ instruction already in the library — the duplicate probe's target
 - The save lands in the DB immediately and no file changed:
   `<repo>/AGENTS.md` is still absent/untouched (OUT-010/011 — files
   change only with "Run sync").
-- PENDING with the cell family: within ~150 ms of the
+- Within ~150 ms of the
   assignment the project turns dirty (DB-022), the pill counts it, the
   column header shows "unsynced changes" (MAIN-028), and the cell shows
-  the assigned state — check mark plus the `Main` select (§11.2). The
-  live grid composes the honest none-composition and the live cell's
-  send returns before any write (D-403 reading 4).
-- S3's success line, verbatim in effect (PENDING with the cell family):
-  the assignment is in the DB right away, files are not changed, the
-  project became dirty.
+  the assigned state — check mark plus the `Main` select (§11.2; the
+  cell renders the store's served fact since T-512/D-458).
+- S3's success line, verbatim in effect: the assignment is in the DB
+  right away, files are not changed, the project became dirty.
 
 ### S3a. Heading hierarchy, deletion and library moves
 
@@ -1462,14 +1460,12 @@ count live); the variant commands and the `assignment_set` backend are
 registered (T-329/T-331). Since T-453 (D-428) the row-selection and
 bulk-assignment surfaces run on the served ids — the bulk flow that
 can stage this scenario's assignments over the served rows is live.
-Pending: the matrix CELLS still render
-the honest none-composition (D-403 reading 4) — the cell conversion
-family must map the served assignment facts into the grid's cells
-before the steps below (the per-cell variant picks) are executable
-against the real app — and the
-real IPC mode has not shipped this surface's
-run; the mock-mode component tests prove the UI contract, not the Rust
-commands' live behavior.
+SINCE T-512 (D-458) the matrix CELLS render the library store's served
+assignment facts and the fed id pairs make the per-cell sends live, so
+the steps below (the per-cell variant picks) are executable against
+the running app. Pending: the real IPC mode has not shipped this
+surface's run; the mock-mode component tests prove the UI contract,
+not the Rust commands' live behavior.
 
 **Prepare.** One instruction, two projects, assigned to both (Main).
 Add a second variant (a copy) and an empty one ("Add variant" →
@@ -1515,18 +1511,18 @@ empty). Also create an instruction that has only Main.
 Source: spec §8 S5; §7.3 MAIN-007/LIB-018; §9.2 (the custom text is
 the cell's text); §11.2.
 
-Pending: the real-data run — the custom flow (T-188) landed BEHAVIOR-side:
-the cell's "+" and edit icon open the per-project custom editor
-(`library.editor`'s custom mode), the custom Save sends
-`assignment_set_custom` through the store (dirty-gated; the text stored
-in the assignment itself), and the delete icon asks (UI-010) and the
-confirmed send returns the active main — but the buttons run on the
-SERVED id pair, which the unfed demo cell does not carry (the cell
-family's card feeds it), so this step still waits with the real-data matrix
-wave; the component battery pins the behavior over the mock IPC
-meanwhile. The prefill of an existing custom text is T-357's own read
-(the store serves no custom text) — the manual replace flow types the
-full text. `assignment_set_custom` (T-331) is registered; clearing
+SINCE T-512 (D-458) the cells carry the SERVED id pair — the custom
+flow's cell entry (the "+" and edit icon opening the per-project
+custom editor, the delete icon's confirmed flow) is live on the served
+grid, so the steps below are executable against the running app. The
+custom flow itself landed BEHAVIOR-side earlier (T-188): the custom
+Save sends `assignment_set_custom` through the store (dirty-gated; the
+text stored in the assignment itself), and the confirmed delete
+returns the active main. Pending: the real IPC mode has not shipped
+this surface's run — the component battery pins the behavior over the
+mock IPC meanwhile. The prefill of an existing custom text is T-357's own
+read (the store serves no custom text) — the manual replace flow types
+the full text. `assignment_set_custom` (T-331) is registered; clearing
 custom text restores the active main, and bulk clear leaves custom cells
 untouched. The column menu's bulk pair ("Assign all visible" / "Clear
 column", T-184) is LIVE on the columns since T-511: the flow derives
@@ -1584,13 +1580,11 @@ selection → dialog → send → notice chain is live and mock-IPC-proven
 end to end in `App.spec.ts` (the real shell's markup included).
 
 `assignments_bulk` (T-331) is registered and applies the whole
-row/column product in one transaction. Pending: the scenario as
-written below is not yet executable — the Prepare needs project 3
-carrying per-project custom text, and the custom flow's cell entry is
-inert until the cell conversion family wires the served id pair (the
-S4 posture; the grid's columns are the projects store's served list
-since T-511, the dialog's project options riding the store all along)
-— and the real-IPC-mode run (the intro's
+row/column product in one transaction. SINCE T-512 (D-458) the custom
+flow's cell entry is live on the served cells, so the Prepare below —
+project 3 carrying per-project custom text (S5's setup reused) — is
+executable: stage the custom text through the cell's own "+" flow.
+Pending: the real-IPC-mode run (the intro's
 real-IPC-mode half — the surfaces above are proven over the mock IPC,
 not yet against the Rust commands).
 

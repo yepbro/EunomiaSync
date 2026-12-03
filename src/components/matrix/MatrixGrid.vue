@@ -184,7 +184,7 @@ import {
   type MatrixInstructionTree,
   type MatrixRow,
 } from './tree'
-import type { AssignmentMatrix } from '../../stores/library/types'
+import type { AssignmentCellMatrix, AssignmentMatrix } from '../../stores/library/types'
 import type { AppErrorWire } from '../../ipc'
 import type { MatrixProject } from '../../stores/projects/types'
 import type { GridColumn } from './MatrixInstructionRow.vue'
@@ -204,8 +204,19 @@ const props = defineProps<{
    *  the seed demo rows in the gallery and the specs (both worlds
    *  flow through the same MatrixRow union). */
   readonly rows: readonly MatrixRow[]
-  /** The assignment cells, keyed by instruction then project name. */
-  readonly assignments: AssignmentMatrix
+  /**
+   * The assignment cells, keyed by the serving world's own token — the
+   * library store's SPARSE id-keyed matrix in the live app since
+   * T-512/D-458 (`AssignmentCellMatrix`, cells only where an
+   * assignment stands), the seed demo's FULL name-keyed matrix in the
+   * gallery and the specs (`AssignmentMatrix`). The row slices below
+   * resolve through `selectionToken` (the id-first law: the served id
+   * when the row carries one, the display name otherwise), the cells
+   * through `projectToken` — one world's vocabulary per feed, never
+   * mixed (App.vue's single source); the sparse world's absent pairs
+   * default to the store's `NONE_CELL` at the cell resolution.
+   */
+  readonly assignments: AssignmentMatrix | AssignmentCellMatrix
   /** The region-level error fact (D-439) — the recorded library
    *  write refusals and the two read refusals, resolved in App.vue;
    *  null at rest. Rendered through the ONE house alert beside the
@@ -1449,7 +1460,7 @@ const liveMessage = computed(() => {
           v-else-if="isInstruction(entry.row)"
           :row="entry.row"
           :columns="colWindow"
-          :row-assignments="assignments[entry.row.name]"
+          :row-assignments="assignments[selectionToken(entry.row)] ?? {}"
           :focus-cell="focusFact"
           :selected="ui.selectedRowIds.value.has(selectionToken(entry.row))"
           :move-up-disabled="moveDisabled(entry.row, 'up')"

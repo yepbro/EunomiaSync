@@ -36,9 +36,12 @@
  * the header's seed-world stamp fallback). The COLUMN identity keys
  * (the filter set, the render keys) ride ui.ts's `projectToken` (the
  * id-first law: the id when carried, the name otherwise) — never a
- * bare display name; the cell assignment matrix and the grid-local
- * focus domain deliberately stay name-keyed (ui.ts's identity note,
- * the D-329/D-428 posture) until their own cards convert them.
+ * bare display name; the cell assignment matrix rides the SAME tokens
+ * since T-512/D-458 (the library store's id-keyed sparse matrix in the
+ * live app, the seed demo's name-keyed one in its own), and only the
+ * grid-local focus domain deliberately stays name-keyed (ui.ts's
+ * identity note, the D-329/D-428 posture — D-458 reading 6's recorded
+ * ruling).
  */
 export type MatrixProject = Project | ProjectColumn
 

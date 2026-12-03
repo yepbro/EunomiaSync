@@ -78,7 +78,8 @@ import type { HideInstructionResult } from './HideInstructionDialog.vue'
 import { injectMatrixActions } from '../../stores/matrix/actions'
 import { FloatingLayerKey, useFloatingLayer } from './floating'
 import { useDialog } from '../ui/useDialog'
-import type { Assignment, LibraryInstruction } from '../../stores/library/types'
+import { NONE_CELL } from '../../stores/library/types'
+import type { Assignment, AssignmentCell } from '../../stores/library/types'
 import type { MatrixProject } from '../../stores/projects/types'
 import { projectToken } from '../../stores/matrix/ui'
 import { isProjectColor } from '../../lib/project-colors'
@@ -109,8 +110,15 @@ const props = defineProps<{
   /** The visible project columns (the grid's window), in column
    *  order — one MatrixCell each. */
   readonly columns: readonly GridColumn[]
-  /** This row's cells keyed by project name (the seed matrix's row). */
-  readonly rowAssignments: Readonly<Record<string, Assignment>>
+  /** This row's cells keyed by the serving world's own token — the
+   *  served world's ids (the library store's sparse `AssignmentCell`
+   *  matrix, resolved per column through `projectToken`), the seed
+   *  demo's names (its full `Assignment` matrix). Both cell shapes
+   *  ride the union; a pair no cell holds renders the world's honest
+   *  none (the store's `NONE_CELL` in the served world, the demo's
+   *  none cell in its own — the seed matrix is full by posture, so
+   *  that default is defensive). */
+  readonly rowAssignments: Readonly<Record<string, Assignment | AssignmentCell>>
   /**
    * The grid's roving-focus identity (T-175, D-329 reading 2): the
    * ONE focused cell as { row, column } name tokens, passed by the
@@ -231,6 +239,50 @@ const cellFocus = (columnName: string): boolean | undefined => {
   const focus = props.focusCell
   if (focus === undefined) return undefined
   return focus.row === props.row.name && focus.column === columnName
+}
+
+// --- The cell resolution (T-512/D-458): the served world's sparse
+// --- id-keyed store matrix and the seed demo's full name-keyed one. ---
+
+/** The seed world's defensive none cell (the demo matrix is FULL by
+ *  posture — D-403 reading 4 — so this default never fires on a fed
+ *  fixture; the shape must still be total). */
+const SEED_NONE: Assignment = { state: 'none', dirty: false }
+
+/**
+ * The column's cell (the MatrixCell `assignment` prop): resolved by
+ * the token law's own derivation — `projectToken` (ui.ts) keys the
+ * record (`project.id ?? project.name`), and the same `'id' in
+ * project` discrimination decides the world's default: a served
+ * column's cell reads the id-keyed record (sparse: an absent pair is
+ * the store's `NONE_CELL`); a seed project's cell reads the name-keyed
+ * demo record (full by posture — the `SEED_NONE` default is
+ * defensive). The two worlds never mix (App.vue feeds one matrix at a
+ * time — the identity note's single-source law).
+ */
+const cellFor = (project: MatrixProject): Assignment | AssignmentCell => {
+  const cell = props.rowAssignments[projectToken(project)]
+  if ('id' in project) return cell ?? NONE_CELL
+  return cell ?? SEED_NONE
+}
+
+/**
+ * The cell's served id pair (the T-173/D-314 seam, fed since
+ * T-512/D-458): the pair the cell's sends address the wire by, riding
+ * BOTH props or NEITHER — a served row × a served column feeds both
+ * (the mapping guarantees the row id, `ProjectColumn` always carries
+ * one); any seed participant leaves the cell unfed and inert (the
+ * T-173 unfed-seam posture), which is exactly the galleries' and the
+ * mixed-fixture mounts' world. A REAL half feed inside the served
+ * world stays MatrixCell's mount-time throw (the wiring-bug loudness).
+ */
+const cellIds = (
+  project: MatrixProject,
+): { instructionId: string; projectId: string } | undefined => {
+  const instructionId = props.row.id
+  const projectId = 'id' in project ? project.id : undefined
+  if (instructionId === undefined || projectId === undefined) return undefined
+  return { instructionId, projectId }
 }
 
 // --- The hide/restore flow (T-182, D-334): live exactly when the row
@@ -639,19 +691,23 @@ onBeforeUnmount(() => {
     </span>
   </div>
   <!-- One cell per VISIBLE column (the grid's window); each MatrixCell
-       carries its own absolute aria-colindex and content x. The row
-       cast: MatrixCell's frozen prop still caps depth at the seed's
-       1|2, and the cell reads name/text/variants only (verified
-       against its usages — depth and hidden never cross it), so the
-       ceiling is invisible to everything it renders; widening that
-       prop is the MatrixCell owner's move (T-170/D-305: the minimal
-       forced seam the frozen wall leaves this card). -->
+       carries its own absolute aria-colindex and content x. SINCE
+       T-512/D-458 the cell is LIVE on a served pair: the row/column
+       identities feed its served id props (both halves or none — the
+       cellIds gate), and the assignment resolves from the serving
+       world's matrix by projectToken (the store's sparse id-keyed
+       cells in the live app, the seed demo's names in its own); the
+       row prop is the MatrixRow instruction shape itself (the seed's
+       depth ceiling lifted with the T-512 widening — the cell family's
+       own move, the T-170/D-305 minimal-seam note retired). -->
   <MatrixCell
     v-for="column in columns"
     :key="projectToken(column.project)"
-    :row="row as LibraryInstruction"
+    :row="row"
     :project="column.project"
-    :assignment="rowAssignments[column.project.name]"
+    :assignment="cellFor(column.project)"
+    :instruction-id="cellIds(column.project)?.instructionId"
+    :project-id="cellIds(column.project)?.projectId"
     :grid-column="{ index: column.index, x: column.x }"
     :grid-focus="cellFocus(column.project.name)"
   />

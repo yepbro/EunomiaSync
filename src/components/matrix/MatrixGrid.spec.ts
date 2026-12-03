@@ -90,11 +90,17 @@ const library: readonly LibraryRow[] = [
 ]
 
 /**
- * A "not assigned" cell for every instruction × project pair: the row
- * components read `assignments[row.name][project.name]` directly, so
- * a missing cell is a crash, not a rendered empty cell. (The rows are
- * read for kind/name only — the served-token battery passes MatrixRow
- * literals, not just the seed's LibraryRow.)
+ * A "not assigned" cell for every seed instruction × seed project
+ * pair, keyed by the pair's own token (the seed world's names). The
+ * row fragment resolves via `cellFor` with the per-world NONE defaults
+ * (T-512/D-458), so a missing cell is a rendered empty cell — the
+ * fixture's totality is the seed matrix's own full-matrix posture,
+ * not a crash guard. The kb battery's id-ROW fixtures pass seed
+ * projects, so their lookups ride `selectionToken` and resolve
+ * nothing — those mounts deliberately exercise the none default (the
+ * cells stay inert there; the mounts' own comment at the helper
+ * below). (The rows are read for kind/name only — the served-token
+ * battery passes MatrixRow literals, not just the seed's LibraryRow.)
  */
 const assignmentsFor = (
   rows: readonly { readonly kind: string; readonly name: string }[],
@@ -207,7 +213,11 @@ const mountGrid = (props: {
   // showcase posture), so a bare mount works but warns
   // "injection not found" per rendered cell — the flood that drowned
   // CI (D-336). No test here dispatches (the drag/dispatch seams
-  // have their own specs) and these mounts carry no served ids; note
+  // have their own specs) and these mounts feed no served CELL ID
+  // PAIR — since T-512/D-458 the pair rides only when BOTH halves are
+  // served (a served column carries the project id; the seed `Project`
+  // fixtures here carry none, so the kb battery's id-ROW fixtures stay
+  // inert at the cells); note
   // the owner is mostly LIVE — its sends run through the real stores
   // and only the unwired shapes throw — which is exactly why nothing
   // in this file may reach it.

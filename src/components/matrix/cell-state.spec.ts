@@ -174,3 +174,174 @@ describe('characterization: the defensive arms (the seed cannot produce these)',
     expect(cellStateLabel(state, t)).toBe('Not assigned (changed)')
   })
 })
+
+// ---------------------------------------------------------------------------
+// The SERVED world's arms (T-512/D-458): the store's id-keyed
+// `AssignmentCell` through the same ONE derivation. The oracle is the
+// store types' own contract (library/types.ts) read against the wire's
+// facts: the CELL's `isEmpty`/`baseIsEmpty` flags decide emptiness
+// (ALG-002's verdict — never re-derived from the row's texts, whose
+// served values are `''` markers), the display names resolve from the
+// row's variants by the served ids, and a label naming no active
+// variant is a contract bug — thrown, the store's `variantOf`
+// posture. The extend base spells `null` when its id names the row's
+// main (the view contract's main-variant spelling; the editor's
+// fresh-"+" extend arm stores the ACTIVE MAIN's id).
+// ---------------------------------------------------------------------------
+
+/** A served instruction row slice: the ids and names the served arms
+ *  resolve through (the mapped rows' exact shape — tree.ts's T-512
+ *  widening). */
+const servedRow: CellStateInstruction = {
+  text: '',
+  mainVariantId: 'v-main',
+  variants: [
+    { name: 'Main', text: '', id: 'v-main' },
+    { name: 'Spanish', text: '', id: 'v-alt' },
+    { name: 'Silent', text: '', id: 'v-empty' },
+  ],
+}
+
+describe('the served cells through the same derivation (T-512/D-458)', () => {
+  it('a none cell derives the unassigned square', () => {
+    expect(deriveCellState({ state: 'none' }, servedRow, okProject)).toEqual({
+      kind: 'none',
+      changed: false,
+      unavailable: false,
+    })
+  })
+
+  it('a main cell keeps the main arm; the served isEmpty flag alone decides the empty main', () => {
+    expect(
+      deriveCellState({ state: 'main', variantId: 'v-main', isEmpty: false }, servedRow, okProject),
+    ).toEqual({
+      kind: 'main',
+      changed: false,
+      unavailable: false,
+    })
+    // The emptiness reads the CELL's flag — the row's texts are the
+    // `''` markers here (a seed-shaped text derivation would mark
+    // EVERY variant empty; the reading-2 lie this widening exists to
+    // prevent).
+    expect(
+      deriveCellState({ state: 'main', variantId: 'v-main', isEmpty: true }, servedRow, okProject),
+    ).toEqual({
+      kind: 'empty',
+      variant: null,
+      changed: false,
+      unavailable: false,
+    })
+  })
+
+  it('a variant cell resolves its display name by the served id and splits on the served flag', () => {
+    expect(
+      deriveCellState(
+        { state: 'variant', variantId: 'v-alt', isEmpty: false },
+        servedRow,
+        okProject,
+      ),
+    ).toEqual({
+      kind: 'variant',
+      variant: 'Spanish',
+      changed: false,
+      unavailable: false,
+    })
+    expect(
+      deriveCellState(
+        { state: 'variant', variantId: 'v-empty', isEmpty: true },
+        servedRow,
+        okProject,
+      ),
+    ).toEqual({
+      kind: 'empty',
+      variant: 'Silent',
+      changed: false,
+      unavailable: false,
+    })
+    expect(
+      cellStateLabel(
+        deriveCellState(
+          { state: 'variant', variantId: 'v-alt', isEmpty: false },
+          servedRow,
+          okProject,
+        ),
+        t,
+      ),
+    ).toBe('Assigned, variant Spanish')
+  })
+
+  it('a replace-mode custom cell derives the custom arm', () => {
+    expect(deriveCellState({ state: 'custom', mode: 'replace' }, servedRow, okProject)).toEqual({
+      kind: 'custom',
+      changed: false,
+      unavailable: false,
+    })
+  })
+
+  it('an extend cell resolves its base name; the MAIN’s id spells null', () => {
+    // An alternative base keeps its name (the MAIN-034 tooltip's
+    // "Extends: Spanish" fact).
+    expect(
+      deriveCellState(
+        { state: 'custom', mode: 'extend', baseVariantId: 'v-alt', baseIsEmpty: false },
+        servedRow,
+        okProject,
+      ),
+    ).toEqual({ kind: 'extend', base: 'Spanish', changed: false, unavailable: false })
+    // The main-variant base (the editor's fresh-"+" arm stores the
+    // ACTIVE MAIN's id): the view contract's `null` spelling — the
+    // tooltip names "Main", never the variant's current display name.
+    expect(
+      deriveCellState(
+        { state: 'custom', mode: 'extend', baseVariantId: 'v-main', baseIsEmpty: false },
+        servedRow,
+        okProject,
+      ),
+    ).toEqual({ kind: 'extend', base: null, changed: false, unavailable: false })
+  })
+
+  it('a label naming no variant of the row is a contract bug — thrown, never degraded', () => {
+    expect(() =>
+      deriveCellState(
+        { state: 'variant', variantId: 'v-gone', isEmpty: false },
+        servedRow,
+        okProject,
+      ),
+    ).toThrow(/names a variant the row does not carry/)
+    expect(() =>
+      deriveCellState(
+        { state: 'custom', mode: 'extend', baseVariantId: 'v-gone', baseIsEmpty: false },
+        servedRow,
+        okProject,
+      ),
+    ).toThrow(/names a variant the row does not carry/)
+  })
+
+  it('the served arms carry no changed fact — the wire serves none (the store types’ own note)', () => {
+    // Every served arm derives changed: false; the seed's `dirty` hint
+    // never leaks onto a served cell (the discrimination itself).
+    const states = [
+      deriveCellState({ state: 'none' }, servedRow, okProject),
+      deriveCellState({ state: 'main', variantId: 'v-main', isEmpty: false }, servedRow, okProject),
+      deriveCellState(
+        { state: 'variant', variantId: 'v-alt', isEmpty: false },
+        servedRow,
+        okProject,
+      ),
+      deriveCellState({ state: 'custom', mode: 'replace' }, servedRow, okProject),
+    ]
+    for (const state of states) expect(state.changed).toBe(false)
+  })
+
+  it('the unavailable project replaces the served label, the seed arms stay byte-true', () => {
+    expect(
+      cellStateLabel(deriveCellState({ state: 'none' }, servedRow, unavailableProject), t),
+    ).toBe('Project unavailable')
+    // The seed world's own table ran above; one discrimination probe:
+    // a seed main on the same row slice still reads the SEED's text
+    // fact (text null → the empty main), not the served flags.
+    expect(
+      deriveCellState({ state: 'main', dirty: false }, { text: null, variants: [] }, okProject),
+    ).toEqual({ kind: 'empty', variant: null, changed: false, unavailable: false })
+  })
+})

@@ -16,17 +16,22 @@
 // implementation's own arithmetic echoed (rule 4): the depth
 // expectations are written out per level, the served ISO stamps ride
 // the `<time datetime>` attributes verbatim.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import MatrixGrid from './MatrixGrid.vue'
-import { mapServedTreeRows, noneAssignmentMatrix } from './served-tree'
+import { mapServedTreeRows } from './served-tree'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
+import { useLibraryStore } from '../../stores/library/store'
 import { i18n } from '../../i18n'
-import type { LibraryTreeRow } from '../../stores/library/types'
+import type {
+  AssignmentCellMatrix,
+  AssignmentMatrix,
+  LibraryTreeRow,
+} from '../../stores/library/types'
 import type { ProjectColumn } from '../../stores/projects/types'
 
 // --- The served world the unit battery reads. Titles are distinct so
@@ -282,6 +287,21 @@ const SERVED_WORLD: readonly LibraryTreeRow[] = [
 
 const GRID_PROJECTS = [project('col-id-1', 'parser-core', 'PARSER')]
 
+/**
+ * The served cells (T-512/D-458): the SPARSE id-keyed matrix the
+ * library store derives from the rows' labels — the fixture's own
+ * labeled pair (`i-chipped` × `col-id-1`) holds a MAIN cell (the
+ * label's variantId names the row's main), every other pair is absent
+ * (the grid's resolution renders the store's `NONE_CELL` there). This
+ * is the live feed's exact shape; the seed's name-keyed full matrix
+ * never mounts here.
+ */
+const SERVED_ASSIGNMENTS: AssignmentCellMatrix = {
+  'i-chipped': {
+    'col-id-1': { state: 'main', variantId: 'i-chipped-main', isEmpty: false },
+  },
+}
+
 /** The served grid mount, shared by both grid describes (the selection
  *  battery reuses the adoption oracle's exact fixture). */
 const mountedGrids: VueWrapper[] = []
@@ -289,12 +309,15 @@ afterEach(() => {
   for (const wrapper of mountedGrids.splice(0)) wrapper.unmount()
 })
 
-const mountServedGrid = (): { wrapper: VueWrapper; ui: MatrixUi } => {
+const mountServedGrid = (
+  assignments: AssignmentCellMatrix | AssignmentMatrix = SERVED_ASSIGNMENTS,
+): { wrapper: VueWrapper; ui: MatrixUi; pinia: ReturnType<typeof createPinia> } => {
   const owner = useMatrixUi()
+  const pinia = createPinia()
   const rows = mapServedTreeRows(SERVED_WORLD)
   const wrapper = mount(MatrixGrid, {
     global: {
-      plugins: [i18n, createPinia()],
+      plugins: [i18n, pinia],
       provide: {
         [matrixUiKey]: owner,
         // The rows carry ids: the fragments' mount contract demands
@@ -305,15 +328,12 @@ const mountServedGrid = (): { wrapper: VueWrapper; ui: MatrixUi } => {
     props: {
       projects: GRID_PROJECTS,
       rows,
-      assignments: noneAssignmentMatrix(
-        rows,
-        GRID_PROJECTS.map((p) => p.name),
-      ),
+      assignments,
     },
     attachTo: document.body,
   })
   mountedGrids.push(wrapper)
-  return { wrapper, ui: owner }
+  return { wrapper, ui: owner, pinia }
 }
 
 describe('the served tree through the grid (the adoption oracle)', () => {
@@ -477,5 +497,153 @@ describe('the served columns through the grid (T-511 — the column adoption ora
     await nextTick()
     await nextTick()
     expect(wrapper.findAll('.grid-head .c-proj')).toHaveLength(1)
+  })
+})
+
+// --- The assignment cells over the served facts (T-512/D-458 — the
+// --- cell family's adoption oracle): the grid resolves the cells from
+// --- the SPARSE id-keyed store matrix (the live feed), the fed id
+// --- pairs make the cell sends live, and a name-keyed regression
+// --- renders nothing. ---
+
+describe('the assignment cells over the served facts (T-512/D-458)', () => {
+  /** The cell of one rendered instruction row (the FIRST project
+   *  column's cell). */
+  const cellOf = (wrapper: VueWrapper, name: string) => {
+    const row = wrapper.findAll('[role="row"]').find((row) => row.text().includes(name))
+    if (row === undefined) throw new Error(`no rendered row for ${name}`)
+    return row.get<HTMLInputElement>('.c-cell .assign')
+  }
+
+  it('the assigned cell renders FROM the served matrix — the label’s pair checks, the rest stay none', () => {
+    const { wrapper } = mountServedGrid()
+    // The fixture's labeled pair (i-chipped × col-id-1): the MAIN cell
+    // — checked, the select showing "Main" (the main arm's selected
+    // option). Rendered from the store's served cell, never from a
+    // name-keyed prop.
+    expect(cellOf(wrapper, 'Chipped').element.checked).toBe(true)
+    const chippedRow = wrapper
+      .findAll('[role="row"]')
+      .find((row) => row.text().includes('Chipped'))!
+    const select = chippedRow.get<HTMLSelectElement>('.c-cell .variant-select')
+    expect(select.element.value).toBe('')
+    // The unlabeled pairs: the sparse matrix holds no cell for them —
+    // the grid's resolution renders the honest none (the store's
+    // NONE_CELL shape through the same derivation).
+    expect(cellOf(wrapper, 'Naming').element.checked).toBe(false)
+    expect(cellOf(wrapper, 'Empty main').element.checked).toBe(false)
+  })
+
+  it('the NAME-keyed vocabulary renders nothing in the served world (the mutation pin)', () => {
+    // The seed world's matrix is name-keyed; feeding it into the
+    // served grid (the pre-conversion shape) must check NO cell — the
+    // resolution rides the served ids (projectToken), so a
+    // display-name cell is a token that matches nothing (the same
+    // vocabulary law the filter and the selection sets pin).
+    const nameKeyed: AssignmentMatrix = {
+      Chipped: {
+        'parser-core': { state: 'main', dirty: false },
+      },
+    }
+    const { wrapper } = mountServedGrid(nameKeyed)
+    expect(cellOf(wrapper, 'Chipped').element.checked).toBe(false)
+    expect(cellOf(wrapper, 'Naming').element.checked).toBe(false)
+  })
+
+  it('the fed id pair sends — the checkbox click carries the SERVED ids to the store', async () => {
+    const { wrapper, pinia } = mountServedGrid()
+    const store = useLibraryStore(pinia)
+    const send = vi.spyOn(store, 'setAssignment')
+    // The unchecked cell's click: the ON arm — assignment_set with the
+    // wire's null active-main selector, addressed by the SERVED id
+    // pair the grid feeds (never the display names). The assign
+    // checkbox listens on CLICK (the native flip the live world
+    // suppresses), so the pin drives the real event.
+    await cellOf(wrapper, 'Naming').trigger('click')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('col-id-1', 'i-named', true, null)
+    // The checked cell's click: the OFF arm — the removal (enabled
+    // false, the wire refuses a variant on a disable).
+    send.mockClear()
+    await cellOf(wrapper, 'Chipped').trigger('click')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('col-id-1', 'i-chipped', false, null)
+  })
+
+  it('the variant select sends the SERVED variant id (the T-174 send, grid-fed)', async () => {
+    const { wrapper, pinia } = mountServedGrid()
+    const store = useLibraryStore(pinia)
+    const send = vi.spyOn(store, 'setAssignment')
+    const chippedRow = wrapper
+      .findAll('[role="row"]')
+      .find((row) => row.text().includes('Chipped'))!
+    const select = chippedRow.get<HTMLSelectElement>('.c-cell .variant-select')
+    // The option VALUE is the variant's NAME (the landed scheme); the
+    // send resolves it to the served id the mapped row carries —
+    // `i-chipped-alt`, the strict fixture's non-main variant.
+    await select.setValue('Strict')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('col-id-1', 'i-chipped', true, 'i-chipped-alt')
+  })
+
+  it('the custom-text arm renders from the served label (the S5/S6 Prepare arm)', () => {
+    // A replace-mode label (the custom-text world the S5/S6 scenarios
+    // stage): the disabled "Custom" select, the edit/delete icons, the
+    // checkbox's aria-disabled announcement — all renders OF the
+    // served cell, the id pair fed (the send seams live).
+    const customWorld: readonly LibraryTreeRow[] = [
+      heading('h-root', 'General', 2),
+      {
+        kind: 'instruction',
+        id: 'i-custom',
+        title: 'Customized',
+        state: 'active',
+        createdAt: '2026-11-20T00:00:01.000Z',
+        updatedAt: '2026-11-21T00:00:02.000Z',
+        variantCount: 2,
+        variants: [
+          { id: 'i-custom-main', name: 'Main', isMain: true, isEmpty: false },
+          { id: 'i-custom-alt', name: 'Strict', isMain: false, isEmpty: false },
+        ],
+        labels: [
+          {
+            projectId: 'col-id-1',
+            name: 'parser-core',
+            label: 'PARSER',
+            color: 'red',
+            variantId: null,
+            mode: 'replace',
+          },
+        ],
+      },
+    ]
+    const rows = mapServedTreeRows(customWorld)
+    const customAssignments: AssignmentCellMatrix = {
+      'i-custom': { 'col-id-1': { state: 'custom', mode: 'replace' } },
+    }
+    const owner = useMatrixUi()
+    const wrapper = mount(MatrixGrid, {
+      global: {
+        plugins: [i18n, createPinia()],
+        provide: {
+          [matrixUiKey]: owner,
+          [matrixActionsKey]: createMatrixActions(),
+        },
+      },
+      props: {
+        projects: GRID_PROJECTS,
+        rows,
+        assignments: customAssignments,
+      },
+      attachTo: document.body,
+    })
+    mountedGrids.push(wrapper)
+    const cell = wrapper.findAll('[role="row"]').find((row) => row.text().includes('Customized'))!
+    const select = cell.get<HTMLSelectElement>('.c-cell .variant-select')
+    expect(select.element.disabled).toBe(true)
+    expect(select.text()).toContain('Custom')
+    expect(cell.find('.cell-icon--edit').exists()).toBe(true)
+    expect(cell.find('.cell-icon--delete').exists()).toBe(true)
+    expect(cell.get('.c-cell .assign').attributes('aria-disabled')).toBe('true')
   })
 })

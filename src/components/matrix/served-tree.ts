@@ -35,8 +35,15 @@
 // unreachable through the command family — the backend CHECKs the
 // level range and keeps exactly one active main variant per active
 // instruction.
+//
+// The CELLS are not this module's mapping (the seed's name-keyed
+// `AssignmentMatrix` stays the demo's data model; the store serves the
+// id-keyed sparse one): since T-512/D-458 the live grid feeds the
+// library store's own `matrix` and the live cells render from it — the
+// honest none-composition this module once composed for the D-403
+// reading-4 interim retired with that feed.
 
-import type { Assignment, AssignmentMatrix, LibraryTreeRow } from '../../stores/library/types'
+import type { LibraryTreeRow } from '../../stores/library/types'
 import type { MatrixHeadingTree, MatrixInstructionTree, MatrixRow } from './tree'
 
 /**
@@ -113,10 +120,13 @@ function instructionRow(row: Extract<LibraryTreeRow, { kind: 'instruction' }>, d
     // landed contract).
     text: main.isEmpty ? null : '',
     hidden: row.state === 'hidden',
-    // The variant NAMES ride (the wire serves them); the texts are
-    // `''` — the content is `variant_get`'s surface (D-187), nothing
-    // on the row renders it.
-    variants: row.variants.map((variant) => ({ name: variant.name, text: '' })),
+    // The variant NAMES ride (the wire serves them) with their SERVED
+    // ids (the T-512/D-458 widening): the texts are `''` — the content
+    // is `variant_get`'s surface (D-187), nothing on the row renders
+    // it; the ids are the live cell's identity reads (the T-174 send's
+    // narrowing, the popover's entries) and the view derivation's
+    // name resolution (cell-state.ts's served arms).
+    variants: row.variants.map((variant) => ({ name: variant.name, text: '', id: variant.id })),
     variantCount: row.variantCount,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -128,30 +138,4 @@ function instructionRow(row: Extract<LibraryTreeRow, { kind: 'instruction' }>, d
     mainVariantId: main.id,
   }
   return mapped
-}
-
-/**
- * The live world's assignment cells (D-403 reading 4): the FULL
- * `{state: 'none', dirty: false}` matrix over the mapped instruction
- * names × the fed projects' names — the shape the grid resolves cells
- * with (`assignments[row.name][project.name]`) and the seed's own
- * full-matrix posture. The CELLS are not the adoption card's (nor the
- * T-511 column card's) conversion; this composition keeps a served
- * row's render honest (every cell shows the unassigned square, the
- * sends stay inert) until the cell family's wiring replaces it — the
- * columns themselves are the store's served list since T-511. One
- * cell object is shared — the view-model is read-only.
- */
-export function noneAssignmentMatrix(
-  rows: readonly MatrixRow[],
-  projectNames: readonly string[],
-): AssignmentMatrix {
-  const none: Assignment = { state: 'none', dirty: false }
-  return Object.fromEntries(
-    rows.flatMap((row) =>
-      row.kind === 'instruction'
-        ? [[row.name, Object.fromEntries(projectNames.map((name) => [name, none]))]]
-        : [],
-    ),
-  )
 }

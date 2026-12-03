@@ -38,15 +38,16 @@
 // removes the row; the change lands in the DB right away, no file is
 // touched (MAIN-011/MAIN-029/OUT-010). The toggle is live exactly
 // when the cell carries the served id pair (optional props — the
-// T-171 facts posture; the matrix conversion T-212 feeds them), the
+// T-171 facts posture; the grid feeds the pair since T-512/D-458, the
+// row fragment's both-or-none gate), the
 // custom arms are excluded (UI-010's confirmed deletion; D-314
 // reading 4), a half id pair is a mount-time wiring error, a write in
 // flight latches the armed read (a double-click cannot re-send the
 // stale arm), and the DOM flip is always suppressed in the live world
 // so the checkbox never runs ahead of the store fold — the VISUAL
-// adoption (the checked binding following the fold) is the conversion
-// card's props mapping: the binding reads the assignment prop, which
-// tracks the store only once T-212 maps served facts into it.
+// adoption (the checked binding following the fold) rides the same
+// feed: the binding reads the assignment prop, which is the store's
+// served cell since the grid fed the id pair.
 // THE PER-PROJECT CUSTOM FLOW (T-188, MAIN-007, UI-010, D-355): the
 // "+" affordance on every arm and the edit icon on the custom pair
 // open the app-level `library.editor` dialog's custom mode through
@@ -97,29 +98,44 @@ import { PROJ_W, ROW_H } from './grid-metrics'
 import { deriveCellState, cellStateLabel } from './cell-state'
 import { matrixActionsKey } from '../../stores/matrix/actions'
 import { useDialog } from '../ui/useDialog'
-import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
+import type { Assignment, AssignmentCell, Variant } from '../../stores/library/types'
 import type { MatrixProject } from '../../stores/projects/types'
+import type { MatrixInstructionTree } from './tree'
 
 const props = withDefaults(
   defineProps<{
-    /** The instruction row: its variants and main text feed the select
-     *  and the popover. */
-    readonly row: LibraryInstruction
+    /** The instruction row: its variants (with the served ids since
+     *  T-512/D-458) and main text feed the select and the popover —
+     *  the MatrixRow instruction shape itself since the T-512
+     *  widening (the seed rows stay assignable; the depth ceiling the
+     *  old cast implied retired with it). */
+    readonly row: MatrixInstructionTree
     /** The column's project — the served `ProjectColumn` in the live
      *  app, the seed demo's `Project` in its own (the MatrixProject
      *  union; the cell reads name and status only, both worlds carry
      *  them — the T-511 widening, the cell's own wiring untouched). */
     readonly project: MatrixProject
-    /** This cell's assignment (the seed matrix's cell). */
-    readonly assignment: Assignment
+    /**
+     * This cell's assignment, both serving worlds (T-512/D-458): the
+     * store's id-keyed `AssignmentCell` in the live app (the grid
+     * resolves it by projectToken from the sparse store matrix) or the
+     * seed demo's name-keyed `Assignment` in its own; the view
+     * derivation (cell-state.ts) reads each world's own facts.
+     */
+    readonly assignment: Assignment | AssignmentCell
     /**
      * The served ids (T-173, D-314 reading 3 — the T-171 optional-facts
      * posture): the pair the toggle addresses the wire by (ids, never
-     * names). Absent until the matrix conversion feeds them (T-212 —
-     * the grid is seed-fed today), so the seed demo's checkbox keeps
-     * its native visual flip; with them the assign checkbox and the
-     * cell's own Space send the toggle through MatrixActions. BOTH ids
-     * ride together — a half pair inside a provider throws at mount.
+     * names). The GRID feeds them since T-512/D-458 — both halves or
+     * none (the row fragment's cellIds gate: a served row × a served
+     * column feeds both, any seed participant leaves the cell unfed),
+     * so the seed demo's checkbox keeps its native visual flip and a
+     * mixed-world mount stays inert; a REAL half pair inside a
+     * provider still throws at mount. With the pair fed the assign
+     * checkbox and the cell's own Space send the toggle through
+     * MatrixActions, and the checked/select bindings render from the
+     * served facts the grid resolves. BOTH ids ride together — a half
+     * pair inside a provider throws at mount.
      */
     readonly instructionId?: string
     readonly projectId?: string
@@ -247,8 +263,9 @@ const selectLabel = computed(() => t('matrix.cell.assignedText', { instruction: 
  *
  * A LIVE cell (the served id pair present) demands the ids outright —
  * the T-174 loudness contract (`servedVariantId` below): a live cell
- * whose row lost the served identity is a mapping bug (the T-212
- * projection), and the id-less snapshot fallback would render a box
+ * whose row lost the served identity is a mapping bug (the served
+ * mapping's projection — the ids the mapping carries since T-512/D-458),
+ * and the id-less snapshot fallback would render a box
  * of empty texts and false D-13 notes for facts the wire never served
  * (D-187) — it throws at the eye click instead of going inert. The
  * seed world (no ids) is the demo's own shape and fetches nothing.
@@ -491,7 +508,8 @@ watch(
  * for a named variant. A variant option carries its NAME (the landed
  * scheme; display-unique NOCASE among the row's active variants) and
  * resolves to its SERVED id — a live cell whose row lost the id is a
- * mapping bug (the T-212 projection) and throws instead of going inert
+ * mapping bug (the served mapping's projection — the ids ride the
+ * mapped rows since T-512/D-458) and throws instead of going inert
  * (the actions module's loudness contract); the id claim is narrowed
  * by the `in` step of the narrowing hierarchy, no cast. Class-only
  * diagnostics: the stored name never travels (house rule 8). The

@@ -405,6 +405,171 @@ describe('App (the main-window shell, T-363)', () => {
   })
 })
 
+describe('App: the assignment cells ride the served facts (T-512/D-458 — the cell family’s feed)', () => {
+  /** The grid's real column order: the ACTIVE projects in `sort_order`
+   *  (ALG-001) — the cell at index i of a row belongs to that column. */
+  const activeColumns = () =>
+    mockState()
+      .projects.filter((row) => row.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+
+  const rowOf = (wrapper: VueWrapper, title: string) => {
+    const row = wrapper.findAll('[role="row"]').find((node) => node.text().includes(title))
+    if (row === undefined) throw new Error(`the served grid rendered no row for ${title}`)
+    return row
+  }
+
+  it('the fixture’s assigned pairs render checked through the real shell; clean pairs stay none', async () => {
+    resetMockState(FIXTURE_PROFILE_S)
+    const state = mockState()
+    // The fixture's own six assignments: take ONE pair's facts as the
+    // oracle (the store serves them through `cellFromLabel` — the grid
+    // renders the served cell, the seed prop is gone).
+    const pair = state.assignments[0]!
+    const instruction = state.library.find(
+      (row): row is Extract<typeof row, { kind: 'instruction' }> => row.id === pair.instructionId,
+    )
+    if (instruction === undefined) throw new Error('the world lost the paired instruction')
+    const wrapper = await mountApp()
+    const columns = activeColumns()
+    const colIndex = columns.findIndex((column) => column.id === pair.projectId)
+    if (colIndex < 0) throw new Error('the paired project is not an active column')
+    const boxes = rowOf(wrapper, instruction.title).findAll<HTMLInputElement>('.c-cell .assign')
+    expect(boxes).toHaveLength(columns.length)
+    expect(boxes[colIndex]!.element.checked).toBe(true)
+    // A pair the fixture never wrote (the first free instruction ×
+    // column slot): the sparse store matrix holds no cell — the honest
+    // none renders.
+    const clean = state.library.find(
+      (row): row is Extract<typeof row, { kind: 'instruction' }> =>
+        row.kind === 'instruction' &&
+        row.state === 'active' &&
+        row.id !== pair.instructionId &&
+        !state.assignments.some(
+          (a) => a.instructionId === row.id && a.projectId === pair.projectId,
+        ),
+    )
+    if (clean === undefined) throw new Error('the world has no clean instruction for the column')
+    const cleanBoxes = rowOf(wrapper, clean.title).findAll<HTMLInputElement>('.c-cell .assign')
+    expect(cleanBoxes[colIndex]!.element.checked).toBe(false)
+  })
+
+  it('a grid-cell toggle round-trips the store ON — the served ids on the wire, the fold re-renders', async () => {
+    resetMockState({ ...FIXTURE_PROFILE_S, assignments: 0 })
+    const state = mockState()
+    const instruction = state.library.find(
+      (row): row is Extract<typeof row, { kind: 'instruction' }> =>
+        row.kind === 'instruction' && row.state === 'active',
+    )
+    if (instruction === undefined) throw new Error('the world has no active instruction')
+    const firstColumn = activeColumns()[0]!
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = await mountApp({ attach: true, pinia })
+    const store = useLibraryStore()
+    // The call-through spy (the T-453 posture): the REAL write runs,
+    // the fold lands, the checkbox re-renders from the store.
+    const spy = vi.spyOn(store, 'setAssignment')
+
+    const cell = rowOf(wrapper, instruction.title).findAll<HTMLInputElement>('.c-cell .assign')[0]!
+    // The click arrives as a click (the cell's handler arm) and sends
+    // assignment_set with the SERVED id pair — never the display names.
+    await cell.trigger('click')
+    for (let i = 0; i < 50 && spy.mock.calls.length === 0; i += 1) await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]).toEqual([firstColumn.id, instruction.id, true, null])
+    // The fold: the mock wrote the row, the store's cell follows, and
+    // the checkbox renders FROM the served fact (the checked binding's
+    // round trip — the T-173 "DOM flip suppressed" posture made
+    // visible through the real grid).
+    const folded = rowOf(wrapper, instruction.title).findAll<HTMLInputElement>(
+      '.c-cell .assign',
+    )[0]!
+    for (let i = 0; i < 50 && !folded.element.checked; i += 1) await flushPromises()
+    expect(folded.element.checked).toBe(true)
+    expect(store.cellFor(instruction.id, firstColumn.id).state).toBe('main')
+    expect(state.assignments).toHaveLength(1)
+  })
+
+  it('a grid-cell toggle rounds OFF — the removal drops the stored pair and re-renders none', async () => {
+    // The OFF world pre-seeds one variant-target pair (the test owns
+    // its data, the T-177 posture): the cell renders the assignment
+    // FROM the store, and the first click removes it — the second arm
+    // of the wire round trip, driven as its own first click (the
+    // write-in-flight latch is the cell battery's own pin, not this
+    // grid-level oracle's).
+    resetMockState({ ...FIXTURE_PROFILE_S, assignments: 0 })
+    const state = mockState()
+    const instruction = state.library.find(
+      (row): row is Extract<typeof row, { kind: 'instruction' }> =>
+        row.kind === 'instruction' && row.state === 'active',
+    )
+    if (instruction === undefined) throw new Error('the world has no active instruction')
+    const firstColumn = activeColumns()[0]!
+    const STAMP = '2026-11-30T00:00:00.000Z'
+    state.assignments.push({
+      projectId: firstColumn.id,
+      instructionId: instruction.id,
+      target: { kind: 'variant', value: instruction.variants.find((v) => v.isMain)!.id },
+      createdAt: STAMP,
+      updatedAt: STAMP,
+    })
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = await mountApp({ attach: true, pinia })
+    const store = useLibraryStore()
+    const spy = vi.spyOn(store, 'setAssignment')
+
+    const cell = rowOf(wrapper, instruction.title).findAll<HTMLInputElement>('.c-cell .assign')[0]!
+    expect(cell.element.checked).toBe(true)
+    await cell.trigger('click')
+    for (let i = 0; i < 50 && spy.mock.calls.length === 0; i += 1) await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(1)
+    // The removal: enabled false with the wire's null (the wire refuses
+    // a variant on a disable).
+    expect(spy.mock.calls[0]).toEqual([firstColumn.id, instruction.id, false, null])
+    const cleared = rowOf(wrapper, instruction.title).findAll<HTMLInputElement>(
+      '.c-cell .assign',
+    )[0]!
+    for (let i = 0; i < 50 && cleared.element.checked; i += 1) await flushPromises()
+    expect(cleared.element.checked).toBe(false)
+    expect(store.cellFor(instruction.id, firstColumn.id).state).toBe('none')
+    expect(state.assignments).toHaveLength(0)
+  })
+
+  it('a staged custom-text label renders the disabled Custom cell in the real shell (the S6 Prepare arm)', async () => {
+    resetMockState({ ...FIXTURE_PROFILE_S, assignments: 0 })
+    const state = mockState()
+    const instruction = state.library.find(
+      (row): row is Extract<typeof row, { kind: 'instruction' }> =>
+        row.kind === 'instruction' && row.state === 'active',
+    )
+    if (instruction === undefined) throw new Error('the world has no active instruction')
+    const firstColumn = activeColumns()[0]!
+    // The S6/S5 Prepare's world: project 3 carrying per-project custom
+    // text — staged through the mock's own row shape (a replace-mode
+    // target, MAIN-007), served by `library_get`'s label join.
+    const STAMP = '2026-11-30T00:00:00.000Z'
+    state.assignments.push({
+      projectId: firstColumn.id,
+      instructionId: instruction.id,
+      target: { kind: 'custom', value: 'Parser-only wording.' },
+      createdAt: STAMP,
+      updatedAt: STAMP,
+    })
+    const wrapper = await mountApp()
+    const cell = rowOf(wrapper, instruction.title).findAll('.c-cell')[0]!
+    const select = cell.get<HTMLSelectElement>('.variant-select')
+    expect(select.element.disabled).toBe(true)
+    expect(select.text()).toContain('Custom')
+    expect(cell.find('.cell-icon--edit').exists()).toBe(true)
+    expect(cell.find('.cell-icon--delete').exists()).toBe(true)
+    expect(cell.get('.assign').attributes('aria-disabled')).toBe('true')
+  })
+})
+
 // The §5.5 fresh-database notice (T-221, D-335): the healthy shell's
 // informational strip for a launch that created the database from
 // scratch — the flag's third fact of the ONE app_info mount read (the
@@ -1335,12 +1500,12 @@ describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)'
       // LIB-006/D-11's own sentence — the row comes back WITH its
       // assignments: the world's added assignment renders on the
       // revealed row as its served LIB-001 chip (parser-core, the
-      // first active project). The CELL still shows the unassigned
-      // square — the cells are the none-composition's (D-403 reading
-      // 4: no id pair passes into MatrixCell until the cell family's
-      // conversion), so no assign checkbox is checked.
+      // first active project) AND as its checked CELL — the cells are
+      // the store's served matrix since T-512/D-458, so the kept
+      // assignment's visible fact is the cell itself (the T-199
+      // precedent: the pins follow the feed).
       const revealed = hiddenRows[0]!
-      expect(revealed.findAll('input.assign:checked')).toHaveLength(0)
+      expect(revealed.findAll('input.assign:checked')).toHaveLength(1)
       const chips = revealed.findAll('.row-labels .proj-chip')
       expect(chips).toHaveLength(1)
       expect(chips[0]!.find('.visually-hidden').text()).toBe('parser-core 0')
