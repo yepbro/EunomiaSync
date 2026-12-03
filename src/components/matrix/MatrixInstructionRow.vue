@@ -126,15 +126,31 @@ const props = defineProps<{
    * this row stays container-agnostic: props in, the toggle event out.
    */
   readonly selected?: boolean
+  /**
+   * The keyboard move pair's disable facts (T-495, LIB-003/004,
+   * D-441): the grid's per-row plan facts (row-move.ts) — a direction
+   * with no plan (a structural boundary, or the seed world's missing
+   * ids) renders disabled, the structural-deadness class (D-437
+   * reading 1); the send itself is the GRID's dispatch (the lists
+   * live there), not this fragment's. Absent on bare mounts — both
+   * directions disabled (the honest default: no plan facts, no act).
+   */
+  readonly moveUpDisabled?: boolean
+  readonly moveDownDisabled?: boolean
 }>()
 
 /**
- * The row's one event: the selection checkbox's toggle (the grid
- * writes the ui owner's set — the wholesale-replacement rule, a new
- * Set per write). No listener on a bare mount is the dead-markup
- * posture (the optional prop's reading above).
+ * The row's events: the selection checkbox's toggle (the grid writes
+ * the ui owner's set — the wholesale-replacement rule, a new Set per
+ * write) and the keyboard move pair's requests (the grid dispatches —
+ * the D-441 reading-4 posture). No listener on a bare mount is the
+ * dead-markup posture (the optional prop's reading above).
  */
-const emit = defineEmits<{ 'toggle-select': [selected: boolean] }>()
+const emit = defineEmits<{
+  'toggle-select': [selected: boolean]
+  'move-up': []
+  'move-down': []
+}>()
 
 /** The checkbox's change (the DOM's own guard — the input event). */
 const onSelectChange = (event: Event): void => {
@@ -313,6 +329,23 @@ const onEditClick = (): void => {
   if (id === undefined || rowActions === undefined) return
   rowActions.row.openEditor(id)
 }
+
+// --- The keyboard move pair's labels (T-495, D-441): the disabled
+// --- direction's accessible name states the boundary reason (the
+// --- LIB-024 disable-with-reason parity pattern); the enabled one
+// --- names the command. The buttons render AFTER the eye (the
+// --- cluster's order), one shared marker class each for the grid's
+// --- focus-restore query.
+const moveUpTitle = computed(() =>
+  props.moveUpDisabled === true
+    ? t('matrix.row.moveUpBlocked', { name: props.row.name })
+    : t('matrix.row.moveUp', { name: props.row.name }),
+)
+const moveDownTitle = computed(() =>
+  props.moveDownDisabled === true
+    ? t('matrix.row.moveDownBlocked', { name: props.row.name })
+    : t('matrix.row.moveDown', { name: props.row.name }),
+)
 
 // --- The name tooltip's request arm (T-187, MAIN-006/008): the
 // --- layer rides the ONE floating-layer owner (the cell's exact
@@ -506,6 +539,40 @@ onBeforeUnmount(() => {
           <path
             d="M12 6.5c2.76 0 5 2.24 5 5 0 .51-.1 1-.24 1.46l3.06 3.06c1.39-1.23 2.49-2.77 3.18-4.53C21.27 7.11 17 4 12 4c-1.27 0-2.49.2-3.64.57l2.17 2.17c.47-.14.96-.24 1.47-.24zM2.71 3.16c-.39.39-.39 1.02 0 1.41l1.97 1.97C3.06 7.83 1.77 9.53 1 11.5 2.73 15.89 7 19 12 19c1.52 0 2.97-.3 4.31-.82l2.72 2.72c.39.39 1.02.39 1.41 0 .39-.39.39-1.02 0-1.41L4.13 3.16c-.39-.39-1.03-.39-1.42 0zM12 16.5c-2.76 0-5-2.24-5-5 0-.77.18-1.5.49-2.14l1.57 1.57c-.03.18-.06.37-.06.57 0 1.66 1.34 3 3 3 .2 0 .38-.03.57-.07L14.14 16c-.65.32-1.37.5-2.14.5zm2.97-5.33c-.15-1.4-1.25-2.49-2.64-2.64l2.64 2.64z"
           />
+        </svg>
+      </button>
+      <!-- The keyboard move pair (T-495, LIB-003/004, D-441): the
+           instruction row's "Move up / Move down" — the columns'
+           PRJ-019/020 model at the row scale. The DISABLED ATTRIBUTE
+           is the whole guard (the boundary or the seed world's
+           missing ids make the command structurally dead — the
+           trash's D-341 posture); the send is the grid's dispatch
+           (the direction event out, the lists live there). The
+           arrow-with-stem glyphs are distinct from the heading
+           levels' bare chevrons on purpose — a different command
+           never shares its neighbor's glyph. -->
+      <button
+        type="button"
+        class="move-btn move-btn--up"
+        :disabled="moveUpDisabled ?? true"
+        :title="moveUpTitle"
+        :aria-label="moveUpTitle"
+        @click="emit('move-up')"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="move-btn move-btn--down"
+        :disabled="moveDownDisabled ?? true"
+        :title="moveDownTitle"
+        :aria-label="moveDownTitle"
+        @click="emit('move-down')"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z" />
         </svg>
       </button>
       <span v-if="row.text === null" class="empty-mark" aria-hidden="true"></span>

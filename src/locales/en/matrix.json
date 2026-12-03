@@ -44,7 +44,13 @@
       "levelSkipped": "Section skips a level",
       "levelSkippedFrom": "Section skips a level — arrives from level {from}",
       "hideInstruction": "Hide instruction: {name}",
-      "restoreInstruction": "Restore instruction: {name}"
+      "restoreInstruction": "Restore instruction: {name}",
+      "moveUp": "Move instruction up: {name}",
+      "moveDown": "Move instruction down: {name}",
+      "moveUpBlocked": "{name} is already at the top of the library — nothing to move it above",
+      "moveDownBlocked": "{name} is already at the end of the library — nothing to move it below",
+      "movedUp": "Moved {name} up to position {position}",
+      "movedDown": "Moved {name} down to position {position}"
     },
     "cell": {
       "name": "{instruction} — {project}: {state}",

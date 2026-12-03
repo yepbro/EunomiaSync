@@ -132,7 +132,26 @@ const props = defineProps<{
    *  load-bearing half: any member — however deeply nested — can
    *  put it at the ceiling. */
   readonly branchMaxDepth: number
+  /**
+   * The keyboard move pair's disable facts (T-495, LIB-003/004,
+   * D-441): the grid's per-row plan facts (row-move.ts) — a direction
+   * with no plan (the parent scope's first/last child, the list's
+   * edges, the seed world's missing ids) renders disabled, the
+   * structural-deadness class (D-437 reading 1); the send itself is
+   * the GRID's dispatch (the lists live there), not this fragment's.
+   * Absent on bare mounts — both directions disabled (the honest
+   * default: no plan facts, no act).
+   */
+  readonly moveUpDisabled?: boolean
+  readonly moveDownDisabled?: boolean
 }>()
+
+/**
+ * The row's events: the keyboard move pair's requests (T-495, D-441
+ * reading 4 — the grid dispatches; this fragment stays
+ * container-agnostic: props in, events out).
+ */
+const emit = defineEmits<{ 'move-up': []; 'move-down': [] }>()
 
 const { t } = useI18n()
 
@@ -407,6 +426,23 @@ const branchDemoteTitle = computed(() =>
     : t('library.headingActions.branchDemote', { name: props.heading.name }),
 )
 
+/**
+ * The keyboard move pair's labels (T-495, D-441): the disabled
+ * direction's accessible name states the boundary reason (the
+ * disable-with-reason parity pattern this cluster already follows);
+ * the enabled one names the command.
+ */
+const moveUpTitle = computed(() =>
+  props.moveUpDisabled === true
+    ? t('library.headingActions.moveUpBlocked', { name: props.heading.name })
+    : t('library.headingActions.moveUp', { name: props.heading.name }),
+)
+const moveDownTitle = computed(() =>
+  props.moveDownDisabled === true
+    ? t('library.headingActions.moveDownBlocked', { name: props.heading.name })
+    : t('library.headingActions.moveDown', { name: props.heading.name }),
+)
+
 /** The fill cell's inline style (the same contract as the
  *  instruction row's cells). */
 const fillStyle = computed((): CSSProperties => ({
@@ -559,6 +595,40 @@ const fillStyle = computed((): CSSProperties => ({
           <path
             d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6zM7.41 14.59 12 19.17l4.59-4.58L18 16l-6 6-6-6z"
           />
+        </svg></button
+      ><!-- The keyboard move pair (T-495, LIB-003/004, D-441),
+           appended after the re-leveling pairs: "Move up / Move down"
+           — one sibling step per press, the branch's levels never
+           moving (a swap re-parents nothing; re-parenting stays the
+           drag's). The DISABLED ATTRIBUTE is the whole guard (the
+           boundary or the seed world's missing ids make the command
+           structurally dead — the D-341 posture); the send is the
+           grid's dispatch (the direction event out, the lists live
+           there). The arrow-with-stem glyphs are distinct from the
+           level pairs' bare chevrons on purpose — a different command
+           never shares its neighbor's glyph. -->
+      <button
+        type="button"
+        class="hbtn hbtn--move-up move-btn--up"
+        :disabled="moveUpDisabled ?? true"
+        :title="moveUpTitle"
+        :aria-label="moveUpTitle"
+        @click="emit('move-up')"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="hbtn hbtn--move-down move-btn--down"
+        :disabled="moveDownDisabled ?? true"
+        :title="moveDownTitle"
+        :aria-label="moveDownTitle"
+        @click="emit('move-down')"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z" />
         </svg></button
     ></span>
   </div>

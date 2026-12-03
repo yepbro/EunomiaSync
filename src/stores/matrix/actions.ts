@@ -157,7 +157,10 @@ export interface MatrixRowActions {
    * the other matrix writes record theirs into the store's
    * `writeError` for the SAME region alert — this pair stays
    * caller-shown (recording would carry the envelope into two arms
-   * with different lifecycles).
+   * with different lifecycles). SINCE T-495/D-441 the keyboard move
+   * dispatch (row-move.ts, wired by the grid) is the send's SECOND
+   * consumer — the same full-outcome posture, the refusal shown
+   * through the same alert state.
    */
   move(instructionId: string, target: MoveTarget): Promise<WriteOutcome>
 }

@@ -143,7 +143,11 @@
       "branchPromote": "Shift branch level −1 — move {name}'s whole branch up one level",
       "branchDemote": "Shift branch level +1 — move {name}'s whole branch down one level",
       "branchPromoteBlocked": "A heading of this branch sits at level 2 — the branch cannot move up",
-      "branchDemoteBlocked": "A heading of this branch sits at level 6 — the branch cannot move down"
+      "branchDemoteBlocked": "A heading of this branch sits at level 6 — the branch cannot move down",
+      "moveUp": "Move section up: {name}",
+      "moveDown": "Move section down: {name}",
+      "moveUpBlocked": "{name} is already the first section of its parent — nothing to move it above",
+      "moveDownBlocked": "{name} is already the last section of its parent — nothing to move it below"
     }
   }
 }

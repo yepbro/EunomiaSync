@@ -70384,3 +70384,335 @@ the `branch_shift` and single-change (`field: 'level'`) arms decide
 their own key/copy at that change. The T-495 keyboard-reordering
 refusals reuse THIS key for the same whole-branch ALG-062 fact (the
 same class, the same copy) — the composer helper is the shared seam.
+
+### D-441 — T-495: the library rows' keyboard reordering — the "Move up / Move down" pair lives in the row fragments' action clusters, an instruction steps one visible position with the drag's own outcomes, a section swaps one sibling step with its levels untouched, the sends ride the existing `row.move`/`heading.move` seam, and focus plus a live announcement follow the move — 2026-12-02
+
+Problem: the card (T-495) takes the T-198 follow-up — the library
+rows reorder only by drag (sortablejs, D-398); the spec's LIB-003/004
+(P0) names no keyboard alternative — by the owner ruling's model, the
+columns' PRJ-019/020 pair ("Move left / Move right", the `header.move`
+menu pair, T-179/D-366). The card's readings: where the commands live
+(rows have no menu), the command semantics (one position; the
+into/out-of-section arms must match the LIB-032 drag outcomes), and
+the a11y half (focus management, move announcements). Facts verified
+against the sources before the ruling (rule 2): the wire's
+`MoveTarget` is exactly three arms — `after_item` (backend
+`headings.rs` `items_move_impl`: `target_index = index + 1` for ANY
+target row kind, no self-guard), `into_heading` (the target heading's
+branch end; heading sources align the branch root to target level + 1
+through ALG-062), `root` (index 0; heading sources align to level 2) —
+so the drag's LIB-032 vocabulary is the rows' complete re-parenting
+vocabulary, and a section's sibling reordering is NOT expressible as a
+drag outcome at all (a section dropped on a heading nests; on the
+header it goes to the very top — LIB-032's own four outcomes).
+
+Readings (rule 1 — recorded before any code):
+
+1. **Where the commands live: two buttons per row fragment, in the
+   existing action clusters.** The columns' precedent put the pair in
+   an existing surface (the header's "⋮" menu); rows have no menu, and
+   the candidates fork as: row buttons — the house idiom (the heading
+   row's T-196 trio and T-197 level pairs are exactly this shape:
+   title AND aria-label parity, structural disables with reasons,
+   direct sends); keys on the focused row — DECLINED: the D-329
+   roving ring covers instruction CELL roots only (heading rows are
+   skipped by construction), so a key gesture would first have to
+   widen the navigation domain or make name cells focusable — a
+   D-329-domain change this card does not own; a context menu —
+   DECLINED: a new floating surface invented for one pair (the
+   D-439 reading-1 posture: no surface is invented for a fact).
+   Buttons are keyboard-operable as-is (Tab reaches them; Enter/Space
+   send), which IS the keyboard alternative, and they serve the
+   pointer as a bonus without touching the drag. Placement: the
+   instruction row's pair sits after the hide/restore eye (the
+   T-182 cluster), the heading row's after the branch-demote button
+   (the T-197 cluster's append order).
+2. **Semantics.** An INSTRUCTION moves one VISIBLE position per press
+   (the rows the user sees — hidden and filtered-out rows are
+   skipped, the step the pointer drag reproduces by dropping on the
+   adjacent visible row). DOWN, the landing is the drag's own outcome
+   (LIB-032): an instruction neighbor → `after_item` (right after
+   it); a heading neighbor → `into_heading` (that section's END — the
+   drag's "dropped on a heading" outcome, so the into-section arm
+   matches the drag exactly). UP, the landing is the original-list gap
+   immediately ABOVE the previous visible row — the wire's own
+   `after_item` semantics (§7.10: "the original-list gap immediately
+   after this row", any row kind — verified in `headings.rs`:
+   `AfterItem` checks no target kind), expressed as `after_item` of
+   the row preceding that gap; where the gap's preceding row is an
+   instruction this is exactly a drop on it, and where it is a
+   heading the pair still moves the row one visible step — a landing
+   the drag itself cannot express (dropping ON a heading means the
+   section's end, so two adjacent instructions cannot swap by moving
+   the lower one up — the keyboard alternative is deliberately the
+   superset, the same reading as the sections' sibling swaps below;
+   at the owner-heading arm this same formula IS the leave-upward
+   arm: the gap above the owner heading is the previous section's
+   end, the landing a drop on that section's last row produces). The
+   gap at the LIST TOP — no preceding row — rides the `root` arm (the
+   wire aligns nothing for an instruction source, `headings.rs` Root's
+   `(0, None)`): the one-visible-position step above the first row,
+   the mirror of the down-swap the drag produces by dropping the
+   first row onto the second — the round-1 P2-1 (a sectionless
+   library — LIB-002's table-end world — must be able to swap its
+   first two instructions, or the keyboard alternative is WEAKER than
+   the drag exactly at the lists the drag serves). The BOTTOM stays a
+   structural boundary (the wire has no insert-at-end arm; nothing
+   sends). A SECTION moves one SIBLING step per
+   press: its whole ALG-060 branch swaps with the adjacent sibling
+   extent (instructions and nested-skip sections included), and
+   levels never change — a sibling swap re-parents nothing, so none
+   of LIB-032's nesting outcomes applies; re-parenting (into a
+   heading, deeper nesting) stays drag-only; the step reads the
+   full-list sibling structure (a search-filtered sibling is still
+   the structural neighbor — the step's unit is the tree's order,
+   not the window). The one crossing arm kept from the drag: a
+   root-scope section whose previous sibling extent starts at the
+   list top moves up through the `root` arm — the header-drop outcome
+   (the first root position, aligned to level 2), guarded pre-send by
+   the same whole-branch ALG-062 fits-check the drag's planner
+   computes, composing the shared `levelBoundsRefusal()` envelope
+   (D-440's seam — no new catalog key; over any depth-bounded list
+   the check is provably always legal — `max − min ≤ 4` holds for
+   depths 0–4 — and stays computed-from-the-data like `planRowMove`'s
+   provably-legal header arm). A first root section (or a parent's
+   first child) has nothing above to swap with — boundary. Boundary
+   arms answer "no plan" and NOTHING sends — the `header.move`
+   refusal-inert posture (D-366 reading 1).
+   The planner reads the FULL ordered list (`props.rows` — the
+   T-197 discipline; the drag's own law) for structure and the
+   visible list for the instruction step targets; per-press work is
+   linear in the list (the rule-6 note: the facts map the grid
+   derives per render is O(v·n), v ≤ the L dataset's ~1100 rendered
+   rows, n ≤ the full list — bounded, stated).
+3. **The sends ride the EXISTING MatrixActions pair; the planner
+   lives beside the grid.** `header.move` composes its list through a
+   pure derivation over store state because the actions own no
+   component context; the rows' lists are GRID PROPS (the served tree
+   mapped in App.vue), not store state the actions could read — so
+   the pure derivation (`planRowKeyboardMove` + the per-render facts
+   map, row-move.ts beside row-drag.ts) lives in the grid's module
+   family, and the SEND goes through the existing
+   `row.move`/`heading.move` (the drag's exact seam, D-398 reading 5:
+   the full WriteOutcome answer, the caller shows the refusal). No
+   new action members: an action member would only re-wrap the same
+   `items_move` send behind a list parameter the caller already
+   holds.
+4. **a11y: focus and announcement follow the move.** The dispatch is
+   the grid's (the drag's `onRowDrop` posture — the grid owns the
+   lists, the alert and the live region; the fragments stay
+   container-agnostic: props in, the direction event out). On a
+   committed move the grid scrolls the moved row into the window
+   (the D-329 scroll-to-focus posture) and restores DOM focus to the
+   moved row's pressed command — the nudge posture: repeated
+   activations keep moving the row; if the pressed direction turned
+   structurally disabled at the new position, the opposite command
+   takes the focus (a disabled control cannot take focus — D-437
+   reading 1). Virtualization makes this explicit rather than
+   optional: the keyed patch moves a connected node (focus survives),
+   but a row scrolled out of the window unmounts, and the explicit
+   land is the deterministic guarantee. Successes announce through
+   the grid's persistent polite live region (the D-259 house pattern
+   — the region is already mounted; "Moved {name} up/down", the
+   observable outcome); refusals render through the ONE house alert —
+   the same grid state the drag refusal uses (the D-439 surface, the
+   alert slot's precedence law untouched) and announce through its
+   role=alert. The send carries the family's silent re-entry latch
+   (the D-437 posture, the eye's shape): one move at a time — a held
+   Enter's auto-repeat or a double activation while a send is out
+   re-sends nothing, and the buttons never gain `disabled` from the
+   latch (the focus stays where the keyboard user left it).
+5. **The seed world.** The buttons render in the demo world like the
+   other row flows' controls; the planner answers "boundary" wherever
+   an id the plan needs is missing, so every seed row's move pair
+   renders disabled — honest structural deadness (D-437 reading 1's
+   reserved class: these controls cannot act on the current facts),
+   not the enabled-but-inert posture: the enabled-but-inert form
+   fits a flow GATE (the eye's id check), while the move pair's whole
+   fact is the plan, and a permanently unactable pair rendered
+   enabled would lie about its own state.
+
+Solution (the change's shape, this commit): docs/spec.md (LIB-003/004
+extended with the keyboard alternative — the spec is the behavioral
+truth, edited in the same task), src/components/matrix/row-move.ts
+(the pure planner, the facts map, the dispatch — row-drag.ts itself
+untouched except being IMPORTED: `levelBoundsRefusal()` is the shared
+ALG-062 composer per D-440's closing note), MatrixGrid.vue (the facts
+derivation, the dispatch wiring, the latch, the focus-restore, the
+announcement), MatrixInstructionRow.vue / MatrixHeadingRow.vue (the
+buttons, the disable props, the direction events), matrix-rows.css
+(the two button idioms), src/locales/en/matrix.json +
+src/locales/en/library.json (the labels, the boundary reasons, the
+announcement copy), docs/manual-smoke.md (§S3a's keyboard path, rule
+11), their specs (row-move.spec.ts: the planner's outcomes as the
+exact `MoveTarget` literals, the boundary map, the skip-tree arms,
+the dispatch's refusal/announcement/latch pins, the grid wiring, and
+the mutation battery).
+
+Out of scope (the card's own line): the mouse drag is untouched
+(sortablejs mechanics, `row-drag.ts`'s planning); the columns keep
+their landed pair; no backend change (the three wire arms already
+express every planned move; `after_item`'s heading-source support —
+verified in `headings.rs` — is what makes the sibling swaps
+wire-legal without a new arm).
+
+**The mutation battery** (each mutant red at its named oracle(s),
+run against row-move.spec.ts, the file restored byte-identical after
+each — diffs verified; RE-RUN against the final round-2 amended
+code, the counts below are that run's — the round-1 interim numbers
+named a dispatch-announce mutant SM5 that the round-1 P2-2
+disposition removed from the code, so SM5 is restated as the
+grid-settle announcement mutant): SM1 the instruction-down arm
+flattened to `after_item` (the `into_heading` section-end outcome
+dropped) → 2 reds (the down-on-heading outcome pin, the facts-map
+pin that rides it); SM2 the list-top gap's `root` arm dropped (the
+round-1 P2-1 fix reverted to `boundary`) → 2 reds (the
+sectionless-swap pin, the first-item-of-the-first-section pin);
+SM3 the section-down ancestor-boundary check dropped → 1 red (the
+"a deeper closer that ends the parent scope is a boundary" pin);
+SM5 the grid settle's announcement dropped → 4 reds (the three
+position-copy pins, the stale-clear pin's setup half); SM6 the
+dispatch's wire-refusal show dropped → 2 reds (the verbatim-envelope
+pin, the alert-render wiring pin); SM7 the grid latch dropped → 1
+red (the second-press-sends-nothing pin); SM8 the grid focus
+restore dropped → 2 reds (the pressed-command pin, the
+opposite-command fallback pin); SM9 the grid disable facts
+constant-false → 3 reds (the boundary-disable pins, the seed-world
+pin); SM10 the live region's announcement text dropped → 4 reds
+(the announcement pins and the stale-clear round trip); SM11 the
+position dropped from the announcement copy → 3 reds (the three
+position-copy pins — the round-1 P2-2 differentiator, pinned end to
+end by the successive-press test). Two mutants were EQUIVALENT over
+the reachable space and resolved in the code, not the tests: SM2
+(`gap <= 0` relaxed to `gap < 0`) — the check duplicated the
+`before === undefined` boundary downstream, so the simplification
+removed the redundant arm (the D-341 dead-code posture: no test can
+observe a fact no reachable path produces); SM4 (the ALG-062 fits
+check flattened to always-root) — the check is provably always legal
+over any depth-bounded list (`max − min ≤ 4` for depths 0–4), the
+computed-from-data posture of `planRowMove`'s own header arm, and a
+refusing fixture would need a depth-unbounded list no closure law
+produces (the D-385 lesson) — the check stays as the documented
+defensive gate, untested by the battery like the drag's twin arm.
+
+Checks: the landed tree's chain — lint, format:check, typecheck,
+vitest — all exit 0 (the counts recorded in the task commit's
+message, the one commit 328429d and its amendments); the diff
+touches no Rust file (no cargo legs).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash — P0: 0, P1: 0, P2: 2,
+P3: 4; the reviewer re-verified the scope, re-ran the checks read-only,
+reproduced 7 of the battery's mutants with matching red counts, and
+independently turned the card's own oracle mutant ("a command that does
+not move the row") 4 tests red; report .opencode/review-r1.md).
+DISPOSITIONS:
+
+- P2-1 TAKEN — the instruction-up boundary at the list top was a
+  coverage hole, not a posture: in a sectionless library (LIB-002's
+  table-end world) the drag CAN swap the first two instructions
+  (dropping the first onto the second — `after_item`), so refusing
+  the mirror up-move made the keyboard alternative WEAKER than the
+  drag exactly there. The gap-above-the-previous-row arm now rides
+  the `root` arm when the gap is the list top (`headings.rs`: an
+  instruction source aligns nothing — `(0, None)`); the bottom stays
+  a boundary (no insert-at-end arm exists). This also trued P3-1's
+  false-copy half: the up-blocked copy now shows ONLY on a row with
+  no previous visible row, where "already at the top of the library"
+  is literally true. Reading 2 amended above; new pins: the
+  sectionless swap, the first-item-of-the-first-section root arm,
+  the first-visible-row boundary fixture, the facts-map root arm.
+- P2-2 TAKEN — the announcement now carries the moved row's NEW
+  visible position ("Moved {name} up/down to position {position}",
+  the index the settle already computes + 1), so successive
+  same-direction presses publish different texts — an aria-live
+  region re-announces only on a text change; the announcement moved
+  out of the dispatch into the grid's settle (the position exists
+  only after the post-reload re-render — the dispatch's announce
+  callback was dropped, the answer fact is all it returns); and a
+  watch clears `moveAnnouncement` whenever an empty state takes the
+  region, so leaving the state never re-announces a long-finished
+  move. Pins: the up and down copies with positions, the stale-clear
+  round trip.
+- P3-1 TAKEN-VIA-P2-1 (the false up-boundary copy case) +
+  DECLINED-IN-PART (the seed world): the disabled seed pair's
+  boundary copy stays as is — D-441 reading 5 accepted the
+  structural-deadness rendering for the demo world on purpose (the
+  demo is not the truth world; a plan-class-derived reason would
+  invent copy the spec names none of, the D-314 P3-5 class).
+- P3-2 TAKEN — the wording fixed in all three seats (this record's
+  reading 2, the spec's LIB-003/004 cell, row-move.ts's module and
+  planner comments): levels never change, the surrounding order
+  decides ownership, a skip-level sibling swap can change the parent
+  section without touching a level; nesting moves stay drag-only.
+  The BEHAVIOR stands (refusing unequal-depth swaps would strand a
+  skip-level child behind a shallower sibling with no move at all).
+- P3-3 TAKEN — the comments now state the truth: the facts map is
+  the render-time DISABLE derivation only; the dispatch re-plans
+  from the live lists at press time (a stale rendered row object
+  cannot send a stale target — a row gone from the list answers
+  `boundary`). The re-plan posture is kept deliberately; only the
+  comments lied.
+- P3-4 DECLINED — the tooltip on the restored focus is the
+  spec's OWN rule working as written, not a defect this card owns:
+  MAIN-006/008's tooltip "also opens on keyboard focus in the name
+  cell", and the edit pencil — the button immediately beside the
+  move pair — behaves identically on keyboard focus by design (the
+  same .c-name focusin). Escape dismisses mid-nudge (MAIN-006's
+  literal), focusout closes it, and a nudge sequence re-focuses the
+  SAME element (no repeated focusin — one tooltip per focus entry,
+  not one per press). Recorded as the report's follow-up for the
+  orchestrator: if the owner ever wants reorder-commands exempt
+  from the name-cell tooltip, that is a spec (MAIN-006) amendment
+  with its own ruling, not an executor's suppress flag.
+
+The battery re-ran against the amended code: 35 passed (the three
+new planner pins, the two announcement pins, the stale-clear pin,
+the four P2-1-chasing expectation updates). The full chain re-ran
+green after the amend (the counts in the commit body).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash — P0: 0, P1: 0, P2: 2, P3: 2;
+the reviewer independently re-ran the whole chain green — 101 files /
+2808 tests — verified the scope's exclusions, and UPHELD all six
+round-1 dispositions with line-level evidence; report
+.opencode/review-r2.md). DISPOSITIONS:
+
+- P2-1 TAKEN — the two position-bearing announcement tests asserted
+  the PRE-move position (the harness never reloaded the props, so
+  both the mutant announcing the old index and the real code passed).
+  The tests now hold the send, swap the reloaded rows into the props
+  (the store's own reload posture), release, and pin the POST-move
+  positions (Beta one up → position 3; Alpha one down → position 4);
+  a successive-press test drives two held-send reloads and pins the
+  DIFFERENT texts (position 3 → position 1) — the round-1 P2-2
+  differentiator now pinned end to end.
+- P2-2 TAKEN (fix) + rule-11 routed (test) — the focus land raced the
+  virtual window: scrollToIndex schedules the window update on a
+  frame (verified by the reviewer in the installed virtual-core), so
+  a far jump could miss the row's element on the next microtask and
+  drop the focus. The settle's probe now retries across frames,
+  bounded at ten (a real window materializes its rows within a
+  handful; the bound keeps a pathological runtime from spinning).
+  The retry path itself is NOT automatable honestly in happy-dom (no
+  layout — the window never slides; forcing it would fabricate the
+  scroll the D-319/D-393 flake class bans), so the far-jump focus
+  retention stays §S3a's manual step 6 — rule 11's own seat: the
+  automation pins the loop's first-iteration path (all four focus
+  pins), the real-runtime race is the smoke's.
+- P3-1 TAKEN — the mutation appendix restated against the final code
+  (the interim SM5 named a mutant the P2-2 disposition had removed
+  from the dispatch; the restated SM5 is the grid settle's
+  announcement, and the whole battery re-ran with fresh counts —
+  10 of 11 mutants killed, SM4 re-verified EQUIVALENT: the fits
+  check stays provably-legal over every depth-bounded list, the
+  documented defensive posture); the spec header's stale
+  "announcement riding success alone" sentence re-trued (the
+  announcement and the focus are the grid's settle); the checks
+  claim now points at the commit body.
+- P3-2 TAKEN — the smoke's "step 6's restart leg" cross-reference
+  corrected to step 7 (rule 11: docs must not lie; the keyboard
+  path's insertion had renumbered the leg).
+
+The full chain re-ran green after this amend — lint,
+format:check, typecheck, test all exit 0 (101 files, 2808
+tests + the four new/reworked announcement pins in the count's
+place); no third round per the house rule; no open findings.

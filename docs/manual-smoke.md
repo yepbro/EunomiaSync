@@ -1334,7 +1334,33 @@ should not exist yet).
    "up"). The disable STATES render and the sends are live (the
    served rows carry their DB-002 ids — T-444/D-403); the changed
    level lands in the store.
-6. Restart the app and reread the library — the served tree comes
+6. The keyboard alternative (T-495/D-441, the columns'
+   "Move left / Move right" model): Tab to a row's "Move up /
+   Move down" buttons (the instruction rows' pair sits after the
+   hide/restore eye, the heading rows' after the level pairs — the
+   arrow-with-stem glyphs, not the chevrons). With the step 4
+   library: press "Move down" on A1 — it lands right after C1 (the
+   drag's own outcome, the order saved at once); press "Move up" on
+   C1 — it lands at the end of the previous section; press "Move
+   up" on a heading section — it swaps with the previous sibling
+   section, its level unchanged; a root section above the first
+   root moves to the first root position; an instruction stepping
+   above the first visible row lands at the list top (the
+   file-start position). The boundary directions are disabled with
+   the reason in the tooltip and the accessible name (the library's
+   bottom, a parent's first/last child). A committed move announces
+   ("Moved … up/down to position N" through the live region), the
+   focus stays on the moved row's command (the pressed button at
+   the new position — or its opposite when the pressed direction
+   turned disabled there), and a wire refusal shows the house
+   alert. Re-run step 7's restart leg afterwards — the
+   keyboard-moved order must survive it like a drag's. The focus
+   retention holds across FAR jumps too (A1's drop at C1's section
+   end is one): the moved row's command keeps the focus after the
+   scrolled window lands (D-441, the round-2 P2-2 — the automated
+   battery cannot reproduce a real scroll, which is why this step
+   owns the race).
+7. Restart the app and reread the library — the served tree comes
    back from the store with the heading writes (T-444/D-403).
 
 **Pass when.**
@@ -1357,6 +1383,14 @@ should not exist yet).
   refused before the send with `E_VALIDATION` and the library
   unchanged (T-198/D-398; the real-pointer halves are what this step
   checks).
+- The keyboard pair moves rows with the same outcomes (T-495/D-441):
+  an instruction steps one visible position (down onto a heading
+  lands the section's end, up crosses into the previous section's
+  end), a section swaps one sibling step with its level untouched,
+  the boundary directions render disabled with their reasons, a
+  committed move announces through the live region and keeps the
+  focus on the moved row's command, and a refused send shows the
+  house alert with the library unchanged.
 - The moved order and levels survive restart. Activity contains the
   heading/instruction journal entries; heading history contains no
   revisions. No project file changed before "Run sync".

@@ -1396,7 +1396,7 @@ describe("the heading row's action buttons (T-196, LIB-030/031/037; the level pa
     setActivePinia(flowPinia)
   })
 
-  it("the seven buttons render in order — the demo's trio, then the level pairs", () => {
+  it("the nine buttons render in order — the demo's trio, the level pairs, the move pair", () => {
     const wrapper = mountFlowHeading(servedHeading('h-1', 0))
     const order = wrapper.findAll('.name-wrap .hbtn').map((button) => button.classes()[1])
     expect(order).toEqual([
@@ -1407,6 +1407,10 @@ describe("the heading row's action buttons (T-196, LIB-030/031/037; the level pa
       'hbtn--demote',
       'hbtn--branch-promote',
       'hbtn--branch-demote',
+      // The keyboard move pair (T-495/D-441) appends after the
+      // re-leveling pairs — the cluster's append order.
+      'hbtn--move-up',
+      'hbtn--move-down',
     ])
     expect(wrapper.get('.hbtn--add svg path').attributes('d')).toBe(ADD_GLYPH_PATH)
     expect(wrapper.get('.hbtn--rename svg path').attributes('d')).toBe(EDIT_GLYPH_PATH)

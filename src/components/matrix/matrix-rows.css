@@ -233,6 +233,49 @@
   background: var(--accent-soft);
 }
 
+/* The instruction row's keyboard move pair (T-495, LIB-003/004,
+   D-441): the same 24px icon-button box as the edit/hide pair; the
+   arrow-with-stem glyphs ride the fragments' inline SVG. The heading
+   rows reuse the .hbtn box beside the shared move-btn--up/--down
+   marker classes (the grid's focus-restore query). The disabled
+   treatment is the cluster's own (.hbtn:disabled's twin). */
+.move-btn {
+  appearance: none;
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  display: inline-grid;
+  place-content: center;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  flex: none;
+}
+
+.move-btn svg {
+  inline-size: 14px;
+  block-size: 14px;
+  fill: currentColor;
+}
+
+.move-btn:hover {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.move-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.move-btn:disabled:hover {
+  color: var(--ink-muted);
+  background: transparent;
+}
+
 /* Heading action buttons (MAIN-015…023: add child, rename, delete) —
    the per-row icon idiom sized to the tree row; also used by the "+"
    in the "Instruction" column header */

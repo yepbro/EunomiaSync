@@ -156,6 +156,11 @@ import HeadingDialog from '../library/HeadingDialog.vue'
 import type { HeadingPayload, HeadingResult } from '../library/HeadingDialog.vue'
 import { createFloatingLayer, FloatingLayerKey } from './floating'
 import { createRowDrag, dispatchRowDrop, type RowDropSite } from './row-drag'
+import {
+  dispatchRowKeyboardMove,
+  rowKeyboardMoveFacts,
+  type RowKeyboardDirection,
+} from './row-move'
 import { deriveCellState } from './cell-state'
 import {
   FALLBACK_COLS,
@@ -1033,7 +1038,7 @@ const matrixActions = inject(matrixActionsKey)
 /** The drag-refusal surface's state (D-398 reading 4): the §7.10
  *  envelope the alert renders — a wire refusal verbatim, or the
  *  pre-send ALG-062 refusal composed in the wire's own shape. Null at
- *  rest; the next drop attempt replaces or clears it (the SyncPanel
+ *  rest; the next attempt replaces or clears it (the SyncPanel
  *  reading: the last refusal stands until the next attempt). SINCE
  *  T-434/D-439 this is the chain's FIRST arm: the region fact (the
  *  recorded writes and the two reads, the `regionError` prop) renders
@@ -1041,7 +1046,11 @@ const matrixActions = inject(matrixActionsKey)
  *  flows-region precedence law (D-360) at the grid's scale, the
  *  residual documented in D-439 reading 7. The drag pair neither
  *  records nor clears (D-439 reading 6): its lifecycle is this
- *  attempt posture alone. */
+ *  attempt posture alone. SINCE T-495/D-441 the keyboard move pair
+ *  shares the state (the same items_move refusal class): its wire
+ *  refusals render verbatim and its whole-branch ALG-062 refusal
+ *  composes through the shared `levelBoundsRefusal()` (D-440's seam),
+ *  cleared at each new attempt exactly like the drag's. */
 const dragRefusal = ref<AppErrorWire | null>(null)
 
 /** The drop dispatch (the factory's onEnd lands here): clears the
@@ -1058,6 +1067,157 @@ const onRowDrop = (draggedId: string, site: RowDropSite): void => {
     draggedId,
     site,
   )
+}
+
+// --- THE ROWS' KEYBOARD MOVES (T-495, LIB-003/004, PRJ-019/020's
+// --- model, D-441): the row fragments' "Move up / Move down" pair
+// --- dispatches HERE — the grid owns the lists the planner reads
+// --- (its props and its visible window), the alert state above and
+// --- the live region below; the fragments stay container-agnostic
+// --- (props in, the direction event out — the row-selection
+// --- checkbox's posture). The send rides the SAME MatrixActions pair
+// --- as the drag (row.move/heading.move — D-441 reading 3); the
+// --- refusal renders through the SAME alert state (`dragRefusal` —
+// --- the D-439 surface, the one house alert).
+
+/**
+ * Both directions' plans per rendered row (row-move.ts's facts map,
+ * re-derived on every list replacement — the spec's refresh clause is
+ * the array swap). The map is the DISABLE-STATE derivation only: the
+ * row fragments read the two booleans, while the dispatch below
+ * RE-PLANS from the live lists at press time — a stale rendered row
+ * object cannot send a stale target (a row gone from the list
+ * answers `boundary` in the re-plan).
+ */
+const keyboardMoveFacts = computed(() => rowKeyboardMoveFacts(props.rows, visibleRows.value))
+
+/** The direction's disable fact: no plan (boundary, seed world) is a
+ *  disabled command — the structural-deadness class (D-437 reading 1). */
+const moveDisabled = (row: MatrixRow, direction: RowKeyboardDirection): boolean => {
+  const facts = keyboardMoveFacts.value.get(row)
+  if (facts === undefined) return true
+  return !facts[direction].ok
+}
+
+/**
+ * The move announcement (D-441 reading 4): the observable outcome of
+ * the LAST committed keyboard move, through the persistent live
+ * region below (the house pattern — the region is already mounted).
+ * The copy carries the moved row's NEW visible position, so two
+ * successive presses in one direction publish two DIFFERENT texts —
+ * an aria-live region re-announces only on a text change (the
+ * round-1 P2-2). The empty states keep their precedence (a state the
+ * region is announcing is the region's truth); the watch below
+ * clears the stale move text when an empty state takes the region,
+ * so leaving the state never re-announces a long-finished move.
+ */
+const moveAnnouncement = ref<string | null>(null)
+
+watch(emptyKind, (kind) => {
+  if (kind !== null) moveAnnouncement.value = null
+})
+
+/**
+ * The family's silent re-entry latch (D-437's posture, the eye's
+ * shape at the grid's one-dispatch scale): while a keyboard move's
+ * send is out, further activations drop silently — a held Enter's
+ * auto-repeat re-sends nothing — and no button ever gains `disabled`
+ * from it (the focus stays where the keyboard user left it). A plain
+ * variable on purpose: no template fact rides it (the header's
+ * `locateInFlight` posture).
+ */
+let keyboardMoveInFlight = false
+
+/**
+ * One press's flow: latch, clear the refusal (the D-360 rule — the
+ * previous attempt's error stops showing the moment the user asks
+ * again), dispatch, and on a committed move settle it — the focus
+ * restore and the announcement (both need the post-reload index,
+ * which only exists after this component's re-render). The latch
+ * covers the whole flow — the send, the restore and the announce —
+ * so a repeat cannot interleave.
+ */
+const onRowMoveRequest = (row: MatrixRow, direction: RowKeyboardDirection): void => {
+  if (keyboardMoveInFlight) return
+  keyboardMoveInFlight = true
+  dragRefusal.value = null
+  void dispatchRowKeyboardMove(
+    props.rows,
+    visibleRows.value,
+    matrixActions,
+    (error) => {
+      dragRefusal.value = error
+    },
+    row,
+    direction,
+  )
+    .then(async (moved) => {
+      if (moved) await settleMove(row, direction)
+    })
+    .finally(() => {
+      keyboardMoveInFlight = false
+    })
+}
+
+/**
+ * The committed move's settle (D-441 reading 4). The reloaded list
+ * lands first (the store's reload resolves before the dispatch
+ * answers; one flush lets this component's re-render serve the new
+ * order), the row scrolls into the window (align auto — the
+ * arrow-walk's own posture), the pressed direction's button on the
+ * moved row takes the DOM focus — the nudge posture, repeated
+ * activations keep moving the row. A direction that turned
+ * structurally disabled at the new position cannot take focus (a
+ * disabled control never does) — the opposite command does, keeping
+ * the focus inside the moved row's cluster. LAST the move announces
+ * through the persistent region with the row's NEW visible position
+ * — the fact that changes between successive same-direction presses,
+ * so each publishes (the round-1 P2-2; the region re-announces only
+ * on a text change).
+ */
+const settleMove = async (row: MatrixRow, direction: RowKeyboardDirection): Promise<void> => {
+  await nextTick()
+  const id = matrixRowId(row)
+  if (id === undefined) return
+  const index = visibleRows.value.findIndex((candidate) => matrixRowId(candidate) === id)
+  if (index < 0) return
+  if ((rowVirt.value.scrollRect?.height ?? 0) > 0) {
+    rowVirt.value.scrollToIndex(index, { align: 'auto' })
+  }
+  // The focus query races the virtual window: scrollToIndex schedules
+  // the window update on a frame, so after a FAR jump the moved row's
+  // element is not in the DOM on the next microtask — one wait and a
+  // missed query would drop the focus to the body (the round-2 P2-2,
+  // the opposite of the deterministic-guarantee reading). The probe
+  // retries across frames, bounded (a real window materializes its
+  // rows within a handful of frames; the bound keeps a pathological
+  // runtime from spinning).
+  const rowIndex = index + 2
+  const pressed = direction === 'up' ? 'move-btn--up' : 'move-btn--down'
+  const opposite = direction === 'up' ? 'move-btn--down' : 'move-btn--up'
+  const probe = (): HTMLElement | null => {
+    const scrollerEl = scroller.value
+    if (scrollerEl === null) return null
+    const button = scrollerEl.querySelector(
+      `[role="row"][aria-rowindex="${rowIndex}"] button.${pressed}:not(:disabled)`,
+    )
+    const fallback =
+      button ??
+      scrollerEl.querySelector(
+        `[role="row"][aria-rowindex="${rowIndex}"] button.${opposite}:not(:disabled)`,
+      )
+    return fallback instanceof HTMLElement ? fallback : null
+  }
+  let button = probe()
+  for (let attempt = 0; attempt < 10 && button === null; attempt += 1) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    button = probe()
+  }
+  button?.focus()
+  moveAnnouncement.value =
+    direction === 'up'
+      ? t('matrix.row.movedUp', { name: row.name, position: index + 1 })
+      : t('matrix.row.movedDown', { name: row.name, position: index + 1 })
 }
 
 /** The body row element → the full row (the grid's own resolution
@@ -1131,6 +1291,7 @@ const visibleInstructionCount = computed(
  * already there.
  */
 const liveMessage = computed(() => {
+  if (emptyKind.value === null) return moveAnnouncement.value ?? ''
   switch (emptyKind.value) {
     case 'projects':
       return t('shell.matrix.emptyProjectsMessage')
@@ -1260,6 +1421,10 @@ const liveMessage = computed(() => {
           :section-has-items="nonEmptySections.has(entry.row)"
           :branch-min-depth="branchBoundsOf(entry.row).min"
           :branch-max-depth="branchBoundsOf(entry.row).max"
+          :move-up-disabled="moveDisabled(entry.row, 'up')"
+          :move-down-disabled="moveDisabled(entry.row, 'down')"
+          @move-up="onRowMoveRequest(entry.row, 'up')"
+          @move-down="onRowMoveRequest(entry.row, 'down')"
         />
         <MatrixInstructionRow
           v-else-if="isInstruction(entry.row)"
@@ -1268,7 +1433,11 @@ const liveMessage = computed(() => {
           :row-assignments="assignments[entry.row.name]"
           :focus-cell="focusFact"
           :selected="ui.selectedRowIds.value.has(selectionToken(entry.row))"
+          :move-up-disabled="moveDisabled(entry.row, 'up')"
+          :move-down-disabled="moveDisabled(entry.row, 'down')"
           @toggle-select="onRowSelectToggle(selectionToken(entry.row), $event)"
+          @move-up="onRowMoveRequest(entry.row, 'up')"
+          @move-down="onRowMoveRequest(entry.row, 'down')"
         />
       </div>
     </div>
