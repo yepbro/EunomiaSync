@@ -1878,6 +1878,20 @@ export const mockCommands: IpcCommands = {
           reason: 'the requested heading branch could not be resolved',
         })
       }
+      // The aligned root level is its own gate, answered BEFORE the
+      // branch scan (the backend's `shift_branch_to_level` root
+      // validation, levels.rs): dropping onto a level-6 heading asks
+      // the root for level 7 — the single-change `LevelOutOfRange`
+      // envelope (headings.rs `level_error`), never the whole-branch
+      // one.
+      if (!headingLevel(alignedRootLevel)) {
+        return rejectWith('E_VALIDATION', 'errors.heading_level_bounds', {
+          field: 'heading_level',
+          reason: 'heading levels must stay within 2 to 6',
+          level: String(alignedRootLevel),
+          index: String(sourceIndex),
+        })
+      }
       const delta = alignedRootLevel - root.headingLevel
       const levelUpdates = new Map<number, HeadingRow['headingLevel']>()
       for (let position = sourceIndex; position < sourceEnd; position++) {

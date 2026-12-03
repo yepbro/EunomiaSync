@@ -5020,12 +5020,45 @@ describe('headingCreate / headingUpdate / headingDelete / itemsMove (T-330)', ()
     source.headingLevel = 5
     nested.headingLevel = 6
     const beforeOverflow = JSON.stringify(state.library)
-    await expect(commands.itemsMove(H_A, { mode: 'into_heading', id: H_C })).rejects.toMatchObject({
+    await expect(commands.itemsMove(H_A, { mode: 'into_heading', id: H_C })).rejects.toEqual({
       code: 'E_VALIDATION',
       message_key: 'errors.heading_level_bounds',
-      params: { field: 'heading_level' },
+      params: {
+        field: 'heading_level',
+        reason: 'the whole branch was refused because a heading would leave 2 to 6',
+        index: '0',
+        delta: '1',
+        offender: '2',
+        offender_level: '6',
+      },
+      details: null,
     })
     expect(JSON.stringify(state.library)).toBe(beforeOverflow)
+    expect(state.activity).toHaveLength(beforeJournal)
+  })
+
+  it('answers the root-level bounds shape when the aligned root itself would leave 2 to 6', async () => {
+    seedStructureLibrary()
+    const state = mockState()
+    const target = heading(H_C)
+    const source = heading(H_A)
+    if (!target || !source) throw new Error('seed headings must exist')
+    target.headingLevel = 6
+    source.headingLevel = 6
+    const beforeRows = JSON.stringify(state.library)
+    const beforeJournal = state.activity.length
+    await expect(commands.itemsMove(H_A, { mode: 'into_heading', id: H_C })).rejects.toEqual({
+      code: 'E_VALIDATION',
+      message_key: 'errors.heading_level_bounds',
+      params: {
+        field: 'heading_level',
+        reason: 'heading levels must stay within 2 to 6',
+        level: '7',
+        index: '0',
+      },
+      details: null,
+    })
+    expect(JSON.stringify(state.library)).toBe(beforeRows)
     expect(state.activity).toHaveLength(beforeJournal)
   })
 
