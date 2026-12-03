@@ -72821,7 +72821,7 @@ after all six tasks commit (the owner's stage instruction).
 (The Tests, Mutation, Checks and Review records append below as they
 land — the entry rides the commit and the reviews by amend.)
 
-### D-460 — T-532: the settings-mock texts are ruled mirror-the-wire — the mock twins copy the Rust store's Display refusals verbatim (never class-only), and mappers.ts's "consistent twin" claim is re-trued to the closed key set — 2026-12-03
+### D-460 — T-532: the settings-mock texts are ruled mirror-the-wire — the mock twins copy the Rust store's value-shape Display refusals verbatim (never class-only), and mappers.ts's "consistent twin" claim is re-trued to the closed key set — 2026-12-03
 
 Problem: src/stores/settings/mappers.ts's validator-table comment
 said "the mock layer's `SETTING_VALUE_VALIDATORS` is its consistent
@@ -72838,21 +72838,30 @@ store's `SettingsError` Display (crates/eunomia-store/src/
 settings.rs:543-558: "expected {expected}, found {found}", "{value}
 is outside the range {min}..={max}", "{found:?} is not an allowed
 value", "malformed object: {problem}", "invalid JSON: {err}"). The
-mock twins mirror those Display texts verbatim and are never
-re-worded to class-only. The frontend mappers stay class-only after
+mock twins mirror the four value-shape Display sentences verbatim
+(Type/Range/Member/Shape — :547/550/553/555) and are never
+re-worded to class-only; the read-path `invalid JSON: {err}` form
+(:556) is not a write-path sentence — the write arm answers `the
+value is not valid JSON ({error})` (commands.rs:2747), the mock
+mirrors its head only (commands.ts:2544-2548), D-273 reading 6's
+recorded approximation (commands.spec.ts:2520-2523). The frontend
+mappers stay class-only after
 T-515 (rule 8) — the mappers↔mock wording divergence is deliberate
 and lawful: the mappers are the frontend's own diagnostics, the
 mock is the wire's mirror. The T-394 parity reason-pins
 (src/ipc/mock/commands.spec.ts:2473/2490/2608/2622 — verbatim
 Display citations, verified at HEAD) stand untouched. Consumer:
 T-513's real-IPC smoke pass — the mock's reason strings and the
-real IPC's must read identical.
+real IPC's must read identical on the value-shape arms (the
+invalid-JSON arm reads per D-273 reading 6's recorded
+approximation).
 
 Change (comment-only): mappers.ts's validator-table comment now
 scopes the twin ("consistent twin — the twin covers the closed set
 of validated keys, not the refusal wordings"), names the class-only
 mappers (rule 8, T-515/D-452) and the mock's verbatim wire mirror
-(D-273 reading 8, this ruling). The mock's side needs no edit: its
+(D-273 reading 6 for the sentences, reading 8 for the message-key
+parity; this ruling). The mock's side needs no edit: its
 texts already mirror the Display strings (commands.ts:225-258 spot
 check at HEAD: the "is not an allowed value", "malformed object:
 unknown field(s) …" wordings, the closed key set :240-255).
