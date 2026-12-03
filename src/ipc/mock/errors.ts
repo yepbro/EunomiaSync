@@ -4,14 +4,18 @@
 // `Err` arm crosses `invoke` as a REJECTED promise whose rejection value is
 // the serialized `AppError` — a plain object, not an `Error` instance. The
 // mocks model exactly that: UI code branches on `code` and `params`, and
-// the tests assert that shape.
+// the tests assert that shape — the `message_key` included, pinned to the
+// backend's catalog key (the parity oracle: the mock answers exactly what
+// the backend answers, D-273 reading 8; the twins migrate with the wire's
+// key adoption, D-451).
 
 import type { AppErrorWire, ErrorCode } from '../contract'
 
 /**
- * Builds a wire-shaped `AppError`. `message_key` values are the mock's own
- * approximations (the real i18n keys are the backend's contract and arrive
- * with it); tests should assert `code` and `params`, not the message key.
+ * Builds a wire-shaped `AppError`. The `message_key` mirrors the
+ * backend's catalog key for the same refusal (the parity oracle,
+ * D-273 reading 8; the mock twins follow the wire's key adoption,
+ * D-451); tests pin `code`, `params` and the message key.
  */
 export function mockAppError(
   code: ErrorCode,
