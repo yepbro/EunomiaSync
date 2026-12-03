@@ -17,6 +17,7 @@ import { createMatrixWarnFilter } from '../../components/matrix/warn-filter'
 import {
   injectMatrixUi,
   matrixUiKey,
+  projectToken,
   reconcileSelectedTokens,
   useMatrixUi,
   type MatrixUi,
@@ -177,5 +178,20 @@ describe('reconcileSelectedTokens over the served tokens (T-453/D-428 — the id
   it('every id stale — the honest empty set (the deleted-instruction fold)', () => {
     const next = reconcileSelectedTokens(servedRows(), new Set(['i-gone', 'i-also-gone']))
     expect(next).toEqual(new Set())
+  })
+})
+
+describe('projectToken — the filter-set identity (T-511, the column twin of the law)', () => {
+  it('the served column derives its DB-002 id — never the display name', () => {
+    // The live world: the store's ProjectColumn always carries the id.
+    const token = projectToken({ name: 'parser-core 0', id: '01a1f640-bc00' })
+    expect(token).toBe('01a1f640-bc00')
+  })
+
+  it('the seed demo project derives its name — the id-less world stays name-keyed', () => {
+    // The seed world: `Project` carries no id, so the name IS the
+    // token — the demo's filter behavior unchanged (the D-403 law's
+    // each-world-consistent posture).
+    expect(projectToken({ name: 'quotameter' })).toBe('quotameter')
   })
 })

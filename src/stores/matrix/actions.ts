@@ -55,6 +55,22 @@ import type { AppDialogs } from '../../components/ui/app-dialogs'
  */
 type MatrixDialogOpener = Pick<Dialogs<AppDialogs>, 'open'>
 
+/**
+ * The shell's settings-opening seam (T-511, the pencil's arm): reads
+ * the served row and opens the `projects.settings` window on the
+ * mapped facts. The behavior lives at the shell beside the payload
+ * producer it mirrors — App.vue's own add-flow opener
+ * (`useAddProjectFlow({ openSettings })` dependency posture) — and the
+ * payload mapper stays beside the payload model it produces
+ * (settings-facts.ts): the components tree imports stores, never the
+ * reverse for values. Optional like the dialogs owner (the owner still
+ * CREATES bare); a call reaching the action without one throws — the
+ * loudness rule.
+ */
+export interface MatrixSettingsOpener {
+  open(projectId: string): void
+}
+
 /** Which way a column moves (PRJ-019/020: the menu pair and dragging). */
 export type ColumnMoveDirection = 'left' | 'right'
 
@@ -373,10 +389,17 @@ async function recordForRegion(send: Promise<WriteOutcome>): Promise<void> {
  * composes the complete active list and sends `projects_reorder`, and
  * the row's editor entry (T-187) opens the `library.editor` dialog's
  * instruction mode, and the header's preview entry (T-478) opens the
- * `projects.preview` window over the served id; the remaining unwired
- * shapes' behavior cards own them (see the module notes).
+ * `projects.preview` window over the served id; since T-511 the
+ * header's pencil entry delegates to the shell's settings opener (the
+ * factory's second parameter — App.vue reads the served row and opens
+ * the window on the mapped facts, the twin of its own add-flow
+ * opener); the remaining unwired shapes' behavior cards own them (see
+ * the module notes).
  */
-export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions {
+export function createMatrixActions(
+  dialogs?: MatrixDialogOpener,
+  settings?: MatrixSettingsOpener,
+): MatrixActions {
   return {
     cell: {
       openVariants: () => stub('cell.openVariants'),
@@ -533,7 +556,23 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
       move: (headingId, target) => useLibraryStore().moveItems(headingId, target),
     },
     header: {
-      openSettings: () => stub('header.openSettings'),
+      // The pencil's settings entry goes live (T-511, PRJ-008; D-304
+      // reading 6's recorded follow-up — the caller card). The arm
+      // delegates to the SHELL's settings opener (the factory's second
+      // parameter): the read-and-open behavior belongs beside the
+      // other payload producer it mirrors — App.vue's add-flow opener
+      // (the useAddProjectFlow({ openSettings }) dependency posture) —
+      // and the payload mapper (settingsFactsFromGet) stays beside the
+      // payload model it produces (settings-facts.ts), the components
+      // tree importing stores, never the reverse for values. A call
+      // reaching the action without the opener throws — the loudness
+      // rule, never an inert click.
+      openSettings: (projectId) => {
+        if (settings === undefined) {
+          throw new Error('MatrixActions.header.openSettings outside the app settings opener')
+        }
+        settings.open(projectId)
+      },
       // The file-preview seam lands (T-478, MAIN-033): the window is
       // the app registry's 'projects.preview' over the served id — the
       // id is the payload's whole fact (the window reads its own

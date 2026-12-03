@@ -36,12 +36,16 @@
 // 0 — emits `bulk-assign` (the shell owns the flow: useBulkAssignFlow).
 import { computed, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Project } from '../../stores/projects/types'
-import { injectMatrixUi } from '../../stores/matrix/ui'
+import type { MatrixProject } from '../../stores/projects/types'
+import { injectMatrixUi, projectToken } from '../../stores/matrix/ui'
 
 const props = defineProps<{
-  /** The tracked projects: the filter options and (later) the columns. */
-  readonly projects: readonly Project[]
+  /** The tracked projects: the filter options and the columns — the
+   *  served `ProjectColumn`s in the live app (the store feed since
+   *  T-511), the seed demo's `Project`s in the specs. The option
+   *  values are projectToken's vocabulary (the id-first law), never a
+   *  bare name. */
+  readonly projects: readonly MatrixProject[]
   /** The concealed instruction count (LIB-005…007) next to the toggle. */
   readonly hiddenCount: number
   /** Selected row count; the chip and the bulk button stay hidden at 0. */
@@ -91,61 +95,71 @@ const ui = injectMatrixUi()
 
 /**
  * The select's derived value (the demo's two arms): "all" while the
- * conceal set is empty; otherwise the ONE visible project's name (the
- * select's own writes always leave exactly one project un-concealed).
- * A set the current options cannot name — unreachable through this
- * select, possible only through out-of-band state — falls back to
- * "all" rather than an unnamed value.
+ * conceal set is empty; otherwise the ONE visible project's identity
+ * token (projectToken — the served DB-002 id in the live world, the
+ * demo name otherwise; the select's own writes always leave exactly
+ * one project un-concealed). A set the current options cannot name —
+ * unreachable through this select, possible only through out-of-band
+ * state — falls back to "all" rather than an unnamed value.
  */
 const filterValue = computed(() => {
   const hidden = ui.hiddenProjectIds.value
   if (hidden.size === 0) return 'all'
-  const shown = props.projects.find((project) => !hidden.has(project.name))
-  return shown === undefined ? 'all' : shown.name
+  const shown = props.projects.find((project) => !hidden.has(projectToken(project)))
+  return shown === undefined ? 'all' : projectToken(shown)
 })
 
 /**
  * The change writer (the demo's column rule, app.js ~167-174): a
  * chosen project shows ONLY its own column — the conceal set takes
  * all the OTHERS' identity tokens; "All projects" takes the empty
- * set. The tokens are the serving layer's own key (the demo model's
- * `name` today — ui.ts's identity note); the grid reads the same
- * list, so the tokens cannot mix worlds. No command, no mutation of
- * the tracked list — a read-only conceal set (the AC).
+ * set. The tokens are the serving layer's own key through ui.ts's
+ * `projectToken` (the id-first law: the store's DB-002 id in the live
+ * world since T-511, the seed demo's name in its own); the grid reads
+ * the same list, so the tokens cannot mix worlds. No command, no
+ * mutation of the tracked list — a read-only conceal set (the AC).
  */
 const onFilterChange = (event: Event): void => {
   const value = (event.target as HTMLSelectElement).value
   ui.hiddenProjectIds.value =
     value === 'all'
       ? new Set<string>()
-      : new Set(props.projects.filter((project) => project.name !== value).map((p) => p.name))
+      : new Set(
+          props.projects.filter((project) => projectToken(project) !== value).map(projectToken),
+        )
 }
 
 /**
- * The set reconciles with the served list (round-1 P3-3): the demo's
- * own behavior on a list change is the oracle — the select re-reads
- * the options and falls back to "All projects", every column showing
- * (app.js re-reads `filterSelect.options` on the rebuild). Two stale
- * arms, both reconciled here with one wholesale replacement: a token
- * the list no longer carries is dropped (a project archived/removed
- * while the filter stands), and a set that would conceal EVERY
- * surviving project (the shown one left the list) empties outright —
- * the select's honest "All" must describe what the grid does. A
- * read-only hygiene write, never a command (the AC). With the shipped
- * static seed list this never fires — the arm exists for the served
- * world and is pinned.
+ * The set reconciles with the served list (round-1 P3-3): the live
+ * list changes under a standing filter (an add, a scan commit, a
+ * restore, an archive), and the ONE writer invariant governs every
+ * arm — a chosen project shows ONLY its own column, so the select's
+ * derived value must always describe what the grid does. The shown
+ * token is the select's own derivation (the FIRST token the set does
+ * not conceal — an out-of-band multi-shown set normalizes to that
+ * same first arm). None left → the honest empty set ("All", every
+ * column showing); otherwise the set re-derives to every OTHER token
+ * — a stale token drops (its project left the list), and a NEWCOMER
+ * joins the concealed (the chosen project still shows alone; the
+ * select stays truthful — the growth arm the static seed list could
+ * never reach, live since T-511 and pinned). One wholesale
+ * replacement, written only on a real change; a read-only hygiene
+ * write, never a command (the AC). (The prototype's captured
+ * `projectNames` never re-reads its options — there is no demo
+ * oracle for a list change; the invariant above is the writer's own
+ * rule, not a port.)
  */
 watch(
   () => props.projects,
   (served) => {
     const hidden = ui.hiddenProjectIds.value
     if (hidden.size === 0) return
-    const surviving = new Set(
-      [...hidden].filter((token) => served.some((project) => project.name === token)),
-    )
-    const concealsEverything = served.length > 0 && served.every((p) => surviving.has(p.name))
-    if (surviving.size !== hidden.size || concealsEverything) {
-      ui.hiddenProjectIds.value = concealsEverything ? new Set<string>() : surviving
+    const tokens = served.map(projectToken)
+    const shown = tokens.find((token) => !hidden.has(token))
+    const next =
+      shown === undefined ? new Set<string>() : new Set(tokens.filter((t) => t !== shown))
+    if (next.size !== hidden.size || [...next].some((token) => !hidden.has(token))) {
+      ui.hiddenProjectIds.value = next
     }
   },
 )
@@ -192,7 +206,11 @@ const hiddenCountText = computed(() =>
          read-only over the data (the AC). -->
     <select id="proj-filter" class="filter" :value="filterValue" @change="onFilterChange">
       <option value="all">{{ t('shell.toolbar.filterAll') }}</option>
-      <option v-for="project in projects" :key="project.name" :value="project.name">
+      <option
+        v-for="project in projects"
+        :key="projectToken(project)"
+        :value="projectToken(project)"
+      >
         {{ project.name }}
       </option>
     </select>

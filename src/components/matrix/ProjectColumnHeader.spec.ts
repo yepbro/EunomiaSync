@@ -1907,15 +1907,56 @@ describe('the D-09 unavailable pair (T-177, D-360)', () => {
     await wrapper.find('input').setValue(world.name)
     await clickDialogButton(wrapper, 'confirm')
     // The committed archive reloaded the store: the row left the
-    // ACTIVE read, and the header re-renders the seed prop (the D-324
-    // lookup-miss posture — the grid still feeds the id; the matrix
-    // conversion owns the real column set). The settle drains the
-    // send → reload chain before the wire pins read.
+    // ACTIVE read, and the header re-renders the fallback arm (the
+    // D-324 lookup-miss posture — the grid still feeds the id; since
+    // T-511 the real column set IS the store's, and a committed
+    // archive leaves the grid through the same fold). The settle
+    // drains the send → reload chain before the wire pins read.
     await settleUntil(() => projects.byId.get(world.id) === undefined)
     expect(wire).toHaveBeenCalledTimes(1)
     expect(wire.mock.calls[0]?.[0]).toBe(world.id)
     expect(wrapper.find('.proj-actions').exists()).toBe(false)
     expect(wrapper.get('.proj-label').text()).toBe(project().label)
     expect(subLine(wrapper)).toBe('19 Nov, 09:14')
+  })
+})
+
+describe('the settings pencil (T-511, PRJ-008 — the served seam)', () => {
+  /** The BulkHarness shape with the shell's settings opener spied —
+   *  the delegation is the arm's whole observable here (the
+   *  read-and-open behavior is the opener's own, App.spec's e2e). */
+  const settingsHarness = (opened: string[]): typeof BulkHarness =>
+    defineComponent({
+      components: { ProjectColumnHeader },
+      props: {
+        project: { type: Object, required: true },
+        projectId: { type: String, default: undefined },
+      },
+      setup(_, { expose }) {
+        const ui = useMatrixUi()
+        const dialogs = useDialogs<AppDialogs>(appDialogComponents)
+        provide(matrixActionsKey, createMatrixActions(dialogs, { open: (pid) => opened.push(pid) }))
+        provide(matrixUiKey, ui)
+        expose({ ui, dialogs })
+        return { openDialogs: dialogs.current }
+      },
+      template: '<div><ProjectColumnHeader :project="project" :project-id="projectId" /></div>',
+    }) as unknown as typeof BulkHarness
+
+  it('fed, the click delegates the served id to the shell opener — the arm is live', async () => {
+    setActivePinia(createPinia())
+    const opened: string[] = []
+    const { wrapper } = mountHeader(settingsHarness(opened), 'col-id-1')
+    await wrapper.get('.proj-edit').trigger('click')
+    // The served id — never the display name.
+    expect(opened).toEqual(['col-id-1'])
+  })
+
+  it('unfed, the click writes nothing (the T-184 posture)', async () => {
+    setActivePinia(createPinia())
+    const opened: string[] = []
+    const { wrapper } = mountHeader(settingsHarness(opened))
+    await wrapper.get('.proj-edit').trigger('click')
+    expect(opened).toEqual([])
   })
 })

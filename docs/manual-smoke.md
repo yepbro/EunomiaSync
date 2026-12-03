@@ -227,12 +227,11 @@ frontend mounts it when its startup probe answers the recorded
 no-database envelope, the destructive pair confirms through the shared
 renderer, and a resolved action re-probes back into the main window.
 Dependency: the pass facts below are observed on the matrix, whose
-rows have been served with their DB-002 ids since T-444 (D-403), while
-the project COLUMNS still await the matrix conversion (number pending,
-D-399) and the CELLS still compose the honest none-composition
-(D-403 reading 4) — a release build without the columns keeps the
-projects empty state, and the assignment step waits with the cell
-family, so the item is not fully runnable yet.
+rows have been served with their DB-002 ids since T-444 (D-403) and
+whose project COLUMNS are the projects store's served list since
+T-511 — while the CELLS still compose the honest none-composition
+(D-403 reading 4), so the assignment step waits with the cell family
+and the item is not fully runnable yet.
 
 **Prepare.** App closed. A project with one assigned instruction,
 synced once — its unsynced-changes dot clear, no external-change mark.
@@ -272,14 +271,14 @@ written in the same entry shape as the scenario runs below. An
 external edit here means a change made by anything but the app — an
 editor, another tool.
 
-Pending: the matrix column headers (MAIN-028) — spec §16 M3. The
-watching backend is landed (§5.7: the debounced watcher, the re-check,
+Landed (T-511): the item runs against real columns. The watching
+backend is landed (§5.7: the debounced watcher, the re-check,
 `state://file-changed`); the header renders the state icon and text
 since the T-364 skeleton (the component battery pins the states, and
-since T-176 the header renders the served store's column facts) — but
-the project COLUMNS still render the DEV seed in DEV, so a real
-external edit cannot flip a real project's header until the columns
-are store-fed. Until then, the item waits.
+since T-176 the header renders the served store's column facts), and
+since T-511 the project COLUMNS are the store's served list — a real
+external edit folds through the store's file-changed subscription and
+flips a real project's header.
 
 **Prepare.** One throwaway scheme-A repo (the scenario section's common
 preparation: `git init` plus one commit — never a live repository),
@@ -774,11 +773,10 @@ folder picker's modality and cancel, the SEC-003 session gate over a
 real pick, the `.git` root resolution on a moved repository, and the
 region alert's live rendering of the wire envelopes.
 
-Pending: the matrix conversion (T-212) — the header actions are live
-through the served column ids, and the shell still renders the DEV
-seed's columns, which carry no ids; the store half and the flows are
-component-tested (D-360's record), this entry runs when real columns
-feed the grid.
+Landed (T-511): the header actions run against real columns — the
+project COLUMNS are the projects store's served list, every column
+carries its DB-002 id, and the flows are live in the running app (the
+component battery holds its D-360's record).
 
 **Prepare.** Two throwaway repos (`rA`, `rB`, each a Git repository
 with at least one subfolder), both tracked as columns, and the app
@@ -837,9 +835,10 @@ REAL mock IPC and cannot reach a real pointer drag, the OS drag
 modality (drag images, Escape cancels, drops outside the window), or
 a real restart — this entry covers exactly those.
 
-Pending: the matrix conversion (T-212) — today the shell renders the
-DEV seed's columns, which carry no ids; the flows are component-tested
-(D-366's record), this entry runs when real columns feed the grid.
+Landed (T-511): the column order runs against real columns — the
+project COLUMNS are the projects store's served list, every column
+carries its DB-002 id, and the flows are live in the running app (the
+component battery holds its D-366's record).
 
 **Prepare.** At least three tracked project columns; the app running
 at a window width that renders all of them.
@@ -979,7 +978,7 @@ states, never new claims.
 
 **Pending surfaces.** The entries are written against the spec's
 surfaces (§7, §8, §11). The summary below is the state as of
-2026-12-02; each entry's own Landed/Pending line is the finer
+2026-12-03; each entry's own Landed/Pending line is the finer
 per-surface truth, and the summary follows it sentence for sentence.
 The main-window surfaces have landed window by window
 since this section was first written: the "+ Add project" flow and
@@ -1000,16 +999,16 @@ with the macOS Quit surgery (T-203, T-204, T-205, T-402).
 
 A landed window is not a finished scenario: the matrix's feeding has
 landed in stages — the first column rides the served tree since
-T-444 (D-403) and the row selection with the toolbar's bulk flow ride
-the served tokens since T-453 (D-428) — while the CELLS still render
-the honest none-composition and the project columns stay seed-fed in
-DEV (the cell and column conversion families), so S3's assignment
-step, S4/S5's cell halves, S6's custom-text Prepare and the
-grid-visible halves of S1/S2 wait those families' cards. The editor's
-row pencil and S3a's heading/drag flows are live on the served rows
-(T-444/D-403, T-198/D-398). The
-other pending halves their entries name: the settings
-read surface behind the column-header pencil (S1), the
+T-444 (D-403), the row selection with the toolbar's bulk flow ride
+the served tokens since T-453 (D-428), and the project columns ride
+the projects store's served list since T-511 — while the CELLS still
+render the honest none-composition (the cell conversion family), so
+S3's assignment step, S4/S5's cell halves and S6's custom-text
+Prepare wait the cell family's card. S1/S2's grid-visible halves and
+the column-header pencil's settings read surface closed with the
+column feed (T-511). The editor's row pencil and S3a's heading/drag
+flows are live on the served rows (T-444/D-403, T-198/D-398). The
+other pending halves their entries name: the
 state://dirty event wiring for the live follow between reads (S9 —
 the consumer card's line; the progress and close-confirmation
 seams wired with T-455), the post-run
@@ -1061,23 +1060,22 @@ Per OS — the release condition is per OS:
 Source: spec §8 S1; §7.1 PRJ-001…004, PRJ-010 (D-29), PRJ-012; §6.8
 DB-040…042.
 
-Pending: the matrix-column half (the flow refreshes the projects
-store, but the shell still renders the DEV seed's columns until the
-matrix conversion, T-212) and the settings READ surface for an ARBITRARY
-project — the read command exists (`project_get`, T-382, D-293), but
-the column-header pencil's payload construction still waits for its
-caller card (the call site sits in the matrix header / App.vue; the
-recorded follow-up, D-304 reading 6), so the pencil stays inert. Live
-since T-160: the settings-OPEN tail — each completed add opens "Project
-settings" on the new entry (step 3's pass bullet below runs; the
-window's Save arm drives the real `project_update`). Live since
-T-157: the "+ Add project" entries (the toolbar button, the empty
-state, Ctrl/Cmd+Shift+N) and the whole pick → add → offer flow —
-steps 1–5 below run end to end against the real backend, and the
-pass bullets are reachable except the one flagged pending. (The
-backend `project_add_manual`, `dialog_pick_folder` and the modal's
-save arm `project_update` are registered — the §6.9 fields and the
-PRJ-012 scheme/file-name/extra-file half both.)
+Landed since T-511: the matrix-column half and the settings READ
+surface for an ARBITRARY project are both live — the project COLUMNS
+render the projects store's served list (the wire order, ALG-001),
+and the column-header pencil opens "Project settings" over the
+per-entity read (`project_get`, T-382/D-293; the shell's settings
+opener maps the answer onto the window's payload — D-304 reading 6's
+recorded follow-up, closed with its caller). Live since T-160: the
+settings-OPEN tail — each completed add opens "Project settings" on
+the new entry (step 3's pass bullet below runs; the window's Save arm
+drives the real `project_update`). Live since T-157: the "+ Add
+project" entries (the toolbar button, the empty state,
+Ctrl/Cmd+Shift+N) and the whole pick → add → offer flow — steps 1–6
+below run end to end against the real backend, and the pass bullets
+are reachable. (The backend `project_add_manual`, `dialog_pick_folder`
+and the modal's save arm `project_update` are registered — the §6.9
+fields and the PRJ-012 scheme/file-name/extra-file half both.)
 
 **Prepare.** Four throwaway repos (`r1`–`r4`), one plain non-Git
 folder, one Git folder with read access denied (Windows: `icacls
@@ -1109,10 +1107,11 @@ archived branch of step 5, archive one added project first
 - Each completed add opens "Project settings" on the new entry; the
   settings show the defaults copied at creation — scheme A,
   `AGENTS.md` (PRJ-012) — and the Save arm drives the real
-  `project_update` (renaming here updates the entry once the matrix
-  consumes the store). (Landed — T-160: the opener maps the added
-  row's wire facts onto the settings payload; the PENCIL entry on an
-  existing column waits for the read-surface card.) The window's
+  `project_update` (the committed rename re-renders the matrix column
+  through the store reload). (Landed — T-160: the opener maps the added
+  row's wire facts onto the settings payload; Landed — T-511: the
+  PENCIL entry on an existing column opens the same window over the
+  `project_get` read.) The window's
   Backups tab reads the real `backups_list` for the opened project
   (Landed — T-164, D-308: date, file, size, sync run per BKP-004;
   empty before the first sync, the copies appear after a real run's
@@ -1150,9 +1149,10 @@ archived branch of step 5, archive one added project first
   plus the default label: the first up to 6 characters of the name,
   upper case (DB-042).
 - S1's success line: the project is visible as a matrix column.
-  (Pending — T-212: the flow refreshes the projects store; the shell
-  still renders the DEV seed's columns, so the visible-column check
-  waits for the matrix conversion. The store half is component-tested.)
+  (Landed — T-511: the columns render the projects store's served
+  list, so the added project's column appears with its stored label
+  and color; the store half is component-tested, and the shell's
+  served-columns battery pins the feed over the mock IPC.)
 
 **Restore.** Remove the deny (`icacls … /remove:d "${env:USERNAME}"`)
 or `chmod 755` the denied folder.
@@ -1204,12 +1204,12 @@ Unix: `chmod 000 "<folder>"`); one repo already added by hand (S1).
   add is one transaction (PRJ-002): the added rows appear as columns
   with the defaults, color and label a manual add would have given
   them (S1), and the project settings modal names their origin as
-  found by scan (PRJ-008) — both checks pending like S1's (the shell
-  renders the DEV seed's columns until the matrix conversion T-212;
-  the settings entry waits for the read-surface card). What the committed
-  shell shows today: the window closes and the commit is durable — a
-  rescan of the same root lists the committed rows under "Already
-  added", the no-duplicates proof.
+  found by scan (PRJ-008) — both checks live since T-511, like S1's
+  (the columns render the projects store's served list; the pencil's
+  settings window prefills from the per-entity read, PRJ-008's origin
+  included). The commit is also durable across restarts — a rescan of
+  the same root lists the committed rows under "Already added", the
+  no-duplicates proof.
 - Canceling the big scan added nothing (PRJ-002's criterion), and the
   window stayed responsive during the walk (NFR-015).
 - The rescan produced no duplicates — the earlier adds sit in
@@ -1231,11 +1231,11 @@ in the stored tree and shows in the served matrix's first column
 (T-444/D-403). The instruction editor opens from a served row's pencil
 (`library.editor` in instruction mode, the row's DB-002 id in the
 payload — T-187/D-393, live since T-444/D-403). Still pending: the
-matrix CELLS (spec §16 M2/M3 — the grid composes the honest
+matrix CELLS only (spec §16 M2/M3 — the grid composes the honest
 none-composition, D-403 reading 4, so the created row's cell does not
-show the assignment until the cell conversion family lands) and the
-project columns (seed-fed in DEV, absent in a release build until the
-column family lands). The create/rename/lifecycle backend is registered —
+show the assignment until the cell conversion family lands); the
+project columns are the projects store's served list since T-511,
+release builds included. The create/rename/lifecycle backend is registered —
 `instruction_create`/`instruction_update`/`instruction_hide`/
 `instruction_restore` (T-328), `assignment_set` (T-331) — so the
 assignment step and its DB-022 dirty flip have their backend in
@@ -1274,7 +1274,7 @@ instruction already in the library — the duplicate probe's target
 - The save lands in the DB immediately and no file changed:
   `<repo>/AGENTS.md` is still absent/untouched (OUT-010/011 — files
   change only with "Run sync").
-- PENDING with the cell/column families: within ~150 ms of the
+- PENDING with the cell family: within ~150 ms of the
   assignment the project turns dirty (DB-022), the pill counts it, the
   column header shows "unsynced changes" (MAIN-028), and the cell shows
   the assigned state — check mark plus the `Main` select (§11.2). The
@@ -1521,21 +1521,19 @@ the cell's "+" and edit icon open the per-project custom editor
 `assignment_set_custom` through the store (dirty-gated; the text stored
 in the assignment itself), and the delete icon asks (UI-010) and the
 confirmed send returns the active main — but the buttons run on the
-SERVED id pair, which the seed-fed demo cell does not carry (the matrix
-conversion feeds it), so this step still waits with the real-data matrix
+SERVED id pair, which the unfed demo cell does not carry (the cell
+family's card feeds it), so this step still waits with the real-data matrix
 wave; the component battery pins the behavior over the mock IPC
 meanwhile. The prefill of an existing custom text is T-357's own read
 (the store serves no custom text) — the manual replace flow types the
 full text. `assignment_set_custom` (T-331) is registered; clearing
 custom text restores the active main, and bulk clear leaves custom cells
 untouched. The column menu's bulk pair ("Assign all visible" / "Clear
-column", T-184) landed BEHAVIOR-side: the flow derives the visible,
-affected set over the served tree, confirms at 10+ (UI-010) and sends
-`assignments_bulk` through MatrixActions — but it runs on the SERVED
-project id, which the seed-fed demo column does not carry (the matrix
-conversion feeds it), so this step still waits with the real-data matrix
-wave; the component battery pins the behavior over the mock IPC
-meanwhile.
+column", T-184) is LIVE on the columns since T-511: the flow derives
+the visible, affected set over the served tree, confirms at 10+
+(UI-010) and sends `assignments_bulk` through MatrixActions with the
+served column ids the grid feeds (the component battery pins the
+behavior over the mock IPC).
 
 **Prepare.** One instruction, two projects, both assigned (Main); one
 sync done (a clean baseline) — or fold the file half into S7.
@@ -1590,11 +1588,11 @@ row/column product in one transaction. Pending: the scenario as
 written below is not yet executable — the Prepare needs project 3
 carrying per-project custom text, and the custom flow's cell entry is
 inert until the cell conversion family wires the served id pair (the
-S4 posture; the dialog's project options also ride the projects store
-while the rendered columns stay seed-fed in DEV — the column family's
-card) — and the real-IPC-mode run (the intro's real-IPC-mode half —
-the surfaces above are proven over the mock IPC, not yet against the
-Rust commands).
+S4 posture; the grid's columns are the projects store's served list
+since T-511, the dialog's project options riding the store all along)
+— and the real-IPC-mode run (the intro's
+real-IPC-mode half — the surfaces above are proven over the mock IPC,
+not yet against the Rust commands).
 
 **Prepare.** Three projects: project 1 assigned (Main); project 2
 carrying a different variant of the same instruction (S4's setup

@@ -28,11 +28,13 @@ import MatrixGrid from '../matrix/MatrixGrid.vue'
 import type { MatrixRegionError } from '../matrix/region-error'
 import type { AssignmentMatrix } from '../../stores/library/types'
 import type { MatrixRow } from '../matrix/tree'
-import type { Project } from '../../stores/projects/types'
+import type { MatrixProject } from '../../stores/projects/types'
 
 defineProps<{
-  /** The tracked projects: one pinned-width column each. */
-  readonly projects: readonly Project[]
+  /** The tracked projects: one pinned-width column each — the served
+   *  `ProjectColumn`s in the live app (the store feed since T-511),
+   *  the seed demo's `Project`s in the gallery and the specs. */
+  readonly projects: readonly MatrixProject[]
   /** The library rows in document order — the mapped served rows in
    *  the live app (T-444/D-403: served-tree.ts over the library
    *  store) or the seed demo rows in the gallery and the specs; both

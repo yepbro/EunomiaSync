@@ -28,24 +28,27 @@
 // session view state (D-14: the filters survive the window's re-open
 // in a session, never a launch).
 //
-// Identity (the T-453 ruling, D-428): BOTH sets key on the id-first
-// row token — the served DB-002 id when the row carries one (the live
-// world: every mapped row does, D-403 reading 5), the seed demo's
+// Identity (the T-453 ruling, D-428; the filter set joined with T-511):
+// the sets key on the id-first token of what they hold — the served
+// DB-002 id when the row (or column) carries one, the seed demo's
 // display name otherwise. The collapse set derives through tree.ts's
 // collapseToken (live since T-444/D-403 — MatrixHeadingRow's caret and
 // the grid's collapse walk); the selection set derives through
 // selectionToken BELOW (live since T-453 — the grid's checkbox,
 // select-all and Shift-range writers and readers, the App.vue
 // reconcile watch, and the bulk flow's served seam resolving each
-// token through the library store's byId). The writers and readers
-// always face the SAME serving layer (App.vue's single source), so the
-// tokens cannot mix worlds; the session sets never migrate (D-316),
-// and the persisted collapse list's meaning changed with the T-444
-// adoption (D-394): stored name tokens match no id and are inert —
-// the section renders expanded. The selection set is session-only
-// (D-14) — never persisted, so the conversion needed no migration
-// either. Sets are replaced wholesale (a new Set), never mutated in
-// place, so the reactivity edges stay obvious.
+// token through the library store's byId); the project-filter set
+// derives through projectToken BELOW (live since T-511 — AppToolbar's
+// select and its reconcile watch, the grid's visibleProjects filter).
+// The writers and readers always face the SAME serving layer (App.vue's
+// single source), so the tokens cannot mix worlds; the session sets
+// never migrate (D-316), and the persisted collapse list's meaning
+// changed with the T-444 adoption (D-394): stored name tokens match no
+// id and are inert — the section renders expanded. The selection and
+// filter sets are session-only (D-14) — never persisted, so their
+// conversions needed no migration either. Sets are replaced wholesale
+// (a new Set), never mutated in place, so the reactivity edges stay
+// obvious.
 //
 // The provide/inject idiom is app-dialogs.ts's (T-149): a typed
 // InjectionKey, a throwing injector (a call outside the provider scope
@@ -59,7 +62,12 @@ export interface MatrixUi {
   readonly searchQuery: Ref<string>
   /** LIB-005…007: hidden instructions shown when true. */
   readonly showHidden: Ref<boolean>
-  /** The ids of projects the filter conceals from the matrix; empty = all show. */
+  /**
+   * The identity tokens of the projects the filter conceals from the
+   * matrix; empty = all show. projectToken's vocabulary — the served
+   * DB-002 ids in the live world, the seed demo's names in its own
+   * (the identity note above; the token law since T-511).
+   */
   readonly hiddenProjectIds: Ref<ReadonlySet<string>>
   /**
    * The selection tokens of the selected instruction rows (§7.4's bulk
@@ -120,6 +128,22 @@ export const selectionToken = (row: {
   readonly name: string
   readonly id?: string
 }): string => row.id ?? row.name
+
+/**
+ * The project-filter set's identity token (T-511 — the column twin of
+ * selectionToken, the same law): the served DB-002 id when the column
+ * carries one (the live world — the store's ProjectColumn always does),
+ * the display name otherwise (the seed demo's `Project`). ONE
+ * derivation for every filter writer and reader — AppToolbar's select
+ * (its option values, its derived value and its reconcile watch) and
+ * the grid's visibleProjects filter all call it — so the tokens cannot
+ * mix within a world. The derivation lives HERE, beside the identity
+ * note it implements, like its selection twin; the collapse set's
+ * derivation stays in tree.ts (D-403's recorded home) with the law
+ * cross-referenced, not shared through a store→component import.
+ */
+export const projectToken = (project: { readonly name: string; readonly id?: string }): string =>
+  project.id ?? project.name
 
 /**
  * The selection-set hygiene (T-183/D-347 reading 9; the token law

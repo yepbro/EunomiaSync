@@ -135,11 +135,12 @@ function instructionRow(row: Extract<LibraryTreeRow, { kind: 'instruction' }>, d
  * `{state: 'none', dirty: false}` matrix over the mapped instruction
  * names × the fed projects' names — the shape the grid resolves cells
  * with (`assignments[row.name][project.name]`) and the seed's own
- * full-matrix posture. The cells and the columns are NOT the adoption
- * card's conversion; this composition keeps a served row's render
- * honest (every cell shows the unassigned square, the sends stay
- * inert) until the cell family's wiring replaces it. One cell object
- * is shared — the view-model is read-only.
+ * full-matrix posture. The CELLS are not the adoption card's (nor the
+ * T-511 column card's) conversion; this composition keeps a served
+ * row's render honest (every cell shows the unassigned square, the
+ * sends stay inert) until the cell family's wiring replaces it — the
+ * columns themselves are the store's served list since T-511. One
+ * cell object is shared — the view-model is read-only.
  */
 export function noneAssignmentMatrix(
   rows: readonly MatrixRow[],

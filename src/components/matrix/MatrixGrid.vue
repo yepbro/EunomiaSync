@@ -186,16 +186,19 @@ import {
 } from './tree'
 import type { AssignmentMatrix } from '../../stores/library/types'
 import type { AppErrorWire } from '../../ipc'
-import type { Project } from '../../stores/projects/types'
+import type { MatrixProject } from '../../stores/projects/types'
 import type { GridColumn } from './MatrixInstructionRow.vue'
 import type { MatrixRegionError } from './region-error'
 import { matrixActionsKey } from '../../stores/matrix/actions'
-import { injectMatrixUi, selectionToken } from '../../stores/matrix/ui'
+import { injectMatrixUi, projectToken, selectionToken } from '../../stores/matrix/ui'
 import { useDialog } from '../ui/useDialog'
 
 const props = defineProps<{
-  /** The tracked projects: one pinned-width column each. */
-  readonly projects: readonly Project[]
+  /** The tracked projects: one pinned-width column each — the served
+   *  `ProjectColumn`s in the live app (the store feed since T-511),
+   *  the seed demo's `Project`s in the gallery and the specs; the
+   *  identity keys ride projectToken, never a bare name. */
+  readonly projects: readonly MatrixProject[]
   /** The library rows in document order — the mapped served rows in
    *  the live app (served-tree.ts over the library store, T-444) or
    *  the seed demo rows in the gallery and the specs (both worlds
@@ -243,16 +246,26 @@ const searching = computed(() => query.value !== '')
  * The columns the filter leaves visible (D-14): the served list minus
  * the concealed projects — a READ-ONLY derivation, never a mutation
  * and never a command (the AC). The identity token is the serving
- * layer's own key — the demo model's `name` today, the DB-002 id once
- * the conversion card serves the store's columns (ui.ts's identity
- * note); the writer (AppToolbar's select) faces the same list, so the
- * tokens cannot mix worlds.
+ * layer's own key through ui.ts's `projectToken` (the id-first law:
+ * the store's DB-002 id in the live world since T-511, the seed demo's
+ * name in its own); the writer (AppToolbar's select) faces the same
+ * list, so the tokens cannot mix worlds.
  */
-const visibleProjects = computed<readonly Project[]>(() => {
+const visibleProjects = computed<readonly MatrixProject[]>(() => {
   const hidden = ui.hiddenProjectIds.value
   if (hidden.size === 0) return props.projects
-  return props.projects.filter((project) => !hidden.has(project.name))
+  return props.projects.filter((project) => !hidden.has(projectToken(project)))
 })
+
+/**
+ * The column's served id (T-511): the header's served seam prop — the
+ * identity its live flows (preview, bulk, order, D-09 pair, settings
+ * pencil) address the wire by. The seed demo's `Project` carries no id
+ * and feeds no header (the bare-mount inert posture); the store's
+ * `ProjectColumn` always does.
+ */
+const projectIdOf = (project: MatrixProject): string | undefined =>
+  'id' in project ? project.id : undefined
 
 /**
  * The rows the grid presents. Nothing — while the region shows one of
@@ -527,8 +540,13 @@ const gridHeight = computed(() => totalHeight(visibleRows.value.length))
 
 /** The roving focus's identity: the row and column NAME tokens — the
  *  grid-local focus domain (D-329 reading 1), deliberately NOT the
- *  sets' selectionToken/collapseToken vocabulary (ui.ts's identity
- *  note): nothing outside the grid consumes these. */
+ *  sets' selectionToken/collapseToken/projectToken vocabulary (ui.ts's
+ *  identity note): nothing outside the grid consumes these. The
+ *  column half stays the name domain with the served columns fed
+ *  (T-511) — the D-428 ring posture: the focus drives no send (a
+ *  cell's send is addressed by the cell family's id pair, whose
+ *  wiring is that family's card — unfed today), only the ring's own
+ *  navigation. */
 const focusedCell = ref<{ readonly row: string; readonly column: string } | null>(null)
 
 /** The Shift+↑/↓ range anchor: the anchor ROW's selectionToken (the
@@ -576,20 +594,20 @@ const instructionRows = computed<
  * composition — and the walk itself needs no per-cell derivation:
  * every (instruction row × navigable column) pair is navigable.
  */
-const navigableColumns = computed<readonly { readonly project: Project; readonly at: number }[]>(
-  () => {
-    const list: { project: Project; at: number }[] = []
-    visibleProjects.value.forEach((project, at) => {
-      const probe = deriveCellState(
-        { state: 'none', dirty: false },
-        { text: '', variants: [] },
-        project,
-      )
-      if (!probe.unavailable) list.push({ project, at })
-    })
-    return list
-  },
-)
+const navigableColumns = computed<
+  readonly { readonly project: MatrixProject; readonly at: number }[]
+>(() => {
+  const list: { project: MatrixProject; at: number }[] = []
+  visibleProjects.value.forEach((project, at) => {
+    const probe = deriveCellState(
+      { state: 'none', dirty: false },
+      { text: '', variants: [] },
+      project,
+    )
+    if (!probe.unavailable) list.push({ project, at })
+  })
+  return list
+})
 
 /**
  * The roving focus resolved (D-329 reading 2): the explicit identity
@@ -1383,8 +1401,9 @@ const liveMessage = computed(() => {
         </div>
         <ProjectColumnHeader
           v-for="column in headCols"
-          :key="column.project.name"
+          :key="projectToken(column.project)"
           :project="column.project"
+          :project-id="projectIdOf(column.project)"
           :grid-column="{ index: column.index, inset: column.inset }"
         />
       </div>

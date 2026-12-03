@@ -22,13 +22,13 @@
 // No bulk IPC here: the skeleton phase's seed story is over for the
 // matrix body — SINCE T-444 (D-403) the live window's first column
 // feeds from the library store (the mapped served rows through
-// src/components/matrix/served-tree.ts), and the DEV seed reaches the
-// app ONLY as the gallery's fixtures and the specs' data model: the
-// DEV-guarded dynamic import below stays out of the production build
-// (the build's dist/ grep is the standing proof), and the project
-// COLUMNS' real-data wiring stays the matrix conversion card's (number
-// pending, D-399 — the seed projects still feed the DEV columns until
-// that family lands). The ONE landed command read is `app_info` on
+// src/components/matrix/served-tree.ts), and SINCE T-511 the project
+// COLUMNS feed from the projects store too (the served `ProjectColumn`s
+// through the shell's own computed). The DEV seed reaches the app ONLY
+// as the gallery's fixtures and the specs' data model — no seed import
+// remains in this file (the build's dist/ grep is the standing
+// proof); the CELLS' real-data wiring stays the cell family's
+// (the honest none-composition). The ONE landed command read is `app_info` on
 // mount (T-168, extended by T-219 and T-221): one answer, three facts
 // — the NFR-023 root warning's `running_as_root`, the recovery
 // screen's and notice's `data_dir`, and the §5.5 fresh-database flag
@@ -108,7 +108,6 @@ import {
   onUnmounted,
   provide,
   ref,
-  shallowRef,
   useTemplateRef,
   watch,
 } from 'vue'
@@ -151,7 +150,7 @@ import BulkConfirmDialog from './components/matrix/BulkConfirmDialog.vue'
 import { useBulkAssignFlow } from './components/matrix/useBulkAssignFlow'
 import { useAddProjectFlow } from './components/projects/useAddProjectFlow'
 import { useScanFlow } from './components/projects/useScanFlow'
-import { settingsFactsFromAdded } from './components/projects/settings-facts'
+import { settingsFactsFromAdded, settingsFactsFromGet } from './components/projects/settings-facts'
 import { useProjectsStore } from './stores/projects/store'
 import { useSyncStore } from './stores/sync/store'
 import { useLibraryStore } from './stores/library/store'
@@ -166,7 +165,8 @@ import { matrixUiKey, reconcileSelectedTokens, useMatrixUi } from './stores/matr
 import { useCollapsePersistence } from './stores/matrix/collapse-persistence'
 import type { AssignmentMatrix } from './stores/library/types'
 import type { MatrixRow } from './components/matrix/tree'
-import type { Project } from './stores/projects/types'
+import type { MatrixProject } from './stores/projects/types'
+import { fireAndForget } from './lib/fire-and-forget'
 
 // The DEV-only gallery: dynamic import + the static DEV guard keep it
 // (and its registry) out of the production bundle.
@@ -453,10 +453,39 @@ const selectedCount = computed(() => matrixUi.selectedRowIds.value.size)
 /** The ONE actions owner (T-153) — carrying the dialogs owner so the
  *  cell's custom-editor entry (T-188) and the header's preview entry
  *  (T-478) open the app-level windows. */
-provide(matrixActionsKey, createMatrixActions(dialogs))
-
-/** The tracked projects (the filter options; the columns per seed). */
-const projects = shallowRef<readonly Project[]>([])
+provide(
+  matrixActionsKey,
+  createMatrixActions(dialogs, {
+    // The pencil's settings opener (T-511, PRJ-008; D-304 reading 6's
+    // recorded follow-up): the served row reads through `project_get`
+    // at fire time and the window opens on the mapped facts — the twin
+    // of the add-flow opener above (settingsFactsFromAdded). The
+    // guards keep the stale windows shut: a refused read (a stale id
+    // answers the typed E_VALIDATION), a non-active answer (the
+    // column was archived between render and click), and a mapper
+    // vocabulary throw (a wire lie — the same catch, the window never
+    // renders garbage) all open nothing — the settings window edits an
+    // ACTIVE row through a truth-holding answer, and a stale click is
+    // the inert arm (the archive-ask's stale-id posture). The catch
+    // swallows a non-envelope failure too (a wiring/IPC bug) — the
+    // ArchiveProjectDialog read posture, documented here as there; the
+    // refusal records into no region slot: the region's typed slots
+    // are the load/write refusals (D-439); a per-entity read has none.
+    open: (projectId) => {
+      void (async () => {
+        try {
+          const answer = await ipc.commands.projectGet(projectId)
+          if (answer.state !== 'active') return
+          fireAndForget(
+            dialogs.open('projects.settings', { project: settingsFactsFromGet(answer) }),
+          )
+        } catch {
+          return
+        }
+      })()
+    },
+  }),
+)
 
 // The library store (the matrix's FIRST-COLUMN source since T-444,
 // D-403; D-379's warm start): loaded once at mount (and after the
@@ -481,26 +510,6 @@ const library = computed<readonly MatrixRow[]>(() => mapServedTreeRows(librarySt
  * store's own served count — never recounted client-side.
  */
 const hiddenCount = computed(() => libraryStore.hiddenCount)
-
-/**
- * The assignment cells, keyed by instruction name then project name —
- * the honest NONE matrix over the mapped rows × the fed projects
- * (served-tree.ts's `noneAssignmentMatrix`, D-403 reading 4): the
- * cells and the columns are NOT this card's conversion, but the grid
- * resolves a row's cells as `assignments[row.name][project.name]` and
- * the seed matrix holds only the demo's names — without the
- * composition a served row's render would throw. Every cell is
- * `{ state: 'none', dirty: false }` and the cells' sends stay inert
- * exactly as today (no id pair passes into MatrixCell — the cell
- * family's wiring). The cell conversion replaces this composition
- * with the store's id-keyed derivation.
- */
-const assignments = computed<AssignmentMatrix>(() =>
-  noneAssignmentMatrix(
-    library.value,
-    projects.value.map((project) => project.name),
-  ),
-)
 
 /**
  * The NFR-023 launch fact (T-168): this launch runs as root on Linux.
@@ -534,9 +543,61 @@ const dbCreatedFresh = ref(false)
 // is the verdict the three facade predicates classify (the recovery
 // envelope, D-330 reading 1; the too-new gate and the migration
 // override key, D-332). The healthy answer folds into the store's
-// columns (the store's own semantics); the matrix's real-data
-// rendering stays the conversion card's.
+// columns (the store's own semantics); the matrix renders that real
+// list since T-511 (the columns computed below).
 const projectsStore = useProjectsStore()
+
+/**
+ * The tracked projects — the filter options AND the matrix columns
+ * (T-511): the projects store's served `ProjectColumn`s (the wire
+ * order, ALG-001), every store fold re-rendering the columns through
+ * this computed. The DEV seed's projects left with the gallery
+ * (T-444's posture extended: the seed stays the gallery's and the
+ * specs' fixtures).
+ */
+const projects = computed<readonly MatrixProject[]>(() => projectsStore.columns)
+
+/**
+ * The assignment cells, keyed by instruction name then project name —
+ * the honest NONE matrix over the mapped rows × the fed projects
+ * (served-tree.ts's `noneAssignmentMatrix`, D-403 reading 4): the
+ * grid resolves a row's cells as `assignments[row.name][project.name]`
+ * and the seed matrix holds only the demo's names — without the
+ * composition a served row's render would throw. Every cell is
+ * `{ state: 'none', dirty: false }` and the cells' sends stay inert
+ * exactly as today (no id pair passes into MatrixCell — the cell
+ * family's wiring). The cell conversion replaces this composition
+ * with the store's id-keyed derivation; the columns are the store's
+ * served list since T-511, and the composition still keys by NAME —
+ * the cell family's seam (§6.9's duplicate-name warning makes twin
+ * names reachable, so the id-keyed matrix is that family's own
+ * reading).
+ */
+const assignments = computed<AssignmentMatrix>(() =>
+  noneAssignmentMatrix(library.value, assignmentProjectNames.value),
+)
+
+/**
+ * The composition's project-name list, referentially stable across the
+ * store's status folds (the round-1 P3-7): an availability/file-changed
+ * fold replaces the columns array but rarely the NAME SET, and the
+ * none-composition is keyed by names — so this compute holds its
+ * previous array identity until a name actually moves, and the
+ * assignments compute above skips its rebuild (at the gallery's set L
+ * a status fold would otherwise rebuild the whole instructions ×
+ * projects product for an identical key set).
+ */
+const assignmentProjectNames = computed<readonly string[]>((previous) => {
+  const names = projects.value.map((project) => project.name)
+  if (
+    previous !== undefined &&
+    previous.length === names.length &&
+    names.every((name, at) => name === previous[at])
+  ) {
+    return previous
+  }
+  return names
+})
 
 /**
  * The matrix region's UI-011 error fact (T-434/D-439): the ONE
@@ -651,18 +712,6 @@ async function checkStartupMode(): Promise<void> {
   migrationFailed.value = error !== null && isMigrationFailureEnvelope(error) ? error : null
 }
 
-/** The DEV seed's one load — the gallery-fed projects only (T-444:
- *  the matrix body feeds from the library store above; the seed's
- *  library/assignments/hidden-count stay the gallery's and the specs'
- *  fixtures). The sync panel is not fed here since T-199: it reads
- *  the sync store's own facts (the live panel), not the seed's
- *  display strings. */
-async function loadSeed(): Promise<void> {
-  if (!import.meta.env.DEV) return
-  const seed = await import('./dev/seed')
-  projects.value = seed.projects
-}
-
 /**
  * The library store's warm start (D-379) — the mount's one load: the
  * tree the matrix renders AND the tree the Activity journal resolves
@@ -697,12 +746,13 @@ onMounted(async () => {
   // mode — the shell stays (the D-266 posture).
   await checkStartupMode()
   // The wide gate (the round-1 review P3-1): every mode arm skips the
-  // seed — a message-screen verdict must not load DEV data behind a
+  // loads — a message-screen verdict must not read DEV data behind a
   // screen that replaces the shell, exactly like the recovery one.
   if (startupModeActive.value) return
-  await loadSeed()
   // The library store's warm start (T-444/D-403, D-379): the matrix's
-  // first column AND the Activity journal read this tree.
+  // first column AND the Activity journal read this tree. The
+  // projects store's columns are already in (the startup probe's own
+  // read feeds them — the columns since T-511).
   await loadLibrary()
 })
 
@@ -710,14 +760,13 @@ onMounted(async () => {
  * The recovery screen's `recovered` (T-219, D-330 reading 6): the
  * confirmed command resolved and manages the reopened database (the
  * command performed the hook's tail — D-049), so re-probe: a healthy
- * probe brings the shell back (the seed reloads in DEV); a probe that
+ * probe brings the shell back (the stores re-read); a probe that
  * still refuses keeps the recovery screen — the fresh verdict
  * outranks the resolved promise.
  */
 async function onRecovered(): Promise<void> {
   await checkStartupMode()
   if (startupModeActive.value) return
-  await loadSeed()
   await loadLibrary()
 }
 
@@ -872,8 +921,8 @@ watch(library, (rows) => {
          renders them in its tbody. SINCE T-444 (D-403) the rows are
          the mapped served tree (the library store through
          served-tree.ts) and the cells the honest none-composition;
-         the DEV seed feeds only the projects/columns until the
-         column family lands. With an empty library the UI-012
+         SINCE T-511 the project columns are the projects store's
+         served list too. With an empty library the UI-012
          no-instructions empty state shows; the empty state's
          "Add project" button joins the toolbar entry through the
          same emit. -->

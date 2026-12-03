@@ -18,12 +18,29 @@
 // demo-only `Project` fields (description, path, origin, scheme,
 // baseFile, the extra-file options, runs) are NOT fabricated here; the
 // read for an ARBITRARY project's settings exists since T-382
-// (`project_get`, D-293) — what still waits is its CALLER: the
-// column-header pencil's payload construction, whose call site sits in
-// the matrix header / App.vue (the recorded follow-up, D-304 reading
-// 6). Until the matrix conversion cards land, components keep
-// rendering the seed's `Project`; from T-169's family on, the matrix
-// reads `ProjectColumn`s from the store.
+// (`project_get`, D-293), and since T-511 its CALLER is live too: the
+// column-header pencil reads the row through the actions layer's
+// openSettings arm, whose payload builds through settingsFactsFromGet
+// (D-304 reading 6's recorded follow-up, closed there). The matrix
+// columns render `ProjectColumn`s from the store since T-511 (the
+// components' prop is the `MatrixProject` union below — the seed demo
+// stays assignable for the gallery and the specs, the T-170 direction);
+// from T-169's family on, the matrix reads `ProjectColumn`s from the
+// store.
+
+/**
+ * The matrix column's project, either serving world (T-511): the
+ * projects store's served `ProjectColumn` in the live app, the seed
+ * demo's `Project` in the gallery and the specs. Structurally a union —
+ * the components read only the shared facts (name/label/color/status,
+ * the header's seed-world stamp fallback). The COLUMN identity keys
+ * (the filter set, the render keys) ride ui.ts's `projectToken` (the
+ * id-first law: the id when carried, the name otherwise) — never a
+ * bare display name; the cell assignment matrix and the grid-local
+ * focus domain deliberately stay name-keyed (ui.ts's identity note,
+ * the D-329/D-428 posture) until their own cards convert them.
+ */
+export type MatrixProject = Project | ProjectColumn
 
 /** Where a project came from (the wire's `added_via` vocabulary). */
 export type ProjectOrigin = 'manual' | 'scan'
@@ -46,10 +63,9 @@ export type ExtraFilePosition = 'start' | 'end'
  */
 export type ProjectStatus = 'ok' | 'dirty' | 'external' | 'unavailable' | 'deleted'
 
-/** A tracked project — the UI's project model (the seed renders it;
- * the project-settings modal reads the add-flow's answer today; the
- * pencil's payload construction over `project_get` is the recorded
- * follow-up, D-304 reading 6). */
+/** A tracked project — the UI's project model (the seed renders it in
+ * the gallery and the specs; the pencil's served payload is
+ * `settingsFactsFromGet` since T-511 — D-304 reading 6's caller). */
 export type Project = {
   readonly name: string
   /** The short uppercase column label (demo `label`). */

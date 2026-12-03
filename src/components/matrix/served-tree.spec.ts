@@ -18,6 +18,7 @@
 // the `<time datetime>` attributes verbatim.
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import MatrixGrid from './MatrixGrid.vue'
@@ -26,7 +27,7 @@ import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actio
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { i18n } from '../../i18n'
 import type { LibraryTreeRow } from '../../stores/library/types'
-import type { Project } from '../../stores/projects/types'
+import type { ProjectColumn } from '../../stores/projects/types'
 
 // --- The served world the unit battery reads. Titles are distinct so
 // --- a per-row read is unambiguous; the facts are the wire's own
@@ -245,22 +246,22 @@ describe('mapServedTreeRows (T-444/D-403)', () => {
 
 // --- The adoption oracle: the mapped rows through the REAL grid ---
 
-const project = (name: string, label: string): Project => ({
+/** The served column fixture (T-511): the store's ProjectColumn
+ *  shape — the adoption world's columns are the SERVED feed, never a
+ *  seed prop. */
+const project = (id: string, name: string, label: string): ProjectColumn => ({
+  id,
   name,
   label,
-  color: '#2563eb',
-  description: '',
-  path: `/srv/${name}`,
-  origin: 'manual',
-  scheme: 'A',
-  baseFile: 'AGENTS.md',
-  extraLocal: false,
-  extraLocalPos: 'end',
-  extraProject: false,
-  extraProjectPos: 'end',
-  syncedAt: '19 Nov 2026, 09:14 (UTC+3)',
-  runs: 3,
+  color: 'red',
   status: 'ok',
+  unavailableReason: null,
+  dirty: false,
+  externalChanged: false,
+  fileDeleted: false,
+  unwatchedReason: null,
+  lastSyncedAt: null,
+  syncedAt: null,
 })
 
 /** The served world the grid mounts: a skip-flagged nested heading
@@ -279,7 +280,7 @@ const SERVED_WORLD: readonly LibraryTreeRow[] = [
   instruction({ id: 'i-empty', title: 'Empty main', mainIsEmpty: true, variantCount: 1 }),
 ]
 
-const GRID_PROJECTS = [project('parser-core', 'PARSER')]
+const GRID_PROJECTS = [project('col-id-1', 'parser-core', 'PARSER')]
 
 /** The served grid mount, shared by both grid describes (the selection
  *  battery reuses the adoption oracle's exact fixture). */
@@ -293,7 +294,7 @@ const mountServedGrid = (): { wrapper: VueWrapper; ui: MatrixUi } => {
   const rows = mapServedTreeRows(SERVED_WORLD)
   const wrapper = mount(MatrixGrid, {
     global: {
-      plugins: [i18n],
+      plugins: [i18n, createPinia()],
       provide: {
         [matrixUiKey]: owner,
         // The rows carry ids: the fragments' mount contract demands
@@ -440,5 +441,41 @@ describe('the row selection over the served tokens (T-453/D-428 — the bulk flo
     expect(ui.selectedRowIds.value.size).toBe(0)
     expect(box.element.checked).toBe(false)
     expect(box.element.indeterminate).toBe(false)
+  })
+})
+
+describe('the served columns through the grid (T-511 — the column adoption oracle)', () => {
+  it('the header renders the served column’s facts — label, name, and the never-synced sub-line', () => {
+    const { wrapper } = mountServedGrid()
+    const header = wrapper.get('.grid-head .c-proj')
+    // The short label and the sr-only full name ride the column.
+    expect(header.find('.proj-label').text()).toBe('PARSER')
+    expect(header.find('.proj-name').text()).toBe('parser-core')
+    // The fixture carries `lastSyncedAt: null` — OUT-020's no-fabricated
+    // date: the clean column's sub-line is the fixed never-synced note.
+    expect(header.find('.proj-sub').text()).toContain('no sync yet')
+  })
+
+  it('the header cell is draggable — the served id prop arms the column-drag seam (T-179)', () => {
+    // The drag arm gates on the served id EXACTLY like the flows do:
+    // an unfed header (the seed demo) renders draggable=false; the
+    // store-fed column carries the id, so the attribute reads true.
+    const header = mountServedGrid().wrapper.get('.grid-head .c-proj')
+    expect(header.attributes('draggable')).toBe('true')
+  })
+
+  it('the filter conceals by the SERVED id — a display name conceals nothing (the mutation pin)', async () => {
+    const { wrapper, ui } = mountServedGrid()
+    ui.hiddenProjectIds.value = new Set(['col-id-1'])
+    await nextTick()
+    await nextTick()
+    expect(wrapper.findAll('.grid-head .c-proj')).toHaveLength(0)
+    // The vocabulary pin: the display name is not a token in the
+    // served world — the string the seed world filtered by hides
+    // nothing here.
+    ui.hiddenProjectIds.value = new Set(['parser-core'])
+    await nextTick()
+    await nextTick()
+    expect(wrapper.findAll('.grid-head .c-proj')).toHaveLength(1)
   })
 })

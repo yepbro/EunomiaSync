@@ -19,7 +19,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import AppToolbar from './AppToolbar.vue'
 import { i18n } from '../../i18n'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
-import type { Project } from '../../stores/projects/types'
+import type { MatrixProject, Project, ProjectColumn } from '../../stores/projects/types'
 
 const project = (name: string): Project => ({
   name,
@@ -47,7 +47,23 @@ const mounted: VueWrapper[] = []
 // the refs the way the grid reads them.
 let ui: MatrixUi | null = null
 
-const mountToolbar = (projects: readonly Project[], hiddenCount = 0): VueWrapper => {
+/** The served-world fixture: the store's ProjectColumn shape. */
+const servedColumn = (id: string, name: string): ProjectColumn => ({
+  id,
+  name,
+  label: 'EUNOMI',
+  color: 'red',
+  status: 'ok',
+  unavailableReason: null,
+  dirty: false,
+  externalChanged: false,
+  fileDeleted: false,
+  unwatchedReason: null,
+  lastSyncedAt: '2026-11-19T09:14:00.000Z',
+  syncedAt: '19 Nov 2026, 09:14 (UTC+3)',
+})
+
+const mountToolbar = (projects: readonly MatrixProject[], hiddenCount = 0): VueWrapper => {
   const owner = useMatrixUi()
   ui = owner
   const wrapper = mount(AppToolbar, {
@@ -176,6 +192,127 @@ describe('AppToolbar: the project filter adopts the owner (D-14, D-316)', () => 
     expect(optionValues()).toEqual(['all', 'alpha', 'beta'])
     // The tracked list itself is untouched by the write.
     expect(tracked.map((project) => project.name)).toEqual(['alpha', 'beta'])
+  })
+})
+
+describe('AppToolbar: the project filter over the served columns (T-511 — the id vocabulary)', () => {
+  it('the option values are the served ids — never the display names (the mutation pin)', () => {
+    const wrapper = mountToolbar([
+      servedColumn('col-id-1', 'parser-core 0'),
+      servedColumn('col-id-2', 'sync-engine 1'),
+    ])
+    const optionValues = (): string[] =>
+      wrapper
+        .findAll('select#proj-filter option')
+        .map((option) => (option.element as HTMLOptionElement).value)
+    expect(optionValues()).toEqual(['all', 'col-id-1', 'col-id-2'])
+  })
+
+  it('choosing a project conceals the OTHERS by id — a name never enters the set', async () => {
+    const wrapper = mountToolbar([
+      servedColumn('col-id-1', 'parser-core 0'),
+      servedColumn('col-id-2', 'sync-engine 1'),
+      servedColumn('col-id-3', 'mobile-app 2'),
+    ])
+    await wrapper.get('select#proj-filter').setValue('col-id-1')
+    const hidden = ui!.hiddenProjectIds.value
+    expect([...hidden]).toEqual(['col-id-2', 'col-id-3'])
+    // The vocabulary pin (the mutation oracle): the display names are
+    // not tokens in the served world — the strings the seed world
+    // filtered by write nothing here.
+    expect(hidden.has('sync-engine 1')).toBe(false)
+    expect(hidden.has('mobile-app 2')).toBe(false)
+    // The select's derived value reads the id back.
+    expect((wrapper.get('select#proj-filter').element as HTMLSelectElement).value).toBe('col-id-1')
+  })
+
+  it('the reconcile prunes by id — a stale id drops, a live one survives', async () => {
+    const served = [
+      servedColumn('col-id-1', 'parser-core 0'),
+      servedColumn('col-id-2', 'sync-engine 1'),
+    ]
+    const wrapper = mountToolbar(served)
+    await wrapper.get('select#proj-filter').setValue('col-id-1')
+    expect([...ui!.hiddenProjectIds.value]).toEqual(['col-id-2'])
+    // The shown column leaves the list: the set would conceal
+    // everything — the honest "All" empties it (the round-1 P3-3 arm
+    // over ids).
+    await wrapper.setProps({ projects: [servedColumn('col-id-1', 'parser-core 0')] })
+    expect(ui!.hiddenProjectIds.value.size).toBe(0)
+    // A merely-stale id prunes without disturbing the live one.
+    await wrapper.setProps({
+      projects: [
+        servedColumn('col-id-1', 'parser-core 0'),
+        servedColumn('col-id-2', 'sync-engine 1'),
+        servedColumn('col-id-3', 'mobile-app 2'),
+      ],
+    })
+    await wrapper.get('select#proj-filter').setValue('col-id-1')
+    expect([...ui!.hiddenProjectIds.value].sort()).toEqual(['col-id-2', 'col-id-3'])
+    await wrapper.setProps({
+      projects: [
+        servedColumn('col-id-1', 'parser-core 0'),
+        servedColumn('col-id-2', 'sync-engine 1'),
+      ],
+    })
+    expect([...ui!.hiddenProjectIds.value]).toEqual(['col-id-2'])
+  })
+
+  it('the reconcile writes only on a real change — an identical re-serve keeps the set object (the r2 P3-4 arm)', async () => {
+    const served = [
+      servedColumn('col-id-1', 'parser-core 0'),
+      servedColumn('col-id-2', 'sync-engine 1'),
+    ]
+    const wrapper = mountToolbar(served)
+    await wrapper.get('select#proj-filter').setValue('col-id-1')
+    const before = ui!.hiddenProjectIds.value
+    expect(before.size).toBe(1)
+    // The SAME tokens re-served (a fresh array of fresh column objects
+    // — a status fold's shape): no write, the owner's set object keeps
+    // its identity (the sets are replaced wholesale on a REAL change
+    // only, so the reactivity edges stay obvious — ui.ts's note).
+    await wrapper.setProps({
+      projects: [
+        servedColumn('col-id-1', 'parser-core 0'),
+        servedColumn('col-id-2', 'sync-engine 1'),
+      ],
+    })
+    expect(ui!.hiddenProjectIds.value).toBe(before)
+  })
+
+  it('the reconcile keeps the writer invariant on list GROWTH — the newcomer joins the concealed (the T-511 r1 P2-2 arm)', async () => {
+    // The live list grows under a standing filter (a scan commit, a
+    // restore): the chosen project must still show ONLY its own
+    // column, and the select's derived value must stay truthful — the
+    // newcomer's token joins the conceal set.
+    const served = [servedColumn('col-id-1', 'parser-core 0')]
+    const wrapper = mountToolbar(served)
+    await wrapper.get('select#proj-filter').setValue('col-id-1')
+    expect(ui!.hiddenProjectIds.value.size).toBe(0)
+    // One more project arrives (scan commit): concealing nothing was
+    // "All at rest" — no stale token, no write.
+    await wrapper.setProps({
+      projects: [
+        servedColumn('col-id-1', 'parser-core 0'),
+        servedColumn('col-id-2', 'sync-engine 1'),
+      ],
+    })
+    expect(ui!.hiddenProjectIds.value.size).toBe(0)
+    // The filter stands on col-id-1; col-id-3 arrives.
+    await wrapper.get('select#proj-filter').setValue('col-id-1')
+    expect([...ui!.hiddenProjectIds.value]).toEqual(['col-id-2'])
+    await wrapper.setProps({
+      projects: [
+        servedColumn('col-id-1', 'parser-core 0'),
+        servedColumn('col-id-2', 'sync-engine 1'),
+        servedColumn('col-id-3', 'mobile-app 2'),
+      ],
+    })
+    // The newcomer is concealed with the rest: col-id-1 still shows
+    // alone, and the select still names it (the derived value reads
+    // the shown token back).
+    expect([...ui!.hiddenProjectIds.value].sort()).toEqual(['col-id-2', 'col-id-3'])
+    expect((wrapper.get('select#proj-filter').element as HTMLSelectElement).value).toBe('col-id-1')
   })
 })
 

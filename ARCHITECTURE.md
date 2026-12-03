@@ -145,8 +145,10 @@ src/                      # Frontend
   dev/                     # DEV-ONLY (import.meta.env.DEV; proven absent from dist/ by the
                            # build grep, D-211 rule 3): seed/ (demo data + its types),
                            # screens.ts (the screen registry), DevGallery.vue + showcases/.
-                           # Components take props; only App.vue imports seed VALUES,
-                           # behind the DEV guard (working)
+                           # Components take props; no shell/production file imports seed
+                           # VALUES — only the gallery/showcases (behind the DEV guard) and
+                           # the specs' fixtures do, since T-511 (App.vue's own seed import
+                           # left with the column feed)
   App.vue                  # Root view: the §10 startup-refusal screens replace the shell while the
                            # startup probe answers one of the three recorded envelopes — the
                            # no-database recovery screen (T-219) or the too-new/migration message

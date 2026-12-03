@@ -22,8 +22,9 @@
 // THE COLUMN BULK PAIR (T-184, §7.4/UI-010/MAIN-007, D-324): the two
 // items' flow is HERE — the header is the flow's owner. The served
 // seam is the optional `projectId` prop (the cell's exact posture):
-// unfed (today's seed-fed demo grid) both items stay inert through
-// the guard; fed, the arm derives the visible, affected set over the
+// unfed (a bare mount — the seed demo's `Project` carries no id) both
+// items stay inert through the guard; fed (the store feed since
+// T-511), the arm derives the visible, affected set over the
 // library store's served tree and the ui owner's members (READ-ONLY),
 // opens the SHARED BulkConfirmDialog at 10+ affected (UI-010: the
 // count rides the payload text), and sends `assignments_bulk` through
@@ -47,11 +48,11 @@
 // pointerdown fact (the real browser's dragstart target is the
 // source element, never the pressed button).
 // THE LIVE COLUMN FACTS (T-176, MAIN-028, D-338): the same served seam
-// now feeds the header's DATA — when the store holds the id, the
+// feeds the header's DATA — when the store holds the id, the
 // `ProjectColumn` view-model wins for every display fact (name, label,
-// color, status, the stamps); without it the seed `Project` prop
-// renders unchanged (the demo world, and the D-324 lookup-miss
-// posture). The tooltip's stamp is the store's Intl display form (the
+// color, status, the stamps); without it the `project` prop renders —
+// the seed demo world on bare mounts, and the D-324 lookup-miss
+// posture (a served prop the store does not hold) otherwise. The tooltip's stamp is the store's Intl display form (the
 // mapper's formatDateTime — the boundary rule: only src/date formats);
 // a clean served column's sub-line is src/date's short date-time form
 // of the raw instant (day-month-time, MAIN-028's example shape), and a
@@ -114,11 +115,13 @@ import { useProjectsStore } from '../../stores/projects/store'
 import { useDialog } from '../ui/useDialog'
 import { formatDayMonthTime } from '../../date'
 import { isProjectColor } from '../../lib/project-colors'
-import type { Project, ProjectColumn, ProjectStatus } from '../../stores/projects/types'
+import type { MatrixProject, ProjectColumn, ProjectStatus } from '../../stores/projects/types'
 
 const props = defineProps<{
-  /** The column's project (the header shows its label, color, status). */
-  readonly project: Project
+  /** The column's project (the header shows its label, color, status) —
+   *  the served `ProjectColumn` in the live app, the seed demo's
+   *  `Project` on bare mounts (the MatrixProject union). */
+  readonly project: MatrixProject
   /**
    * The column's grid fact (T-169): the column's index in the VISIBLE
    * list — absolute (over the whole served set) only while no project
@@ -140,12 +143,14 @@ const props = defineProps<{
   /**
    * The column's served project id (T-184, D-324 reading 4 — the
    * T-171 optional-facts posture, the cell's exact precedent): the
-   * identity the column's two bulk actions address the wire by.
-   * Absent until the matrix conversion feeds it (T-212 — the grid is
-   * seed-fed today), so both items stay inert in the demo world; with
-   * it the flow goes live and BOTH providers are then required — the
-   * matrix actions provider and the matrix ui owner (a wiring bug is
-   * loud at mount, never half-inert).
+   * identity the column's live flows address the wire by — the two
+   * bulk actions, the preview, the column-order pair, the D-09 pair
+   * and the settings pencil (T-511). The grid feeds it from the
+   * served columns since T-511; absent on bare mounts (the DEV
+   * showcases and the specs — the seed demo's `Project` carries no
+   * id), so every flow stays inert there; with it BOTH providers are
+   * required — the matrix actions provider and the matrix ui owner
+   * (a wiring bug is loud at mount, never half-inert).
    */
   readonly projectId?: string
 }>()
@@ -179,6 +184,19 @@ const startPreview = (): void => {
   const projectId = props.projectId
   if (projectId === undefined || actions === undefined) return
   actions.header.previewFile(projectId)
+}
+
+/**
+ * The settings pencil (PRJ-008, T-511): the shell's settings opener
+ * through the actions seam — the read-and-open behavior is the
+ * openSettings arm's (the served row read, the mapped facts, the
+ * stale arms shut). Unfed (a bare mount), the click writes nothing
+ * (the T-184 posture).
+ */
+const startEdit = (): void => {
+  const projectId = props.projectId
+  if (projectId === undefined || actions === undefined) return
+  actions.header.openSettings(projectId)
 }
 
 // --- The live column facts (T-176, D-338 reading 1): the served seam
@@ -445,8 +463,14 @@ const cleanSubLine = computed<string>(() => {
       ? t('matrix.header.subNeverSynced')
       : formatDayMonthTime(col.lastSyncedAt)
   }
-  const match = /^(\d{1,2} [A-Za-z]{3}) \d{4}, (\d{2}:\d{2})/.exec(props.project.syncedAt)
-  return match === null ? props.project.syncedAt : `${match[1]}, ${match[2]}`
+  const stamp = props.project.syncedAt
+  // A null stamp in the fallback arm is the stale served column's
+  // world (the store lookup missed — the D-324 posture): the same
+  // honest never-synced note the served arm renders, no fabricated
+  // date. The seed demo's stamp is always the display string.
+  if (stamp === null) return t('matrix.header.subNeverSynced')
+  const match = /^(\d{1,2} [A-Za-z]{3}) \d{4}, (\d{2}:\d{2})/.exec(stamp)
+  return match === null ? stamp : `${match[1]}, ${match[2]}`
 })
 
 /**
@@ -496,13 +520,19 @@ const headerTitle = computed(() => {
     case 'unavailable':
       return t('matrix.header.titleUnavailable', { project: name, stamp })
     case 'deleted':
-      return servedColumn.value !== undefined
-        ? t('matrix.header.titleDeletedNoFile', { project: name, stamp })
-        : t('matrix.header.titleDeleted', {
+      // The file-named sentence is the SEED world's (the demo's
+      // baseFile fact — the union narrows it: only the seed `Project`
+      // carries the field). A served column renders the file-less
+      // sentence in both its arms (the wire serves no file name — the
+      // D-338 reading; a store-missed stale column fabricates none
+      // either).
+      return servedColumn.value === undefined && 'baseFile' in props.project
+        ? t('matrix.header.titleDeleted', {
             project: name,
             file: props.project.baseFile,
             stamp,
           })
+        : t('matrix.header.titleDeletedNoFile', { project: name, stamp })
     default: {
       const exhaustive: never = view.value.status
       throw new Error(`unknown project status: ${String(exhaustive)}`)
@@ -678,12 +708,17 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
       <span class="proj-color" :style="colorStyle" aria-hidden="true"></span>
       <span class="proj-label">{{ view.label }}</span>
       <span class="proj-name visually-hidden">{{ view.name }}</span>
-      <!-- Edit project (PRJ-008) — the settings-modal card's behavior. -->
+      <!-- Edit project (PRJ-008): the pencil is LIVE since T-511 —
+           the actions seam's openSettings arm reads the served row
+           and opens the settings window on the mapped facts. Unfed
+           (a bare mount), the click writes nothing (the T-184
+           posture). -->
       <button
         type="button"
         class="cell-icon cell-icon--edit proj-edit"
         :title="t('matrix.header.editProject', { project: view.name })"
         :aria-label="t('matrix.header.editProject', { project: view.name })"
+        @click="startEdit()"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path

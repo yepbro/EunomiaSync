@@ -72260,6 +72260,336 @@ The amend re-ran the full check chain: `pnpm lint` exit 0; `pnpm
 format:check` exit 0; `pnpm typecheck` exit 0; `pnpm test` exit 0 —
 102 files, 2824 passed / 0 failed.
 
+### D-453 — T-511: the matrix's project columns adopt the served feed — the grid renders the projects store's `ProjectColumn`s, the filter set joins the id-first token law (`projectToken`), the header's served seam is fed (preview, bulk, order, D-09 pair, the settings pencil), and the pencil's `project_get` payload opens the settings window — 2026-12-03
+
+**The obligation** (the triage commitment, from D-428's follow-up (1)):
+the project columns stayed seed-fed in DEV — the served feed had
+reached the rows (T-444/D-403) and the selection (T-453/D-428) but not
+the columns, so S1/S2's grid-visible halves and the settings-pencil
+read surface kept their honest pending marks (T-491/D-438), and the
+column-header's live flows (preview, bulk, order, the D-09 pair) ran
+component-tested only, their `projectId` seam unfed.
+
+**Readings (rule 1 — the actual sites re-localized by grep, the card's
+line numbers drifted; every claim below verified against the working
+tree before the ruling):**
+
+1. **The feed flips at App.vue; the store is already warm.** App.vue's
+   `projects` was a `shallowRef` fed by a DEV-guarded `loadSeed()`
+   (`import('./dev/seed')`), passed verbatim to AppToolbar (the filter
+   options) and MatrixFrame (the columns). The projects store's
+   `columns` ref — the `projects_list` mapping through mappers.ts, in
+   wire order (ALG-001), folded live by the availability and
+   file-changed subscriptions (T-153/T-178) — was loaded by the startup
+   probe and read by nobody in the matrix. The T-444 posture repeats:
+   the seed keeps its gallery and spec-fixture roles; the live window
+   drops the seed import entirely (`mount-app.ts`'s D-218 barrel
+   preload with it).
+2. **The components read only the shared facts.** MatrixGrid reads
+   `name` (the filter, the focus column tokens, the keys);
+   ProjectColumnHeader renders its facts through the `view` computed
+   that already prefers the store's `ProjectColumn` when the
+   `projectId` prop is fed (T-176/D-338 — the served seam existed, the
+   feed was missing); MatrixCell reads `name` and `status`;
+   cell-state's `unavailable` probe reads `status`. The seed `Project`
+   and the served `ProjectColumn` share name/label/color/status, so a
+   structural union (`MatrixProject`, types.ts) keeps the gallery and
+   the specs assignable — the T-170/D-403 direction.
+3. **The filter set's own note scheduled this conversion.** The
+   grid's `visibleProjects` note (MatrixGrid.vue at the base, the
+   comment cross-referencing ui.ts) said the conceal set's identity
+   token is "the demo model's `name` today, the DB-002 id once the
+   conversion card serves the store's columns" — the AppToolbar
+   writer (the select's option values, the derived value, the
+   reconcile watch) and the grid reader (visibleProjects) both keyed
+   `project.name`. The FOCUS domain deliberately does NOT convert:
+   `focusedCell`'s column half stays the grid-local NAME domain
+   (D-329 reading 1; the D-428 ring posture — the focus drives no
+   send: a cell's send is addressed by the cell family's id pair,
+   whose wiring is that family's card and is unfed today), and the
+   cell matrix's name keys (`assignments[row.name][project.name]`)
+   stay the CELL family's seam (§6.9's duplicate-name warning makes
+   twin names reachable; the id-keyed matrix is that family's own
+   reading).
+4. **The pencil's payload producer was the recorded follow-up**
+   (D-304 reading 6): the read exists (`project_get`, T-382/D-293 —
+   the nested-extra answer, member-compatible with the patch), the
+   caller does not. The dialog windows already read
+   `ipc.commands.projectGet` directly (ArchiveProjectDialog,
+   ArchivedProjectsDialog); the actions layer holds no settings
+   behavior (the `header.openSettings` shape stub — the throw is the
+   contract). The payload model (settings-facts.ts) narrates exactly
+   two producers (the add-flow opener, the DEV showcase) plus the
+   waiting one.
+5. **The import direction rules the arm's home.** Stores import
+   components' TYPES today (actions.ts: Dialogs, AppDialogs) but no
+   store imports a component VALUE — components import stores, never
+   the reverse for values (the D-428 home reading). The mapper
+   (`settingsFactsFromGet`) stays beside the payload model it produces
+   (settings-facts.ts, D-304's named mapper), and the read-and-open
+   arm lives at the shell beside the producer it mirrors — App.vue's
+   own add-flow opener (`useAddProjectFlow({ openSettings })` is the
+   house's dependency posture for exactly this shape). The actions
+   factory takes the opener as an optional second parameter
+   (`MatrixSettingsOpener`) and delegates; a call reaching the action
+   without one throws — the loudness rule.
+6. **Duplicate project names are reachable in the served world**
+   (§6.9's duplicate warning — saved, never refused, D-201 point 2),
+   so the render keys (`:key`) move to the token too: the grid's
+   header keys and MatrixInstructionRow's cell keys key
+   `projectToken(project)`. The virtualizer's keys are render-internal
+   identity — the token law's exact scope. A name-keyed key pair would
+   collide the twins' patches.
+
+**The ruling:** the grid's `projects` prop widens to the
+`MatrixProject` union (types.ts); App.vue feeds it from
+`projectsStore.columns` (a computed — every store fold re-renders the
+columns) and drops `loadSeed()`; the filter set adopts `projectToken`
+in ui.ts (the identity note's third set — the selectionToken twin:
+`project.id ?? project.name`, one derivation for AppToolbar's select
+value/writer/reconcile and the grid's visibleProjects); the grid feeds
+the header's `projectId` prop from the union (`projectIdOf`); the
+pencil click delegates to `actions.header.openSettings(projectId)`,
+whose App.vue arm reads `project_get` at fire time, gates on
+`state === 'active'`, maps through `settingsFactsFromGet`, and opens
+the `projects.settings` window — fire-and-forget, the stale arms shut
+(a refused read, a non-active answer, and a mapper vocabulary throw —
+a wire lie — open nothing: the pencil sits on an ACTIVE column, the
+window edits an ACTIVE row through a truth-holding answer, the
+archive-ask's stale-id posture; the catch swallows a non-envelope
+failure too, the ArchiveProjectDialog read posture, documented at the
+arm). The refusal records into no region slot: D-439's typed slots are
+the load/write refusals; a per-entity read has none — inventing one is
+the consumption family's move.
+
+**Implementation (as landed):** types.ts gains the `MatrixProject`
+union and re-trues its caller notes; ui.ts gains `projectToken` and
+extends the identity note (the filter set, live since T-511);
+settings-facts.ts gains `settingsFactsFromGet` (the vocabularies
+narrow through the same throwing guard the added-project mapper uses;
+the stamp formats through src/date at the mapping — OUT-020's null
+before the first sync; the `state` field is the caller's gate, not a
+carried fact); actions.ts replaces the `openSettings` stub with the
+delegating arm (the `MatrixSettingsOpener` seam, optional — the owner
+still CREATES bare); AppToolbar converts the select's values, the
+derived value, the writer and the reconcile watch to the tokens;
+MatrixGrid converts `visibleProjects`, feeds `:project-id`, keys the
+headers by the token, and gains the local `projectIdOf` narrowing;
+MatrixInstructionRow widens `GridColumn.project` and keys the cells by
+the token; ProjectColumnHeader widens the `project` prop, null-guards
+the seed world's `cleanSubLine` stamp (a stale served column renders
+the never-synced note — no fabricated date), narrows the deleted
+title's baseFile arm to the seed world (the union: only `Project`
+carries the field), and arms the pencil (`startEdit` — the T-184
+unfed-inert posture); MatrixFrame widens the forwarder; App.vue flips
+the feed, drops `loadSeed()` and its two call sites, wires the
+settings opener, and re-trues the seed-story comments; mount-app.ts
+drops the D-218 seed-barrel preload (no seed import remains in the
+shell) and re-trues its header.
+
+FORCED DEVIATION (rule 10; the typecheck-driven minimum): MatrixCell's
+`project` prop widened `Project` → `MatrixProject` — the row fragment
+passes the grid's union now, and the cell reads name/status only (both
+worlds carry them); the cell's own wiring (the `instructionId`/
+`projectId` pair) stays untouched — the cell family's zone. Recorded,
+not silently widened.
+
+**Tests** (the D-428 battery forms; 19 new pins, all over the served
+fixtures):
+
+- ui.spec.ts — projectToken's unit pins: a served column derives its
+  DB-002 id, a seed project derives its name (the law's
+  each-world-consistent posture).
+- AppToolbar.spec.ts — the served-columns describe: the option values
+  are the ids (never the names — the mutation pin), a choice conceals
+  the OTHERS by id (a name never enters the set), the derived value
+  reads the id back, the reconcile prunes by id (the stale id drops,
+  the shown-column-left arm empties).
+- served-tree.spec.ts — the adoption oracle's world mounts SERVED
+  columns (the GRID_PROJECTS fixture became ProjectColumn literals;
+  Pinia joins the plugins — the fed id raises the header's store
+  lookup): the header renders the served facts (label, name, the
+  OUT-020 never-synced sub-line), the header cell is draggable (the
+  served id arms the T-179 column-drag seam — the observable fact the
+  prop is fed), and the filter conceals BY the served id (a display
+  name conceals nothing — the vocabulary pin).
+- actions.spec.ts — the settings entry: without the opener the arm
+  throws (the loudness walk covers it — the comment joins openEditor/
+  previewFile's deliberate-stay list), with one it delegates the
+  served id.
+- settings-facts.spec.ts — settingsFactsFromGet's battery: every §6.9
+  field verbatim, the stamp = formatDateTime's own rendering (the
+  boundary rule; null/undefined before the first sync), the five
+  vocabulary throws.
+- ProjectColumnHeader.spec.ts — the pencil: fed, the click delegates
+  the served id to the shell opener; unfed, it writes nothing (the
+  T-184 posture); the committed-archive comment re-trued (the real
+  column set is the store's since T-511).
+- App.spec.ts — the re-aims (the pins follow the feed, the T-199
+  precedent): the filter-feed pin reads the served columns (the
+  option VALUES asserted as the mock rows' DB-002 ids — the vocabulary
+  at the shell), the D-14 battery drives the choice through the first
+  option's token value and re-counts the served world (aria-colcount
+  4 at rest, 3 filtered — the fixture's two active columns), the
+  recovery pin re-trues to the re-probe's store read. Plus the card's
+  "flow live" oracle: a pencil click fires ONE `project_get` carrying
+  the served id and opens the window on the mapped facts (the name
+  draft and the read-only path row carry the mock row's served facts —
+  the seed's demo paths never looked like this), and the stale arms
+  keep the window shut (a refused read; a real read of the archived
+  row).
+
+**Mutations (rule 4 — each red at its target, restored byte-identical,
+cmp-verified):**
+
+- M1 the seed feed restored (the computed → a ref fed by the DEV
+  seed import, the pre-T-511 shape): 5 reds — the filter-feed pin, the
+  pencil chain, the D-14 battery, the recovery pin, the T-444 count
+  pin (side effect).
+- M2 the grid's reader back to name-keyed (`project.name` in
+  visibleProjects): 1 red — served-tree's id-filter pin.
+- M3 the toolbar's writer back to name-keyed: 2 reds — the
+  conceal-by-id and reconcile-by-id pins.
+- M4 the header's `:project-id` severed: 1 red — the draggable pin
+  (the seam un-armed).
+- M5 `projectToken → project.name`: 5 reds across ui.spec (the law
+  pin), AppToolbar (3 served pins), served-tree (the filter pin).
+- M6 the mapper's stamp formatting dropped (the raw ISO passes
+  through): 1 red — the formatDateTime-oracle pin.
+- M7 (the round-1 P2-2 fix's own proof) the reconcile reverted to the
+  prune-only shape: 1 red — the growth pin. Scope note for the whole
+  battery (the round-1 P3-3): the counts are the TARGET-FILE runs; a
+  file-wide run adds reds — M2 reddens the D-14 battery's
+  aria-colcount pin, M4 the pencil chain (zero `projectGet` calls),
+  M5 the filter-feed pin, all in App.spec.
+
+**Docs (rule 11):** manual-smoke re-trued — the preamble's staged
+feeding names the column feed (T-511) and drops the S1/S2 grid halves
+and the pencil clause from the waiting list; **S1**: the pending is
+GONE — both halves (the columns; the pencil's read surface) closed,
+the entry states the liveness with the since-references; the settings
+bullet and the success line re-trued (the pencil opens over
+`project_get`; the added project's column appears); **S2**: the mirror
+pending is GONE (both checks live since T-511); §4's dependency
+re-trued (the columns served, release builds included; the cells'
+wait stays); **§5**: the external-mark pending is GONE — the columns
+are store-fed, the header's verdicts fold live (verified: the store's
+`applyFileChange` recomputes the status, App.vue wires
+`stateFileChanged`); **§12/§13**: the conversion pendings are GONE —
+the entries run against real columns; **S3**: the still-pending line
+narrows to the CELLS only; S3's dirty bullet narrows to the cell
+family; **S5**: the column-menu bulk pair is LIVE on the columns (its
+half of the wait closed), the custom-flow cell wording narrowed (the
+unfed demo cell — the cell family's card); **S6**: the stale
+seed-columns clause removed (the dialog's columns are the store's
+since T-511; the cell entry and the real-IPC run remain). The summary
+date bumped to 2026-12-03. Code-side re-trues: App.vue's seed-story
+and projects-store comments, served-tree.ts's none-composition note,
+mappers.ts's and types.ts's caller notes, mount-app.ts's header, and
+ProjectColumnHeader's seam/facts comments. MatrixCell's T-212 wording
+("the grid is seed-fed today") stays for the CELL family's card — its
+zone (rule 10); its id-pair claim is still true, only the column
+descriptor is loose.
+
+Check chain (exit codes): lint 0, format:check 0, typecheck 0,
+`pnpm test` 0 (102 files / 2837 tests); frontend-only diff — the Rust
+chain not applicable (no .rs touched).
+
+Follow-ups for the orchestrator: (1) the cell conversion family —
+the cells' id pair and the id-keyed assignment matrix (S3/S4/S5's
+cell halves; MatrixCell's T-212 wording re-trues there); (2) S9's
+state://dirty consumer card (its smoke line stands); (3) the
+real-IPC-mode smoke wave for the mock-proven surfaces (S3b/S4/S6);
+(4) AppToolbar's hidden-count comment still narrates the pre-T-444
+feed ("wires in when the matrix conversion card lands") — a stale
+T-444-era claim in a shell zone this card touched only for the filter
+tokens; left for the T-507 sweep to avoid crossing its window.
+
+**Round 1 review (opencode-go/deepseek-v4.1-flash) — APPROVE WITH
+FIXES; 0×P0, 0×P1, 2×P2, 8×P3 (report
+`.opencode/reviews/t511-r1.md`). Dispositions — all TAKEN, in the
+amended commit:**
+
+- P2-1 the ARCHITECTURE.md "only App.vue imports seed VALUES"
+  containment claim became false with the feed flip — re-trued (no
+  shell/production file imports seed VALUES; the gallery/showcases
+  behind the DEV guard and the specs' fixtures do, since T-511); the
+  doc sweep list above gains the file.
+- P2-2 the filter reconcile's list-GROWTH arm was missing — newly
+  reachable with the live list (a scan commit/restore under a standing
+  filter let the newcomer render alongside the chosen column while the
+  select still named the chosen one). FIXED beyond the report: the
+  reconcile now derives from ONE writer invariant (a chosen project
+  shows ONLY its own column; the shown token is the select's own
+  first-unconcealed derivation — an out-of-band multi-shown set
+  normalizes to that same arm; none left → the honest All; otherwise
+  every OTHER token conceals — the prune and empty arms are its
+  special cases), and the comment no longer attributes the oracle to
+  the prototype (verified: app.js captures `projectNames` once, no
+  rebuild exists — the round-1 P3-3-era claim was loose). Pinned by
+  the growth pin; the fix's own mutation (the prune-only reconcile
+  restored, M7) reddens exactly it.
+- P3-1 the opener's mapper throw escaped the `try` (an unhandled
+  rejection) and the bare catch swallowed wiring bugs silently — the
+  mapping and the open moved inside the `try`; the catch's
+  wiring-bug swallow documented at the arm (the ArchiveProjectDialog
+  read posture); the ruling text above updated.
+- P3-2 reading 3's quote re-cited (the phrase lives in the grid's
+  `visibleProjects` comment at the base, not ui.ts's identity note).
+- P3-3 the mutation counts stated as TARGET-FILE runs, with the
+  file-wide extras named (M2 → the D-14 aria-colcount pin; M4 → the
+  pencil chain; M5 → the filter-feed pin; all App.spec).
+- P3-4 App.spec's three stale header comments re-trued (the file
+  header, the D-14 describe, the flows-region describe).
+- P3-5 settings-facts' header names both mappers; `narrow`'s message
+  neutral ("the project's wire answer carries an unknown …" — the
+  `/unknown …/` pins still match).
+- P3-6 the token-law comments scoped: types.ts's union doc names the
+  filter set + render keys as the token-keyed surfaces and states the
+  assignment-matrix/focus name domains deliberately; MatrixGrid's
+  focus comment states the cell family's pair is unfed today; the
+  D-453 reading-3 phrase corrected likewise.
+- P3-7 the none-assignment composition reads a referentially-stable
+  names compute (`assignmentProjectNames`, Vue's computed
+  previous-value idiom): a status fold that moves no name skips the
+  whole instructions × projects rebuild (the live-list recompute the
+  seed world never had).
+- P3-8 two stale history sentences reworded (S1's "once the matrix
+  consumes the store" → the committed rename re-renders the column
+  through the store reload; S6's "the dialog's rendered columns …
+  since T-511" → the GRID's columns are the store's since T-511, the
+  dialog's options rode the store all along).
+
+**Round 2 review (opencode-go/hy4-flash) — APPROVED; 0×P0, 0×P1,
+4×P3 (report `.opencode/reviews/t511-r2.md`; the reviewer re-ran the
+suite — 102 files / 2836 tests — mutation spot-checked the round-1
+fixes, and confirmed every round-1 disposition landed). Dispositions:**
+
+- P3-1 TAKEN — the record's own numbers were one amend behind: the
+  battery is 18 new pins / 102 files / 2836 tests (the growth pin);
+  corrected above.
+- P3-2 TAKEN — AppToolbar's `filterValue` doc said "the ONE visible
+  project's name"; re-trued to the identity token (the served id in
+  the live world, the demo name otherwise).
+- P3-3 TAKEN IN PART, the part that is a UI-observable contract — the
+  stale-arms e2e gained the third arm (an otherwise-valid answer
+  carrying an out-of-vocabulary color: the mapper throws, the window
+  stays shut — pinned). The try-scope half (the mapper's throw handled
+  vs escaped) is NOT UI-observable: the escape mutation (M8) leaves
+  the dialog outcome identical — the unhandled rejection never
+  surfaces in this suite — so no honest pin exists for the code shape
+  itself; the shape is the round-2 review's own verified fact, and the
+  disposition is recorded here rather than dressed up as a test.
+- P3-4 TAKEN — the reconcile's "written only on a real change" half
+  pinned: an identical re-serve (a fresh array of fresh column
+  objects, the status fold's shape) keeps the owner's set object
+  identity (the mutation M9 — an unconditional fresh-Set write —
+  reddens exactly it).
+
+The amended commit's final chain re-run after the round-2 dispositions:
+lint 0, format:check 0, typecheck 0, `pnpm test` 0 (102 files / 2837
+tests).
+
 ### D-454 — T-524: the spec's two Run-sync "disabled" wordings re-true to the announced resting state — the 13 structural and 3 validation hits stay — 2026-12-03
 
 Problem: T-507's final triage (reading 5) handed the `docs/spec.md`

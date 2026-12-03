@@ -36,9 +36,9 @@ afterEach(() => {
 // app_info's `running_as_root` once on mount (NFR-023; the backend
 // owns the Linux-only gate — D-266 reading 1). The matrix's FIRST
 // column rides the library store since T-444 (D-403: the mapped
-// served tree; the seed stays the gallery's and these specs'
-// fixtures), and the project COLUMNS' real-data wiring remains the
-// matrix conversion card's (number pending, D-399). The mount
+// served tree) and the project COLUMNS the projects store's served
+// list since T-511; the seed stays the gallery's and these specs'
+// fixture data only. The mount
 // itself (the D-218 seed-timing harness, shared with theme.spec.ts)
 // lives in ./mount-app.
 
@@ -69,14 +69,26 @@ describe('App (the main-window shell, T-363)', () => {
     expect(heading.text()).toBe('EunomiaSync')
   })
 
-  it('feeds the project filter from the seed (All projects + the tracked set)', async () => {
+  it('feeds the project filter from the projects store (T-511: the served columns)', async () => {
+    // The live feed is the projects store's served columns (T-511: the
+    // seed's demo projects left with the gallery). This world is the
+    // pristine Set S default — two active columns and one archived row
+    // the active read never serves.
+    resetMockState(FIXTURE_PROFILE_S)
     const wrapper = await mountApp()
     const options = wrapper.findAll('select.filter option')
-    // The seed's eight demo projects plus the "All projects" option.
-    expect(options.length).toBe(9)
+    expect(options.length).toBe(3)
     expect(options[0]?.text()).toBe('All projects')
-    expect(options.map((option) => option.text())).toContain('EunomiaSync')
-    expect(options.map((option) => option.text())).toContain('utils/deja-vu')
+    // The option VALUES are the projectToken vocabulary — the served
+    // DB-002 ids, never the display names (the AppToolbar writer and
+    // the grid reader share it, ui.ts's identity note).
+    const values = options.slice(1).map((option) => (option.element as HTMLOptionElement).value)
+    const served = mockState()
+      .projects.filter((row) => row.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    expect(values).toEqual(served.map((row) => row.id))
+    // The visible texts stay the served names.
+    expect(options.slice(1).map((option) => option.text())).toEqual(served.map((row) => row.name))
   })
 
   it('renders the served hidden-instruction count next to "Show hidden" (T-444: the store feed)', async () => {
@@ -498,6 +510,83 @@ describe('App — the §5.5 fresh-database notice (T-221)', () => {
   })
 })
 
+// The column pencil's end-to-end chain (T-511, PRJ-008 — the card's
+// "flow live" oracle over the mock IPC): the served column's pencil
+// click → ONE `project_get` carrying the served DB-002 id → the
+// settings window opens on the MAPPED facts (the read-only path row
+// carries the served row's path — a fact the seed demo never held),
+// and the stale arms keep the window shut (a refused read; a
+// non-active answer — the column archived between render and click).
+describe('App: the column pencil opens the settings over the served read (T-511)', () => {
+  it('a pencil click reads project_get once and opens the window on the mapped facts', async () => {
+    resetMockState(FIXTURE_PROFILE_S)
+    const spy = vi.spyOn(ipc.commands, 'projectGet')
+    try {
+      const shell = await mountApp()
+      const pencil = shell.get('.grid-head .c-proj .proj-edit')
+      await pencil.trigger('click')
+      await flushPromises()
+      // ONE read, the served column's id — never a name.
+      expect(spy.mock.calls).toHaveLength(1)
+      const served = mockState()
+        .projects.filter((row) => row.state === 'active')
+        .sort((a, b) => a.sortOrder - b.sortOrder)[0]!
+      expect(spy.mock.calls[0]).toEqual([served.id])
+      // The window opens on the mapped facts: the name draft carries
+      // the served row's name, and the read-only path row carries the
+      // served row's path — the `project_get`-mapped payload (the
+      // seed's demo paths never looked like this).
+      expect(useAnyDialogOpen().value).toBe(true)
+      expect((shell.get('input.ps-input').element as HTMLInputElement).value).toBe(served.name)
+      expect(shell.get('code.ps-path').text()).toBe(served.path)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('the stale arms keep the window shut — a refused read, a non-active answer, a wire lie', async () => {
+    resetMockState(FIXTURE_PROFILE_S)
+    const real = ipc.commands.projectGet
+    try {
+      // The refused read (a stale id answers the typed E_VALIDATION):
+      // the window does not open.
+      ipc.commands.projectGet = () =>
+        Promise.reject({
+          code: 'E_VALIDATION',
+          message_key: 'errors.validation',
+          params: { field: 'project_id' },
+          details: null,
+        })
+      const shell = await mountApp()
+      await shell.get('.grid-head .c-proj .proj-edit').trigger('click')
+      await flushPromises()
+      expect(useAnyDialogOpen().value).toBe(false)
+
+      // The non-active answer (the column was archived between render
+      // and click): the settings window edits an ACTIVE row — the arm
+      // opens nothing.
+      const archivedId = mockState().projects.find((row) => row.state === 'archived')!.id
+      ipc.commands.projectGet = async () => real(archivedId)
+      await shell.get('.grid-head .c-proj .proj-edit').trigger('click')
+      await flushPromises()
+      expect(useAnyDialogOpen().value).toBe(false)
+
+      // The wire lie (the round-2 P3-3 arm): an otherwise-valid answer
+      // carrying an out-of-vocabulary color — the mapper throws, the
+      // same catch keeps the window shut (and a throw escaping the arm
+      // would surface as the unhandled rejection this suite fails on).
+      const activeId = mockState().projects.find((row) => row.state === 'active')!.id
+      const truthful = await real(activeId)
+      ipc.commands.projectGet = async () => ({ ...truthful, color: '#ef4444' })
+      await shell.get('.grid-head .c-proj .proj-edit').trigger('click')
+      await flushPromises()
+      expect(useAnyDialogOpen().value).toBe(false)
+    } finally {
+      ipc.commands.projectGet = real
+    }
+  })
+})
+
 // The flows' region (T-157/T-158, UI-011) — the cross-flow precedence
 // pins (review r1 P2): the facts are per-flow but the region is ONE,
 // so EITHER flow's start clears BOTH facts — a stale refusal can
@@ -509,8 +598,8 @@ describe('App — the §5.5 fresh-database notice (T-221)', () => {
 // so the region's text tells them apart. The pick resolves a canned
 // path for both flows; the add refuses at `project_add_manual`, the
 // scan at `scan_start`. The scan entry is driven through the
-// MatrixFrame emit (the empty state never shows over the DEV seed's
-// projects — the emit IS the shell's binding).
+// MatrixFrame emit (the empty state never shows while the served
+// world holds projects — the emit IS the shell's binding).
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import MatrixFrame from './components/shell/MatrixFrame.vue'
 
@@ -1031,8 +1120,9 @@ describe('App — the create-instruction window opens from the toolbar (T-185)',
 // The D-14 filter over the real shell (T-180/D-316): the toolbar's
 // search input and project select, the grid's slice and the heading
 // carets, all over the mounted App — the deterministic mock world
-// (Set S; the served rows mapped from the library store since
-// T-444/D-403, the DEV seed feeding only the columns). The AC's
+// Set S; the served rows mapped from the library store since
+// T-444/D-403, the served columns from the projects store since
+// T-511). The AC's
 // oracle: the whole filtering session — a filter choice, a search
 // typed in, a caret toggled, a reset — calls NO matrix-data change
 // command and NO read over the real mock (the filter is client-side
@@ -1087,16 +1177,23 @@ describe('App: the D-14 filter rides zero matrix-data commands (T-180, D-316; th
       const baseline = new Map(watched.map(({ name, spy }) => [name, spy.mock.calls.length]))
 
       // The filter: choosing a project conceals every OTHER column
-      // (the DEV columns stay the seed feed — the column conversion is
-      // the other family's, so the filter's options are the seed's
-      // names).
-      await shell.get('select#proj-filter').setValue('quotameter')
+      // (the columns are the store's served feed since T-511, so the
+      // select's values are the projectToken vocabulary — the served
+      // DB-002 ids; the first option's value drives the choice the way
+      // the writer consumes it).
+      const firstColumnOption = shell.findAll('select#proj-filter option')[1]!
+      const chosenToken = (firstColumnOption.element as HTMLOptionElement).value
+      const chosenName = firstColumnOption.text()
+      await shell.get('select#proj-filter').setValue(chosenToken)
       expect(shell.get('[role="grid"]').attributes('aria-colcount')).toBe('3')
       const projectHeaders = shell
         .findAll('.grid-head [role="columnheader"]')
         .map((header) => header.text())
-      expect(projectHeaders.filter((text) => text.includes('quotameter'))).toHaveLength(1)
-      expect(projectHeaders.some((text) => text.includes('EunomiaSync'))).toBe(false)
+      expect(projectHeaders.filter((text) => text.includes(chosenName))).toHaveLength(1)
+      // The other served column is gone: the conceal set holds the
+      // OTHER id, and the grid's reader hides by the same vocabulary.
+      const otherName = chosenName === 'parser-core 0' ? 'sync-engine 1' : 'parser-core 0'
+      expect(projectHeaders.some((text) => text.includes(otherName))).toBe(false)
 
       // The search: only the matching instructions and their heading
       // chains. "tests" matches TWO served rows — the file-start one
@@ -1143,9 +1240,10 @@ describe('App: the D-14 filter rides zero matrix-data commands (T-180, D-316; th
       expect(afterClear.some((text) => text.includes('Project rules'))).toBe(true)
       expect(caret.attributes('aria-expanded')).toBe('false')
 
-      // The filter reset: "All" restores every column.
+      // The filter reset: "All" restores every column (the served
+      // world's two active columns plus the pinned pair).
       await shell.get('select#proj-filter').setValue('all')
-      expect(shell.get('[role="grid"]').attributes('aria-colcount')).toBe('10')
+      expect(shell.get('[role="grid"]').attributes('aria-colcount')).toBe('4')
       const restored = shell.findAll('.grid-body .row-heading').map((row) => row.text())
       expect(restored.some((text) => text.includes('Project rules'))).toBe(true)
       const projectRulesCaret = shell
@@ -1385,9 +1483,10 @@ describe('App — the §10 recovery mode replaces the shell (T-219)', () => {
       expect(shell.find('.recovery').exists()).toBe(false)
       expect(shell.find('header.toolbar').exists()).toBe(true)
       expect(shell.find('main.matrix-wrap').exists()).toBe(true)
-      // The seed reloaded with the shell (the DEV data the skeleton
-      // renders): the toolbar's filter options are back.
-      expect(shell.findAll('select.filter option').length).toBe(9)
+      // The re-probe's store read repopulated the columns (the store
+      // feed since T-511): the toolbar's filter options are back —
+      // "All projects" plus the served world's two active columns.
+      expect(shell.findAll('select.filter option').length).toBe(3)
     } finally {
       ipc.commands.projectsList = real
     }

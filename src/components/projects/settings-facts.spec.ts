@@ -7,7 +7,8 @@
 // facts; the marker block and the base-file list are the spec's own
 // literals (D-19, D-03).
 import { describe, expect, it } from 'vitest'
-import type { AddedProjectWire } from '../../ipc/contract'
+import { formatDateTime } from '../../date'
+import type { AddedProjectWire, ProjectGetResultWire } from '../../ipc/contract'
 import {
   PROJECT_BASE_FILES,
   PROJECT_MARKERS,
@@ -17,6 +18,7 @@ import {
   markerBlock,
   sameProjectName,
   settingsFactsFromAdded,
+  settingsFactsFromGet,
   validateSettingsDescription,
   validateSettingsLabel,
   validateSettingsName,
@@ -92,6 +94,69 @@ describe('settingsFactsFromAdded (the opener payload, D-285)', () => {
     expect(() =>
       settingsFactsFromAdded(addedWire({ extra_project_position: 'middle' })),
     ).toThrowError(/^the added-project answer carries an unknown extra_project_position$/)
+  })
+})
+
+/** A `project_get` answer in the mock's own shape, overridden per test. */
+function getWire(overrides: Partial<ProjectGetResultWire> = {}): ProjectGetResultWire {
+  return {
+    id: '01a1f640-bc00-7a62-9b1c-47018753cec8',
+    name: 'parser-core',
+    label: 'PARSER',
+    color: 'red',
+    description: 'The parsing half of the suite.',
+    path: '/home/dev/repos/parser-core',
+    added_via: 'scan',
+    scheme: 'B',
+    base_name: 'CLAUDE.md',
+    extra_local: { enabled: true, position: 'start' },
+    extra_project: { enabled: false, position: 'end' },
+    state: 'active',
+    archived_at: null,
+    last_synced_at: '2026-11-20T09:14:00.000Z',
+    ...overrides,
+  }
+}
+
+describe('settingsFactsFromGet (the pencil payload, T-511 — D-304 reading 6\u2019s mapper)', () => {
+  it('maps the per-entity read onto the settings view-model — every §6.9 field', () => {
+    const facts = settingsFactsFromGet(getWire())
+    expect(facts.id).toBe('01a1f640-bc00-7a62-9b1c-47018753cec8')
+    expect(facts.name).toBe('parser-core')
+    expect(facts.label).toBe('PARSER')
+    expect(facts.color).toBe('red') // the stored DB-040 member, verbatim
+    expect(facts.description).toBe('The parsing half of the suite.')
+    expect(facts.path).toBe('/home/dev/repos/parser-core')
+    expect(facts.origin).toBe('scan')
+    expect(facts.scheme).toBe('B')
+    expect(facts.baseFile).toBe('CLAUDE.md')
+    expect(facts.extraLocal).toBe(true)
+    expect(facts.extraLocalPos).toBe('start')
+    expect(facts.extraProject).toBe(false)
+    expect(facts.extraProjectPos).toBe('end')
+  })
+
+  it('the stamp formats at the mapping through src/date; null before the first sync (OUT-020)', () => {
+    // The display form is formatDateTime's own rendering (the boundary
+    // rule) — the mapper's oracle is the date module, not a re-echo.
+    expect(settingsFactsFromGet(getWire()).syncedAt).toBe(
+      formatDateTime('2026-11-20T09:14:00.000Z'),
+    )
+    expect(settingsFactsFromGet(getWire({ last_synced_at: null })).syncedAt).toBeNull()
+  })
+
+  it('throws on a color, scheme, base_name, added_via or position outside the closed vocabularies', () => {
+    expect(() => settingsFactsFromGet(getWire({ color: '#ef4444' }))).toThrow(
+      /unknown palette color/,
+    )
+    expect(() => settingsFactsFromGet(getWire({ scheme: 'X' }))).toThrow(/unknown scheme/)
+    expect(() => settingsFactsFromGet(getWire({ base_name: 'README.md' }))).toThrow(
+      /unknown base_name/,
+    )
+    expect(() => settingsFactsFromGet(getWire({ added_via: 'magic' }))).toThrow(/unknown added_via/)
+    expect(() =>
+      settingsFactsFromGet(getWire({ extra_local: { enabled: true, position: 'middle' } })),
+    ).toThrow(/unknown extra_local_position/)
   })
 })
 

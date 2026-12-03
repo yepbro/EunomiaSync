@@ -9,10 +9,11 @@
 // fields of the UI's full `Project` model — description, path, scheme,
 // baseFile, runs — never appear in a column). The read for an
 // ARBITRARY project's settings EXISTS on the wire since T-382
-// (`project_get`, D-293 — the prefill field set); what still waits is
-// only its CALLER: the column-header pencil's payload construction,
-// whose call site sits in the matrix header / App.vue (the recorded
-// follow-up, D-304 reading 6).
+// (`project_get`, D-293 — the prefill field set), and its CALLER is
+// live since T-511: the column-header pencil reads the row through
+// the shell's settings opener, whose payload builds through
+// settingsFactsFromGet (settings-facts.ts — D-304 reading 6's recorded
+// follow-up, closed with its caller).
 //
 // Timestamps: the display stamp is formatted HERE and only through
 // src/date (`formatDateTime`, UI-020's local time with the zone) — no

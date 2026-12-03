@@ -1,8 +1,9 @@
 // The "Project settings" window's data model (T-160, PRJ-008/009/011/
 // 021, §6.9): the payload's project facts as a view-model over the REAL
-// wire facts, the form draft, the §6.9 client validators, and the one
-// mapper that builds the facts from `project_add_manual`'s answer (the
-// App.vue opener's source, D-285's seam).
+// wire facts, the form draft, the §6.9 client validators, and the two
+// payload mappers — the add flow's answer (settingsFactsFromAdded, the
+// App.vue opener's source, D-285's seam) and the per-entity read
+// (settingsFactsFromGet, the pencil's arm, T-511/D-453).
 //
 // PURE TypeScript — no Vue imports: the dialog wraps the draft in
 // `reactive()`, the tabs render it through `defineModel`s. The backend
@@ -14,15 +15,17 @@
 // The read for an arbitrary project's settings EXISTS on the wire
 // since T-382 (`project_get`, D-293 — the prefill field set, nested
 // extras); D-201's read-surface follow-up is closed. The facts' second
-// PRODUCER — the column-header pencil's payload construction — still
-// waits for its caller card: the pencil's call site sits in the matrix
-// header / App.vue (the consumer wiring is D-304 reading 6's recorded
-// follow-up). Today the payload is built by the add flow's opener
-// (AddedProjectWire carries every fact) and by the DEV showcase (the
-// seed's demo rows).
+// PRODUCER — the column-header pencil's payload — is live since T-511:
+// the actions layer's openSettings arm reads the row through
+// `projectGet` and builds the payload through settingsFactsFromGet
+// below (D-304 reading 6's recorded follow-up, closed with the caller).
+// Today the payload is built by the add flow's opener
+// (AddedProjectWire carries every fact), by the pencil's arm (the
+// per-entity read), and by the DEV showcase (the seed's demo rows).
 
 import type { CatalogKey } from '../../i18n'
-import type { AddedProjectWire } from '../../ipc/contract'
+import { formatDateTime } from '../../date'
+import type { AddedProjectWire, ProjectGetResultWire } from '../../ipc/contract'
 import { PROJECT_COLORS, type ProjectColor } from '../../lib/project-colors'
 import type { ExtraFilePosition, ProjectOrigin, ProjectScheme } from '../../stores/projects/types'
 
@@ -199,6 +202,50 @@ export function settingsFactsFromAdded(added: AddedProjectWire): ProjectSettings
     extraProject: added.extra_project_enabled,
     extraProjectPos: narrow(added.extra_project_position, POSITIONS, 'extra_project_position'),
     syncedAt: null,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The per-entity read mapper (the pencil's payload, T-511 — D-304
+// reading 6's recorded follow-up).
+// ---------------------------------------------------------------------------
+
+/**
+ * Maps the `project_get` answer onto the settings window's facts — the
+ * column-header pencil's payload (the actions layer's openSettings arm
+ * reads the row, this builds the window's input). The read IS the
+ * stored row's truth: the §6.9 editable fields, the read-only
+ * path/added_via facts, the PRJ-012 write configuration in the
+ * nested-extra member shape (enabled + position per file — member-
+ * compatible with the patch by D-293 reading 3), and the PRJ-008 stamp.
+ * The stamp formats at the mapping through src/date (the boundary
+ * rule), null before the first sync (OUT-020) — the same idiom the
+ * store's column mapper uses. The vocabulary fields narrow through the
+ * same throwing guard the added-project mapper uses: a wire lie must
+ * not render as garbage. The answer's `state` is NOT carried — the
+ * caller gates on it before opening (the settings window edits an
+ * ACTIVE row; a stale pencil on a since-archived column stays inert),
+ * and `archived_at` is the archived window's own fact (D-446).
+ */
+export function settingsFactsFromGet(answer: ProjectGetResultWire): ProjectSettingsFacts {
+  return {
+    id: answer.id,
+    name: answer.name,
+    label: answer.label,
+    color: narrow(answer.color, PROJECT_COLORS, 'palette color'),
+    description: answer.description,
+    path: answer.path,
+    origin: narrow(answer.added_via, ORIGINS, 'added_via'),
+    scheme: narrow(answer.scheme, SCHEMES, 'scheme'),
+    baseFile: narrow(answer.base_name, PROJECT_BASE_FILES, 'base_name'),
+    extraLocal: answer.extra_local.enabled,
+    extraLocalPos: narrow(answer.extra_local.position, POSITIONS, 'extra_local_position'),
+    extraProject: answer.extra_project.enabled,
+    extraProjectPos: narrow(answer.extra_project.position, POSITIONS, 'extra_project_position'),
+    syncedAt:
+      answer.last_synced_at === null || answer.last_synced_at === undefined
+        ? null
+        : formatDateTime(answer.last_synced_at),
   }
 }
 

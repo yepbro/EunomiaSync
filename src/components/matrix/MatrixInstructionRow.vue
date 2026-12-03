@@ -79,15 +79,18 @@ import { injectMatrixActions } from '../../stores/matrix/actions'
 import { FloatingLayerKey, useFloatingLayer } from './floating'
 import { useDialog } from '../ui/useDialog'
 import type { Assignment, LibraryInstruction } from '../../stores/library/types'
-import type { Project } from '../../stores/projects/types'
+import type { MatrixProject } from '../../stores/projects/types'
+import { projectToken } from '../../stores/matrix/ui'
 import { isProjectColor } from '../../lib/project-colors'
 import { formatDateTime, formatDayMonth } from '../../date'
 import type { MatrixInstructionTree } from './tree'
 
 /** One visible project column as the grid hands it to the row. */
 export type GridColumn = {
-  /** The column's project. */
-  readonly project: Project
+  /** The column's project — the served `ProjectColumn` in the live
+   *  app (the store feed since T-511), the seed demo's `Project` in
+   *  the gallery and the specs (the MatrixProject union). */
+  readonly project: MatrixProject
   /** The column's index in the VISIBLE list (0-based, after the
    *  pinned pair) — absolute only while no project is filtered away
    *  (since T-180/D-316 the filter shortens the list; the ARIA
@@ -645,7 +648,7 @@ onBeforeUnmount(() => {
        forced seam the frozen wall leaves this card). -->
   <MatrixCell
     v-for="column in columns"
-    :key="column.project.name"
+    :key="projectToken(column.project)"
     :row="row as LibraryInstruction"
     :project="column.project"
     :assignment="rowAssignments[column.project.name]"

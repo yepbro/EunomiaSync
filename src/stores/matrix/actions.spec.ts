@@ -106,6 +106,8 @@ const SECTIONS: Record<keyof MatrixActions, readonly string[]> = {
  *  provider posture; its wiring pins live in the T-187 describe).
  *  `previewFile` joins them (T-478 — the same dialogs provider
  *  posture; its seam pins live in the header's preview describe).
+ *  `openSettings` joins them (T-511 — the shell settings-opener
+ *  posture; its seam pins live in the header's settings describe).
  */
 const WIRED_ACTIONS: ReadonlySet<string> = new Set([
   'cell.assignVariant',
@@ -961,5 +963,23 @@ describe('the typed InjectionKey (the T-149 idiom)', () => {
     expect(() =>
       mount(OrphanProbe, { global: { config: { warnHandler: orphanMountWarnings } } }),
     ).toThrow('outside the App-level matrix actions provider')
+  })
+})
+
+describe('the wired header settings entry (T-511, PRJ-008 — the shell settings opener)', () => {
+  it('without the opener the arm throws — the loudness rule (the provider posture)', () => {
+    const actions = createMatrixActions()
+    expect(() => actions.header.openSettings('project-1')).toThrow(
+      'MatrixActions.header.openSettings outside the app settings opener',
+    )
+  })
+
+  it('with the opener the arm delegates the served id — the shell owns the read-and-open', () => {
+    const opened: string[] = []
+    const actions = createMatrixActions(undefined, {
+      open: (projectId) => void opened.push(projectId),
+    })
+    actions.header.openSettings('project-1')
+    expect(opened).toEqual(['project-1'])
   })
 })

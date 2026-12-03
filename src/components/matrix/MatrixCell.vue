@@ -98,15 +98,18 @@ import { deriveCellState, cellStateLabel } from './cell-state'
 import { matrixActionsKey } from '../../stores/matrix/actions'
 import { useDialog } from '../ui/useDialog'
 import type { Assignment, LibraryInstruction, Variant } from '../../stores/library/types'
-import type { Project } from '../../stores/projects/types'
+import type { MatrixProject } from '../../stores/projects/types'
 
 const props = withDefaults(
   defineProps<{
     /** The instruction row: its variants and main text feed the select
      *  and the popover. */
     readonly row: LibraryInstruction
-    /** The column's project. */
-    readonly project: Project
+    /** The column's project — the served `ProjectColumn` in the live
+     *  app, the seed demo's `Project` in its own (the MatrixProject
+     *  union; the cell reads name and status only, both worlds carry
+     *  them — the T-511 widening, the cell's own wiring untouched). */
+    readonly project: MatrixProject
     /** This cell's assignment (the seed matrix's cell). */
     readonly assignment: Assignment
     /**
