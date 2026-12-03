@@ -219,15 +219,15 @@ const hiddenCountText = computed(() =>
          T-181/D-321): checking lands in the owner's `showHidden` — the
          grid's hidden gate consumes it — unchecking conceals again.
          The chip is the serving layer's number (the `hiddenCount`
-         prop — the seed fabricates it in the demo world; the store's
-         served `hidden_count` wires in when the matrix conversion
-         card lands, until then a production build shows the initial
-         0 — D-321's no-recount reading): the total at all times, shown
-         while the rows it counts are concealed too. The number renders
-         through the locale's format (the same `n()` the words use) and
-         the words pluralize for the reader (the MAIN-026 shape),
-         carrying the count to screen readers; the bare number goes
-         aria-hidden (the badge posture). -->
+         prop — the seed fabricates it in the demo world; the live app
+         receives the library store's served `hidden_count` — the
+         command answer's count, D-321's no-recount reading is the
+         store's posture — and App.vue feeds the prop): the total at
+         all times, shown while the rows it counts are concealed too.
+         The number renders through the locale's format (the same
+         `n()` the words use) and the words pluralize for the reader
+         (the MAIN-026 shape), carrying the count to screen readers;
+         the bare number goes aria-hidden (the badge posture). -->
     <label class="toggle">
       <input id="show-hidden" v-model="ui.showHidden.value" type="checkbox" />
       {{ t('shell.toolbar.showHidden') }}
