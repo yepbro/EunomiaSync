@@ -72259,3 +72259,99 @@ numbers; report `.opencode/reviews/t515-r2.md`). Disposition:
 The amend re-ran the full check chain: `pnpm lint` exit 0; `pnpm
 format:check` exit 0; `pnpm typecheck` exit 0; `pnpm test` exit 0 —
 102 files, 2824 passed / 0 failed.
+
+### D-454 — T-524: the spec's two Run-sync "disabled" wordings re-true to the announced resting state — the 13 structural and 3 validation hits stay — 2026-12-03
+
+Problem: T-507's final triage (reading 5) handed the `docs/spec.md`
+"disabled" census to an owner-ruled md-only card, T-524. D-437/T-433
+re-trued the sync panel's Run sync button to an announced resting state
+(`aria-disabled` + dim, the focus ring kept, the code guard blocking a
+second start); D-447 swept the eight non-matrix zones but its reading 5
+kept the spec frozen while the parallel window ran. That window is
+closed (T-511 owns the matrix `.vue` grid and the served specs plus
+`docs/manual-smoke.md`, T-522 owns `paths.rs`); rule 11 requires the
+behavioral truth to stop calling the panel's in-flight state "disabled".
+
+Reading (rule 1, before the edit): only a wording whose referent is a
+control that LIVE-transitions into a native disabled state is drift.
+The other hits are either structural deadness (the native disable D-437
+reading 1 reserves for a control that cannot act on the current facts)
+or validation-gated live transitions (the disable IS the rule's honest
+presentation; D-447 reading 2's `readonly` carve-out does not reach
+them). An IPC status literal named `disabled` is not a control state.
+
+Inventory: `grep -n 'disabled' docs/spec.md` on the card's base
+b76bc71 — 18 lines, each classified against the component at HEAD.
+Anchors below are the BASE line numbers. Classes: R = in-flight drift
+(re-true), S = structural, V = validation live transition.
+
+| #   | Anchor | Requirement site at the base                                                                                                                                                                       | Class | Source check and disposition                                                                                                                                                    |
+| --- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 451    | PRJ-008/009/011/021 extra-file position selects disabled while the include flag is off                                                                                                             | S     | `SchemeFields.vue:185,200` bind `:disabled="!extraLocal"` and `:disabled="!extraProject"` — the flag-off fact; unchanged                                                        |
+| 2   | 454    | PRJ-013…018 archive confirm disabled until the typed name matches exactly                                                                                                                          | V     | `ConfirmDialog.vue:144–147` `confirmDisabled` compares the trimmed typed name with the target; unchanged                                                                        |
+| 3   | 471    | LIB-002, 009…016 create dialog's section select disabled with no headings                                                                                                                          | S     | `CreateInstructionDialog.vue:407` binds `:disabled` on the empty-headings arm (also on `saving`); D-447 reading 3 keeps this select native — unchanged                          |
+| 4   | 472    | LIB-003/004 refused-direction boundary disabled (scenario and AC, two wordings on the line)                                                                                                        | S     | `MatrixHeadingRow.vue:613,625` and `MatrixInstructionRow.vue:557,569` bound to boundary facts; unchanged                                                                        |
+| 5   | 473    | LIB-030…033 the "+" disabled at level 6                                                                                                                                                            | S     | `MatrixHeadingRow.vue:507` `addDisabled`; unchanged                                                                                                                             |
+| 6   | 474    | LIB-037 delete button disabled while the section holds items; the state follows membership                                                                                                         | S     | `MatrixHeadingRow.vue:532` `deleteDisabled`; membership, not a send; unchanged                                                                                                  |
+| 7   | 477    | LIB-017…022 "Make main" disabled for the current main; Delete disabled for the last and main variant                                                                                               | S     | `EditorVariantList.vue:186,202` `isStarBlocked` / `isDeleteDisabled`; identity facts; unchanged                                                                                 |
+| 8   | 478    | LIB-023…025 the Delete disable and hint, D-207's hidden hint, "stays disabled", the disable behind the command, LIB-025's already-disabled Delete (four `disabled` tokens plus the `disable` noun) | S     | `EditorVariantList.vue:202` plus the dialog's guarded handlers; identity rules; unchanged                                                                                       |
+| 9   | 479    | LIB-036 "Make main" star disabled for an empty variant, live as typed; the command behind the disabled star                                                                                        | V     | `EditorVariantList.vue:186` `isStarBlocked(row)` — the live validation gate; unchanged                                                                                          |
+| 10  | 480    | MAIN-007/LIB-018 the select disabled while a cell carries custom text                                                                                                                              | S     | `MatrixCell.vue:725` the static native `disabled` on the "Custom" select; unchanged                                                                                             |
+| 11  | 481    | MAIN-034 the disabled select does not re-pick the fixed base                                                                                                                                       | S     | `MatrixCell.vue:725` the same static select; unchanged                                                                                                                          |
+| 12  | 499    | MAIN-024…027 "During a sync, the button is disabled" (the panel's Run sync button)                                                                                                                 | R     | `SyncPanel.vue:329–334` has NO native `:disabled`: it binds `:aria-disabled` while a run holds (absent at rest), the `sync-run-resting` dim and an `onRunClick` guard — RE-TRUE |
+| 13  | 571    | UPD-001 `update_startup_status`'s `disabled` literal                                                                                                                                               | S     | `AboutUpdateCard.vue:206` maps that wire literal to the settings-off line; a status, not a control — unchanged                                                                  |
+| 14  | 595    | §7.10 note: the command behind "the editor's disabled star"                                                                                                                                        | V     | `variant_set_main` refuses an empty variant at `src-tauri/src/variants.rs:890–897` (LIB-036); the validation surface; unchanged                                                 |
+| 15  | 807    | §11.2 row 4 "a disabled select showing 'Custom'"                                                                                                                                                   | S     | `MatrixCell.vue:725`; unchanged                                                                                                                                                 |
+| 16  | 808    | §11.2 row 5 the same select in extend mode                                                                                                                                                         | S     | `MatrixCell.vue:725`; unchanged                                                                                                                                                 |
+| 17  | 837    | §11.3 arrow keys skip disabled columns                                                                                                                                                             | S     | `MatrixGrid.vue:588` (`navigableColumns` skips an unavailable column); `MatrixCell.vue:685,708` carries the control disables; unchanged                                         |
+| 18  | 979    | §15.4 row 8 "Button visible when scrolling, disabled with a spinner"                                                                                                                               | R     | D-437 reading 4 names this row as the Run sync button's resting visual; `SyncPanel.vue:329–334` plus the spinner region — RE-TRUE                                               |
+
+Counts: R = 2 (499, 979), S = 13, V = 3 (454, 479, 595); together 18.
+Post-edit `grep -n 'disabled' docs/spec.md` finds 17 lines: line 979 no
+longer holds the literal, while line 499 still matches through
+`aria-disabled`. The base census above is the inventory's oracle.
+
+The two re-trues: 499 now says "an announced resting state
+(`aria-disabled` + dim, the focus ring kept)"; 979 now says "announced
+resting state while running (dim + spinner)". Both use D-437's own
+phrases; the acceptance "A second start while running is not possible"
+and the "visible at any scroll position" criterion stay verbatim.
+Prettier realigned the two markdown tables to the widened cells; no
+other requirement text changed.
+
+Doc-mutation check (rule 4's analogue, against the real component): the
+Run button at `SyncPanel.vue:329–334` carries `aria-disabled` and the
+dim class while `sync.isRunning` holds, no `:disabled`, and the click
+guard drops a second start; D-437's SM1 mutant (the native disable
+replanted) reddened six pins, so a spec that still says "disabled"
+would be false. Every S/V site above was read in its component and left
+byte-identical — the diff changes no other spec sentence.
+
+Checks: md-only by the owner's ruling — no suites run; `pnpm
+format:check` exit 0 on the final tree. Scope: only `docs/spec.md` and
+this record; the frozen zones (T-511's `.vue` grid, served specs and
+`docs/manual-smoke.md`; T-522's `paths.rs`) were not touched.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, 0×P0, 0×P1, 0×P2,
+4×P3; the reviewer verified the single-commit scope — clean tree,
+exactly one commit above b76bc71 — re-ran the base/final greps and
+`pnpm format:check` (exit 0), and checked every S/V site against its
+component: no code disagreement, no frozen-zone touch; report
+`.opencode/reviews/t524-r1.md`). DISPOSITIONS, all TAKEN:
+
+- P3-1 TAKEN — `docs/spec.md:499` now names "the panel's Run sync
+  button" so the definite article cannot point at the dialog's
+  natively disabled Run button (D-437 reading 5's dead-at-open arm).
+  The re-trued phrase itself is unchanged.
+- P3-2 TAKEN — inventory row 17 cites `MatrixGrid.vue:588`
+  (`navigableColumns`' `if (!probe.unavailable)`) as the skip's own
+  site, keeping `MatrixCell.vue:685,708` as the control-disable half.
+- P3-3 TAKEN — inventory row 8 says "four `disabled` tokens plus the
+  `disable` noun" (verified by count on the base line).
+- P3-4 TAKEN — inventory row 14 cites the refusal at
+  `src-tauri/src/variants.rs:890–897` (pinned in
+  `variants_tests.rs:1390`).
+
+No second round per the house rule. The four fixes and this record are
+folded into the single commit by amend; `pnpm format:check` exit 0 on
+the final tree, no suites run (md-only owner ruling).
