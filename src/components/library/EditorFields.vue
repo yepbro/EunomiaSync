@@ -26,9 +26,12 @@ const props = defineProps<{
   readonly nameError: FieldMessage | null
   /** The variant name's field error; null renders nothing. */
   readonly variantNameError: FieldMessage | null
-  /** Rests both inputs while the dialog's save is in flight (the
-   * rule 7 region — the whole editable surface freezes). */
-  readonly disabled?: boolean
+  /** Freezes both inputs while the dialog's save is in flight (the
+   * rule 7 region — the whole editable surface freezes). SINCE
+   * T-507/D-447 the freeze is `readonly` — the focused input keeps
+   * focusability through the Enter-save path (a native disable would
+   * drop it to body) — announced by `aria-disabled`. */
+  readonly readonly?: boolean
 }>()
 
 /** The instruction name field's live value — the composable's draft. */
@@ -85,7 +88,8 @@ defineExpose({ focusVariantName })
         :value="instructionName"
         :aria-invalid="nameError !== null"
         :aria-describedby="nameDescribedBy"
-        :disabled="props.disabled ?? false"
+        :readonly="props.readonly ?? false"
+        :aria-disabled="props.readonly || undefined"
         @input="onInstructionNameInput"
       />
       <p v-if="nameError !== null" :id="nameErrorId" class="ps-error">
@@ -106,7 +110,8 @@ defineExpose({ focusVariantName })
         :value="variantName"
         :aria-invalid="variantNameError !== null"
         :aria-describedby="variantNameDescribedBy"
-        :disabled="props.disabled ?? false"
+        :readonly="props.readonly ?? false"
+        :aria-disabled="props.readonly || undefined"
         @input="onVariantNameInput"
       />
       <p v-if="variantNameError !== null" :id="variantNameErrorId" class="ps-error">

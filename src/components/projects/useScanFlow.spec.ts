@@ -955,7 +955,7 @@ describe('useScanFlow — the commit (T-159, PRJ-002\'s "Add selected")', () => 
     }
   })
 
-  it('a live commit is BUSY: the flag rides the window, the action row and the checkboxes disable', async () => {
+  it('a live commit is BUSY: the flag rides the window, the action row rests announced, the checkboxes disable', async () => {
     const hold = holdScanCommit()
     try {
       const { wrapper, flow } = mountFlow()
@@ -965,12 +965,20 @@ describe('useScanFlow — the commit (T-159, PRJ-002\'s "Add selected")', () => 
       const dialog = scanDialogOf(wrapper)
       actionButton(dialog, 'Add selected').click()
       await flushPromises()
-      // The held commit: the flag is up and the window's controls
-      // are honestly disabled (round-1 P3-4 — the sent copy is
-      // frozen; the view must not drift from it).
+      // The held commit: the flag is up and the window's action row
+      // rests ANNOUNCED (T-507/D-447 — no native disable, the
+      // focusability fact; the dialog's own handlers are the block),
+      // while the checkboxes keep their native disable (the recorded
+      // deviation) — the sent copy is frozen; the view must not drift
+      // from it (round-1 P3-4).
       expect(flow.committing.value).toBe(true)
-      expect(actionButton(dialog, 'Add selected').disabled).toBe(true)
-      expect(actionButton(dialog, 'Scan again').disabled).toBe(true)
+      const add = actionButton(dialog, 'Add selected')
+      expect(add.disabled).toBe(false)
+      expect(add.getAttribute('aria-disabled')).toBe('true')
+      expect(add.classList.contains('btn-resting')).toBe(true)
+      const again = actionButton(dialog, 'Scan again')
+      expect(again.disabled).toBe(false)
+      expect(again.getAttribute('aria-disabled')).toBe('true')
       const checks = dialog.findAll('input.scan-check')
       expect(checks.length).toBeGreaterThan(0)
       for (const check of checks) {

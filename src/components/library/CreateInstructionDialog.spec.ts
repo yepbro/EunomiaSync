@@ -21,6 +21,7 @@ import { useDialog, type Dialog } from '../ui/useDialog'
 import { useLibraryStore } from '../../stores/library/store'
 import { ipc } from '../../ipc'
 import { mockState, resetMockState, type MockLibraryRow } from '../../ipc/mock/state'
+import { mockAppError } from '../../ipc/mock/errors'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { i18n } from '../../i18n'
 
@@ -405,10 +406,10 @@ describe('CreateInstructionDialog — the §6.9 field errors (the card AC arms)'
     expect(wrapper.find('textarea ~ p.ps-error:not([hidden])').text()).toContain('(2)')
     // The send refuses (the real mock's E_CONTENT_RESERVED, field
     // `text`) and maps back to the field — the window stays open,
-    // nothing stored. The save's settle is the Save button resting
-    // and returning (the guarded region released).
+    // nothing stored. The save's settle is the Save button's rest
+    // lifting (the announced state — T-507/D-447 — released).
     await saveButton(wrapper)!.trigger('click')
-    await settleUntil(() => saveButton(wrapper)!.attributes('disabled') === undefined)
+    await settleUntil(() => saveButton(wrapper)!.attributes('aria-disabled') === undefined)
     expect(dialog.open).toBe(true)
     expect(wrapper.find('.modal-error').exists()).toBe(false)
     expect(wrapper.find('textarea ~ p.ps-error:not([hidden])').text()).toContain('(2)')
@@ -617,12 +618,47 @@ describe('CreateInstructionDialog — the window contract', () => {
       await saveButton(wrapper)!.trigger('click')
       await flushPromises()
       // The guarded region (rule 7): the fields rest with the action
-      // buttons.
-      expect(saveButton(wrapper)!.attributes('disabled')).toBeDefined()
-      expect(buttonByText(wrapper, 'Cancel')!.attributes('disabled')).toBeDefined()
-      expect(nameInput(wrapper).attributes('disabled')).toBeDefined()
+      // buttons. SINCE T-507/D-447 the rest is the ANNOUNCED state —
+      // the buttons and the text freeze keep focusability
+      // (`disabled` false, `aria-disabled` true, the input/textarea
+      // `readonly`), only the section select keeps its native
+      // disable (the recorded deviation: no reachable live
+      // transition, D-447 reading 3).
+      expect(saveButton(wrapper)!.attributes('disabled')).toBeUndefined()
+      expect(saveButton(wrapper)!.attributes('aria-disabled')).toBe('true')
+      expect(saveButton(wrapper)!.classes('btn-resting')).toBe(true)
+      expect(buttonByText(wrapper, 'Cancel')!.attributes('disabled')).toBeUndefined()
+      expect(buttonByText(wrapper, 'Cancel')!.attributes('aria-disabled')).toBe('true')
+      expect(buttonByText(wrapper, 'Cancel')!.classes('btn-resting')).toBe(true)
+      expect((nameInput(wrapper).element as HTMLInputElement).disabled).toBe(false)
+      expect((nameInput(wrapper).element as HTMLInputElement).readOnly).toBe(true)
+      expect(nameInput(wrapper).attributes('aria-disabled')).toBe('true')
       expect(sectionSelect(wrapper).attributes('disabled')).toBeDefined()
-      expect(wrapper.find('textarea').attributes('disabled')).toBeDefined()
+      const held = wrapper.find('textarea').element as HTMLTextAreaElement
+      expect(held.disabled).toBe(false)
+      expect(held.readOnly).toBe(true)
+      expect(wrapper.find('textarea').attributes('aria-disabled')).toBe('true')
+      // The guard pins: forced Save and Cancel clicks during the held
+      // create re-send nothing (the held flight rode the outer stub;
+      // any re-send would land THIS counter) and close nothing (the
+      // handlers' own guards are the block the announcement cannot
+      // carry).
+      let reSends = 0
+      const outerCreate = ipc.commands.instructionCreate
+      ipc.commands.instructionCreate = () => {
+        reSends += 1
+        return gated
+      }
+      try {
+        saveButton(wrapper)!.trigger('click')
+        buttonByText(wrapper, 'Cancel')!.trigger('click')
+        await flushPromises()
+        expect(reSends).toBe(0)
+        expect(dialog.open).toBe(true)
+        expect(dialog.result).toBeNull()
+      } finally {
+        ipc.commands.instructionCreate = outerCreate
+      }
       // Esc is held until the command settles — held means no guard
       // question either (the saving arm precedes the dirty arm; a
       // guard mounting over the in-flight write would redden here).
@@ -634,6 +670,42 @@ describe('CreateInstructionDialog — the window contract', () => {
       release!()
       await settleUntil(() => dialog.open === false)
       expect(dialog.result).toBe('save')
+    } finally {
+      ipc.commands.instructionCreate = real
+    }
+  })
+
+  it('a refused create lifts the rest with the window standing (the settle pin)', async () => {
+    seedWorld([headingRow('h-1', 1, 2, 'General')])
+    // The gate rejects the envelope on release: the refusal keeps the
+    // window open, so the settled rest's LIFT is observable (the
+    // close-on-success arm's window is gone at settle).
+    let release!: () => void
+    const gated = new Promise<Awaited<ReturnType<typeof ipc.commands.instructionCreate>>>(
+      (_, reject) => {
+        release = () => reject(mockAppError('E_DB_LOCKED', 'errors.db_locked'))
+      },
+    )
+    const real = ipc.commands.instructionCreate
+    ipc.commands.instructionCreate = () => gated
+    try {
+      const { wrapper, dialog } = await openCreate()
+      await nameInput(wrapper).setValue('Refused name')
+      await saveButton(wrapper)!.trigger('click')
+      await flushPromises()
+      // Held: the rest stands (the announcement, the dim class).
+      expect(saveButton(wrapper)!.attributes('aria-disabled')).toBe('true')
+      expect(saveButton(wrapper)!.classes('btn-resting')).toBe(true)
+      release!()
+      await flushPromises()
+      await flushPromises()
+      // The settle pin: the rest lifted with the window standing.
+      expect(dialog.open).toBe(true)
+      expect(dialog.result).toBeNull()
+      expect((saveButton(wrapper)!.element as HTMLButtonElement).disabled).toBe(false)
+      expect(saveButton(wrapper)!.attributes('aria-disabled')).toBeUndefined()
+      expect(saveButton(wrapper)!.classes('btn-resting')).toBe(false)
+      expect((nameInput(wrapper).element as HTMLInputElement).readOnly).toBe(false)
     } finally {
       ipc.commands.instructionCreate = real
     }

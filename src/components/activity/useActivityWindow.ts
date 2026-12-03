@@ -183,10 +183,11 @@ export type ActivityWindow = {
   /** Runs the fetch for the current filters under the generation
    * gate (the query moment is now). */
   readonly refresh: () => Promise<void>
-  /** A pager fetch is in flight (the Load-more button's disabled
-   * state). Mutually exclusive with `loading` by construction: every
-   * fetch bump clears both flags first (`supersede`), each flight
-   * then raises only its own. */
+  /** A pager fetch is in flight (the Load-more button's announced
+   * resting state — T-507/D-447: the rest is `aria-disabled`, never a
+   * native disable). Mutually exclusive with `loading` by construction:
+   * every fetch bump clears both flags first (`supersede`), each
+   * flight then raises only its own. */
   readonly loadingMore: Ref<boolean>
   /** Fetches the NEXT page at the served count and appends it under
    * the same generation gate (D-376 readings 1–3); a refusal keeps

@@ -65,9 +65,10 @@ const props = defineProps<{
   readonly state: ScanWindowState
   /**
    * A commit is in flight (T-159, round-1 P3-4): the action row's
-   * buttons and the New rows' checkboxes disable while the sent copy
-   * is being committed — what the user sees as selected must not
-   * drift from the frozen copy `scan_commit` received.
+   * buttons rest ANNOUNCED (T-507/D-447) and the New rows' checkboxes
+   * disable while the sent copy is being committed — what the user
+   * sees as selected must not drift from the frozen copy `scan_commit`
+   * received.
    */
   readonly committing: boolean
 }>()
@@ -147,6 +148,25 @@ const payload = computed((): ScanPayload => {
 function toggleRow(path: string, checked: boolean): void {
   const next = checked ? [...selection.value, path] : selection.value.filter((row) => row !== path)
   selection.value = next
+}
+
+/**
+ * The action row's own first layer (T-507/D-447, the T-433 layer
+ * split): the buttons rest ANNOUNCED (`aria-disabled` + the dim
+ * class) while a commit is out — the control keeps focusability — so
+ * the handlers drop the activation the attribute cannot, before the
+ * flow's own `guarded()` refusal (the second layer). The result
+ * checkboxes keep their native disable (the recorded deviation,
+ * D-447 reading 3).
+ */
+function onAgain(): void {
+  if (props.committing) return
+  emit('again')
+}
+
+function onCommit(): void {
+  if (props.committing) return
+  emit('commit')
 }
 
 /** The close event's raw result mapped onto the typed union. */
@@ -254,13 +274,16 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ScanResult>(ra
         <!-- Phase-dependent visibilities (the demo's): "Scan again"
              and "Add selected" belong to the result view; Cancel is
              always the way out (its hide() is the close that cancels
-             a live walk). -->
+             a live walk). The in-flight rests are the announced state
+             (T-507/D-447): the handlers' own guards are the button's
+             first layer, the flow's `guarded()` the second. -->
         <button
           type="button"
           class="btn btn-ghost"
+          :class="{ 'btn-resting': props.committing }"
           :hidden="state.phase !== 'completed'"
-          :disabled="props.committing"
-          @click="emit('again')"
+          :aria-disabled="props.committing || undefined"
+          @click="onAgain"
         >
           {{ t('projects.scan.scanAgain') }}
         </button>
@@ -272,13 +295,18 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ScanResult>(ra
              click emits `commit` — the flow owner sends
              `scan_commit` with exactly the checked rows (T-159).
              The busy disjunct is round-1 P3-4: the sent copy is
-             frozen at the click. -->
+             frozen at the click. The arms split honestly
+             (T-507/D-447): the empty selection is the STRUCTURAL
+             disable and stays native, the in-flight commit is the
+             announced rest. -->
         <button
           type="button"
           class="btn btn-primary"
+          :class="{ 'btn-resting': props.committing }"
           :hidden="state.phase !== 'completed'"
-          :disabled="selection.length === 0 || props.committing"
-          @click="emit('commit')"
+          :disabled="selection.length === 0"
+          :aria-disabled="props.committing || undefined"
+          @click="onCommit"
         >
           {{ t('projects.scan.addSelected') }}
         </button>

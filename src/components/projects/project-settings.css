@@ -237,13 +237,26 @@
 /* An in-flight export rests the whole column (D-313 reading 1): the
    house cell-icon disabled pair (the instruction-editor precedent),
    plus the hover tint suppressed — the global .cell-icon:hover would
-   otherwise light a resting button (round-1 P3-2). */
+   otherwise light a resting button (round-1 P3-2). The T-507/D-447
+   pair below is the same look for the ANNOUNCED rest: since the
+   in-flight hand is `aria-disabled` (never a native disable), the
+   resting class carries the visual. */
 .ps-backups .cell-icon:disabled {
   opacity: 0.35;
   cursor: default;
 }
 
 .ps-backups .cell-icon:disabled:hover {
+  color: var(--ink-muted);
+  background: transparent;
+}
+
+.ps-backups .cell-icon.cell-icon-resting {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ps-backups .cell-icon.cell-icon-resting:hover {
   color: var(--ink-muted);
   background: transparent;
 }

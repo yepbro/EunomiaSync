@@ -1019,9 +1019,10 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     const updated = wrapper.find('.act-truncated')
     expect(updated.text()).toContain('1,000')
     expect(updated.text()).toContain('1,100')
-    // More remains: the button stands, enabled again.
+    // More remains: the button stands, its rest lifted (the
+    // announced state — T-507/D-447 — gone with the settled flag).
     expect(wrapper.find('.act-more').exists()).toBe(true)
-    expect(wrapper.find('.act-more')!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.act-more')!.attributes('aria-disabled')).toBeUndefined()
   })
 
   it('a filter change during a pager flight discards the stale page (the generation gate)', async () => {
@@ -1044,9 +1045,12 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     await settleUntil(() => rowsRendered(wrapper) === 500)
     await wrapper.find('.act-more').trigger('click')
     await flushPromises()
-    // Mid-flight: the pager is loading (the button disabled), the
+    // Mid-flight: the pager is loading (the button rests ANNOUNCED —
+    // T-507/D-447, focusability stays, the dim class renders), the
     // served view stands.
-    expect(wrapper.find('.act-more')!.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.act-more')!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.act-more')!.attributes('aria-disabled')).toBe('true')
+    expect(wrapper.find('.act-more')!.classes('btn-resting')).toBe(true)
     expect(rowsRendered(wrapper)).toBe(500)
 
     // The filter changes under the flying pager: the refresh lands
@@ -1074,8 +1078,8 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
   it('a superseded pager leaves the button working: the flag clears and the retry lands', async () => {
     // Round-1 P1: the superseded flight's flag must drop with the
     // generation bump — a stuck `loadingMore` would render every
-    // later Load more disabled and dead (the flights' own `finally`
-    // blocks are gen-guarded and cannot clear it).
+    // later Load more resting (announced) and dead (the flights' own
+    // `finally` blocks are gen-guarded and cannot clear it).
     mockState().activity = bigJournal(1100)
     const originalList = ipc.commands.activityList
     const listSpy = vi.spyOn(ipc.commands, 'activityList')
@@ -1112,7 +1116,7 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     await settleUntil(() => rowsRendered(wrapper) === 500)
     const more = wrapper.find('.act-more')
     expect(more.exists()).toBe(true)
-    expect(more.attributes('disabled')).toBeUndefined()
+    expect(more.attributes('aria-disabled')).toBeUndefined()
     await more.trigger('click')
     await settleUntil(() => rowsRendered(wrapper) === 1000)
     const retryQuery = listSpy.mock.calls[listSpy.mock.calls.length - 1]?.[0]
@@ -1176,13 +1180,37 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     // back — enabled for the retry (the house loading posture).
     expect(rowsRendered(wrapper)).toBe(500)
     expect(wrapper.find('.act-more').exists()).toBe(true)
-    expect(wrapper.find('.act-more')!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.act-more')!.attributes('aria-disabled')).toBeUndefined()
+    expect(wrapper.find('.act-more')!.classes('btn-resting')).toBe(false)
 
     // The retry: the same click succeeds, the stale error clears.
     await wrapper.find('.act-more').trigger('click')
     await settleUntil(() => rowsRendered(wrapper) === 1000)
     expect(wrapper.find('.modal-error').exists()).toBe(false)
     expect(wrapper.find('.act-truncated')!.text()).toContain('1,000')
+  })
+
+  it('a double-click in one turn sends once: the handler guard is the block', async () => {
+    // The race probe (rule 7's synchronous window; the Backups
+    // pager's shape): two clicks in ONE JS turn — the announcement
+    // cannot have patched between them (Vue batches), so the window's
+    // own `loadingMore` guard must bail the second send. Raw
+    // dispatchEvent, not trigger(): the button is enabled, the race
+    // is real.
+    mockState().activity = bigJournal(1100)
+    const raceSpy = vi.spyOn(ipc.commands, 'activityList')
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+    const more = wrapper.find('.act-more')
+    more.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    more.element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+    // The mount read went once (its offset is the served count — 0 at
+    // mount); the pager send landed once (offset 500) — the guarded
+    // second click sent nothing.
+    expect(raceSpy).toHaveBeenCalledTimes(2)
+    expect(raceSpy.mock.calls[0]?.[0].offset).toBe(0)
+    expect(raceSpy.mock.calls[1]?.[0].offset).toBe(500)
   })
 
   it('a failed refresh blocks the pager over the stale view until a read lands', async () => {
@@ -1246,7 +1274,7 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     await wrapper.find('.act-more').trigger('click')
     // The fact of the failure settles the flight; a non-envelope
     // rejection presents nothing (the wiring-bug posture).
-    await settleUntil(() => wrapper.find('.act-more')!.attributes('disabled') === undefined)
+    await settleUntil(() => wrapper.find('.act-more')!.attributes('aria-disabled') === undefined)
     expect(wrapper.find('.modal-error').exists()).toBe(false)
     expect(rowsRendered(wrapper)).toBe(500)
     // The retry stands and succeeds.

@@ -37,6 +37,7 @@ import type { AppDialogs } from '../ui/app-dialogs'
 import { useLibraryStore } from '../../stores/library/store'
 import type { LibraryInstructionRow, LibraryVariantRow } from '../../stores/library/types'
 import { ipc } from '../../ipc'
+import { mockAppError } from '../../ipc/mock/errors'
 import { mockState, resetMockState } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { i18n } from '../../i18n'
@@ -1494,13 +1495,12 @@ describe('InstructionEditorDialog — the variant switch with unsaved changes co
     await buttonByValue(wrapper, 'save')!.trigger('click')
     await flushPromises()
 
-    // The display half: the row button rests. The harness's trigger()
-    // skips a disabled element outright and happy-dom refuses the
-    // direct dispatch (D-351 reading 3), so the pin drives the intent
-    // the way the list component delivers it — the select emission.
-    // The intent-level gate is the enforced half: no switch, no ask,
-    // the drafts stand under the write.
-    expect(rowButtons(wrapper)[1]!.attributes('disabled')).toBeDefined()
+    // The display half: the row button rests — announced (the T-507/
+    // D-447 idiom: no native disable, focusability survives). The
+    // intent-level gate is the enforced half: no switch, no ask, the
+    // drafts stand under the write (the dialog's onSelect guard).
+    expect(rowButtons(wrapper)[1]!.attributes('aria-disabled')).toBe('true')
+    expect(rowButtons(wrapper)[1]!.attributes('disabled')).toBeUndefined()
     wrapper.findComponent(EditorVariantList).vm.$emit('select', row.variants[1]!.id)
     await flushPromises()
     expect(guardDialog(wrapper)).toBeUndefined()
@@ -1543,11 +1543,11 @@ describe('InstructionEditorDialog — the save region in flight (rule 7)', () =>
     // The gate: the variant command parks until the test releases it —
     // the store seam CAN hold the window open honestly (the record's
     // earlier excuse was wrong; round-1 review P3-2).
-    let release!: (outcome: { ok: true }) => void
-    const gate = new Promise<{ ok: true }>((resolve) => {
+    let release!: (outcome: Awaited<ReturnType<typeof store.updateVariant>>) => void
+    const gate = new Promise<Awaited<ReturnType<typeof store.updateVariant>>>((resolve) => {
       release = resolve
     })
-    vi.spyOn(store, 'updateVariant').mockImplementationOnce(() => gate)
+    const updateSpy = vi.spyOn(store, 'updateVariant').mockImplementationOnce(() => gate)
 
     await wrapper.get('textarea').setValue('In-flight body.')
 
@@ -1557,17 +1557,74 @@ describe('InstructionEditorDialog — the save region in flight (rule 7)', () =>
     // The region rests: both action buttons and the editable surface —
     // the variant list's controls included (the row select and the
     // delete icon; T-194 wired the latter's intent, the same region).
-    expect((buttonByValue(wrapper, 'save')!.element as HTMLButtonElement).disabled).toBe(true)
-    expect((buttonByValue(wrapper, 'cancel')!.element as HTMLButtonElement).disabled).toBe(true)
-    expect(wrapper.get('textarea').attributes('disabled')).toBeDefined()
-    expect(rowButtons(wrapper)[1]!.attributes('disabled')).toBeDefined()
-    expect(
-      (wrapper.get('.ie-variant-row .cell-icon--delete').element as HTMLButtonElement).disabled,
-    ).toBe(true)
+    // SINCE T-507/D-447 the rest is the ANNOUNCED state, never the
+    // native disable: every `disabled` property stays FALSE — the
+    // focusability fact per HTML — while `aria-disabled` announces the
+    // state, the dim classes render it, and the text freeze is
+    // `readonly` (the Enter-save path keeps the focus in the field; a
+    // disabled input would drop it to body).
+    const saveEl = buttonByValue(wrapper, 'save')!.element as HTMLButtonElement
+    const cancelEl = buttonByValue(wrapper, 'cancel')!.element as HTMLButtonElement
+    expect(saveEl.disabled).toBe(false)
+    expect(cancelEl.disabled).toBe(false)
+    expect(saveEl.getAttribute('aria-disabled')).toBe('true')
+    expect(cancelEl.getAttribute('aria-disabled')).toBe('true')
+    expect(saveEl.classList.contains('btn-resting')).toBe(true)
+    expect(cancelEl.classList.contains('btn-resting')).toBe(true)
+    const textarea = wrapper.get('textarea').element as HTMLTextAreaElement
+    expect(textarea.disabled).toBe(false)
+    expect(textarea.readOnly).toBe(true)
+    expect(textarea.getAttribute('aria-disabled')).toBe('true')
+    const rowSelect = rowButtons(wrapper)[1]!
+    expect(rowSelect.attributes('disabled')).toBeUndefined()
+    expect(rowSelect.attributes('aria-disabled')).toBe('true')
     // The DELETABLE row's delete icon rests too — the main's is
-    // disabled anyway (LIB-024); only the alternative's pin bites.
+    // disabled anyway (LIB-024, the structural native); only the
+    // alternative's pin bites. The star and the Add pair carry the
+    // dim class on the same announced rest.
     const deleteIcons = wrapper.findAll('.ie-variant-row .cell-icon--delete')
-    expect((deleteIcons[1]!.element as HTMLButtonElement).disabled).toBe(true)
+    expect((deleteIcons[1]!.element as HTMLButtonElement).disabled).toBe(false)
+    expect(deleteIcons[1]!.attributes('aria-disabled')).toBe('true')
+    expect(deleteIcons[1]!.classes('cell-icon-resting')).toBe(true)
+    const starIcons = wrapper.findAll('.ie-variant-row .cell-icon--main')
+    expect(starIcons[1]!.classes('cell-icon-resting')).toBe(true)
+    for (const add of wrapper.findAll('.ie-add-row button')) {
+      expect((add.element as HTMLButtonElement).disabled).toBe(false)
+      expect(add.attributes('aria-disabled')).toBe('true')
+      expect(add.classes('btn-resting')).toBe(true)
+    }
+    // The EditorFields freeze: the focused name inputs keep
+    // focusability (readonly, announced — T-507/D-447 reading 2; the
+    // Enter-save path makes the native disable a live focus loss).
+    for (const field of wrapper.findAll('.ie-fields input')) {
+      expect((field.element as HTMLInputElement).disabled).toBe(false)
+      expect((field.element as HTMLInputElement).readOnly).toBe(true)
+      expect(field.attributes('aria-disabled')).toBe('true')
+    }
+
+    // The guards are the block the announcement cannot carry (the
+    // T-433 layer split): forced activations on every resting hand
+    // land nothing — no second write, no add, no delete ask, no
+    // close, no re-order.
+    const createSpy = vi.spyOn(store, 'createVariant')
+    buttonByValue(wrapper, 'save')!.trigger('click')
+    buttonByValue(wrapper, 'cancel')!.trigger('click')
+    await flushPromises()
+    for (const add of wrapper.findAll('.ie-add-row button')) {
+      ;(add.element as HTMLButtonElement).click()
+    }
+    starIcons[1]!.trigger('click')
+    deleteIcons[1]!.trigger('click')
+    await flushPromises()
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+    expect(createSpy).toHaveBeenCalledTimes(0)
+    expect(
+      wrapper
+        .findAll('dialog')
+        .some((dialog) => dialog.element.querySelector('h2')?.textContent === 'Delete variant'),
+    ).toBe(false)
+    expect(dialog.open).toBe(true)
+    expect(dialog.result).toBeNull()
 
     // Esc during the flight: held — the window neither closes nor
     // opens the guard.
@@ -1577,10 +1634,24 @@ describe('InstructionEditorDialog — the save region in flight (rule 7)', () =>
     expect(guardDialog(wrapper)).toBeUndefined()
     expect(dialog.open).toBe(true)
 
-    // The release completes the flow: the window closes with 'save'.
-    release({ ok: true })
-    await settleUntil(() => dialog.result !== null)
-    expect(dialog.result).toBe('save')
+    // The release REFUSES (the write's refusal keeps the window open):
+    // the settle pin — the rest LIFTS with the window standing (the
+    // announcement and the dim classes go, the property stays false,
+    // the freeze lifts). The close-on-success oracle lives in the
+    // History flow's test; this test owns the rest's lifecycle.
+    release({ ok: false, error: mockAppError('E_DB_LOCKED', 'errors.db_locked') })
+    await settleUntil(() => wrapper.find('.modal-error').exists())
+    expect(dialog.open).toBe(true)
+    expect(dialog.result).toBeNull()
+    const saveSettled = buttonByValue(wrapper, 'save')!.element as HTMLButtonElement
+    const cancelSettled = buttonByValue(wrapper, 'cancel')!.element as HTMLButtonElement
+    expect(saveSettled.disabled).toBe(false)
+    expect(cancelSettled.disabled).toBe(false)
+    expect(saveSettled.getAttribute('aria-disabled')).toBeNull()
+    expect(cancelSettled.getAttribute('aria-disabled')).toBeNull()
+    expect(saveSettled.classList.contains('btn-resting')).toBe(false)
+    expect(cancelSettled.classList.contains('btn-resting')).toBe(false)
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).readOnly).toBe(false)
     void row
   })
 })
@@ -2070,10 +2141,14 @@ describe('InstructionEditorDialog — the History flow (T-195, D-303 reading 5)'
     await buttonByValue(wrapper, 'save')!.trigger('click')
     await flushPromises()
 
-    // The affordance rests (the disabled binding)…
-    expect(historyButton(wrapper)!.attributes('disabled')).toBeDefined()
+    // The affordance rests — announced (T-507/D-447), the dim class
+    // on, no native disable…
+    expect(historyButton(wrapper)!.attributes('disabled')).toBeUndefined()
+    expect((historyButton(wrapper)!.element as HTMLButtonElement).disabled).toBe(false)
+    expect(historyButton(wrapper)!.attributes('aria-disabled')).toBe('true')
+    expect(historyButton(wrapper)!.classes('btn-resting')).toBe(true)
     // …and the intent holds: even a forced click on the resting button
-    // opens nothing.
+    // opens nothing (the onHistory guard).
     await historyButton(wrapper)!.trigger('click')
     await flushPromises()
     expect(historyDialog(wrapper)).toBeUndefined()

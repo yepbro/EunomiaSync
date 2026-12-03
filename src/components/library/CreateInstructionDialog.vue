@@ -394,6 +394,12 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<CreateInstruct
         <label class="field-label" :for="sectionSelectId">
           {{ t('library.create.sectionLabel') }}
         </label>
+        <!-- The recorded deviation (T-507/D-447 reading 3): the
+             in-flight member of this arm stays inside the native
+             disable — a send starts only from the buttons or the
+             text-input Enter path, so no focused select ever
+             transitions into the state, and a mid-save revert guard
+             would be new machinery against no reachable defect. -->
         <select
           :id="sectionSelectId"
           v-model="pickedSection"
@@ -411,6 +417,10 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<CreateInstruct
 
       <div class="ps-field">
         <label class="field-label" :for="nameId">{{ t('library.editor.nameLabel') }}</label>
+        <!-- The save-in-flight freeze (T-507/D-447): `readonly`, not a
+             native disable — the form's Enter-save path keeps the
+             focus IN this input while `saving` flips, and a disabled
+             input would drop it to body. -->
         <input
           :id="nameId"
           v-model="nameDraft"
@@ -420,7 +430,8 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<CreateInstruct
           maxlength="200"
           :aria-invalid="nameError !== null"
           :aria-describedby="nameError !== null ? nameErrorId : undefined"
-          :disabled="saving"
+          :readonly="saving"
+          :aria-disabled="saving || undefined"
         />
         <p v-if="nameError !== null" :id="nameErrorId" class="ps-error">
           {{ t(nameError.key, nameError.params) }}
@@ -432,7 +443,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<CreateInstruct
         v-model:text="textDraft"
         :placeholder="t('library.editor.placeholder')"
         :text-error="textError"
-        :field-disabled="saving"
+        :field-resting="saving"
       />
 
       <div class="modal-actions">
@@ -443,18 +454,28 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<CreateInstruct
              Cancel, Enter's implicit submission would close the
              window instead of saving (the demo's own hazard note).
              Both rest while a create is in flight (rule 7's one
-             guarded region; Esc is held by the beforeClose prop);
-             Save additionally rests until the window's own read has
-             landed successfully — the tree is unknown before it, and
-             the null send would be D-188's root arm (round-1 review
-             P2-1). -->
-        <button type="button" class="btn btn-ghost" :disabled="saving" @click="closeFromCancel">
+             guarded region; Esc is held by the beforeClose prop) —
+             the announced rest (T-507/D-447): the handlers' own
+             guards block, focusability survives. Save additionally
+             rests until the window's own read has landed successfully
+             — the tree is unknown before it, and the null send would
+             be D-188's root arm (round-1 review P2-1); THAT arm is
+             the structural disable and stays native. -->
+        <button
+          type="button"
+          class="btn btn-ghost"
+          :class="{ 'btn-resting': saving }"
+          :aria-disabled="saving || undefined"
+          @click="closeFromCancel"
+        >
           {{ t('library.create.cancel') }}
         </button>
         <button
           type="button"
           class="btn btn-primary"
-          :disabled="saving || !library.loaded || library.loadFailed"
+          :class="{ 'btn-resting': saving }"
+          :disabled="!library.loaded || library.loadFailed"
+          :aria-disabled="saving || undefined"
           @click="onSave"
         >
           {{ t('library.create.save') }}

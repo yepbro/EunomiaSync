@@ -207,6 +207,21 @@
   cursor: default;
 }
 
+/* The announced rest (T-507/D-447): the in-flight hand no longer
+   disables the star/delete natively — the resting class carries the
+   same dim for the `aria-disabled` state, with the hover tint
+   suppressed (the ps-backups resting precedent: the global
+   .cell-icon:hover would otherwise light a resting button). */
+.ie-variant-row .cell-icon.cell-icon-resting {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ie-variant-row .cell-icon.cell-icon-resting:hover {
+  color: var(--ink-muted);
+  background: transparent;
+}
+
 /* Add variant (LIB-017): a copy of the main one or empty */
 .ie-add-variant {
   flex: none;

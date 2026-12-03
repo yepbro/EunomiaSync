@@ -368,7 +368,17 @@ function openLogsFolder(): void {
          overlap. -->
     <div class="ps-field">
       <div class="set-buttons">
-        <button type="button" class="btn btn-ghost" :disabled="verifying" @click="runCheck">
+        <!-- The D-437 idiom (T-507/D-447): the run's latch rests the
+             button announced (`aria-disabled` + the dim class), never
+             a native disable — the control keeps focusability through
+             the send, `runCheck`'s own guard blocks the action. -->
+        <button
+          type="button"
+          class="btn btn-ghost"
+          :class="{ 'btn-resting': verifying }"
+          :aria-disabled="verifying || undefined"
+          @click="runCheck"
+        >
           {{ t('settings.diagnosticsRun') }}
         </button>
       </div>

@@ -276,6 +276,7 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     const more = wrapper.find('.ps-backups-more')
     expect(more.exists()).toBe(true)
     expect(more.attributes('disabled')).toBeUndefined()
+    expect(more.attributes('aria-disabled')).toBeUndefined()
     expect(more.text()).toBe('Load more')
     // The page's top is the newest pushed row — the newest window.
     expect(bodyCells(wrapper)[0]![1]).toBe(`${project.path}/NEW.md`)
@@ -461,7 +462,7 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
 
     await wrapper.find('tbody button').trigger('click')
     await settleUntil(
-      () => wrapper.findAll('tbody button')[0]!.attributes('disabled') === undefined,
+      () => wrapper.findAll('tbody button')[0]!.attributes('aria-disabled') === undefined,
     )
     // The quiet posture (D-313 reading 4): neither a success claim
     // nor a refusal — the user answered the OS dialog themselves.
@@ -469,7 +470,7 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     expect(wrapper.find('.app-error').exists()).toBe(false)
   })
 
-  it('an in-flight save rests the whole column: no second send until it settles', async () => {
+  it('an in-flight save rests the whole column: announced, still focusable, no second send', async () => {
     const project = firstActiveRow()
 
     // Layer 1, the double-click race probe (rule 7's synchronous
@@ -506,16 +507,29 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     // In flight: EVERY save button rests (D-313 reading 1 — one
     // guarded region; the real command opens a blocking OS dialog
     // per call, two concurrent exports would stack two dialogs).
+    // SINCE T-507/D-447 the rest is the ANNOUNCED state, never the
+    // native disable: the `disabled` property stays FALSE — the
+    // focusability fact per HTML (a disabled control is barred from
+    // focus, and the browser drops the focused position to body;
+    // happy-dom does not simulate the move, so the focusability
+    // oracle is the property/attribute pair where the platform
+    // defines it) — while `aria-disabled` announces the state and
+    // the dim class renders it (the T-433 pin shape).
     expect(saveSpy).toHaveBeenCalledTimes(1)
     for (const button of wrapper.findAll('tbody button')) {
-      expect(button.attributes('disabled')).toBeDefined()
+      expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      expect(button.attributes('aria-disabled')).toBe('true')
+      expect(button.classes('cell-icon-resting')).toBe(true)
     }
 
     releaseSave?.()
     await settleUntil(
-      () => wrapper.findAll('tbody button')[0]!.attributes('disabled') === undefined,
+      () => wrapper.findAll('tbody button')[0]!.attributes('aria-disabled') === undefined,
     )
-    // Settled: the column re-arms and the answer is the confirmation.
+    // Settled: the column re-arms — the announcement and the dim
+    // class gone, the property still false — and the answer is the
+    // confirmation.
+    expect(wrapper.findAll('tbody button')[0]!.classes('cell-icon-resting')).toBe(false)
     expect(wrapper.find('.ps-backups-saved').text() !== '').toBe(true)
   })
 
@@ -527,7 +541,7 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
 
     await wrapper.find('tbody button').trigger('click')
     await settleUntil(
-      () => wrapper.findAll('tbody button')[0]!.attributes('disabled') === undefined,
+      () => wrapper.findAll('tbody button')[0]!.attributes('aria-disabled') === undefined,
     )
     expect(wrapper.find('.app-error').exists()).toBe(false)
     expect(wrapper.find('.ps-backups-saved').text()).toBe('')
@@ -577,6 +591,7 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     // More remains: the button stands, enabled again.
     expect(wrapper.find('.ps-backups-more').exists()).toBe(true)
     expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.ps-backups-more').attributes('aria-disabled')).toBeUndefined()
   })
 
   it('an exactly-served world never shows the button or the notice', async () => {
@@ -651,6 +666,7 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     )
     expect(wrapper.find('.ps-backups-more').exists()).toBe(true)
     expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.ps-backups-more').attributes('aria-disabled')).toBeUndefined()
 
     // The retry: the same click succeeds, the stale error clears.
     await wrapper.find('.ps-backups-more').trigger('click')
@@ -677,7 +693,9 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     await wrapper.find('.ps-backups-more').trigger('click')
     // The fact of the failure settles the flight; a non-envelope
     // rejection presents nothing (the wiring-bug posture).
-    await settleUntil(() => wrapper.find('.ps-backups-more').attributes('disabled') === undefined)
+    await settleUntil(
+      () => wrapper.find('.ps-backups-more').attributes('aria-disabled') === undefined,
+    )
     expect(wrapper.find('.app-error').exists()).toBe(false)
     expect(wrapper.findAll('tbody tr')).toHaveLength(50)
     // The retry stands and succeeds.
@@ -688,7 +706,7 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     )
   })
 
-  it('an in-flight pager rests the button; a double-click sends once', async () => {
+  it('an in-flight pager rests the button announced; a double-click sends once', async () => {
     const project = firstActiveRow()
     growHistory(project, 106)
 
@@ -728,17 +746,24 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
     await wrapper.find('.ps-backups-more').trigger('click')
     await flushPromises()
-    // In flight: the button rests, the served view and its notice
-    // stand untouched.
-    expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeDefined()
+    // In flight: the button rests — announced, still focusable (the
+    // T-507/D-447 pin shape; the `disabled` property stays FALSE, the
+    // focusability fact) — and the served view with its notice stands
+    // untouched.
+    const resting = wrapper.find('.ps-backups-more')
+    expect((resting.element as HTMLButtonElement).disabled).toBe(false)
+    expect(resting.attributes('aria-disabled')).toBe('true')
+    expect(resting.classes('btn-resting')).toBe(true)
     expect(wrapper.findAll('tbody tr')).toHaveLength(50)
     expect(wrapper.find('.ps-backups-truncated').isVisible()).toBe(true)
 
     releasePager?.()
     await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
-    // Settled: the button re-arms and the fetched page continued the
-    // served order (the append boundary in place).
-    expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeUndefined()
+    // Settled: the rest lifted (the attribute and the class gone) and
+    // the fetched page continued the served order (the append
+    // boundary in place).
+    expect(wrapper.find('.ps-backups-more').attributes('aria-disabled')).toBeUndefined()
+    expect(wrapper.find('.ps-backups-more').classes('btn-resting')).toBe(false)
     const runs = runCells(wrapper)
     expect(runs[49]).toBe(`${project.id}-run-new-56`)
     expect(runs[50]).toBe(`${project.id}-run-new-55`)

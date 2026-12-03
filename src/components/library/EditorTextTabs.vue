@@ -50,9 +50,11 @@ const props = defineProps<{
   /** The text field's error (the dialog's live verdict / mapped
    * refusal), passed through to the field's error slot. */
   readonly textError?: FieldMessage | null
-  /** Rests the textarea while the dialog's save is in flight (the
-   * rule 7 region — the whole editable surface freezes). */
-  readonly fieldDisabled?: boolean
+  /** Freezes the textarea while the dialog's save is in flight (the
+   * rule 7 region — the whole editable surface freezes). SINCE
+   * T-507/D-447 the freeze is `readonly` (the focusability-preserving
+   * form), announced by `aria-disabled`. */
+  readonly fieldResting?: boolean
   /**
    * The text the PREVIEW renders, when it differs from the edited
    * draft (T-357, MAIN-034: the extend mode's ALG-023 composition —
@@ -184,7 +186,7 @@ watch(
       v-model:text="text"
       :placeholder="props.placeholder"
       :error="props.textError ?? null"
-      :disabled="props.fieldDisabled ?? false"
+      :readonly="props.fieldResting ?? false"
     />
   </div>
 

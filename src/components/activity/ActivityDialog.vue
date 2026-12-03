@@ -200,7 +200,8 @@ const rowViews = computed(() =>
 /** The filters match more than the page serves — the window says so
  * instead of pretending (D-302 reading 7), and the same fact carries
  * the Load-more button (D-376 reading 4): hidden once `total` fits
- * the served rows, disabled while the pager fetch is in flight. */
+ * the served rows, resting (the announced state, T-507/D-447) while
+ * the pager fetch is in flight. */
 const truncated = computed(() => paged.value && total.value > rows.value.length)
 
 /** The pager's domain: the settled filters match more than ONE page
@@ -366,12 +367,16 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
         <!-- The pager (T-427, D-376 reading 4): under the notice, the
              same truncation fact; `type="button"` on purpose — a
              submit-style button inside the dialog's method="dialog"
-             form would CLOSE the window. -->
+             form would CLOSE the window. The in-flight rest is the
+             announced state (T-507/D-447): the store's own
+             `loadingMore` guard blocks the second activation, the
+             button keeps focusability. -->
         <button
           v-if="truncated"
           type="button"
           class="btn btn-ghost act-more"
-          :disabled="loadingMore"
+          :class="{ 'btn-resting': loadingMore }"
+          :aria-disabled="loadingMore || undefined"
           @click="loadMore"
         >
           {{ t('activity.loadMore') }}

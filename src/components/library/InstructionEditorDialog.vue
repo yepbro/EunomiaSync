@@ -1000,7 +1000,8 @@ function openUnsavedGuard(origin: 'cancel' | 'close'): void {
 /**
  * The Cancel button's close flow: clean → close with 'cancel' right
  * away; dirty → the guard opens. (Rests while a save is in flight —
- * the button is disabled with the same guard.)
+ * the same guarded region, announced on the button per T-507/D-447;
+ * this handler's own guard is the block.)
  */
 function closeFromCancel(): void {
   if (saving.value) return
@@ -1108,12 +1109,20 @@ const onClose = (raw: string): void => {
              so (the battery pins it without the stylesheet). The
              selection machinery idles while the list is unmounted
              (seedDrafts returns before any draft moves). -->
+        <!-- The children's in-flight rests ride the dialog's `saving`
+             fact (the rule 7 region). The forms split per T-507/D-447:
+             the variant list's buttons and the text freeze are the
+             announced focusability-preserving state; the mode radios
+             stay natively disabled — the recorded deviation (their
+             disable has no reachable live transition: Enter in a
+             radio never saves, and the change handler carries no
+             saving guard — D-447 reading 3). -->
         <EditorVariantList
           v-if="payload.mode !== 'custom'"
           ref="variantList"
           :variants="variantRows"
           :selected-id="selectedId"
-          :disabled="saving"
+          :saving="saving"
           @select="onSelect"
           @make-main="onMakeMain"
           @delete="onDelete"
@@ -1128,7 +1137,7 @@ const onClose = (raw: string): void => {
             v-model:variant-name="variantNameDraft"
             :name-error="nameError"
             :variant-name-error="variantNameError"
-            :disabled="saving"
+            :readonly="saving"
           />
 
           <!-- The MAIN-034 mode pair (T-357): the radios mount ONLY in
@@ -1170,7 +1179,7 @@ const onClose = (raw: string): void => {
             v-model:text="textDraft"
             :placeholder="placeholder"
             :text-error="textError"
-            :field-disabled="saving"
+            :field-resting="saving"
             :preview-text="previewText"
           />
         </div>
@@ -1180,8 +1189,15 @@ const onClose = (raw: string): void => {
         <!-- The History flow (UI-003's action row; T-195): opens the
              editor's OWN HistoryDialog on the internal chain; rests
              while a save is in flight (rule 7's one guarded region,
-             the Save/Cancel shape). -->
-        <button type="button" class="btn btn-ghost" :disabled="saving" @click="onHistory">
+             the Save/Cancel shape) — announced, not natively
+             disabled (T-507/D-447). -->
+        <button
+          type="button"
+          class="btn btn-ghost"
+          :class="{ 'btn-resting': saving }"
+          :aria-disabled="saving || undefined"
+          @click="onHistory"
+        >
           {{ t('library.editor.history') }}
         </button>
         <span class="spacer"></span>
@@ -1191,12 +1207,14 @@ const onClose = (raw: string): void => {
              close-with-unsaved-changes confirmation (UI-003) needs the
              guarded flow, not a native close. Both rest while a save
              is in flight (rule 7's one guarded region; Esc is held by
-             the beforeClose prop). -->
+             the beforeClose prop) — the announced rest (T-507/D-447):
+             the handlers' own guards block, focusability survives. -->
         <button
           type="button"
           value="cancel"
           class="btn btn-ghost"
-          :disabled="saving"
+          :class="{ 'btn-resting': saving }"
+          :aria-disabled="saving || undefined"
           @click="closeFromCancel"
         >
           {{ t('library.editor.cancel') }}
@@ -1205,7 +1223,8 @@ const onClose = (raw: string): void => {
           type="button"
           value="save"
           class="btn btn-primary"
-          :disabled="saving"
+          :class="{ 'btn-resting': saving }"
+          :aria-disabled="saving || undefined"
           @click="onSave"
         >
           {{ t('library.editor.save') }}

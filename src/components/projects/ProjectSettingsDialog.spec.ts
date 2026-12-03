@@ -794,10 +794,14 @@ describe('the keyboard contract (PRJ-008 / the ARIA tabs pattern)', () => {
       await flushPromises()
       expect(dialog.open).toBe(true)
 
-      // The Cancel button is disabled under the flag — a click (even a
-      // forced one on the disabled element) resolves nothing.
+      // The Cancel button rests ANNOUNCED under the flag (T-507/D-447:
+      // `disabled` stays false — the focusability fact — while
+      // `aria-disabled` announces); the closeFromCancel guard is the
+      // block a click (even a forced one) cannot pass.
       const cancel = wrapper.find('.modal-actions button.btn-ghost')
-      expect((cancel.element as HTMLButtonElement).disabled).toBe(true)
+      expect((cancel.element as HTMLButtonElement).disabled).toBe(false)
+      expect(cancel.element.getAttribute('aria-disabled')).toBe('true')
+      expect(cancel.classes('btn-resting')).toBe(true)
       ;(cancel.element as HTMLButtonElement).click()
       await flushPromises()
       expect(dialog.open).toBe(true)
@@ -829,10 +833,14 @@ describe('the keyboard contract (PRJ-008 / the ARIA tabs pattern)', () => {
       expect(update).toHaveBeenCalledTimes(1)
       expect(dialog.open).toBe(true) // the read is still in flight
 
-      // The Save button is disabled during the read; a forced click
-      // cannot re-enter save() through the flag.
+      // The Save button rests announced during the read (T-507/D-447:
+      // the `disabled` property false, `aria-disabled` true, the dim
+      // class on); a forced click cannot re-enter save() through the
+      // flag — the guard is the block the attribute cannot carry.
       const save = wrapper.find('button.btn-primary')
-      expect((save.element as HTMLButtonElement).disabled).toBe(true)
+      expect((save.element as HTMLButtonElement).disabled).toBe(false)
+      expect(save.element.getAttribute('aria-disabled')).toBe('true')
+      expect(save.classes('btn-resting')).toBe(true)
       ;(save.element as HTMLButtonElement).click()
       await flushPromises()
       expect(update).toHaveBeenCalledTimes(1)

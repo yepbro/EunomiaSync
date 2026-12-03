@@ -87,10 +87,11 @@ const total = ref(0)
 const pagedSession = ref(false)
 /** A fetch is in flight (or not yet settled on this mount). */
 const loading = ref(true)
-/** A pager fetch is in flight (the Load-more button's disabled
- * state). Mutually exclusive with `loading` by construction: every
- * fetch starts at `supersede`, which clears BOTH flags first, and
- * then raises only its own. */
+/** A pager fetch is in flight (the Load-more button's announced
+ * resting state — T-507/D-447: the rest is `aria-disabled`, never a
+ * native disable). Mutually exclusive with `loading` by construction:
+ * every fetch starts at `supersede`, which clears BOTH flags first,
+ * and then raises only its own. */
 const loadingMore = ref(false)
 /** The read's §7.10 envelope, when the contract held; null renders
  * nothing (a non-envelope rejection is a wiring bug). */
@@ -167,7 +168,7 @@ async function fetchPage(): Promise<void> {
  * the `:key` warning surfaces). The failure posture is the mount
  * fetch's own (reading 4): the §7.10 envelope lands in the tab's
  * panel region, nothing appends, the served view and its counts stand
- * (they are the last GOOD install's), and the button — disabled only
+ * (they are the last GOOD install's), and the button — resting only
  * while the fetch is in flight — stays enabled for the retry, whose
  * first act clears the stale error.
  */
@@ -206,7 +207,7 @@ const empty = computed(() => !loading.value && !loadFailed.value && rows.value.l
  * tab says so instead of pretending (the T-213 truncation posture),
  * and the SAME fact carries the Load-more button (the D-376 adoption
  * reading 4 — the button renders exactly when the notice names a
- * truncation, and disables while the pager fetch is in flight). The
+ * truncation, and rests while the pager fetch is in flight). The
  * counts need no loading/failure guards here: they are only ever a
  * GOOD install's — the gate installs nothing on a stale or failed
  * read, so a refused mount leaves `total` at 0 (nothing served, no
@@ -300,14 +301,18 @@ async function saveCopy(row: BackupRowView): Promise<void> {
         <td>{{ row.run ?? '—' }}</td>
         <td class="ps-backup-save">
           <!-- One guarded region (D-313 reading 1): while any export
-               is in flight every save button rests; the handler's
-               own guard is the second layer (rule 7). -->
+               is in flight every save button rests — announced, not
+               natively disabled (T-507/D-447, the D-437 idiom: the
+               control keeps focusability through the send, the
+               handler's own guard blocks the action, the dim class
+               carries the look). -->
           <button
             type="button"
             class="cell-icon cell-icon--save"
+            :class="{ 'cell-icon-resting': savePending }"
             :title="saveTitle(row)"
             :aria-label="saveTitle(row)"
-            :disabled="savePending"
+            :aria-disabled="savePending || undefined"
             @click="saveCopy(row)"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -342,14 +347,16 @@ async function saveCopy(row: BackupRowView): Promise<void> {
     }}
   </p>
   <!-- The Load-more pager (T-458, the D-376 adoption reading 4): under
-       the notice, riding the SAME truncation fact; disabled while the
-       pager fetch is in flight, the label constant (the Activity
-       window's reused key — no new locale text). -->
+       the notice, riding the SAME truncation fact; resting (the
+       announced `aria-disabled` state, T-507/D-447) while the pager
+       fetch is in flight, the label constant (the Activity window's
+       reused key — no new locale text). -->
   <button
     v-if="truncated"
     type="button"
     class="btn btn-ghost ps-backups-more"
-    :disabled="loadingMore"
+    :class="{ 'btn-resting': loadingMore }"
+    :aria-disabled="loadingMore || undefined"
     @click="loadMore"
   >
     {{ t('activity.loadMore') }}

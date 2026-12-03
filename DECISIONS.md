@@ -71271,6 +71271,280 @@ files / 2818 tests) on the pre-amend tree; the last amend touches
 only this record's round-2 paragraphs (documentation — no code, no
 bindings, no tests change with it).
 
+### D-447 — T-507: the eight non-matrix zones' in-flight hands sweep to the D-437 idiom — every enumerated in-flight button keeps focusability (`aria-disabled` + the code guard, the dim class reproducing the disabled visual), the library dialogs' text freeze moves to `readonly` where the Enter-save path makes the native disable a live focus loss, native `disabled` stays structural-only, and the D-437 round-1 P2-2 census closes — 2026-12-03
+
+Problem (D-437's round-1 P2-2, TAKEN as the follow-up record this
+task closes): the non-matrix buttons carrying an in-flight latch stay
+on the native `disabled` — a live transition into the disabled state
+bars the focused control from focusability and the browser drops the
+position to `body` (the exact class D-437 closed for the matrix
+screen's family). The sweep's scope is the census's eight zones, in
+the task card's waves: the settings family, then the dialogs, then
+the others.
+
+The zone census (rule 2 — every name and hand verified against the
+sources; the card's names drifted in two places and this census is
+the correction): SettingsBackupsTab is
+`src/components/projects/SettingsBackupsTab.vue` (the card's
+"SettingsBackupsTab" — the settings-folder `SettingsBackupsSection`
+is a different, out-of-scope file). Its hands: the save column's
+buttons (`:disabled="savePending"`, the D-313 guarded region — the
+guard already lived in `saveCopy`) and the Load-more pager
+(`:disabled="loadingMore"`, the guard already in `loadMore`).
+SettingsDiagnosticsSection's verify button
+(`:disabled="verifying"`, the D-331 latch; the guard already in
+`runCheck`). The library editor family = three dialogs plus their
+child components: InstructionEditorDialog (History, Cancel, Save —
+each `:disabled="saving"`, guards already in `onHistory`/
+`closeFromCancel`/`onSave`; the child-prop arms below), HeadingDialog
+(Cancel, Save — guards already in place), CreateInstructionDialog
+(Cancel, Save — Save's arm is the combined
+`saving || !library.loaded || library.loadFailed`); the children
+carrying the same `saving` hand through props: EditorVariantList
+(the row select, the make-main star, the delete — the star and
+delete with combined structural arms `isStarBlocked`/`isDeleteDisabled`
+— and the Add copy/empty pair; the dialog's own handlers guard every
+emit), EditorFields (the two text inputs), EditorTextTabs →
+VariantTextField (the textarea). ScanDialog's committing hands: the
+Scan-again button and the Add-selected button (combined
+`selection.length === 0 || committing`); the flow's `guarded()`
+wrapper already refuses re-entry, and the dialog's emit handlers gain
+the button's own first layer (the T-433 layer split). RecoveryScreen's
+resting pair: Restore (`:disabled="!canRestore"` — a combined arm:
+`selected === null` is structural, `resting` in-flight) and Recreate
+(pure `resting`); the guards already in `askRestore`/`askRecreate`.
+AboutUpdateCard: the check button (`:disabled="checkDisabled"` —
+`checking || installing`, both in-flight arms, no structural member)
+and the install button (`:disabled="installDisabled"` — the combined
+`installing || syncInstallLocked`). ActivityDialog's Load-more
+(`:disabled="loadingMore"`, the guard already in the activity
+window's `loadMore`). ProjectSettingsDialog's pair (Cancel, Save —
+`":disabled="saving"`; the Save guard already in `save`; the Cancel
+handler had NO guard — it called `dialog.hide('cancel')` directly,
+so the sweep adds the guarded handler as part of the idiom's shape).
+
+Readings (rule 1 — the pattern rulings recorded before any code):
+
+1. **The sweep's arm is buttons — the census's class.** Every button
+   whose disable arm names an in-flight fact moves to the D-437
+   shape: `aria-disabled` announces the rest (the house's
+   absent-at-rest form, `|| undefined`), the dim class reproduces the
+   exact visual the native disable had (the `.btn:disabled` pair → a
+   global `.btn-resting` in buttons.css with the ghost/danger hover
+   effects held so a resting button cannot light — the ps-backups
+   resting-icon precedent; the `.cell-icon` pairs get per-file
+   resting rules where a disabled dim existed; the row select button
+   had NO disabled dim and gains none), and the code guard blocks the
+   activation in the handler (rule 7's whole-region posture — every
+   guard listed in the census was verified present BEFORE any binding
+   moved; the one missing handler gained its guard). Combined arms
+   split honestly: the structural member stays native `disabled`
+   (the row-8-unavailable class — the button cannot act on the
+   current facts), the in-flight member becomes the announced rest;
+   the guard keeps blocking on the whole condition.
+2. **The library dialogs' text freeze moves to `readonly` because
+   their Enter-save path makes the native disable a LIVE focus loss,
+   not a theoretical one.** All four dialogs' forms run a form-level
+   keydown that saves on Enter in a text input (`onFormKeydown` in
+   InstructionEditorDialog, HeadingDialog, CreateInstructionDialog,
+   ProjectSettingsDialog — verified): Enter keeps the focus IN the
+   input while `saving` flips, and a natively disabled input drops
+   that position to `body`. The freeze therefore becomes
+   `readonly` + `aria-disabled` (the input stays focusable, edits are
+   blocked natively, the rest announces); the textarea joins the same
+   form (VariantTextField's prop renamed `disabled` → `readonly`,
+   EditorTextTabs' `fieldDisabled` → `fieldResting`, EditorFields'
+   `disabled` → `readonly` — the names stop lying about the
+   mechanism; the dialog-side bindings updated with them). The
+   ProjectSettingsDialog's own inputs carry no `saving` hand (its
+   fields stay editable during the save — verified), so no freeze
+   moves there.
+3. **The non-button in-flight arms with no reachable live transition
+   keep native `disabled` as recorded deviations.** A transition into
+   disabled only takes a focus position when a FOCUSED control flips;
+   in these dialogs a send starts only from a button click (the
+   focus moves to the button first) or the text-input Enter path
+   (filtered to `type="text"`), so no focused radio, select or
+   checkbox ever transitions into its disabled state: the
+   EditorModeGroup radios (their `onCustomModeChange` carries no
+   `saving` guard — converting adds a guard plus a value-freeze
+   machinery against no reachable defect), the Create dialog's
+   section select (a direct `v-model` write — a mid-save revert guard
+   is new machinery), RecoveryScreen's copy radios (direct `v-model`),
+   and ScanDialog's result checkboxes (`toggleRow` unguarded). The
+   mid-flight tabbing caveat (tab stops vanishing while a send is
+   out — the categorical concern the ruling's universal half names)
+   is recorded here and in the follow-ups, not silently dropped.
+4. **AboutUpdateCard's arms split by the D-437 reading-5 shape.** The
+   check button's `checking` and `installing` members are in-flight
+   (announced; no structural member — the native disable goes
+   entirely). The install button's `installing` member is in-flight
+   (announced); its `syncInstallLocked` member is STRUCTURAL
+   dead-at-open: a sync cannot start while any dialog stands
+   (§11.3's shortcut scope excludes Run sync over dialogs — the same
+   fact D-437 reading 5 ruled for the UnsyncedChanges Run button), so
+   no focused install button can transition into it; the arm stays
+   native.
+5. **Scope lines.** The matrix family stays closed (T-433/D-437).
+   sync/store.ts and its comments stay out (D-442's record; the
+   separate card). `docs/spec.md` is T-481's frozen zone (rule 10):
+   its "disabled" wordings for these controls stay deliberate per
+   D-437 reading 4 until the freeze lifts — this entry is the record
+   that the BEHAVIOR moved ahead of the frozen text.
+
+Solution: the census's binding moves per zone (the shapes above), the
+ProjectSettingsDialog Cancel's new guarded handler
+(`closeFromCancel`: `if (saving.value) return` then the hide), the
+ScanDialog emit handlers' own first-layer guards (`onAgain`/
+`onCommit`: drop while `committing`), the three CSS resting rules,
+and the comments re-trued on the touched lines (rule 11: the
+"disabled while in flight" wordings now say the announced rest).
+
+Tests (the pins, per zone, over the real mock IPC where the
+batteries live — the T-433 pin shape): during a held send the zone's
+in-flight button reports `disabled === false` (the focusability
+oracle — the honest platform note rides from T-433: happy-dom keeps a
+focused element focused through a disable, so the real-browser focus
+move the pins guard against is observable in the property/attribute
+oracles alone), `aria-disabled === 'true'`, the dim class on; a
+second activation during the send lands nothing (the guard pin — the
+send count or the ask count); after the settle the rest lifts (the
+attribute removed, the class gone, the property still false). The
+library pins add the input half: the frozen input reports
+`readOnly === true`, `disabled === false`, `aria-disabled === 'true'`.
+The structural arms keep their native pins (the empty-selection
+Add-selected disable, the no-selection Restore disable, the
+no-heading select, the sync-locked install). Mutations (rule 4, one
+per wave): the Backups save hand, the library Save hand, the
+Recovery Recreate hand — each replants the native
+`:disabled="<flag>"` beside the kept announcement; the zone's pins
+red; byte-identical restore (cmp-verified). The Checks and Review
+records append below as they land — the entry rides the commit and
+the reviews by amend.
+
+**The mutation record** (each mutant run red, then restored
+cmp-verified byte-identical from /tmp/opencode/t-507/pristine/,
+sha256 re-checked): SM1 the Backups save button's native
+`:disabled="savePending"` replanted → exactly 1 red — the held-save
+test's focusability oracle (`el.disabled` false). SM2 the Heading
+Save button's native `:disabled="saving"` replanted → exactly 1 red
+— the latch test's focusability oracle. SM3 the Recreate button's
+native `:disabled="resting"` replanted → 2 reds — the resting test's
+focusability oracle and the re-read latch test's
+`disabled`-absence/announcement pins.
+
+CHECKS on the landed tree, real exit codes: pnpm lint 0 (the 3
+pre-existing vue/require-default-prop warnings in MatrixCell.vue,
+not this diff); pnpm format:check 0; pnpm typecheck 0; pnpm test 0
+(101 files / 2814 tests — the round-1 and round-2 fixes added pins;
+the pre-amend claims below named the counts of their day: 2811 at the
+first landing, 2812 after round 1).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 1×P1, 5×P2, 3×P3; the reviewer verified the scope — clean tree,
+HEAD the single commit — re-ran the checks read-only (all exit 0,
+101/2811), reproduced SM3 (2 reds) with a byte-identical restore, and
+re-verified the census, the guards and the Enter-save reasoning
+against the sources; report .opencode/reviews/t507-r1.md).
+DISPOSITIONS:
+
+- P1-1 TAKEN — the ActivityDialog zone's in-flight pin lacked the dim
+  class and the guard oracle: the mid-flight block now asserts the
+  `btn-resting` class (and its absence after the settle), and a
+  same-turn double-click race probe pins the guard (two dispatchEvent
+  clicks, the mount read + ONE pager send).
+- P2-2 TAKEN — the dim class was unpinned in three zones: the
+  Heading and Create Save/Cancel pins and the region test's
+  star/delete/Add assertions now carry the class oracles.
+- P2-3 TAKEN — the EditorFields freeze was unpinned: the region test
+  asserts both name inputs (`disabled` false, `readOnly` true,
+  `aria-disabled` 'true').
+- P2-4 TAKEN — guard pins were missing for several hands: the region
+  test's forced-activation block (Save/Cancel/Add/star/delete land
+  nothing — one write, no add, no delete ask, no close), the Recovery
+  re-read test's forced pair clicks (no second confirmation), the
+  About check flight's second click (the send count stands) and the
+  held-install test's second click (handshake + one confirmed call,
+  no more).
+- P2-5 TAKEN — three stale "disabled" comments re-trued (the
+  ScanDialog `committing` prop doc, the useScanFlow interface doc,
+  the useActivityWindow `loadingMore` doc — rule 11's own breadth).
+- P2-6 TAKEN AS THE RECORDED FOLLOW-UP — the Restore button's
+  structural arm (the empty selection) can come true mid-region: the
+  refused restore's re-read clears the vanished copy's selection
+  while BaseModal has returned the focus to the Restore button, so a
+  focused Restore can flip into the native disable. The ruling's
+  posture is D-437 reading 5's own (P3-3's empty-dirty precedent):
+  the arm stays structural, the live transition is the recorded
+  follow-up, not silently dropped.
+- P3-7 DECLINED — the row select announces without a dim: the
+  deliberate visual delta is already the record's (D-447 reading 1:
+  the select kept no disabled dim — its `appearance: none` shape with
+  explicit colors rendered a disabled state visually identical to
+  enabled, so there is no lost look to reproduce; the announcement is
+  the honest full surface). Recorded here as the disposition.
+- P3-8 TAKEN — the readonly freeze gains the visual: a form.css rule
+  dims the frozen `.ps-input[readonly]`/`.edit-text[readonly]` (the
+  house dim — the look the native disable had, focusability kept;
+  only the editor dialogs' freeze uses readonly today).
+- P3-9 TAKEN — the resting star/delete gain the hover suppression
+  (the ps-backups resting precedent): the global `.cell-icon:hover`
+  would otherwise light a resting icon.
+
+The two verification mutations on the NEW pins (rule 4; each
+temp-edited, red, byte-identical restore): VM1 the ActivityDialog
+`:class="{ 'btn-resting': loadingMore }"` binding dropped → exactly 1
+red — the mid-flight class pin. VM2 the ScanDialog `onCommit` guard
+dropped → exactly 1 red — the first-layer forced-click pin.
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash,
+ACCEPT WITH FIXES — 0×P0, 0×P1, 2×P2, 2×P3; the reviewer verified the
+scope — clean tree, HEAD the single amended commit above 7ff65e0 —
+re-ran the checks read-only (all exit 0, 101/2812 at its day),
+reproduced VM2's shape on `onAgain` (1 red at the first-layer pin,
+byte-identical restore), audited every round-1 disposition against
+the amended tree and the tests for weakening — none found; report
+.opencode/reviews/t507-r2.md). DISPOSITIONS:
+
+- P2-1 TAKEN — guard pins were missing on three announced hands: the
+  Heading latch test forces a Cancel click during the held flight
+  (the send count stands, the window stands) and the Create held test
+  forces Save and Cancel clicks (a re-send would land the test's own
+  counter; the window stands, the result null).
+- P2-2 TAKEN — the settle pin (the rest lifts) was absent in most
+  zones. Added where the surface survives the settle: the region
+  test's release is now a REFUSAL (the close-on-success oracle lives
+  in the History flow's test) with the full lift assertion set
+  (buttons/textarea, property/attribute/class); new refused-settle
+  tests for Heading and Create (the gate rejects the envelope on
+  release; the window stands, the freeze lifts); the ScanDialog busy
+  test folds the flag down through `setProps` and asserts the lift;
+  the Recovery re-read test asserts the recreate's lift after the
+  settle. The three remaining hands are recorded UNREACHABLE for the
+  pin, honestly: the ProjectSettings pair and the useScanFlow busy
+  hand settle into the window CLOSING (the lifted element is
+  unmounted at the settle; the flag drop itself is pinned), and the
+  About held-install flight never settles in the held shape (the test
+  unmounts mid-flight). The lift is pinned in 8 of 8 zones once the
+  unreachable forms are counted by their own oracles (the window
+  closes = the rest's subject is gone; the flag pin rides the flow).
+- P3-3 TAKEN — three incomplete mid-flight pins completed: the region
+  test's Cancel class, the History hand's `disabled === false`, the
+  ProjectSettings Save class.
+- P3-4 TAKEN — the landed record's test count was stale (2811/2812 at
+  the review days); this entry now names the final amended-tree count
+  (2814) and keeps the day's counts marked as such; the commit
+  message names 2814.
+
+No third round per the house rule. Final state: ONE commit (the
+round-1 and round-2 fixes and both review records folded in by
+amend), the check chain re-run exit 0 on the final tree (the counts
+above and in the commit body). The cycle is complete: ONE commit,
+TWO review rounds on two different models, every finding
+dispositioned (round 1: nine dispositions — eight TAKEN, one as the
+recorded follow-up, one declined with rationale; round 2: four
+TAKEN), no open findings. (T-507, D-447 — the record is closed.)
+
 ### D-448 — T-509: the kill battery's three sibling epilogues pin the stamp's hash half through `frozen_fingerprint` — the `.0`-only posture D-429 parked is closed — 2026-12-03
 
 Problem: D-429's round-2 disposition pinned the sixth row's own

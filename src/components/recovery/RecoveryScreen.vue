@@ -312,6 +312,10 @@ async function runConfirmed(action: 'restore' | 'recreate'): Promise<void> {
       <p v-else-if="copies.length === 0" class="recovery-empty">{{ t('recovery.empty') }}</p>
       <fieldset v-else class="recovery-copies-list">
         <legend class="visually-hidden">{{ t('recovery.copiesLegend') }}</legend>
+        <!-- The copy radios keep their native disable under the rest
+             latch (the recorded deviation, T-507/D-447 reading 3): a
+             send starts only from the destructive pair's clicks, so
+             no focused radio ever transitions into the state. -->
         <label v-for="copy in copies" :key="copy.name" class="recovery-copy">
           <input
             v-model="selected"
@@ -345,10 +349,30 @@ async function runConfirmed(action: 'restore' | 'recreate'): Promise<void> {
       </div>
 
       <div class="recovery-actions">
-        <button type="button" class="btn btn-primary" :disabled="!canRestore" @click="askRestore">
+        <!-- The pair rests while a send is out (the T-173 latch
+             posture, rule 7) — announced, not natively disabled
+             (T-507/D-447, the D-437 idiom): the handlers' own guards
+             block, focusability survives. The arms split honestly:
+             the empty selection is the STRUCTURAL disable (the row-8
+             unavailable class) and stays native; the rest is the
+             announced state. -->
+        <button
+          type="button"
+          class="btn btn-primary"
+          :class="{ 'btn-resting': resting }"
+          :disabled="selected === null"
+          :aria-disabled="resting || undefined"
+          @click="askRestore"
+        >
           {{ t('recovery.restore') }}
         </button>
-        <button type="button" class="btn btn-ghost" :disabled="resting" @click="askRecreate">
+        <button
+          type="button"
+          class="btn btn-ghost"
+          :class="{ 'btn-resting': resting }"
+          :aria-disabled="resting || undefined"
+          @click="askRecreate"
+        >
           {{ t('recovery.recreate') }}
         </button>
       </div>

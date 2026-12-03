@@ -59,8 +59,12 @@ const props = defineProps<{
   readonly selectedId: string
   /** Rests the rows' controls while the dialog's save is in flight
    * (the rule 7 region: a click here would re-key the drafts under a
-   * write, and a make-main fold could order against it). */
-  readonly disabled?: boolean
+   * write, and a make-main fold could order against it). SINCE
+   * T-507/D-447 the rest is the ANNOUNCED state — the controls keep
+   * focusability (`aria-disabled`), the dialog's own emit guards
+   * block the action; only the STRUCTURAL star/delete arms stay
+   * natively disabled. */
+  readonly saving?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -146,13 +150,17 @@ defineExpose({ focusRow })
     <span :id="listLabelId" class="field-label">{{ t('library.editor.variantsLabel') }}</span>
     <div ref="listEl" class="ie-variant-list" :aria-labelledby="listLabelId">
       <div v-for="row in variants" :key="row.id" class="ie-variant-row">
+        <!-- The row select (T-507/D-447): the in-flight rest is the
+             announced state, never a native disable — the select kept
+             no disabled dim before, so no class rides the rest; the
+             dialog's onSelect guard blocks the activation. -->
         <button
           type="button"
           :data-variant-id="row.id"
           :class="row.isEmpty ? 'ie-variant-item ie-variant-empty' : 'ie-variant-item'"
           :aria-pressed="row.id === props.selectedId"
           :title="row.isEmpty ? t('library.editor.variantEmptyTitle') : row.name"
-          :disabled="props.disabled ?? false"
+          :aria-disabled="props.saving || undefined"
           @click="emit('select', row.id)"
         >
           <span v-if="row.isEmpty" class="empty-mark" aria-hidden="true"></span>
@@ -167,12 +175,18 @@ defineExpose({ focusRow })
             t('library.editor.variantEmptyMark')
           }}</span>
         </button>
+        <!-- The star and delete split their arms honestly (T-507/D-447):
+             the STRUCTURAL block (LIB-036's star gate, LIB-024's main
+             delete) stays the native disable with its hint copy, the
+             in-flight rest is the announced state with the dim class. -->
         <button
           type="button"
           class="cell-icon cell-icon--main"
-          :disabled="(props.disabled ?? false) || isStarBlocked(row)"
+          :class="{ 'cell-icon-resting': props.saving }"
+          :disabled="isStarBlocked(row)"
           :title="starTitle(row)"
           :aria-label="starTitle(row)"
+          :aria-disabled="props.saving || undefined"
           @click="emit('makeMain', row.id)"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -184,9 +198,11 @@ defineExpose({ focusRow })
         <button
           type="button"
           class="cell-icon cell-icon--delete"
-          :disabled="(props.disabled ?? false) || isDeleteDisabled(row)"
+          :class="{ 'cell-icon-resting': props.saving }"
+          :disabled="isDeleteDisabled(row)"
           :title="deleteTitle(row)"
           :aria-label="deleteLabel(row)"
+          :aria-disabled="props.saving || undefined"
           @click="emit('delete', row.id)"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -203,8 +219,9 @@ defineExpose({ focusRow })
         <button
           type="button"
           class="btn btn-ghost"
+          :class="{ 'btn-resting': props.saving }"
           :title="t('library.editor.addCopyTitle')"
-          :disabled="props.disabled ?? false"
+          :aria-disabled="props.saving || undefined"
           @click="emit('add', 'copy_main')"
         >
           {{ t('library.editor.addCopy') }}
@@ -212,8 +229,9 @@ defineExpose({ focusRow })
         <button
           type="button"
           class="btn btn-ghost"
+          :class="{ 'btn-resting': props.saving }"
           :title="t('library.editor.addEmptyTitle')"
-          :disabled="props.disabled ?? false"
+          :aria-disabled="props.saving || undefined"
           @click="emit('add', 'empty')"
         >
           {{ t('library.editor.addEmpty') }}

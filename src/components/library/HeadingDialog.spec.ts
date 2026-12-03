@@ -477,13 +477,35 @@ describe('HeadingDialog — the rename arm sends heading_update over the REAL mo
     await flushPromises()
 
     // In flight: the second click must not re-send; the region rests
-    // (the fields and the buttons read disabled — rule 7's one
-    // guarded region).
+    // (rule 7's one guarded region). SINCE T-507/D-447 the rest is
+    // the ANNOUNCED state, never the native disable: the input is
+    // `readonly` (its focusability survives the Enter-save flip —
+    // the reason the freeze moved), the buttons report
+    // `aria-disabled` with the `disabled` property false — the
+    // focusability fact per HTML (happy-dom does not simulate the
+    // browser's focus drop, so the property/attribute pair is the
+    // oracle where the platform defines it).
     ;(save.element as HTMLButtonElement).click()
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(1)
-    expect(nameInput(wrapper).attributes('disabled')).toBeDefined()
-    expect(save.element.getAttribute('disabled')).not.toBeNull()
+    const name = nameInput(wrapper).element as HTMLInputElement
+    expect(name.disabled).toBe(false)
+    expect(name.readOnly).toBe(true)
+    expect(nameInput(wrapper).attributes('aria-disabled')).toBe('true')
+    expect((save.element as HTMLButtonElement).disabled).toBe(false)
+    expect(save.element.getAttribute('aria-disabled')).toBe('true')
+    expect(save.classes('btn-resting')).toBe(true)
+    const cancelButton = buttonByText(wrapper, 'Cancel')!
+    expect(cancelButton.classes('btn-resting')).toBe(true)
+    expect((cancelButton.element as HTMLButtonElement).disabled).toBe(false)
+    expect(cancelButton.element.getAttribute('aria-disabled')).toBe('true')
+    // The guard pin: a forced Cancel during the held flight closes
+    // nothing (the closeFromCancel guard is the block the
+    // announcement cannot carry).
+    cancelButton.element.click()
+    await flushPromises()
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('h2').exists()).toBe(true)
 
     // The release lands the send's outcome; the window closes with
     // 'save' exactly once.
@@ -492,5 +514,37 @@ describe('HeadingDialog — the rename arm sends heading_update over the REAL mo
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(1)
     expect(wrapper.find('h2').exists()).toBe(false)
+  })
+
+  it('a refused save lifts the rest with the window standing (the settle pin)', async () => {
+    // The close-on-success arm's window is GONE at settle, so the
+    // rest's lift is observable only over a refusal: the gate rejects
+    // the envelope on release, the refusal renders and the window
+    // stands — the announcement and the dim class gone, the property
+    // false, the freeze lifted.
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(ipc.commands, 'headingCreate').mockImplementation(() =>
+      gate.then(() => {
+        throw mockAppError('E_DB_LOCKED', 'errors.db_locked')
+      }),
+    )
+    const { wrapper } = await openHeading({ mode: 'add', level: 2, parentId: null })
+    await nameInput(wrapper).setValue('Refused')
+    const save = buttonByText(wrapper, 'Save')!
+    ;(save.element as HTMLButtonElement).click()
+    await flushPromises()
+    release()
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('h2').exists()).toBe(true)
+    expect((save.element as HTMLButtonElement).disabled).toBe(false)
+    expect(save.element.getAttribute('aria-disabled')).toBeNull()
+    expect(save.classes('btn-resting')).toBe(false)
+    const name = nameInput(wrapper).element as HTMLInputElement
+    expect(name.readOnly).toBe(false)
+    expect(name.getAttribute('aria-disabled')).toBeNull()
   })
 })

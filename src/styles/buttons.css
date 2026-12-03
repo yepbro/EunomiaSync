@@ -68,3 +68,23 @@
 .btn-danger:disabled:hover {
   filter: none;
 }
+
+/* The in-flight rest (T-507/D-447, the D-437 idiom): the announced
+   `aria-disabled` state's visual for a button the native disable no
+   longer holds — the same dim as the .btn:disabled pair, the hover
+   effects held so a resting button cannot light (the ps-backups
+   resting-icon precedent), the cursor not promising action. The
+   control stays focusable; the class carries the LOOK only. */
+.btn.btn-resting {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn-ghost.btn-resting:hover {
+  color: var(--ink-muted);
+  border-color: var(--line);
+}
+
+.btn-danger.btn-resting:hover {
+  filter: none;
+}

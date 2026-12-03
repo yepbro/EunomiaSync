@@ -58,9 +58,11 @@ const props = defineProps<{
    * refusal); null/absent renders nothing — the slot paragraph stays
    * out of the layout and contributes no flex gap. */
   readonly error?: FieldMessage | null
-  /** Rests the textarea (the dialog's save in flight — the rule 7
-   * region freezes the whole editable surface). */
-  readonly disabled?: boolean
+  /** Freezes the textarea (the dialog's save in flight — the rule 7
+   * region freezes the whole editable surface). SINCE T-507/D-447 the
+   * freeze is `readonly` — the focused textarea keeps focusability —
+   * announced by `aria-disabled`. */
+  readonly readonly?: boolean
 }>()
 
 const { t, n } = useI18n()
@@ -105,7 +107,8 @@ const error = computed(() => props.error ?? null)
     :aria-label="t('library.editor.textLabel')"
     :aria-describedby="describedBy"
     :aria-invalid="overLimit || error !== null || undefined"
-    :disabled="props.disabled ?? false"
+    :readonly="props.readonly ?? false"
+    :aria-disabled="props.readonly || undefined"
     :placeholder="props.placeholder"
     :value="text"
     @input="onInput"

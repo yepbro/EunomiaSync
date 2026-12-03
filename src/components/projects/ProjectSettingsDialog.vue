@@ -55,8 +55,9 @@
 //   column header right away" is the UI re-reading `projects_list`,
 //   not a watch fact — and the window closes with 'save'. A failed
 //   read keeps the store's last-good posture (never this window's
-//   error). The save's `saving` flag rests the button (rule 7's cheap
-//   guard against a double send).
+//   error). The save's `saving` flag rests the buttons announced
+//   (rule 7's cheap guard against a double send; the announced
+//   `aria-disabled` rest per T-507/D-447 — no native disable).
 //
 // - OUT OF THIS CARD'S SCOPE, deliberately: the Archive button stays
 //   inert — T-165 landed the archive DIALOG, the consumer card that
@@ -216,8 +217,20 @@ const schemeValue = computed<SchemeFieldsValue>({
  * Cleared by the next save attempt (the Archived window's posture). */
 const saveError = ref<AppErrorWire | null>(null)
 
-/** A save is in flight — the Save button rests (no double send). */
+/** A save is in flight — the Save and Cancel buttons rest announced
+ * (T-507/D-447: no native disable, focusability survives the flip). */
 const saving = ref(false)
+
+/**
+ * The Cancel button's close path (T-507/D-447): the button rests
+ * announced while a save is out — the control keeps focusability, so
+ * THIS handler is the block the `aria-disabled` attribute cannot
+ * carry (rule 7's one guarded region; the attribute only announces).
+ */
+function closeFromCancel(): void {
+  if (saving.value) return
+  props.dialog.hide('cancel')
+}
 
 /**
  * Saves the whole modal as one `project_update` patch. An invalid
@@ -384,16 +397,26 @@ const onClose = (raw: string): void => {
              save-flow note. Cancel also rests while a save is in
              flight (the whole save region is one guarded region, rule
              7; Esc is held by the beforeClose prop), so the window
-             cannot resolve 'cancel' under a write. -->
+             cannot resolve 'cancel' under a write — the announced
+             rest (T-507/D-447, the D-437 idiom): the handlers' own
+             guards block, the focusable element is the same element
+             before, during and after the send. -->
         <button
           type="button"
           class="btn btn-ghost"
-          :disabled="saving"
-          @click="props.dialog.hide('cancel')"
+          :class="{ 'btn-resting': saving }"
+          :aria-disabled="saving || undefined"
+          @click="closeFromCancel"
         >
           {{ t('projects.settings.cancel') }}
         </button>
-        <button type="button" class="btn btn-primary" :disabled="saving" @click="save">
+        <button
+          type="button"
+          class="btn btn-primary"
+          :class="{ 'btn-resting': saving }"
+          :aria-disabled="saving || undefined"
+          @click="save"
+        >
           {{ t('projects.settings.save') }}
         </button>
       </div>

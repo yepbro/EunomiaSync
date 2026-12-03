@@ -193,3 +193,14 @@
   min-inline-size: 0;
   cursor: pointer;
 }
+
+/* The save-in-flight freeze (T-507/D-447): the dialogs' text fields
+   freeze `readonly` (the focusability-preserving form — the Enter-save
+   path keeps the focus in the field), announced by `aria-disabled`;
+   this rule carries the LOOK the native disable had — the house dim.
+   Only the editor dialogs' freeze uses readonly today. */
+.ps-input[readonly],
+.edit-text[readonly] {
+  opacity: 0.45;
+  cursor: default;
+}

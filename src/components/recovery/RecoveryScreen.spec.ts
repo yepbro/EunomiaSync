@@ -244,16 +244,24 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
     try {
       const wrapper = mountScreen()
       await settleUntil(
-        () =>
-          findButton(wrapper, 'Start with empty database')?.attributes('disabled') === undefined,
+        () => findButton(wrapper, 'Start with empty database') !== undefined,
         'the actions render',
       )
       await findButton(wrapper, 'Start with empty database')?.trigger('click')
       await openDialog(wrapper).find('button[value="confirm"]').trigger('click')
-      // The send is in flight: both destructive buttons (and the
-      // radios) rest.
-      expect(findButton(wrapper, 'Start with empty database')?.attributes('disabled')).toBeDefined()
-      expect(findButton(wrapper, 'Restore the selected copy')?.attributes('disabled')).toBeDefined()
+      // The send is in flight: the recreate rests ANNOUNCED (T-507/
+      // D-447 — `disabled` stays false, the focusability fact;
+      // `aria-disabled` announces, the dim class renders). The
+      // restore keeps its STRUCTURAL disable too (nothing is selected
+      // in this world) beside the announcement.
+      const recreate = findButton(wrapper, 'Start with empty database')
+      const restore = findButton(wrapper, 'Restore the selected copy')
+      expect((recreate?.element as HTMLButtonElement).disabled).toBe(false)
+      expect((restore?.element as HTMLButtonElement).disabled).toBe(true)
+      expect(recreate?.attributes('aria-disabled')).toBe('true')
+      expect(restore?.attributes('aria-disabled')).toBe('true')
+      expect(recreate?.classes('btn-resting')).toBe(true)
+      expect(restore?.classes('btn-resting')).toBe(true)
       expect(wrapper.find('input[name="recovery-copy"]').attributes('disabled')).toBeDefined()
       release()
       await settleUntil(() => (wrapper.emitted('recovered')?.length ?? 0) === 1, 'the settle')
@@ -409,11 +417,38 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
       await openDialog(wrapper).find('button[value="confirm"]').trigger('click')
       await flushPromises()
       // The re-read window: the latch holds — the destructive pair
-      // cannot re-arm against the doomed selection.
-      expect(findButton(wrapper, 'Restore the selected copy')?.attributes('disabled')).toBeDefined()
-      expect(findButton(wrapper, 'Start with empty database')?.attributes('disabled')).toBeDefined()
+      // rests ANNOUNCED through it (T-507/D-447; the restore keeps
+      // focusability here: its selection stands) and cannot re-arm
+      // against the doomed selection (the guards).
+      expect(
+        findButton(wrapper, 'Restore the selected copy')?.attributes('disabled'),
+      ).toBeUndefined()
+      expect(findButton(wrapper, 'Restore the selected copy')?.attributes('aria-disabled')).toBe(
+        'true',
+      )
+      expect(
+        findButton(wrapper, 'Start with empty database')?.attributes('disabled'),
+      ).toBeUndefined()
+      expect(findButton(wrapper, 'Start with empty database')?.attributes('aria-disabled')).toBe(
+        'true',
+      )
+      // The guards are the block the announcement cannot carry: forced
+      // activations on the resting pair land nothing — no second
+      // confirmation can open over the held send.
+      findButton(wrapper, 'Restore the selected copy')?.trigger('click')
+      findButton(wrapper, 'Start with empty database')?.trigger('click')
+      await flushPromises()
+      expect(openDialog(wrapper).exists()).toBe(false)
       release()
       await settleUntil(() => copyRows(wrapper).length === served.length - 1, 'the re-read settles')
+      // The settle pin: the latch dropped — the rest LIFTED (the
+      // announcement and the dim class gone, the property still false
+      // on the recreate; the restore's fresh empty selection carries
+      // its structural disable honestly).
+      const recreateSettled = findButton(wrapper, 'Start with empty database')
+      expect(recreateSettled?.attributes('aria-disabled')).toBeUndefined()
+      expect(recreateSettled?.classes('btn-resting')).toBe(false)
+      expect((recreateSettled?.element as HTMLButtonElement).disabled).toBe(false)
       // The latch dropped: the vanished copy's selection cleared and a
       // fresh pick arms the restore again.
       expect(wrapper.find('input[name="recovery-copy"]:checked').exists()).toBe(false)

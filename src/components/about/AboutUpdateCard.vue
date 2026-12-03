@@ -67,10 +67,10 @@ export function resetSessionInstallFact(): void {
 //   (T-155 — the frontend's single owner of the is_running fact), with
 //   a fresh `load()` on mount (a stale warm store must not disable an
 //   honest state). The backend's E_SYNC_RUNNING gate remains the
-//   authority; the disabled button and the demo's hint line are the
-//   honest UI over it. No run can START while About is open (every
-//   entry is gated under a modal, D-288), so the read-on-open fact
-//   stays live for the card's session.
+//   authority; the structural sync-locked disable and the demo's hint
+//   line are the honest UI over it. No run can START while About is
+//   open (every entry is gated under a modal, D-288), so the
+//   read-on-open fact stays live for the card's session.
 // - Closing About tears the card down (BaseModal's mount-on-demand);
 //   `onBeforeUnmount` calls `updateCancel()` when a check may be live —
 //   the card's own flow in flight, or the mount read answered
@@ -221,20 +221,28 @@ const changes = computed<readonly string[]>(() => {
   return shown.value.notes.split('\n').filter((line) => line.trim() !== '')
 })
 
-/** The check button: disabled while any wire work is in flight; the
- * label flips the demo's "Checking…" way (app.js ~4959–4962). */
+/** The check button's rest: ANY wire work in flight (its own check,
+ * or the confirmed install) holds the button announced — T-507/D-447:
+ * `aria-disabled` + the dim class, no native disable, the guard in
+ * `checkNow` blocks; the label flips the demo's "Checking…" way
+ * (app.js ~4959–4962). */
 const checkDisabled = computed(() => phase.value === 'checking' || installing.value)
 
 /**
  * The sync gate's UI half (UPD-003, the AC): the install button rests
  * while a sync holds the SYS-004 flag — the store's fact, refreshed by
  * the mount's own read. The backend's E_SYNC_RUNNING gate is the
- * authority; this is its honest surface.
+ * authority; this is its honest surface. STRUCTURAL dead-at-open
+ * (T-507/D-447 reading 4): no run can START while About stands (every
+ * entry is gated under a modal, D-288), so a focused install button
+ * can never transition into this state — the arm stays the native
+ * disable.
  */
 const syncInstallLocked = computed(() => sync.isRunning)
 
-/** The install button: the sync gate plus the flight latch (a
- * double-click cannot re-send while the confirmed call runs). */
+/** The install button's in-flight rest (the flight latch — a
+ * double-click cannot re-send while the confirmed call runs); the
+ * announced arm over the structural sync gate above (T-507/D-447). */
 const installDisabled = computed(() => installing.value || syncInstallLocked.value)
 
 /**
@@ -546,7 +554,17 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="about-update">
-    <button type="button" class="btn btn-primary" :disabled="checkDisabled" @click="checkNow()">
+    <!-- The check button's rest is the ANNOUNCED state (T-507/D-447,
+         the D-437 idiom): the guard in checkNow blocks, the control
+         keeps focusability through the wire work, the dim class
+         carries the look. -->
+    <button
+      type="button"
+      class="btn btn-primary"
+      :class="{ 'btn-resting': checkDisabled }"
+      :aria-disabled="checkDisabled || undefined"
+      @click="checkNow()"
+    >
       {{
         checkDisabled && phase === 'checking' ? t('about.checkingLabel') : t('about.checkUpdates')
       }}
@@ -593,10 +611,16 @@ onBeforeUnmount(() => {
           <li v-for="(line, index) in changes" :key="index">{{ line }}</li>
         </ul>
         <div class="about-install">
+          <!-- The arms split honestly (T-507/D-447 reading 4): the
+               sync gate is the STRUCTURAL disable (dead at open — a
+               run cannot start while About stands) and stays native;
+               the install flight is the announced rest. -->
           <button
             type="button"
             class="btn btn-primary"
-            :disabled="installDisabled"
+            :class="{ 'btn-resting': installing }"
+            :disabled="syncInstallLocked"
+            :aria-disabled="installing || undefined"
             @click="startInstall()"
           >
             {{ installing ? t('about.installingButton') : t('about.installConfirm') }}

@@ -238,17 +238,42 @@ describe('AboutUpdateCard check flow (UPD-001: the button re-asks the feed)', ()
     expect(wrapper.emitted('error')).toBeUndefined()
   })
 
-  it('the check flight disables the button and flips its label', async () => {
+  it('the check flight rests the button announced and flips its label', async () => {
+    // The gate: the check parks until released — the rest is held
+    // observable, and the guard pin has its window.
+    let release!: (value: Awaited<ReturnType<typeof ipc.commands.updateCheck>>) => void
+    const gate = new Promise<Awaited<ReturnType<typeof ipc.commands.updateCheck>>>((resolve) => {
+      release = resolve
+    })
+    const checkSpy = vi.spyOn(ipc.commands, 'updateCheck').mockReturnValueOnce(gate)
     const wrapper = mountWindow()
     await settleUntil(() => liveAreaOf(wrapper).includes('latest version'))
     click(wrapper, '.about-update > button')
     // One microtask tick renders the flight while the check's
     // one-yield window keeps the promise pending (the demo's own flip,
-    // app.js ~4959–4962).
+    // app.js ~4959–4962). SINCE T-507/D-447 the rest is the ANNOUNCED
+    // state, never the native disable: the `disabled` property stays
+    // FALSE — the focusability fact per HTML (a disabled control is
+    // barred from focus; happy-dom does not simulate the move, so the
+    // property/attribute pair is the oracle) — while `aria-disabled`
+    // announces the state and the dim class renders it (the T-433
+    // pin shape; replanting the native :disabled reddens this).
     await nextTick()
-    expect(checkButtonOf(wrapper).disabled).toBe(true)
+    expect(checkButtonOf(wrapper).disabled).toBe(false)
+    expect(checkButtonOf(wrapper).getAttribute('aria-disabled')).toBe('true')
+    expect(checkButtonOf(wrapper).classList.contains('btn-resting')).toBe(true)
     expect(checkButtonOf(wrapper).textContent?.trim()).toBe('Checking…')
-    await settleUntil(() => !checkButtonOf(wrapper).disabled)
+    // The guard pin: a forced second click during the held flight
+    // sends nothing (the checkDisabled guard is the block the
+    // announcement cannot carry).
+    checkButtonOf(wrapper).click()
+    await nextTick()
+    expect(checkSpy).toHaveBeenCalledTimes(1)
+    release({ outcome: 'cancelled' })
+    await flushPromises()
+    expect(checkSpy).toHaveBeenCalledTimes(1)
+    await settleUntil(() => checkButtonOf(wrapper).getAttribute('aria-disabled') === null)
+    expect(checkButtonOf(wrapper).classList.contains('btn-resting')).toBe(false)
     expect(checkButtonOf(wrapper).textContent?.trim()).toBe('Check for updates')
   })
 
@@ -259,7 +284,7 @@ describe('AboutUpdateCard check flow (UPD-001: the button re-asks the feed)', ()
     // The cancel lands inside the mock's one-yield window (D-254: the
     // protocol state — never an error, never a false verdict).
     await ipc.commands.updateCancel()
-    await settleUntil(() => !checkButtonOf(wrapper).disabled)
+    await settleUntil(() => checkButtonOf(wrapper).getAttribute('aria-disabled') === null)
     expect(errorRegionOf(wrapper).exists()).toBe(false)
     expect(wrapper.emitted('error')).toBeUndefined()
     // The at-rest state stands: the startup verdict, not a fake result.
@@ -636,11 +661,13 @@ describe('AboutUpdateCard close-calls-cancel (UPD-001, D-254)', () => {
     // previous shape unmounted before the pre-flush watcher fired, so
     // no install was ever running): the spy answers the unconfirmed
     // handshake normally and holds the confirmed call.
-    vi.spyOn(ipc.commands, 'updateInstall').mockImplementation((confirmed: boolean | null) =>
-      confirmed === true
-        ? new Promise<UpdateInstallOutcomeWire>(() => {}) // held in flight
-        : Promise.resolve({ outcome: 'needsConfirmation' }),
-    )
+    const installSpy = vi
+      .spyOn(ipc.commands, 'updateInstall')
+      .mockImplementation((confirmed: boolean | null) =>
+        confirmed === true
+          ? new Promise<UpdateInstallOutcomeWire>(() => {}) // held in flight
+          : Promise.resolve({ outcome: 'needsConfirmation' }),
+      )
     const wrapper = mountWindow()
     await settleUntil(() => liveAreaOf(wrapper).includes('Update available'))
     click(wrapper, '.about-install button')
@@ -653,6 +680,19 @@ describe('AboutUpdateCard close-calls-cancel (UPD-001, D-254)', () => {
     // keeps it there).
     await flushPromises()
     await settleUntil(() => (installButtonOf(wrapper).textContent ?? '').includes('Installing'))
+    // The in-flight rest is the announced state (T-507/D-447): the
+    // flight latch holds the button focusable (`disabled` stays
+    // FALSE, `aria-disabled` announces, the dim class renders) — the
+    // startInstall guard is the block.
+    expect(installButtonOf(wrapper).disabled).toBe(false)
+    expect(installButtonOf(wrapper).getAttribute('aria-disabled')).toBe('true')
+    expect(installButtonOf(wrapper).classList.contains('btn-resting')).toBe(true)
+    // The guard pin: a forced second click during the held confirmed
+    // call re-sends nothing (installIntentLive plus the latch); the
+    // count stands at the handshake + the one confirmed call.
+    installButtonOf(wrapper).click()
+    await flushPromises()
+    expect(installSpy).toHaveBeenCalledTimes(2)
     wrapper.unmount()
     await flushPromises()
     expect(cancelSpy).not.toHaveBeenCalled()

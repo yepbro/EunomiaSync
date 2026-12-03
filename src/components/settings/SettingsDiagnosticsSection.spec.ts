@@ -300,7 +300,7 @@ describe('the violations display (DB-017 shown in diagnostics — the AC oracle)
     expect(wrapper.text()).toContain(i18n.global.t('settings.diagnosticsHealthy'))
   })
 
-  it('one send in flight: the button rests, a second click sends nothing', async () => {
+  it('one send in flight: the button rests announced and focusable, a second click sends nothing', async () => {
     let release: ((value: DbVerifyViolationWire[]) => void) | undefined
     const gate = new Promise<DbVerifyViolationWire[]>((resolve) => {
       release = resolve
@@ -309,27 +309,37 @@ describe('the violations display (DB-017 shown in diagnostics — the AC oracle)
     const wrapper = mountSection()
     await flushPromises()
 
-    // TWO clicks in the SAME tick: the DOM's disabled attribute has
-    // not patched yet (Vue patches on the next tick), so the second
-    // activation reaches runCheck — the send in flight, not the
-    // attribute, is what refuses it. This is the latch's real
-    // protection window.
+    // TWO clicks in the SAME tick: the announcement has not patched
+    // yet (Vue patches on the next tick), so the second activation
+    // reaches runCheck — the send in flight, not any attribute, is
+    // what refuses it. This is the latch's real protection window.
     const runElement = buttonByKey(wrapper, 'settings.diagnosticsRun').element
     if (!(runElement instanceof HTMLButtonElement)) throw new Error('the run control is gone')
     runElement.click()
     runElement.click()
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(1)
-    // The resting attribute DOES hold during the flight (the audit
-    // in-flight arm — deleting the :disabled binding reddens this).
-    expect(runElement.disabled).toBe(true)
+    // The rest holds during the flight as the ANNOUNCED state, never
+    // the native disable (T-507/D-447, the D-437 idiom): the
+    // `disabled` property stays FALSE — the focusability fact per
+    // HTML (a disabled control is barred from focus, and the browser
+    // drops the focused position to body; happy-dom does not simulate
+    // the move, so the focusability oracle is the property/attribute
+    // pair where the platform defines it) — while `aria-disabled`
+    // announces the state and the dim class renders it (the T-433
+    // pin shape; replanting the native :disabled reddens this).
+    expect(runElement.disabled).toBe(false)
+    expect(runElement.getAttribute('aria-disabled')).toBe('true')
+    expect(runElement.classList.contains('btn-resting')).toBe(true)
 
-    // The resting attribute follows once the flight settles (the
-    // in-flight UI posture) and a settled world answers.
+    // The rest follows once the flight settles (the attribute and the
+    // class lift, the property stays false — happy-dom leaves no
+    // stale `aria-disabled` behind) and a settled world answers.
     release?.([])
     await flushPromises()
     const runButton = buttonByKey(wrapper, 'settings.diagnosticsRun')
-    expect(runButton.attributes('disabled')).toBeUndefined()
+    expect(runButton.attributes('aria-disabled')).toBeUndefined()
+    expect(runButton.classes('btn-resting')).toBe(false)
     expect(wrapper.text()).toContain(i18n.global.t('settings.diagnosticsHealthy'))
   })
 

@@ -245,15 +245,45 @@ describe('ScanDialog — the completed phase (the PRJ-002 result view)', () => {
     expect(wrapper.emitted('update:selection')).toBeUndefined()
   })
 
-  it('the busy commit disables the action row and the checkboxes (the sent copy is frozen)', () => {
+  it('the busy commit rests the action row announced and keeps the checkboxes disabled (the sent copy is frozen)', async () => {
     const { wrapper } = mountWindow(completedState(), ['/home/dev/src/alpha'], true)
-    expect(buttonByLabel(wrapper, 'Add selected').disabled).toBe(true)
-    expect(buttonByLabel(wrapper, 'Scan again').disabled).toBe(true)
+    // The buttons rest ANNOUNCED (T-507/D-447, the D-437 idiom): no
+    // native disable — the controls keep focusability, the handlers'
+    // own guards drop the activation — while the checkboxes keep
+    // their native disable (the recorded deviation, D-447 reading 3).
+    const add = buttonByLabel(wrapper, 'Add selected')
+    expect(add.disabled).toBe(false)
+    expect(add.getAttribute('aria-disabled')).toBe('true')
+    expect(add.classList.contains('btn-resting')).toBe(true)
+    const again = buttonByLabel(wrapper, 'Scan again')
+    expect(again.disabled).toBe(false)
+    expect(again.getAttribute('aria-disabled')).toBe('true')
+    expect(again.classList.contains('btn-resting')).toBe(true)
     for (const check of wrapper.findAll('input.scan-check')) {
       expect((check.element as HTMLInputElement).disabled).toBe(true)
     }
+    // The settle pin: the flag drops (the prop folds), the rest LIFTS
+    // — the announcement and the dim classes gone, the property still
+    // false.
+    await wrapper.setProps({ committing: false })
+    await wrapper.vm.$nextTick()
+    expect(add.getAttribute('aria-disabled')).toBeNull()
+    expect(add.classList.contains('btn-resting')).toBe(false)
+    expect(again.getAttribute('aria-disabled')).toBeNull()
+    expect(again.classList.contains('btn-resting')).toBe(false)
     // Cancel stays the way out (the close is never refused).
     expect(buttonByLabel(wrapper, 'Cancel').disabled).toBe(false)
+  })
+
+  it('the resting buttons drop a forced click while a commit is out (the first-layer guards)', async () => {
+    const { wrapper } = mountWindow(completedState(), ['/home/dev/src/alpha'], true)
+    buttonByLabel(wrapper, 'Add selected').click()
+    buttonByLabel(wrapper, 'Scan again').click()
+    await wrapper.vm.$nextTick()
+    // The dialog stays presentational: the guarded handlers emitted
+    // nothing under the busy flag.
+    expect(wrapper.emitted('commit')).toBeUndefined()
+    expect(wrapper.emitted('again')).toBeUndefined()
   })
 
   it('the phase-2 buttons show in the completed phase', () => {

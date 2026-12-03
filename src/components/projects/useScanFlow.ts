@@ -137,9 +137,9 @@ export type ScanFlow = {
   readonly selection: Ref<readonly string[]>
   /**
    * A commit is in flight (round-1 P3-4): the busy fact the window
-   * disables its action row and checkboxes with. True from the belts'
-   * pass to the fold's settlement (success or refusal), false
-   * otherwise.
+   * rests its action row announced with (T-507/D-447) and disables
+   * its checkboxes with. True from the belts' pass to the fold's
+   * settlement (success or refusal), false otherwise.
    */
   readonly committing: Ref<boolean>
   /**
@@ -178,11 +178,14 @@ export function useScanFlow(options: { events?: ScanProgressEvents } = {}): Scan
   const selection = ref<readonly string[]>([])
 
   /**
-   * A commit is in flight (round-1 P3-4): the window's action row and
-   * the checkboxes disable while the sent copy is being committed —
-   * the selection the user sees must not drift from the frozen copy
-   * `scan_commit` received, and a second click gets an honest disabled
-   * button instead of a silently swallowed one.
+   * A commit is in flight (round-1 P3-4): the window's action row
+   * rests ANNOUNCED while the sent copy is being committed (T-507/
+   * D-447 — the buttons keep focusability, the handlers' own guards
+   * drop the second click) and the checkboxes keep their native
+   * disable (the recorded deviation) — the selection the user sees
+   * must not drift from the frozen copy `scan_commit` received, and
+   * a second click gets an honestly refused send instead of a
+   * silently swallowed one.
    */
   const committing = ref(false)
 
