@@ -72786,3 +72786,35 @@ audited the tests explicitly: "the diff contains no tests"; report
   discard).
 
 (T-522, D-455)
+
+### D-459 — T-520: the S7 smoke step 1 stops telling the Run button to "disable" — the line re-trued to the D-437 announced-resting-state pose its §10 sibling already states — 2026-12-03
+
+Problem: docs/manual-smoke.md's S7 step 1 ("First sync, everything
+healthy") told the operator to "watch the button disable during the
+run" — a lie about the shipped posture: the same file's §10 step 7
+states the button "never enters the native disabled state" and
+renders the dimmed, `aria-disabled`-announced look with focus kept
+(T-433/D-437; the pose lives in src/components/shell/SyncPanel.vue,
+the `:aria-disabled` binding and the resting-dim comment). Rule 11.
+
+Change (md-only) — old → new, HEAD line numbers:
+
+- :1731-1732 "watch the button disable during the run" → "watch the
+  button enter its announced resting state (the dimmed,
+  `aria-disabled`-announced look — never the native disabled state)
+  during the run"; the step's other halves (the live "k of N" region,
+  then the summary) are untouched.
+
+Zone sweep (rule 2): grep 'button disable' over the file — exactly
+one hit, the line above (the §10 reference line speaks "the native
+disabled state" and stays as the in-file standard).
+
+Verification: the S7 line and §10 step 7 now use one vocabulary
+(the announced resting state, the dimmed `aria-disabled`-announced
+look, native disabled never); prettier green. The suites are NOT
+run: md-only diff, the owner's md-window discipline (stated
+explicitly). The window's single review round and check set land
+after all six tasks commit (the owner's stage instruction).
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)

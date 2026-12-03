@@ -1728,8 +1728,10 @@ targets only).
 
 **Do.**
 
-1. First sync, everything healthy: watch the button disable during the
-   run, the live "k of N" region, then the summary.
+1. First sync, everything healthy: watch the button enter its
+   announced resting state (the dimmed, `aria-disabled`-announced
+   look — never the native disabled state) during the run, the live
+   "k of N" region, then the summary.
 2. Break things: edit (a)'s variant text; delete (b)'s closing marker
    line; rename (c)'s folder on disk. Run sync again.
 3. Repair without editing content: restore (b)'s closing marker line
