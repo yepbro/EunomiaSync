@@ -582,7 +582,8 @@ describe('projectGet (T-382)', () => {
     // The seed's own literals — the independent oracle, field by
     // field (the write side's own member shapes: the extras as
     // enabled-plus-position objects, prefill feeds patch without a
-    // conversion — D-293 reading 3).
+    // conversion — D-293 reading 3). The active row's archive stamp
+    // is the invariant's null arm (D-446).
     expect(answer).toEqual({
       id: row.id,
       name: row.name,
@@ -596,12 +597,15 @@ describe('projectGet (T-382)', () => {
       extra_local: { enabled: true, position: 'start' },
       extra_project: { enabled: true, position: 'end' },
       state: 'active',
+      archived_at: null,
       last_synced_at: isoUtc(BASE_TS_MS - 2 * 60 * 1000),
     })
 
     // The archived arm answers AS STORED (D-293 reading 1, the
     // variantGet analogy): the row read, `state` telling which —
-    // never a refusal.
+    // never a refusal — and the archive stamp riding with it (the
+    // §6.4 invariant's mock twin, D-446: the seeded stamp, served
+    // the way the real command serves the stored column).
     const archived = state.projects.find((candidate) => candidate.state === 'archived')
     if (!archived) throw new Error('the fixture world must hold an archived project')
     prefillRow(archived)
@@ -610,6 +614,8 @@ describe('projectGet (T-382)', () => {
     expect(archivedAnswer.scheme).toBe('B')
     expect(archivedAnswer.description).toBe('stored prose the modal must prefill')
     expect(archivedAnswer.last_synced_at).toBe(isoUtc(BASE_TS_MS - 2 * 60 * 1000))
+    expect(archivedAnswer.archived_at).toBe(archived.archivedAt)
+    expect(archivedAnswer.archived_at).not.toBeNull()
 
     // Read-only: no journal entry, the rows untouched.
     expect(state.activity).toHaveLength(journalBefore)
@@ -926,6 +932,29 @@ describe('projectArchive', () => {
     expect(await commands.exclusionsList()).toHaveLength(exclusionsBefore)
     const columns = await commands.projectsList(true)
     expect(columns.find((column) => column.id === added.project?.id)?.state).toBe('archived')
+  })
+
+  it('stamps the archive time — projectGet serves it, the row state agrees (D-446)', async () => {
+    // The §6.4 invariant's mock twin: the transition writes the
+    // stamp, the per-entity read serves it, and the active half
+    // stays null. A fresh row's null arm is staged through the REAL
+    // add command; the archive then flips both facts together.
+    const before = new Date().toISOString()
+    const added = await commands.projectAddManual('/home/dev/src/stamp-probe', null)
+    const id = added.project?.id ?? ''
+    expect((await commands.projectGet(id)).archived_at).toBeNull()
+
+    await expect(commands.projectArchive(id)).resolves.toBeNull()
+
+    const after = new Date().toISOString()
+    const stamp = (await commands.projectGet(id)).archived_at
+    expect(stamp).not.toBeNull()
+    // The stamp is the transition's own instant, not a fixture
+    // constant — bounded by the call, DB-002 UTC shape.
+    if (stamp !== null) {
+      expect(stamp >= before && stamp <= after).toBe(true)
+    }
+    expect(mockState().projects.find((row) => row.id === id)?.state).toBe('archived')
   })
 
   it('answers a re-send on an archived row as a no-op, journaling nothing', async () => {
@@ -1342,6 +1371,10 @@ describe('projectRestore', () => {
     expect(entry?.visibility).toBe('user')
     expect(entry?.result).toBe('ok')
     expect(entry?.project_id).toBe(target.id)
+    // The invariant's other half (D-446): the restore cleared the
+    // stamp with the state, so the per-entity read answers the
+    // active row's null arm honestly.
+    expect((await commands.projectGet(target.id)).archived_at).toBeNull()
   })
 
   it('deletes a pre-existing manual exclusion the archive left in place', async () => {

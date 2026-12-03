@@ -3327,7 +3327,8 @@ pub(crate) fn projects_store_to_app_error(error: ProjectsError) -> AppError {
 // ---------------------------------------------------------------------------
 // `project_get` (T-382, §7.10 Projects module, §7.1 PRJ-008/PRJ-012,
 // §6.9; the write twin `project_update`/D-204; the per-entity-read
-// pattern `variant_get`/D-198; the readings D-293)
+// pattern `variant_get`/D-198; the readings D-293; the `archived_at`
+// widening D-446/T-481)
 // ---------------------------------------------------------------------------
 
 /// One extra-file option on the `project_get` wire (§7.5 scheme A,
@@ -3356,9 +3357,12 @@ pub(crate) struct ProjectExtraFile {
 /// control). Exactly the fields the settings modal shows and nothing
 /// else: no `sort_order` (the matrix's fact, `projects_list` serves
 /// it), no `last_synced_hash` (the sync's internal state), no
-/// timestamps the modal does not render. The write twin's field set
-/// and the answer's are one vocabulary: prefill → patch without a
-/// conversion.
+/// timestamps the modal does not render — ONE documented exception
+/// (D-446): `archived_at`, the archived-projects window's own stamp
+/// fact, rides this read the T-463 way (the read serves the ask that
+/// needs it; the window's per-row fan-out already runs here). The
+/// write twin's field set and the answer's are one vocabulary:
+/// prefill → patch without a conversion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub(crate) struct ProjectGetResult {
     /// The row id (UUIDv7 TEXT, DB-002) — the id the caller sent and
@@ -3399,6 +3403,15 @@ pub(crate) struct ProjectGetResult {
     /// so a stale modal re-reading a held id sees the truth instead
     /// of a refusal.
     pub(crate) state: String,
+    /// When the row was archived (§6.4, the `archived_at` column),
+    /// DB-002 UTC shape; `None` while active — the stored invariant
+    /// served as-is. The one field past the modal's set (D-446): the
+    /// archived-projects window renders PRJ-013…018's
+    /// "Archived <date>" stamp from it through its per-row facts
+    /// fan-out; the settings modal ignores it (the write twin's patch
+    /// never carried an archive stamp, and the prefill→patch seam
+    /// stays member-for-member).
+    pub(crate) archived_at: Option<String>,
     /// The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
     /// shape; `None` until the first sync writes it — the
     /// [`ProjectColumnEntry::last_synced_at`] form (the card's "take
@@ -3431,6 +3444,7 @@ impl ProjectGetResult {
                 position: project.extra_project.position.as_str().to_owned(),
             },
             state: project.state.as_str().to_owned(),
+            archived_at: project.archived_at,
             last_synced_at: project.last_synced_at,
         }
     }
@@ -3450,7 +3464,10 @@ impl ProjectGetResult {
 /// conversion, and a modal that renders this answer cannot wipe the
 /// stored scheme/extra configuration by saving defaults (the card's
 /// own motivation: the write side landed, the read side is what
-/// keeps a naive save honest).
+/// keeps a naive save honest). One field rides past the modal's set
+/// (D-446): `archived_at`, the archive window's stamp fact — `None`
+/// on an active row, the stored stamp on an archived one, so the
+/// prefill→patch seam is untouched either way.
 ///
 /// An archived project is answered AS STORED (D-293 reading 1, the
 /// D-198 analogy): `projects_list` serves both states (behind its

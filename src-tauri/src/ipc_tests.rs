@@ -4126,6 +4126,10 @@ fn project_get_answers_the_stored_row_field_by_field() {
     );
     assert_eq!(answer.state, "active");
     assert_eq!(
+        answer.archived_at, None,
+        "an active row carries no archive stamp (the §6.4 invariant's null arm)"
+    );
+    assert_eq!(
         answer.last_synced_at.as_deref(),
         Some("2026-11-21T04:05:06.000Z"),
         "the stamp is the `ProjectColumnEntry` form, as the sync wrote it"
@@ -4152,6 +4156,7 @@ fn project_get_answers_the_stored_row_field_by_field() {
         answer.extra_project.position,
         stored.extra_project.position.as_str()
     );
+    assert_eq!(answer.archived_at, stored.archived_at);
     assert_eq!(answer.last_synced_at, stored.last_synced_at);
 
     // The wire shape: the answer carries exactly the prefill field
@@ -4173,6 +4178,7 @@ fn project_get_answers_the_stored_row_field_by_field() {
         keys,
         vec![
             "added_via",
+            "archived_at",
             "base_name",
             "color",
             "description",
@@ -4186,7 +4192,7 @@ fn project_get_answers_the_stored_row_field_by_field() {
             "scheme",
             "state",
         ],
-        "the answer carries exactly the PRJ-008 prefill field set"
+        "the answer carries the PRJ-008 prefill field set plus archived_at (D-446)"
     );
 
     // The read is pure: nothing journaled (D-051), the row
@@ -4235,6 +4241,14 @@ fn project_get_answers_an_archived_project_as_stored() {
     let stored = stored_project(&database, &id).expect("the archived row exists");
     assert_eq!(answer.description, stored.description);
     assert_eq!(answer.extra_local.enabled, stored.extra_local.enabled);
+    assert_eq!(
+        answer.archived_at, stored.archived_at,
+        "the archive stamp rides the answer as the transition wrote it (D-446)"
+    );
+    assert!(
+        answer.archived_at.is_some(),
+        "the archived row's stamp is served, not dropped — the window renders it"
+    );
 }
 
 #[test]

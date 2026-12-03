@@ -470,7 +470,10 @@ export const commands = {
 	 *  conversion, and a modal that renders this answer cannot wipe the
 	 *  stored scheme/extra configuration by saving defaults (the card's
 	 *  own motivation: the write side landed, the read side is what
-	 *  keeps a naive save honest).
+	 *  keeps a naive save honest). One field rides past the modal's set
+	 *  (D-446): `archived_at`, the archive window's stamp fact — `None`
+	 *  on an active row, the stored stamp on an archived one, so the
+	 *  prefill→patch seam is untouched either way.
 	 * 
 	 *  An archived project is answered AS STORED (D-293 reading 1, the
 	 *  D-198 analogy): `projects_list` serves both states (behind its
@@ -3835,9 +3838,12 @@ export type ProjectFileChange = {
  *  control). Exactly the fields the settings modal shows and nothing
  *  else: no `sort_order` (the matrix's fact, `projects_list` serves
  *  it), no `last_synced_hash` (the sync's internal state), no
- *  timestamps the modal does not render. The write twin's field set
- *  and the answer's are one vocabulary: prefill → patch without a
- *  conversion.
+ *  timestamps the modal does not render — ONE documented exception
+ *  (D-446): `archived_at`, the archived-projects window's own stamp
+ *  fact, rides this read the T-463 way (the read serves the ask that
+ *  needs it; the window's per-row fan-out already runs here). The
+ *  write twin's field set and the answer's are one vocabulary:
+ *  prefill → patch without a conversion.
  */
 export type ProjectGetResult = ProjectGetResult_Serialize | ProjectGetResult_Deserialize;
 
@@ -3851,9 +3857,12 @@ export type ProjectGetResult = ProjectGetResult_Serialize | ProjectGetResult_Des
  *  control). Exactly the fields the settings modal shows and nothing
  *  else: no `sort_order` (the matrix's fact, `projects_list` serves
  *  it), no `last_synced_hash` (the sync's internal state), no
- *  timestamps the modal does not render. The write twin's field set
- *  and the answer's are one vocabulary: prefill → patch without a
- *  conversion.
+ *  timestamps the modal does not render — ONE documented exception
+ *  (D-446): `archived_at`, the archived-projects window's own stamp
+ *  fact, rides this read the T-463 way (the read serves the ask that
+ *  needs it; the window's per-row fan-out already runs here). The
+ *  write twin's field set and the answer's are one vocabulary:
+ *  prefill → patch without a conversion.
  */
 export type ProjectGetResult_Deserialize = {
 	/**
@@ -3911,6 +3920,17 @@ export type ProjectGetResult_Deserialize = {
 	 */
 	state: string,
 	/**
+	 *  When the row was archived (§6.4, the `archived_at` column),
+	 *  DB-002 UTC shape; `None` while active — the stored invariant
+	 *  served as-is. The one field past the modal's set (D-446): the
+	 *  archived-projects window renders PRJ-013…018's
+	 *  "Archived <date>" stamp from it through its per-row facts
+	 *  fan-out; the settings modal ignores it (the write twin's patch
+	 *  never carried an archive stamp, and the prefill→patch seam
+	 *  stays member-for-member).
+	 */
+	archived_at?: string | null,
+	/**
 	 *  The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
 	 *  shape; `None` until the first sync writes it — the
 	 *  [`ProjectColumnEntry::last_synced_at`] form (the card's "take
@@ -3929,9 +3949,12 @@ export type ProjectGetResult_Deserialize = {
  *  control). Exactly the fields the settings modal shows and nothing
  *  else: no `sort_order` (the matrix's fact, `projects_list` serves
  *  it), no `last_synced_hash` (the sync's internal state), no
- *  timestamps the modal does not render. The write twin's field set
- *  and the answer's are one vocabulary: prefill → patch without a
- *  conversion.
+ *  timestamps the modal does not render — ONE documented exception
+ *  (D-446): `archived_at`, the archived-projects window's own stamp
+ *  fact, rides this read the T-463 way (the read serves the ask that
+ *  needs it; the window's per-row fan-out already runs here). The
+ *  write twin's field set and the answer's are one vocabulary:
+ *  prefill → patch without a conversion.
  */
 export type ProjectGetResult_Serialize = {
 	/**
@@ -3988,6 +4011,17 @@ export type ProjectGetResult_Serialize = {
 	 *  of a refusal.
 	 */
 	state: string,
+	/**
+	 *  When the row was archived (§6.4, the `archived_at` column),
+	 *  DB-002 UTC shape; `None` while active — the stored invariant
+	 *  served as-is. The one field past the modal's set (D-446): the
+	 *  archived-projects window renders PRJ-013…018's
+	 *  "Archived <date>" stamp from it through its per-row facts
+	 *  fan-out; the settings modal ignores it (the write twin's patch
+	 *  never carried an archive stamp, and the prefill→patch seam
+	 *  stays member-for-member).
+	 */
+	archived_at: string | null,
 	/**
 	 *  The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
 	 *  shape; `None` until the first sync writes it — the

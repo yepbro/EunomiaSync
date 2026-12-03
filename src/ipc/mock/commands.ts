@@ -751,6 +751,9 @@ function appendProjectRow(
     color: pickColor(state.projects),
     description: '',
     state: 'active',
+    // A fresh row is active: no archive stamp exists (the §6.4
+    // invariant's null arm; `projectArchive` writes it).
+    archivedAt: null,
     addedVia,
     sortOrder: state.projects.reduce((max, p) => Math.max(max, p.sortOrder), 0) + 1,
     scheme: defaults.scheme,
@@ -1597,7 +1600,12 @@ export const mockCommands: IpcCommands = {
    * refusal). An unknown id is the typed `E_VALIDATION` refusal
    * naming `project_id`, the id echoed bounded (D-115's cap — the
    * id-addressed project family's shape, the `projectArchive`
-   * twin). Read-only: no journal entry, no row change.
+   * twin). Read-only: no journal entry, no row change. The one
+   * field past the modal's set (T-481/D-446): `archived_at` — the
+   * §6.4 invariant's mock twin, stamped by `projectArchive` and
+   * cleared by `projectRestore` — rides the answer the way the real
+   * command serves the stored column, so the archive window's
+   * "Archived <date>" stamp has the same source in both worlds.
    */
   async projectGet(projectId) {
     const row = mockState().projects.find((candidate) => candidate.id === projectId)
@@ -1627,6 +1635,7 @@ export const mockCommands: IpcCommands = {
         position: row.extraProjectPosition,
       },
       state: row.state,
+      archived_at: row.archivedAt,
       last_synced_at: row.lastSyncedAt,
     }
     return answer
@@ -2033,6 +2042,11 @@ export const mockCommands: IpcCommands = {
       return null
     }
     row.state = 'archived'
+    // The §6.4 invariant's mock twin (T-481/D-446): the transition
+    // stamps the archive time the way the real store's `archive`
+    // writes the column — `projectGet` serves it to the archive
+    // window's stamp.
+    row.archivedAt = new Date().toISOString()
     if (row.addedVia === 'scan') {
       const key = pathKeyOf(row.path)
       const existing = state.exclusions.find((exclusion) => exclusion.path_key === key)
@@ -2155,6 +2169,10 @@ export const mockCommands: IpcCommands = {
       return null
     }
     row.state = 'active'
+    // The invariant's other half: the restore clears the stamp with
+    // the state (the real store's `restore` writes NULL), so a
+    // later `projectGet` answers the active row's `null` honestly.
+    row.archivedAt = null
     const key = pathKeyOf(row.path)
     state.exclusions = state.exclusions.filter((exclusion) => exclusion.path_key !== key)
     journal('project.restored', {

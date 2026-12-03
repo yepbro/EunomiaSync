@@ -134,11 +134,11 @@ export type ProjectColumn = {
  * identity facts the `projects_list` column entry carries for an
  * archived row (DB-014: an archived id is a first-class identity) —
  * id, name and the DB-040 color member the archived window's dot
- * renders. Nothing else is carried because nothing else is SERVED:
- * the column form has no path, no origin and no `archived_at` (the
- * display facts ride the window's own per-row `project_get` reads —
- * D-396 reading 4; the stamp has no wire source at all, D-396
- * reading 5).
+ * renders. Nothing else is carried because the column form serves
+ * nothing else: it has no path, no origin and no `archived_at` (the
+ * display facts — the stamp's date among them, served by the
+ * per-entity read since T-481/D-446 — ride the window's own per-row
+ * `project_get` reads, D-396 reading 4).
  */
 export type ArchivedRow = {
   /** The row id — the identity `project_restore` addresses (D-112). */

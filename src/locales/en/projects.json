@@ -156,6 +156,7 @@
       "empty": "No archived projects.",
       "hint": "If you add the folder of an archived project again, or relink a project to that path, the app offers to restore the archived project.",
       "archivedStamp": "Archived",
+      "archivedAt": "Archived {date}",
       "restore": "Restore",
       "restoreAria": "Restore {name}",
       "close": "Close"

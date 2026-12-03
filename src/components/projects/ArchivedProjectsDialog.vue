@@ -17,13 +17,16 @@
 // keeps the last good list and the read's envelope (archivedError),
 // which lands in this window's error region.
 //
-// The rows' display facts (path, origin) are NOT the column form's —
-// the wire serves them only per row (D-396 reading 4): the window
-// fetches each row's `project_get` on mount (the FilePreviewDialog
-// self-contained posture — the store's map serves the column facts
-// and this window is the only consumer) and holds them id-keyed. The
-// rows render immediately with the identity facts; the path and the
-// origin wording fill in as the gets settle (no path element renders
+// The rows' display facts (path, origin, the archive stamp's date)
+// are NOT the column form's — the wire serves them only per row (the
+// T-463 posture: the per-entity read serves the ask that needs it,
+// D-446 reading 1): the window fetches each row's `project_get` on
+// mount (the FilePreviewDialog self-contained posture — the store's
+// map serves the column facts and this window is the only consumer)
+// and holds them id-keyed, mapped through the pure `archivedRowFacts`
+// mapper (the excluded-views precedent). The rows render immediately
+// with the identity facts; the path, the origin wording and the
+// stamp's date fill in as the gets settle (no path element renders
 // over absent facts — nothing fabricated). A refused get keeps the
 // row (projects_list served it — the truth) and lands the envelope
 // in the window's one error region — the region is shared by the
@@ -31,10 +34,16 @@
 // ExcludedPathsDialog's one-surface shape): the newest ask wins, and
 // the next ask clears it.
 //
-// The "Archived" stamp is date-less (D-396 reading 5): `archived_at`
-// lives in the DB but no wire command serves it (the bindings are
-// frozen — the widening is the backend card's), so the row renders
-// the fact it has; the dated wording returns with that card.
+// The "Archived" stamp carries its date now (T-481/D-446): the wire
+// read that this window's own fan-out runs serves `archived_at`
+// (PRJ-013…018's "Archived <date>" — the fact D-396 reading 5
+// recorded as missing). The date joins the other facts as they
+// settle: the dated wording renders once the row's get answered WITH
+// a stamp, the date-less one while the get is in flight or answered
+// `null` (an active row never reaches this window, but a wire lie
+// degrades honestly — nothing fabricated, the reading-4 posture).
+// The date form is the excluded twin's: the calendar day, no clock,
+// no zone (the mapper's own ruling).
 //
 // One row per archived project in the scan-results row idiom: the
 // color dot, the name, the path, the stamp and the origin wording
@@ -82,6 +91,7 @@ import { asAppErrorWire, ipc, type AppErrorWire } from '../../ipc'
 import { isProjectColor } from '../../lib/project-colors'
 import { useProjectsStore } from '../../stores/projects/store'
 import type { ArchivedRow } from '../../stores/projects/types'
+import { archivedRowFacts, type ArchivedRowFacts } from './archived-views'
 import BaseModal from '../ui/BaseModal.vue'
 import RestoreProjectDialog from './RestoreProjectDialog.vue'
 import type { RestoreProjectPayload, RestoreProjectResult } from './RestoreProjectDialog.vue'
@@ -102,10 +112,12 @@ const store = useProjectsStore()
 // --- The list read (the store's include_archived read, one fetch per
 // opening) and the per-row display facts (D-396 reading 4) ----------
 
-/** One row's display facts, fetched per row through `project_get` —
- * the wire's own per-entity read (the origin kept in its stored
- * spelling; the wording maps at render). */
-type RowFacts = { readonly path: string; readonly origin: string }
+/** One row's display facts, fetched per row through `project_get`
+ * and mapped by the pure mapper — the path and the origin in their
+ * stored spellings (the wording maps at render), the archive
+ * stamp's date as the calendar day (`null` while the wire serves
+ * no stamp). */
+type RowFacts = ArchivedRowFacts
 
 /** A row plus its facts, when they have settled (the render model). */
 type RowView = { readonly row: ArchivedRow; readonly facts: RowFacts | null }
@@ -130,20 +142,23 @@ const error = ref<AppErrorWire | null>(null)
  * its own read); a rejection that is not the wire envelope is a
  * wiring bug and records nothing — it must not clear a genuine
  * envelope already in the region (the quiet posture, the store's
- * own).
+ * own). The mapping rides the SAME per-row guard (the round-1 P2-2):
+ * the whole facts step — the read and the mapping — is one unit, so
+ * a failure of either costs that row alone; the mapper itself
+ * degrades a malformed stamp to the null arm (the T-463 posture,
+ * `archived-views.ts`), keeping the row's path and origin.
  */
 async function fetchFacts(): Promise<void> {
   for (const row of store.archived) {
     if (facts.value.has(row.id)) continue
-    let answer: Awaited<ReturnType<typeof ipc.commands.projectGet>>
     try {
-      answer = await ipc.commands.projectGet(row.id)
+      const answer = await ipc.commands.projectGet(row.id)
+      facts.value.set(row.id, archivedRowFacts(answer))
     } catch (caught: unknown) {
       const envelope = asAppErrorWire(caught)
       if (envelope !== null) error.value = envelope
       continue
     }
-    facts.value.set(row.id, { path: answer.path, origin: answer.added_via })
   }
 }
 
@@ -199,6 +214,16 @@ const originText = (origin: string): string =>
     : origin === 'scan'
       ? t('projects.settings.originScan')
       : origin
+
+/** The stamp's wording (PRJ-013…018's "Archived <date>"): the dated
+ * key once the row's facts settled WITH a stamp, the date-less one
+ * while the get is in flight or over a `null` answer — both arms
+ * state the fact the window holds, neither fabricates a day (D-446
+ * reading 3). */
+const stampText = (facts: RowFacts | null): string =>
+  facts?.archivedAt != null
+    ? t('projects.archived.archivedAt', { date: facts.archivedAt })
+    : t('projects.archived.archivedStamp')
 
 /** Opens the confirmation for one row; no command leaves here — the
  * ask also clears the region (the next ask's rule). */
@@ -267,7 +292,7 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
             <span class="proj-color" :style="dotStyle(row.color)" aria-hidden="true"></span>
             <span class="scan-row-name">{{ row.name }}</span>
             <code v-if="rowFacts !== null" class="scan-row-path">{{ rowFacts.path }}</code>
-            <span class="ar-meta">{{ t('projects.archived.archivedStamp') }}</span>
+            <span class="ar-meta">{{ stampText(rowFacts) }}</span>
             <span v-if="rowFacts !== null" class="ar-meta">{{ originText(rowFacts.origin) }}</span>
             <button
               type="button"

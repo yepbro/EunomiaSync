@@ -64,6 +64,17 @@ export type MockProjectRow = {
    */
   description: string
   state: MockProjectState
+  /**
+   * When the row was archived (§6.4, the `archived_at` column): the
+   * mock twin of the store's invariant `archived_at IS NOT NULL ⟺
+   * state = 'archived'` — `null` while active, stamped by
+   * `projectArchive`, cleared by `projectRestore`. The fixture
+   * generator seeds deterministic stamps (the BASE_TS era); UI tests
+   * stage their own worlds by editing the row directly (the
+   * §5.7-marking posture). `projectGet` serves it (T-481/D-446 — the
+   * archive window's stamp fact rides the per-entity read).
+   */
+  archivedAt: string | null
   addedVia: 'manual' | 'scan'
   sortOrder: number
   scheme: MockProjectScheme
@@ -1043,6 +1054,13 @@ function rowsFromFixtures(
     color: project.color,
     description: '',
     state: project.state === 'archived' ? 'archived' : 'active',
+    // The §6.4 invariant's seeded half: an archived fixture row
+    // carries a deterministic stamp (one day per index back from the
+    // era's base — distinct per row, like the library rows' own
+    // dates), an active one none. projectArchive/projectRestore
+    // maintain it from here.
+    archivedAt:
+      project.state === 'archived' ? isoUtc(BASE_TS_MS - (i + 1) * 24 * 60 * 60 * 1000) : null,
     addedVia: 'scan',
     sortOrder: i + 1,
     scheme: defaults.scheme,

@@ -71075,6 +71075,202 @@ loudly on a rustfmt-visible layout change is the intended fail-loud
 posture (the T-483 idiom); a backward-scanning fallback adds
 machinery against a hypothetical and would loosen the anchor.
 
+### D-446 — T-481: the archive stamp gains its date — `archived_at` rides `project_get` (route б), the mock carries the archive/restore invariant, and PRJ-013…018's "Archived <date>" renders from the wire — 2026-12-03
+
+Problem: D-396 reading 5's recorded follow-up — `archived_at` lives in
+the DB (migration 0001, the `archived_at IS NOT NULL ⟺ state =
+'archived'` invariant) but NO wire command served it, so the
+archived-projects window rendered the date-less `archivedStamp`
+("Archived") where PRJ-013…018's spec row promises "Archived
+<date>". The card asks for the wire widening with the route chosen
+BEFORE the code (rule 1).
+
+Readings (route а vs route б, pinned before implementation):
+
+1. **Route б wins: `project_get` serves `archived_at`; the window's
+   own fan-out adopts it.** The ТЗ's boundary tests all point one
+   way. WHERE the date is needed: exactly one renderer — the archive
+   window's stamp; the matrix column form renders no archive date and
+   the settings modal renders none either. WHO owns the reading: the
+   window ALREADY runs the per-row `project_get` fan-out (D-396
+   reading 4, path/origin); the date joins the same answer at zero
+   new call surface — the T-463 precedent is exact (`added_via` rode
+   this same read for the archive ask's own clause, D-408 reading 1).
+   SURFACE: route а would widen `ProjectColumnEntry` — the matrix's
+   own column form — for a fact no matrix consumer renders, and the
+   card itself names the T-444 intersection (the column record
+   changes together with the conversion); route б touches one DTO
+   field on the per-entity read, the store's archived read and the
+   matrix stay untouched. The mock twin mirrors the store's invariant:
+   `projectArchive` stamps the row, `projectRestore` clears it
+   (fixture rows seed the stamp deterministically, the BASE_TS era).
+2. **The stamp's date form is the excluded twin's: date-only, no
+   zone.** UI-020's "time is always shown with the time zone" binds
+   TIME renderings; the mock-up's stamp ('3 Nov 2026', app.js:4169)
+   and the excluded window's "Added <date>" (D-310's
+   `formatDate` ruling — "a date carries no wall time to qualify")
+   are the neighboring stamps, and the archive stamp joins them:
+   `formatDate(archived_at)` — the calendar day in the system locale,
+   no clock, no zone marker. A date-time form here would fork the
+   D-10 screens' one stamp idiom.
+3. **Two wording arms, one stamp element.** The dated key returns:
+   `projects.archived.archivedAt` ("Archived {date}" — the exact
+   T-363 copy D-396 reading 5 retired) renders once the row's facts
+   settle WITH a date; the date-less `archivedStamp` renders while
+   the facts are in flight or the answer served `null` (nothing
+   fabricated — D-396 reading 4's posture; an active row never
+   reaches this window, but a wire lie degrades honestly). Both keys
+   have renderers; neither is dead.
+4. **The answer's field-set claim re-trues (rule 11).** D-293's
+   "exactly the fields the settings modal shows" gains the one
+   documented exception: `archived_at` — the archive window's own
+   stamp fact riding the per-entity read (the T-463 posture: the
+   read serves the ask that needs it). The spec's §7.10 note and the
+   DTO's doc comment both name the widening; the active arm answers
+   `null` (the stored truth), so the modal's prefill→patch seam is
+   untouched (the patch never carried an archive stamp).
+
+Implementation over the ruling: `ProjectGetResult` gains
+`archived_at: Option<String>` (mapped straight off the store's row —
+the invariant's stored arm, no derivation); the regenerated
+`src/bindings.ts` follows the house test
+(`export_bindings_are_up_to_date` red on the first run, green after
+the regenerated file is committed, D-034). The mock's
+`MockProjectRow` gains `archivedAt` (fixture rows seed deterministic
+stamps one day per index back from the BASE_TS era; `appendProjectRow`
+starts `null`), `projectGet` serves it, and `projectArchive`/
+`projectRestore` maintain the §6.4 invariant's twin (stamp on
+archive, cleared on restore — the `new Date().toISOString()` the
+archive-born exclusion's own `created_at` already uses). The window
+maps each settled answer through the pure `archivedRowFacts` mapper
+(`src/components/projects/archived-views.ts`, the excluded-views
+precedent: path/origin verbatim, the stamp as `formatDate`'s calendar
+day, `null` over a null answer) and renders the dated key
+`projects.archived.archivedAt` ("Archived {date}" — the exact T-363
+copy D-396 reading 5 retired) beside the date-less `archivedStamp`,
+which keeps the in-flight and null arms; both keys have renderers.
+PRJ-013…018's own row needed no edit — its "Archived <date>" is
+exactly what renders now; the §7.10 command note is the re-truth
+(the field set plus the D-446 exception, "no other timestamps").
+
+Tests: Rust — the field-by-field pin gains the active row's `None`
+arm and the wire-keys census gains `archived_at`; the
+archived-as-stored pin asserts the stamp equals the store's own row
+and `is_some`. Mock — the prefill toEqual gains `archived_at: null`
+(active) and the archived arm pins the seeded stamp; a new
+archive-transition pin (a fresh add's null arm, then the stamp
+bounded by the call's instants); the restore's happy path asserts
+the cleared stamp. Frontend — the mapper's own suite pins the date
+literal under `en`/`Europe/Prague` ('Nov 3, 2026'), the date-only
+form (no clock, no zone marker), the null arm, and the
+zone-shifts-the-day contract; the window's spec re-truths the stamp
+pin (the dated wrap, never the date-less arm), adds the null-answer
+degrade pin (staged row, the §5.7 posture), and extends the
+in-flight pin (date-less until the get settles, dated after).
+
+Mutation battery (rule 4, each applied to the implementation, the
+named pins red, the restore verified byte-identical): (а)
+`from_store` answered `archived_at: None` on every row →
+`project_get_answers_an_archived_project_as_stored` red (the stamp
+pin, `left: None, right: Some(...)`, exit 101), 7 passed / 1 failed;
+restore byte-identical, 8/8 green (the restore needed a `touch` —
+`mv` of the cp'd original leaves an mtime older than the mutated
+build's, and cargo's fingerprint reuses the stale binary). (б) the
+mock's `projectGet` served `archived_at: null` → exactly four pins
+red (the mock parity `expected null to be '2026-11-16T00:00:00.000Z'`,
+the archive-stamp invariant, the window's dated stamp
+`expected 'Archived' to match /^Archived \w/`, the in-flight settle
+arm), exit 1, 4 failed / 256 passed; restore byte-identical, 260/260
+green. (в) `from_store` fabricated a stamp on active rows
+(`archived_at.or(updated_at)`) → the form pin red
+(`project_get_answers_the_stored_row_field_by_field`, `left: Some,
+right: None` at the active row's `None` assertion), exit 101,
+1 failed / 7 passed; restore byte-identical, 8/8 green.
+
+CHECKS on the final tree, real exit codes: `cargo fmt --all --
+--check` 0; `cargo clippy --workspace --all-targets -- -D warnings`
+0; `cargo nextest run --no-fail-fast --test-threads=4` 0 (2321/2321);
+`cargo test --doc --workspace` 0; `cargo deny check` 0; `pnpm lint`
+0 (the 3 pre-existing `vue/require-default-prop` warnings are
+MatrixCell.vue's set — T-444's frozen zone, not this diff);
+`pnpm format:check` 0 (after Prettier reflowed the new spec file);
+`pnpm typecheck` 0; `pnpm test` 0 (102 files / 2816 tests).
+
+REVIEW ROUND 1 (`opencode-go/deepseek-v4.1-flash`, report
+`.opencode/reviews/t481-r1.md` — VERDICT: approve with fixes; 0×P0,
+0×P1, 2×P2, 1×P3): the round independently re-ran the project_get
+pins, the bindings export test, and the frontend quartet, verified
+the mock twin against the store's real `archive`/`restore`
+semantics, the frozen-zone boundaries (T-507's file set disjoint;
+ipc_tests.rs not T-509's zone), and the bindings diff as exactly the
+DTO regeneration. Disposition:
+
+- P2-1 TAKEN — `src/stores/projects/types.ts`'s `ArchivedRow` doc
+  still claimed "the stamp has no wire source at all (D-396 reading
+  5)", which D-446 falsified (rule 11, the doc lied): the comment
+  re-trues to the column form's boundary (no `archived_at` there)
+  with the date served by the per-entity read since T-481.
+- P2-2 TAKEN — the mapper call sat OUTSIDE the per-row `try`, so a
+  malformed stored stamp (the column is plain TEXT; the DB-014
+  verifier checks NULL/state coherence, not the format — a corrupted
+  value is reachable) would throw `DateFormatError` out of the
+  fan-out, abort the later rows' fetches, and surface as an
+  unhandled rejection — contradicting the function's own "the
+  remaining rows still fetch" posture. Fix (both halves of the
+  suggestion): `archivedRowFacts` degrades a stamp `formatDate`
+  cannot parse to the null arm the T-463 drifted-literal way (the
+  row KEEPS its path and origin — only the bad member renders
+  nothing; only the mapper's own typed `DateFormatError` is
+  swallowed, anything else rides on), and the mapping call moved
+  inside the per-row guard (the whole facts step — read plus
+  mapping — is one unit; a failure costs that row alone). Two new
+  pins (the mapper's malformed arm; the window's
+  malformed-stamp-with-second-row-still-fetching integration), and
+  the fix's falsification: the degrade removed → exactly the two
+  new pins red (2 failed / 29 passed), restore green (31/31).
+- P3-1 TAKEN — the window's dated-stamp pins matched a regex
+  (`/^Archived \w/`) whose reading depends on the host locale; the
+  pins now assert the formatter's own answer (`Archived
+${formatDate(mock.archivedAt ?? '')}` — the same default options
+  the mapper used), locale-independent by construction, with the
+  exact calendar-day literals kept in the mapper's suite under
+  pinned locale+zone.
+
+After the fixes: `pnpm lint` 0, `pnpm format:check` 0 (after
+Prettier reflowed the two touched files), `pnpm typecheck` 0,
+`pnpm test` 0 (102 files / 2818 tests); the Rust chain unchanged
+(no Rust file touched by the fix round).
+
+REVIEW ROUND 2 (`opencode-go/hy4-flash`, report
+`.opencode/reviews/t481-r2.md` — VERDICT: approve; 0×P0, 0×P1,
+0×P2, 0×P3, no findings): the round independently re-verified every
+round-1 fix (the types.ts doc truth; the degrade's
+`instanceof DateFormatError`-only narrow with the rethrow arm; the
+guard placement; the formatter-answer oracle judged a legitimate
+composition pin, not a self-fulfilling mirror, given the mapper's
+own literal suite), reproduced the P2-2 falsification on a
+discarded COPY outside the worktree (exactly the two malformed pins
+red, 2 failed / 29 passed — matching the D-446 record; the copy
+deleted, the worktree left clean), re-ran the frontend quartet and
+the targeted Rust pins (all green), confirmed the mock twin against
+the store's real `archive`/`restore` semantics, the bindings diff
+as exactly the regeneration, and the frozen-zone boundaries. No
+findings; nothing declined (round 1 had nothing declined either).
+The only intentional gap — the round skipped
+`export_bindings_are_up_to_date` (it rewrites a tracked file, which
+conflicts with the read-only brief) — is covered by round 1's
+recorded green run and the static diff check.
+
+FINAL STATE: the single task commit (this record's round-2
+paragraphs rode the same amend — the hash the reviews saw,
+`5410b50`, differs from the final one by exactly these paragraphs),
+`git status` clean. The
+post-fix re-runs: the pre-commit hook's full eslint/prettier/vue-tsc
+pass (green, the 3 pre-existing warnings only), `pnpm test` 0 (102
+files / 2818 tests) on the pre-amend tree; the last amend touches
+only this record's round-2 paragraphs (documentation — no code, no
+bindings, no tests change with it).
+
 ### D-448 — T-509: the kill battery's three sibling epilogues pin the stamp's hash half through `frozen_fingerprint` — the `.0`-only posture D-429 parked is closed — 2026-12-03
 
 Problem: D-429's round-2 disposition pinned the sixth row's own

@@ -1,9 +1,12 @@
 // The archived-projects window's pins (T-166/T-439, D-10, PRJ-013…018,
 // UI-010): the rows are the projects store's include_archived read
 // (D-396 readings 1/3 — the void payload, the D-310 posture), the
-// per-row display facts (path, origin) arrive through the window's own
-// `project_get` fan-out (D-396 reading 4), the stamp is date-less until
-// a wire read serves `archived_at` (D-396 reading 5), Restore confirms
+// per-row display facts (path, origin, the archive stamp's date)
+// arrive through the window's own `project_get` fan-out (D-396
+// reading 4; the stamp's date rides the same answer since T-481,
+// D-446 reading 1), the stamp renders the dated wording once the
+// facts settle and the date-less one over absent or null answers
+// (D-446 reading 3), Restore confirms
 // BEFORE any command leaves (UI-010), a confirmed restore goes through
 // the store's `restoreProject` and removes exactly that row, and after
 // the removal the focus stays inside the window.
@@ -33,6 +36,7 @@ import type { AppDialogs } from '../ui/app-dialogs'
 import { useDialog, type Dialog } from '../ui/useDialog'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
+import { formatDate } from '../../date'
 import { mockAppError } from '../../ipc/mock/errors'
 import { mockState, resetMockState, type MockProjectRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
@@ -143,7 +147,7 @@ describe('ArchivedProjectsDialog row facts (PRJ-013…018: dot, name, path, stam
     expect(wrapper.find('.scan-row-path').text()).toBe(mock.path)
   })
 
-  it('the row carries the date-less Archived stamp (no wire source serves the date) and the origin wording', async () => {
+  it('the row carries the dated Archived stamp and the origin wording', async () => {
     const mock = archivedMocks()[0]
     if (mock === undefined) throw new Error('fixture drift: no archived row')
     mock.addedVia = 'manual'
@@ -153,7 +157,59 @@ describe('ArchivedProjectsDialog row facts (PRJ-013…018: dot, name, path, stam
     const row = wrapper.findAll('.scan-row')[0]
     if (row === undefined) throw new Error('no row rendered')
     const meta = row.findAll('.ar-meta').map((node) => node.text())
-    expect(meta).toEqual(['Archived', 'Manual'])
+    // The stamp is the D-10 screens' dated form: "Archived <date>"
+    // over the row's `archived_at`. The expected day is computed by
+    // the SAME formatter and default options the mapper used — the
+    // composition is the pin here (the wrap plus the formatter's own
+    // answer, locale-independent by construction), while the exact
+    // calendar-day literals live in the mapper's suite under pinned
+    // locale+zone (archived-views.spec).
+    expect(meta).toHaveLength(2)
+    expect(meta[0]).toBe(`Archived ${formatDate(mock.archivedAt ?? '')}`)
+    expect(meta[0]).not.toBe('Archived')
+    expect(meta[1]).toBe('Manual')
+  })
+
+  it('a row whose answer served no stamp renders the date-less wording — never a fabricated day', async () => {
+    const mock = archivedMocks()[0]
+    if (mock === undefined) throw new Error('fixture drift: no archived row')
+    // The §5.7-marking posture: stage the wire lie directly — an
+    // archived row the read answers with `null` (the invariant's
+    // active half) — and the stamp degrades to the date-less arm
+    // (D-446 reading 3, the D-310 reading-4 degrade posture).
+    mock.archivedAt = null
+    const { wrapper } = await mountWindow()
+
+    const row = wrapper.findAll('.scan-row')[0]
+    if (row === undefined) throw new Error('no row rendered')
+    const meta = row.findAll('.ar-meta').map((node) => node.text())
+    expect(meta[0]).toBe('Archived')
+    // The rest of the row is unaffected: the facts still arrive.
+    expect(row.find('.scan-row-path').text()).toBe(mock.path)
+  })
+
+  it('a malformed stored stamp degrades like a null one — the row keeps its facts, the fan-out continues (the round-1 P2-2)', async () => {
+    const mocks = archivedMocks()
+    if (mocks.length < 2) throw new Error('fixture drift: two archived rows needed')
+    // The §5.7-marking posture: the FIRST row's stamp is a malformed
+    // TEXT value (the column is plain text; the DB-014 verifier
+    // checks coherence, not the format). The mapper degrades it to
+    // the date-less arm the T-463 drifted-literal way — the row
+    // keeps its path and origin, and the SECOND row's fetch is not
+    // aborted by the first row's bad value.
+    ;(mocks[0] as { archivedAt: string | null }).archivedAt = 'not-a-timestamp'
+    const { wrapper } = await mountWindow()
+
+    const rows = wrapper.findAll('.scan-row')
+    expect(rows[0].findAll('.ar-meta')[0]?.text()).toBe('Archived')
+    expect(rows[0].find('.scan-row-path').text()).toBe(mocks[0].path)
+    // The later row still fetched: its dated stamp and facts landed.
+    expect(rows[1].findAll('.ar-meta')[0]?.text()).toBe(
+      `Archived ${formatDate(mocks[1].archivedAt ?? '')}`,
+    )
+    expect(rows[1].find('.scan-row-path').text()).toBe(mocks[1].path)
+    // The quiet posture: a degraded stamp is not a §7.10 envelope.
+    expect(wrapper.find('.app-error').exists()).toBe(false)
   })
 
   it('a scan-found row reads "Found by scan"', async () => {
@@ -210,7 +266,8 @@ describe('ArchivedProjectsDialog row facts (PRJ-013…018: dot, name, path, stam
     const row = wrapper.findAll('.scan-row')[0]
     if (row === undefined) throw new Error('no row rendered')
     // The row is here (the store's read landed), the path is not —
-    // nothing renders over absent facts.
+    // nothing renders over absent facts, and the stamp keeps its
+    // date-less arm (the fact the window holds).
     expect(row.find('.scan-row-name').text()).toBe(mock.name)
     expect(row.find('.scan-row-path').exists()).toBe(false)
     expect(row.findAll('.ar-meta').map((node) => node.text())).toEqual(['Archived'])
@@ -218,6 +275,12 @@ describe('ArchivedProjectsDialog row facts (PRJ-013…018: dot, name, path, stam
     release()
     await flushPromises()
     expect(row.find('.scan-row-path').text()).toBe(mock.path)
+    // The settled facts date the stamp — the dated wording renders
+    // as the answer lands (the progressive-rendering arm). The
+    // expected day is the formatter's own answer over the row's
+    // stamp (the same default options the mapper used — the
+    // composition pin, the round-1 P3-1).
+    expect(row.findAll('.ar-meta')[0]?.text()).toBe(`Archived ${formatDate(mock.archivedAt ?? '')}`)
   })
 
   it('a refused facts fetch lands the envelope; the row stays with its identity facts', async () => {
