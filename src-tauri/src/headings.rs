@@ -133,6 +133,18 @@ pub(crate) enum MoveTarget {
 // Error mapping
 // ---------------------------------------------------------------------------
 
+/// The single-change level-bounds refusal's catalog key (D-451):
+/// `heading_update`'s `change_level` arm answers it on both bounds
+/// gates (the u8 conversion and `LevelOutOfRange`).
+const LEVEL_BOUNDS_KEY: &str = "errors.level_bounds";
+/// The branch-shift whole-branch bounds refusal's catalog key
+/// (D-451): `heading_update`'s `shift_branch` arm answers it.
+const BRANCH_SHIFT_BOUNDS_KEY: &str = "errors.branch_shift_bounds";
+/// The move alignment's whole-branch bounds refusal's catalog key
+/// (D-440's client-composer key; the backend arm adopts it by the
+/// coordinated change D-451): `items_move`'s alignment answers it.
+const HEADING_LEVEL_BOUNDS_KEY: &str = "errors.heading_level_bounds";
+
 /// An `E_VALIDATION` refusal with no user-content echo.
 fn field_refusal(field: &str, reason: &str) -> AppError {
     let mut error = AppError::new(ErrorCode::Validation);
@@ -156,6 +168,14 @@ fn with_code(mut error: AppError, key: &str, value: &str) -> AppError {
 /// Adds one signed wire integer to a refusal without narrowing it first.
 fn with_i32(mut error: AppError, key: &str, value: i32) -> AppError {
     error.params.insert(key.to_owned(), value.to_string());
+    error
+}
+
+/// Overrides a refusal's catalog key: the `E_VALIDATION` family's
+/// per-arm members (the level-bounds keys, D-451). Everything else
+/// keeps the `ErrorCode::Validation` default.
+fn with_key(mut error: AppError, key: &str) -> AppError {
+    error.message_key = key.to_owned();
     error
 }
 
@@ -202,12 +222,20 @@ fn heading_title_error(error: LibraryFieldError) -> AppError {
 
 /// Maps a core level failure to `E_VALIDATION`. `field` names the
 /// caller-facing operation: `level`, `branch_shift`, or the automatic
-/// move alignment's `heading_level`.
-fn level_error(error: LevelError, field: &str) -> AppError {
+/// move alignment's `heading_level`. `bounds_key` is that operation's
+/// level-bounds catalog key (D-451): the two bounds arms — the
+/// single-change `LevelOutOfRange` and the whole-branch
+/// `BranchLevelOutOfRange` — answer it instead of the code default,
+/// while the delta-value (`InvalidDelta`) and id classes keep
+/// `errors.validation`.
+fn level_error(error: LevelError, field: &str, bounds_key: &str) -> AppError {
     match error {
         LevelError::LevelOutOfRange { index, value } => {
             let mut error = with_number(
-                field_refusal(field, "heading levels must stay within 2 to 6"),
+                with_key(
+                    field_refusal(field, "heading levels must stay within 2 to 6"),
+                    bounds_key,
+                ),
                 "level",
                 usize::from(value),
             );
@@ -228,9 +256,12 @@ fn level_error(error: LevelError, field: &str) -> AppError {
             offender,
             offender_level,
         } => {
-            let mut error = field_refusal(
-                field,
-                "the whole branch was refused because a heading would leave 2 to 6",
+            let mut error = with_key(
+                field_refusal(
+                    field,
+                    "the whole branch was refused because a heading would leave 2 to 6",
+                ),
+                bounds_key,
             );
             for (key, value) in [
                 ("index", index.to_string()),
@@ -618,7 +649,13 @@ async fn heading_update_impl<R: Runtime>(
                     let level = u8::try_from(level).map_err(|_| {
                         with_i32(
                             with_number(
-                                field_refusal("level", "heading levels must stay within 2 to 6"),
+                                with_key(
+                                    field_refusal(
+                                        "level",
+                                        "heading levels must stay within 2 to 6",
+                                    ),
+                                    LEVEL_BOUNDS_KEY,
+                                ),
                                 "index",
                                 index,
                             ),
@@ -628,7 +665,7 @@ async fn heading_update_impl<R: Runtime>(
                     })?;
                     let core = core_items(&rows);
                     let changed = change_heading_level(&core, index, level)
-                        .map_err(|error| level_error(error, "level"))?;
+                        .map_err(|error| level_error(error, "level", LEVEL_BOUNDS_KEY))?;
                     let new_level = match &changed[index] {
                         CoreLibraryItem::Heading(heading) => heading.level.as_u8(),
                         CoreLibraryItem::Instruction(_) => {
@@ -671,8 +708,9 @@ async fn heading_update_impl<R: Runtime>(
                     let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
                     let index = index_of(&rows, &id, "id")?;
                     let core = core_items(&rows);
-                    let shifted = shift_branch_level(&core, index, delta)
-                        .map_err(|error| level_error(error, "branch_shift"))?;
+                    let shifted = shift_branch_level(&core, index, delta).map_err(|error| {
+                        level_error(error, "branch_shift", BRANCH_SHIFT_BOUNDS_KEY)
+                    })?;
                     let changed = core
                         .iter()
                         .zip(&shifted)
@@ -853,8 +891,10 @@ async fn items_move_impl<R: Runtime>(
                 // the branch after insertion could absorb an adjacent
                 // section when the old root level closed on it but the
                 // new, deeper root level does not.
-                let aligned = shift_branch_to_level(&core, source_index, level)
-                    .map_err(|error| level_error(error, "heading_level"))?;
+                let aligned =
+                    shift_branch_to_level(&core, source_index, level).map_err(|error| {
+                        level_error(error, "heading_level", HEADING_LEVEL_BOUNDS_KEY)
+                    })?;
                 move_range(&aligned, source_range.clone(), target_index).map_err(reorder_error)?
             } else if source_is_heading {
                 move_branch(&core, source_index, target_index).map_err(reorder_error)?

@@ -71848,3 +71848,141 @@ warn-filter')` → lint red (no-restricted-syntax, the P2 fix);
 dynamic with a Vite query suffix (`?raw`) → lint red; a dynamic
 import of an allowed module (`./App.vue`) in the same context → no
 finding from the gate. Removing the probes returns green.
+
+### D-451 — T-503: the level-bounds family's wire arms adopt their per-arm catalog keys in ONE coordinated change — `BranchLevelOutOfRange`'s move arm takes `errors.heading_level_bounds`, the shift arm gains `errors.branch_shift_bounds`, the single-change arm `errors.level_bounds`, and the mock twins follow — 2026-12-03
+
+Problem: D-440's recorded follow-up (its closing note) plus the
+D-398 P3-8 "all surfaces at once" posture. The client-composed
+pre-send envelope (row-drag.ts, D-440) names
+`errors.heading_level_bounds` and the catalog carries the display
+copy, but every WIRE arm of the level-bounds family still answers
+the generic `E_VALIDATION` key `errors.validation`: the move
+alignment's `BranchLevelOutOfRange` (headings.rs `level_error`
+with field `heading_level`, items_move), the shift command's
+`BranchLevelOutOfRange` (field `branch_shift`), and the
+single-change `LevelOutOfRange` (field `level`, plus its
+u8-conversion twin in the change_level command) — so a user who
+meets a wire refusal reads the generic "A field or value failed
+validation" title while the pre-send refusal reads the bounds copy.
+The mock holds its twins on the generic key by the T-394 parity
+ruling (D-273 reading 8: the mock answers exactly what the backend
+answers on the affected commands), so the adoption must move
+backend and mock in ONE change or break the parity oracle — a
+mock-only step was ruled out by D-440 reading 2, a backend-only
+step would leave mock-run copy diverging from backend-run copy.
+Readings (а)–(в), taken before the code (rule 1):
+
+Readings:
+
+1. **(а) Key form: D-440 reading 1 stands — one
+   `errors.<snake_case>` member per OPERATION arm, named after the
+   arm's wire `field`.** The flat per-code namespace (verified
+   impossible to nest under the string `errors.validation` by
+   D-440's vue-i18n probe) gains two members beside the existing
+   `errors.heading_level_bounds`: `errors.branch_shift_bounds` (the
+   shift arm, field `branch_shift`) and `errors.level_bounds` (the
+   single-change arm, field `level`) — the same
+   field-plus-class spelling D-440 used for `heading_level_bounds`.
+   Each member's copy is operation-specific and param-free (the
+   D-440 posture: the title is catalog-authored, carries the
+   2–6 fact with the operation's own sentence, and renders from
+   nothing): "The shift was refused: a heading in the branch would
+   leave heading levels 2 to 6." and "The level change was
+   refused: heading levels must stay within 2 to 6." beside the
+   existing "The move was refused: …" (untouched).
+2. **(б) Scope: the three bounds arms of `level_error` — and
+   nothing else.** The arms and keys: the items_move alignment
+   (`BranchLevelOutOfRange`, field `heading_level`) →
+   `errors.heading_level_bounds` (D-440's named follow-up, the
+   client composer's key — the backend arm adopts the existing
+   spelling by the ordinary coordinated-change rule errors.rs
+   states); the shift command (`BranchLevelOutOfRange`, field
+   `branch_shift`) → `errors.branch_shift_bounds` (D-440's
+   "the same 2–6 fact, a different operation sentence"); the
+   single-change command (`LevelOutOfRange` AND its u8-conversion
+   twin — the same sentence, the same class, one key for both
+   gates) → `errors.level_bounds`. The justification is the TZ's:
+   the backend adoption makes each arm a PRODUCER of its key —
+   D-440 declined only keys without producers. OUTSIDE the family,
+   staying on `errors.validation`: `InvalidDelta` and its
+   i8-conversion twin (the ±1 delta-value class — a value-shape
+   validator in the name-validators' category, "each earns its own
+   member with its own task", D-440 reading 2; D-440's vocabulary
+   never names it — the bounds family is the 2–6 fact) and
+   `heading_create`'s level arm (the create operation's own arm:
+   D-440's key model is per-operation, the create flow's pre-send
+   seat is the dialog, and this card names only the three
+   `level_error` arms). The id-class arms of `level_error`
+   (IndexOutOfBounds, NotAHeading, Branch — field `id`) were never
+   in the family.
+3. **(в) The mock migrates in the SAME commit; the parity oracle
+   holds by construction.** The mock's three twins switch to the
+   same keys (headingUpdate's change-level rejection →
+   `errors.level_bounds`, its whole-branch shift rejection →
+   `errors.branch_shift_bounds`, itemsMove's alignment rejection →
+   `errors.heading_level_bounds`); the delta twin and every other
+   `E_VALIDATION` rejection keep `errors.validation`; the mock
+   header's "every `E_VALIDATION` rejection answers the real
+   `errors.validation` key" sentence is re-trued to name the
+   family exception. Both sides' test pins carry the same key
+   literals, so the T-394/D-273 oracle (mock↔prod message_key
+   parity on the affected commands) is green by construction, and
+   a generic-key regression on either side reddens exactly that
+   side's pin. Rule 11: row-drag.ts's two "the wire answers the
+   DEFAULT `errors.validation` key until the follow-up lands"
+   claims (the header comment and the key constant's doc) are
+   re-trued to the landed state — comment-only, the composer and
+   the existing catalog copy are untouched.
+
+RULING: the catalog gains `errors.branch_shift_bounds` and
+`errors.level_bounds` beside `errors.heading_level_bounds`;
+headings.rs's `level_error` takes a `bounds_key` parameter (each
+call site names its operation's key — the move site
+`errors.heading_level_bounds`, the shift site
+`errors.branch_shift_bounds`, the change_level site
+`errors.level_bounds`) read by the two bounds arms
+(`LevelOutOfRange`, `BranchLevelOutOfRange`) while
+`InvalidDelta` and the id arms keep the default; the change_level
+command's inline u8-conversion refusal answers the same
+`errors.level_bounds`; the mock's three twins and the mock header
+follow; the Rust pins grow the family (per-code pins on every arm
+plus the negative boundary pins: the delta arms and
+`heading_create`'s level arm stay `errors.validation`), the mock
+spec pins the same literals (the parity oracle), and row-drag.ts's
+stale claims are re-trued.
+
+Solution: src/locales/en.json (the two members beside
+`heading_level_bounds`), src-tauri/src/headings.rs (the
+`bounds_key` parameter, the `with_key` helper in the
+field-refusal family's style, the three call sites, the u8
+conversion), src-tauri/src/headings_tests.rs (the key pins),
+src/ipc/mock/commands.ts (the three twins, the header sentence),
+src/ipc/mock/commands.spec.ts (the parity pins),
+src/components/matrix/row-drag.ts (the two re-trued claims).
+
+Tests: the Rust pins — heading_update's change_level loop
+(`errors.level_bounds` on every level outside 2–6), the shift
+loop split (-1 → `errors.branch_shift_bounds`; 2/128/-129/300 →
+`errors.validation`, the delta boundary), items_move's alignment
+(`errors.heading_level_bounds`), and the negative create pin
+(`heading_create`'s level loop stays `errors.validation`); the
+mock pins — the same literals on the same arms (the parity
+oracle), the delta twin pinned on the generic key. Mutations,
+each red at exactly its own pin, each reverted byte-identical:
+M1 — the Rust move arm's key reverted to the default → the
+items_move pin red; M2 — the Rust single-change key reverted →
+the change_level pin red; M2b — the Rust shift key reverted →
+the shift half of the same pin red; M3 — the mock's alignment
+twin reverted → the mock's itemsMove pin red; M3b — the mock's
+change-level twin reverted → its pin red; M3c — the mock's shift
+twin reverted → its pin red (the parity oracle reddening on the
+mock side alone is the oracle working). Full battery green:
+Rust fmt, clippy --all-targets -D warnings, nextest, test --doc,
+deny; frontend lint, format:check, typecheck, vitest.
+
+Follow-ups (for the report, not carded here): the create command's
+level arm (same sentence, its own operation key/copy decision when
+a producer adopts one); the ±1 delta-value class (its own member
+with its own task, D-440 reading 2's rule); the remaining
+E_VALIDATION classes (name validators, settings, ids) — each its
+own move, per D-440 reading 2.

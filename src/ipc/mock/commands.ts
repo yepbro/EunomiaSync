@@ -50,8 +50,14 @@
 // settled-feed `upToDate` by default, `installed` behind the driven
 // update fact. `settings_set` validates through the store's own
 // sentences (key/value/reason params), and every `E_VALIDATION`
-// rejection answers the real `errors.validation` key — the invented
-// `validation.*` keys are retired (T-394's audit D sweep).
+// rejection answers the key the real backend answers for its class:
+// `errors.validation` by default, with the level-bounds family's
+// three arms — itemsMove's alignment (`errors.heading_level_bounds`),
+// headingUpdate's whole-branch shift (`errors.branch_shift_bounds`)
+// and change-level (`errors.level_bounds`) bounds — on the same
+// per-arm keys the Rust mapping names (T-503/D-451's coordinated
+// adoption; the ±1 delta twin keeps the generic key). The invented
+// `validation.*` keys stay retired (T-394's audit D sweep).
 
 import type {
   ActivityPageWire,
@@ -1729,7 +1735,7 @@ export const mockCommands: IpcCommands = {
     if (update.mode === 'change_level') {
       const validLevel = headingLevel(update.value)
       if (!validLevel) {
-        return rejectWith('E_VALIDATION', 'errors.validation', {
+        return rejectWith('E_VALIDATION', 'errors.level_bounds', {
           field: 'level',
           reason: 'heading levels must stay within 2 to 6',
           level: String(update.value),
@@ -1759,7 +1765,7 @@ export const mockCommands: IpcCommands = {
       if (!candidate || !isHeading(candidate)) continue
       const shifted = headingLevel(candidate.headingLevel + update.value)
       if (!shifted) {
-        return rejectWith('E_VALIDATION', 'errors.validation', {
+        return rejectWith('E_VALIDATION', 'errors.branch_shift_bounds', {
           field: 'branch_shift',
           reason: 'the whole branch was refused because a heading would leave 2 to 6',
           index: String(orderedIndex),
@@ -1879,7 +1885,7 @@ export const mockCommands: IpcCommands = {
         if (!candidate || !isHeading(candidate)) continue
         const aligned = headingLevel(candidate.headingLevel + delta)
         if (!aligned) {
-          return rejectWith('E_VALIDATION', 'errors.validation', {
+          return rejectWith('E_VALIDATION', 'errors.heading_level_bounds', {
             field: 'heading_level',
             reason: 'the whole branch was refused because a heading would leave 2 to 6',
             index: String(sourceIndex),

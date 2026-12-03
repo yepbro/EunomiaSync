@@ -278,6 +278,14 @@ fn assert_validation(error: serde_json::Value, field: &str) {
     );
 }
 
+/// The bounds-family pin (D-451): the refusal's `message_key` beside
+/// the code and the field — the generic-key default is the delta and
+/// id classes' answer, the per-arm members the bounds arms'.
+fn assert_validation_key(error: serde_json::Value, field: &str, key: &str) {
+    assert_validation(error.clone(), field);
+    assert_eq!(error["message_key"], serde_json::json!(key), "{error}");
+}
+
 fn stage_journal_refusal(database: &crate::db::Db, actions: &[&str]) {
     let actions = actions.join("', '");
     let database = database.clone();
@@ -310,7 +318,10 @@ fn heading_create_validates_the_name_and_level_before_writing() {
     for level in [1, 7, -1, 256, 300] {
         let error = invoke_heading_create(&webview, "Valid", level, None)
             .expect_err("a level outside 2 to 6 must be refused");
-        assert_validation(error, "level");
+        // The create command's level arm stays on the generic key:
+        // D-451 adopts the three level_error arms only — the create
+        // operation's own arm is the recorded follow-up.
+        assert_validation_key(error, "level", "errors.validation");
     }
     assert!(
         rows_of(&database).is_empty(),
@@ -532,10 +543,22 @@ fn heading_update_rejects_invalid_levels_and_shifts_without_changing_anything() 
             serde_json::json!({ "mode": "change_level", "value": level }),
         )
         .expect_err("a level outside 2 to 6 must be refused");
-        assert_validation(error, "level");
+        // Both gates of the single-change bounds — the u8 conversion
+        // and LevelOutOfRange — answer the arm's key (D-451).
+        assert_validation_key(error, "level", "errors.level_bounds");
     }
-    for update in [
+    // Alpha sits at level 2: the -1 shift is the whole-branch bounds
+    // refusal (BranchLevelOutOfRange), the other deltas the ±1
+    // value class (InvalidDelta and its i8 conversion) — two classes,
+    // two keys, one arm split by class (D-451 reading 2).
+    let bounds = invoke_heading_update(
+        &webview,
+        &alpha.id,
         serde_json::json!({ "mode": "shift_branch", "value": -1 }),
+    )
+    .expect_err("shifting a level-2 root down must be refused");
+    assert_validation_key(bounds, "branch_shift", "errors.branch_shift_bounds");
+    for update in [
         serde_json::json!({ "mode": "shift_branch", "value": 2 }),
         serde_json::json!({ "mode": "shift_branch", "value": 128 }),
         serde_json::json!({ "mode": "shift_branch", "value": -129 }),
@@ -543,7 +566,9 @@ fn heading_update_rejects_invalid_levels_and_shifts_without_changing_anything() 
     ] {
         let error = invoke_heading_update(&webview, &alpha.id, update)
             .expect_err("an invalid branch shift must be refused");
-        assert_validation(error, "branch_shift");
+        // The delta-value class keeps the generic key (D-451's
+        // boundary: the family is the 2-6 fact, not the ±1 shape).
+        assert_validation_key(error, "branch_shift", "errors.validation");
     }
     assert_eq!(
         rows_of(&database),
@@ -1025,7 +1050,9 @@ fn items_move_rejects_automatic_alignment_beyond_level_six_without_changes() {
         serde_json::json!({ "mode": "into_heading", "id": target.id }),
     )
     .expect_err("aligning the nested H6 to H7 must be refused");
-    assert_validation(error, "heading_level");
+    // The move alignment's whole-branch bounds refusal answers the
+    // D-440 client-composer key — the backend arm's adoption (D-451).
+    assert_validation_key(error, "heading_level", "errors.heading_level_bounds");
     assert_eq!(
         rows_of(&database),
         before,

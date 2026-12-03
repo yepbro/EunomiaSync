@@ -435,7 +435,7 @@ describe('planRowMove: the ALG-062 whole-branch bounds are the pre-send seat', (
   })
 })
 
-describe('levelBoundsRefusal: the composed envelope (the dedicated key, D-440; the wire shapes otherwise)', () => {
+describe('levelBoundsRefusal: the composed envelope (the dedicated key, D-440; the wire envelope adds the numeric params)', () => {
   it('E_VALIDATION / errors.heading_level_bounds / field heading_level, class-level params only', () => {
     expect(levelBoundsRefusal()).toEqual({
       code: 'E_VALIDATION',
@@ -1006,10 +1006,12 @@ describe('the grid wires the drag (T-198)', () => {
     })
     await flushPromises()
     expect(wrapper.find('.app-error').exists()).toBe(true)
-    // The class boundary (D-440): a WIRE envelope answers the default
-    // `errors.validation` key (the mock's and backend's T-394 posture),
-    // so the rendered title is the GENERIC validation copy — the
-    // dedicated bounds sentence belongs to the client composer alone.
+    // The class boundary (D-440/D-451): an ID-class wire envelope
+    // keeps the default `errors.validation` key (the mock's and
+    // backend's T-394 posture; the id classes were never in the
+    // bounds family), so the rendered title is the GENERIC
+    // validation copy — the bounds family's arms answer their own
+    // dedicated keys on the wire since D-451.
     expect(wrapper.find('.app-error .title').text()).toBe('⚠ A field or value failed validation')
     // The next drop attempt clears or replaces the refusal — a valid
     // plan (and its mock resolution) leaves no alert standing.

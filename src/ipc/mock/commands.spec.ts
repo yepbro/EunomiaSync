@@ -4673,6 +4673,7 @@ describe('headingCreate / headingUpdate / headingDelete / itemsMove (T-330)', ()
     for (const level of [1, 7, -1, 256, 300]) {
       await expect(commands.headingCreate('Valid', level, null)).rejects.toMatchObject({
         code: 'E_VALIDATION',
+        message_key: 'errors.validation',
         params: { field: 'level' },
       })
     }
@@ -4744,13 +4745,28 @@ describe('headingCreate / headingUpdate / headingDelete / itemsMove (T-330)', ()
         commands.headingUpdate(H_A, { mode: 'change_level', value: level }),
       ).rejects.toMatchObject({
         code: 'E_VALIDATION',
+        message_key: 'errors.level_bounds',
         params: { field: 'level', level: String(level), index: '0' },
       })
     }
-    for (const delta of [-1, 2, 128, -129, 300]) {
+    // H_A sits at level 2: the −1 shift is the whole-branch bounds
+    // refusal (its own key), the other deltas the ±1 value class
+    // (the generic key) — the family's class boundary (D-451).
+    await expect(
+      commands.headingUpdate(H_A, { mode: 'shift_branch', value: -1 }),
+    ).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message_key: 'errors.branch_shift_bounds',
+      params: { field: 'branch_shift' },
+    })
+    for (const delta of [2, 128, -129, 300]) {
       await expect(
         commands.headingUpdate(H_A, { mode: 'shift_branch', value: delta }),
-      ).rejects.toMatchObject({ code: 'E_VALIDATION', params: { field: 'branch_shift' } })
+      ).rejects.toMatchObject({
+        code: 'E_VALIDATION',
+        message_key: 'errors.validation',
+        params: { field: 'branch_shift' },
+      })
     }
     expect(JSON.stringify(state.library)).toBe(beforeRows)
     expect(state.activity).toHaveLength(beforeJournal)
@@ -4890,6 +4906,7 @@ describe('headingCreate / headingUpdate / headingDelete / itemsMove (T-330)', ()
     const beforeOverflow = JSON.stringify(state.library)
     await expect(commands.itemsMove(H_A, { mode: 'into_heading', id: H_C })).rejects.toMatchObject({
       code: 'E_VALIDATION',
+      message_key: 'errors.heading_level_bounds',
       params: { field: 'heading_level' },
     })
     expect(JSON.stringify(state.library)).toBe(beforeOverflow)

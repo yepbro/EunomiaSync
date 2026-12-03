@@ -42,10 +42,12 @@
 // `errors.validation.<member>` family shape is structurally
 // impossible beside the string `errors.validation` — the installed
 // vue-i18n resolver cannot resolve a child under a string node — so
-// the key joins the `errors.*` per-code namespace instead). The wire's
-// defensive backstop still answers the DEFAULT `errors.validation`
-// key until the backend's per-class adoption lands (the recorded
-// follow-up): those envelopes keep the generic title, honestly. The
+// the key joins the `errors.*` per-code namespace instead). The
+// wire's defensive backstop answers the SAME key since the
+// backend+mock adoption landed (D-451/T-503: items_move's
+// alignment arm, one coordinated change) — those envelopes read
+// the same bounds title, and the shift/change-level arms answer
+// their own family members. The
 // settings store's EMPTY_CHANGES_ERROR precedent holds for the rest
 // of the shape (a pre-empted refusal in the producer's own
 // vocabulary, class-level params only — no user content, rule 8);
@@ -64,10 +66,9 @@ import { headingBranchLevelBounds, matrixRowId } from './tree'
  * refused: a heading in the branch would leave heading levels 2 to
  * 6."). Typed `CatalogKey`, so a typo or a catalog rename fails
  * `vue-tsc` — the key strings are a contract with the locale file.
- * The mock's and backend's wire answers keep the default
- * `errors.validation` key until their coordinated per-class adoption
- * (the D-440 follow-up); this constant is the client composition's
- * own fact.
+ * The mock's and backend's wire answers carry the SAME key since
+ * their coordinated per-class adoption (D-451/T-503); this constant
+ * is the client composition's own fact, the wire arms their own.
  */
 const HEADING_LEVEL_BOUNDS_KEY: CatalogKey = 'errors.heading_level_bounds'
 
@@ -207,9 +208,9 @@ export const planRowMove = (
  * wire's class-level params shape — `field: 'heading_level'` + the
  * reason sentence, no index diagnostics (the client cannot know the
  * wire's row positions), no user content (rule 8). The wire's own
- * backstop envelope answers the DEFAULT key (the D-440 parity
- * ruling); its params twin is pinned in the mock (commands.ts) and
- * here.
+ * backstop envelope answers the SAME key since the coordinated
+ * backend+mock adoption (D-451); its params twin is pinned in the
+ * mock (commands.ts) and here.
  */
 export const levelBoundsRefusal = (): AppErrorWire => ({
   code: 'E_VALIDATION',
