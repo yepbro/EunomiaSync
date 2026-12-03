@@ -688,8 +688,10 @@ mod tests {
 
     #[test]
     fn display_texts_and_the_source_chain_follow_the_contract() {
-        // The command layer branches on the variants and logs the
-        // Display text; these assertions pin the wording (lowercase, no
+        // The run's shortage arm (sync_phase1) branches on the
+        // variants and formats the class-only numbers ("free N bytes,
+        // required N bytes") — no prod consumer takes the Display
+        // text; these assertions pin the wording (lowercase, no
         // trailing punctuation — the house style) and the source()
         // chain without pinning std's strerror table.
         let shortage = FreeSpaceError::NotEnoughSpace {

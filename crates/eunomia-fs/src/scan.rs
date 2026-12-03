@@ -1431,8 +1431,11 @@ mod tests {
 
     #[test]
     fn skip_reason_texts_and_os_codes_follow_the_contract() {
-        // The command layer branches on the variants, shows the reason,
-        // and logs the OS code; these assertions pin the Display texts
+        // The wire row builder (ScanSkip::from_walk) branches on the
+        // variants onto the serde vocabulary ("excluded",
+        // "submodule_or_worktree", "not_utf8", "access") and carries
+        // the raw OS code on the skip row; no prod consumer takes the
+        // Display text. These assertions pin the Display texts
         // (lowercase, no trailing punctuation — the house style;
         // ALG-052's reason words verbatim) and the os_code()/source()
         // contract.

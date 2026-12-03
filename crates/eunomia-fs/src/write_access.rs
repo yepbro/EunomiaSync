@@ -1081,11 +1081,16 @@ mod tests {
 
     #[test]
     fn error_contract_display_paths_and_source_chains() {
-        // The command layer branches on the variants and logs the
-        // Display text; these assertions pin the wording (lowercase,
-        // no trailing punctuation — the house style), the path()
-        // accessor per variant, the io-backed/fact split and the
-        // source() chain without pinning std's strerror table.
+        // The preflight's refusal table (skip_access_refusal)
+        // branches on the variants into the §10 codes and passes the
+        // Display text through as the verdict's message (the
+        // io_error() facts ride in the details); the warning builder
+        // (write_access_warning) maps the variants to its snake_case
+        // warnings and never takes the text. These assertions pin the
+        // wording (lowercase, no trailing punctuation — the house
+        // style), the path() accessor per variant, the io-backed/fact
+        // split and the source() chain without pinning std's
+        // strerror table.
         let target = PathBuf::from("/repo/AGENTS.md");
         let path = target.to_string_lossy().into_owned();
 

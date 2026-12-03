@@ -72867,3 +72867,77 @@ tasks commit).
 
 (The Tests, Mutation, Checks and Review records append below as they
 land — the entry rides the commit and the reviews by amend.)
+
+### D-462 — T-534: the eunomia-fs sibling-comment sweep closes the "branches … logs Display" class — write_access, free_space and scan contract-test comments state their types' actual consumption — 2026-12-03
+
+Problem: the comment class T-504/D-444 and T-522/D-455 closed in
+paths.rs stood untouched on three eunomia-fs sites (HEAD dcea5a9):
+write_access.rs:1084-1088 and free_space.rs:691-694 verbatim ("The
+command layer branches on the variants and logs the Display text"),
+scan.rs:1434-1438 a near variant ("…shows the reason, and logs the
+OS code"). The claims diverged from the types' actual consumption
+(rule 11); every consumer below is verified against HEAD, grep over
+src-tauri/src and crates/ (the full inventory, tests included).
+
+Fact check (rule 2), per type:
+
+1. **WriteAccessError** — two prod consumers:
+   src-tauri/src/sync_phase1.rs:776-783 (`skip_access_refusal`):
+   variants → the §10 codes (`NoWriteAccess` for both rights
+   variants, `ProjectUnavailable` for `ProbeFailed`), and the
+   Display text PASSES THROUGH as the skip verdict's message
+   (`skip_verdict(code, &error.to_string(), error.io_error())`) —
+   "logs" is false, "passes through as message" is true;
+   src-tauri/src/commands.rs:4534-4539 (`write_access_warning`):
+   variants → the snake_case warning strings
+   ("folder_not_writable"/"file_read_only"/None) — the Display
+   text is NOT consumed. The comment now states both consumers;
+   the wording pin stays load-bearing because the Display text
+   rides the verdict message.
+2. **FreeSpaceError** — the run's shortage arm
+   (src-tauri/src/sync_phase1.rs:471) destructures
+   `NotEnoughSpace { free, required }` and formats the class-only
+   numbers ("free {free} bytes, required {required} bytes"); the
+   crate's own atomic.rs:577 builds `DiskFullFailure` from the
+   typed fields. NO prod consumer takes the Display text — "logs
+   the Display text" was false on both halves; the texts remain
+   the crate's own contract the test pins.
+3. **SkipReason** — the single src-tauri consumer is
+   src-tauri/src/scan.rs:323-329 (`ScanSkip::from_walk`): variants
+   → the serde wire vocabulary ("excluded"/"submodule_or_worktree"/
+   "not_utf8"/"access") plus `source.raw_os_error()` riding the
+   skip row; no prod consumer takes the Display text ("shows the
+   reason" is the frontend's rendering of the wire VARIANT, not of
+   these strings; the crate's Display impl is scan.rs:392, its
+   scan_classify.rs:534 hit is a doc example).
+
+Change (comment-only, D-455's two-consumers/refusal-table
+statement form; the wording-pin rationale and the accessor/source
+lists preserved):
+
+- write_access.rs — "branches … logs the Display text" →
+  "the preflight's refusal table (skip_access_refusal) branches …
+  and passes the Display text through as the verdict's message
+  (the io_error() facts ride in the details); the warning builder
+  (write_access_warning) maps the variants to its snake_case
+  warnings and never takes the text".
+- free_space.rs — → "the run's shortage arm (sync_phase1) branches
+  … and formats the class-only numbers (…) — no prod consumer
+  takes the Display text".
+- scan.rs — → "the wire row builder (ScanSkip::from_walk) branches
+  … onto the serde vocabulary (…) and carries the raw OS code on
+  the skip row; no prod consumer takes the Display text".
+
+Out of scope, unchanged: paths.rs (T-508's one-executor-per-file
+zone), the Display strings and their pins, the test bodies
+(byte-identical to the parent — the diff filter is 0 non-comment
+lines). Verification: the consumer greps above re-run clean at
+HEAD; CARGO_BUILD_JOBS=2 cargo fmt --all -- --check exit 0;
+CARGO_BUILD_JOBS=2 cargo test --doc --workspace exit 0 (D-195);
+pnpm format:check exit 0. clippy/nextest/deny are NOT run — the
+owner's ruling puts comment-only .rs sweeps under the md-mode
+discipline (D-455; the window's single review round and check set
+land after all six tasks commit).
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)
