@@ -1672,6 +1672,7 @@ fn a_kill_between_writing_project_1_and_project_2_keeps_project_1s_current_stamp
     // Run 1 — success: both projects written and stamped. The "old"
     // stamp of the Expected cell is this run's own, captured verbatim;
     // so is project 2's exact file (the next run's comparison bytes).
+    // The pin carries both stamp halves (§9.4 phase 3 step 2, DB-024).
     let first = run_sync(&world);
     assert_eq!(first.verdict, "success");
     let old_stamps = [stamps(&world, 0), stamps(&world, 1)];
@@ -1680,6 +1681,12 @@ fn a_kill_between_writing_project_1_and_project_2_keeps_project_1s_current_stamp
         first.started_at.as_str(),
         old_stamps[1].0.as_deref(),
         "run 1, project 2",
+    );
+    let (first_run_id, _, _, _, _) = newest_run_row(&world);
+    assert_eq!(
+        stamps(&world, 1).1.as_deref(),
+        frozen_fingerprint(&world, &first_run_id, 1).as_deref(),
+        "phase 3 step 2: the written stamp carries the run's frozen DB-020 fingerprint"
     );
 
     // The library edit that makes both projects dirty again — the
@@ -2086,6 +2093,7 @@ fn a_kill_between_the_write_and_its_stamp_leaves_the_file_whole_the_row_unwritte
         world.bus.take().expect("a world goes live exactly once"),
     );
 
+    // Run 1's pin carries both stamp halves (§9.4 phase 3 step 2, DB-024).
     let first = run_sync(&world);
     assert_eq!(first.verdict, "success");
     let old_stamps = [stamps(&world, 0), stamps(&world, 1)];
@@ -2094,6 +2102,12 @@ fn a_kill_between_the_write_and_its_stamp_leaves_the_file_whole_the_row_unwritte
         first.started_at.as_str(),
         old_stamps[1].0.as_deref(),
         "run 1, project 2",
+    );
+    let (first_run_id, _, _, _, _) = newest_run_row(&world);
+    assert_eq!(
+        stamps(&world, 1).1.as_deref(),
+        frozen_fingerprint(&world, &first_run_id, 1).as_deref(),
+        "phase 3 step 2: the written stamp carries the run's frozen DB-020 fingerprint"
     );
 
     library_write(&world, move |tx| {

@@ -72879,6 +72879,57 @@ tasks commit).
 (The Tests, Mutation, Checks and Review records append below as they
 land — the entry rides the commit and the reviews by amend.)
 
+### D-461 — T-523: the kill battery's two run-1 fixture pins join the stamp's hash half through `frozen_fingerprint` — the `.0`-only fixture posture D-448 left is closed — 2026-12-03
+
+Problem: D-448 closed the three sibling EPILOGUES, but the two run-1
+FIXTURE pins — the "run 1, project 2" `assert_stamped` blocks (T-F3,
+write-and-stamp) — stayed `.0`-only: run 1's stamp time half alone, so
+the regression class "run 1 wrote the timestamp without a hash"
+(D-429's M3, phase 3's site) stayed green there.
+
+Solution: both fixture pins carry the sixth row's verbatim shape —
+`assert_stamped` for the DB-002 instant (unchanged), then the
+`assert_eq!` of `stamps(..).1` against `frozen_fingerprint(..)` of the
+very run that stamped: run 1 itself, read through `newest_run_row` at
+the fixture moment (run 1 is then the newest row), project index 1 —
+the pinned project. The message is the file's reviewed written-stamp
+spelling. Production untouched: phase 3's `record_last_synced` call
+already writes both cells — the pins only make that visible; one
+comment line per fixture names the both-halves posture (§9.4 phase 3
+step 2, DB-024).
+
+Falsification (rule 4). The card's mutation wording ("drop one
+fixture pin back to `.0`-only → the asserts red") cannot red by a
+test-side drop alone — the absence of the check IS the blindness — so
+the verification ran D-448's two-part protocol. (a) Production
+mutated throwaway, snapshot cp/cmp byte-identical after: phase 3's
+site handed `""` to `record_last_synced` → both tests RED at exactly
+the new pins (`Some("")` vs the run's frozen fingerprint, exit 100).
+(b) The control — write-and-stamp's fixture pin dropped back to
+`.0`-only under the same mutation → that pin's failure site gone (the
+remaining red the T-509 sibling-epilogue pin names) — the dropped
+site was the bite. Both mutations reverted byte-identical; the
+battery 6/6 green.
+
+CHECKS (synchronous, `CARGO_BUILD_JOBS=2`, exit codes gated):
+`cargo fmt --all -- --check` exit 0; `cargo clippy --workspace
+--all-targets -- -D warnings` exit 0; `cargo nextest run
+--no-fail-fast --test-threads=4` exit 0 (2321); `cargo test --doc
+--workspace` exit 0; `cargo deny check` exit 0; `pnpm run
+format:check` exit 0 (this file is prettier-checked).
+
+REVIEW ROUND 1 (`opencode-go/deepseek-v4.1-flash`, report
+`.opencode/reviews/t523-r1.md` — APPROVED; 0xP0, 0xP1, 0xP2, 1xP3).
+The reviewer verified the verbatim shape against the sixth row, the
+oracle's independence (phase 0 freezes the cell, neither stamp site
+recomputes it), the no-spurious-failure audit, the four-hunk
+locality, and this record against the commit; re-ran fmt, the battery
+(6/6), clippy, deny and prettier on the committed tree. Disposition:
+P3-1 (this CHECKS chain omitted `pnpm run format:check`) TAKEN — the
+D-448 wording appended by the same amend.
+
+(T-523, D-461)
+
 ### D-462 — T-534: the eunomia-fs sibling-comment sweep closes the "branches … logs Display" class — write_access, free_space and scan contract-test comments state their types' actual consumption — 2026-12-03
 
 Problem: the comment class T-504/D-444 and T-522/D-455 closed in
