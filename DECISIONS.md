@@ -74725,3 +74725,82 @@ re-run exit 0 on the final tree. The cycle is complete: ONE commit,
 TWO review rounds on two different models, every finding
 dispositioned (round 1: four TAKEN; round 2: two TAKEN), no open
 findings. (T-525, D-468 — the record is closed.)
+
+### D-469 — T-526: the TEST-ONLY gate gets a fs-oracle pin — src/eslint-config.spec.ts reads the block name and the testOnlyModules list from the config source; the stale "only eslint-config spec" parenthetical in the D-464 comment stays untouched under the task's config freeze — 2026-12-03
+
+**The card.** Follow-up from T-510's final report (P3-class): the
+D-450 gate's weakening had no red oracle — removing the
+`eunomia/test-only-modules` block or silently shrinking its module
+list was caught only by review (D-450's recorded mutation posture
+proves the gate fires; nothing guarded the gate itself). A test-only
+addition: `eslint.config.js` stays untouched.
+
+**The pin.** `src/eslint-config.spec.ts` reads the config FROM ITS
+SOURCE (the version-pin.spec.ts house pattern: node:fs bytes,
+variable-indirected `new URL` — vite must not rewrite the root-config
+path into an asset reference) and asserts the two facts the gate's
+promise rests on: (a) a config-block property line
+`name: 'eunomia/test-only-modules'` exists (matched as a property
+line, not any stray mention), and (b) the `testOnlyModules` entries
+parsed from the source contain BOTH ruled basenames (`mount-app`,
+`warn-filter`). The list is never copied into the spec — a copy would
+assert its own duplicate and stay green while the gate rots; the
+expected basenames are the spec literals (the falsifiable claims,
+rule 4), membership not equality (new modules may join freely). The
+dynamic-import half needs no separate pin: its selector is built from
+the same constant (the T-510 review P2) and the .vue re-declaration
+reuses the same constant (the D-464 replacement-semantics ruling), so
+a shrunk list reddens the source of both halves. The gate's rule
+SHAPE stays out of scope — owned by T-510/T-514 with the
+mutation-probe oracle.
+
+**Mutations (rule 4).** (a) deleting the block's `name:` line → the
+name test red (exit 1); (b) dropping `', 'warn-filter'` from the list
+→ the membership test red (exit 1); each restored → green. Chain:
+lint, format:check, typecheck, test — exit 0 each (103 files, 2868
+passed; the pin adds 1 file / 2 tests).
+
+**The rule-11 fork (recorded, not fixed here).** The D-464 comment in
+`eslint.config.js` (the vue-void-discard block) says "the repo's only
+eslint-config spec is src/i18n/no-raw-ui-text.spec.ts" — stale the
+moment this pin lands. The task freezes `eslint.config.js` (the
+review requires the file byte-unchanged), so the parenthetical is
+left as-is: fixing it is a one-line docs follow-up for the next task
+that legitimately touches the config. The comment's main claim ("No
+spec pins THIS gate's config block") stays true — the vue-void-discard
+block itself remains unpinned.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 3×P3; report `.opencode/reviews/t526-r1.md`). The
+reviewer worked read-only in a scratch copy outside the worktree:
+reproduced both recorded mutations (exit 1 each, restore green),
+re-ran the full chain green on the committed tree (103 files / 2868
+tests; the pin removed → 102 / 2866 — "adds 1 file / 2 tests" is
+exact), verified eslint.config.js byte-identical to the base (sha256)
+and the frozen zones untouched, and confirmed the @ts-expect-error
+cue (removing it fails typecheck with TS2591). Dispositions, folded
+into this amend:
+
+- P3-1 TAKEN — the list parser was unanchored, so a commented-out
+  `// const testOnlyModules = [...]` kept "for reference" above a
+  shrunk live declaration shadowed it: the reviewer's end-to-end
+  probe left the pin GREEN while eslint stopped banning `warn-filter`
+  in production code — the exact rot this pin exists to catch. The
+  parse is now anchored to a line start (`^…`, m-flag); the shadow
+  probe now reads the live shrunk list and reddens with the
+  module-naming assertion, and both recorded mutations stay red.
+- P3-2 TAKEN — the name assertion's comment claimed "only a block's
+  `name:` field makes ESLint address the config at all" — wrong: the
+  reviewer's probe showed the gate still fires without the `name:`
+  line (the field labels the block in the inspector/messages, it is
+  not an enforcement switch). The comment now states the structural
+  claim the assert actually pins, and the header's "the two facts the
+  gate's promise rests on" narrows to "the two structural facts the
+  card assigns it". Code unchanged.
+- P3-3 ROUTED (follow-up card, outside this commit's file freeze) —
+  the stale "only eslint-config spec" parenthetical in
+  eslint.config.js needs a real task, not only this prose record.
+
+The amended tree re-ran green after the fixes (lint, format:check,
+typecheck, test — exit 0 each); the review probes A/B and the new
+shadow probe re-verified red on the amended spec.
