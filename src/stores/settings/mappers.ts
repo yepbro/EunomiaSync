@@ -159,7 +159,11 @@ const extraHint: Validator<ExtraHintWire> = (value) => {
 
 /** The §6.5 validator table, in table order. One parser per wire key —
  * the same closed set the backend's `SettingValue::from_json` admits
- * (the mock layer's `SETTING_VALUE_VALIDATORS` is its consistent twin).
+ * (the mock layer's `SETTING_VALUE_VALIDATORS` is its consistent twin
+ * — the twin covers the closed set of validated keys, not the refusal
+ * wordings: these mappers answer class-only diagnostics (rule 8,
+ * T-515/D-452), while the mock's texts mirror the store's Display
+ * wire verbatim (D-273 reading 8; D-460's mirror-the-wire ruling)).
  * The entries array carries the §6.5 table order (the map preserves
  * it; `WIRE_KEYS` derives from the same list — one order source). */
 const VALIDATOR_ENTRIES: readonly (readonly [string, Validator<unknown>])[] = [

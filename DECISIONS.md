@@ -72820,3 +72820,50 @@ after all six tasks commit (the owner's stage instruction).
 
 (The Tests, Mutation, Checks and Review records append below as they
 land — the entry rides the commit and the reviews by amend.)
+
+### D-460 — T-532: the settings-mock texts are ruled mirror-the-wire — the mock twins copy the Rust store's Display refusals verbatim (never class-only), and mappers.ts's "consistent twin" claim is re-trued to the closed key set — 2026-12-03
+
+Problem: src/stores/settings/mappers.ts's validator-table comment
+said "the mock layer's `SETTING_VALUE_VALIDATORS` is its consistent
+twin" — textually readable as twin-in-wording, and D-452 indeed read
+it so (recorded a drift) although the claim's context is the closed
+set of validated keys. After T-515/D-452 the mappers' refusals are
+class-only (rule 8), while the mock's texts mirror the wire — the
+claim needed its scope stated, or every future reader re-litigates
+it (a rule-11 neighbor: not false, but misleading).
+
+Ruling (the task's owner instruction, recorded here): the source of
+truth for the settings-mock validator texts is THE WIRE — the Rust
+store's `SettingsError` Display (crates/eunomia-store/src/
+settings.rs:543-558: "expected {expected}, found {found}", "{value}
+is outside the range {min}..={max}", "{found:?} is not an allowed
+value", "malformed object: {problem}", "invalid JSON: {err}"). The
+mock twins mirror those Display texts verbatim and are never
+re-worded to class-only. The frontend mappers stay class-only after
+T-515 (rule 8) — the mappers↔mock wording divergence is deliberate
+and lawful: the mappers are the frontend's own diagnostics, the
+mock is the wire's mirror. The T-394 parity reason-pins
+(src/ipc/mock/commands.spec.ts:2473/2490/2608/2622 — verbatim
+Display citations, verified at HEAD) stand untouched. Consumer:
+T-513's real-IPC smoke pass — the mock's reason strings and the
+real IPC's must read identical.
+
+Change (comment-only): mappers.ts's validator-table comment now
+scopes the twin ("consistent twin — the twin covers the closed set
+of validated keys, not the refusal wordings"), names the class-only
+mappers (rule 8, T-515/D-452) and the mock's verbatim wire mirror
+(D-273 reading 8, this ruling). The mock's side needs no edit: its
+texts already mirror the Display strings (commands.ts:225-258 spot
+check at HEAD: the "is not an allowed value", "malformed object:
+unknown field(s) …" wordings, the closed key set :240-255).
+
+Verification: the comment block names "class-only" and the wire
+mirror beside the "consistent twin" claim (the grep oracle);
+git diff --stat — only src/stores/settings/mappers.ts and
+DECISIONS.md; prettier green. The suites are NOT run: comment-only
+diff, the owner's md-window discipline (stated explicitly; the
+window's single review round and check set land after all six
+tasks commit).
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)
