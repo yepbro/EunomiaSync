@@ -74508,3 +74508,220 @@ re-judged and upheld. DISPOSITIONS:
 
 The amended tree re-ran green after this round's fixes (the same
 four commands, exit 0 each).
+
+### D-468 — T-525: the RecoveryScreen Restore button's empty-selection arm moves to the announced form by the D-456 axis — the refused restore's re-read can clear the selection under the focus BaseModal has returned to the button, so the live APP-driven flip joins `aria-disabled` + the resting dim, the native disable leaves the button entirely, and the guard stays the blocking half — 2026-12-03
+
+Problem: D-447's round-1 P2-6 recorded the follow-up this task takes
+now (the owner's decision — take it as a task in the T-518 shape): the
+Restore button (src/components/recovery/RecoveryScreen.vue:365-374 at
+the base aca6162 — the only base-qualified citation here, the code the
+change removed; every unqualified line number below is the landed
+tree's)
+binds one native `disabled` to a two-member hand —
+`selected === null` is the structural member (the row-8-unavailable
+class: the button cannot act on an empty selection), `resting` is the
+in-flight member (already announced by T-507/D-447 reading 1). The
+structural member's TRANSITION is live under focus: a refused restore
+re-reads the list (RecoveryScreen.vue:270-283 — `reloading` holds the
+latch through it, the vanished copy's selection is cleared at :274-278
+when the re-read no longer serves it), and that flip is APP-DRIVEN —
+no user gesture moves the focus first. The focus sits on the button
+exactly then: ConfirmDialog's open remembered the opener
+(BaseModal.vue:206) and the close returned the position to the
+Restore button (BaseModal.vue:217-221, called from the close path
+:303), while the result watch
+(RecoveryScreen.vue:224-232) runs the refused send's re-read under
+that restored position. A focused Restore can therefore flip into the
+native disabled state mid-region, and the browser drops the keyboard
+position to `body`: the exact class D-437 P3-3 named and D-456 closed
+for the UnsyncedChangesDialog's empty-dirty member. The boundary
+question (rule 1): D-447 reading 1's axis classified the members by
+STATE — structural stays native, in-flight announces — and this member
+is structural by that axis, yet its transition is live. Which axis
+governs?
+
+Readings:
+
+1. **(а) TAKEN — the axis is the transition's reachability under
+   focus, not the member's state class; the D-456 reading 1's own
+   ruling.** Native `disabled` is honest exactly where no focused
+   control can transition into the state. The empty-selection member's
+   flip paths: the refused restore's re-read clear is APP-DRIVEN and
+   can land under the returned focus (the live path — this problem);
+   a fresh-mount `selected === null` is dead-at-open (nothing is
+   focused at the mount); a radio click that empties the selection is
+   not reachable (a radio click only sets a selection). The gesture
+   half of D-456 reading 1 does not rescue the member either: the one
+   gesture that interacts with the selection moves the focus to the
+   radio first. So the member announces: `aria-disabled` (the house's
+   absent-at-rest form, `|| undefined`) plus the `btn-resting` dim
+   (the global rest class, src/styles/buttons.css:78 — the visual the
+   native disable had), and the handler's guard stays the blocking
+   half — `askRestore`'s `!canRestore` check
+   (RecoveryScreen.vue:192-194) already spans the whole condition
+   (`selected === null`, `sendInFlight`, `reloading`; :174-176), rule
+   7's whole-region posture. With both members announcing, the native
+   disable leaves the button ENTIRELY — the AboutUpdateCard check
+   button's shape (D-447 reading 4: no structural member, the native
+   disable goes). No tab stop is lost, and the empty-handed Restore
+   now JOINS the tab order — the announced form's own delta, the
+   mirror image of D-447 reading 3's tabbing caveat: it stays
+   focusable through the world's flip, states why it will not act,
+   and drops nothing.
+2. **(б) DECLINED — "the arm is structural, the transition rare"
+   leaves the class the ruling family exists for.** The refused
+   restore is not an exotic edge: the stale-screen refusal test pins
+   the screen STAYS after a refusal (§10's own posture — the recovery
+   not performed, the copies still offered), so the re-read clear is
+   the retry loop's ordinary half — the user re-picks and re-asks, and
+   the flip lands between the loop's rounds while the button holds the
+   returned focus. The rarity argument loses to D-456 reading 2's own
+   means-vs-behavior reading: §10's row (docs/spec.md:762) names the
+   behavior — restore from a picked copy, the action column's
+   "Pick a copy or an empty database" — and the base binding
+   (`:disabled="selected === null"`) was the implementation's MEANS of
+   arming that behavior; the announced rest satisfies the same
+   behavior while the focus survives. The keyboard position's survival
+   is this ruling's reading of NFR-019 (P0, docs/spec.md:887 — the
+   WCAG 2.1 AA target for the main scenarios; the norm does not name
+   the focus-position requirement in so many words — the reading is
+   the ruling's own, stated here so it can be re-ruled by an owner).
+3. **(в) The composite form converges to (а) on this surface —
+   recorded as the same ruling, not a fork.** With no member left
+   native (both announce), (в)'s "native for the structural, the aria
+   branch for the live" has no DOM to build here; the composite's
+   general shape is already the record's (D-447 reading 1's
+   combined-arms split, D-456 reading 3). This entry's delta is (а)'s
+   axis applied to a member that is structural by state yet live by
+   transition — the first such member on this surface.
+
+Scope lines: the Recreate hand stays untouched (its split closed in
+T-507 — the pure in-flight announcement, no structural member); the
+copy radios keep their native disable as the recorded deviation
+(D-447 reading 3 — the triage re-ruled it closed on 2026-12-03); the
+fire-and-forget seam's posture stays as T-514 landed it (the
+`fireAndForget` call-forms, the D-464 gate — this diff adds no bare
+discards); `docs/spec.md` is T-521's frozen zone (rule 10) — its
+wordings stay deliberate until the freeze lifts, this entry is the
+record that the BEHAVIOR moved ahead of the frozen text.
+
+Solution: the button's single binding splits — the announcement
+computed (`resting || selected === null`) drives both the dim class
+and the `aria-disabled` arm, the native `disabled` binding goes, the
+template comment states the two members and their classes (rule 11 —
+the "the empty selection is the STRUCTURAL disable and stays native"
+wording re-trues to the announced live member).
+
+Tests (the pins, over the REAL mock IPC where the screen's battery
+lives — the T-518 pin shape): the existing structural pins re-true to
+the announced form — the in-flight world's restore pin, the
+empty-copies world, the refused-restore settle and the failed-list
+world now report `disabled === false` (the focusability fact),
+`aria-disabled === 'true'` and the `btn-resting` class; the NEW
+live-transition pin: the Restore button focused, the gated re-read
+(the latch test's stub shape) clears the selection mid-region — after
+the settle the focusability fact holds (the property oracle — the
+mutant-killer; the honest platform note rides from T-433: happy-dom
+keeps a focused element focused through a disable, so the
+`activeElement` half documents the intent), the announcement holds,
+the guard drops the forced activation (no second confirmation opens),
+and a fresh pick lifts the rest (the attribute and the class gone)
+and re-arms the ask. Mutation (rule 4): the native disable replanted
+on the live member (`:disabled="selected === null"` beside the kept
+announcement) reddens the live transition's pins. The Checks and
+Review records append below as they land — the entry rides the commit
+and the reviews by amend.
+
+**The mutation record** (rule 4; the temp edit, red, byte-identical
+restore): SM1 the native disable replanted on the live member
+(`:disabled="selected === null"` beside the kept announcement) →
+exactly 6 red — the in-flight world's restore focusability pin, the
+empty-copies world's pin, the stale-screen refusal's settle pin, the
+latch test's settle pin, the failed-list world's pin and the
+live-transition test's post-flip focusability oracle (the dedicated
+killer). The platform note held: happy-dom keeps the focused element
+focused through the disable, so the `activeElement` halves were not
+kills — the property oracles were. Restore cmp-verified byte-identical
+from /tmp/opencode/t-525/pristine/, sha256 re-checked
+(8dbe09f974fe5d92… the .vue, 5b69e48a6d5439794… the spec).
+
+CHECKS on the landed tree, real exit codes: pnpm lint 0 (the 3
+pre-existing vue/require-default-prop warnings in MatrixCell.vue,
+not this diff); pnpm format:check 0; pnpm typecheck 0; pnpm test 0
+(102 files / 2865 tests — the base tree's 2864 plus this task's one
+live-transition pin). No cargo — the diff touches no Rust file.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 3×P3; the reviewer verified the scope — clean tree,
+HEAD the single commit 2fe463a, exactly the three task files, no
+frozen-zone file touched, the Recreate arm and the radios
+byte-identical, no new bare discards — re-ran the checks read-only
+(all exit 0, 102/2865), reproduced SM1 exactly (6 failed / 10 passed,
+the tree left clean), independently probed the happy-dom focus note
+outside the repo, verified the BaseModal and re-read claims against
+the sources, audited the tests (the property oracle before the weaker
+activeElement half, no skips/deletions, base 15 → 16 tests); report
+.opencode/reviews/t525-r1.md). DISPOSITIONS:
+
+- P2-1 TAKEN — the declined reading's argument cited sources that do
+  not say what it claimed: the mock-up clause dropped entirely (the
+  approved prototype has no recovery screen — no mock-up means exists
+  for this button, unlike D-456's real app.js:3811); the behavior now
+  cites §10's own row (docs/spec.md:762 — the action column's
+  "Pick a copy or an empty database") with the base binding named as
+  the implementation's means; the focus-survival half is stated as
+  the ruling's own READING of NFR-019 (docs/spec.md:887 — the WCAG
+  2.1 AA target that does not name the requirement in so many words),
+  recorded so an owner can re-rule it.
+- P3-2 TAKEN — the Problem's unqualified line numbers were the base
+  revision's; updated to HEAD's (the re-read :270-283, the clear
+  :274-278, the watch :224-232, the guard :192-194; canRestore
+  unchanged at :174-176), and the entry now states the convention —
+  the button's citation stays base-qualified (the code the change
+  removed).
+- P3-3 TAKEN — "the keyboard surface is unchanged" contradicted the
+  change: reworded to the honest delta (no tab stop lost, the
+  empty-handed Restore JOINS the tab order — the mirror image of
+  D-447 reading 3's tabbing caveat).
+- P3-4 TAKEN — the opener citation pointed at the comment, not the
+  assignment: now BaseModal.vue:206, with the close-path call :303
+  named beside the restoreFocus definition :217-221.
+
+No code change was called for; the fixes are DECISIONS.md text only.
+Round 2 runs next on a different model. (T-525, D-468 — the record
+continues below.)
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash,
+APPROVE — 0×P0, 0×P1, 0×P2, 2×P3; the reviewer verified the scope —
+clean tree, HEAD the single amended commit d07c643 above aca6162,
+exactly the three task files, no frozen-zone file touched — re-ran
+the checks read-only (all exit 0, 102/2865), reproduced SM1 exactly
+(6 failed / 10 passed) AND a second, its own mutant (the
+`selected === null` member dropped from the `restoreAnnounced`
+computed: 5 failed / 11 passed — the four re-trued pins that hold
+only through the announcement catch it), verified both restores
+byte-identical (`git diff --quiet` 0, `git status` clean), audited
+the round-1 dispositions against the amended tree and the tests for
+weakening (the amend touched DECISIONS.md only; the .vue and the spec
+byte-identical across it — no oracle weakened, deleted, skipped or
+mirrored; the oracle sets only grew relative to the base), and passed
+the rules rule-by-rule; report .opencode/reviews/t525-r2.md).
+DISPOSITIONS:
+
+- P3-1 TAKEN — the entry's HEAD label was stale after the amend
+  ("HEAD 2fe463a's" — the amended HEAD is d07c643, and 2fe463a is the
+  pre-amend commit): reworded to "the landed tree's"; the numbers
+  themselves were numerically correct (the .vue is byte-identical
+  across the amend).
+- P3-2 TAKEN — the result-watch citation overstated its range
+  (:224-235 spilled into a blank line and the next doc comment): both
+  occurrences corrected to :224-232 (the watch statement's exact
+  span, verified against the landed tree).
+
+No third round per the house rule; no open findings. Final state: ONE
+commit (the round-1 and round-2 fixes and both review records folded
+in by amend; round 1 ran at the pre-amend 2fe463a), the check chain
+re-run exit 0 on the final tree. The cycle is complete: ONE commit,
+TWO review rounds on two different models, every finding
+dispositioned (round 1: four TAKEN; round 2: two TAKEN), no open
+findings. (T-525, D-468 — the record is closed.)

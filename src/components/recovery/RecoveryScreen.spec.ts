@@ -252,12 +252,13 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
       // The send is in flight: the recreate rests ANNOUNCED (T-507/
       // D-447 — `disabled` stays false, the focusability fact;
       // `aria-disabled` announces, the dim class renders). The
-      // restore keeps its STRUCTURAL disable too (nothing is selected
-      // in this world) beside the announcement.
+      // restore's empty-handed member (nothing is selected in this
+      // world) announces with it (T-525/D-468 — the native disable
+      // left the button entirely; the focusability fact holds).
       const recreate = findButton(wrapper, 'Start with empty database')
       const restore = findButton(wrapper, 'Restore the selected copy')
       expect((recreate?.element as HTMLButtonElement).disabled).toBe(false)
-      expect((restore?.element as HTMLButtonElement).disabled).toBe(true)
+      expect((restore?.element as HTMLButtonElement).disabled).toBe(false)
       expect(recreate?.attributes('aria-disabled')).toBe('true')
       expect(restore?.attributes('aria-disabled')).toBe('true')
       expect(recreate?.classes('btn-resting')).toBe(true)
@@ -279,8 +280,13 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
     )
     expect(wrapper.find('.recovery-copies .recovery-empty').text()).toContain('No copies')
     expect(copyRows(wrapper).length).toBe(0)
-    // Nothing to select: the restore rests. The other two stay live.
-    expect(findButton(wrapper, 'Restore the selected copy')?.attributes('disabled')).toBeDefined()
+    // Nothing to select: the restore rests ANNOUNCED (T-525/D-468 —
+    // the empty hand states why, focusability kept). The other two
+    // stay live.
+    const emptyRestore = findButton(wrapper, 'Restore the selected copy')
+    expect((emptyRestore?.element as HTMLButtonElement).disabled).toBe(false)
+    expect(emptyRestore?.attributes('aria-disabled')).toBe('true')
+    expect(emptyRestore?.classes('btn-resting')).toBe(true)
     expect(findButton(wrapper, 'Start with empty database')?.attributes('disabled')).toBeUndefined()
     expect(findButton(wrapper, 'Open data folder')?.attributes('disabled')).toBeUndefined()
   })
@@ -326,7 +332,14 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
       chosen.name,
     )
     expect(wrapper.find('input[name="recovery-copy"]:checked').exists()).toBe(false)
-    expect(findButton(wrapper, 'Restore the selected copy')?.attributes('disabled')).toBeDefined()
+    // The cleared selection rests ANNOUNCED (T-525/D-468): the
+    // restore states why it will not act, focusability kept — this
+    // settle is the live flip's own world (the dedicated pin below
+    // holds the focus through it).
+    const refusedRestore = findButton(wrapper, 'Restore the selected copy')
+    expect((refusedRestore?.element as HTMLButtonElement).disabled).toBe(false)
+    expect(refusedRestore?.attributes('aria-disabled')).toBe('true')
+    expect(refusedRestore?.classes('btn-resting')).toBe(true)
 
     // The stale envelope does not survive a fresh ask: the user
     // re-picks a served copy (the cleared selection), the ask clears
@@ -443,19 +456,100 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
       await settleUntil(() => copyRows(wrapper).length === served.length - 1, 'the re-read settles')
       // The settle pin: the latch dropped — the rest LIFTED (the
       // announcement and the dim class gone, the property still false
-      // on the recreate; the restore's fresh empty selection carries
-      // its structural disable honestly).
+      // on the recreate; the restore's fresh empty selection rests
+      // ANNOUNCED — T-525/D-468, focusability kept).
       const recreateSettled = findButton(wrapper, 'Start with empty database')
       expect(recreateSettled?.attributes('aria-disabled')).toBeUndefined()
       expect(recreateSettled?.classes('btn-resting')).toBe(false)
       expect((recreateSettled?.element as HTMLButtonElement).disabled).toBe(false)
+      const restoreSettled = findButton(wrapper, 'Restore the selected copy')
+      expect((restoreSettled?.element as HTMLButtonElement).disabled).toBe(false)
+      expect(restoreSettled?.attributes('aria-disabled')).toBe('true')
+      expect(restoreSettled?.classes('btn-resting')).toBe(true)
       // The latch dropped: the vanished copy's selection cleared and a
-      // fresh pick arms the restore again.
+      // fresh pick arms the restore again — the announcement and the
+      // dim LIFT with it.
       expect(wrapper.find('input[name="recovery-copy"]:checked').exists()).toBe(false)
       await copyRows(wrapper)[0]?.find('input').setValue(true)
-      expect(
-        findButton(wrapper, 'Restore the selected copy')?.attributes('disabled'),
-      ).toBeUndefined()
+      const restoreRearmed = findButton(wrapper, 'Restore the selected copy')
+      expect((restoreRearmed?.element as HTMLButtonElement).disabled).toBe(false)
+      expect(restoreRearmed?.attributes('aria-disabled')).toBeUndefined()
+      expect(restoreRearmed?.classes('btn-resting')).toBe(false)
+    } finally {
+      ipc.commands.dbBackupsList = realList
+    }
+  })
+
+  it('keeps the focused restore alive when the re-read clears the selection under it (T-525/D-468)', async () => {
+    const served = await servedCopies()
+    const realList = ipc.commands.dbBackupsList
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let gated = false
+    ipc.commands.dbBackupsList = vi.fn(async () => {
+      if (gated) {
+        await gate
+        return served.slice(1)
+      }
+      return realList()
+    })
+    try {
+      const wrapper = mountScreen()
+      await settleUntil(() => copyRows(wrapper).length === served.length, 'the list renders')
+      await copyRows(wrapper)[0]?.find('input').setValue(true)
+      // The live-transition posture (D-447's round-1 P2-6): the
+      // dialog's close returns the position to the opener
+      // (BaseModal.vue:217-221) and the refused send's re-read runs
+      // under that returned focus. Hold the Restore button's focus
+      // through the whole flow — the state the empty-selection flip
+      // lands in.
+      const restore = findButton(wrapper, 'Restore the selected copy')
+      const restoreEl = restore?.element as HTMLButtonElement
+      restoreEl.focus()
+      expect(document.activeElement).toBe(restoreEl)
+
+      // The copy vanishes; the send refuses and the refusal's re-read
+      // hits the gated stub. The selection clear is APP-DRIVEN — no
+      // gesture moves the focus first.
+      setMockDbBackups(served.slice(1))
+      gated = true
+      await restore?.trigger('click')
+      await flushPromises()
+      await openDialog(wrapper).find('button[value="confirm"]').trigger('click')
+      release()
+      await settleUntil(() => copyRows(wrapper).length === served.length - 1, 'the re-read settles')
+
+      // The focusability fact: the button survived the app-driven flip
+      // as a live control. HTML bars a disabled control from focus and
+      // the browser would drop the position to body; the property pin
+      // is the mutant-killer (the honest platform note rides from
+      // T-433: happy-dom holds a focused element through a disable, so
+      // the activeElement half documents the intent, not a kill).
+      const settled = findButton(wrapper, 'Restore the selected copy')
+      expect((settled?.element as HTMLButtonElement).disabled).toBe(false)
+      // The announcement: the cleared selection states why the button
+      // will not act, with the rest dim.
+      expect(settled?.attributes('aria-disabled')).toBe('true')
+      expect(settled?.classes('btn-resting')).toBe(true)
+      expect(document.activeElement).toBe(restoreEl)
+
+      // The guard is the block: a forced activation on the announced
+      // empty hand lands nothing.
+      await settled?.trigger('click')
+      await flushPromises()
+      expect(openDialog(wrapper).exists()).toBe(false)
+
+      // The lift: a fresh pick re-arms — the announcement and the dim
+      // go, the ask opens again.
+      await copyRows(wrapper)[0]?.find('input').setValue(true)
+      const armed = findButton(wrapper, 'Restore the selected copy')
+      expect((armed?.element as HTMLButtonElement).disabled).toBe(false)
+      expect(armed?.attributes('aria-disabled')).toBeUndefined()
+      expect(armed?.classes('btn-resting')).toBe(false)
+      await armed?.trigger('click')
+      expect(openDialog(wrapper).exists()).toBe(true)
     } finally {
       ipc.commands.dbBackupsList = realList
     }
@@ -540,8 +634,12 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
       // own row — only the form-presuming codes are replaced.
       expect(alertRow(region, 'What to do')).toBe('Free up space on the volume, then try again.')
       expect(copyRows(wrapper).length).toBe(0)
-      // No healthy list, no restore — the other actions stay.
-      expect(findButton(wrapper, 'Restore the selected copy')?.attributes('disabled')).toBeDefined()
+      // No healthy list, no restore — the empty hand rests ANNOUNCED
+      // (T-525/D-468, focusability kept); the other actions stay.
+      const listlessRestore = findButton(wrapper, 'Restore the selected copy')
+      expect((listlessRestore?.element as HTMLButtonElement).disabled).toBe(false)
+      expect(listlessRestore?.attributes('aria-disabled')).toBe('true')
+      expect(listlessRestore?.classes('btn-resting')).toBe(true)
     } finally {
       ipc.commands.dbBackupsList = real
     }

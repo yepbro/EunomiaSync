@@ -178,6 +178,17 @@ const canRestore = computed(
 /** The latch expression the destructive controls rest on. */
 const resting = computed(() => sendInFlight.value || reloading.value)
 
+/**
+ * The restore's announcement (T-525/D-468): the rest latch plus the
+ * empty selection. The empty-handed member is structural by state yet
+ * LIVE by transition — the refused restore's re-read clears the
+ * selection under the focus BaseModal has returned to this button (an
+ * APP-driven flip, the D-456 axis) — so it announces with the rest
+ * instead of taking the native disable; `askRestore`'s `!canRestore`
+ * guard is the blocking half across both members.
+ */
+const restoreAnnounced = computed(() => resting.value || selected.value === null)
+
 function askRestore(): void {
   if (!canRestore.value) return
   pendingAction.value = 'restore'
@@ -358,16 +369,18 @@ async function runConfirmed(action: 'restore' | 'recreate'): Promise<void> {
         <!-- The pair rests while a send is out (the T-173 latch
              posture, rule 7) — announced, not natively disabled
              (T-507/D-447, the D-437 idiom): the handlers' own guards
-             block, focusability survives. The arms split honestly:
-             the empty selection is the STRUCTURAL disable (the row-8
-             unavailable class) and stays native; the rest is the
-             announced state. -->
+             block, focusability survives. Both restore members
+             announce (T-525/D-468, the D-456 axis): the rest is the
+             in-flight fact; the empty selection is structural by
+             state but its flip is APP-driven and live under focus —
+             the refused restore's re-read can clear the selection
+             under the focus BaseModal returned to this button — so
+             the native disable leaves the button entirely. -->
         <button
           type="button"
           class="btn btn-primary"
-          :class="{ 'btn-resting': resting }"
-          :disabled="selected === null"
-          :aria-disabled="resting || undefined"
+          :class="{ 'btn-resting': restoreAnnounced }"
+          :aria-disabled="restoreAnnounced || undefined"
           @click="askRestore"
         >
           {{ t('recovery.restore') }}
