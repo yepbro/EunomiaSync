@@ -28,6 +28,7 @@
     "verify_failed": "The written file failed its verification check",
     "content_reserved": "The text contains a reserved marker line",
     "validation": "A field or value failed validation",
+    "heading_level_bounds": "The move was refused: a heading in the branch would leave heading levels 2 to 6.",
     "db_locked": "The database is busy",
     "db_corrupt": "The database is damaged ({detail})",
     "db_too_new": "The database uses schema {database_schema_version}, but this app supports only {app_schema_version}",

@@ -70259,3 +70259,128 @@ generic-context shape; P3-4: the twin-inherited race, discrete user
 gestures today, the gate is the recorded follow-up). No new findings;
 no fixes; the record closes with ONE commit and TWO review rounds.
 (T-434, D-439 — the record is closed.)
+
+### D-440 — T-494: the ALG-062 heading-level bounds refusal gets its own catalog key — the client-composed pre-send envelope names `errors.heading_level_bounds`, the catalog carries the class's display copy, the mock keeps the T-394 default key by the parity ruling — 2026-12-02
+
+Problem: the pre-send ALG-062 refusal (`levelBoundsRefusal`,
+src/components/matrix/row-drag.ts) and every wire `heading_level`/
+`branch_shift`/`level` bounds refusal answer the ONE generic
+`E_VALIDATION` key `errors.validation` with class-level params
+`{field, reason}` — so the house alert's title reads the generic
+"A field or value failed validation" and the bounds fact (the whole
+branch refused because a heading would leave levels 2–6) never
+surfaces in readable copy (the `reason` param stays inside the
+collapsed envelope; the MVP catalog messages are deliberately
+placeholder-free). D-398's round-1 P3-8 had declined the key then
+("the follow-up's move across ALL such surfaces at once"); this card
+is that follow-up's ruling. Readings (а) the key's form, (б) the
+scope, (в) the T-434 display agreement — taken before the code, every
+fact verified against the installed sources (rule 2).
+
+Readings:
+
+1. **(а) A dedicated key, not params-substitution — and it lives in
+   the `errors.*` per-code namespace, NOT under `errors.validation.`**
+   The generic-with-`{reason}` fork would surface every producer's
+   reason prose on every `E_VALIDATION` surface (settings sentences,
+   dialog validators, the recovery mock's refusals — each a different
+   class with its own quality bar) and overturn the recorded
+   placeholder-free posture; the dedicated key keeps the title
+   catalog-authored and scopes the change to the one class. The form:
+   the card's illustrative `errors.validation.headingLevelBounds`
+   spelling is STRUCTURALLY IMPOSSIBLE in this catalog — verified
+   against the installed vue-i18n stack (@intlify/core-base 11.4.23,
+   `resolveValue`): the resolver walks dotted segments and cannot
+   resolve a child under a string node, and the probe (a temp spec,
+   run and deleted) showed both arms — a flat sibling
+   `"validation.heading_level_bounds"` next to the string
+   `"validation"` renders `te()=false` and the raw key, while turning
+   `validation` into an object breaks the generic key the whole wire
+   world answers (~100 mock/store occurrences, every Rust test pin,
+   `ErrorCode::message_key` errors.rs:225). The `errors.validation.`
+   family-member prefix is anticipated nowhere in a pinned contract —
+   no Rust test pins any member (all pin the default), the
+   AppErrorAlert fallback spec uses `errors.validation.name_too_long`
+   only as the UNKNOWN-key drift case, and errors.rs's own module doc
+   defines the family as "the key is per-error" with the default as
+   the only installed member. The key is therefore
+   `errors.heading_level_bounds` — the same `errors.<snake_case>`
+   namespace and convention as every per-code key
+   (`errors.backup_failed`, …), resolvable with the stock resolver,
+   no machinery. As with every key string, the locale file is the
+   side that defines it; the backend's later per-class adoption
+   (the follow-up) adopts THIS spelling by the ordinary coordinated-
+   change rule (errors.rs: "renaming one is a coordinated change,
+   pinned by tests on both sides"). ONE key, no dead entries: exactly
+   one producer composes it today (the client composer, reading 2).
+2. **(б) Scope: the whole-branch bounds class only — the drag's
+   pre-send composition joins, the mock and the wire answers DO NOT.**
+   The card's named problem is the ALG-062 whole-branch refusal (the
+   drag pre-send arm + the wire `heading_level` refusals of
+   `items_move`'s alignment, the same sentence in the producers'
+   vocabulary: "the whole branch was refused because a heading would
+   leave 2 to 6" — headings.rs `level_error`'s
+   `BranchLevelOutOfRange` arm, its mock twin commands.ts). The
+   single-change bounds sentence ("heading levels must stay within
+   2 to 6", field `level`) is a different sentence with no client
+   composer (the row's disable computeds are that flow's pre-send
+   seat) — it joins when a producer adopts a key for it; a key with
+   no producer is a dead entry, declined. The other `E_VALIDATION`
+   classes (name validators, settings, ids) stay on the generic key —
+   each earns its own member with its own task. THE MOCK KEEPS
+   `errors.validation`: the T-394 sweep (D-273 reading 8) aligned
+   every mock `E_VALIDATION` to the real backend's default key and
+   retired the invented `validation.*` keys; the acceptance oracle
+   ("mock↔prod parity of message_key on the affected commands")
+   demands the mock keep answering exactly what the backend answers —
+   the card's "миграция мока" candidate is RULED OUT by that oracle,
+   and the mock jumping ahead of the backend would make mock-run copy
+   diverge from backend-run copy on the wire arms. The wire refusals
+   (mock and backend alike) keep the generic title until the backend's
+   per-class adoption lands — the recorded follow-up, which migrates
+   mock+backend in ONE coordinated change (the D-398 P3-8 "all
+   surfaces at once" move, which a mock-only step would pre-empt).
+   The client-composed arm is NOT a wire answer — it never reaches a
+   command — so it composes the dedicated key now, and it renders
+   identically in mock-run and backend-run.
+3. **(в) The T-434 display posture is untouched.** The composition
+   stays at the producer (row-drag.ts, the D-398 reading-4 seam), the
+   display stays the grid's ONE AppErrorAlert (dragRefusal first, the
+   recorded region facts after — D-439 reading 7), the alert component
+   is untouched (its `te()`→`t()` title path renders the dedicated
+   copy the moment the catalog carries the key; an envelope on the
+   default key keeps the generic title), the §10 action row stays
+   code-keyed ("Fix the invalid field…" — the `ERROR_ACTION_OVERRIDES`
+   family-key map is for knowingly wrong advice; the §10 row is right
+   here), and the where/why/envelope rows are unchanged (no
+   path/project params on this class; params stay class-level, rule 8).
+
+RULING: the catalog gains `errors.heading_level_bounds` (copy below);
+the pre-send composer names it (the composition constant typed
+`CatalogKey` — a typo fails `vue-tsc`); the mock, the wire answers and
+every other `E_VALIDATION` producer stay on the default key; the
+T-434 mechanics are untouched. Copy: "The move was refused: a heading
+in the branch would leave heading levels 2 to 6." — param-free (the
+client envelope carries no numeric params, so a shared text must
+render from nothing) and producer-faithful (the reason sentence's own
+fact). The copy is MOVE-SPECIFIC, honestly so: today's only composer
+is the drag; the branch-shift arm's adoption decides its own copy/key
+at that change (the same 2–6 fact, a different operation sentence if
+the adopter rules so).
+
+Solution: src/locales/en.json (the key beside `validation`),
+src/components/matrix/row-drag.ts (the composer + the header and doc
+comments re-trued: the "exact shape the wire answers" sentence now
+names the split — the key is this ruling's client-owned fact, the
+wire's backstop still answers the default until the follow-up),
+their specs.
+
+Follow-ups (for the report, not carded here): the backend+mock
+per-class adoption — headings.rs `BranchLevelOutOfRange` (the
+`field: 'heading_level'` arm) and the mock twins switch to
+`errors.heading_level_bounds` in one coordinated change, with the
+Rust pins growing the member and the mock's header sentence updated;
+the `branch_shift` and single-change (`field: 'level'`) arms decide
+their own key/copy at that change. The T-495 keyboard-reordering
+refusals reuse THIS key for the same whole-branch ALG-062 fact (the
+same class, the same copy) — the composer helper is the shared seam.

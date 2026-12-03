@@ -435,11 +435,11 @@ describe('planRowMove: the ALG-062 whole-branch bounds are the pre-send seat', (
   })
 })
 
-describe('levelBoundsRefusal: the composed envelope is the exact wire shape (the settings precedent)', () => {
-  it('E_VALIDATION / errors.validation / field heading_level, class-level params only', () => {
+describe('levelBoundsRefusal: the composed envelope (the dedicated key, D-440; the wire shapes otherwise)', () => {
+  it('E_VALIDATION / errors.heading_level_bounds / field heading_level, class-level params only', () => {
     expect(levelBoundsRefusal()).toEqual({
       code: 'E_VALIDATION',
-      message_key: 'errors.validation',
+      message_key: 'errors.heading_level_bounds',
       params: {
         field: 'heading_level',
         reason: 'the whole branch was refused because a heading would leave 2 to 6',
@@ -846,9 +846,12 @@ describe('the grid wires the drag (T-198)', () => {
     const alert = wrapper.find('.app-error')
     expect(alert.exists()).toBe(true)
     // The house alert renders the code row and the message title —
-    // the composed envelope's own facts.
+    // the dedicated per-class copy through the composed envelope's
+    // key (D-440), the params only inside the collapsed envelope.
     expect(alert.text()).toContain('E_VALIDATION')
-    expect(alert.text()).toContain('A field or value failed validation')
+    expect(alert.find('.title').text()).toBe(
+      '⚠ The move was refused: a heading in the branch would leave heading levels 2 to 6.',
+    )
   })
 
   it('a self-drop stays silent — no send, no alert (the snap-back is the feedback)', async () => {
@@ -1003,6 +1006,11 @@ describe('the grid wires the drag (T-198)', () => {
     })
     await flushPromises()
     expect(wrapper.find('.app-error').exists()).toBe(true)
+    // The class boundary (D-440): a WIRE envelope answers the default
+    // `errors.validation` key (the mock's and backend's T-394 posture),
+    // so the rendered title is the GENERIC validation copy — the
+    // dedicated bounds sentence belongs to the client composer alone.
+    expect(wrapper.find('.app-error .title').text()).toBe('⚠ A field or value failed validation')
     // The next drop attempt clears or replaces the refusal — a valid
     // plan (and its mock resolution) leaves no alert standing.
     rowMove.mockResolvedValueOnce({ ok: true })

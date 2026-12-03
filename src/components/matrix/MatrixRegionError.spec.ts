@@ -381,8 +381,13 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     const alert = wrapper.find('.app-error')
     expect(alert.exists()).toBe(true)
     // The drag arm renders WITHOUT the context line (the alert is the
-    // grid-local one — the composed envelope, no contextKey).
+    // grid-local one — the composed envelope, no contextKey), and the
+    // title is the dedicated bounds copy (D-440: the composed key
+    // resolves through the catalog, not the generic validation text).
     expect(alert.find('.context').exists()).toBe(false)
+    expect(alert.find('.title').text()).toBe(
+      '⚠ The move was refused: a heading in the branch would leave heading levels 2 to 6.',
+    )
     expect(alert.text()).toContain('E_VALIDATION')
 
     // The next drop attempt clears the drag refusal at its start (the

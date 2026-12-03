@@ -37,17 +37,39 @@
 // posture).
 //
 // The refusals: `level-bounds` renders through the ONE house alert —
-// the composed envelope is the EXACT shape the wire answers for this
-// rule (the settings store's EMPTY_CHANGES_ERROR precedent: a
-// pre-empted refusal in the producer's own vocabulary, class-level
-// params only — no user content, rule 8); `self-drop` and
-// `invalid-target` stay silent — the snap-back is the rejection
-// feedback (D-398 reading 4).
+// the composed envelope carries the DEDICATED per-class catalog key
+// (`errors.heading_level_bounds`, D-440; reading (а): the
+// `errors.validation.<member>` family shape is structurally
+// impossible beside the string `errors.validation` — the installed
+// vue-i18n resolver cannot resolve a child under a string node — so
+// the key joins the `errors.*` per-code namespace instead). The wire's
+// defensive backstop still answers the DEFAULT `errors.validation`
+// key until the backend's per-class adoption lands (the recorded
+// follow-up): those envelopes keep the generic title, honestly. The
+// settings store's EMPTY_CHANGES_ERROR precedent holds for the rest
+// of the shape (a pre-empted refusal in the producer's own
+// vocabulary, class-level params only — no user content, rule 8);
+// `self-drop` and `invalid-target` stay silent — the snap-back is the
+// rejection feedback (D-398 reading 4).
 import Sortable from 'sortablejs'
 import type { AppErrorWire } from '../../ipc'
+import type { CatalogKey } from '../../i18n'
 import type { MoveTarget } from '../../ipc/contract'
 import type { MatrixRow } from './tree'
 import { headingBranchLevelBounds, matrixRowId } from './tree'
+
+/**
+ * The ALG-062 bounds refusal's dedicated catalog key (D-440): the
+ * display copy lives at `errors.heading_level_bounds` ("The move was
+ * refused: a heading in the branch would leave heading levels 2 to
+ * 6."). Typed `CatalogKey`, so a typo or a catalog rename fails
+ * `vue-tsc` — the key strings are a contract with the locale file.
+ * The mock's and backend's wire answers keep the default
+ * `errors.validation` key until their coordinated per-class adoption
+ * (the D-440 follow-up); this constant is the client composition's
+ * own fact.
+ */
+const HEADING_LEVEL_BOUNDS_KEY: CatalogKey = 'errors.heading_level_bounds'
 
 /** Where the pointer landed (the resolved drop site). A row site
  *  carries the row object — the grid's own `visibleRows` member, the
@@ -178,15 +200,20 @@ export const planRowMove = (
 }
 
 /**
- * The pre-send ALG-062 refusal, composed in the EXACT shape the wire
- * answers for this rule (the mock twin: `field: 'heading_level'` +
- * the same class-level reason — no index diagnostics, the client
- * cannot know the wire's row positions; the settings store's
- * EMPTY_CHANGES_ERROR precedent, D-398 reading 4).
+ * The pre-send ALG-062 refusal, composed at the seam (the settings
+ * store's EMPTY_CHANGES_ERROR precedent, D-398 reading 4): the
+ * dedicated per-class key (D-440 — the catalog's display copy, the
+ * client-owned fact, identical in mock-run and backend-run) plus the
+ * wire's class-level params shape — `field: 'heading_level'` + the
+ * reason sentence, no index diagnostics (the client cannot know the
+ * wire's row positions), no user content (rule 8). The wire's own
+ * backstop envelope answers the DEFAULT key (the D-440 parity
+ * ruling); its params twin is pinned in the mock (commands.ts) and
+ * here.
  */
 export const levelBoundsRefusal = (): AppErrorWire => ({
   code: 'E_VALIDATION',
-  message_key: 'errors.validation',
+  message_key: HEADING_LEVEL_BOUNDS_KEY,
   params: {
     field: 'heading_level',
     reason: 'the whole branch was refused because a heading would leave 2 to 6',
