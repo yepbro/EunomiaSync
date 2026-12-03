@@ -1,6 +1,9 @@
 // Test support for the matrix specs' warning filters (D-425, D-432).
-// TEST-ONLY: nothing under src/** outside the *.spec.ts files may
-// import this module. The matrix components deliberately support bare
+// TEST-ONLY: nothing under src/** outside the *.spec.ts files and the
+// test setups may import this module — mechanically enforced by the
+// eslint.config.js TEST-ONLY gate: a static import declaration or a
+// dynamic `import()` of this module fails `pnpm lint` (D-450) instead
+// of passing silently. The matrix components deliberately support bare
 // mounts (the DEV showcases), and the stores' injection pins throw on
 // purpose — the mounts behind those postures warn, and each spec
 // silences exactly its own designed warning classes with an

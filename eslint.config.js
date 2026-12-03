@@ -17,6 +17,24 @@ import noRawUiText from './src/i18n/no-raw-ui-text.ts'
 // tsconfig project, so its import is unchecked wiring, which is fine.
 const eunomiaPlugin = { rules: { 'no-raw-ui-text': noRawUiText } }
 
+// T-510 (D-450): the TEST-ONLY modules — production code (src/** files
+// that are neither *.spec.ts nor test setups) must not import them.
+// Adding a TEST-ONLY module means adding its basename here: the gate
+// below matches import specifiers on the basename (gitignore-style,
+// bare and .ts-suffixed forms), so one entry covers the module from
+// any directory.
+const testOnlyModules = ['mount-app', 'warn-filter']
+
+// The dynamic-import half of the gate: no-restricted-imports hears only
+// static import declarations (the rule visits no ImportExpression), so
+// the dynamic `import()` spellings get their own no-restricted-syntax
+// selector built from the same list (the T-510 round-1 review P2: a
+// dynamic import of a TEST-ONLY module passed the static gate
+// silently). The pattern tolerates a Vite query suffix (?raw et al);
+// computed specifiers (import(variable)) are not statically gateable
+// and stay outside the gate's reach.
+const testOnlyDynamicImportSelector = `ImportExpression[source.value=/^(?:\\.{1,2}\\/|@\\/).*(?:\\/|^)(?:${testOnlyModules.join('|')})(?:\\.ts)?(?:\\?.*)?$/]`
+
 export default tseslint.config(
   {
     ignores: [
@@ -86,6 +104,51 @@ export default tseslint.config(
     files: ['**/*.vue'],
     rules: {
       'vue/attribute-hyphenation': 'error',
+    },
+  },
+  {
+    // T-510 (D-450): the TEST-ONLY module policy is mechanical. The
+    // modules named in testOnlyModules carry header comments promising
+    // that production code never imports them; this gate makes the
+    // promise lint-checkable — the comment-only policy let a production
+    // import pass silently (the T-498 round-1 P3-3, declined then, taken
+    // now). Production contexts are src/** files that are neither specs
+    // nor test setups: the project convention is that test-only code
+    // lives in *.spec.ts files or under src/test/ (the vitest setup
+    // tree) — anything else under src/** counts as production. The tree
+    // has no production importer today, so the gate fires nowhere — the
+    // raise costs nothing (the T-476 precedent). Two rules cover the two
+    // import forms: no-restricted-imports for static import declarations
+    // (gitignore-style match on the bare and .ts-suffixed basename), and
+    // no-restricted-syntax below for dynamic import() (the T-510 review
+    // P2). The names must be module-unique: the basename match is
+    // tree-global, so a generic name (helpers, harness) would block
+    // every unrelated import carrying that segment — grep the tree
+    // before adding one.
+    name: 'eunomia/test-only-modules',
+    files: ['src/**/*.{js,mjs,ts,vue}'],
+    ignores: ['src/**/*.spec.ts', 'src/test/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: testOnlyModules.flatMap((moduleName) => [moduleName, `${moduleName}.ts`]),
+              message:
+                '— a TEST-ONLY module: production code (src/** outside *.spec.ts and test setups) must not import it; see the module header and the eslint.config.js TEST-ONLY gate (D-450, T-510).',
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: testOnlyDynamicImportSelector,
+          message:
+            'dynamic import() of a TEST-ONLY module is likewise banned: production code (src/** outside *.spec.ts and test setups) must not load it at runtime; see the module header and the eslint.config.js TEST-ONLY gate (D-450, T-510).',
+        },
+      ],
     },
   },
   {

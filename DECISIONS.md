@@ -71487,3 +71487,90 @@ Dispositions, all folded into the amend of the same commit:
 CHECKS: this task is md-only — the diff is DECISIONS.md alone, so
 no suites were run and none are claimed; `pnpm format:check` is
 the only gate (the result is reported in the task report).
+
+### D-450 — T-510: the TEST-ONLY module policy becomes an eslint `no-restricted-imports` gate — BOTH header-comment modules (`src/components/matrix/warn-filter.ts` and `src/mount-app.ts`) join the enforcement, declining the T-498 P3-3 precedent — 2026-12-03
+
+**The card.** Triaged from the 2026-12-03 DRAFT round: T-498's
+round-1 review P3-3 — gate the warn-filter TEST-ONLY policy
+mechanically — was declined then with the mount-app.ts precedent
+(D-432 records the comment-only pose); the triage ruling takes
+enforcement and rejects that precedent: a policy that lives only in
+a header comment leaves a production import invisible. Both modules
+carry the same policy class (comment-only), so the ruling covers
+BOTH under one rule.
+
+**The ruling (scope and form, fixed before code, rule 1).** Scope:
+BOTH TEST-ONLY modules — warn-filter.ts AND mount-app.ts — in ONE
+gate (one rule protects both; the card's stated preference,
+confirmed). Form: an eslint.config.js config block in the flat-config
+style of the T-476 precedent — `files: ['src/**/*.{js,mjs,ts,vue}']`
+minus `ignores: ['src/**/*.spec.ts', 'src/test/**']` (the production
+contexts: src/** files that are neither specs nor vitest test
+setups; the one setup file is src/test/vue-warn-gate.ts,
+vite.config.ts:31), `no-restricted-imports: ['error', { patterns:
+[{ group, message }] }]` with the message naming the policy, and the
+TEST-ONLY list as a named top-level constant in the config, extensible
+by appending a module basename. The T-510 round-1 review later added
+the gate's second half, driven by the same constant: a
+`no-restricted-syntax` selector on `ImportExpression` — the
+no-restricted-imports rule visits no dynamic-import node, so a
+dynamic `import()` of a TEST-ONLY module would otherwise pass
+silently (see the review section below).
+
+**The verified facts (rule 2, this tree @ ceb21df, 2026-12-03).**
+Importers of warn-filter.ts: exactly 8 spec files; mount-app.ts:
+exactly 4 spec files (grep re-run) — zero production importers, so
+the gate is green on today's tree (the T-476 zero-cost precedent).
+The matching shape is verified in the installed sources, not
+assumed: eslint 10.15.0's no-restricted-imports matches pattern
+groups with the `ignore` package at `allowRelativePaths: true`
+(node_modules/eslint/lib/rules/no-restricted-imports.js:307-345) and
+eslint resolves ignore@5.3.2 (its `^5.2.0` range). A probe of the
+exact importer spellings this repo uses (`./warn-filter`,
+`../../components/matrix/warn-filter`, `../mount-app`, `./mount-app`)
+matches all four on the basename pattern and leaves `./App`,
+`./i18n`, `vue`, `./no-raw-ui-text.ts` untouched. Group entries
+carry both the bare and the `.ts`-suffixed basename (the config
+itself imports `./src/i18n/no-raw-ui-text.ts` with an extension, so
+the repo uses both forms).
+
+**The falsifiable oracle (rule 4).** Mutation: a temporary import of
+warn-filter.ts from a production-context .ts file must turn
+`pnpm lint` red with the message naming the policy; removing it
+returns green. The header comments of both modules change in the
+same commit (rule 11): the policy text now names the mechanical
+gate instead of promising comment-only enforcement, and
+mount-app.ts's claim widens from "src/components/** and App.vue" to
+the full TEST-ONLY scope the gate enforces.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, CHANGES REQUIRED —
+0×P0, 0×P1, 1×P2, 2×P3; report `.opencode/reviews/t510-r1.md`).
+Dispositions, folded into the amend of the same commit:
+
+- P2 TAKEN (the reviewer proved it by lint runs) — the headers
+  claimed "a production import fails `pnpm lint`", but
+  no-restricted-imports visits only static import declarations, so a
+  dynamic `import('./components/matrix/warn-filter')` lints clean;
+  production code already uses `() => import(...)` spellings, so the
+  hole was real (rule 11). Fixed by building the dynamic half of the
+  gate (the no-restricted-syntax ImportExpression selector from the
+  same testOnlyModules list, tolerating a Vite query suffix);
+  computed specifiers (import(variable)) are not statically gateable
+  and stay outside the gate's reach, and the headers now claim
+  exactly what the gate enforces (static + dynamic).
+- P3 TAKEN — the basename match is tree-global, so the "append a
+  basename" extension instruction could over-block with a generic
+  future name; the config comment now demands module-unique names
+  and a tree grep before adding.
+- P3 TAKEN — the production-context classification is a convention
+  worth stating: the config comment now says test-only code lives in
+  _.spec.ts files or under src/test/, anything else under src/_* is
+  production (no ignores broadening — the recorded form stands).
+
+The mutation battery after the fix, all on production-context probe
+files (removed after each): static import of warn-filter → lint red
+(no-restricted-imports); dynamic `import('./components/matrix/
+warn-filter')` → lint red (no-restricted-syntax, the P2 fix);
+dynamic with a Vite query suffix (`?raw`) → lint red; a dynamic
+import of an allowed module (`./App.vue`) in the same context → no
+finding from the gate. Removing the probes returns green.

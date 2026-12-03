@@ -11,8 +11,13 @@
 // flushing lets Vitest tear the environment down while the barrel is
 // still loading — two unhandled EnvironmentTeardownError rejections
 // and exit 1 on a green suite (the theme.spec.ts race, fixed
-// 2026-11-26). TEST-ONLY: nothing under src/components/** or
-// App.vue itself may import this module.
+// 2026-11-26). TEST-ONLY: nothing under src/** outside the *.spec.ts
+// files and the test setups may import this module — the full scope,
+// of which the original comment-only ban (src/components/** and
+// App.vue) was a subset — mechanically enforced by the eslint.config.js
+// TEST-ONLY gate: a static import declaration or a dynamic `import()`
+// of this module fails `pnpm lint` (D-450) instead of passing
+// silently.
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import App from './App.vue'
