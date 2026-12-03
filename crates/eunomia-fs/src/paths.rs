@@ -905,9 +905,10 @@ pub fn find_git_root(path: &Path) -> Result<std::path::PathBuf, NotARepoError> {
 /// Why [`find_git_root`] said no.
 ///
 /// The type is named for the §10 code the add and relink flows
-/// raise on the negative lookup — `E_NOT_A_REPO` ("A folder without
-/// `.git` is being added or relinked as a project path"; the user
-/// picks the repository root and retries) — but
+/// raise on the negative lookup, and the scan commit raises at its
+/// own-root gate (the D-179 refusal) — `E_NOT_A_REPO` ("A folder
+/// without `.git` is being added or relinked as a project path";
+/// the user picks the repository root and retries) — but
 /// the variants keep the failure modes distinguishable, because a
 /// refused probe is not a missing repository: `NoGitEntry` is the
 /// variant that maps to `E_NOT_A_REPO`, while the io-backed variants
@@ -964,8 +965,10 @@ pub enum NotARepoError {
 impl NotARepoError {
     /// The path text this failure is about: the canonicalization
     /// input, the walked directory whose probe was refused, or the
-    /// canonicalized folder whose ascent found no repository (lossy
-    /// form, the same text the §10 log line shows).
+    /// canonicalized folder refused as not-a-repository — by the
+    /// walk whose ascent found no repository, or by the scan's
+    /// own-root gate where the ascent answered with an ancestor's
+    /// root (lossy form, the same text the §10 log line shows).
     #[must_use]
     pub fn path(&self) -> &str {
         match self {
@@ -975,10 +978,12 @@ impl NotARepoError {
     }
 
     /// The I/O error behind this failure, when an OS call produced it;
-    /// `None` for the negative lookup, which is a fact about the tree
-    /// rather than an OS failure, and for a UTF-8 refusal inside the
-    /// carried canonicalization failure (a fact about the text, the
-    /// D-086 addendum).
+    /// `None` for `NoGitEntry` in both its constructions — the walk's
+    /// negative lookup (a fact about the tree rather than an OS
+    /// failure) and the scan's own-root gate, which raises the
+    /// variant by hand after a successful walk, so no OS call failed
+    /// — and for a UTF-8 refusal inside the carried canonicalization
+    /// failure (a fact about the text, the D-086 addendum).
     #[must_use]
     pub fn io_error(&self) -> Option<&io::Error> {
         match self {
@@ -3037,9 +3042,13 @@ mod tests {
 
     #[test]
     fn the_root_lookup_error_contract_follows_the_module_style() {
-        // The command layer branches on the variants and logs the
-        // Display text; these assertions pin the wording (lowercase,
-        // no trailing punctuation — the house style), the path()
+        // The command layer maps the variants through
+        // repo_lookup_failed into AppError: NoGitEntry — in both its
+        // constructions — lands E_NOT_A_REPO, the path rides in
+        // params, and the OS refusal, when there is one, attaches in
+        // details. The Display text stays the type's own rendering,
+        // so these assertions pin the wording (lowercase, no
+        // trailing punctuation — the house style), the path()
         // accessor per variant, the io-backed/os-backed split and the
         // source() chain — without pinning std's strerror table.
         let no_git = NotARepoError::NoGitEntry {

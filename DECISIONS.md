@@ -70906,6 +70906,125 @@ tasks' scope): S7 step 1's "watch the button disable during the run"
 (manual-smoke.md:1699) contradicts §10's D-437 pose — a follow-up
 card is filed in the board's INBOX for the owner's triage.
 
+### D-444 — T-504: the paths.rs walk/scan comment sweep folded from D-426's follow-ups — the type doc names the scan commit's own-root gate among the consumers, `path()` and `io_error()` carry both `NoGitEntry` constructions, and the contract test's comment states the actual `repo_lookup_failed` mapping — 2026-12-03
+
+Problem: D-426's deliberately-out-of-zone paragraph left three
+walk-only doc claims in `crates/eunomia-fs/src/paths.rs`, and the
+triage folded in a fourth, the outdated contract-test comment:
+
+1. the `path()` accessor doc's third clause said "the canonicalized
+   folder whose ascent found no repository" — false for the scan
+   construction, whose ascent FOUND a repository (the ancestor's
+   root the walk answered with; D-426);
+2. the `io_error()` doc said "`None` for the negative lookup" —
+   incomplete: `io_error()`/`os_code()` answer `None` for BOTH
+   constructions of `NoGitEntry` — the walk's negative lookup, and
+   the scan's own-root gate, which raises the variant by hand after
+   a SUCCESSFUL `find_git_root` (`scan.rs:1109-1116` of
+   `src-tauri/src`), so no OS call failed in either (D-426);
+3. the type doc said the type is named for the §10 code "the add
+   and relink flows raise" — incomplete: the scan commit is the
+   third consumer. The factual list per code: the manual add's walk
+   (`commands.rs:3870-3873`), the scan commit's canonicalization
+   wrap and root gate (`scan.rs:1084`, `scan.rs:1109-1121`), the
+   relink's Locate probe (`project_relink.rs:180-183`) — the same
+   three flows `repo_lookup_failed`'s doc names
+   (`commands.rs:4388-4394`);
+4. (folded from the triage) the contract test
+   `the_root_lookup_error_contract_follows_the_module_style`'s
+   opening comment said "The command layer branches on the variants
+   and logs the Display text" — outdated since T-456 (2fe6116): the
+   mapping is `repo_lookup_failed` (`commands.rs:4395-4413`) into
+   `AppError` — `NoGitEntry`, blind to its construction, lands
+   `ErrorCode::NotARepo`, the path rides in `params["path"]`
+   (`commands.rs:4406-4408`), the OS refusal, when there is one,
+   attaches in `details` via `with_os_error` (`commands.rs:4409-4412`,
+   `errors.rs:329-332`); nothing in `src-tauri` consumes
+   `NotARepoError`'s Display text (grep over `src-tauri/src`: only
+   the variant constructions, the mapping and `repo_lookup_failed`'s
+   own mapping unit tests, `commands.rs:7309-7407`).
+
+Change (comment-only; HEAD line numbers are the four sites):
+
+- type doc :907-911: "the add and relink flows raise on the
+  negative lookup" → "the add and relink flows raise on the
+  negative lookup, and the scan commit raises at its own-root gate
+  (the D-179 refusal)";
+- `path()` doc :966-971: the third clause → "the canonicalized
+  folder refused as not-a-repository — by the walk whose ascent
+  found no repository, or by the scan's own-root gate where the
+  ascent answered with an ancestor's root";
+- `io_error()` doc :980-986: "`None` for the negative lookup" →
+  "`None` for `NoGitEntry` in both its constructions — the walk's
+  negative lookup (a fact about the tree rather than an OS
+  failure) and the scan's own-root gate, which raises the variant
+  by hand after a successful walk, so no OS call failed";
+- contract-test comment :3045-3053: the branch-and-log claim → the
+  actual mapping ("The command layer maps the variants through
+  repo_lookup_failed into AppError: NoGitEntry — in both its
+  constructions — lands E_NOT_A_REPO, the path rides in params,
+  and the OS refusal, when there is one, attaches in details"),
+  keeping the wording-pin rationale (the Display text stays the
+  type's own rendering).
+
+Out of scope, unchanged: the Display string ("no .git entry in …
+or any of its ancestors", :1025) and its contract pin (:3059) —
+the own-root rendering family stays D-426's follow-up (a behavior
+change); the `os_code()` doc (:996-998) is already
+construction-neutral ("`None` where no OS call failed") and true
+for both constructions; the same "branches … logs the Display
+text" claim sits at :1940-1943 (`ProjectUnavailableError`;
+consumed at `availability.rs:146-149`) and :3886-3889
+(`TargetPathError`; consumed at `sync_phase1.rs:761-766`) —
+different types and tests, outside this card's four sites,
+follow-up candidates.
+
+Comment-only diff proof (the falsifiability pin): `git diff main
+-- crates/eunomia-fs/src/paths.rs` — 21 insertions / 12 deletions,
+33 changed content lines, every one beginning `///` or `//`; the
+hunk filter for non-comment lines counts 0.
+
+CHECKS on the fix tree, all gated on the real exit codes:
+`CARGO_BUILD_JOBS=2 cargo fmt --all -- --check` exit 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings` exit 0; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` exit 0 — 2321 passed / 0 failed;
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` exit 0 (100 doc
+tests: 88 + 12, the D-195 gate); `cargo deny check` exit 0.
+
+(The Tests, Mutation and Review records append below as they land
+— the entry rides the commit and the reviews by amend.)
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 1×P2, 1×P3; the reviewer re-verified every doc claim
+against the code — the ten-check table nine PASS / one FAIL —
+confirmed the comment-only diff by hunk filtering, confirmed the
+Display string, its comment and the byte-exact pin absent from the
+diff, spot-ran `cargo fmt --all -- --check` exit 0, and audited the
+tests explicitly: "the diff contains no tests"; report
+`.opencode/reviews/t504-r1.md`). Dispositions:
+
+- P2-1 TAKEN — this entry's own line references were wrong and are
+  fixed by the same amend: the `io_error()` doc is :980-986 (not
+  :978-984), the contract-test comment :3045-3053 (not
+  :3048-3056), the sibling "branches … logs the Display text"
+  claims sit at :1940-1943 / :3886-3889 at HEAD (the recorded
+  :1935/:3877 were the parent's, pre-edit numbers),
+  `repo_lookup_failed`'s mapping unit tests span
+  `commands.rs:7309-7407` (not :7315-7382), and the `os_code()`
+  doc ref is :996-998 at HEAD (not :991-993 pre-edit). The four
+  edited comments themselves were verified accurate.
+- P3-1 DECLINED — the contract-test comment states the mapping
+  shape (code / params / details) factually; the exact key
+  `params["path"]` and the `with_os_error` seam are pinned one hop
+  away (this record's item 4 and `repo_lookup_failed`'s own doc,
+  `commands.rs:4385-4387`), and keeping the module-side comment at
+  shape level matches the crate's posture (what the command layer
+  does with the variants stays its call — the type doc's own
+  wording).
+
+(T-504, D-444)
+
 ### D-445 — T-505: the mock IPC's color-refusal copy is pinned byte-equal to the core Display by an fs-oracle vitest pin — the three-copy wording drift is closed — 2026-12-03
 
 Problem: D-427's scope note left the follow-up — of the THREE
