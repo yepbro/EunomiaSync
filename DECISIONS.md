@@ -71958,7 +71958,9 @@ field-refusal family's style, the three call sites, the u8
 conversion), src-tauri/src/headings_tests.rs (the key pins),
 src/ipc/mock/commands.ts (the three twins, the header sentence),
 src/ipc/mock/commands.spec.ts (the parity pins),
-src/components/matrix/row-drag.ts (the two re-trued claims).
+src/components/matrix/row-drag.ts and
+src/components/matrix/row-drag.spec.ts (the two re-trued claims and
+their pins).
 
 Tests: the Rust pins — heading_update's change_level loop
 (`errors.level_bounds` on every level outside 2–6), the shift
