@@ -74249,3 +74249,120 @@ pins determinism, and only this e2e probe pins the literal names;
 the parenthetical now states the three guards each its own. No code
 change — the amend touches this record alone; the suites are
 unaffected (an md-only diff, prettier re-checked).
+
+### D-466 — T-513: the real-IPC smoke pass for S3b/S4/S6 — the desktop app runs with the mock flag unset, the checked halves are closed and the unobserved halves stay pending — 2026-12-03
+
+**Problem:** S3b/S4/S6 were proven over the real mock IPC and their
+smoke lines still carried an honest "until the real IPC mode ships this
+surface's run" wait (T-491/D-438). T-511/D-453 and T-512/D-458 fed the
+columns and cells, so the scenario steps became executable in the real
+app; the card's first step was to verify what "real IPC mode" means
+before touching a line (rule 2), and the closing had to match only what
+was actually seen (rule 11).
+
+**Sources:** README.md:35-56 (the facade's one flag: `VITE_IPC_MOCK=1`
+selects the in-browser mock; unset — production, `tauri dev` — runs the
+real commands), CONTRIBUTING.md:81 (`pnpm run tauri dev`),
+D-108 (DECISIONS.md:9151-9182 — the flag is inlined at build time and
+the mock layer is dropped when unset), `src-tauri/tauri.conf.json:6-10`
+(the Vite `devUrl` and `beforeDevCommand` of the dev binary),
+D-428's follow-up (3) at DECISIONS.md:68507-68511, D-438
+(DECISIONS.md:69870-69982), D-453's follow-up (3)
+(DECISIONS.md:72500-72504), D-458's follow-up (1)
+(DECISIONS.md:73428-73433), and the S3b/S4/S6 entries of
+`docs/manual-smoke.md`.
+
+**Readings (the form, verified at the sources before the run):**
+
+1. **A real-IPC app form exists; there is no separate scripted
+   smoke-wave command.** A repo-wide grep finds `real-IPC-mode` only in
+   the pending lines and the follow-ups above; `playwright.config.ts:41-56`
+   and `:73-79` pin `VITE_IPC_MOCK: '1'` for both browser servers, and
+   its comment at line 20 explicitly contrasts them with `tauri dev` device
+   sessions. The real form is the desktop app with the flag unset —
+   README.md:53 — not a second npm script. A preflight hit where a
+   foreign Vite server held port 1420 was refused outright (the app
+   would have loaded that server's mock bundle); that run is excluded
+   from every result below.
+2. **The executed form.** The worktree's `cargo build --bin eunomia-sync`
+   (exit 0, dev profile) produced the Tauri binary; a worktree-local Vite
+   server on 1420 was spawned with `VITE_IPC_MOCK`, `VITE_IPC_FIXTURES`
+   and `TAURI_DEV_HOST` unset, and the binary was launched under an
+   isolated `Xvfb :99`, `GDK_BACKEND=x11` and `dbus-run-session` so a
+   real GTK folder picker and a real webview were available. The GUI
+   steps were driven with XTEST (`xte`), and each state was read back
+   from screenshots (X11 grab) and from the app's own SQLite database
+   and file log. Real IPC is proved by the writes: projects,
+   instructions and variants reached `<data dir>/db/eunomiasync.sqlite3`,
+   assignments reached `project_instructions`, and each write added a
+   row to `action_log`; a mock-backed frontend writes none of those.
+   Run date: 2026-12-03 (UTC stamps in the DB and the file log).
+
+**Pass (only observed halves):**
+
+- **S3b.** The History panel listed time, operation and entity
+  newest-first, with the soft-deleted variant and its "Restored" chip;
+  one variant version opened to its complete snapshot; a confirmed
+  restore from the delete row re-armed the variant and added its own
+  `restore` revision (`variant.restored` in the log). Listing and
+  opening versions added no Activity row and changed no file.
+  Step 4's colliding restore was staged (an active name twin existed in
+  the store), but the confirming click did not land, so the panel's
+  refusal and LIB-026's no-change-save count stay pending.
+- **S4.** A per-cell pick in project 1 wrote that project's assignment
+  to the copy variant (the store held only that assignment at the
+  check — project 2 was staged after it, as in the run rather than in
+  the checklist's both-Main staging); project 2's empty variant was then
+  assignable and its stored variant carried zero content. Deleting the
+  copy variant confirmed "1 project is affected", moved project 1 back
+  to Main and removed the dead variant from the
+  select's options. Main's Delete was disabled with "Make another
+  variant main first" while another variant existed, and disabled with
+  no hint in the instruction that had only Main. The empty cell's
+  dashed-border rendering and D-13's next-sync build half were not
+  observed.
+- **S6.** A bulk over three rows and three projects wrote nine
+  assignments and one `assignment.changed` row (`changed: 9`); a second
+  bulk over all seven rows and three projects showed the UI-010
+  confirmation "the main variant will be assigned in 19 assignments",
+  wrote 19 changes in one transaction and produced ONE Activity row
+  ("Assignments changed: 19", result `ok`). The "already assigned"
+  warning with a retained non-main variant, the custom cell's
+  untouched half, the forced-error half and any file-content check
+  stay pending — no sync was run in this pass.
+
+**Docs (rule 11):** the S3b/S4/S6 pending lines now name the observed
+real-IPC halves instead of the old "until the real IPC mode ships"
+wait, and name every half that was not observed; the section-4 summary
+drops S3b/S4/S6 from the waiting list and keeps S5 there. No smoke
+result was written for a step that was not reached, and no code,
+fixture or test was changed.
+
+**Checks (exit codes):** `pnpm format:check` 0 (the mandatory md gate,
+T-419). The suites are NOT run in this md-only task and that is stated,
+not implied: no vitest, no playwright, no cargo test. Diff scope:
+`docs/manual-smoke.md` and this record only. One review round, single
+commit, findings by amend.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-03;
+report `.opencode/reviews/t513-r1.md`): APPROVE WITH FIXES — 0×P0,
+0×P1, 1×P2, 1×P3.** Dispositions, both in the amended commit: P2-1
+TAKEN — S3b's "the same steps were walked" narrowed to steps 1, 3 and
+the list/one-variant-version half of step 2, matching the run and the
+still-pending arms; P3-1 TAKEN — the second browser server's mock pin
+cited at `playwright.config.ts:73-79` alongside the first at `:41-56`.
+The reviewer verified the clean tree, the one-commit two-file Markdown
+diff, the absence of frozen-zone files, the issued D-number, the real
+form against the repo and `pnpm format:check` exit 0; no suites were
+asked for or run.
+
+**Follow-ups for the orchestrator:** (1) a card for S3b's colliding
+restore refusal and LIB-026's no-change-save count on real IPC;
+(2) a card for S4's rendered empty-variant state and D-13's sync build
+half; (3) a card for S6's already-assigned/custom-cell/file halves;
+(4) a card for a reusable real-IPC smoke form (a dedicated launcher or
+a port-isolated config) — this pass had to refuse one run whose port
+1420 was held by a foreign mock Vite server, and one blank-webview
+episode under Xvfb was cleared by a reload with no reproducible app
+fault. No code defect was found by this pass, so no code card is
+raised. (T-513, D-466 — the record is closed.)

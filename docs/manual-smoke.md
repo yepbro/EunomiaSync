@@ -1013,9 +1013,10 @@ state://dirty event wiring for the live follow between reads (S9 —
 the consumer card's line; the progress and close-confirmation
 seams wired with T-455), the post-run
 summary opening (S7/S10), a mid-run
-Cancel control and the per-column state icons (S7), and the
-real-IPC-mode runs for the surfaces proven so far over the real
-mock IPC (S3b/S4/S5/S6). Each entry below names its surfaces and their
+Cancel control and the per-column state icons (S7), and S5's
+real-IPC-mode run: S3b/S4/S6 had their real-IPC pass on 2026-12-03
+(D-466); the halves each entry still names remain pending. Each entry
+below names its surfaces and their
 state in its own line — the Landed note lists the live halves, the
 Pending line names what keeps the remaining steps unexercisable;
 where such a line names a spec §16 milestone, it names the entry's
@@ -1437,9 +1438,18 @@ the refusal step below.
 - The restored variant is back in the editor's variant list (the selection
   and any unsaved draft untouched); step 4's colliding restore is refused
   in the panel's error region and changes nothing.
-- Pending (until the real IPC mode ships this surface's run): the same
-  steps against the real backend — the mock-mode run above proves the UI
-  contract, not the Rust commands' live behavior.
+- Real-IPC pass (2026-12-03, D-466): steps 1 and 3 and the list/one
+  variant-version half of step 2 were walked in the Tauri desktop app
+  with `VITE_IPC_MOCK` unset. The panel listed time,
+  operation and entity newest-first, including the soft-deleted variant
+  and its "Restored" chip; one variant version opened with its complete
+  snapshot; a confirmed restore from the delete row returned the variant
+  to the editor and added its own `restore` version. Listing and opening
+  versions added no Activity entry and changed no file. Still pending:
+  step 4's colliding restore refusal — the active name twin was staged,
+  but the confirming click did not land, so the panel's refusal was not
+  observed — and LIB-026's no-change-save version count, which was not
+  checked on real IPC.
 
 ### S4. Choosing a variant
 
@@ -1463,9 +1473,18 @@ can stage this scenario's assignments over the served rows is live.
 SINCE T-512 (D-458) the matrix CELLS render the library store's served
 assignment facts and the fed id pairs make the per-cell sends live, so
 the steps below (the per-cell variant picks) are executable against
-the running app. Pending: the real IPC mode has not shipped this
-surface's run; the mock-mode component tests prove the UI contract,
-not the Rust commands' live behavior.
+the running app. Real-IPC pass (2026-12-03, D-466): with `VITE_IPC_MOCK`
+unset, a cell pick in project 1 wrote that project's assignment to
+the copy variant (the store held only that one assignment at the
+check), and project 2 was then assigned and picked the empty variant —
+its stored variant carried zero content. Deleting the copy variant from
+the editor confirmed "1 project is affected"; project 1's cell refreshed to Main
+and the dead variant left the select's options. The main variant's
+Delete stayed disabled with "Make another variant main first" while a
+second variant existed, and disabled with no hint in the instruction
+that had only Main. Still pending: a rendered dashed-border check of the
+empty-variant cell, and D-13's build half (the heading without a text
+block at the next sync) — no sync was run in this pass.
 
 **Prepare.** One instruction, two projects, assigned to both (Main).
 Add a second variant (a copy) and an empty one ("Add variant" →
@@ -1584,9 +1603,16 @@ row/column product in one transaction. SINCE T-512 (D-458) the custom
 flow's cell entry is live on the served cells, so the Prepare below —
 project 3 carrying per-project custom text (S5's setup reused) — is
 executable: stage the custom text through the cell's own "+" flow.
-Pending: the real-IPC-mode run (the intro's
-real-IPC-mode half — the surfaces above are proven over the mock IPC,
-not yet against the Rust commands).
+Real-IPC pass (2026-12-03, D-466): with `VITE_IPC_MOCK` unset, a bulk
+over three rows and three projects wrote nine assignments and logged one
+`assignment.changed` (`changed: 9`) entry; a second bulk over all seven
+rows and three projects announced "the main variant will be assigned in
+19 assignments" at the UI-010 threshold and produced ONE Activity row,
+"Assignments changed: 19", with result `ok` (one store entry, not one
+per project). Still pending: the "already assigned" warning with an
+existing non-main variant kept, project 3's custom cell left untouched,
+the no-partially-applied error arm (fault-injection territory), and any
+project-file content check — no sync was run in this pass.
 
 **Prepare.** Three projects: project 1 assigned (Main); project 2
 carrying a different variant of the same instruction (S4's setup
