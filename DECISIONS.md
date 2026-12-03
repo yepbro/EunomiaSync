@@ -70797,3 +70797,53 @@ verbatim texts stay unchanged. P3-2 (pre-existing, outside both
 tasks' scope): S7 step 1's "watch the button disable during the run"
 (manual-smoke.md:1699) contradicts §10's D-437 pose — a follow-up
 card is filed in the board's INBOX for the owner's triage.
+
+### D-445 — T-505: the mock IPC's color-refusal copy is pinned byte-equal to the core Display by an fs-oracle vitest pin — the three-copy wording drift is closed — 2026-12-03
+
+Problem: D-427's scope note left the follow-up — of the THREE
+production copies of "the color is not one of the 12 palette colors
+(DB-040)", the Rust pair was pinned (T-486: the command layer's
+literal ⇔ ProjectFieldError::UnknownColor's `#[error]` Display) but
+the webview mock's copy (src/ipc/mock/commands.ts, projectUpdate's
+rejectWith `reason`) was not: a drift there would leave the DEV/e2e
+world quietly answering with words the backend never sends, every
+check green.
+
+The pin: the spec-level oracle `unknownColorDisplay`
+(src/ipc/mock/commands.spec.ts) READS the Display literal out of
+crates/eunomia-core/src/project_validators.rs at module load —
+readFileSync over new URL (the T-483 house fs idiom), a strict regex
+anchored on the UnknownColor variant, a loud throw on a missed match —
+and the new test `keeps the color refusal at the core Display wording
+(T-505)` drives the mock IPC projectUpdate with an off-palette color
+(purple, verified off the DB-040 palette) and asserts params.reason
+BYTE-EQUAL to that oracle. The sentence is never copied into the
+spec; the mock's copy stays untouched (pinned as it stands). With
+T-486's Rust pin, all three copies are pinned to one oracle — no copy
+can drift alone.
+
+Falsification (rule 4), each mutation temp-edited → red run →
+byte-identical restore (git diff on the mutated file empty): (a) the
+MOCK copy drifted (`one of` → `among`) → the pin red, vitest exit 1,
+expected = the core Display, received = the drifted mock; (b) the
+CORE literal drifted the same way → the pin red, exit 1, and the
+assert's EXPECTED side showed the mutated wording — the fs read is
+live, not a stale copy (the reviewer re-ran both mutations
+independently under a cp/cmp discipline with the same result).
+
+CHECKS on the amended tree, real exit codes: pnpm lint 0 (3
+pre-existing vue/require-default-prop warnings in .vue files, not
+this diff); pnpm format:check 0; pnpm typecheck 0; pnpm test 0
+(101 files / 2810 tests). The one load flake the reviewer's first
+full run hit (ActivityDialog pager, the 5000 ms default timeout)
+re-greened isolated and full — the D-421 rerun-once ruling.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 1×P2, 1×P3; report .opencode/reviews/t505-r1.md): the oracle's
+independence, the single-file diff, the three-copy inventory and both
+mutations were verified against the tree. Disposition: P2-1 TAKEN —
+this entry (the record was missing; amended into the task commit).
+P3-1 DECLINED — the strict attribute-above-variant regex throwing
+loudly on a rustfmt-visible layout change is the intended fail-loud
+posture (the T-483 idiom); a backward-scanning fallback adds
+machinery against a hypothetical and would loosen the anchor.

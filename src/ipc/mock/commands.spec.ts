@@ -1,3 +1,8 @@
+// @ts-expect-error node builtins are outside the src tsconfig project —
+// the theme.spec.ts preamble applies (vitest runs in Node, so the
+// import resolves; the cue to remove the directive when node types are
+// added).
+import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mockCommands } from './commands'
 import {
@@ -32,6 +37,40 @@ const PROFILE: FixtureProfile = {
 }
 
 const commands = mockCommands
+
+const readSource = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8')
+
+// T-505: the off-palette color refusal's wording exists in THREE
+// production copies, and each pair is pinned so no copy can drift
+// alone:
+//
+//   1. the Rust command layer's literal handed to `rejected_field`
+//      (src-tauri/src/project_update.rs — lands on the wire as
+//      params["reason"]) ⇔ 2. the core validator's class Display,
+//      ProjectFieldError::UnknownColor's `#[error]` literal
+//      (crates/eunomia-core/src/project_validators.rs) — pinned
+//      byte-equal by the Rust-side pin
+//      `the_color_refusal_keeps_the_validators_class_wording_verbatim`
+//      (src-tauri/src/project_update_tests.rs; T-486/D-427);
+//   3. the webview mock's copy (src/ipc/mock/commands.ts,
+//      projectUpdate's rejectWith `reason`) ⇔ 2 — pinned by THIS
+//      spec's color-refusal test below.
+//
+// The oracle here is the core Display READ from the .rs source (the
+// T-483 fs idiom) — never a copy of the string in this spec — so a
+// wording change in the core flows in automatically, while a drift of
+// the mock's copy alone turns the pin red. Strict: a missed match
+// fails the run loudly instead of silently testing a default.
+const unknownColorDisplay = (() => {
+  const source = readSource('../../../crates/eunomia-core/src/project_validators.rs')
+  const match = source.match(/#\[error\("([^"]+)"\)\]\s*\n\s*UnknownColor,/)
+  if (!match) {
+    throw new Error(
+      'project_validators.rs: no #[error] literal found above the UnknownColor variant — the color-refusal pin has no oracle',
+    )
+  }
+  return match[1]
+})()
 
 beforeEach(() => {
   resetMockState(PROFILE)
@@ -1757,6 +1796,27 @@ describe('projectUpdate', () => {
     expect(rejection?.params?.reason).toBe(
       "project label contains the control character '\\u{7}' at index 1",
     )
+  })
+
+  it('keeps the color refusal at the core Display wording (T-505)', async () => {
+    // The third copy of the refusal sentence (the webview mock's own):
+    // the DEV/e2e world reads THIS reason off the mock IPC, so a drift
+    // would make the mock quietly send words the backend never does.
+    // The oracle is the core Display read from the .rs source
+    // (unknownColorDisplay above; the three-copy inventory and the
+    // sibling pins live in that comment) — the string is never copied
+    // into this spec, so the assert stays independent of the code it
+    // pins.
+    const row = activeRow()
+    const rejection = await commands
+      .projectUpdate(row.id, null, null, 'purple', null, null, null, null, null)
+      .then(
+        () => undefined,
+        (error: AppErrorWire) => error,
+      )
+    expect(rejection?.code).toBe('E_VALIDATION')
+    expect(rejection?.params?.field).toBe('color')
+    expect(rejection?.params?.reason).toBe(unknownColorDisplay)
   })
 
   it('treats U+FEFF as the visible character Rust treats it as (round 2 P3-2)', async () => {
