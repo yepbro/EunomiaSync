@@ -154,13 +154,16 @@ export function markerBlock(): string {
  * Narrows one of the answer's plain-string fields into its closed
  * vocabulary, throwing on a literal outside it — the sync mappers'
  * honesty rule: a vocabulary drift is a wire lie, and a wire lie must
- * not render as garbage (the literal is a vocabulary word, never user
- * content — the SEC-008 class rule).
+ * not render as garbage. The drift arm's message is class-only (rule
+ * 8): the offending literal is by definition NOT a vocabulary word,
+ * so it never interpolates — the message names the field class
+ * (`what`), and the vocabulary itself is the call's second argument
+ * (the locator).
  */
 function narrow<V extends string>(raw: string, vocabulary: readonly V[], what: string): V {
   const member = vocabulary.find((candidate) => candidate === raw)
   if (member === undefined) {
-    throw new Error(`the added-project answer carries an unknown ${what}: ${raw}`)
+    throw new Error(`the added-project answer carries an unknown ${what}`)
   }
   return member
 }

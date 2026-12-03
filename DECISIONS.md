@@ -71986,3 +71986,276 @@ a producer adopts one); the ±1 delta-value class (its own member
 with its own task, D-440 reading 2's rule); the remaining
 E_VALIDATION classes (name validators, settings, ids) — each its
 own move, per D-440 reading 2.
+
+### D-452 — T-515: the producers' refusal texts go class-only (rule 8) — the D-435 reading-2 dependency closed: sixteen wire-drift interpolations retired from the frontend throw corpus, the audit's classification oracle and the lint-gate rejection recorded — 2026-12-03
+
+Problem: D-435's reading 2 recorded the dependency — the `fireAndForget`
+helper's own message is class-only, but the reason rides verbatim, so the
+helper guarantees nothing about the PRODUCERS: the diagnostics a mapper
+or flow throws on a wire lie interpolated the offending wire value into
+the message text (rule 8: arbitrary stored text never reaches
+diagnostics). The T-493 review's P3-1 triage confirmed four sites
+(`src/stores/settings/mappers.ts` 74/139/145, `src/components/projects/
+settings-facts.ts` 163 at that tree); the audit below fixed the full
+width. The class of site: every narrowing seam takes the wire's value as
+a plain `string` (or a TS-union-typed field the runtime never validates —
+`LabelMode`, `ScanClassWire`, `ProjectAddResult`'s outcome — the
+generated types constrain compile time only), and the throw fires in the
+branch where the value FAILED vocabulary membership — so the interpolated
+text is by construction not a schema word but arbitrary wire bytes, able
+to reach the console (fireAndForget) or a region error surface (the
+stores re-throw; e.g. `sync/store.ts` `run()` rejects into SyncPanel).
+The old messages carried the false claim "naming the literal (a
+vocabulary word, not user content — the SEC-008 class rule)" — false
+precisely in the drift branch the throw serves (rule 11); the claim's
+comments are corrected in the same change.
+
+The audit oracle (runnable form; the raw backtick inside the pattern
+is spelled out below so markdown cannot mangle it):
+
+    grep -rnE 'throw new Error' src --include=*.ts --include=*.vue
+
+— the pattern in the tree is `throw new Error` followed immediately by
+a BACKTICK (the template-literal opening; the grep above is the
+backtick-free approximation that catches the same lines), plus the
+`console.(error|warn|log)` and store-envelope sweeps (`reject(new
+Error` — zero hits; `new Error('…' +` concatenation — zero hits),
+minus `*.spec.ts` and the DEV-gated `src/dev/` showcases. The
+`throw new Error(`-only shape has a recorded blind spot — CUSTOM error
+classes (`throw new DateFormatError(...)`) — closed in review round 1
+(violations 15–16 below); the sweep's other custom-class hit,
+`settings-backups.ts:88` (`RangeError` interpolating a NUMBER), is
+legal by the oracle. Multi-line template interpolations (the
+line-grep's blind spot, enumerated in round 1): `src/stores/matrix/
+actions.ts:336-337` (a developer-authored shape name — internal),
+`src/components/library/variant-names.ts:34-35` (a module-constant
+number), `src/ipc/fixtures/generator.ts:360-362` (numbers),
+`src/test/vue-warn-gate.ts:84-85` (a count) — all LEGAL by the oracle.
+Every hit classified (pre-fix coordinates):
+
+VIOLATIONS (wire-drift data interpolated; all fixed in this change):
+
+1. `src/stores/settings/mappers.ts:74` — `memberOf`: the raw value
+   (`${JSON.stringify(value)}`).
+2. `src/stores/settings/mappers.ts:139` — `extraHint`'s position: the raw
+   value (`${JSON.stringify(fields.position)}`).
+3. `src/stores/settings/mappers.ts:146` — `extraHint`'s unknown fields:
+   the wire-served field NAMES (`listed`, built at :145).
+4. `src/stores/settings/mappers.ts:226` — `toSettings`: the unknown
+   setting key (`${item.key}` — arbitrary wire text in the very branch
+   that proves it is NOT a §6.5 schema word).
+5. `src/components/projects/settings-facts.ts:163` — `narrow`: the raw
+   wire value (`${raw}`).
+6. `src/stores/sync/mappers.ts:58` — `toVerdict`: `${raw}`.
+7. `src/stores/sync/mappers.ts:77` — `toProjectOutcome`: `${raw}`.
+8. `src/stores/sync/mappers.ts:123` — `toErrorCode`: `${raw}`.
+9. `src/stores/library/mappers.ts:67` — `toInstructionState`: `${state}`.
+10. `src/stores/library/mappers.ts:182` — `cellFromLabel`:
+    `${label.mode}` — `LabelMode` is TS-union-typed on the wire but
+    runtime-unvalidated (`toProjectLabel` maps it verbatim).
+11. `src/stores/library/mappers.ts:291` — `toRevisionOp`: `${op}`.
+12. `src/stores/library/mappers.ts:299` — `toRevisionEntityType`:
+    `${entityType}`.
+13. `src/components/projects/scan-mappers.ts:117` — `groupRepositories`'
+    never-guard: `${String(exhaustive)}` — `ScanClassWire` is
+    TS-union-typed, runtime-unvalidated.
+14. `src/components/projects/useAddProjectFlow.ts:212` — the add flow's
+    outcome switch: `${answer.outcome}`.
+15. `src/date/index.ts:226` — `toDate`'s invalid arm: `${String(date)}`
+    in a `DateFormatError` — the audit oracle's custom-class blind spot
+    (round-1 P1-1); the input is a `DateInput` whose production callers
+    pass stored/wire timestamps, and the arm fires when parsing
+    FAILED — arbitrary stored text.
+16. `src/date/index.ts:240-242` — `assertUsableTimeZone`: the refused
+    `timeZone` identifier interpolated (the same public seam; round-1
+    P1-1). Both fixed in the round-1 amend; the date spec's own pins
+    had pinned the leak (`toContain('yesterday')` / the zone) and moved
+    to the exact class-only sentences.
+
+FOLLOW-UPS (not touched here):
+
+- `src/components/about/AboutUpdateCard.vue:442` — same class
+  (`${answer.outcome}`): a .vue site, and the .vue sweep is T-514's card
+  (out of scope here by the task split).
+- FROZEN ZONE (T-503's window): `src/ipc/mock/commands.ts` — the mock
+  validators' twin texts mirror the OLD interpolating shape (`"D" is not
+an allowed value`, `malformed object: unknown field "typo"`; pinned at
+  `src/ipc/mock/commands.spec.ts` 2473/2490/2608/2622). The mock is a
+  dev/test twin, so the severity is low, but the twin-texts claim
+  (`mappers.ts` "the mock layer's SETTING_VALUE_VALIDATORS is its
+  consistent twin") now drifts textually until T-503's sweep reformulates
+  the mock to the new spellings.
+
+LEGAL (classified, grounds per the oracle in reading 1):
+
+- Fixed-vocabulary facts: `mappers.ts` 72/84/94/102/115/126/131/135/186
+  (`jsonKind` — fixed words), 87 (numbers), 102/106 (index + kind),
+  204 (`withKey` — schema-word key prefix wrapping this corpus's own
+  messages), 227 (duplicate key — a schema word by the validator lookup),
+  235 (missing keys — computed from `WIRE_KEYS` constants).
+- Runtime-narrowed members: `sync/mappers.ts` 174/179 (`row.status` came
+  through `toProjectOutcome` at :208), 262 (numbers).
+- Locators: `library/mappers.ts` 383/387/393 (the revision id — the
+  comment's own "the revision id is the locator"; rule 8's "codes"),
+  `served-tree.ts` 102 (row id), 66 (a number),
+  `mock/state.ts` 568/762 (project id; the mock test twin),
+  `VariantPopover.vue:169` / `InstructionTextTooltip.vue:104` (the entry
+  id; the reason rides as the structured second argument).
+- Paths: `help/articles.ts:46` (the article's own glob path — rule 8
+  names paths as legal).
+- Internal closed unions (developer-authored literals only — the never-
+  guards over app-computed state): `cell-state.ts:190`,
+  `useActivityWindow.ts:107`, `ProjectColumnHeader.vue` 486/508/531
+  (the store-computed project status; the file is also T-511's frozen
+  zone — classified legal, nothing to follow up).
+- Upstream-narrowed internal chain: `SettingsDefaultsSection.vue:54` —
+  the value crossed `memberOf` at the store boundary and the block's
+  select emits the developer-owned option constants; the guard is a
+  markup-lie tripwire, not a wire seam.
+- Framework relay: `warn-filter.ts:38` — passes Vue's own warning text
+  through (developer-facing; the pass-through IS the purpose).
+- Self-generated fixture data (indices, generated ids/pairs):
+  `fixtures/generator.ts` 256/298/329/381/385/469/475, `rng.ts:44`
+  (numbers).
+- DEV-gated (out of scope): `src/dev/showcases/MatrixCellStates.vue`
+  24/31, `SettingsSchemeShowcase.vue:53`.
+
+Readings (rule 1):
+
+1. **The classification oracle**: a string interpolated into a
+   diagnostic is DATA (a rule-8 violation) when its runtime origin is
+   wire text that the branch proves unvalidated — a plain-`string`
+   narrowing seam's failure arm, or a TS-union-typed wire field with no
+   runtime narrowing. It is a FACT (legal) when its runtime origin is a
+   number, a path, a generated/DB id used as a locator, a runtime-
+   narrowed closed-vocabulary member, an app-computed internal union,
+   a developer-authored constant, or a framework's own diagnostic text.
+   The oracle is runtime-origin, not TS-type: the generated wire unions
+   (`LabelMode`, `ScanClassWire`, `UpdateInstallOutcome`,
+   `ProjectAddResult`) constrain compile time only, so a never-guard
+   over them is a wire seam (violation), while a never-guard over an
+   app-computed union is not.
+2. **The reformulation form** (the Rust образец: the refusal's class +
+   a locator fact, no raw values): name the lie's class and the WHERE
+   (the setting key via `withKey`, the command name, the narrowing
+   function's own subject); the expected closed vocabulary rides INLINE
+   only when every caller of the check holds a ≤6-member vocabulary
+   (`memberOf` 2–3, the position pair, the verdict/outcome fives, the
+   op six, the state/entity pairs); checks serving larger vocabularies
+   stay class-only with the constant as the locator (`narrow` — the
+   12-member palette; `toErrorCode` — the 21-member §10 table, the
+   message names the table). Counts (numbers) may replace a listing
+   (`malformed object: 1 unknown field(s)`). The messages stay
+   region-safe: the stores re-throw into user-visible surfaces.
+3. **The lint gate: REJECTED** (the task's reading assignment, per the
+   T-510/D-450 enforcement precedent). A syntactic selector
+   (`no-restricted-syntax` over template literals inside `new Error`)
+   cannot separate data from fact — the LEGAL majority of this corpus
+   interpolates numbers, kinds, keys and ids, so the encodable ban
+   (all interpolation) outlaws ~30 legal sites for zero rule-8 gain and
+   drives the shape underground (`'… ' + value` concatenation dodges the
+   selector); narrower selectors (`JSON.stringify(`/`String(` only)
+   catch three of the sixteen shapes — the two `JSON.stringify` sites
+   and the scan `String(` never-guard — theater. T-510's precedent gate
+   encodes a syntactic fact (a module's import context); this lesson is
+   a runtime-origin judgment, which per encode-lessons-in-structure
+   cannot be a lint — it encodes as THIS record plus the failure-mode
+   examples the reformulated sites' comments now carry, enforced at
+   review time with the classification oracle above. Revisit only if a
+   type-info-aware rule (ts-eslint typed rules) can see wire-typed
+   origins at the seams.
+
+Migration: the sixteen sites reworded to the reading-2 forms (fourteen
+in the pre-review commit; the date pair joined in the round-1 amend);
+the false "vocabulary word, not user content" comments corrected
+(`toVerdict`, `toErrorCode`, `narrow`; the scan and add-flow guards
+gain the rule-8 clause). Pins: every pin on a reformulated text now
+asserts the FULL new sentence, in one of two forms chosen by one
+criterion — does the new sentence also appear INSIDE the old
+interpolating message? Where it does not (the sync/library/settings
+families: the new sentence's `(one of: …)` suffix or its rewording
+never matches the old `…: <value>` spelling), a full-sentence
+`toThrow(…)` pin already reds the old implementation. Where it DOES —
+the new sentence is a PREFIX of the old (`the added-project answer
+carries an unknown scheme` vs the old `… unknown scheme: X`; the scan
+arm) — only the ANCHORED form (`toThrowError(/^…$/)`; vitest's
+`toThrow(string)` is a substring match) guards the reformulation, and
+those pins are anchored. The date spec's two leak-pinning assertions
+moved to exact `toBe` equality (the zone loop's four different refused
+identifiers now assert ONE message — the invariance IS the guarantee).
+New pins where the arm had none: the scan answer's unknown-class arm
+(the cast idiom the specs already use) and the add flow's
+unknown-outcome arm (the rejection lands on `fireAndForget` →
+`console.error`, the D-435 seam, asserted through a console spy with
+exact message equality); `cellFromLabel`'s non-replace arm already had
+two pins at base — their assertions moved to the full new sentence
+(round-1 P3-4 corrected this paragraph's earlier claim). Mutation
+(rule 4): restoring the interpolation at `toVerdict` reds the two
+verdict pins at `src/stores/sync/mappers.spec.ts` — verified red,
+restored green (the CHECKS section carries the runs).
+
+CHECKS on the pre-commit tree: `pnpm lint` exit 0 (the 3 pre-existing
+`MatrixCell.vue` prop warnings — T-433's zone, untouched here);
+`pnpm format:check` exit 0 (two of this change's own files needed the
+Prettier pass first — the long full-sentence pins and the new D entry);
+`pnpm typecheck` exit 0; `pnpm test` exit 0 — 102 files, 2824 passed /
+0 failed. The acceptance grep over the inventory's interpolating
+spellings (`is not an allowed value`, `unknown …: ${…}`, the mode/what
+interpolations) is empty outside the frozen mock twin (its two hits are
+the recorded T-503 follow-up; the sync code pin's `unknown error code:
+not a §10 code` is the new class-only sentence itself). Mutation probe
+(rule 4): restoring the interpolation at `toVerdict` reds
+`src/stores/sync/mappers.spec.ts` at BOTH verdict pins — the assertion
+prints the interpolating message (`unknown sync run verdict: won`) as
+the received value, exit 1 — and restoring the fix returns exit 0 (37
+tests green). The seven touched spec files ran 243 tests green before
+the full chain.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash — 0×P0, 1×P1, 2×P2,
+2×P3; report `.opencode/reviews/t515-r1.md`). Dispositions, folded
+into the amend of the same commit:
+
+- P1-1 TAKEN — the audit oracle's custom-error-class blind spot:
+  `src/date/index.ts:226` (`toDate` interpolating `String(date)` —
+  production callers pass stored/wire timestamps) and `:240-242`
+  (`assertUsableTimeZone` interpolating the refused identifier) join
+  the inventory as violations 15–16; both messages are class-only now;
+  the date spec's leak pins moved to the exact sentences; the oracle's
+  record names the blind spot and the sweep's legal custom-class hit
+  (`settings-backups.ts:88` — a `RangeError` over a number).
+- P2-2 TAKEN — the five settings-facts pins were substring matches on
+  a sentence that is a PREFIX of the old message (they passed both
+  spellings); moved to the anchored `^…$` form.
+- P2-3 TAKEN — the scan pin, the same prefix failure; anchored.
+- P3-4 TAKEN — this record's pin-form paragraph claimed an all-anchored
+  form and a nonexistent `cellFromLabel` "new" pin; rewritten to the
+  two forms actually used (the criterion: is the new sentence a
+  substring of the old message) and the corrected arms.
+- P3-5 TAKEN — the recorded oracle command was mangled by the markdown
+  reflow; rewritten as an indented runnable block with the backtick
+  spelled out, and the four multi-line interpolation sites enumerated
+  (all legal: a developer-authored shape name, a module-constant
+  number, profile numbers, a test-gate count).
+
+The amend re-ran the full check chain: `pnpm lint` exit 0 (the same 3
+pre-existing `MatrixCell.vue` warnings); `pnpm format:check` exit 0;
+`pnpm typecheck` exit 0; `pnpm test` exit 0 — 102 files, 2824 passed /
+0 failed. A second mutation probe for the NEW anchored pins: restoring
+the interpolation at `narrow` (`… unknown ${what}: ${raw}`) reds the
+anchored settings-facts pins (2 failed, exit 1 — the substring form
+would have passed); restored, 23 tests green.
+
+REVIEW ROUND 2 (opencode-go/hy4-flash — 0×P0, 0×P1, 0×P2, 1×P3; the
+reviewer re-ran the audit sweeps, re-derived every updated pin against
+the base messages, verified the new arms' reach and D-452's CHECKS
+numbers; report `.opencode/reviews/t515-r2.md`). Disposition:
+
+- P3-1 TAKEN — the lint-gate ruling's narrow-selector figure said
+  "two of the fourteen shapes"; the base tree holds THREE such shapes
+  (the two `JSON.stringify` sites and the scan `String(` never-guard).
+  The sentence now reads "three of the sixteen shapes" with the
+  breakdown; the REJECTED ruling itself stands.
+
+The amend re-ran the full check chain: `pnpm lint` exit 0; `pnpm
+format:check` exit 0; `pnpm typecheck` exit 0; `pnpm test` exit 0 —
+102 files, 2824 passed / 0 failed.

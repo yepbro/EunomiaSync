@@ -281,21 +281,25 @@ describe('the error contract (DateFormatError)', () => {
     throw new Error('expected a throw, got a return')
   }
 
-  it('rejects an unparseable date with a typed error naming the input', () => {
+  it('rejects an unparseable date with a typed error, class-only (rule 8, D-452)', () => {
     expect(() => formatDate('yesterday')).toThrow(DateFormatError)
     const error = catchAsDateFormatError(() => formatDateTime('yesterday'))
     expect(error.kind).toBe('invalid-date')
-    expect(error.message).toContain('yesterday')
+    // The refused input is arbitrary stored text — the message is the
+    // fixed class-only sentence, the value never interpolates.
+    expect(error.message).toBe('Invalid date value for formatting')
     // An already-invalid Date and a NaN epoch fail the same way.
     expect(() => formatDate(new Date(NaN))).toThrow(DateFormatError)
     expect(() => formatDateTime(Number.NaN)).toThrow(DateFormatError)
   })
 
-  it('rejects an unusable zone with a typed error naming the zone', () => {
+  it('rejects an unusable zone with a typed error, class-only (rule 8, D-452)', () => {
     for (const timeZone of ['Not/AZone', '', 'UTC+2', 'Etc/Unknown']) {
       const error = catchAsDateFormatError(() => formatDateTime(T, { locale: 'en', timeZone }))
       expect(error.kind).toBe('invalid-time-zone')
-      expect(error.message).toContain(timeZone === '' ? '""' : timeZone)
+      // Four different refused identifiers, one and the same message:
+      // the invariance IS the class-only guarantee.
+      expect(error.message).toBe('Invalid time zone identifier (an IANA name or a ±hh:mm offset)')
       expect(error.cause).toBeInstanceOf(RangeError)
     }
   })

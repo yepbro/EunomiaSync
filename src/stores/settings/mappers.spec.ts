@@ -216,11 +216,13 @@ describe('toSettings — the kinds', () => {
   })
 
   it('refuses a scheme outside the §6.5 closed list', () => {
+    // Class-only diagnostics (rule 8, D-452): the offending value never
+    // interpolates — two different lies, one and the same message.
     expect(() => toSettings(withValue('default.scheme', '"D"'))).toThrow(
-      'setting default.scheme: "D" is not an allowed value',
+      'setting default.scheme: the value is outside the allowed set: A, B, C',
     )
     expect(() => toSettings(withValue('default.scheme', '"a"'))).toThrow(
-      'setting default.scheme: "a" is not an allowed value',
+      'setting default.scheme: the value is outside the allowed set: A, B, C',
     )
     expect(() => toSettings(withValue('default.scheme', '3'))).toThrow(
       'setting default.scheme: expected string, found integer',
@@ -229,7 +231,7 @@ describe('toSettings — the kinds', () => {
 
   it('refuses a base file outside the §6.5 closed list', () => {
     expect(() => toSettings(withValue('default.base_name', '"GEMINI.md"'))).toThrow(
-      'setting default.base_name: "GEMINI.md" is not an allowed value',
+      'setting default.base_name: the value is outside the allowed set: AGENTS.md, CLAUDE.md',
     )
   })
 
@@ -248,11 +250,11 @@ describe('toSettings — the kinds', () => {
       `setting ${key}: expected string ("start" or "end"), found integer`,
     )
     expect(() => toSettings(withValue(key, '{"enabled":true,"position":"middle"}'))).toThrow(
-      `setting ${key}: "middle" is not an allowed value`,
+      `setting ${key}: the position is outside the allowed set: start, end`,
     )
     expect(() =>
       toSettings(withValue(key, '{"enabled":true,"position":"end","side":"left"}')),
-    ).toThrow(`setting ${key}: malformed object: unknown field "side"`)
+    ).toThrow(`setting ${key}: malformed object: 1 unknown field(s)`)
     expect(() => toSettings(withValue(key, '[true,"end"]'))).toThrow(
       `setting ${key}: expected object with "enabled" and "position", found array`,
     )
@@ -340,7 +342,9 @@ describe('toSettings — the key set', () => {
 
   it('throws on an unknown key', () => {
     const answer: SettingItem[] = [...DEFAULT_SETTINGS, { key: 'default.scheme_v2', value: '"A"' }]
-    expect(() => toSettings(answer)).toThrow('unknown setting key: default.scheme_v2')
+    // Class-only (rule 8, D-452): the unknown key is arbitrary wire
+    // text — the message names the class, the key never appears.
+    expect(() => toSettings(answer)).toThrow('the settings answer carries an unknown setting key')
   })
 
   it('throws on a duplicate key', () => {

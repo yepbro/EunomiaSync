@@ -24,7 +24,7 @@
 // PRJ-001 cases' wording, DB-015's restore offer, §6.9's warning, the
 // §11.3 gate sentence ("do not fire while any dialog is open"), and
 // the §7.10 envelope shape the AppErrorAlert renders by message_key.
-import { beforeEach, afterEach, describe, expect, it } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -35,7 +35,7 @@ import { mockState, resetMockState } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import { i18n } from '../../i18n'
 import { useAddProjectFlow } from './useAddProjectFlow'
-import type { AddedProjectWire } from '../../ipc/contract'
+import type { AddedProjectWire, ProjectAddResultWire } from '../../ipc/contract'
 
 /** A small pinned world: 4 projects (last one archived), 3 instructions. */
 const PROFILE: FixtureProfile = {
@@ -548,6 +548,32 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
     } finally {
       ipc.commands.dialogPickFolder = realPick
       ipc.commands.projectAddManual = realAdd
+    }
+  })
+
+  it('an unknown outcome rejects class-only through the fire-and-forget seam (rule 8, D-452)', async () => {
+    // The four-outcome vocabulary is the wire contract; a drifted
+    // literal must throw (the D-272 posture) and its text must not
+    // cross into the diagnostic. The rejection lands on the D-435
+    // helper: `console.error('a fire-and-forget promise rejected', reason)`.
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const real = ipc.commands.projectAddManual
+    ipc.commands.projectAddManual = () =>
+      Promise.resolve({ outcome: 'bogus' } as unknown as ProjectAddResultWire)
+    try {
+      const shell = await mountShell()
+      await (await addButton(shell)).trigger('click')
+      await flushPromises()
+      const rejection = errorSpy.mock.calls.find(
+        ([tag, reason]) =>
+          tag === 'a fire-and-forget promise rejected' &&
+          reason instanceof Error &&
+          (reason as Error).message === 'project_add_manual answered an unknown outcome',
+      )
+      expect(rejection, 'the drifted outcome must reject through the seam').toBeDefined()
+    } finally {
+      ipc.commands.projectAddManual = real
+      errorSpy.mockRestore()
     }
   })
 })

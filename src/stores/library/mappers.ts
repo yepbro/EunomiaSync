@@ -60,11 +60,12 @@ import type {
 /**
  * Narrows the wire's `state` string to the §6.4 vocabulary. The wire
  * types it `string` (the generated shape); the view-model is the
- * closed pair — an unexpected literal is a contract bug and throws.
+ * closed pair — an unexpected literal is a contract bug and throws,
+ * class-only: the offending literal never interpolates (rule 8).
  */
 export function toInstructionState(state: string): InstructionState {
   if (state !== 'active' && state !== 'hidden') {
-    throw new Error(`unknown library state literal: ${state}`)
+    throw new Error('unknown library state literal (one of: active, hidden)')
   }
   return state
 }
@@ -179,7 +180,10 @@ export function cellFromLabel(
     return { state: 'custom', mode: 'replace' }
   }
   if (label.variantId === null) {
-    throw new Error(`a ${label.mode} label names no variant — the D-268 pair is broken`)
+    // The class word, not the raw mode: `mode` crossed the wire as a
+    // runtime-unvalidated union, so its text never interpolates
+    // (rule 8's class-only diagnostics, D-452).
+    throw new Error('a non-replace label names no variant — the D-268 pair is broken')
   }
   const variant = variantOf(variants, label.variantId)
   if (label.mode === 'extend') {
@@ -288,15 +292,17 @@ export function toRevisionOp(op: string): RevisionOp {
     op !== 'delete' &&
     op !== 'revert'
   ) {
-    throw new Error(`unknown revision op literal: ${op}`)
+    throw new Error(
+      'unknown revision op literal (one of: create, update, hide, restore, delete, revert)',
+    )
   }
   return op
 }
 
-/** Narrows the summary's entity type (the same posture). */
+/** Narrows the summary's entity type (the same posture — class-only). */
 function toRevisionEntityType(entityType: string): 'instruction' | 'variant' {
   if (entityType !== 'instruction' && entityType !== 'variant') {
-    throw new Error(`unknown revision entity type literal: ${entityType}`)
+    throw new Error('unknown revision entity type literal (one of: instruction, variant)')
   }
   return entityType
 }

@@ -113,8 +113,12 @@ function groupRepositories(repositories: readonly ScannedRepositoryWire[]): {
       default: {
         // The closed class vocabulary is the wire contract; a new
         // member must fail the build here, not render unclassified.
+        // The never guard stays the compile-time gate (the `void`
+        // read marks the variable used); the message is class-only —
+        // the raw wire text never interpolates (rule 8, D-452).
         const exhaustive: never = repository.class
-        throw new Error(`scan answer carried an unknown repository class: ${String(exhaustive)}`)
+        void exhaustive
+        throw new Error('scan answer carried an unknown repository class')
       }
     }
   }

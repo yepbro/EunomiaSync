@@ -77,8 +77,12 @@ describe('toVerdict (the closed §6.2 verdict vocabulary)', () => {
     expect(toVerdict('interrupted')).toBe('interrupted')
   })
 
-  it('throws on a literal outside the vocabulary — a contract bug', () => {
-    expect(() => toVerdict('won')).toThrow(/unknown sync run verdict: won/)
+  it('throws on a literal outside the vocabulary — a contract bug, class-only (rule 8, D-452)', () => {
+    // The full-sentence pin: the offending literal never interpolates,
+    // so 'won' appears nowhere in the message.
+    expect(() => toVerdict('won')).toThrow(
+      'unknown sync run verdict (one of: success, partial, failed, aborted, interrupted)',
+    )
   })
 })
 
@@ -91,8 +95,10 @@ describe('toProjectOutcome (the closed §6.2 per-project vocabulary)', () => {
     expect(toProjectOutcome('not_started')).toBe('not_started')
   })
 
-  it('throws on a literal outside the vocabulary — a contract bug', () => {
-    expect(() => toProjectOutcome('skipped!')).toThrow(/unknown sync project status/)
+  it('throws on a literal outside the vocabulary — a contract bug, class-only (rule 8, D-452)', () => {
+    expect(() => toProjectOutcome('skipped!')).toThrow(
+      'unknown sync project status (one of: written, unchanged, skipped, failed, not_started)',
+    )
   })
 })
 
@@ -208,7 +214,7 @@ describe('toRunSummary', () => {
 
   it('throws through an unknown verdict or row status — never renders garbage', () => {
     expect(() => toRunSummary(wireSummary({ verdict: 'finished-ish' }), null)).toThrow(
-      /unknown sync run verdict/,
+      'unknown sync run verdict (one of: success, partial, failed, aborted, interrupted)',
     )
     expect(() =>
       toRunSummary(
@@ -225,7 +231,9 @@ describe('toRunSummary', () => {
         }),
         null,
       ),
-    ).toThrow(/unknown sync project status/)
+    ).toThrow(
+      'unknown sync project status (one of: written, unchanged, skipped, failed, not_started)',
+    )
   })
 })
 
@@ -423,8 +431,8 @@ describe('toErrorCode (the closed §10 vocabulary)', () => {
     expect(toErrorCode('E_RESTORE_SOURCE_MISSING')).toBe('E_RESTORE_SOURCE_MISSING')
   })
 
-  it('throws on a literal outside the vocabulary — a contract bug', () => {
-    expect(() => toErrorCode('E_SOMETHING_ELSE')).toThrow(/unknown error code/)
+  it('throws on a literal outside the vocabulary — a contract bug, class-only (rule 8, D-452)', () => {
+    expect(() => toErrorCode('E_SOMETHING_ELSE')).toThrow('unknown error code: not a §10 code')
   })
 })
 
@@ -568,7 +576,7 @@ describe('toSummaryDisplayRows (OUT-009, the summary table fold)', () => {
         [column('c1', 'alpha')],
         'Archived project',
       ),
-    ).toThrow(/unknown error code/)
+    ).toThrow('unknown error code: not a §10 code')
   })
 
   it('throws when the run rows repeat a project id — the schema lie never renders (round-2 P3-5)', () => {

@@ -55,6 +55,17 @@ describe('toScanResults — the class table (the PRJ-002 three groups)', () => {
       { path: '/home/dev/scratch/old', reason: 'inExclusions', osCode: null },
     ])
   })
+
+  it('a class outside the closed vocabulary throws, class-only (rule 8, D-452)', () => {
+    // The wire union is runtime-unvalidated: a drifted literal must
+    // throw, and its text must not cross into the message. Anchored
+    // form: the new sentence is a PREFIX of the old interpolating
+    // message, so only ^…$ reds it.
+    const bogus = 'bogus' as unknown as ScannedRepository['class']
+    expect(() => toScanResults(completed([repo('/home/dev/src/x', bogus)], []))).toThrowError(
+      /^scan answer carried an unknown repository class$/,
+    )
+  })
 })
 
 describe('toScanResults — the walker skips (the PRJ-002 reason list)', () => {

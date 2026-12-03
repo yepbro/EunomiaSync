@@ -794,7 +794,9 @@ describe('useSyncStore.run', () => {
         ],
       },
     })
-    await expect(store.run()).rejects.toThrow(/unknown sync run verdict/)
+    await expect(store.run()).rejects.toThrow(
+      'unknown sync run verdict (one of: success, partial, failed, aborted, interrupted)',
+    )
     expect(store.isRunning).toBe(false)
     expect(store.progress).toBeNull()
   })
@@ -972,7 +974,9 @@ describe('useSyncStore.run', () => {
         ],
       },
     })
-    await expect(store.run()).rejects.toThrow(/unknown sync run verdict/)
+    await expect(store.run()).rejects.toThrow(
+      'unknown sync run verdict (one of: success, partial, failed, aborted, interrupted)',
+    )
     // The mapper throw is a contract bug, not a read failure: no flags.
     expect(store.loadFailed).toBe(false)
     expect(store.loadError).toBeNull()

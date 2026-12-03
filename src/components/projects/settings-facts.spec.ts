@@ -71,22 +71,27 @@ describe('settingsFactsFromAdded (the opener payload, D-285)', () => {
   })
 
   it('throws on a color outside the palette members (a wire lie)', () => {
-    expect(() => settingsFactsFromAdded(addedWire({ color: '#10b981' }))).toThrow(
-      /unknown palette color/,
+    // Anchored pin (rule 8, D-452): the new sentence is a PREFIX of the
+    // old interpolating message, so only the ^…$ form reds it — the
+    // offending hex never interpolates.
+    expect(() => settingsFactsFromAdded(addedWire({ color: '#10b981' }))).toThrowError(
+      /^the added-project answer carries an unknown palette color$/,
     )
   })
 
   it('throws on a scheme, base_name, added_via or position outside the closed vocabularies', () => {
-    expect(() => settingsFactsFromAdded(addedWire({ scheme: 'X' }))).toThrow(/unknown scheme/)
-    expect(() => settingsFactsFromAdded(addedWire({ base_name: 'README.md' }))).toThrow(
-      /unknown base_name/,
+    expect(() => settingsFactsFromAdded(addedWire({ scheme: 'X' }))).toThrowError(
+      /^the added-project answer carries an unknown scheme$/,
     )
-    expect(() => settingsFactsFromAdded(addedWire({ added_via: 'magic' }))).toThrow(
-      /unknown added_via/,
+    expect(() => settingsFactsFromAdded(addedWire({ base_name: 'README.md' }))).toThrowError(
+      /^the added-project answer carries an unknown base_name$/,
     )
-    expect(() => settingsFactsFromAdded(addedWire({ extra_project_position: 'middle' }))).toThrow(
-      /unknown extra_project_position/,
+    expect(() => settingsFactsFromAdded(addedWire({ added_via: 'magic' }))).toThrowError(
+      /^the added-project answer carries an unknown added_via$/,
     )
+    expect(() =>
+      settingsFactsFromAdded(addedWire({ extra_project_position: 'middle' })),
+    ).toThrowError(/^the added-project answer carries an unknown extra_project_position$/)
   })
 })
 

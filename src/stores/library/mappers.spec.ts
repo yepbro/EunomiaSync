@@ -160,13 +160,13 @@ describe('cellFromLabel (the label + the variant flags decide the cell)', () => 
   it('throws on a variant-mode label naming no variant (the D-268 pair broken)', () => {
     expect(() =>
       cellFromLabel(toProjectLabel(wireLabel({ variant_id: null, mode: 'variant' })), variants),
-    ).toThrow(/names no variant/)
+    ).toThrow('a non-replace label names no variant — the D-268 pair is broken')
   })
 
   it('throws on an extend-mode label naming no variant (the pair broken)', () => {
     expect(() =>
       cellFromLabel(toProjectLabel(wireLabel({ variant_id: null, mode: 'extend' })), variants),
-    ).toThrow(/names no variant/)
+    ).toThrow('a non-replace label names no variant — the D-268 pair is broken')
   })
 
   it('throws on a replace-mode label naming a variant (the pair broken)', () => {
@@ -692,13 +692,13 @@ describe('toRevisionRows (the History list maps, D-303 reading 2)', () => {
     expect(restoredFlags.filter((flag) => !flag)).toHaveLength(1)
   })
 
-  it('an op or entity type outside the vocabulary is a contract bug — thrown', () => {
+  it('an op or entity type outside the vocabulary is a contract bug — thrown, class-only (rule 8, D-452)', () => {
     expect(() => toRevisionRows([wireSummary({ op: 'fork' })], treeInstruction({}))).toThrowError(
-      /unknown revision op literal/,
+      'unknown revision op literal (one of: create, update, hide, restore, delete, revert)',
     )
     expect(() =>
       toRevisionRows([wireSummary({ entity_type: 'heading' })], treeInstruction({})),
-    ).toThrowError(/unknown revision entity type literal/)
+    ).toThrowError('unknown revision entity type literal (one of: instruction, variant)')
   })
 })
 
@@ -760,6 +760,6 @@ describe('toRevisionSnapshot (the version view parses the §9.8 snapshot, D-303 
           snapshot: JSON.stringify({ name: 'X', state: 'archived' }),
         }),
       ),
-    ).toThrowError(/unknown library state literal/)
+    ).toThrowError('unknown library state literal (one of: active, hidden)')
   })
 })

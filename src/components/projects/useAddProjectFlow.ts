@@ -209,7 +209,9 @@ export function useAddProjectFlow(options: AddProjectFlowOptions = {}): AddProje
         // The four-outcome vocabulary is the wire contract (bindings.ts
         // ProjectAddResult): anything else is a contract drift, and a
         // silent no-op would hide it — the store's mapper-throw posture.
-        throw new Error(`project_add_manual answered an unknown outcome: ${answer.outcome}`)
+        // Class-only message: the raw wire text never interpolates
+        // (rule 8, D-452).
+        throw new Error('project_add_manual answered an unknown outcome')
     }
   }
 

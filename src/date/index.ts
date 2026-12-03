@@ -219,11 +219,14 @@ export function offsetTimeZoneIdentifier(offsetMinutes: number): string {
   return `${sign}${hours}:${minutes}`
 }
 
-/** Parses the input shape and rejects unparseable values with a typed error. */
+/** Parses the input shape and rejects unparseable values with a typed error.
+ * The message is class-only (rule 8, D-452): the input in this arm is by
+ * definition unparseable — a stored/wire timestamp that failed parsing —
+ * so its text never interpolates; the `kind` is the locator. */
 function toDate(date: DateInput): Date {
   const instant = date instanceof Date ? date : new Date(date)
   if (Number.isNaN(instant.getTime())) {
-    throw new DateFormatError('invalid-date', `Invalid date value for formatting: ${String(date)}`)
+    throw new DateFormatError('invalid-date', 'Invalid date value for formatting')
   }
   return instant
 }
@@ -231,7 +234,9 @@ function toDate(date: DateInput): Date {
 /**
  * Rejects zone identifiers the engine cannot use, with the typed error.
  * A fixed valid locale keeps the probe honest: any throw here is the
- * zone's, never a locale's.
+ * zone's, never a locale's. The message is class-only (rule 8, D-452):
+ * the refused identifier is arbitrary text, the sentence names the
+ * accepted shapes instead.
  */
 function assertUsableTimeZone(timeZone: string): void {
   try {
@@ -239,7 +244,7 @@ function assertUsableTimeZone(timeZone: string): void {
   } catch (cause) {
     throw new DateFormatError(
       'invalid-time-zone',
-      `Invalid time zone identifier: "${timeZone}" (an IANA name or a ±hh:mm offset)`,
+      'Invalid time zone identifier (an IANA name or a ±hh:mm offset)',
       cause,
     )
   }

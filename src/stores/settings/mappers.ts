@@ -21,7 +21,10 @@
 // Key names and closed-vocabulary members are schema words (nameable);
 // user-shaped strings (the `ui.language` value, `scan.exclude_names`
 // and `ui.tree_collapse` elements) are diagnosed by KIND and INDEX
-// only (SEC-008's class rule).
+// only (SEC-008's class rule). A drift arm never names the offending
+// value either — there the text is by definition not a schema word,
+// so the message names the lie's class and the allowed set (rule 8's
+// class-only diagnostics, D-452).
 //
 // The §6.5 table order (14 keys) is the module's canonical order: the
 // validator map is built in it, so `WIRE_KEYS` reads in table order and
@@ -66,12 +69,17 @@ function jsonKind(value: unknown): string {
 type Validator<T> = (value: unknown) => T
 
 /** The closed-vocabulary member check (§6.5's enum-ish keys: scheme,
- * base name; the extra-file position inside the pair check). */
+ * base name; the extra-file position inside the pair check). The drift
+ * arm's message is class-only (rule 8): the offending wire text is by
+ * definition NOT a member, so it never interpolates — the allowed set
+ * (schema words) is the fact the diagnostic names instead. */
 function memberOf<T extends string>(allowed: readonly T[]): Validator<T> {
   return (value) => {
     if (!isString(value)) throw new Error(`expected string, found ${jsonKind(value)}`)
     const member = allowed.find((candidate) => candidate === value)
-    if (member === undefined) throw new Error(`${JSON.stringify(value)} is not an allowed value`)
+    if (member === undefined) {
+      throw new Error(`the value is outside the allowed set: ${allowed.join(', ')}`)
+    }
     return member
   }
 }
@@ -136,14 +144,15 @@ const extraHint: Validator<ExtraHintWire> = (value) => {
   }
   const position = POSITIONS.find((candidate) => candidate === fields.position)
   if (position === undefined) {
-    throw new Error(`${JSON.stringify(fields.position)} is not an allowed value`)
+    throw new Error(`the position is outside the allowed set: ${POSITIONS.join(', ')}`)
   }
   const unknownFields = Object.keys(fields)
     .filter((name) => name !== 'enabled' && name !== 'position')
     .sort()
   if (unknownFields.length > 0) {
-    const listed = unknownFields.map((name) => JSON.stringify(name)).join(', ')
-    throw new Error(`malformed object: unknown field ${listed}`)
+    // The field NAMES are wire text — the count (a number) is the fact
+    // the diagnostic carries (rule 8's class-only form).
+    throw new Error(`malformed object: ${unknownFields.length} unknown field(s)`)
   }
   return { enabled: fields.enabled, position }
 }
@@ -223,7 +232,12 @@ export function toSettings(items: readonly SettingItem[]): Settings {
   const parsed = new Map<string, unknown>()
   for (const item of items) {
     const validate = VALIDATORS.get(item.key)
-    if (validate === undefined) throw new Error(`unknown setting key: ${item.key}`)
+    // The unknown-key arm proves the key is NOT a schema word — the
+    // message stays class-only, the wire text never interpolates
+    // (rule 8; the key set itself is `WIRE_KEYS` above).
+    if (validate === undefined) {
+      throw new Error('the settings answer carries an unknown setting key')
+    }
     if (parsed.has(item.key)) throw new Error(`duplicate setting key: ${item.key}`)
     parsed.set(
       item.key,

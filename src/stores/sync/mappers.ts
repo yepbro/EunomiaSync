@@ -50,12 +50,16 @@ const VERDICTS: readonly SyncVerdict[] = ['success', 'partial', 'failed', 'abort
 
 /**
  * Narrows the wire's plain-string verdict into the closed vocabulary.
- * An unknown literal is a contract bug: it throws, naming the literal
- * (a vocabulary word, not user content — the SEC-008 class rule).
+ * An unknown literal is a contract bug: it throws, naming the class
+ * and the expected members (schema words) — the offending literal is
+ * by definition NOT a member, so it never interpolates (rule 8's
+ * class-only diagnostics, D-452).
  */
 export function toVerdict(raw: string): SyncVerdict {
   const verdict = VERDICTS.find((candidate) => candidate === raw)
-  if (verdict === undefined) throw new Error(`unknown sync run verdict: ${raw}`)
+  if (verdict === undefined) {
+    throw new Error(`unknown sync run verdict (one of: ${VERDICTS.join(', ')})`)
+  }
   return verdict
 }
 
@@ -70,11 +74,14 @@ const OUTCOMES: readonly SyncProjectOutcome[] = [
 
 /**
  * Narrows the wire's plain-string per-project status into the closed
- * vocabulary; an unknown literal throws (the verdict rule above).
+ * vocabulary; an unknown literal throws (the verdict rule above —
+ * class-only, the raw wire text never interpolates).
  */
 export function toProjectOutcome(raw: string): SyncProjectOutcome {
   const outcome = OUTCOMES.find((candidate) => candidate === raw)
-  if (outcome === undefined) throw new Error(`unknown sync project status: ${raw}`)
+  if (outcome === undefined) {
+    throw new Error(`unknown sync project status (one of: ${OUTCOMES.join(', ')})`)
+  }
   return outcome
 }
 
@@ -114,13 +121,14 @@ const ERROR_CODES = Object.keys(ERROR_CODE_PRESENT) as ErrorCode[]
 
 /**
  * Narrows the wire's plain-string §10 code into the closed vocabulary;
- * an unknown literal throws (the verdict rule above — a vocabulary
- * word, not user content, so naming it stays inside the SEC-008 class
- * rule).
+ * an unknown literal throws (the verdict rule above — class-only).
+ * The code table is 21 members, too wide to ride the message inline:
+ * the sentence names the §10 table instead (the reading-2 form's
+ * larger-vocabulary branch, D-452).
  */
 export function toErrorCode(raw: string): ErrorCode {
   const code = ERROR_CODES.find((candidate) => candidate === raw)
-  if (code === undefined) throw new Error(`unknown error code: ${raw}`)
+  if (code === undefined) throw new Error('unknown error code: not a §10 code')
   return code
 }
 
