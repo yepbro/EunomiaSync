@@ -1158,7 +1158,7 @@ describe('the row eye asks, then sends (T-182, over the REAL mock)', () => {
     ).toThrow(/matrix actions provider/)
   })
 
-  it('the restore-into-taken-name refusal folds nothing and stays quiet (the recorded posture)', async () => {
+  it('the restore-into-taken-name refusal folds nothing — the row stays hidden, the refusal surfaces (the recorded posture, D-439)', async () => {
     const store = useLibraryStore()
     // The stated world: the row hidden, a visible NOCASE twin took
     // its name while it stood hidden (§7.10's refusal arm).
@@ -1183,15 +1183,19 @@ describe('the row eye asks, then sends (T-182, over the REAL mock)', () => {
     // click → the actions → the wire → the refused outcome) to ground.
     await flushPromises()
 
-    // The quiet posture (D-314 P2-5): the envelope came back, the
+    // The quiet store posture (D-314 P2-5): the envelope came back, the
     // tree is untouched (the row stays hidden), no error region was
-    // invented into the row, and the ask window never opened.
+    // invented into the row, and the ask window never opened. SINCE
+    // T-434/D-439 the refusal is not SURFACE-silent: it records into
+    // the store's writeError and the grid's region alert presents it
+    // (the display battery is MatrixRegionError.spec's).
     expect(spy).toHaveBeenCalledTimes(1)
     const hiddenAfter = store.byId.get(id)
     expect(hiddenAfter?.kind === 'instruction' && hiddenAfter.state).toBe('hidden')
     expect(JSON.stringify(store.rows)).toBe(before)
     expect(wrapper.find('dialog').exists()).toBe(false)
     expect(store.hiddenCount).toBe(1)
+    expect(store.writeError?.code).toBe('E_VALIDATION')
   })
 
   it('the served hidden row flows through the frozen grid with its restore eye (the T-181 composition)', async () => {

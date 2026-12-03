@@ -363,7 +363,10 @@ const toggleArmed = computed(
  * null; the backend resolves the current main in its own transaction),
  * OFF removes the assignment. The ids are non-null by `toggleArmed`'s
  * own shape; the defensive provider branch keeps the wiring contract
- * loud if the setup guard above ever moves.
+ * loud if the setup guard above ever moves. SINCE T-434/D-439 a wire
+ * refusal records into the store's `writeError` and the grid's region
+ * alert renders it — the cell stays quiet at its own layer (no fold,
+ * the visual re-trues).
  */
 const toggleAssignment = (): void => {
   const instructionId = props.instructionId

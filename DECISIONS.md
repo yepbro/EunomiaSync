@@ -69872,3 +69872,390 @@ tree.
 Follow-ups: none from the sweep itself — the pending column/cell,
 pencil-caller and real-IPC waits remain the families' existing cards.
 (T-491, D-438 — the record is closed.)
+
+### D-439 — T-434: the matrix family's UI-011 error region lands as the ONE grid-level alert (D-398's surface, extended) — the quiet library writes record their refusal envelopes into the store's `writeError` twin at the actions layer, and the two read refusals (the library load, the projects read behind the mid-session join) join the same region; the stops and the derived-fact consumers stay untouched — 2026-12-02
+
+Sources: card T-434 (UI-011, P0) with the two triage obligations (the
+mid-session projects-read surface from follow-up T-452; the startup
+library-load surface from follow-up T-444); docs/spec.md UI-011/NFR-018
+(the four questions, the §7.10 envelope), §11.4; DECISIONS.md D-308
+(the AppErrorAlert envelope precedent), D-398 reading 4 (the grid's
+landed refusal surface), D-360 reading 4 (the `writeError` twin idiom
+and the flows region's one-alert law), D-402 W1 (the recorded-but-
+unrendered projects read refusal), D-314 P2-5 (the quiet write
+posture — the stops this task must NOT touch), D-331/D-334/D-188 (the
+hide/restore send facts); the code at the taking: MatrixGrid.vue
+(dragRefusal + the alert slot), stores/library/store.ts (the
+WriteOutcome family, load()'s loadError/loadFailed), stores/matrix/
+actions.ts (the quiet sends' `.then(() => undefined)`), stores/sync/
+store.ts (joinFailed, derived from the projects store's loadFailed at
+load() lines 424–425/454), stores/projects/store.ts (loadError/
+loadFailed, the writeError twin), SyncPanel.vue (the error strip and
+the pill's suppression posture), SyncSummaryDialog.vue (the fallback
+caption), CreateInstructionDialog.vue (the library loadFailed
+consumer), useBulkAssignFlow.ts (the store-direct bulk send),
+App.vue (the flows region chain).
+
+PROBLEM: the matrix family's write refusals are silent ON PURPOSE at
+the store layer (D-314 P2-5: `assignment_set`, `instruction_hide`/
+`instruction_restore`, `assignments_bulk`, `heading_delete`,
+`heading_update` answer `WriteOutcome`, fold nothing, never reject)
+— but the SURFACE half of that posture never landed: the actions
+object discards every outcome (`.then(() => undefined)`), so a
+refused cell toggle or hide/restore leaves the cell, the row and the
+screen exactly as they were, and the user cannot tell the write did
+not happen (UI-011 is P0). The drag family is the one landed
+exception: D-398 reading 4 shows `items_move` refusals through the
+grid's own AppErrorAlert (the component-local `dragRefusal`). The
+read side is the same class: the projects read refusal behind the
+sync store's dirty join (the obligation's mid-session case — the
+envelope lives on the projects store, `joinFailed` only derives from
+it) and the startup library-load refusal are both recorded
+(`loadError`/`loadFailed`) and rendered nowhere on the matrix region
+(D-402's round-1 P2-2: "the refusal is recorded, the pill hides, the
+surface is not landed"; the library flag's only consumer is
+CreateInstructionDialog's dialog-local fallback).
+
+READINGS (rule 1 — the pattern ruling recorded before any code; every
+precedent re-verified against the current sources, rule 2):
+
+1. **The candidates and the house precedent map.** (а) The panel
+   envelope (D-308's Backups tab: the §7.10 envelope inside the
+   settings panel, role=alert) — a DIALOG-PANEL pattern: the envelope
+   renders where its flow's panel stands. The matrix has no panel; a
+   matrix panel would be a new surface invented for this card. (б)
+   The error strip (T-199's SyncPanel: the run's refusal surface is
+   the panel's error strip, above the footer) — THE SYNC FAMILY'S OWN
+   region, pinned outside the scroll area; the matrix facts are not
+   sync-panel facts, and rendering them in the panel's strip would
+   move the matrix family's errors onto another family's surface (the
+   pill suppression and the summary fallback stay honest derived-fact
+   consumers there — not the matrix's region). (в) A toast — NO house
+   pattern exists (the census: no toast component, no toast
+   precedent, no recorded ruling); introducing one for this card is
+   the D-314 P3-5 class (no UI pattern the spec names none of) and
+   declined.
+2. **The matrix family already HAS its region — D-398's grid alert —
+   and the ruling extends it, not forks it.** The grid's
+   AppErrorAlert (MatrixGrid.vue, in flow below the rows, "like the
+   empty states", mounted only while a refusal stands — zero DOM cost
+   at rest) is the landed T-198 surface for `items_move` refusals.
+   The cell, row, heading and column-bulk writes are the SAME family
+   (the ONE MatrixActions object is the family's send boundary) and
+   the SAME screen: their refusals render through the ONE alert. This
+   mirrors the flows region's one-alert law (D-360: "the region facts
+   are PER-FLOW, but the region is ONE") at the matrix's scale.
+3. **The recording boundary is the actions object, NOT the store
+   functions — the mixed-caller census decides.** The library store's
+   write functions have TWO caller classes: the matrix surfaces
+   (outside any dialog at send time — the confirmed sends follow
+   their ask windows' close, the direct sends have none) and the
+   library editor/creation/history dialogs (InstructionEditorDialog,
+   CreateInstructionDialog, HeadingDialog, HistoryDialog — the send
+   runs while the window stands, and each owns a dialog-local error
+   region; the flows region's recorded rule: "the region serves the
+   refusals which arise while NO dialog of the flow is open"). A
+   store-side recording would drag the editor dialogs' refused saves
+   onto the matrix region after close (a second surface for a refusal
+   the dialog already presented). The census:
+   - through `MatrixActions` (record): cell.assignVariant/
+     removeAssignment (`assignment_set`), cell.clearCustomText
+     (`assignment_set_custom`'s clear arm), row.hide/restore
+     (`instruction_hide`/`instruction_restore`), heading.deleteHeading
+     (`heading_delete`), heading.changeLevel/shiftBranch
+     (`heading_update`), header.assignAllVisible/clearColumn
+     (`assignments_bulk` for one column);
+   - store-direct matrix surface (record at the send site): the row
+     bulk flow's `send` (useBulkAssignFlow — `assignments_bulk`, the
+     send follows the assign window's close);
+   - caller-shown, no recording: row.move/heading.move (the D-398
+     deviation — the grid's dragRefusal shows the outcome verbatim;
+     recording would duplicate the same envelope into two arms);
+   - dialog-owned, no recording: every editor/creation/history send
+     (createInstruction, createHeading, renameHeading,
+     updateInstruction, createVariant, updateVariant, setVariantMain,
+     deleteVariant, restoreVariant, setAssignmentCustom's custom-save
+     arm — the function is shared, the DIALOG arm's refusal belongs
+     to the window);
+   - other families, unchanged: header.locate/archive already record
+     into the PROJECTS store's writeError and render in App.vue's
+     flows region (D-360 reading 4) — the projects family's region;
+     untouched here.
+4. **The read surfaces ride the same region (the obligations), by the
+   family-fact law.** The two obligations name the same region: the
+   matrix's UI-011 posture covers its read refusals next to its write
+   refusals. (i) The startup library-load refusal
+   (`library.loadFailed`/`loadError`): the library family's read —
+   the same region as the library family's writes. The CreateInstructionDialog's
+   dialog-local fallback stays (it is the dialog's own honest
+   consumer; "current by construction" — a successful read clears the
+   flags). (ii) The mid-session projects-read refusal (the join's
+   stood-down arm): the envelope is the PROJECTS store's
+   `loadError` (the primary fact — sync/store.ts sets `joinFailed`
+   FROM `projectsStore.loadFailed`), so the region renders the
+   projects store's own read fact; the sync store's `joinFailed`
+   stays a derived boolean for its existing consumers (the panel's
+   pill suppression, the summary's fallback caption) — no sync-store
+   change. A startup projects-read failure that kept the shell (the
+   D-266 posture — a busy lock) renders honestly in the same arm;
+   the recovery/tooNew/migration verdicts replace the shell and never
+   reach the region. **The read-caller census (round-1 P3-1):** the
+   projects arm renders EVERY projects store read failure — the
+   read's callers are the startup probe (checkStartupMode), the sync
+   store's per-load join read, the sync completed arm's post-run
+   refresh (D-402), and the add/scan flows' refreshColumns — and each
+   renders honestly (a failed refresh leaves the flow's own error
+   unset, so the region's read arm is the only surface; the flows'
+   dialogs own their dialog-local arms). The record's census was
+   write-side only; this sentence is the read side's.
+5. **Place, announcement, non-overlap.** The alert stays where D-398
+   put it: in flow below the grid inside the matrix region box
+   (`.matrix-wrap` — the region does not scroll; the empty states are
+   its flow neighbors). The sync strip is the SyncPanel's own error
+   div pinned BELOW the region box (the app column's footer block):
+   the two never overlap and never nest — two independent regions,
+   each announcing its own facts. Announcement is AppErrorAlert's own
+   contract: the message cluster is `role="alert"` (an assertive live
+   region; mounting announces, so a refusal appearing mid-session is
+   announced without a persistent region), and the alert's
+   single-mount shape keeps the no-nested-live-region rule. At most
+   ONE alert renders (a v-if chain — the flows region's law), zero
+   DOM cost at rest (the §12.2 budget).
+6. **Reset semantics (the card's "the next successful write/action
+   clears").** The write arm: each recorded send clears
+   `writeError` at its start (D-360's exact rule — "the previous
+   attempt's error stops showing the moment the user asks again"); a
+   contract-holding envelope records on the refusal arm; a
+   non-envelope rejection records nothing (a wiring bug, the
+   loadError posture). The read arms clear when their store's next
+   successful read lands (load() already clears `loadFailed`/
+   `loadError` on success — library line 263–265, projects line
+   212–213; the sync store's post-run refresh (D-402's completed arm)
+   is a projects load, so a successful run's refresh clears a
+   standing join refusal). The drag arm keeps its D-398 posture (the
+   next drop attempt replaces or clears). The drag move pair is the
+   one matrix write that NEITHER records NOR clears (round-1 P3-2):
+   its refusals are caller-shown and its lifecycle is the D-398
+   attempt posture — the card's "the next successful write/action
+   clears" reads as the RECORDED families' own attempts, not every
+   family's send.
+7. **Precedence when several facts stand.** The chain is:
+   dragRefusal (the component-local, per-attempt-fresh drag fact) →
+   the recorded write refusal → the library read → the projects read.
+   A fresh refusal is never masked behind an older one of ANOTHER
+   family where the masking family's own next attempt would clear it;
+   the residual (a standing drag refusal masks a standing write
+   refusal until the next drag attempt) is the D-360 round-2 P3-1
+   accepted shape — it resurfaces because it was never addressed. A
+   standing write refusal outranks a read refusal (the user's last
+   ACTION failed — the more actionable fact); between the two reads
+   the library's renders first (the matrix body's own store).
+
+RULING: (б)-and-(в) declined (reading 1); the surface is the grid's
+ONE AppErrorAlert (D-398's) extended to the recorded library writes
+and the two read arms (readings 2–4). The store's quiet posture is
+UNTOUCHED: every stop-fold stays (a refusal still folds nothing,
+answers `WriteOutcome`, never rejects); the recording is the
+envelope's DISPLAY fact (`writeError`, the projects store's D-360
+twin verbatim), not a behavior change. The transport is props: App.vue
+resolves the region fact (the store-reading shell, where the flows
+region's precedence law already lives) and passes it down through
+MatrixFrame; the grid renders its own dragRefusal first, the region
+fact second. The grid stays store-free (the 2026-11-26 architecture
+ruling's presentation posture; the spec batteries mount it bare).
+
+Solution: src/stores/library/store.ts — the `writeError` ref (the
+D-360 twin doc shape) in the store's return; src/stores/matrix/
+actions.ts — the ten quiet sends route through one recording helper
+(clear at start, record the contract-holding envelope on the refusal
+arm) and their doc comments re-true (rule 11: "the surface is the
+recorded follow-up's" → the landed region); src/components/matrix/
+useBulkAssignFlow.ts — the send's refusal records through the same
+ref; src/App.vue — the region-error computed (write → library read →
+projects read, the context keys per family) passed to MatrixFrame;
+src/components/shell/MatrixFrame.vue — the optional prop forwarded;
+src/components/matrix/MatrixGrid.vue — the alert chain
+(dragRefusal → the region fact); src/locales/en/matrix.json — the
+three context keys; the family components' quiet-posture comments
+re-trued where they claimed surface silence (MatrixInstructionRow,
+MatrixHeadingRow, ProjectColumnHeader, useBulkAssignFlow); the specs'
+pins strengthened, not loosened. The silent tooltip read posture
+(InstructionTextTooltip's refused variant_get — its own recorded
+fact), the stores' folds, the sync strip and both derived-fact
+consumers stay untouched. The keyboard/screen-reader DEV pass and the
+small-window non-overlap check are manual-smoke lines recorded as
+follow-ups (docs/manual-smoke.md is the parallel T-491's frozen zone
+this window — the orchestrator lands the lines; round-1 P2-1). The
+two lines, verbatim for the checklist: "(1) T-434/D-439: force a
+matrix write refusal (DEV mock) — the region alert below the grid
+announces (role=alert mounts), the four UI-011 answers are present;
+a successful retry clears it. (2) T-434/D-439: with the region alert
+standing, the sync panel's strip (a run refusal) and the alert paint
+as separate regions — no overlap at the smallest supported window.
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)
+
+**The tests** (each pin names its oracle; the oracles are the spec
+literals and the visible DOM, never the library's claims):
+
+- `src/stores/matrix/actions.spec.ts` — the recording battery (the
+  D-439 describe): every recorded send answers settled on a refusal
+  AND the envelope lands in `writeError` (the ten sends, one test per
+  family arm — the heading trio and the header bulk pair share one
+  test each); the reset pin (a standing refusal clears at the next
+  attempt's START — observable before the answer settles, the D-360
+  rule's literal); the null-error arm records nothing and never
+  rejects; the drag move pair records NOTHING (the D-398
+  caller-shown deviation stays single-arm).
+- `src/components/matrix/useBulkAssignFlow.spec.ts` — the flow's own
+  send (the store-direct one): a spied refused outcome records the
+  envelope, the next apply clears it (the reachability note re-trued —
+  the mock cannot compose the refusal organically; the spy is the
+  D-09 battery's shape).
+- `src/components/matrix/MatrixRegionError.spec.ts` — the display
+  battery over the REAL resolver and REAL stores (the RegionHarness
+  wiring — App.vue's computed minus the shell): at rest renders
+  nothing (the §12.2 zero-cost); the write refusal renders (role=
+  alert present, the code visible text, the context line); the
+  library read renders and a successful `load()` clears it; the
+  projects read renders and a successful read clears it (the
+  post-run refresh IS one — D-402's completed arm); the precedence
+  pins (write over read, library read over projects read, the drag
+  arm over the region fact, the resurface after the drag attempt's
+  clear); the money pins over the REAL mock IPC — a served hidden
+  row's restore click (the taken-name twin) surfaces E_VALIDATION,
+  the second row's successful restore clears it, and the real
+  actions' `assignment_set` refusal surfaces with the context line.
+- `src/components/matrix/region-error.spec.ts` — the pure resolver
+  table: every arm's context key, the precedence order, the
+  wiring-bug arm (`loadFailed` with a null envelope presents
+  nothing), null at rest.
+- `src/components/matrix/MatrixCell.spec.ts` — the two existing
+  refused-toggle/select pins STRENGTHENED (not loosened): the real
+  click now also asserts the envelope recorded.
+- `src/components/matrix/MatrixTreeRows.spec.ts` — the
+  restore-into-taken-name pin re-trued (the name said "stays quiet";
+  the row-side facts were always the assertion) and strengthened with
+  the recording assertion.
+- `src/components/shell/MatrixFrame.spec.ts` — the forwarding pin
+  (the fact renders inside the region through the grid's alert; the
+  frame renders nothing itself; the optional prop's default keeps
+  every existing mount shape valid).
+- `src/App.spec.ts` — the shell wiring pins (the real App.vue
+  computed over the real stores: the write refusal renders in
+  `main.matrix-wrap` and clears when the fact clears; the library
+  read renders with its context).
+
+**The mutation battery** (each mutant red at exactly its named
+oracles; every restore verified byte-identical via cmp against the
+pristine snapshots — .opencode/t-434-mutations/):
+
+- SM1 — the regionError arm dropped from the grid's chain → 12 reds:
+  every display pin (MatrixRegionError's region-fact battery, App
+  spec's two shell pins, MatrixFrame's forwarding pin).
+- SM2 — the recording dropped (`recordForRegion` keeps the outcome,
+  never sets `writeError`) → 14 reds: the recording battery, both
+  MatrixCell strengthened pins, the MatrixTreeRows recording pin, the
+  restore and assignment money pins, the bulk flow's recording pin.
+- SM3 — the clear-at-start dropped → exactly 2 reds: the reset pins
+  (actions' "the next attempt clears at its start", the region
+  spec's "a successful restore clears").
+- SM4 — the precedence flipped (the library read before the write) →
+  exactly 2 reds: the two write-over-read precedence pins.
+- SM5 — the null-envelope guard dropped (`loadFailed` alone
+  presents a fabricated envelope) → exactly 1 red: the wiring-bug arm.
+- SM6 — the grid's chain swapped (the region fact before the drag
+  refusal) → exactly 1 red: the drag-precedence pin (the context
+  line's presence per arm).
+
+Checks (gated on the real exit codes, the run recorded in
+/tmp/opencode/t434-chain.txt): lint exit 0; format:check exit 0
+(after prettier --write on the touched files); typecheck exit 0;
+vitest exit 0 — 2773 passed / 100 files. No cargo — the diff touches
+no Rust file (frontend-only: .ts/.vue/.json + DECISIONS.md).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 2×P1, 2×P2, 6×P3; the reviewer re-ran vitest (100 files /
+2773 passed) and vue-tsc (exit 0) read-only, verified the census
+against the callers, the store diffs byte-level (the stops untouched),
+the a11y shape (the alert a sibling, not nested), and judged all six
+claimed mutations reachable; report .opencode/review-r1.md).
+DISPOSITIONS:
+
+- P1-1 TAKEN — two re-trues the sweep missed, both comment-only: the
+  deleteHeading interface doc (actions.ts) still said "the surface is
+  the recorded follow-up's" (the interface-doc re-true matched three
+  sites by one literal; this one wrapped differently) and the bulk
+  flow's module header still said "a refusal renders nothing". Both
+  now carry the landed posture. No behavioral pin exists for a
+  comment-only fix (the mutation battery is unchanged; the house
+  precedent is D-437's P3-2 disposition).
+- P1-2 TAKEN — three shipped comments still claimed "no mid-session
+  surface renders it yet — D-402's W1" (the sync store's header and
+  joinFailed doc, SyncPanel's showCounter doc): claims about behavior
+  this commit lands. Re-trued to the derived-fact posture (the
+  envelope renders in the matrix region's arm; `joinFailed` stays the
+  pill's/summary's derived boolean). Comment-only; sync/store.ts is
+  not a frozen zone this window (T-493 landed before it).
+- P2-1 TAKEN (the record's half) — the deferral was recorded but the
+  two smoke lines existed nowhere actionable; the record now carries
+  them VERBATIM for the orchestrator's checklist. The smoke file
+  itself stays the parallel T-491's frozen zone (the brief's rule);
+  the follow-up rides this entry and the executor report.
+- P2-2 DECLINED — the standing-drag-refusal-masks-a-write residual is
+  the record's own accepted judgment (reading 7, the D-360 round-2
+  P3-1 shape), the reviewer marks it a judgment call, and the
+  proposed watch-clear TRADES the residual for a worse one: clearing
+  dragRefusal on any arriving region fact demotes the drag arm below
+  a possibly-OLDER region fact — a fresh drag refusal would then hide
+  behind a stale write/read fact until ITS family's next attempt, the
+  exact anti-pattern the flows region's law avoids (D-360 reading 4's
+  "a fresh refusal is never masked behind an older one"). The honest
+  residual stays pinned (the resurface test) and the attempt-gate
+  machinery (P3-4's) is the recorded follow-up idea.
+- P3-1 TAKEN — the read-caller census appended to reading 4 (the
+  startup probe, the per-load join read, the post-run refresh, the
+  add/scan flows' refreshColumns); the record's census was
+  write-side only.
+- P3-2 TAKEN (the record + the dragRefusal doc) — the drag pair's
+  neither-records-nor-clears fact is now stated in reading 6 and on
+  the component's own doc, so the card's reset sentence reads
+  truthfully.
+- P3-3 DECLINED — the generic write-arm context is the projects twin's
+  own landed shape (D-360's region alert renders a generic context
+  line the same way); widening `writeError` to an {error, operation}
+  pair is a ruling-level shape change of the D-360 twin — recorded as
+  a follow-up idea, not taken on a P3.
+- P3-4 DECLINED with the follow-up — the interleaved-refusal race
+  (an older slow refusal overwriting a newer attempt's clear) is
+  inherited verbatim from the D-360 twin; the sends are discrete user
+  gestures (no automated writers race the family today), the gate is
+  real machinery on the recording boundary, and inventing it on a P3
+  against the twin's landed shape is the premature-abstraction class
+  the architecture skill names. The follow-up (the generation gate if
+  the family ever gains automated or long-running sends) rides the
+  executor report.
+- P3-5 TAKEN — the matrix-region describe moved below the flows-region
+  describe it had separated from its introducing comment (App.spec).
+- P3-6 TAKEN — the test-list wording re-trued (the heading trio and
+  the header bulk pair share one test each).
+
+Fixes folded by amend; the full check chain re-runs on the amended
+tree (the counts below).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, ACCEPT — 0×P0, 0×P1, 0×P2,
+0×P3; the reviewer verified the amended tree read-only: the store
+diffs byte-level (the library store adds the ref alone; the sync
+store's two hunks are the comment re-trues), the a11y shape, the
+non-overlap, the reset pins' observability, the mutation reachability
+by inspection, and the test audit (no tautologies, no weakening, the
+strengthenings preserve every pre-change assertion); report
+.opencode/review-r2.md). DISPOSITIONS: all three round-1 declined
+findings UPHOLD with code-verified reasoning (P2-2: the watch-clear
+would hide a fresh drag refusal behind an older region fact — the
+flows-region law's own anti-pattern; P3-3: the D-360 twin's landed
+generic-context shape; P3-4: the twin-inherited race, discrete user
+gestures today, the gate is the recorded follow-up). No new findings;
+no fixes; the record closes with ONE commit and TWO review rounds.
+(T-434, D-439 — the record is closed.)

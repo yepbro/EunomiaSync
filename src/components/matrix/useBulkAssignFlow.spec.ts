@@ -23,13 +23,16 @@
 // start() resolution consumes) is pinned in served-tree.spec.ts and —
 // end to end, the real markup included — in App.spec.ts (T-453).
 //
-// Reachability note: no refusal arm exists in this battery — the flow’s
-// shapes cannot compose a wire refusal (the variant rides only when
+// Reachability note: no ORGANIC refusal arm exists in this battery — the
+// flow’s shapes cannot compose a wire refusal (the variant rides only when
 // exactly one row is selected, the guard guarantees served ids at
 // start, and the ids cannot go stale between the fire-time derivation
 // and the send without a store fold the mock cannot produce here). The
-// quiet-refusal posture itself is the store’s contract (store.spec’s
-// envelope pins) and the family’s recorded reading (D-314 P2-5).
+// store’s quiet-refusal posture itself is the store’s contract
+// (store.spec’s envelope pins, D-314 P2-5); SINCE T-434/D-439 the
+// send’s recording arm is pinned with a spied refused outcome (the
+// D-09 battery’s shape) — the envelope lands in the store’s writeError
+// for the grid’s region alert, and the next apply clears it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -41,6 +44,7 @@ import { useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import { mockState, resetMockState, type MockAssignmentRow } from '../../ipc/mock/state'
+import { mockAppError } from '../../ipc/mock/errors'
 import type { MockLibraryRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 
@@ -322,6 +326,35 @@ describe('the apply arm below the threshold (the REAL mock IPC)', () => {
     for (const id of ids) {
       expect(store.cellFor(id, pid).state).toBe('main')
     }
+  })
+
+  it('a spied refusal records the envelope for the region alert and sends nothing further (D-439)', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    await Promise.all([store.load(), useProjectsStore().load()])
+    const pid = projectIdOf()
+    const ids = instructionRows().map((row) => row.id)
+    // The mock cannot compose a wire refusal organically (the
+    // reachability note); the SPIED outcome is the D-09 battery's
+    // shape — the recording is the flow send's own observable.
+    const envelope = mockAppError('E_VALIDATION', 'errors.validation')
+    vi.spyOn(store, 'assignmentsBulk').mockResolvedValueOnce({ ok: false, error: envelope })
+    const { ui, flow } = mountFlow()
+    ui.selectedRowIds.value = new Set(ids)
+
+    await applySelection(flow, [pid])
+
+    expect(store.writeError).toStrictEqual(envelope)
+    // The next start clears the fact at its own send (the D-360 rule —
+    // pin the lifecycle here: a second apply with a success answer
+    // leaves the region clean).
+    vi.spyOn(store, 'assignmentsBulk').mockResolvedValueOnce({
+      ok: true,
+      result: { changed: 0, alreadyAssigned: [] },
+    })
+    ui.selectedRowIds.value = new Set(ids)
+    await applySelection(flow, [pid])
+    expect(store.writeError).toBeNull()
   })
 
   it('a notice settling after the next start never buries the fresh start (the epoch gate, T-451)', async () => {

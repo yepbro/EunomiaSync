@@ -49,10 +49,12 @@
 // served id (the T-171 facts posture — the seed rows omit it and the
 // button renders inert); a carried id without the actions provider is
 // a mount-time wiring error (the inject throws — the T-173 loudness).
-// The outcome is fire-and-forget (the family's quiet posture, D-314
-// P2-5): a wire refusal — the restore-into-taken-name arm, a stale id —
-// leaves the row and the count untouched, the surface is the recorded
-// follow-up's. The confirmed id snapshots at ask time
+// The outcome is fire-and-forget at the store layer (the family's
+// quiet posture, D-314 P2-5): a wire refusal — the
+// restore-into-taken-name arm, a stale id — leaves the row and the
+// count untouched, and SINCE T-434/D-439 the refusal RECORDS into the
+// store's writeError for the grid's region alert (the family's
+// UI-011 surface). The confirmed id snapshots at ask time
 // (confirm-what-you-saw — the header's pendingBulk posture). SINCE
 // T-433 (D-437) the sends carry the family's silent re-entry latch
 // (the cell's toggleInFlight shape, D-314 P2-4, at the row's scale):

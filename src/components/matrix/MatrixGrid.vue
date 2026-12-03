@@ -183,6 +183,7 @@ import type { AssignmentMatrix } from '../../stores/library/types'
 import type { AppErrorWire } from '../../ipc'
 import type { Project } from '../../stores/projects/types'
 import type { GridColumn } from './MatrixInstructionRow.vue'
+import type { MatrixRegionError } from './region-error'
 import { matrixActionsKey } from '../../stores/matrix/actions'
 import { injectMatrixUi, selectionToken } from '../../stores/matrix/ui'
 import { useDialog } from '../ui/useDialog'
@@ -197,6 +198,11 @@ const props = defineProps<{
   readonly rows: readonly MatrixRow[]
   /** The assignment cells, keyed by instruction then project name. */
   readonly assignments: AssignmentMatrix
+  /** The region-level error fact (D-439) — the recorded library
+   *  write refusals and the two read refusals, resolved in App.vue;
+   *  null at rest. Rendered through the ONE house alert beside the
+   *  grid's own drag refusal. */
+  readonly regionError?: MatrixRegionError | null
 }>()
 
 const emit = defineEmits<{ 'add-project': []; 'scan-folder': [] }>()
@@ -1028,7 +1034,14 @@ const matrixActions = inject(matrixActionsKey)
  *  envelope the alert renders — a wire refusal verbatim, or the
  *  pre-send ALG-062 refusal composed in the wire's own shape. Null at
  *  rest; the next drop attempt replaces or clears it (the SyncPanel
- *  reading: the last refusal stands until the next attempt). */
+ *  reading: the last refusal stands until the next attempt). SINCE
+ *  T-434/D-439 this is the chain's FIRST arm: the region fact (the
+ *  recorded writes and the two reads, the `regionError` prop) renders
+ *  in the same ONE alert only while no drag refusal stands — the
+ *  flows-region precedence law (D-360) at the grid's scale, the
+ *  residual documented in D-439 reading 7. The drag pair neither
+ *  records nor clears (D-439 reading 6): its lifecycle is this
+ *  attempt posture alone. */
 const dragRefusal = ref<AppErrorWire | null>(null)
 
 /** The drop dispatch (the factory's onEnd lands here): clears the
@@ -1268,14 +1281,20 @@ const liveMessage = computed(() => {
        unmount an open layer (the T-368/D-294 contract). -->
   <MatrixFloatingLayer />
 
-  <!-- The drag-refusal surface (T-198, LIB-032/ALG-062, D-398
-       reading 4): the ONE house alert over the grid-local refusal —
-       a wire refusal verbatim, or the pre-send ALG-062 refusal
-       composed in the wire's own shape (the settings store's
-       EMPTY_CHANGES_ERROR precedent). Mounted only while a refusal
-       stands — zero DOM cost at rest (the §12.2 budget) — and flows
-       below the grid like the empty states. -->
+  <!-- The region's error surface (T-198/D-398; SINCE T-434/D-439 the
+       family's UI-011 region): the ONE house alert over the grid-local
+       drag refusal first, then the region fact App.vue resolves (the
+       recorded library writes, the library read, the projects read —
+       the D-439 chain). Mounted only while a refusal stands — zero DOM
+       cost at rest (the §12.2 budget) — and flows below the grid like
+       the empty states. role=alert (the component's own cluster)
+       announces the mount. -->
   <AppErrorAlert v-if="dragRefusal !== null" :error="dragRefusal" />
+  <AppErrorAlert
+    v-else-if="props.regionError !== null && props.regionError !== undefined"
+    :error="props.regionError.error"
+    :context-key="props.regionError.contextKey"
+  />
 
   <!-- The header "+" add flow's window (T-196, MAIN-015): the
        grid-owned HeadingDialog over the root payload, mounted while

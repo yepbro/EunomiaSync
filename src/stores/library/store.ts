@@ -185,6 +185,22 @@ export const useLibraryStore = defineStore('library', () => {
   /** A read failed — set even when the rejection was not an envelope. */
   const loadFailed = ref(false)
   /**
+   * The failed matrix write's §7.10 envelope, when the contract held —
+   * the `loadError` twin for the matrix write family (D-439; the
+   * projects store's D-360 twin idiom verbatim). The RECORDING lives at
+   * the family's send boundary, not in these functions: the matrix's
+   * sends travel the ONE actions object (and the bulk flow's own
+   * store-direct send), each recording send clears the ref at its
+   * start and records the contract-holding envelope on its refusal arm
+   * — the surface is the grid's region alert (D-398's AppErrorAlert,
+   * D-439). The editor/creation/history dialogs' sends never record
+   * here (their refusals arise while the window stands and each
+   * dialog presents its own), so a dialog-served refusal cannot
+   * surface twice. A non-envelope rejection records nothing (a wiring
+   * bug — the loadError posture).
+   */
+  const writeError = ref<AppErrorWire | null>(null)
+  /**
    * The read generations, for overlap: only the newest in-flight
    * `load` performs the aftermath (install, flags, the write-path
    * reloads) — an earlier settler must not bury a newer read's
@@ -1069,6 +1085,7 @@ export const useLibraryStore = defineStore('library', () => {
     loaded,
     loadError,
     loadFailed,
+    writeError,
     byId,
     matrix,
     cellFor,

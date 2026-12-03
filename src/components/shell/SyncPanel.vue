@@ -294,8 +294,9 @@ const showStamp = computed(
  * AND the dirty join stood up: a failed projects read leaves the
  * folded set unknown-claimed (empty on a cold start) — the pill must
  * not claim zero then (round-1 P3-6; the store's `joinFailed` fact —
- * the refusal is recorded on the projects store, no mid-session
- * surface renders it yet, D-402's W1).
+ * the refusal is recorded on the projects store, whose envelope
+ * renders in the matrix region's alert since T-434/D-439; the pill's
+ * suppression stays the panel's honest derived-fact posture).
  */
 const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.joinFailed)
 

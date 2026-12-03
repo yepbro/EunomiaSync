@@ -700,6 +700,53 @@ describe("App — the flows' region precedence (one region, both facts cleared p
   })
 })
 
+describe("App — the matrix region's error fact (T-434, D-439)", () => {
+  it('a recorded library write refusal renders in the matrix region and clears when the fact clears', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ pinia })
+    const store = useLibraryStore()
+    // At rest: no alert in the region.
+    expect(shell.find('main.matrix-wrap .app-error').exists()).toBe(false)
+    // The recorded refusal (the actions layer's display fact) flows
+    // the shell's resolution into the grid's region alert.
+    store.writeError = {
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: {},
+      details: null,
+    }
+    await flushPromises()
+    const alert = shell.get('main.matrix-wrap .app-error')
+    expect(alert.find('[role="alert"]').exists()).toBe(true)
+    expect(alert.text()).toContain('E_VALIDATION')
+    expect(alert.get('.context').text()).toBe('A matrix action')
+    // The fact's lifecycle owns the display: clearing it (the next
+    // attempt's start — the actions layer's act) unmounts the alert.
+    store.writeError = null
+    await flushPromises()
+    expect(shell.find('main.matrix-wrap .app-error').exists()).toBe(false)
+  })
+
+  it('the library read refusal renders with its context (the startup-load surface, the shell wiring)', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ pinia })
+    const store = useLibraryStore()
+    store.loadFailed = true
+    store.loadError = {
+      code: 'E_DB_LOCKED',
+      message_key: 'errors.db_locked',
+      params: {},
+      details: null,
+    }
+    await flushPromises()
+    const alert = shell.get('main.matrix-wrap .app-error')
+    expect(alert.text()).toContain('E_DB_LOCKED')
+    expect(alert.get('.context').text()).toBe('Loading the library')
+  })
+})
+
 // The Activity window's shell seam (T-213, round-1 review P2-5): the
 // toolbar's `open-activity` emit and the owner binding are compile-
 // checked (the typed emits), but the mounted-shell path — click the

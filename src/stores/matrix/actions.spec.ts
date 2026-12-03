@@ -794,6 +794,149 @@ describe('the wired drag move pair sends through the library store (T-198)', () 
   })
 })
 
+// ---------------------------------------------------------------------------
+// The matrix write family's region recording (T-434, D-439): the quiet
+// store posture is UNTOUCHED (the sends still answer WriteOutcome,
+// never reject) — the DISPLAY fact is new: each recorded send clears
+// the store's `writeError` at its start (the D-360 rule) and records
+// the contract-holding envelope on the refusal arm. A non-envelope
+// rejection (a wiring bug, the null-error outcome) records nothing.
+// The drag move pair is the deliberate NON-recorder (the caller shows
+// its outcome through the grid's dragRefusal — D-398; recording would
+// carry the same envelope into two arms). The outcomes ride SPIED
+// store methods (the D-09 pair's battery shape above) — the recording
+// is the actions layer's own observable behavior, not the store's.
+// ---------------------------------------------------------------------------
+
+describe('the matrix write family records its refusals for the region alert (D-439)', () => {
+  /** A refused WriteOutcome with the envelope. */
+  const refused = () => ({
+    ok: false as const,
+    error: mockAppError('E_VALIDATION', 'errors.validation'),
+  })
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('cell.assignVariant records the envelope and never rejects', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    vi.spyOn(store, 'setAssignment').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await expect(
+      actions.cell.assignVariant('instruction-1', 'project-1', null),
+    ).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+  })
+
+  it('cell.removeAssignment records the envelope — the same surface', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    vi.spyOn(store, 'setAssignment').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await expect(
+      actions.cell.removeAssignment('instruction-1', 'project-1'),
+    ).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+  })
+
+  it('cell.clearCustomText records the envelope — the confirmed-delete arm', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    vi.spyOn(store, 'setAssignmentCustom').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await expect(
+      actions.cell.clearCustomText('instruction-1', 'project-1'),
+    ).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+  })
+
+  it('row.hide records the envelope — the hide/restore pair rides the same region', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    vi.spyOn(store, 'hideInstruction').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await expect(actions.row.hide('instruction-1')).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+  })
+
+  it('row.restore records the envelope — the restore-into-taken-name arm surfaces', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    vi.spyOn(store, 'restoreInstruction').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await expect(actions.row.restore('instruction-1')).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+  })
+
+  it('the heading trio records the envelope (delete, level, shift)', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    const refusedOutcome = { ok: false as const, error: envelope }
+    vi.spyOn(store, 'deleteHeading').mockResolvedValue(refusedOutcome)
+    vi.spyOn(store, 'changeHeadingLevel').mockResolvedValue(refusedOutcome)
+    vi.spyOn(store, 'shiftHeadingBranch').mockResolvedValue(refusedOutcome)
+    const actions = createMatrixActions()
+    await expect(actions.heading.deleteHeading('heading-1')).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+    await expect(actions.heading.changeLevel('heading-1', 3)).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+    await expect(actions.heading.shiftBranch('heading-1', 1)).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+  })
+
+  it('the header bulk pair records the envelope', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    vi.spyOn(store, 'assignmentsBulk').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await expect(
+      actions.header.assignAllVisible('project-1', ['instruction-1']),
+    ).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+    await expect(
+      actions.header.clearColumn('project-1', ['instruction-1']),
+    ).resolves.toBeUndefined()
+    expect(store.writeError).toStrictEqual(envelope)
+  })
+
+  it('a successful send clears the standing refusal — the next attempt clears at its start', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    // The standing refusal from the previous attempt.
+    vi.spyOn(store, 'setAssignment').mockResolvedValueOnce({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await actions.cell.assignVariant('instruction-1', 'project-1', null)
+    expect(store.writeError).toStrictEqual(envelope)
+    // The next attempt (a success): the attempt's START clears the
+    // previous error — observable before the answer settles.
+    vi.spyOn(store, 'setAssignment').mockResolvedValueOnce({ ok: true })
+    const pending = actions.cell.assignVariant('instruction-1', 'project-1', null)
+    expect(store.writeError).toBeNull()
+    await pending
+    expect(store.writeError).toBeNull()
+  })
+
+  it('a non-envelope rejection records nothing and never rejects (a wiring bug, the null-error arm)', async () => {
+    const store = useLibraryStore()
+    vi.spyOn(store, 'hideInstruction').mockResolvedValue({ ok: false, error: null })
+    const actions = createMatrixActions()
+    await expect(actions.row.hide('instruction-1')).resolves.toBeUndefined()
+    expect(store.writeError).toBeNull()
+  })
+
+  it('the drag move pair records NOTHING — the caller shows its refusal (D-398)', async () => {
+    const store = useLibraryStore()
+    const envelope = refused().error
+    vi.spyOn(store, 'moveItems').mockResolvedValue({ ok: false, error: envelope })
+    const actions = createMatrixActions()
+    await actions.row.move('instruction-9', { mode: 'after_item', id: 'row-2' })
+    await actions.heading.move('heading-9', { mode: 'root' })
+    expect(store.writeError).toBeNull()
+  })
+})
+
 describe('the typed InjectionKey (the T-149 idiom)', () => {
   it('provides ONE object: the injected instance IS the harness-created one', () => {
     seen.length = 0

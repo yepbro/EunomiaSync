@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import MatrixFrame from './MatrixFrame.vue'
+import type { MatrixRegionError } from '../matrix/region-error'
 import { i18n } from '../../i18n'
 import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
@@ -84,6 +85,7 @@ const mountFrame = (props: {
   projects: readonly Project[]
   rows: readonly LibraryRow[]
   assignments: AssignmentMatrix
+  regionError?: MatrixRegionError | null
 }): VueWrapper => {
   const frame = mount(MatrixFrame, {
     // The actions owner rides the mount options (the App.vue posture —
@@ -128,6 +130,36 @@ describe('MatrixFrame: the shell region (T-169 slimming)', () => {
     // The region's children: the grid, the live region and (in the
     // data case) nothing else visible.
     expect(region.findAll('.empty-state')).toHaveLength(0)
+  })
+
+  it('forwards the region error fact to the grid (T-434/D-439): the alert renders inside the region, the frame renders nothing itself', () => {
+    const refusal = {
+      code: 'E_VALIDATION',
+      message_key: 'errors.validation',
+      params: { field: 'project_id', reason: 'no project has this id' },
+      details: null,
+    } as const
+    const frame = mountFrame({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+      regionError: { error: refusal, contextKey: 'matrix.region.writeContext' },
+    })
+    // The frame stays presentation-only (the T-169 slimming): the fact
+    // renders through the grid's house alert, nothing of its own.
+    const region = frame.find('main.matrix-wrap')
+    const alert = region.find('.app-error')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('E_VALIDATION')
+    expect(alert.get('.context').text()).toBe('A matrix action')
+    // At rest (no fact) the region carries no alert — the optional
+    // prop's default keeps every existing mount shape valid.
+    const bare = mountFrame({
+      projects: [solo],
+      rows: library,
+      assignments: assignmentsFor(library, [solo]),
+    })
+    expect(bare.find('main.matrix-wrap .app-error').exists()).toBe(false)
   })
 
   it('passes the rows through to the grid (the search travels no prop since T-180)', () => {

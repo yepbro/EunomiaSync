@@ -1,3 +1,7 @@
+<script lang="ts">
+export type { MatrixRegionError } from '../matrix/region-error'
+</script>
+
 <script setup lang="ts">
 // The matrix REGION of the main window (T-363, MAIN-010): the shell's
 // window region and layout only — a <main> landmark carrying the
@@ -15,8 +19,13 @@
 // the grid consumes the matrix's UI-state owner directly
 // (injectMatrixUi — D-316): the search query travels no prop through
 // here (the T-169 placeholder seam retired with its consumer).
+// SINCE T-434/D-439 the frame forwards ONE more display fact: the
+// region-level error (the recorded write refusals and the two read
+// refusals, resolved in App.vue) — the same props-down posture as the
+// rows and assignments.
 import { useI18n } from 'vue-i18n'
 import MatrixGrid from '../matrix/MatrixGrid.vue'
+import type { MatrixRegionError } from '../matrix/region-error'
 import type { AssignmentMatrix } from '../../stores/library/types'
 import type { MatrixRow } from '../matrix/tree'
 import type { Project } from '../../stores/projects/types'
@@ -31,6 +40,9 @@ defineProps<{
   readonly rows: readonly MatrixRow[]
   /** The assignment cells, keyed by instruction then project name. */
   readonly assignments: AssignmentMatrix
+  /** The region's UI-011 error fact (D-439), resolved in App.vue;
+   *  null at rest. */
+  readonly regionError?: MatrixRegionError | null
 }>()
 
 const emit = defineEmits<{ 'add-project': []; 'scan-folder': [] }>()
@@ -51,6 +63,7 @@ const { t } = useI18n()
       :projects="projects"
       :rows="rows"
       :assignments="assignments"
+      :region-error="regionError ?? null"
       @add-project="emit('add-project')"
       @scan-folder="emit('scan-folder')"
     />

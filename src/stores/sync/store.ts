@@ -57,8 +57,10 @@
 // safe during a sync — a warm snapshot could predate the backend's
 // last dirty recalc); a failed projects read stands the join DOWN —
 // the event-folded set is kept, the rows render from the columns the
-// projects store kept, and the refusal stays recorded on that store
-// (no mid-session surface renders it yet — D-402's W1). The projects
+// projects store kept, and the refusal stays recorded on that store;
+// SINCE T-434/D-439 the envelope renders in the matrix region's alert
+// (the projects store's read arm), while THIS store's `joinFailed`
+// stays the derived boolean for the pill and the summary caption. The projects
 // store's own dirty flags
 // are NOT event-driven (T-153's fold owns availability alone): they
 // reconcile through its reads, and wiring the dirty events into the
@@ -289,8 +291,9 @@ export const useSyncStore = defineStore('sync', () => {
    * set is kept, and on a cold start that set is EMPTY), so the dirty
    * count is not a fact anyone served. A consumer rendering the count
    * must not claim it — the panel hides the pill while this holds
-   * (the refusal is recorded on the projects store; no mid-session
-   * surface renders it yet — D-402's W1). The
+   * (the refusal is recorded on the projects store; SINCE T-434/D-439
+   * its envelope renders in the matrix region's alert, and this
+   * boolean stays the pill's derived fact). The
    * fact follows the load's generation gate (a superseded read
    * installs nothing) and is additive: no existing fact changes.
    */

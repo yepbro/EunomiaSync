@@ -124,6 +124,7 @@ import {
 } from './ipc'
 import AppToolbar from './components/shell/AppToolbar.vue'
 import MatrixFrame from './components/shell/MatrixFrame.vue'
+import { resolveMatrixRegionError, type MatrixRegionError } from './components/matrix/region-error'
 import RootWarningBanner from './components/shell/RootWarningBanner.vue'
 import FreshDbNotice from './components/shell/FreshDbNotice.vue'
 import SyncPanel from './components/shell/SyncPanel.vue'
@@ -537,6 +538,30 @@ const dbCreatedFresh = ref(false)
 // rendering stays the conversion card's.
 const projectsStore = useProjectsStore()
 
+/**
+ * The matrix region's UI-011 error fact (T-434/D-439): the ONE
+ * display fact App.vue resolves from the family's store-held
+ * refusals — the recorded library writes first (the `writeError`
+ * the actions layer and the bulk flow keep, the D-360 twin idiom),
+ * then the library read (the warm start's `loadFailed` — the
+ * obligation's startup-load surface), then the projects read (the
+ * columns read behind the mid-session dirty join — the obligation's
+ * join surface; the envelope is the projects store's own, the sync
+ * store's `joinFailed` derives from it). Each stands until its own
+ * family's next attempt or successful read clears it; the chain
+ * order is D-439 reading 7. Null at rest. The context keys name the
+ * operation (AppErrorAlert's muted lead-in, `te()`-gated).
+ */
+const matrixRegionError = computed<MatrixRegionError | null>(() =>
+  resolveMatrixRegionError({
+    writeError: libraryStore.writeError,
+    libraryLoadFailed: libraryStore.loadFailed,
+    libraryLoadError: libraryStore.loadError,
+    projectsLoadFailed: projectsStore.loadFailed,
+    projectsLoadError: projectsStore.loadError,
+  }),
+)
+
 // The events wiring (T-455, D-373's facade reaches its consumers):
 // the four subscriptions BEFORE the first load (D-348 reading 5's
 // order — a read's diff folds against the subscription's snapshot; a
@@ -856,6 +881,7 @@ watch(library, (rows) => {
       :projects="projects"
       :rows="library"
       :assignments="assignments"
+      :region-error="matrixRegionError"
       @add-project="startAddEntry"
       @scan-folder="startScanEntry"
     />

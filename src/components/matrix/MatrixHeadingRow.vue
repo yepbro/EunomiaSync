@@ -51,9 +51,11 @@
 // guard (the user's seat cannot click a disabled control, and the
 // demo's JS re-check was examined and rejected — unobservable dead
 // code; see onDeleteClick's doc and D-341's battery record). The
-// outcome is fire-and-forget (the family's quiet posture, D-314
-// P2-5): a wire refusal — a stale id, the LIB-037 refusal — leaves
-// the tree untouched; the state re-trues on the next read.
+// outcome is fire-and-forget at the store layer (the family's quiet
+// posture, D-314 P2-5): a wire refusal — a stale id, the LIB-037
+// refusal — leaves the tree untouched, the state re-trues on the
+// next read, and the refusal records for the grid's region alert
+// (D-439).
 //
 // SINCE T-197 (LIB-032/ALG-062; the DECISIONS record of this card)
 // the row also carries the two

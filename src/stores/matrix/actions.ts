@@ -110,7 +110,7 @@ export interface MatrixCellActions {
    * and asks — this SENDS, the ids the ask-time snapshot). Answers
    * the settled send (Promise<void>); a wire refusal never rejects
    * (the store answers WriteOutcome — the matrix family's quiet
-   * posture, D-314 P2-5; the surface is the recorded follow-up's).
+   * posture, D-314 P2-5) and records for the grid's region alert (D-439).
    */
   clearCustomText(instructionId: string, projectId: string): Promise<void>
 }
@@ -127,7 +127,7 @@ export interface MatrixRowActions {
    * this SENDS); the confirmed result lands here. Answers the settled
    * send (Promise<void>); a wire refusal never rejects (the store
    * answers WriteOutcome — the matrix family's quiet posture, D-314
-   * P2-5; the surface is the recorded follow-up's).
+   * P2-5) and records for the grid's region alert (D-439).
    */
   hide(instructionId: string): Promise<void>
   /**
@@ -136,7 +136,8 @@ export interface MatrixRowActions {
    * the dialog exists on the hide arm alone). Answers the settled
    * send (Promise<void>); the restore-into-taken-name refusal (§7.10,
    * the typed `E_VALIDATION` naming `name`) never rejects — the row
-   * stays hidden, the quiet posture.
+   * stays hidden (the quiet store posture) and the refusal records
+   * for the grid's region alert (D-439).
    */
   restore(instructionId: string): Promise<void>
   /** Opens "Assign to projects…" for the row (§7.4, scenario S6). */
@@ -152,6 +153,11 @@ export interface MatrixRowActions {
    * the grid's AppErrorAlert (the AC's "the out-of-2–6 refusal is
    * shown"; this arm can still meet a stale-data envelope from the
    * wire). The store reloads on success (the move re-serves order).
+   * SINCE D-439 this is no longer the family's ONLY surfaced refusal:
+   * the other matrix writes record theirs into the store's
+   * `writeError` for the SAME region alert — this pair stays
+   * caller-shown (recording would carry the envelope into two arms
+   * with different lifecycles).
    */
   move(instructionId: string, target: MoveTarget): Promise<WriteOutcome>
 }
@@ -172,8 +178,8 @@ export interface MatrixHeadingActions {
    * is the ASK-TIME snapshot (confirm-what-you-saw — the header's
    * pendingBulk posture). Answers the settled send (Promise<void>);
    * a wire refusal never rejects (the store answers WriteOutcome —
-   * the matrix family's quiet posture, D-314 P2-5; the surface is
-   * the recorded follow-up's). The backend's LIB-037 refusal (a
+   * the matrix family's quiet posture, D-314 P2-5) and records for
+   * the grid's region alert (D-439). The backend's LIB-037 refusal (a
    * non-empty root, T-360/D-231) is the disabled trash button's
    * defensive surface — a live caller meets it only stale.
    */
@@ -243,7 +249,7 @@ export interface MatrixHeaderActions {
    * reading 5; the cell pair's sender shape). Answers the settled
    * send (Promise<void>); a wire refusal never rejects (the store
    * answers WriteOutcome — the matrix family's quiet posture, D-314
-   * P2-5; the surface is the recorded follow-up's).
+   * P2-5) and records for the grid's region alert (D-439).
    */
   assignAllVisible(projectId: string, instructionIds: readonly string[]): Promise<void>
   /**
@@ -330,6 +336,25 @@ function stub(action: string): never {
 }
 
 /**
+ * The matrix write family's recording send (D-439): the store's quiet
+ * posture is untouched — the send still answers WriteOutcome (folds
+ * nothing on a refusal, never rejects) — and the DISPLAY fact is kept:
+ * the family's region ref clears at the attempt's start (the D-360
+ * rule — the previous attempt's error stops showing the moment the
+ * user asks again) and a contract-holding envelope records on the
+ * refusal arm. The surface is the grid's region alert (D-398's
+ * AppErrorAlert, D-439). A non-envelope rejection records nothing (a
+ * wiring bug, the loadError posture). Answers settled (Promise<void>)
+ * — every caller's latch contract unchanged.
+ */
+async function recordForRegion(send: Promise<WriteOutcome>): Promise<void> {
+  const store = useLibraryStore()
+  store.writeError = null
+  const outcome = await send
+  if (!outcome.ok && outcome.error !== null) store.writeError = outcome.error
+}
+
+/**
  * Creates the actions owner — App.vue's job, exactly once. Every method
  * is live or throws: the main-variant toggle's pair (T-173) sends the
  * store's `setAssignment` right away (MAIN-011), the header bulk pair
@@ -361,16 +386,15 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
       // answers settled (Promise<void>) so a caller can latch its
       // reads; setAssignment never REJECTS on a wire refusal (it
       // answers WriteOutcome) — a mapper or contract bug still
-      // propagates loudly. The family has no error region yet (the
-      // refusal-surface follow-up rides the D-314 record).
+      // propagates loudly. The refusal RECORDS for the family's region
+      // alert (D-439: the grid's AppErrorAlert over the store's
+      // writeError) — the D-314 P2-5 quiet posture keeps its store
+      // half (no fold, the row answer untouched) and lands its display
+      // half.
       assignVariant: (instructionId, projectId, variantId) =>
-        useLibraryStore()
-          .setAssignment(projectId, instructionId, true, variantId)
-          .then(() => undefined),
+        recordForRegion(useLibraryStore().setAssignment(projectId, instructionId, true, variantId)),
       removeAssignment: (instructionId, projectId) =>
-        useLibraryStore()
-          .setAssignment(projectId, instructionId, false, null)
-          .then(() => undefined),
+        recordForRegion(useLibraryStore().setAssignment(projectId, instructionId, false, null)),
       // The per-project custom editor's entry (T-188, D-355 reading
       // 3; the mode pair T-357's): the app-level `library.editor`
       // dialog in its custom mode, payload built from the ids at fire
@@ -412,11 +436,14 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
       // the send answers settled (Promise<void>) and never REJECTS on
       // a wire refusal (the store answers WriteOutcome — the quiet
       // posture, D-314 P2-5): a stale pair or the no-active-main
-      // refusal folds nothing and the cell stays as it was.
+      // refusal folds nothing and the cell stays as it was. The
+      // refusal records for the grid's region alert (D-439) — this is
+      // the MATRIX's confirmed-delete arm; the editor dialog's own
+      // custom-save arm goes store-direct and stays dialog-owned.
       clearCustomText: (instructionId, projectId) =>
-        useLibraryStore()
-          .setAssignmentCustom(projectId, instructionId, null, null)
-          .then(() => undefined),
+        recordForRegion(
+          useLibraryStore().setAssignmentCustom(projectId, instructionId, null, null),
+        ),
     },
     row: {
       // The row's editor entry (T-187, MAIN-006): the app-level
@@ -443,20 +470,15 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
       // a Pinia scope (the shape contract's bare-mount posture). The
       // sends answer settled (Promise<void>) so a caller can latch its
       // reads; neither REJECTS on a wire refusal (the store answers
-      // WriteOutcome) — the family's quiet posture (D-314 P2-5, the
-      // refusal surface is the recorded follow-up's; the
+      // WriteOutcome) — the family's quiet posture (D-314 P2-5: the
       // restore-into-taken-name arm folds nothing and leaves the row
-      // hidden). The restore is DIRECT by the spec's own sentence
-      // (MAIN-013: "without confirmation") — the dialog exists on the
-      // hide arm alone.
-      hide: (instructionId) =>
-        useLibraryStore()
-          .hideInstruction(instructionId)
-          .then(() => undefined),
+      // hidden) whose display half landed with D-439: the refusal
+      // records for the grid's region alert. The restore is DIRECT by
+      // the spec's own sentence (MAIN-013: "without confirmation") —
+      // the dialog exists on the hide arm alone.
+      hide: (instructionId) => recordForRegion(useLibraryStore().hideInstruction(instructionId)),
       restore: (instructionId) =>
-        useLibraryStore()
-          .restoreInstruction(instructionId)
-          .then(() => undefined),
+        recordForRegion(useLibraryStore().restoreInstruction(instructionId)),
       // The row's move send (T-198, LIB-003/032, D-398 reading 5):
       // items_move right away — the drop's CONFIRMATION does not
       // exist (the drag gesture itself is the intent; a move keeps
@@ -480,11 +502,9 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
       // and never REJECTS on a wire refusal (the store answers
       // WriteOutcome — the quiet posture, D-314 P2-5): a stale id or
       // the LIB-037 refusal (the disabled button's defensive surface,
-      // T-360/D-231) folds nothing and leaves the tree untouched.
-      deleteHeading: (headingId) =>
-        useLibraryStore()
-          .deleteHeading(headingId)
-          .then(() => undefined),
+      // T-360/D-231) folds nothing and leaves the tree untouched; the
+      // refusal records for the grid's region alert (D-439).
+      deleteHeading: (headingId) => recordForRegion(useLibraryStore().deleteHeading(headingId)),
       // The level commands' direct sends (T-197, LIB-032/ALG-062):
       // heading_update's change_level/shift_branch operations right
       // away — no confirmation (NFR-021's rename/move class: the
@@ -493,15 +513,12 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
       // REJECT on a wire refusal (the quiet posture, D-314 P2-5): a
       // stale id or the 2–6 boundary refusal (the row's disable
       // computeds' defensive surface — a live caller meets it only
-      // stale) folds nothing and the tree re-trues on the next read.
+      // stale) folds nothing and the tree re-trues on the next read;
+      // the refusal records for the grid's region alert (D-439).
       changeLevel: (headingId, level) =>
-        useLibraryStore()
-          .changeHeadingLevel(headingId, level)
-          .then(() => undefined),
+        recordForRegion(useLibraryStore().changeHeadingLevel(headingId, level)),
       shiftBranch: (headingId, delta) =>
-        useLibraryStore()
-          .shiftHeadingBranch(headingId, delta)
-          .then(() => undefined),
+        recordForRegion(useLibraryStore().shiftHeadingBranch(headingId, delta)),
       // The heading branch's move send (T-198, LIB-032/034,
       // MAIN-018/019, D-398 reading 5): items_move with the semantic
       // target — the wire resolves the insertion gap, moves the whole
@@ -537,15 +554,14 @@ export function createMatrixActions(dialogs?: MatrixDialogOpener): MatrixActions
       // cells (the backend belt skips custom pairs into
       // already_assigned). The store resolves lazily at fire time; a
       // refusal answers WriteOutcome and never rejects (the quiet
-      // posture, reading 7).
+      // posture, reading 7) and records for the grid's region alert
+      // (D-439).
       assignAllVisible: (projectId, instructionIds) =>
-        useLibraryStore()
-          .assignmentsBulk(instructionIds, [projectId], true, null)
-          .then(() => undefined),
+        recordForRegion(useLibraryStore().assignmentsBulk(instructionIds, [projectId], true, null)),
       clearColumn: (projectId, instructionIds) =>
-        useLibraryStore()
-          .assignmentsBulk(instructionIds, [projectId], false, null)
-          .then(() => undefined),
+        recordForRegion(
+          useLibraryStore().assignmentsBulk(instructionIds, [projectId], false, null),
+        ),
       // The column-order pair (T-179, D-366 readings 1–3): both
       // surfaces compose the COMPLETE active list through
       // reorderedActiveIds over the projects store's columns and send

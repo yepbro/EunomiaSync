@@ -31,9 +31,10 @@
 // the plan SNAPSHOTS (confirm-what-you-saw — the header's `pendingBulk`
 // posture: the continue send carries exactly the plan the count stated,
 // even if the selection folds in between). The send answers
-// fire-and-forget: a refusal renders nothing (the family's quiet
-// posture, D-314 P2-5 — the refusal surface is the recorded follow-up's);
-// an `ok` settles the already-assigned notice (D-347 reading 8) from the
+// fire-and-forget at the store layer: a refusal folds nothing (the
+// family's quiet posture, D-314 P2-5) and records into the store's
+// writeError — the grid's region alert renders it (D-439); an `ok`
+// settles the already-assigned notice (D-347 reading 8) from the
 // arm-time projection.
 //
 // THE MODELS: the dialog's checked-project ids and picked variant ride
@@ -221,19 +222,30 @@ export function useBulkAssignFlow(deps: BulkAssignFlowDeps): BulkAssignFlow {
   }
 
   /**
-   * The one send (§7.4's AC — one transaction). Fire-and-forget: a
-   * refusal renders nothing (the quiet posture); an `ok` settles the
-   * notice from the plan's projection.
+   * The one send (§7.4's AC — one transaction). Fire-and-forget at the
+   * store layer (the quiet posture, D-314 P2-5: the outcome folds
+   * nothing on a refusal and never rejects); SINCE D-439 the refusal
+   * records into the store's `writeError` for the grid's region alert
+   * (the actions layer's recording shape — this flow's send is the one
+   * matrix surface that goes store-direct, so the recording lives at
+   * its own send site; the send follows the assign window's close, so
+   * the refusal arises while no dialog stands — the region rule).
+   * An `ok` settles the notice from the plan's projection.
    */
   const send = async (plan: RowBulkPlan): Promise<void> => {
     const atSend = flowEpoch
-    const outcome = await useLibraryStore().assignmentsBulk(
+    const store = useLibraryStore()
+    store.writeError = null
+    const outcome = await store.assignmentsBulk(
       plan.instructionIds,
       plan.projectIds,
       true,
       plan.variantId,
     )
-    if (!outcome.ok) return
+    if (!outcome.ok) {
+      if (outcome.error !== null) store.writeError = outcome.error
+      return
+    }
     settleNotice(plan, atSend)
   }
 

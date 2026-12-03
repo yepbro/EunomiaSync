@@ -1372,6 +1372,9 @@ describe('the variant picker sends the choice (T-174, over the REAL mock)', () =
     // The refusal's real facts: no fold, no read failure marked.
     expect(store.rows).toBe(rowsBefore)
     expect(store.loadFailed).toBe(false)
+    // SINCE T-434/D-439 the refusal RECORDS for the family's region
+    // alert — the display fact rides beside the quiet store posture.
+    expect(store.writeError?.code).toBe('E_VALIDATION')
   })
 
   it('a refused choice re-trues the DOM — the stale-variant race leaves the select honest (round-1 P2-1)', async () => {
@@ -1397,6 +1400,9 @@ describe('the variant picker sends the choice (T-174, over the REAL mock)', () =
     const rowsBefore = store.rows
     expect(store.rows).toBe(rowsBefore)
     expect(store.loadFailed).toBe(false)
+    // SINCE T-434/D-439 the refusal records for the region alert —
+    // the stale-variant race surfaces like every write refusal.
+    expect(store.writeError?.code).toBe('E_VALIDATION')
     // The settle re-trues the DOM to the served truth (the main): the
     // select never keeps showing a choice the store refused. Without
     // the settle re-true the value would stay 'Variant 1' — no

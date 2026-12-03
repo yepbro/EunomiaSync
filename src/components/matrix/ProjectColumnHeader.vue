@@ -29,9 +29,10 @@
 // count rides the payload text), and sends `assignments_bulk` through
 // the ONE MatrixActions object — the send's ids are the confirmed
 // snapshot. Custom cells (replace or extend) enter NO arm (MAIN-007);
-// the outcome is fire-and-forget (the family's quiet posture, D-314
-// P2-5). "Preview file…" rides the actions seam (T-359, the seam
-// landed T-478) —
+// the outcome is fire-and-forget at the store layer (the family's
+// quiet posture, D-314 P2-5) and the refusal records for the grid's
+// region alert (D-439). "Preview file…" rides the actions seam (T-359,
+// the seam landed T-478) —
 // the read window both entry points share.
 // THE COLUMN ORDER (T-179, PRJ-019/020, D-366): the "Move left /
 // Move right" menu pair routes to `header.move`, and the header cell
@@ -289,10 +290,11 @@ let pendingBulk: { readonly action: ColumnBulkAction; readonly ids: readonly str
 
 /**
  * The send, through the ONE actions object (the R4 ruling). The
- * outcome is deliberately unconsumed (fire-and-forget): a wire
- * refusal leaves the store untouched and the UI unchanged — the
- * matrix family's quiet posture (D-314 P2-5); the refusal surface is
- * the recorded follow-up's, not this card's.
+ * outcome is deliberately unconsumed at this layer (fire-and-forget):
+ * a wire refusal leaves the store untouched and the UI unchanged —
+ * the matrix family's quiet store posture (D-314 P2-5); SINCE
+ * T-434/D-439 the refusal records into the store's `writeError` and
+ * the grid's region alert renders it.
  */
 const runBulk = (action: ColumnBulkAction, ids: readonly string[]): Promise<void> => {
   const projectId = props.projectId
