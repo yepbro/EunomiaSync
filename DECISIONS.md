@@ -69758,3 +69758,117 @@ the record is closed.)
 
 (The Tests, Mutation, Checks and Review records append below as they
 land — the entry rides the commit and the reviews by amend.)
+
+### D-438 — T-491: the manual-smoke pre-adoption pending sweep — the served row/heading/drag flows re-trued to T-444/D-403, the genuinely-pending column, pencil and cell waits kept — 2026-12-02
+
+Problem: `docs/manual-smoke.md` still sent a tester to wait for
+expectations the app had already outgrown (rule 11). The card's line
+numbers had drifted, so every site was re-localized by grep against
+HEAD `72fc5a8` and classified against the records and the installed
+sources before any wording changed; pre-adoption pending lines were
+not swept wholesale.
+
+Sources: D-403 (T-444 — the first column's served tree, the DB-002
+ids, reading 4's cells/columns boundary, reading 7's out-of-zone
+mentions), D-398 (T-198 — the row-drag landing, reading 2's id gate,
+P3-6/P3-7's manual-smoke follow-up), D-341 (T-196 — the heading
+lifecycle, round-2 P2-1's then-correct pending marks), D-399 (the
+`T-212` collision, reading 4's "number pending", the T-444 note),
+D-304 reading 6 (the settings-pencil caller), D-428 (T-453 — the S4/S6
+served-id re-truing), D-437 (T-433 — §10's step 7), D-402 (T-452 — the
+column last-synced read), spec §15.5.
+
+Readings (every claim checked at the source, not from memory):
+
+1. **The first column is served; the columns and cells are not.**
+   `src/App.vue:22-31` and `:457-499`: the body feeds
+   `mapServedTreeRows(libraryStore.rows)`, the cells feed
+   `noneAssignmentMatrix` and the DEV seed feeds only the projects
+   (the columns); D-403 reading 4 keeps a release build in the UI-012
+   empty state until the column family lands. So a claim that COLUMNS
+   still render the DEV seed stays true; one about the ROW tree is
+   stale.
+2. **The row flows are live.** D-403's load-bearing obligation 1 puts
+   served ids on every row, so the edit pencil
+   (`MatrixInstructionRow.vue:297-312` → `actions.ts:421-437`), the
+   heading add/rename/delete buttons and the T-197 re-level sends are
+   live; `MatrixCell.vue:253-289` supplies the served `mainVariantId`
+   and the popover (`VariantPopover.vue:111-169`) fetches the row's own
+   variant text through it (T-355). S3's "no shell entry opens
+   `library.editor`" and S3a's "PENDING (fed-side)" lines are stale.
+3. **The row drag is live.** `MatrixGrid.vue:491-500` gates
+   `row-draggable` on `matrixRowId(row) !== undefined`; served rows
+   carry that id, and `createRowDrag`/`onRowDrop`
+   (`MatrixGrid.vue:1008-1079`) dispatch the four LIB-032 outcomes
+   planned pre-send by D-398 reading 3. S3a step 4's "PENDING (the
+   drag card)" and its Pass bullet are stale.
+4. **The settings pencil stays pending.** D-304 reading 6
+   (`DECISIONS.md:44463-44485`) owns the caller card; the code still
+   says so (`src/stores/projects/types.ts:20-26` and `:49-52`) — the
+   `project_get` call at `ArchiveProjectDialog.vue:137` (the ask's
+   comment at `ProjectColumnHeader.vue:381-393`) belongs to T-463's
+   archive ask, not the pencil payload. S1's pencil line and S2's
+   mirror of it stay untouched.
+5. **`T-212` is the About card (D-399 ruling 1).** Conversion-meaning
+   mentions left standing name the still-pending COLUMN/cell
+   conversion and read as "number pending" (D-399 reading 4); the
+   first-column adoption mentions were re-pointed to T-444/D-403.
+6. **Alive sections left untouched.** S4/S6's served-id re-truing
+   (D-428, the `SINCE T-453` notes in S4 and S6), §10's step 7
+   (D-437), S3a step 5 (T-473) and the §15 collapse record stay
+   byte-identical. The Pending preamble's S3/S3a clause was the one
+   summary line this sweep had to re-true with its sections
+   (review round 1 P2-2); every other preamble line stands.
+
+Sweep (all re-localized by grep; only stale lines edited):
+
+- §4 recovery dependency — the `T-212` "production data" claim became
+  the served-rows / pending-columns pair.
+- §9 popover Prepare — "until the served rows reach the matrix" became
+  the served `mainVariantId` + T-355 read fact.
+- S3 Landed note, Do step 4 and the dirty/success Pass bullets — the
+  editor row pencil and the served first column are live; the cell's
+  assigned state AND its assignment send stay pending with the cell
+  family (a live cell carries no served id pair, so the send returns
+  before any write — D-403 reading 4; review P2-1).
+- S3a intro, steps 1–4 and 6, and three Pass bullets — the row
+  add/rename/delete, drag confirmation, drag outcomes and restart
+  reread are live (T-444/D-403 and T-198/D-398).
+- Pending-surfaces preamble — the S3/S3a summary clause re-trued with
+  its sections; every other preamble line stands (review P2-2).
+- Kept as checked-live pending: §5's column-header external mark, §12
+  and §13's column conversion, S1's pencil and column halves, S2's
+  column check, S4/S5/S6's cell/column and real-IPC waits, S7/S10's
+  summary opener and S9's `state://dirty` consumer. The six DEV-seed
+  lines were narrowed to the project COLUMNS without changing their
+  pending verdict, so none reads against D-403 (review P3-6).
+
+Checks (md-only ruling, 2026-11-22): `pnpm exec prettier --check
+docs/manual-smoke.md DECISIONS.md` and the oracle grep
+`grep -nE "renders the DEV seed|fed-side|T-212" docs/manual-smoke.md`;
+the test suites are NOT run and that is stated, not implied. The diff
+touches only Markdown. One review round on
+`opencode-go/deepseek-v4.1-flash` (fallbacks per AGENTS.local.md) with
+findings folded in by amend.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 6×P3; the reviewer verified the clean tree and the
+single commit, audited every re-truthed site against the code and the
+D-records, re-ran the oracle grep and prettier (exit 0), confirmed the
+Markdown-only diff and the absence of test changes; report
+`.opencode/review-r1.md`). DISPOSITIONS — all eight TAKEN: P2-1 the
+S3 assignment step, dirty flip and success line marked pending with
+the cell family, and §4's dependency names the cells too; P2-2 the
+preamble's editor/drag clause re-trued with the sections it summarizes;
+P3-1/P3-2/P3-3/P3-4 the D-record's §10 citation, `project_get` call
+site, S4/S6 pointers and the popover's fetch site corrected; P3-5 the
+commit body's oracle classification now calls the remaining `fed-side`
+match a historical caveat note, not a pending context; P3-6 the
+`renders the DEV seed` leftovers narrowed to the project COLUMNS.
+No second round per the md-only ruling; the fixes are amended into the
+single task commit, with prettier and the oracle re-run on the final
+tree.
+
+Follow-ups: none from the sweep itself — the pending column/cell,
+pencil-caller and real-IPC waits remain the families' existing cards.
+(T-491, D-438 — the record is closed.)

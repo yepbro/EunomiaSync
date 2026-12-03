@@ -227,9 +227,12 @@ frontend mounts it when its startup probe answers the recorded
 no-database envelope, the destructive pair confirms through the shared
 renderer, and a resolved action re-probes back into the main window.
 Dependency: the pass facts below are observed on the matrix, whose
-production data still rides the conversion card (T-212) — in a build
-without it the main window returns empty, and the item waits for that
-landing to be fully runnable.
+rows have been served with their DB-002 ids since T-444 (D-403), while
+the project COLUMNS still await the matrix conversion (number pending,
+D-399) and the CELLS still compose the honest none-composition
+(D-403 reading 4) — a release build without the columns keeps the
+projects empty state, and the assignment step waits with the cell
+family, so the item is not fully runnable yet.
 
 **Prepare.** App closed. A project with one assigned instruction,
 synced once — its unsynced-changes dot clear, no external-change mark.
@@ -274,9 +277,9 @@ watching backend is landed (§5.7: the debounced watcher, the re-check,
 `state://file-changed`); the header renders the state icon and text
 since the T-364 skeleton (the component battery pins the states, and
 since T-176 the header renders the served store's column facts) — but
-the grid still renders the DEV seed, so a real external edit cannot
-flip a real project's header until the store-fed matrix lands. Until
-then, the item waits.
+the project COLUMNS still render the DEV seed in DEV, so a real
+external edit cannot flip a real project's header until the columns
+are store-fed. Until then, the item waits.
 
 **Prepare.** One throwaway scheme-A repo (the scenario section's common
 preparation: `git init` plus one commit — never a live repository),
@@ -557,11 +560,11 @@ gesture is that card's.
 
 **Prepare.** The app with a library of a few instructions and at least
 one project column; one cell whose row carries a variant with a very
-long text. (The demo library's texts are short, and until the served
-rows reach the matrix — the adoption mapping — no app flow stages a
-long one; stage a long variant text in the seed or data for this run.
-The DOM half — the full 2999-character text present and the clamp
-css — is pinned by the component battery meanwhile.)
+long text. (The demo library's texts are short; a served row carries
+its main-variant id and the popover fetches its own text
+(T-444/D-403, T-355), so stage a long variant text in the seed or
+data for this run. The DOM half — the full 2999-character text present
+and the clamp css — is pinned by the component battery meanwhile.)
 
 **Do.**
 
@@ -773,7 +776,7 @@ region alert's live rendering of the wire envelopes.
 
 Pending: the matrix conversion (T-212) — the header actions are live
 through the served column ids, and the shell still renders the DEV
-seed, whose columns carry no ids; the store half and the flows are
+seed's columns, which carry no ids; the store half and the flows are
 component-tested (D-360's record), this entry runs when real columns
 feed the grid.
 
@@ -829,7 +832,7 @@ modality (drag images, Escape cancels, drops outside the window), or
 a real restart — this entry covers exactly those.
 
 Pending: the matrix conversion (T-212) — today the shell renders the
-DEV seed, whose columns carry no ids; the flows are component-tested
+DEV seed's columns, which carry no ids; the flows are component-tested
 (D-366's record), this entry runs when real columns feed the grid.
 
 **Prepare.** At least three tracked project columns; the app running
@@ -994,12 +997,13 @@ landed in stages — the first column rides the served tree since
 T-444 (D-403) and the row selection with the toolbar's bulk flow ride
 the served tokens since T-453 (D-428) — while the CELLS still render
 the honest none-composition and the project columns stay seed-fed in
-DEV (the cell and column conversion families), so S4/S5's cell halves,
-S6's custom-text Prepare and the grid-visible halves of S1/S2 wait
-those families' cards. The
+DEV (the cell and column conversion families), so S3's assignment
+step, S4/S5's cell halves, S6's custom-text Prepare and the
+grid-visible halves of S1/S2 wait those families' cards. The editor's
+row pencil and S3a's heading/drag flows are live on the served rows
+(T-444/D-403, T-198/D-398). The
 other pending halves their entries name: the settings
-read surface behind the column-header pencil (S1), the editor's
-plain-library shell entry (S3) and the drag card (S3a), the
+read surface behind the column-header pencil (S1), the
 state://dirty event wiring for the live follow between reads (S9 —
 the consumer card's line; the progress and close-confirmation
 seams wired with T-455), the post-run
@@ -1052,8 +1056,8 @@ Source: spec §8 S1; §7.1 PRJ-001…004, PRJ-010 (D-29), PRJ-012; §6.8
 DB-040…042.
 
 Pending: the matrix-column half (the flow refreshes the projects
-store, but the shell still renders the DEV seed until the matrix
-conversion, T-212) and the settings READ surface for an ARBITRARY
+store, but the shell still renders the DEV seed's columns until the
+matrix conversion, T-212) and the settings READ surface for an ARBITRARY
 project — the read command exists (`project_get`, T-382, D-293), but
 the column-header pencil's payload construction still waits for its
 caller card (the call site sits in the matrix header / App.vue; the
@@ -1141,8 +1145,8 @@ archived branch of step 5, archive one added project first
   upper case (DB-042).
 - S1's success line: the project is visible as a matrix column.
   (Pending — T-212: the flow refreshes the projects store; the shell
-  still renders the DEV seed, so the visible-column check waits for
-  the matrix conversion. The store half is component-tested.)
+  still renders the DEV seed's columns, so the visible-column check
+  waits for the matrix conversion. The store half is component-tested.)
 
 **Restore.** Remove the deny (`icacls … /remove:d "${env:USERNAME}"`)
 or `chmod 755` the denied folder.
@@ -1195,8 +1199,8 @@ Unix: `chmod 000 "<folder>"`); one repo already added by hand (S1).
   with the defaults, color and label a manual add would have given
   them (S1), and the project settings modal names their origin as
   found by scan (PRJ-008) — both checks pending like S1's (the shell
-  renders the DEV seed until the matrix conversion T-212; the
-  settings entry waits for the read-surface card). What the committed
+  renders the DEV seed's columns until the matrix conversion T-212;
+  the settings entry waits for the read-surface card). What the committed
   shell shows today: the window closes and the commit is durable — a
   rescan of the same root lists the committed rows under "Already
   added", the no-duplicates proof.
@@ -1217,12 +1221,15 @@ Landed since this note was written: the create dialog (T-185) — the
 it, and its rejections below (the case duplicate, the marker line,
 the §6.9 field rules) answer inline from the commands' own typed
 envelopes; the created instruction lands at the picked section's end
-in the stored tree. Still pending: the instruction editor as a
-production surface (UI-003 — the window is built; no shell entry
-opens `'library.editor'` yet) and the matrix cells (spec §16 M2/M3 —
-the grid renders the DEV seed until the store-adoption card, so a
-created row is not visible in the grid yet). The create/rename/
-lifecycle backend is registered —
+in the stored tree and shows in the served matrix's first column
+(T-444/D-403). The instruction editor opens from a served row's pencil
+(`library.editor` in instruction mode, the row's DB-002 id in the
+payload — T-187/D-393, live since T-444/D-403). Still pending: the
+matrix CELLS (spec §16 M2/M3 — the grid composes the honest
+none-composition, D-403 reading 4, so the created row's cell does not
+show the assignment until the cell conversion family lands) and the
+project columns (seed-fed in DEV, absent in a release build until the
+column family lands). The create/rename/lifecycle backend is registered —
 `instruction_create`/`instruction_update`/`instruction_hide`/
 `instruction_restore` (T-328), `assignment_set` (T-331) — so the
 assignment step and its DB-022 dirty flip have their backend in
@@ -1245,7 +1252,9 @@ instruction already in the library — the duplicate probe's target
    save.
 3. In the same instruction's editor, try renaming the variant to 101
    characters — rejected inline; restore the name.
-4. Assign it to the project: click the cell or press Space.
+4. Assign it to the project: click the cell or press Space — PENDING
+   with the cell conversion family: a live cell carries no served id
+   pair, so the send returns before any write (D-403 reading 4).
 5. Without running sync, watch the sync panel and the target folder
    for a minute.
 
@@ -1259,12 +1268,15 @@ instruction already in the library — the duplicate probe's target
 - The save lands in the DB immediately and no file changed:
   `<repo>/AGENTS.md` is still absent/untouched (OUT-010/011 — files
   change only with "Run sync").
-- Within ~150 ms of the assignment the project turns dirty (DB-022):
-  the pill counts it, the column header shows "unsynced changes"
-  (MAIN-028), and the cell shows the assigned state — check mark plus
-  the `Main` select (§11.2).
-- S3's success line, verbatim in effect: the assignment is in the DB
-  right away, files are not changed, the project became dirty.
+- PENDING with the cell/column families: within ~150 ms of the
+  assignment the project turns dirty (DB-022), the pill counts it, the
+  column header shows "unsynced changes" (MAIN-028), and the cell shows
+  the assigned state — check mark plus the `Main` select (§11.2). The
+  live grid composes the honest none-composition and the live cell's
+  send returns before any write (D-403 reading 4).
+- S3's success line, verbatim in effect (PENDING with the cell family):
+  the assignment is in the DB right away, files are not changed, the
+  project became dirty.
 
 ### S3a. Heading hierarchy, deletion and library moves
 
@@ -1277,12 +1289,14 @@ served (T-444/D-403): the rows carry their DB-002 ids, so the T-197
 re-leveling surfaces are live end to end — the "Change level" and
 "Shift branch level ±1" buttons render their disable STATES and the
 sends are real (D-385's fed-side caveat predates the adoption). The
-row flows and the
-delete confirmation are proven fed-side by the component batteries
-(HeadingDialog.spec.ts, MatrixTreeRows.spec.ts, store.spec.ts —
-over the REAL mock IPC). Executable today: the header "+" opens the
-add dialog with the §6.9 gate (validation, refusals — observable in
-the window), and the LIB-037 disable STATES render per membership.
+row "+", pencil rename and trash delete flows and the delete
+confirmation are live end to end on the served rows (D-403's id
+obligation); the component batteries pin them over the REAL mock IPC
+(HeadingDialog.spec.ts, MatrixTreeRows.spec.ts, store.spec.ts), and
+the steps below walk the real shell. Executable today: the header "+"
+opens the add dialog with the §6.9 gate (validation, refusals —
+observable in the window), and the LIB-037 disable STATES render per
+membership.
 
 **Prepare.** One project added, never synced. Build this library order:
 `## A`, instruction A1, `### B`, instruction B1, `## C`, instruction
@@ -1294,23 +1308,24 @@ should not exist yet).
 1. Use the header "+" to open "Add section": an empty or a
    201-character name is refused inline before any send; a valid
    name sends and closes — the created row lands in the store and
-   appears in the matrix when T-212 serves the tree (PENDING the
-   visual half). The row "+" (the "Add sub-section under …" title),
-   the pencil rename and the trash delete — PENDING (fed-side; the
-   batteries own them). On a level-6 heading the "+" is disabled
-   with the LIB-030 explanation — the STATE renders today.
+   appears in the served matrix at once (T-444/D-403). The row "+"
+   (the "Add sub-section under …" title), the pencil rename and the
+   trash delete are live on the served rows (D-403's id obligation).
+   On a level-6 heading the "+" is disabled with the LIB-030
+   explanation — the STATE renders today.
 2. Check the trash STATES: the empty root enabled; the root holding
    A1 (or only the nested B, hidden rows included) disabled with the
    reason tooltip; B and every nested heading enabled. A click on
-   the disabled trash opens nothing. The delete CONFIRMATION flow —
-   PENDING (fed-side).
+   the disabled trash opens nothing. The delete CONFIRMATION flow is
+   live on the served rows (T-444/D-403).
 3. Delete B and confirm the dialog ("The section's instructions stay
-   in place and become part of the previous section.") — PENDING
-   (fed-side).
+   in place and become part of the previous section.") — the send
+   and the served reload are live (T-444/D-403).
 4. Drag A1 onto C1 (right after it), then onto heading A (the end of
    A's section). Drag A's whole branch onto C (its last child), then
-   onto the library header (the first root at level 2) — PENDING
-   (the drag card).
+   onto the library header (the first root at level 2) — the row
+   drag landed with T-198 (D-398) and is live on the served rows:
+   they carry the ids the draggable gate needs (T-444/D-403).
 5. Rest on a heading row: the "Change level" pair renders with the
    exact from → to labels — at the bounds the refused direction is
    disabled with the boundary reason (an H2 up, an H6 down); the
@@ -1319,27 +1334,29 @@ should not exist yet).
    "up"). The disable STATES render and the sends are live (the
    served rows carry their DB-002 ids — T-444/D-403); the changed
    level lands in the store.
-6. Restart the app and reread the library — PENDING for the heading
-   writes (the T-212 adoption).
+6. Restart the app and reread the library — the served tree comes
+   back from the store with the heading writes (T-444/D-403).
 
 **Pass when.**
 
 - The header "+" dialog refuses invalid names inline (1–200, one
   line) and sends nothing; a valid save closes the window with the
-  send landed in the store (the grid's visual adoption is T-212's).
+  send landed in the store and the new row visible in the served grid
+  (T-444/D-403).
 - The trash is disabled exactly on a non-empty root (level 2 with
   any item — instructions, nested headings, hidden included) with
   the reason as the tooltip and the accessible name; every other
   heading's trash is enabled; a disabled click opens nothing.
-- Create/rename/delete appear immediately, B is physically gone, B1
-  keeps its relative order among the instructions, positions dense
-  from 1 with no gaps — PENDING (fed-side; the batteries pin the
-  sends, the folds/reloads and the placements over the REAL mock).
+- Create/rename/delete appear immediately on the served rows, B is
+  physically gone, B1 keeps its relative order among the instructions,
+  positions dense from 1 with no gaps (T-444/D-403; the batteries pin
+  the sends, the folds/reloads and the placements over the REAL mock).
 - Instruction drops implement "after the row" and "at the section
   end"; branch drops keep nested order and align levels to target + 1
   or root level 2. Self/descendant drops and a level past H6 are
-  `E_VALIDATION` with the library unchanged (PENDING — the drag
-  card).
+  refused before the send with `E_VALIDATION` and the library
+  unchanged (T-198/D-398; the real-pointer halves are what this step
+  checks).
 - The moved order and levels survive restart. Activity contains the
   heading/instruction journal entries; heading history contains no
   revisions. No project file changed before "Run sync".
