@@ -72494,7 +72494,7 @@ zone (rule 10); its id-pair claim is still true, only the column
 descriptor is loose.
 
 Check chain (exit codes): lint 0, format:check 0, typecheck 0,
-`pnpm test` 0 (102 files / 2837 tests); frontend-only diff — the Rust
+`pnpm test` 0 (102 files / 2843 tests); frontend-only diff — the Rust
 chain not applicable (no .rs touched).
 
 Follow-ups for the orchestrator: (1) the cell conversion family —
@@ -72589,7 +72589,7 @@ fixes, and confirmed every round-1 disposition landed). Dispositions:**
   reddens exactly it).
 
 The amended commit's final chain re-run after the round-2 dispositions:
-lint 0, format:check 0, typecheck 0, `pnpm test` 0 (102 files / 2837
+lint 0, format:check 0, typecheck 0, `pnpm test` 0 (102 files / 2843
 tests).
 
 ### D-454 — T-524: the spec's two Run-sync "disabled" wordings re-true to the announced resting state — the 13 structural and 3 validation hits stay — 2026-12-03
