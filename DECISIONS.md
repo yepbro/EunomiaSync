@@ -70716,3 +70716,37 @@ The full chain re-ran green after this amend — lint,
 format:check, typecheck, test all exit 0 (101 files, 2808
 tests + the four new/reworked announcement pins in the count's
 place); no third round per the house rule; no open findings.
+
+### D-442 — T-516: the sync store's four "disabled button" comments re-trued to the D-437 pose — the Run button's in-flight block is the announced resting state (`aria-disabled`), native `disabled` stays structural-only — 2026-12-02
+
+Problem: four comments in src/stores/sync/store.ts described the
+panel's Run button as "disabled" while a run holds the flag; since
+T-433/D-437 that block is the announced resting state
+(`aria-disabled="true"` + the dim + the code guard, focus kept) and
+native `disabled` is reserved for structural deadness — the comments
+lied (rule 11). The file was T-493's frozen zone when D-437's round-1
+P3-2 found them (TAKEN as record); the file is free now.
+
+Change (comment-only, the code lines untouched) — old → new, HEAD
+line numbers:
+
+- :216 `(the panel's disabled button)` → `(the panel's
+aria-disabled button)`;
+- :642 `the panel's disabled button and empty progress region` →
+  `the panel's aria-disabled button and empty progress region`;
+- :677 `a wedged disabled button would be the louder lie` → `a
+wedged aria-disabled button would be the louder lie`;
+- :794 `the panel's disabled button must not wedge with it` → `the
+panel's aria-disabled button must not wedge with it`.
+
+Out of scope, unchanged: the generated bindings' and the spec's
+"disabled" wordings (D-437 reading 4, deliberate), the store's
+`E_SYNC_RUNNING` guard prose. Verification: grep `disabled` over the
+file — only the four `aria-disabled` mentions remain; the diff is
+comment-only (hunk filter); prettier green. The suites are NOT run on
+this task: the md-discipline waiver applies by the owner's window
+instruction, and the window's single full test run lands after both
+tasks merge (stated explicitly rather than silently skipped).
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)

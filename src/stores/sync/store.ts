@@ -213,7 +213,7 @@ function asAppErrorWire(value: unknown): AppErrorWire | null {
 
 /** The sync store: call `useSyncStore()` inside a Pinia scope. */
 export const useSyncStore = defineStore('sync', () => {
-  /** Whether a run holds the SYS-004 flag (the panel's disabled button). */
+  /** Whether a run holds the SYS-004 flag (the panel's aria-disabled button). */
   const isRunning = ref(false)
   /**
    * The live run's progress facts (the phase word and the k-of-N
@@ -639,7 +639,7 @@ export const useSyncStore = defineStore('sync', () => {
    * one command answer, folded back into the store's state.
    *
    * The live state flips optimistically at the start (the panel's
-   * disabled button and empty progress region must not wait for the
+   * aria-disabled button and empty progress region must not wait for the
    * first event) and the wire reconciles every exit:
    *
    * - `completed` — the summary installs (the run-level code is null:
@@ -674,7 +674,7 @@ export const useSyncStore = defineStore('sync', () => {
    * superseded read's install skips entirely — its snapshot predates
    * the answer being folded. The fold itself is throw-safe: the
    * mappers throw on a wire lie by design, and the optimistic flip
-   * reconciles on THAT exit too (a wedged disabled button would be
+   * reconciles on THAT exit too (a wedged aria-disabled button would be
    * the louder lie).
    */
   async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
@@ -791,7 +791,7 @@ export const useSyncStore = defineStore('sync', () => {
     } finally {
       // The optimistic flip reconciles on EVERY exit — the mapper
       // throw included (a wire lie throws loudly, but the panel's
-      // disabled button must not wedge with it). The run's own answer
+      // aria-disabled button must not wedge with it). The run's own answer
       // concluded the run: the newest fact — late stragglers drop
       // (see `applyProgress`, D-431).
       isRunning.value = false
