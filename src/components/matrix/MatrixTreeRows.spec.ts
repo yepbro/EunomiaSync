@@ -196,6 +196,7 @@ const mountInstruction = (
   row: MatrixInstructionTree,
   columns: 0 | 1 | 2 | 3 | 4 = 3,
   rowAssignments?: Readonly<Record<string, Assignment>>,
+  extraProps: { moveUpDisabled?: boolean; moveDownDisabled?: boolean } = {},
 ): VueWrapper => {
   const projects = Array.from({ length: columns }, (_, i) => project(`p${i}`))
   const wrapper = mount(MatrixInstructionRow, {
@@ -217,6 +218,7 @@ const mountInstruction = (
       })),
       rowAssignments:
         rowAssignments ?? assignmentsFor([row as unknown as LibraryRow], projects)[row.name] ?? {},
+      ...extraProps,
     },
   })
   mounted.push(wrapper)
@@ -2326,18 +2328,21 @@ function seedHeadingRow(name: string, depth: 0 | 1): LibraryRow {
 // The name tooltip (T-187, MAIN-006/008/009): the request arm's own
 // battery — the 400 ms delay (the literal, pinned at the boundary:
 // nothing at 399 ms, the box at the 400th), the mouse and the
-// keyboard triggers (hover on the name span; focus entering the name
-// cell — its edit button is what is tabbable there, the demo's
-// focusin fact), the hides (mouse leave, focus leave, Escape, and one
-// scroll integration through the ONE floating-layer owner — whose
-// scroll/resize POLICIES the floating-owner.spec pins at the owner
-// level), the empty instruction's no-tooltip arm (MAIN-009 — the
-// dashed mark, the dimmed name and the sr text are the T-364 pins
-// above), the pencil opening the editor (the row.openEditor send; the
-// seed rows' pencil stays inert — the D-334 unfed-seam posture), and
-// the served row reading the MAIN variant through `variant_get` (the
-// T-355 posture; the answer's content renders). Over the REAL mock
-// IPC where a read runs.
+// keyboard triggers (hover on the name span; a non-button focus
+// entering the name cell — the cell-root arm, kept as the rule's
+// seat and exercised here synthetically: nothing in the served row
+// can produce a non-button focusin today, D-467; the row's action
+// cluster is EXCLUDED: a command button's focus arms nothing, its
+// own pin below), the hides (mouse leave, focus leave,
+// Escape, and one scroll integration through the ONE floating-layer
+// owner — whose scroll/resize POLICIES the floating-owner.spec pins
+// at the owner level), the empty instruction's no-tooltip arm
+// (MAIN-009 — the dashed mark, the dimmed name and the sr text are
+// the T-364 pins above), the pencil opening the editor (the
+// row.openEditor send; the seed rows' pencil stays inert — the D-334
+// unfed-seam posture), and the served row reading the MAIN variant
+// through `variant_get` (the T-355 posture; the answer's content
+// renders). Over the REAL mock IPC where a read runs.
 // ---------------------------------------------------------------------------
 
 /** A small world: two variants per instruction (the main plus one
@@ -2443,6 +2448,34 @@ describe('the row name tooltip: the delay and the triggers (T-187, MAIN-006/008)
     await wrapper.find('.c-name').trigger('focusout')
     await nextTick()
     expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+  })
+
+  it('focus landing on a command button arms nothing — the action cluster exception (MAIN-006, D-467)', async () => {
+    // The reading (D-467): the name cell's focusin never arms the
+    // tooltip when its target is one of the row's command buttons —
+    // the edit pencil, the hide/restore eye, the Move up / Move down
+    // pair — whether the focus is a first Tab entry or the move
+    // settle's own return. Each button gets the bubbling focusin a
+    // real focus entry dispatches (the settle's `.focus()` shape);
+    // a mutant without the target filter arms the box on the FIRST
+    // button and this pin reddens. The move directions are enabled
+    // so the buttons are the real Tab stops (a bare mount's honest
+    // default is disabled — the no-plan world). The owner closes
+    // first: the null assertion must read THIS row's silence, not a
+    // previous test's surviving layer (the D-294 trade-off 6
+    // posture).
+    useFloatingLayer().close()
+    const wrapper = mountInstruction(instructionAt(0), 3, undefined, {
+      moveUpDisabled: false,
+      moveDownDisabled: false,
+    })
+    for (const selector of ['.edit-btn', '.hide-btn', '.move-btn--up', '.move-btn--down']) {
+      await wrapper.find(selector).trigger('focusin')
+    }
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+    expect(useFloatingLayer().state.value).toBeNull()
   })
 
   it('Escape cancels a pending request — no box ever appears', async () => {

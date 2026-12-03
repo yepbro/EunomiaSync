@@ -74366,3 +74366,145 @@ a port-isolated config) — this pass had to refuse one run whose port
 episode under Xvfb was cleared by a reload with no reproducible app
 fault. No code defect was found by this pass, so no code card is
 raised. (T-513, D-466 — the record is closed.)
+
+### D-467 — T-521: MAIN-006's name-cell tooltip trigger excludes the row's action cluster — a command button's focus (a move's own focus return included) and its hover never open the name tooltip; the trigger stays on the name text — 2026-12-03
+
+Problem: the T-495 round-1 P3-4 follow-up (declined then as "the
+spec's own rule working as written", D-441's P3-4 disposition) is
+taken as its own card: the keyboard move pair's buttons live in the
+row fragments' action clusters (D-441 reading 1), and the name-cell
+tooltip's keyboard trigger is the CELL's `focusin` — any focus entering
+`.c-name` arms it, a command button's focus included. The worst arm is
+the move's own settle: the grid re-focuses the pressed (or opposite)
+move button after a committed move (`settleMove`, MatrixGrid.vue), the
+`.focus()` fires `focusin` whose target IS that button, it bubbles to
+the name cell and the tooltip opens over the reorder flow — the
+nudge sequence re-opening a reading box after every press. The owner
+ruled the rule revised (MAIN-006's keyboard-focus sentence gets its
+exception), not suppressed ad hoc.
+
+Facts verified against the sources before the ruling (rule 2): the
+trigger is the name cell's `@focusin="requestTooltip"` on `.c-name`
+(MatrixInstructionRow.vue — the request arm at the cell, the
+mouseenter arm on the `.name` span alone), so hover on a move button
+NEVER arms the box today (no listener); the name cell's only tabbable
+descendants are its four command buttons — the edit pencil, the
+hide/restore eye and the move pair (spans, chips and `<time>` facts
+carry no tabindex) — so in the served grid every NATURAL focusin into
+the cell targets a command button, and the settle's focus return is a
+real `FocusEvent('focusin', { bubbles: true })` the environment
+dispatches on `.focus()` (happy-dom HTMLElementUtility.focus — the
+same shape a real browser fires). The heading rows carry no name-cell
+tooltip at all (no focusin/tooltip wiring in MatrixHeadingRow.vue —
+verified by grep), so the exception is the instruction row's alone.
+
+Readings (rule 1 — recorded before any code):
+
+1. **The action cluster is excluded from the trigger entirely.** The
+   name-cell `focusin` filters by `event.target`: a focus landing on
+   (or inside) a command button — the edit pencil, the eye, the move
+   pair, ANY of the cell's buttons — never arms the tooltip, whether
+   the focus is a first Tab entry, a walk between the cluster's
+   buttons, or the move settle's own return. Hover stays what it is:
+   the `.name` span's mouseenter (today's reading path), which no
+   button hover ever reaches. The trigger remains the name text's
+   hover plus a non-button focus into the cell (the cell-root arm the
+   existing pin exercises). Chosen. The boundary arguments: the
+   spirit of MAIN-006 — the tooltip is the reading surface for the
+   instruction's TEXT, and a command button's focus is a command
+   gesture, not a reading intent, so the box serves nothing there;
+   consistency — every button in the cluster behaves identically (the
+   pencil loses its arm too; D-441's P3-4 noted it "behaves
+   identically by design", and the rule's revision covers the cluster,
+   not the move pair alone — a half-exception would make the pencil's
+   focus open the box while the neighbor button's does not); and
+   simplicity — one target filter in the one handler, no state.
+2. **A transient suppression after the move alone.** DECLINED: it
+   needs a suppression window coupled to the move's settle (row state
+   or a grid-to-row flag), the focus path forks (a settle-return
+   silent, a plain Tab to the same button loud — the box pops on the
+   gesture the user makes between presses), and the state lives to
+   serve one scenario. The uniform rule needs none of it.
+
+Consequences stated: in the served grid the keyboard arm's natural
+path IS the cluster (every tabbable in the cell is a button), so the
+box's living user trigger is the name text's hover; the non-button
+focus arm is KEPT as the rule's seat — it opens the box for any
+non-button focusable the cell may gain — but nothing in `src/` can
+produce such a focusin today (the cell root carries no tabindex and
+nothing focuses it), so its only exercising seat is the pin's
+synthetic focusin on the cell root (MatrixTreeRows.spec.ts). The spec
+names the exception AND the consequence, so the sentence and the
+behavior agree. The pencil's click keeps its hide-before-open guard
+(the editor-over-tooltip posture is a close, not an arm —
+untouched); the move flow's fire-and-forget seam is untouched (the
+void sites stay migrated).
+
+Sources (rule 2's anchors, at this record's commit): the trigger is
+the name cell's `@focusin="onNameCellFocusin"` (MatrixInstructionRow.vue
+:581 at the commit; the filter handler at :505–509); the settle's
+focus return is `button?.focus()` in `settleMove` (MatrixGrid.vue
+:1250); the environment dispatches a real bubbling focusin on
+`.focus()` (happy-dom 21.0.4,
+lib/nodes/html-element/HTMLElementUtility.js:65–68).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash — APPROVE; 0×P0,
+0×P1, 2×P2, 5×P3; the reviewer re-ran the chain green — lint 0,
+format:check 0, typecheck 0, 102 files / 2866 tests — and verified
+the single-commit scope, the frozen zones' absence and the pins'
+falsifiability independently; report
+.opencode/reviews/t521-r1.md). DISPOSITIONS:
+
+- P2-1 TAKEN — the spec's retained keyboard clause described a path
+  no user gesture can reach (in the served row the cell's only tab
+  stops are the excluded buttons); the clause now leads with the
+  hover trigger and states the consequence — "in the served row the
+  cell's only tab stops are those buttons, so the box opens by the
+  name text's hover".
+- P2-2 TAKEN — this record's consequences and the battery header
+  called the cell-root arm a "living trigger"; both now say the arm
+  is kept as the rule's seat for a future non-button focusable and
+  is exercised today only by the pin's synthetic focusin (the
+  living user trigger is the name text's hover).
+- P3-1 TAKEN — the rule-2 anchors appended (the paragraph above).
+- P3-2 DECLINED (the reviewer's own "note only") — the grid pin
+  advances exactly 400 ms; the delay literal is pinned at the
+  399/400 boundary by the row battery, the upper bound needs no
+  second seat.
+- P3-3 DECLINED as optional — out of this card's scope, and the
+  claim's real pointer check is the manual smoke's seat (P3-4). (The
+  round-2 review corrected this disposition's rationale: the pin is
+  NOT rule-4-impossible — hoisting the existing `@mouseenter` from
+  the name span onto the cell or its wrap would be the falsifying
+  mutation a hover pin would catch; the decline stands on scope
+  alone.)
+- P3-4 ROUTED (follow-up, T-513's frozen file) — the manual smoke's
+  tooltip step lacks a keyboard leg (Tab into the cluster — no box;
+  the move's settle — no box); recorded for that owner, not this
+  commit.
+- P3-5 TAKEN — the MAIN-006 row cites (D-467).
+
+The amended tree re-ran green after the review fixes (lint,
+format:check, typecheck, test — exit 0 each).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash — the second, different model;
+APPROVE; 0×P0, 0×P1, 0×P2, 3×P3; the reviewer independently
+re-verified all deliverables, re-ran the chain green — 102 files /
+2866 tests — and reproduced the mutation proof in a scratch copy
+OUTSIDE the worktree, observing exactly 2 failed | 122 passed — the
+same pair this record reports; report
+.opencode/reviews/t521-r2.md). All seven round-1 dispositions
+re-judged and upheld. DISPOSITIONS:
+
+- P3-R2-1 NOTED — the round-1 report named the row pin's layer-state
+  assertion the load-bearing half; the reviewer's own mutant run
+  reddened the box-existence assertion first. Both halves are sound
+  oracles; no change in this commit (a future test-quality pass may
+  reorder the assertions or use soft expectations).
+- P3-R2-2 TAKEN — the P3-3 disposition restated (the rationale
+  correction folded into the round-1 block above).
+- P3-R2-3 TAKEN — the happy-dom anchor tightened to :65–68 (the
+  focusin dispatch's own lines).
+
+The amended tree re-ran green after this round's fixes (the same
+four commands, exit 0 each).

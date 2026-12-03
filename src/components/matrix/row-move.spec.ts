@@ -936,6 +936,80 @@ describe('the grid wiring: the buttons, the sends, the refusal, the announcement
     expect(document.activeElement).toBe(movedRow.find('button.move-btn--up').element)
   })
 
+  it("the settle's focus return opens no name tooltip (the cluster exception, MAIN-006/D-467)", async () => {
+    // The T-495 review's P3-4 scenario, now the spec's own exception
+    // (D-467): the committed move's settle re-focuses the pressed
+    // button, the `.focus()` dispatches a real bubbling focusin (the
+    // environment's HTMLElementUtility.focus — the shape a browser
+    // fires), and the moved row's name cell hears it. Without the
+    // cluster filter the reading box arms on the return and opens
+    // after the 400 ms — this pin advances the fake clock through
+    // exactly that window and reddens on the mutant. The row's text
+    // is non-null — the served reading fact (an empty instruction
+    // never requests, MAIN-009) would silence even the mutant and
+    // prove nothing.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const rows: readonly MatrixRow[] = [
+        hRow('h-a', 'Alpha', 0),
+        { ...iRow('i-a1', 'Alpha one', 1), text: 'Alpha one reading text' },
+        { ...iRow('i-b1', 'Beta one', 1), text: 'Beta one reading text' },
+        hRow('h-b', 'Beta', 0),
+      ]
+      const actions = createMatrixActions()
+      let release!: (outcome: WriteOutcome) => void
+      const rowMove = vi
+        .spyOn(actions.row, 'move')
+        .mockImplementation(() => new Promise<WriteOutcome>((resolve) => (release = resolve)))
+      vi.spyOn(actions.heading, 'move').mockResolvedValue({ ok: true })
+      const projects = [project('p0')]
+      const owner = useMatrixUi()
+      const wrapper = mount(MatrixGrid, {
+        global: { plugins: [i18n], provide: { [matrixUiKey]: owner, [matrixActionsKey]: actions } },
+        props: { projects, rows, assignments: assignmentsFor(rows, projects) },
+        attachTo: document.body,
+      })
+      mounted.push(wrapper)
+      const scroller = wrapper.get('[role="grid"]').element as HTMLElement
+      Object.defineProperty(scroller, 'clientWidth', { value: 1200, configurable: true })
+      Object.defineProperty(scroller, 'clientHeight', { value: 800, configurable: true })
+      await nextTick()
+      await nextTick()
+      const rowEl = wrapper
+        .findAll('.grid-body [role="row"]')
+        .find((row) => row.text().includes('Beta one'))
+      if (rowEl === undefined) throw new Error('fixture miss')
+      await rowEl.find('button.move-btn--up').trigger('click')
+      expect(rowMove).toHaveBeenCalledOnce()
+      // The reload lands Beta one at Alpha's end (the focus pin's own
+      // posture); the pressed up direction stays enabled there.
+      const moved: readonly MatrixRow[] = [
+        hRow('h-a', 'Alpha', 0),
+        iRow('i-a1', 'Alpha one', 1),
+        { ...iRow('i-b1', 'Beta one', 1), text: 'Beta one reading text' },
+        hRow('h-b', 'Beta', 0),
+      ]
+      await wrapper.setProps({ rows: moved, assignments: assignmentsFor(moved, projects) })
+      await nextTick()
+      release({ ok: true })
+      await flushPromises()
+      // The settle's focus return HAPPENED — the scenario's honesty
+      // half: without the landed focus a silent box proves nothing.
+      const movedRow = wrapper
+        .findAll('.grid-body [role="row"]')
+        .find((row) => row.text().includes('Beta one'))
+      if (movedRow === undefined) throw new Error('the moved row left the window')
+      expect(document.activeElement).toBe(movedRow.find('button.move-btn--up').element)
+      // The box never appears: the return's focusin targeted a
+      // command button, and the cluster exception filtered it.
+      await vi.advanceTimersByTimeAsync(400)
+      await nextTick()
+      expect(wrapper.find('.text-tooltip').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a direction that turned disabled at the new position yields the focus to the opposite command', async () => {
     const rows = TWO_SECTIONS
     const actions = createMatrixActions()

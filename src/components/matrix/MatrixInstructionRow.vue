@@ -380,10 +380,13 @@ watch(
 // --- world's markup unchanged).
 const onEditClick = (): void => {
   // The reading posture ends at the click on EVERY arm: a pending
-  // request dies and an open tooltip closes — the pencil's focus
-  // (focusin fires before activation) armed one, and the editor
-  // opening over a live tooltip would keep a key listener armed
-  // behind the modal. The seam guard comes after the hide.
+  // request dies and an open tooltip closes — the editor opening
+  // over a live tooltip would keep a key listener armed behind the
+  // modal (a hover-armed box can still stand when the pencil takes
+  // the click). The pencil's own focus no longer arms the tooltip —
+  // the cluster exception (D-467) — but the close stays: it is the
+  // editor's guard, not the pencil's arm. The seam guard comes after
+  // the hide.
   hideTooltip()
   const id = props.row.id
   if (id === undefined || rowActions === undefined) return
@@ -467,9 +470,7 @@ const cancelTooltipRequest = (): void => {
 
 /**
  * Arms the request (mouseenter on the name span, focusin in the name
- * cell — the demo's two triggers, app.js 549–570: the name span is
- * not focusable itself, so the keyboard path fires when focus ENTERS
- * the cell — its edit button is what is tabbable there). An empty
+ * cell — the demo's two triggers, app.js 549–570). An empty
  * instruction (the text fact null — the demo's missing data-text,
  * app.js 1964–1968) never requests: MAIN-009 gives it no text
  * tooltip, and the layer's is_empty arm holds the same verdict
@@ -487,6 +488,24 @@ const requestTooltip = (): void => {
     if (cell === null) return
     layer.open({ kind: 'tooltip', text, variantId: mainVariantId.value }, cell)
   }, TOOLTIP_DELAY_MS)
+}
+
+/**
+ * The name cell's focusin arm with the cluster exception (MAIN-006's
+ * keyboard half as revised by D-467): a focus whose target lies on a
+ * command button — the row's action cluster (the edit pencil, the
+ * hide/restore eye, the move pair; the cell's only tabbable
+ * descendants) — never arms the reading tooltip, whether it is a
+ * first Tab entry or the move settle's own focus return (the grid
+ * re-focuses the pressed button after a committed move; a reading
+ * box over the reorder flow serves nothing). The arm stays for a
+ * non-button focus into the cell — the cell-root seat the pin
+ * battery exercises; the hover arm on the name span is untouched.
+ */
+const onNameCellFocusin = (event: FocusEvent): void => {
+  const target = event.target
+  if (target instanceof Element && target.closest('button') !== null) return
+  requestTooltip()
 }
 
 /**
@@ -559,7 +578,7 @@ onBeforeUnmount(() => {
     class="c-name"
     aria-colindex="2"
     :style="{ '--depth': row.depth }"
-    @focusin="requestTooltip"
+    @focusin="onNameCellFocusin"
     @focusout="hideTooltip"
   >
     <!-- The merged name-wrap (D-307 reading 4): the empty arm's title,
