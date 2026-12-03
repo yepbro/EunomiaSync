@@ -3319,10 +3319,18 @@ export const mockCommands: IpcCommands = {
       // k still reads the phase-1 count; the per-write reports below
       // advance it.
       mockEvents.syncProgress.emit({ phase: 'write', done: progressDone, total: progressTotal })
-      // Phases 3+4 (the write step and the finish, one synchronous
-      // tail): per-project verdicts, then the counted finish.
+      // Phases 3+4 (the write step and the finish): per-project
+      // verdicts, then the counted finish. The loop is sequential and
+      // every per-write report emits behind its own
+      // `await Promise.resolve()` (T-496/D-430, the owner's ruling on
+      // T-480's escalation): the report's microtask boundary is what
+      // lets the webview paint the intermediate k — the tail is no
+      // longer one synchronous stretch. The verdict order, the tick
+      // composition, and the finish-last posture are untouched: only
+      // the arrival timing widened.
       const now = new Date().toISOString()
-      const projects: SyncRunSummary_Serialize['projects'] = rows.map((row) => {
+      const projects: SyncRunSummary_Serialize['projects'] = []
+      for (const row of rows) {
         const target = mockTargetPath(row)
         const verdict = decided.get(row)
         if (verdict === 'skipped') {
@@ -3334,13 +3342,14 @@ export const mockCommands: IpcCommands = {
             projectId: row.id,
             syncRunId: runId,
           })
-          return {
+          projects.push({
             project_id: row.id,
             status: 'skipped',
             target_path: target,
             error_code: 'E_PROJECT_UNAVAILABLE',
             error_message: 'the mock row is marked unavailable',
-          }
+          })
+          continue
         }
         if (verdict === 'ready' && row.writeFails) {
           // §9.4 phase 3 step 3: the failed write stops ONE project —
@@ -3360,16 +3369,20 @@ export const mockCommands: IpcCommands = {
           })
           // The per-write report (T-119/D-202): the write attempt
           // completed — a refusal decides the project same as a success
-          // — so k advances one row and the tick rides it.
+          // — so k advances one row and the tick rides it. The yield
+          // before the emission is D-430's arrival shape: the report
+          // lands in its own microtask, the intermediate k paints.
           progressDone += 1
+          await Promise.resolve()
           mockEvents.syncProgress.emit({ phase: 'write', done: progressDone, total: progressTotal })
-          return {
+          projects.push({
             project_id: row.id,
             status: 'failed',
             target_path: target,
             error_code: 'E_WRITE_FAILED',
             error_message: 'the mock row is flagged to refuse the write step',
-          }
+          })
+          continue
         }
         // Written or unchanged: the file matches its build again, so
         // the §5.7 markings clear with `dirty` (the mock twin of the
@@ -3394,18 +3407,21 @@ export const mockCommands: IpcCommands = {
         // The per-write report rides only the WRITTEN rows (the ready
         // ones): an unchanged row's verdict is phase 1's own — it is
         // already inside the decided base, so k does not move here.
+        // The yield before the emission is D-430's arrival shape, same
+        // as the refused arm's: the intermediate k paints.
         if (verdict === 'ready') {
           progressDone += 1
+          await Promise.resolve()
           mockEvents.syncProgress.emit({ phase: 'write', done: progressDone, total: progressTotal })
         }
-        return {
+        projects.push({
           project_id: row.id,
           status: verdict === 'unchanged' ? 'unchanged' : 'written',
           target_path: target,
           error_code: null,
           error_message: null,
-        }
-      })
+        })
+      }
       // The finish boundary (T-119/D-202): phase 3 decided every
       // remaining project, so N is the count — production passes
       // progress_total for BOTH members literally (commands.rs's

@@ -66338,7 +66338,10 @@ Solution — the stream mirrors the production run's own shape:
   suite. The bus ORDER is unchanged: preflight is still the first tick
   and precedes the gate/cancel returns, so the stop-path streams are
   exactly `[(preflight, 0, N)]` (the D-202 boundary-truthfulness rule
-  and the production gate/cancel pins' shape).
+  and the production gate/cancel pins' shape). [Superseded in part
+  by T-496/D-430: the write tail's per-write reports now each emit
+  behind their own `await Promise.resolve()` — the intermediate k
+  tick is observable.]
 - _The comment re-truthing is complete in the mock zone._
   `commands.ts`'s syncRun docstring and header fidelity paragraph,
   `events.ts`'s three source-posture spots, and `events.spec.ts`'s
@@ -68703,6 +68706,111 @@ hash half against the converging run's own frozen DB-020 fingerprint
 (the phase-4 suite's oracle shape, `frozen_fingerprint`), with M3
 demonstrating the red; the sibling epilogues' shared `.0`-only
 posture is a follow-up, not this row's change.
+
+### D-430 — T-496: the mock `syncRun`'s write tail lands every per-write report in its own microtask — the intermediate k-of-N tick becomes observable, T-480's escalation ruling executed — 2026-12-02
+
+Problem: the T-480 e2e pin (the live region's k-of-N record over
+D-407's stream) could not see the intermediate tick. Verified on
+HEAD: the write tail — the `write` boundary, the per-write reports,
+the `finish` closer — executed in ONE synchronous stretch (the only
+`await Promise.resolve()` calls sat in the live window before the
+preflight opener and at the write boundary), so Vue coalesced the
+tail into a single paint and the MutationObserver recorded only the
+opener "0 of 2" and the terminal "2 of 2". The mutation check
+(proven on HEAD) showed the browser-level per-write emissions were
+dead observables: deleting them left the e2e pin green, so the
+original requirement — "at least one intermediate tick" — was not
+pinned by anything.
+
+Ruling (owner, T-480's INBOX escalation): extend the MOCK — the
+intermediate k-of-N fact is pinned by per-write yields. Production
+code (`commands.rs`), the sync store, and the components stay
+untouched; the tick composition, the emission order, and the
+finish-last posture are frozen — only the arrival timing widens.
+
+Solution: `syncRun`'s write loop (`rows.map`) becomes a sequential
+`for…of`, and every per-write report — the refused arm and the
+written arm alike — emits behind its own `await Promise.resolve()`,
+the arrival-shape idiom the file already carries (the live window,
+the write boundary). On the two-ready-row cold e2e world the
+recorded facts are exactly "0 of 2" → "1 of 2" → "2 of 2": the bus
+sequence is unchanged (the unit battery's delivery pins record the
+same list — the microtask boundaries are not observables for a
+listener that awaits the command's answer), each intermediate k
+reaches the DOM before the next emission folds, and the `finish`
+tick stays the last emission. The spec's "live k of N region"
+(MAIN-026) needs no change: it never pinned the tail's
+coalescence.
+
+Resume record (the T-497 collision, resolved before this task
+landed): the per-write yields delay the mock `syncRun`'s answer by
+several microtasks, and the era test's epilogue pin in
+`store.spec.ts` — written against the one-stretch tail — expected a
+MANUALLY emitted post-answer event to fold instantly; with the
+widened tail the emission buffers under the run's own answer first
+and drains later. The store's "no event is lost" contract is NOT
+violated (the buffer drains), but the old pin asserted the
+microtask choreography itself, so the two tasks collided on the
+same file. The owner unblocked the pair by landing T-497 (D-431)
+first: the epilogue now pins the drop pose (it awaits the drop of
+a post-answer emission, and the buffered post-answer twin is
+covered by the "drops at the drain" pin), and this task is
+designed on top of that pose — the sync batteries (`store.spec.ts`,
+`mock/events.spec.ts`) are expected green on the new main, and
+their green run is recorded in the Checks record below.
+
+Supersession recorded: D-407's arrival-shape bullet carries the
+one-line mark (the T-475/T-484 bracketed form) — the per-write
+yields are added, the intermediate tick is observable.
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)
+
+Tests: the T-480 e2e pin (the live region's k-of-N record over
+D-407's stream) extended to the exact three-tick record — the opener
+"0 of 2", the intermediate "1 of 2", the terminal "2 of 2" — with the
+totals pinned constant ([2, 2, 2]) and the monotonic-growth assert
+kept; the unit battery is a run, not a rewrite (the card's scope).
+
+Mutation (rule 4; the body restored byte-identically after the run,
+`cmp`-verified): deleting the two per-write report emissions (the
+refused arm's and the written arm's) reddens exactly the extended
+pin — the region records "0 of 2 | 2 of 2" (playwright exit 1, the
+recorded-ticks diagnostic naming the missing "1") — and the
+byte-identical restore is green again (exit 0). The browser-level
+per-write emissions are live observables now: the escalation's
+dead-observable finding is retired by the same red.
+
+Mutation (the collision's release proof): the sync batteries run
+together green — `store.spec.ts`, `mock/events.spec.ts`,
+`events.spec.ts` (vitest exit 0, 128 tests): the drop-pose epilogue
+and the "drops at the drain" twin (T-497/D-431) absorb the widened
+tail, the buffered post-answer event drains, nothing is lost.
+
+Checks (this worktree, synchronous, gates on the real exit status):
+`pnpm lint` — exit 0 (the 3 pre-existing MatrixCell.vue warnings);
+`pnpm format:check` — exit 0; `pnpm typecheck` — exit 0; `pnpm test`
+— exit 0 (101 files, 2809 tests); `pnpm e2e` — exit 0 (7 tests, the
+extended T-480 pin among them).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, report
+`.opencode/reviews/t496-r1.md`, prompt `…/t496-r1-prompt.md`):
+APPROVE — 0×P0, 0×P1, 0×P2, 0×P3, nothing to disposition. The
+reviewer re-derived the emission inventory from both sides of the
+commit (the same seven emissions in the same order, the `finish`
+last, the opener's yield/gate placement intact; the `rows.map` →
+`for…of` conversion push+continue-equivalent, one `projects` entry
+per row in `sort_order`), audited the extended pin as strictly
+STRONGER (the exact three-tick record over the old lower bounds;
+the totals an independent oracle of the served S-world, not a mirror
+of the mock's counters), reproduced BOTH mutations in a throwaway
+copy — the emissions-deletion red ("0 of 2 | 2 of 2") and, added on
+its own initiative, the yields-only deletion red (the pin pins the
+timing fix itself, not merely the emissions' presence — the rule-4
+property the old T-480 pin lacked) — re-ran the sync batteries (128
+tests) and the full chain (lint, format, typecheck, test 2809, e2e
+7 — all exit 0), and swept the docs for stale coalescence claims
+(none left in non-historical text).
 
 ### D-431 — T-497: the sync store drops a progress tick that arrives after the run's own terminal answer — "arrival = liveness proof" superseded for the post-answer world, the store defends itself against a delivery order nobody records — 2026-12-02
 

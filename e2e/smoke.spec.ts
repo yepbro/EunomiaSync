@@ -281,30 +281,30 @@ test('the live region carries the run’s k-of-N facts from the mock stream (T-4
   await expect(runButton).toBeEnabled()
   await expect(progress).toBeHidden()
 
-  // The recorded k-of-N facts: the preflight 0/N opener and the
-  // terminal N/N count. The write tail (the boundary + the per-write
-  // reports + the finish) executes in one synchronous stretch, so its
-  // intermediate values coalesce into the terminal paint — the
-  // recorded pair is the opener and the terminal count (the
-  // intermediate-tick pin needs the mock's arrival shape widened: the
-  // owner's ruling, T-480's INBOX escalation). The totals are pinned:
-  // constant across the ticks, the served world's two active columns.
+  // The recorded k-of-N facts: the preflight 0/N opener, the
+  // intermediate per-write tick, and the terminal N/N count. The
+  // mock's write tail lands every per-write report behind its own
+  // microtask (the per-write yield, T-496/D-430 — the owner's ruling
+  // on T-480's escalation), so Vue paints each intermediate k instead
+  // of coalescing the tail into one paint: the recorded growth on
+  // this two-ready-row world is exactly 0 → 1 → 2, with the "1 of 2"
+  // tick between the opener and the terminal. The totals are pinned:
+  // constant across the ticks, the served world's two active columns;
+  // the growth stays monotonic.
   const texts = await page.evaluate(() => window.progressTexts)
-  expect(
-    texts?.length,
-    `the region recorded the ticks: ${(texts ?? []).join(' | ')}`,
-  ).toBeGreaterThanOrEqual(2)
   const pairs = (texts ?? []).map((text) => {
     const match = text.match(/^(\d+) of (\d+)$/)
     if (match === null) throw new Error(`the region text is not k-of-N: ${text}`)
     return { done: Number.parseInt(match[1]!, 10), total: Number.parseInt(match[2]!, 10) }
   })
+  expect(
+    pairs.map((pair) => pair.done),
+    `the region recorded the ticks: ${(texts ?? []).join(' | ')}`,
+  ).toEqual([0, 1, 2])
+  expect(pairs.map((pair) => pair.total)).toEqual([2, 2, 2])
   expect(pairs.every((pair, index) => index === 0 || pair.done >= pairs[index - 1]!.done)).toBe(
     true,
   )
-  expect(pairs[0]!.done).toBe(0)
-  expect(pairs.map((pair) => pair.total)).toEqual([2, 2])
-  expect(Math.max(...pairs.map((pair) => pair.done))).toBe(2)
   // The clean world stays clean (the run had nothing to write).
   await expect(page.locator('.sync-counter .badge')).toHaveText('0')
 })
