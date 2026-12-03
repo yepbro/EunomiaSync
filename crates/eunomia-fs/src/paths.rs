@@ -1012,17 +1012,22 @@ impl fmt::Display for NotARepoError {
                 write!(f, "cannot inspect {path} for a .git entry: {source}")
             }
             NotARepoError::NoGitEntry { path } => {
-                // One walk-shaped rendering for both constructions
-                // that raise the variant (the gloss has the pair):
-                // literal for the walk's negative lookup, and reused
-                // for the scan commit's own-root refusal (D-179),
-                // where the "or any of its ancestors" clause is
-                // FALSE — an ancestor is the very root the walk
-                // answered with — and the text names the refused
-                // folder without the own-root fact. The contract
-                // test pins this exact string; reshaping it per
-                // construction is a behavior change, not a comment.
-                write!(f, "no .git entry in {path} or any of its ancestors")
+                // One rendering for both constructions that raise
+                // the variant (the gloss has the pair), stating the
+                // fact they share: the walk probes the folder's own
+                // `.git` first, and that probe answered NotFound in
+                // both — the walk's negative lookup outright, the
+                // scan commit's own-root refusal (D-179) after a
+                // strict ancestor's root answered. The text claims
+                // nothing about ancestors — an ancestor may be the
+                // very root the walk answered with — so it is true
+                // for both, weaker than the walk's full fact (no
+                // ancestor has one either), which the gloss keeps.
+                // The contract test pins this exact string.
+                write!(
+                    f,
+                    "{path} is not a repository root: no .git entry of its own was found"
+                )
             }
         }
     }
@@ -3060,7 +3065,7 @@ mod tests {
         };
         assert_eq!(
             no_git.to_string(),
-            "no .git entry in /tmp/plain or any of its ancestors"
+            "/tmp/plain is not a repository root: no .git entry of its own was found"
         );
         assert_eq!(no_git.path(), "/tmp/plain");
         assert!(

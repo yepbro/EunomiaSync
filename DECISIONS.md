@@ -73730,6 +73730,173 @@ Dispositions:
   (dcea5a9:1731-1732 → HEAD:1731-1733; one hit pre-edit, zero at
   HEAD).
 
+### D-463 — T-508: the `NotARepoError::NoGitEntry` Display string is re-ruled to the one own-root-aware wording — honest for both constructions, the contract pin and the Display-arm comment following in the same change — 2026-12-03
+
+Problem: D-426's follow-up (its P3-1 paragraph) left the Display
+string walk-shaped — "no .git entry in {path} or any of its
+ancestors" — while the scan commit raises the SAME variant for the
+own-root construction, where the "or any of its ancestors" clause
+is FALSE (an ancestor is the very root the walk answered with,
+scan.rs:1110-1113 at this tree): the type's pinned rendering stated
+a claim one of its two constructions contradicts. The T-508 card's
+premise that the string travels into user diagnostics is imprecise
+and is corrected here (rule 2, grep over src-tauri/src at HEAD):
+nothing in src-tauri consumes the Display text — `repo_lookup_failed`
+(commands.rs:4412-4430) carries only the code, `params["path"]` and,
+when there is one, the OS refusal; `AppError` implements neither
+`Display` nor `std::error::Error` (errors.rs:7), and the UI renders
+the i18n key ("The selected folder is not a Git repository",
+src/locales/en.json:16). The string is the crate's OWN contract
+rendering, pinned byte-exact — the lie is contract-level, not
+user-facing.
+
+Readings fork (rule 1, settled before the code):
+
+- (a) ONE string, honest for both constructions — CHOSEN.
+- (b) per-construction messages (the variant grows a construction
+  marker or splits) — DECLINED: the bigger surface — every
+  construction site, every match arm (path/io_error/os_code/
+  source/Display) and the construction-blind §10 mapping would
+  change, to state a fact the E_NOT_A_REPO row does not
+  distinguish anyway.
+
+The chosen wording (lowercase, no trailing punctuation — the house
+style, err-lowercase-msg):
+
+    {path} is not a repository root: no .git entry of its own was found
+
+Style derivation: the neighbors join fact pairs with a colon
+("heading index {index} is out of bounds: {len} items",
+eunomia-core levels.rs:207; "cannot inspect {path} for a .git
+entry: {source}", paths.rs:1012) and no Display string in the
+workspace uses an em dash — the card's example tail ("— no .git
+entry of its own was found") is re-punctuated to the colon.
+
+Honesty for both constructions (the unifying fact, verified against
+the walk's source): `find_git_root` probes the folder's own `.git`
+FIRST — `canonical.ancestors()` yields the canonical path itself
+before any parent (paths.rs:881-885 the call site; the yield order is
+the module's own stated contract, paths.rs:821-824) and an Ok answer
+is the FIRST hit going up — so every raiser of `NoGitEntry` follows
+the folder's own probe answering NotFound:
+
+- the walk's negative lookup (paths.rs:898-902): the own probe
+  missed, as did every ancestor's — the string is true but weaker
+  than the walk's full fact (no ancestor has one either), which the
+  variant gloss keeps (paths.rs:948-957);
+- the scan commit's own-root gate (scan.rs:1110-1113): the walk
+  answered Ok with a STRICT ancestor's root — reachable only when
+  the folder's own probe missed — and "is not a repository root" is
+  the gate's own semantic; the string claims nothing about
+  ancestors, so the false clause is gone. The gate's Err arm
+  propagates the walk's own `NoGitEntry` — the first bullet covers
+  it. The scan case's pin
+  (`a_folder_whose_own_git_is_gone_is_refused_even_inside_a_repository`,
+  scan_tests.rs:1967) refuses a
+  beta whose own `.git` was removed inside a repository — under the
+  new rendering the text is "…/beta is not a repository root: no
+  .git entry of its own was found", true in both halves (beta's own
+  entry is gone; beta is not a root), while the old rendering
+  claimed beta's ANCESTORS have no `.git` — false, the scan root
+  above it is a repository.
+
+Coordinated change (one change, every consumer; the grep audit
+'no .git entry' / 'any of its ancestors' over the tree found the
+complete inventory):
+
+- the Display string (paths.rs:1025 pre-edit → HEAD :1027-1030);
+- the contract pin (paths.rs:3061-3064 pre-edit → HEAD :3066-3069,
+  `the_root_lookup_error_contract_follows_the_module_style`);
+- the Display-arm comment (paths.rs:1015-1024 pre-edit → HEAD
+  :1015-1026) re-truthed (rule 11): it confessed the old string's
+  false clause; it now states the one-rendering honesty posture
+  above.
+
+Audit clean: no other consumer exists — src-tauri has zero hits for
+the string (the logging fixtures build `AppError` directly with code
+and params; commands.rs:7332's mapping fixture asserts code/key/
+params, never the text), and D-426/D-444 quote the old wording as
+history — records of their own trees, untouched.
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)
+
+Tests (the audit): the diff touches exactly ONE test — the contract
+pin's expected literal (paths.rs:3066-3069, the assertion structure
+byte-identical to the parent's :3061-3064); no test is added,
+deleted, skipped or weakened. The scan case's envelope pin
+(`a_folder_whose_own_git_is_gone_is_refused_even_inside_a_repository`)
+is Display-blind by design — the wire never carries the text — so the
+scan-side honesty lives in this record's quote above, not in a second
+mirror pin.
+
+Mutation (rule 4), demonstrated on this tree before the commit, each
+step gated on the real exit code: with the new string in place,
+`CARGO_BUILD_JOBS=2 cargo nextest run -p eunomia-fs
+the_root_lookup_error_contract_follows_the_module_style` exit 0;
+temp-editing the Display back to the old walk-shaped string reds the
+pin (same command, exit 100 — the panic prints both byte strings:
+left "no .git entry in /tmp/plain or any of its ancestors", right
+"/tmp/plain is not a repository root: no .git entry of its own was
+found"); the byte-identical restore re-greens it (exit 0, the
+mutation file's git diff empty afterwards).
+
+CHECKS on the fix tree, all gated on the real exit codes:
+`CARGO_BUILD_JOBS=2 cargo fmt --all -- --check` exit 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings` exit 0; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` exit 0 — 2323 passed / 0 failed;
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` exit 0 (100 doc
+tests: 88 + 12, the D-195 gate); `cargo deny check` exit 0
+(advisories, bans, licenses, sources all ok; the duplicate-version
+warnings are the tree's pre-existing set).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 0×P2, 4×P3; the reviewer verified every claimed point
+against the code — the eight-point table all PASS — re-ran fmt
+exit 0 and the contract pin green, re-ran the consumer greps itself
+(the string grep empty, the NoGitEntry inventory complete,
+ProjectUnavailableError's own string untouched), verified the test
+audit (exactly one literal edit, the assertion structure
+byte-identical to the parent, no test added/deleted/skipped/weakened)
+and confirmed the frozen zones (the commit touches only DECISIONS.md
+and paths.rs); report `.opencode/reviews/t508-r1.md`). Dispositions —
+all four are record-precision items, all TAKEN by the same amend:
+
+- P3-1 TAKEN — the placeholder promised a "Tests" record that never
+  landed; the Tests paragraph above now records the audit (one
+  literal edit; the scan pin Display-blind by design).
+- P3-2 TAKEN — the pin's HEAD anchor was off by one (:3065 is the
+  fixture's closing `};`); the record now cites :3066-3069.
+- P3-3 TAKEN — the locale citation omitted the `src/` prefix; now
+  `src/locales/en.json:16`.
+- P3-4 TAKEN — the honesty proof cited only the call site; the yield
+  order now also cites the module's own stated contract
+  (paths.rs:821-824) beside the call site (:881-885).
+
+Post-fix re-run of the full chain (the md-only delta cannot move
+code results, the runs gate the amended tree anyway): fmt exit 0;
+clippy exit 0; nextest exit 0 — 2323 passed / 0 failed; doc exit 0;
+deny exit 0.
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, on the amended tree b7a257e —
+a model distinct from round 1's; ACCEPT — 0×P0, 0×P1, 0×P2, 0×P3; the
+reviewer re-verified all eight points against the code — the ruling
+and wording (re-checking the style citations and sweeping every
+Display/#[error] literal for em dashes itself: none), the honesty
+argument (both raisers, the first-hit order, the is_own_root
+semantic), the coordination grep (empty), the consumer inventory
+(ProjectUnavailableError untouched), all four round-1 fixes ("real
+and correct, no new inaccuracy"), the frozen zones, the mutation
+record's coherence with the pin's shape, and the two spot-checks
+(fmt exit 0; the pin green 1/1); the test audit re-done by scripted
+comparison against the parent — the 56-line assertion structure
+byte-identical apart from the one literal; report
+`.opencode/reviews/t508-r2.md`). No findings; no amend was required
+by round 2 — this record rides the same single commit.
+
+(T-508, D-463)
+
 ### D-465 — CI 47171159815: the smoke spec's filter pin still rode the seed world T-511 retired — the cold-start select re-trues to set S's served active columns; the matrix-grid comment's seed-column claim re-trues with it; and the region spec's restore fold joins the settleEye drain class (crypto.subtle.digest vs flushPromises) — 2026-12-03
 
 **Sources.** CI run 47171159815 (the linearized-main push of ae8614c,
