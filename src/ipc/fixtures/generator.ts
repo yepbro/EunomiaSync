@@ -222,7 +222,8 @@ const EXCLUSION_WORDS: readonly string[] = [
  * date-deterministic. Shared with `state.ts`, whose library rows derive
  * their DB-002 dates from the same base. */
 export const BASE_TS_MS = Date.UTC(2026, 10, 20)
-const DAY_MS = 24 * 60 * 60 * 1000
+/** One day in milliseconds; shared with `state.ts`'s seeded archive stamps. */
+export const DAY_MS = 24 * 60 * 60 * 1000
 
 function projectName(rng: Rng, index: number): string {
   // The index suffix keeps names unique; DB-041 allows duplicates, but a

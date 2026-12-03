@@ -30,6 +30,7 @@ import type { SyncRunSummary_Serialize } from '../../bindings'
 import type { ExclusionFixture, ProjectFixture } from '../fixtures/domain'
 import {
   BASE_TS_MS,
+  DAY_MS,
   generateActivityEntries,
   generateDbBackups,
   generateFixtures,
@@ -1059,8 +1060,7 @@ function rowsFromFixtures(
     // era's base — distinct per row, like the library rows' own
     // dates), an active one none. projectArchive/projectRestore
     // maintain it from here.
-    archivedAt:
-      project.state === 'archived' ? isoUtc(BASE_TS_MS - (i + 1) * 24 * 60 * 60 * 1000) : null,
+    archivedAt: project.state === 'archived' ? isoUtc(BASE_TS_MS - (i + 1) * DAY_MS) : null,
     addedVia: 'scan',
     sortOrder: i + 1,
     scheme: defaults.scheme,
