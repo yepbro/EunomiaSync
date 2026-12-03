@@ -1937,10 +1937,14 @@ mod tests {
 
     #[test]
     fn display_texts_and_the_source_chain_follow_the_contract() {
-        // The command layer branches on the variants and logs the
-        // Display text; these assertions pin the wording (lowercase,
-        // no trailing punctuation — the house style) and the source()
-        // chain without pinning std's strerror table.
+        // The command layer consumes this type two ways: the
+        // availability service's Verdict::probe branches on the
+        // variants into its own snake_case reason strings, while the
+        // sync preflight's availability step passes the Display text
+        // through as its skip verdict's message; these assertions pin
+        // the wording (lowercase, no trailing punctuation — the house
+        // style) and the source() chain without pinning std's
+        // strerror table.
         let not_a_directory = ProjectUnavailableError::NotADirectory;
         assert_eq!(
             not_a_directory.to_string(),
@@ -3883,11 +3887,14 @@ mod tests {
 
     #[test]
     fn the_target_error_contract_follows_the_module_style() {
-        // The command layer branches on the variants and logs the
-        // Display text; these assertions pin the wording (lowercase,
-        // no trailing punctuation — the house style), the path()
-        // accessor per variant, the io-backed/fact split and the
-        // source() chain — without pinning std's strerror table.
+        // The sync preflight's refusal table (skip_target_refusal)
+        // branches on the variants into the §10 codes; the skip
+        // verdict's message is the Display text itself, and the
+        // io_error() facts, when there are any, ride in the details.
+        // These assertions pin the wording (lowercase, no trailing
+        // punctuation — the house style), the path() accessor per
+        // variant, the io-backed/fact split and the source() chain —
+        // without pinning std's strerror table.
         let broken = TargetPathError::BrokenLink {
             path: "/repo/CLAUDE.md".into(),
             source: io::Error::from_raw_os_error(2),

@@ -72355,3 +72355,104 @@ component: no code disagreement, no frozen-zone touch; report
 No second round per the house rule. The four fixes and this record are
 folded into the single commit by amend; `pnpm format:check` exit 0 on
 the final tree, no suites run (md-only owner ruling).
+
+### D-455 — T-522: the paths.rs sibling-comment sweep closes D-444's follow-up pair — the two contract tests' "branches … logs the Display text" comments state each type's actual consumption — 2026-12-03
+
+Problem: T-504's final report (its grep flagged the leftovers) and
+D-444's out-of-scope note left two sibling comments in
+`crates/eunomia-fs/src/paths.rs` still claiming "The command layer
+branches on the variants and logs the Display text" — the class
+T-504 closed for `NotARepoError`, false or partial for these two
+types. The fact check (rule 2, grep over `src-tauri/src` and
+`crates/`) found every consumer of each type before any edit:
+
+1. `ProjectUnavailableError` — two consumers, and NEITHER "branches
+   and logs": the availability service's `Verdict::probe` branches
+   on the variants into its own snake_case reason strings —
+   `"missing"`, `"not_a_directory"`, `"not_readable"`,
+   `"no_git_entry"` (`availability.rs:146-149`, riding
+   `unavailable_reason`, the D-084/D-096 wire field) without
+   consuming the Display text; the sync preflight's step 1 is the
+   opposite — no variant branch at all, the Display text passes
+   through as the skip verdict's message
+   (`sync_phase1.rs:575-579`:
+   `skip_verdict(ErrorCode::ProjectUnavailable, &error.to_string(),
+error.io_error())`), landing in the sync run's row via
+   `mark_project_skipped` (`sync_phase1.rs:415-434`). The test
+   comment's claim was false as written.
+2. `TargetPathError` — one production consumer: the sync preflight's
+   refusal table `skip_target_refusal` branches on the variants into
+   the §10 codes (`sync_phase1.rs:763-766`) AND passes the Display
+   text through as the skip verdict's message (`sync_phase1.rs:768`,
+   the same `skip_verdict` seam and run-row landing) — so the
+   Display claim holds but "logs" does not: the text is the
+   user-visible refusal message, making the wording pin
+   load-bearing. The only other `resolve_target_path` consumer
+   discards the error outright (`file_watch.rs:1052-1057`,
+   `Err(_) => fact.root.join(name)`). The claim was partial.
+
+Change (comment-only; line numbers below are the pre-edit sites and
+the HEAD (post-edit) sites, both recorded per D-444's P2 lesson):
+
+- `display_texts_and_the_source_chain_follow_the_contract`'s
+  comment, pre-edit :1940-1943 → HEAD :1940-1947: the branch-and-log
+  claim → the two-consumers statement ("The command layer consumes
+  this type two ways: the availability service's Verdict::probe
+  branches on the variants into its own snake_case reason strings,
+  while the sync preflight's availability step passes the Display
+  text through as its skip verdict's message"), keeping the
+  wording-pin rationale and the source()-chain clause.
+- `the_target_error_contract_follows_the_module_style`'s comment,
+  pre-edit :3886-3890 → HEAD :3890-3897: → "The sync preflight's
+  refusal table (skip_target_refusal) branches on the variants into
+  the §10 codes; the skip verdict's message is the Display text
+  itself, and the io_error() facts, when there are any, ride in the
+  details", keeping the wording-pin rationale and the accessor /
+  source-chain list.
+
+Out of scope, unchanged: the Display strings and their pins (the
+own-root Display family stays T-508's task on this same file — one
+executor per file at a time), every assertion, every other file.
+
+Comment-only diff proof (the falsifiability pin): `git diff main --
+crates/eunomia-fs/src/paths.rs` (main == b76bc71 at this branch's
+base) — 16 insertions / 9 deletions, 25 changed content lines, every
+one beginning `//`; the hunk filter for non-comment lines counts 0.
+No test changes: the assertions are untouched (the reviewer
+verified both bodies byte-identical to the parent); falsifiability
+for a comment-only change is this filter plus the review's
+claim-by-claim re-verification.
+
+CHECKS on the fix tree, all gated on the real exit codes:
+`CARGO_BUILD_JOBS=2 cargo fmt --all -- --check` exit 0;
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` exit 0 (100 doc
+tests: 88 + 12, the D-195 gate); `pnpm format:check` exit 0.
+clippy/nextest/deny are NOT run — the owner's ruling puts
+comment-only .rs sweeps under the md-mode discipline (the diff
+touches no code lines, and the pre-commit hook re-runs fmt).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH
+FIXES — 0×P0, 0×P1, 1×P2, 2×P3; the reviewer re-ran the consumer
+greps at HEAD, confirmed the comment-only filter 0 and the test
+bodies byte-identical to the parent, verified every file:line
+anchor in this entry — all exact except the one below — and
+audited the tests explicitly: "the diff contains no tests"; report
+`.opencode/reviews/t522-r1.md`). Dispositions:
+
+- P2-1 TAKEN — this entry's HEAD anchor for the first comment was
+  off by one (:1940-1948 named a code line; the comment ends at
+  :1947) and is fixed by the same amend.
+- P3-1 TAKEN — this entry's insertion/deletion split said
+  13/12; the numstat truth is 16/9 (the 25-line total and the
+  filter-0 claim were right) — fixed by the same amend, which also
+  names the base as b76bc71 explicitly.
+- P3-2 DECLINED — the TargetPathError comment names its consumer
+  (skip_target_refusal) without claiming exclusivity; adding the
+  error-discarding file_watch caller would blur the one link the
+  comment exists to state (the wording pin is load-bearing THERE).
+  Per D-444's P3-1 posture, the module-side comment stays at shape
+  level for the consumer that consumes the text; the exhaustive
+  inventory lives in this record (item 2 names the file_watch
+  discard).
+
+(T-522, D-455)
