@@ -72799,17 +72799,19 @@ renders the dimmed, `aria-disabled`-announced look with focus kept
 (T-433/D-437; the pose lives in src/components/shell/SyncPanel.vue,
 the `:aria-disabled` binding and the resting-dim comment). Rule 11.
 
-Change (md-only) — old → new, HEAD line numbers:
+Change (md-only) — old → new (the anchors are the parent
+dcea5a9's; HEAD lands the new text at :1731-1733):
 
-- :1731-1732 "watch the button disable during the run" → "watch the
-  button enter its announced resting state (the dimmed,
+- dcea5a9:1731-1732 "watch the button disable during the run" →
+  "watch the button enter its announced resting state (the dimmed,
   `aria-disabled`-announced look — never the native disabled state)
-  during the run"; the step's other halves (the live "k of N" region,
-  then the summary) are untouched.
+  during the run"; the step's other halves (the live "k of N"
+  region, then the summary) are untouched.
 
-Zone sweep (rule 2): grep 'button disable' over the file — exactly
-one hit, the line above (the §10 reference line speaks "the native
-disabled state" and stays as the in-file standard).
+Zone sweep (rule 2): grep 'button disable' over the file — pre-edit:
+exactly one hit (the line above); at HEAD zero, no residual claim
+(the §10 reference line speaks "the native disabled state" and
+stays as the in-file standard).
 
 Verification: the S7 line and §10 step 7 now use one vocabulary
 (the announced resting state, the dimmed `aria-disabled`-announced
@@ -72950,3 +72952,23 @@ land after all six tasks commit).
 
 (The Tests, Mutation, Checks and Review records append below as they
 land — the entry rides the commit and the reviews by amend.)
+
+Review (the window's single round — the six commits f655fb6,
+6949ffb, e1df314, 71a7145, 48cc78b, 269a1bc; reviewer
+opencode-go/deepseek-v4.1-flash, 2026-12-03; report
+.opencode/reviews/t520-535-r1.md): ACCEPT WITH FIXES — 0×P0,
+0×P1, 1×P2, 1×P3; the anchors verified exact, the oracles green,
+the test audit states no tests were added, modified, deleted,
+skipped or weakened (the stage's eight files contain no spec/test
+file; comment-stripped code byte-identical to dcea5a9).
+Dispositions:
+
+- P2-1 TAKEN (the service commit above) — D-460's verbatim claim
+  scoped to the four value-shape sentences; the invalid-JSON arm
+  named as D-273 reading 6's recorded approximation; the sentences'
+  citation moved from reading 8 (the key sweep) to reading 6;
+  mappers.ts's parenthetical scoped the same way.
+- P3-1 TAKEN (the service commit above) — D-459's sweep and anchor
+  statements split into the pre-edit and HEAD states
+  (dcea5a9:1731-1732 → HEAD:1731-1733; one hit pre-edit, zero at
+  HEAD).
