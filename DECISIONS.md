@@ -72789,6 +72789,169 @@ audited the tests explicitly: "the diff contains no tests"; report
 
 (T-522, D-455)
 
+### D-456 — T-518: the UnsyncedChangesDialog's Run button splits its disable hand by the transition's reachability — the live empty-dirty member announces (`aria-disabled` + the resting dim) with the guard as the blocking half, the dead-at-open in-flight member keeps its native `disabled`, and native `disabled` is re-scoped to states no focused control can transition into — 2026-12-03
+
+Problem: D-437's round-1 P3-3 recorded the follow-up this task takes
+now (the owner's decision — before any touch of the dialog): the
+UnsyncedChangesDialog's Run button
+(src/components/sync/UnsyncedChangesDialog.vue:207, :235) binds one
+native `disabled` to a two-member hand —
+`sync.dirtyRows.length === 0 || sync.isRunning`. The in-flight member
+is STRUCTURAL and D-437 reading 5's ruling stands: that state is dead
+AT OPEN (a run cannot start while any dialog stands — §11.3's
+shortcut scope, docs/spec.md:835, names Run sync among the excluded,
+and the panel's own button is behind this modal), so no focused
+control can transition into it. The empty-dirty member is the LIVE
+one: while the dialog stands, the store folds `state://dirty` diffs
+into `dirtyIds`
+(src/stores/sync/store.ts:522-539) and `dirtyRows` re-derives
+(store.ts:323-325), and the dialog's own watch follows that recompute
+(UnsyncedChangesDialog.vue:121-133) — so the last dirty row's clean
+event flips a FOCUSED Run button into the native disabled state, and
+the browser drops the keyboard position to `body`: the exact class
+the D-437 ruling chases, reachable without any run. The boundary
+question (rule 1): D-447 reading 1's axis classified the members by
+STATE — structural stays native, in-flight announces — and this
+member is structural by that axis (the button cannot act on an empty
+set, the row-8-unavailable class) yet its TRANSITION is live under
+focus. Which axis governs?
+
+Readings:
+
+1. **(а) TAKEN — the axis is the transition's reachability under
+   focus, not the member's state class.** Native `disabled` is honest
+   exactly where no focused control can transition into the state,
+   which is two cases: dead-at-open facts (the §11.3 scope — the
+   in-flight member here; D-447 reading 4's `syncInstallLocked`), and
+   flips a user gesture can only drive AFTER moving the focus off the
+   control (ScanDialog's selection-empty arm: toggling a row checkbox
+   takes the focus to the checkbox first, so the flip never lands
+   while the button holds the position). An APP-DRIVEN flip — a store
+   fold, a watch recalc — needs no gesture and can land while the
+   control is focused; those members take the D-437 idiom's announced
+   form (`aria-disabled` + the resting dim) and the handler's guard
+   becomes the blocking half. The empty-dirty member announces; the
+   in-flight member stays native. This is the reading D-437's spirit
+   names: the ruling protects the live TRANSITION under focus, and
+   the transition's liveness — not the arm's label — is what applies
+   it.
+2. **(б) DECLINED — "the arm is structural, the transition rare"
+   leaves the class the ruling family exists for.** The dirty set is
+   live while the dialog stands BY CONSTRUCTION (the component's own
+   watch follows it — the same seam its rows render from), so the
+   flip is ordinary use, not an exotic edge: the user tabs to the
+   button, the world cleans the last row. NFR-019 (P0) targets WCAG
+   2.1 AA and the keyboard position's survival is the requirement;
+   the rarity argument loses to the same means-vs-behavior reading
+   D-437 reading 4 recorded: MAIN-024's acceptance names the BEHAVIOR
+   (the run starts from the dialog), the mock-up's `disabled` in the
+   renderPendingList fact (docs/prototype/app.js:3811 —
+   `ssRunBtn.disabled = names.length === 0`) is the prototype's
+   MEANS, and the announced rest satisfies the acceptance while the
+   focus survives.
+3. **(в) The composite form converges to (а) on this surface —
+   recorded as the same ruling, not a fork.** With exactly one
+   structural member and one live member, "native for the structural,
+   the aria branch for the live" IS (а)'s DOM; the composite's
+   general shape is already the record's — D-447 reading 1's
+   combined-arms split, landed as RecoveryScreen's Restore
+   (src/components/recovery/RecoveryScreen.vue:359-368: the structural
+   member native, the in-flight member announced, one guard on the
+   whole condition). This entry's delta is the axis re-scope in
+   reading 1, which (в)'s formulation presupposes anyway.
+
+Solution: `runDisabled`'s single computed splits — `runEmpty` (the
+live member: `sync.dirtyRows.length === 0`) announces
+(`:aria-disabled="runEmpty || undefined"`, the house's
+absent-at-rest form) and dims (`:class="{ 'btn-resting': runEmpty }"`,
+the T-507 global rest class, src/styles/buttons.css:78 — the visual
+the native disable had); the structural member binds native
+(`:disabled="sync.isRunning"`, the dead-at-open fact — D-437 reading
+5's ruling stands, the member untouched); the click goes through
+`onRunClick`, whose guard drops the activation while EITHER member
+holds (rule 7's whole-region posture — the announcement blocks
+nothing, the guard is the blocking half, the owner's store refusal
+stays the third layer). The header comment and the button's inline
+comment state the two members and their classes (rule 11 — the
+"disabled on an empty dirty set" wordings re-true to the announced
+rest).
+
+Tests (the pins, over the REAL mock IPC where the dialog's battery
+lives): the existing clean-world pin (the spec's empty-state test)
+re-trues to the announced form — the button still shows, still cannot
+start, and now states why (`disabled === false` — the focusability
+fact; `aria-disabled === 'true'`; the `btn-resting` class); the NEW
+live-transition pin: a focused Run button, the bus empties the dirty
+set under it — the property/attribute pins hold with the position
+retained (the focusability oracle is the property pin — HTML bars a
+disabled control from focus and the browser drops the position to
+`body`; the honest platform note rides from T-433: happy-dom keeps a
+focused element focused through a disable, verified by probe, so the
+property/attribute pins are the mutant-killers and the
+`activeElement` half documents the intent), the guard pin lands no
+`run` on the resting button's activation, and the settle pin — a
+dirty row re-admitted — lifts the rest (the attribute and the class)
+and the click emits `run` again. Mutation (rule 4): the native
+disable replanted on the live member
+(`:disabled="runEmpty || sync.isRunning"`) reddens the live
+transition's focusability pins.
+
+**The mutation record** (rule 4; the temp edit, red, byte-identical
+restore): SM1 the native disable replanted on the live member
+(`:disabled="runEmpty || sync.isRunning"` beside the kept
+announcement) → exactly 2 reds — the clean-world resting test's
+focusability oracle and the live-transition test's post-flip
+focusability oracle (the first pin after the flip). The platform note
+held: happy-dom keeps the focused element focused through the
+disable, so the `activeElement` half is not a kill — the property
+oracle is. Restore sha256-verified byte-identical
+(/tmp/opencode/t-518/pristine/, 70f5acb71eb6123a…).
+
+CHECKS on the landed tree, real exit codes: pnpm lint 0 (the 3
+pre-existing vue/require-default-prop warnings in MatrixCell.vue —
+T-433's zone, not this diff); pnpm format:check 0; pnpm typecheck 0;
+pnpm test 0 (102 files / 2844 tests — the base tree's 2843 plus this
+task's one pin). No cargo — the diff touches no Rust file.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 1×P3; the reviewer verified the scope — clean tree, HEAD
+the single task commit, exactly the three task files, no frozen-zone
+file touched — re-ran the checks read-only (all exit 0, 102/2844),
+reproduced SM1 exactly (2 reds at the property focusability oracles,
+byte-identical restore sha256-verified), verified the dead-at-open
+in-flight member against §11.3 and the shortcut gate sources
+(useShortcuts' gated runSync, BaseModal's openCount), audited the
+tests (no skips, no deletions, the property oracle before the weaker
+activeElement half), and passed the rules rule-by-rule; report
+.opencode/reviews/t518-r1.md). DISPOSITION:
+
+- P3-1 TAKEN — the live-transition test's enabled-face comment said
+  "the click starts" above a block that does not click (the start is
+  exercised after the settle); reworded to say so, comment-only.
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash,
+APPROVE — 0×P0, 0×P1, 0×P2, 0×P3; the reviewer verified the scope —
+clean tree, HEAD the single amended commit 15e83eb above dcea5a9,
+exactly the three task files, no frozen-zone file touched — re-ran
+the checks read-only on the final tree (all exit 0, 102/2844),
+reproduced a DIFFERENT mutant (the guard's live half dropped: exactly
+2 reds at the two guard pins, the focusability pins stayed green, the
+byte-identical restore verified), re-verified the dead-at-open fact
+against the shortcut-gate sources (useShortcuts' gated runSync,
+BaseModal's openCount, SyncPanel's mid-run dialog open), audited the
+tests (the real state://dirty seam, the property oracle before the
+weaker activeElement half, no skips/deletions/mirrors), verified the
+round-1 disposition, and passed the rules rule-by-rule; report
+.opencode/reviews/t518-r2.md). No findings.
+
+No third round per the house rule; no open findings. Final state: ONE
+commit (the round-1 fix and both review records folded in by amend;
+round 1 ran at the pre-amend 226450c), the check chain re-run exit 0
+on the final tree (the counts above). The cycle is complete: ONE
+commit, TWO review rounds on two different models, every finding
+dispositioned (round 1: one P3 TAKEN; round 2: none), no open
+findings. (T-518, D-456 — the record is closed.)
+
 ### D-459 — T-520: the S7 smoke step 1 stops telling the Run button to "disable" — the line re-trued to the D-437 announced-resting-state pose its §10 sibling already states — 2026-12-03
 
 Problem: docs/manual-smoke.md's S7 step 1 ("First sync, everything

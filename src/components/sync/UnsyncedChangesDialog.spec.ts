@@ -21,10 +21,13 @@
 //    call of the new command serves one dirty row (the map and the
 //    in-flight set guard), and the path it answers renders verbatim.
 // 2. THE EMPTY STATE (MAIN-026): "Everything is synced." with the
-//    "Run sync" button shown (disabled — the mock-up's
-//    renderPendingList fact, reading 2); the empty state does NOT
-//    flash while the target-file reads are in flight (reading 7 —
-//    the honest-absence posture of D-339 reading 3).
+//    "Run sync" button shown, resting on the empty dirty set — the
+//    LIVE member of its disable hand announces (`aria-disabled` +
+//    the resting dim, the T-518/D-456 reading; the mock-up's
+//    renderPendingList fact held as the announced rest, reading 2);
+//    the empty state does NOT flash while the target-file reads are
+//    in flight (reading 7 — the honest-absence posture of D-339
+//    reading 3).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -375,7 +378,7 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
 // ---------------------------------------------------------------------------
 
 describe('UnsyncedChangesDialog empty state (MAIN-026)', () => {
-  it('shows "Everything is synced." and the Run sync button (disabled) on a clean world', async () => {
+  it('shows "Everything is synced." and the Run sync button resting on the clean world', async () => {
     stageDirty(0)
     const { wrapper } = await mountDialog()
     // The spec literal (MAIN-026's empty state), rendered by the list
@@ -384,12 +387,76 @@ describe('UnsyncedChangesDialog empty state (MAIN-026)', () => {
     expect(empty.text()).toBe('Everything is synced.')
     expect(empty.attributes('hidden')).toBeUndefined()
     expect(wrapper.find('.ss-body').attributes('hidden')).toBeDefined()
-    // The footer button shows (the acceptance's pairing) but stays
-    // disabled on an empty list (reading 2 — the mock-up's
-    // renderPendingList fact).
+    // The footer button shows (the acceptance's pairing) and rests on
+    // the empty dirty set — the LIVE member of the disable hand
+    // announces (the T-518/D-456 reading; the mock-up's
+    // renderPendingList fact held honestly: the button stays
+    // focusable, states why it cannot start, and the guard blocks).
     const runButton = wrapper.find('.modal-actions button[type="button"].btn-primary')
     expect(runButton.exists()).toBe(true)
-    expect((runButton.element as HTMLButtonElement).disabled).toBe(true)
+    expect((runButton.element as HTMLButtonElement).disabled).toBe(false)
+    expect(runButton.attributes('aria-disabled')).toBe('true')
+    expect(runButton.classes('btn-resting')).toBe(true)
+    // The guard: the resting button's activation lands nothing.
+    await runButton.trigger('click')
+    expect(wrapper.emitted('run')).toBeUndefined()
+  })
+
+  it('the empty-dirty flip under the focused Run button keeps the keyboard position (T-518)', async () => {
+    // The D-456 pin (D-437's round-1 P3-3 follow-up): the dirty set
+    // is live while the dialog stands — the store folds state://dirty
+    // and the button's empty member re-derives — so the last dirty
+    // row's clean event flips a FOCUSED Run button into its disable
+    // state. The member announces instead (the live transition never
+    // enters the native disabled state), so the keyboard position
+    // survives. The property pin is the focusability oracle (HTML
+    // bars a disabled control from focus — the browser drops the
+    // focused position to body); the honest platform note rides from
+    // T-433: happy-dom KEEPS a focused element focused through a
+    // disable (verified by probe — the real browser's move-to-body is
+    // NOT simulated here), so the property/attribute pins are what
+    // redden under a disable-restoring mutant and the activeElement
+    // half documents the intent.
+    stageDirty(1)
+    const { wrapper, store } = await mountDialog()
+    const button = wrapper.find('.modal-actions button[type="button"].btn-primary')
+    const el = button.element as HTMLButtonElement
+    const rowId = activeRows()[0].id
+    // The enabled face: focusable, unannounced — the start itself is
+    // exercised after the settle below.
+    el.focus()
+    expect(document.activeElement).toBe(el)
+    expect(el.disabled).toBe(false)
+    expect(button.attributes('aria-disabled')).toBeUndefined()
+    expect(button.classes('btn-resting')).toBe(false)
+
+    // The live transition: the store's watch recalc empties the dirty
+    // set under the focused button.
+    const dirty = makeDirtyBus()
+    store.watchDirty(dirty)
+    dirty.emit({ changes: [{ project_id: rowId, dirty: false }] })
+    await flushPromises()
+
+    // The rest is announced, the control focusable, the position held.
+    expect(el.disabled).toBe(false)
+    expect(button.attributes('aria-disabled')).toBe('true')
+    expect(button.classes('btn-resting')).toBe(true)
+    expect(document.activeElement).toBe(el)
+    // The guard: the resting button's activation lands nothing.
+    await button.trigger('click')
+    expect(wrapper.emitted('run')).toBeUndefined()
+
+    // The settle: a dirty row re-admitted lifts the rest — the same
+    // element, its start available again.
+    dirty.emit({ changes: [{ project_id: rowId, dirty: true }] })
+    await flushPromises()
+    expect(el.disabled).toBe(false)
+    expect(button.attributes('aria-disabled')).toBeUndefined()
+    expect(button.classes('btn-resting')).toBe(false)
+    expect(document.activeElement).toBe(el)
+    await button.trigger('click')
+    expect(wrapper.emitted('run')).toHaveLength(1)
+    store.stopDirtyWatching()
   })
 
   it('the empty state does not flash while the target-file reads are in flight (reading 7)', async () => {

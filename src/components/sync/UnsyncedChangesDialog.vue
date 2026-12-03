@@ -59,11 +59,16 @@ export type UnsyncedChangesResult = 'close'
 // (the run's own preflight re-does everything, so a failed path
 // read never blocks the start).
 //
-// The footer (readings 2–4): the "Run sync" renders always, disabled
-// on an empty dirty set (the mock-up's renderPendingList fact) and
-// while a run is live (MAIN-030's no-second-start). The button does
-// not run here: it emits `run` and the owner closes the window and
-// starts through the panel's exposed `run()` — one entry, one error
+// The footer (readings 2–4): the "Run sync" renders always, and its
+// disable hand splits by the transition's reachability (T-518, the
+// D-456 reading): the empty dirty set is the LIVE member — the
+// store's watch recalc can flip it under the focused button — so it
+// announces (`aria-disabled` + the resting dim) and the handler's
+// guard blocks; the live run is the STRUCTURAL member — dead at open
+// (§11.3's shortcut scope bars Run sync over any dialog) — and keeps
+// its native `disabled` (D-437 reading 5). The button does not run
+// here: it emits `run` and the owner closes the window and starts
+// through the panel's exposed `run()` — one entry, one error
 // surface.
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -199,12 +204,27 @@ const showList = computed(
 )
 
 /**
- * The footer button's gate (the round-1 P1 fix): nothing DIRTY
- * (reading 2 — the dirty set is the fact, not the fetched rows) or a
- * live run (reading 3). A failed path read never blocks the
- * start: the run's own preflight re-does the work.
+ * The Run button's disable hand, split by the transition's
+ * reachability (T-518, the D-456 reading): the empty dirty set is
+ * the LIVE member (the store's watch recalc can flip it under the
+ * focused button — the clean event lands without any gesture), so it
+ * ANNOUNCES instead of natively disabling; the live run is the
+ * STRUCTURAL member (dead at open — §11.3's shortcut scope bars Run
+ * sync over any dialog, so no focused control can transition into
+ * it) and keeps its native `disabled` (D-437 reading 5).
  */
-const runDisabled = computed(() => sync.dirtyRows.length === 0 || sync.isRunning)
+const runEmpty = computed(() => sync.dirtyRows.length === 0)
+
+/**
+ * The Run click's guard (the D-437 idiom's blocking half, rule 7):
+ * the announcement blocks nothing, so the handler drops the
+ * activation while EITHER member of the disable hand holds — the
+ * owner's store refusal (`E_SYNC_RUNNING`) stays the third layer.
+ */
+const onRunClick = (): void => {
+  if (runEmpty.value || sync.isRunning) return
+  emit('run')
+}
 
 /** The close event's raw result mapped onto the typed union. */
 const onClose = (raw: string): void => props.dialog.hide(toResult<UnsyncedChangesResult>(raw))
@@ -229,10 +249,22 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<UnsyncedChange
       <div class="modal-actions">
         <button value="close" class="btn btn-ghost">{{ t('sync.close') }}</button>
         <!-- The convenience start (MAIN-026, readings 2–4): rendered
-             always, disabled on an empty dirty set (the mock-up's
-             renderPendingList fact) and while a run is live
-             (MAIN-030); the emit lands in the panel's ONE entry. -->
-        <button type="button" class="btn btn-primary" :disabled="runDisabled" @click="emit('run')">
+             always; the emit lands in the panel's ONE entry. The
+             disable hand's members (T-518, the D-456 reading): the
+             empty dirty set is the LIVE member — the store's watch
+             recalc can flip it under the focused button — announced
+             (`aria-disabled` + the resting dim, the T-507 class) with
+             the guard in onRunClick blocking; the live run is the
+             STRUCTURAL member — dead at open (§11.3) — and keeps its
+             native `disabled`. -->
+        <button
+          type="button"
+          class="btn btn-primary"
+          :class="{ 'btn-resting': runEmpty }"
+          :disabled="sync.isRunning"
+          :aria-disabled="runEmpty || undefined"
+          @click="onRunClick"
+        >
           {{ t('sync.runSync') }}
         </button>
       </div>
