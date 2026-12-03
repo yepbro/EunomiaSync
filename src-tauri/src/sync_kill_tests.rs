@@ -1423,6 +1423,19 @@ fn a_kill_after_the_temp_file_is_written_before_the_rename_leaves_the_original_i
         "the next sync writes what the crash interrupted"
     );
     assert_marker_shape(&marker_line, "the written target's marker");
+    // The stamp's both halves (§9.4 phase 3 step 2, DB-024): the
+    // writing run's own frozen DB-020 fingerprint lands with the time.
+    let (second_run_id, _, _, _, _) = newest_run_row(&world);
+    assert_stamped(
+        second.started_at.as_str(),
+        stamps(&world, 0).0.as_deref(),
+        "the written project, stamped by the run after the crash",
+    );
+    assert_eq!(
+        stamps(&world, 0).1.as_deref(),
+        frozen_fingerprint(&world, &second_run_id, 0).as_deref(),
+        "phase 3 step 2: the written stamp carries the run's frozen DB-020 fingerprint"
+    );
 }
 
 #[test]
@@ -1713,6 +1726,13 @@ fn a_kill_between_writing_project_1_and_project_2_keeps_project_1s_current_stamp
         started_at.as_str(),
         stamp_1.0.as_deref(),
         "the killed run's stamp on project 1",
+    );
+    // The stamp's hash half (§9.4 phase 3 step 2, DB-024): the killed
+    // run's own frozen DB-020 fingerprint, not a recomputed hash.
+    assert_eq!(
+        stamps(&world, 0).1.as_deref(),
+        frozen_fingerprint(&world, &run_id, 0).as_deref(),
+        "phase 3 step 2: the written stamp carries the run's frozen DB-020 fingerprint"
     );
     assert_ne!(
         stamp_1.0, old_stamps[0].0,
@@ -2193,6 +2213,19 @@ fn a_kill_between_the_write_and_its_stamp_leaves_the_file_whole_the_row_unwritte
         second.started_at.as_str(),
         stamps(&world, 1).0.as_deref(),
         "the written project 2, stamped by the run after the crash",
+    );
+    // The stamps' hash halves (§9.4 phase 4 step 1 / phase 3 step 2,
+    // DB-024): the run's own frozen DB-020 fingerprint per project.
+    let (second_run_id, _, _, _, _) = newest_run_row(&world);
+    assert_eq!(
+        stamps(&world, 0).1.as_deref(),
+        frozen_fingerprint(&world, &second_run_id, 0).as_deref(),
+        "phase 4 step 1: the unchanged stamp carries the run's frozen DB-020 fingerprint"
+    );
+    assert_eq!(
+        stamps(&world, 1).1.as_deref(),
+        frozen_fingerprint(&world, &second_run_id, 1).as_deref(),
+        "phase 3 step 2: the written stamp carries the run's frozen DB-020 fingerprint"
     );
 }
 

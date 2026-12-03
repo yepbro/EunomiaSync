@@ -71075,6 +71075,71 @@ loudly on a rustfmt-visible layout change is the intended fail-loud
 posture (the T-483 idiom); a backward-scanning fallback adds
 machinery against a hypothetical and would loosen the anchor.
 
+### D-448 — T-509: the kill battery's three sibling epilogues pin the stamp's hash half through `frozen_fingerprint` — the `.0`-only posture D-429 parked is closed — 2026-12-03
+
+Problem: D-429's round-2 disposition pinned the sixth row's own
+convergence epilogue to both stamp halves and named the SIBLING
+epilogues' shared `.0`-only posture a follow-up. Across the battery
+the stamps were asserted through their time half alone (or not at
+all), so the regression class "the stamping writes only the
+timestamp, never the hash" (D-429's M3 mutation) would stay green
+everywhere but that one row.
+
+The card's premise vs HEAD (rule 2): the triage named T-F2, T-F3 and
+write-and-stamp as `.0`-only epilogues, but the file at main@7ff65e0
+is coarser — T-F2's epilogue pinned NO project-stamp half (its
+second-sync asserts stop at the file bytes and the debris), T-F3's
+stamp pin is the KILLED run's right-away phase 3 step 2 stamp on
+project 1 (time half only; the test has no convergence epilogue),
+and write-and-stamp's convergence epilogue pinned both projects' time
+halves. Resolution, from the card's acceptance line ("the three
+epilogues pin both halves"): each sibling's stamp block now carries
+the stamp's BOTH halves, the oracle shape verbatim from the sixth
+row —
+`assert_stamped` for the DB-002 instant, then `assert_eq!` of
+`stamps(..).1` against `frozen_fingerprint(..)` of the very run that
+stamped (T-F2 and write-and-stamp: the run after the crash; T-F3:
+the killed run itself — its phase 0 rows carry the frozen DB-020
+fingerprint like any run's). Production untouched: both stamp sites
+already write both cells (phase 3's `record_last_synced` call,
+phase 4's step B) — the pins only make that visible; one comment
+block per epilogue names the halves.
+
+Falsification (rule 4), production mutated throwaway, snapshot
+cp/cmp byte-identical after: (a) phase 3's site handed `""` to
+`record_last_synced` → the battery 3/6 red, exactly the three
+siblings, each at its new pin (`Some("")` vs the run's frozen
+fingerprint); the control — T-F2's hash pin dropped back to
+`.0`-only under the same mutation — went GREEN (the blindness this
+task closes) and red again once the pin returned; (b) phase 4's site
+handed `""` (D-429's M3 again) → the sixth row red on its
+pre-existing pin and write-and-stamp red on the new unchanged-project
+pin, T-F2/T-F3 green (their stamps are phase 3's). Both sites
+restored byte-identical (`cmp` clean); the battery 6/6 green.
+
+CHECKS (synchronous, `CARGO_BUILD_JOBS=2`, exit codes gated):
+`cargo fmt --all -- --check` exit 0; `cargo clippy --workspace
+--all-targets -- -D warnings` exit 0; `cargo nextest run
+--no-fail-fast --test-threads=4` exit 0 (2321); `cargo test --doc
+--workspace` exit 0 (D-195); `cargo deny check` exit 0;
+`pnpm run format:check` exit 0 (this file is prettier-checked).
+
+REVIEW ROUND 1 (`opencode-go/deepseek-v4.1-flash`, report
+`.opencode/reviews/t509-r1.md` — APPROVED; 0xP0, 0xP1, 0xP2, 3xP3).
+The reviewer verified the verbatim shape against the sixth row, the
+oracle's independence (phase 0 writes the frozen cell, neither stamp
+site updates it), the truthful phase attribution, the pure-addition
+scope, and D-448 against base `7ff65e0`; re-ran fmt, the battery
+(6/6), `cargo deny` and prettier on the committed tree. Dispositions:
+P3-1 (bind the oracle to `SyncRunSummary.run_id` instead of the
+`newest_run_row` read) DECLINED — the card mandates the sixth row's
+verbatim shape, and the reviewer's own note calls leaving it
+defensible; P3-2 (reuse T-F3's captured `stamp_1.1` instead of the
+fresh `stamps(..).1` read) DECLINED — same verbatim mandate,
+behaviorally identical; P3-3 (this entry's "one-line comments" and
+"ends with" wording) TAKEN — reworded to "one comment block per
+epilogue" and "each sibling's stamp block now carries".
+
 ### D-449 — T-519: the twin worktree parents get one spelling — every NEW worktree lives under `~/worktrees/EunomiaSync`, the typo parent `~/worktrees/EunomaSync` finishes t-481/t-507/t-509, keeps the halted cifix-46822674092 pending the owner, then dies — 2026-12-03
 
 Sources: the owner's escalation ruling (chat, 2026-12-03) on the
