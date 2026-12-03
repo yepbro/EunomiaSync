@@ -51,6 +51,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use eunomia_core::project_validators::ProjectFieldError;
 use eunomia_fs::scan::CancelToken;
 use eunomia_store::action_log::{Action, EntityType, LogRecord};
 use eunomia_store::projects::{AddedVia, Project};
@@ -1240,6 +1241,24 @@ fn an_unstorable_derived_label_on_one_repository_refuses_the_whole_selection() {
         "the failed field is the derived label, not the name"
     );
     assert_eq!(error["params"]["value"], serde_json::json!("\u{7}REPO"));
+    // T-506's route pin, the scan-commit twin of the manual-add test's:
+    // this route reaches the same derive arm (scan.rs's gate 5 maps
+    // `ProjectFields::derive`'s refusal), so the reason must stay
+    // byte-equal to the core Display here too — with the same limit
+    // as every pass-through pin: a core wording change moves both
+    // sides together; the re-spelling of this arm is what this pin
+    // catches.
+    assert_eq!(
+        error["params"]["reason"],
+        serde_json::json!(
+            ProjectFieldError::LabelControlCharacter {
+                index: 0,
+                character: '\u{7}'
+            }
+            .to_string()
+        ),
+        "{error}"
+    );
     assert_eq!(
         error["params"]["path"],
         serde_json::json!(repos[1].to_string_lossy()),

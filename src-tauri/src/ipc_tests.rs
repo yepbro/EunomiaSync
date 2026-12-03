@@ -213,6 +213,8 @@
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
+use eunomia_core::project_validators::ProjectFieldError;
+
 use crate::data_dirs;
 
 /// Serializes this file's destructive-command tests against each other
@@ -6189,6 +6191,27 @@ fn a_folder_whose_derived_default_label_is_unstorable_is_rejected_naming_the_lab
             "the failed field is the derived label, not the name"
         );
         assert_eq!(error["params"]["value"], serde_json::json!("\u{7}REPO"));
+        // T-506's route pin: the add flow's label arm is the same
+        // pass-through as `project_update`'s (the derive arm hands the
+        // validator Display to `rejected_field` as `source.to_string()`,
+        // commands.rs's `ProjectFields::derive`), so the reason must
+        // stay byte-equal to the core Display — a re-spelling of THIS
+        // arm cannot fork the wording while every other check stays
+        // green (the round-1 review's P2-2 route gap, closed). The
+        // pass-through's limit is the `project_update` pins' own: a
+        // core wording change moves both sides together, so the mock
+        // pin and core's Display pin are the ones that catch it.
+        assert_eq!(
+            error["params"]["reason"],
+            serde_json::json!(
+                ProjectFieldError::LabelControlCharacter {
+                    index: 0,
+                    character: '\u{7}'
+                }
+                .to_string()
+            ),
+            "{error}"
+        );
         assert_eq!(stored_projects(&database).len(), 0);
         assert_eq!(journal_entries(&database).len(), 0);
         // Windows teardown rule: the app's managed `Db` closes first.

@@ -72952,6 +72952,236 @@ commit, TWO review rounds on two different models, every finding
 dispositioned (round 1: one P3 TAKEN; round 2: none), no open
 findings. (T-518, D-456 — the record is closed.)
 
+### D-457 — T-506: the D-358 class-only wordings' cross-layer audit — the color was the only Display⇔command-literal Rust pair; the name/label classes get pass-through pins (wire ⇔ core Display) plus fs-oracle mock pins, and the file-name class pins its command literal ⇔ mock twin — 2026-12-03
+
+Problem: T-486/D-427 closed the byte-equality pin for ONE D-358
+wording (the color refusal: the command literal ⇔ the core Display).
+The card's premise — the remaining class-only formulations (e.g.
+UnknownFileName) carry the same drift risk, "either layer drifting
+its formulation alone" — assumed more Display⇔literal pairs exist.
+The audit (rule 2: grep-inventory of all SIXTEEN class-only wordings
+of D-358's three enums against src-tauri and the frontend, each
+verified at the line) refines that premise:
+
+- TWELVE wordings have ONE production spelling site (test oracles
+  aside — D-427's "test oracles stay"), so no pair exists to pin.
+  The eight `SnapshotError` Displays (snapshot.rs:116-141) ride the
+  wire composed, never re-spelled: `build_snapshot_to_app_error`'s
+  Invalid arm formats the source Display into the diagnostic
+  (src-tauri/src/dirty_recalc.rs:780-783). The four `BackupNameError`
+  Displays (backup_name.rs:250-272) ride the same way through
+  `backup_failed_envelope`'s `{error}` interpolation
+  (src-tauri/src/sync_phase2.rs:996-1000). Core pins its own Display
+  lines (project_validators.rs:1379-1428, snapshot.rs:719-764,
+  backup_name.rs:1526/:1589/:1820/:2022), and no mock twin copies
+  any of them (grep over src/: zero hits) — a single site cannot
+  drift against itself.
+- The color wording's three sites were already pinned (T-486's Rust
+  pair; T-505's fs-oracle mock pin; logging.rs:6039/:6061 are the
+  failure-line test's own fixture and assertion — D-427's "test
+  oracles stay").
+- TWO wordings have exactly TWO spelling sites: the name-empty and
+  label-empty §6.9 classes — the core Display
+  (project_validators.rs:241 and :265) and the webview mock's twins
+  (src/ipc/mock/commands.ts:341 and :359). The real command holds NO
+  literal of its own for them: both refusals hand the Display
+  through (`source.to_string()`, project_update.rs:239 and :245), so
+  the wire text equals the Display by mechanism, and the mock's copy
+  is each class's only second spelling site.
+- UnknownFileName (the card's own example) has NO cross-layer pair
+  in the card's sense: `validate_file_name` has no production caller
+  (grep: only core's own tests), and the command layer re-spells the
+  class with its own sentence — `parse_base_name`'s literal "the
+  file name must be AGENTS.md or CLAUDE.md (spec D-03)"
+  (project_update.rs:436; D-358's recorded posture "parse_base_name
+  never calls the validator"). The class's drift risk therefore
+  lives at the command ⇔ mock seam: the mock twins that command
+  literal (commands.ts:2397), the Rust battery pins the command
+  side's own bytes (project_update_tests.rs:2199-2203), and the mock
+  side had NO oracle — a lone mock drift would leave the DEV/e2e
+  world answering with words the backend never sends, every check
+  green.
+
+The pins (each pair byte-pinned at its real seam, the D-427/T-505
+forms; the diff is test-only — no production line changed):
+
+- RUST, the pass-through pairs (project_update_tests.rs:756 and
+  :809, next to the T-486 color pin at :710):
+  `the_name_refusal_passes_the_validators_class_wording_verbatim`
+  and `the_label_refusal_passes_the_validators_class_wording_
+verbatim` drive `project_update` over the real mock-IPC path (a
+  whitespace-only name; a single-space label) and assert
+  `params["reason"]` byte-equal to `ProjectFieldError::NameEmpty`/
+  `LabelEmpty.to_string()`. These guard the MECHANISM, stated
+  honestly in their comments: both sides derive from the one Display
+  today, so a core wording change moves them together — the pin
+  exists to catch the re-spelling refactor (the color arm's own
+  hard-literal shape, project_update.rs:274) that would fork the
+  wire from the core while every other check stays green. ROUTE
+  coverage (round 1's P2-2, closed by the amend): the same Displays
+  reach the wire through the add/scan flows' derive arms too —
+  `ProjectFields::derive`'s label arm (commands.rs:4084-4086) and
+  `derived_name`'s name arm (commands.rs:4445-4449) are the same
+  pass-throughs, and their existing refusal tests asserted only
+  code/field/value. The two D-079 tests (ipc_tests.rs:6166,
+  scan_tests.rs:1213 — the control-character arm, the only
+  route-reachable derive refusal with a fixture) now assert the
+  reason byte-equal to the `LabelControlCharacter` Display; the
+  class-only arms' derive reach is honestly thin — `LabelEmpty` is
+  unreachable through derive (a name `validate_name` accepted always
+  derives a non-empty label), and `NameEmpty` fires only for the
+  filesystem root (commands.rs:4073's documented edge, unfixtured),
+  so those two stay pinned on the `project_update` route alone.
+- FRONTEND, the fs-oracle pins (src/ipc/mock/commands.spec.ts:97-123
+  and the three tests at :1909/:1933/:1949, next to the T-505 color
+  pin at :1888): `projectFieldDisplay(variant)` reads the `#[error]`
+  literal above NameEmpty/LabelEmpty out of project_validators.rs
+  (the T-483 idiom — strict anchor, loud throw on a missed match),
+  and the two tests drive the mock IPC's projectUpdate asserting
+  `params.reason` byte-equal to that oracle. The file-name class's
+  pin reads `parse_base_name`'s refusal literal out of
+  src-tauri/src/project_update.rs (anchored on the call's own shape,
+  the D-445 strict-anchor posture) and asserts the mock's twin
+  byte-equal to it. Neither sentence is copied into the spec — the
+  oracle is the .rs source, so a wording change in the Rust flows in
+  while a lone mock drift turns the pin red.
+
+The ruling on the mock copies (the card left it to this task): pin
+the three AGREED pairs above; the mock's own text stays untouched —
+D-452's recorded drift of the settings twins (commands.ts:190/:198/
+:227 — the `memberOf`/`extraHintValue` twins' old interpolating
+shape) is the separate INBOX card, and re-formulating mock text is
+not this task's. Follow-ups recorded, NOT pinned here: (a) the five
+templated §6.9 mock twins
+(commands.ts:344/:348/:356/:364/:379 — value-bearing (number)
+sentences, rule-8-legal facts rather than the value-free class this
+card pins; the control-character twin already has its
+concrete-input pin at commands.spec.ts:1869); (b) the PRJ-012
+scheme/position mock twins (commands.ts:2386, :409) — the same
+command⇔mock shape as the file-name pin, but NOT D-358 formulations
+(no core validator Display exists for either vocabulary; they are
+D-204 command-only classes).
+
+Falsification (rule 4), each mutation temp-edited → red run →
+byte-identical restore (git status clean of the mutated file
+afterwards):
+
+- M1: the core NameEmpty Display drops " after trimming" → the
+  FRONTEND name pin reds (vitest exit 1; expected shows the mutated
+  wording, received the mock's unchanged copy). The Rust
+  pass-through pin is honestly unaffected — both its sides move
+  together, its stated limit; the mock pin is the side that catches
+  a core drift.
+- M1b: the command's name arm re-spells (`source.to_string()` →
+  `format!("{} (drifted)", source)`, project_update.rs:239) → the
+  Rust name pin reds (nextest exit 100).
+- M2: the core LabelEmpty Display drops " characters" → the frontend
+  label pin reds (vitest exit 1).
+- M2b: the command's label arm re-spells (project_update.rs:245) →
+  the Rust label pin reds (nextest exit 100).
+- M3: the parse_base_name literal drops " (spec D-03)" → the Rust
+  battery's own reason oracle reds (nextest exit 100) AND the
+  frontend file-name pin reds (vitest exit 1 — the fs-oracle read
+  the mutated literal).
+- M4/M5/M6: the mock twins drop their suffixes (" after trimming" /
+  " visible" / " (spec D-03)", commands.ts:341/:359/:2397) → the
+  three frontend pins red respectively (vitest exit 1 each).
+- M7 (round 1's amend, the route pins' falsification): the derive
+  label arm re-spells (`source.to_string()` → `format!("{} \
+(drifted)", source)`, commands.rs:4086) → BOTH route pins red
+  (ipc_tests and scan_tests, nextest exit 100).
+
+CHECKS on the amended tree, gated on the real exit codes, every
+cargo command run from the REPO ROOT (the workspace root covering
+the benches, the crates and the app — the D-427 convention; the
+app-crate-only subset seen from src-tauri is 1140 of those) with
+CARGO_BUILD_JOBS=2: `cargo fmt --all -- --check` exit 0; `cargo
+clippy --workspace --all-targets -- -D warnings` exit 0; `cargo
+nextest run --no-fail-fast --test-threads=4` exit 0 (2323 run: 2323
+passed, 0 failed); `cargo test --doc --workspace` exit 0 (the
+D-195 gate: 88 + 12); `cargo deny check` exit 0. Frontend (the diff
+touches .ts specs): `pnpm lint` exit 0; `pnpm format:check` exit 0;
+`pnpm typecheck` exit 0; `pnpm test` exit 0 (102 files / 2846
+tests).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES
+— 0×P0, 0×P1, 2×P2, 5×P3; the reviewer re-derived the sixteen-
+wording inventory by repo-wide grep, re-ran the nextest command
+itself (2323 from the root — finding P2-1), re-ran a mutation of
+their own, and audited the new tests; report
+`.opencode/reviews/t506-r1.md`). Dispositions, folded into the
+amend of the same commit:
+
+- P2-1 TAKEN — this record's CHECKS cited the nextest count of the
+  src-tauri cwd (1140 — the app crate alone) for the bare command
+  name; the command from the repo root runs the whole workspace: 2323. The entry now names the cwd (the root, the D-427
+  convention) and the amended tree was re-run from there.
+- P2-2 TAKEN — the record's pass-through claim covered only the
+  `project_update` wire route while the same Displays ride the
+  add/scan flows' derive arms (commands.rs:4084-4086,
+  :4445-4449), whose D-079 tests asserted code/field/value only.
+  The amend pins both routes' reason byte-equal to the
+  `LabelControlCharacter` Display (ipc_tests.rs:6166,
+  scan_tests.rs:1213), records the class-only arms' thin derive
+  reach (LabelEmpty unreachable; NameEmpty the filesystem-root
+  edge), and demonstrates falsification by M7.
+- P3-1 TAKEN — the pass-through pins' comments now state their
+  blindness plainly (a core wording change moves both sides
+  together; the mock pin and core's Display pin catch the core
+  drift); the label twin's comment names the shared limit.
+- P3-2 TAKEN — the settings twins' drift citation moves from the
+  coordinator-note line markers (commands.ts:184/:221) to the
+  interpolating texts themselves (:190/:198/:227, named by their
+  validators).
+- P3-3 TAKEN — "one spelling site" gains the production qualifier
+  (test oracles aside, D-427's posture), and the templated twins
+  are called what they are — value-bearing (number) sentences,
+  rule-8-legal facts — not "not class-only".
+- P3-4 TAKEN — the name pin's comment cited "project_update.rs's
+  `params[\"reason\"]` literal" (a wire field, not a literal); it
+  now cites project_update.rs:274.
+- P3-5 TAKEN — the spec comment's "the full inventory" softens to
+  "the grouped inventory" (the record inventories by group with
+  ranges, not sixteen per-wording rows; the reviewer re-derived it
+  independently, so the claim was generous, not false).
+- Noted, no change: the `parse_base_name` fs-oracle regex's lazy
+  file-wide span is unique-anchored in practice (one candidate) —
+  the strict-anchor posture of D-445 stands.
+
+(T-506, D-457)
+
+REVIEW ROUND 2 (opencode-go/hy4-flash — the model distinct from
+round 1, ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2, 4×P3; the reviewer
+independently re-derived the sixteen-wording inventory (finding
+only the build_snapshot.rs:395 test oracle, correctly classified
+under D-427's "test oracles stay"), re-ran three mutations
+themselves (M1b, M4, M7 — each red, each restored byte-identically,
+git status clean), re-ran the full check chain (nextest 2323 from
+the root, doc 88+12, pnpm test 102 files / 2846 — all exit 0), and
+verified every round-1 fix landed; report
+`.opencode/reviews/t506-r2.md`). Dispositions, folded into the
+final amend of the same commit:
+
+- P3-1 TAKEN — this record cited dirty_recalc.rs:777-780 for the
+  Invalid arm; the arm is :780-783 (the old range landed on the
+  HeadingLevel arm). Citation fixed.
+- P3-2 TAKEN — the label pass-through pin's line had drifted with
+  the round-1 comment edits (:805 → :809). Citation fixed.
+- P3-3 TAKEN — the file-name command side's citation pointed at the
+  value assertion (:2194); the reason literal is asserted at
+  :2199-2203. Citation fixed.
+- P3-4 TAKEN — the two route pins' comments now state the same
+  pass-through limit the `project_update` pins' comments state (a
+  core wording change moves both sides together; the re-spelling is
+  what the pin catches).
+
+The round-2 amend is comment-and-citation-only over the fully
+checked tree (no executable line changed — the D-455 md-mode
+discipline); `cargo fmt --all -- --check` exit 0 and the four
+affected pins re-ran green on the amended tree.
+
+(T-506, D-457)
+
 ### D-458 — T-512: the matrix's assignment cells adopt the served assignment facts — the grid feeds the library store's id-keyed sparse matrix through the token keys, the cell's served id pair rides the fed props (both halves or none), the view derivation widens to the served `AssignmentCell` union, and the smoke's cell-family pendings re-true — 2026-12-03
 
 **The obligation** (the triage commitment, from D-428's follow-up (2) and

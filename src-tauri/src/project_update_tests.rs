@@ -753,6 +753,103 @@ fn the_color_refusal_keeps_the_validators_class_wording_verbatim() {
 }
 
 #[test]
+fn the_name_refusal_passes_the_validators_class_wording_verbatim() {
+    // The D-358 pass-through pin (T-506): the name arm, unlike the
+    // color arm, has no wording of its own — the refusal hands the
+    // validator's Display to `rejected_field` as `source.to_string()`
+    // (src-tauri/src/project_update.rs), so the wire text stays
+    // byte-equal to `ProjectFieldError::NameEmpty`'s `#[error]`
+    // Display only while the pass-through holds. A re-spelling
+    // refactor (the color arm's own hard-literal shape,
+    // project_update.rs:274) would silently fork the wording: core's
+    // Display pin stays green, the webview mock's twin pin
+    // (src/ipc/mock/commands.spec.ts, T-506) stays green, and the
+    // wire says words nobody else says. The pass-through's own limit,
+    // stated plainly: a CORE wording change moves both sides of this
+    // pin together (the wire carries the same Display), so it stays
+    // green — the fs-oracle mock pin and core's own Display pin are
+    // the ones that catch a core drift. The observed side crosses
+    // the real mock-IPC path (params["reason"] on the wire, the
+    // assert's actual operand); the oracle side is the core enum's
+    // Display, so the bytes compared are the ones the webview
+    // receives against the core literal.
+    let (temp, app) = project_update_app();
+    let database = database_of(&app);
+    let repo_path = temp.path().join("repo").display().to_string();
+    let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
+    let webview = main_webview(&app);
+
+    let error = invoke_project_update(
+        &webview,
+        &project.id,
+        serde_json::json!("   "),
+        serde_json::json!("NEWL"),
+        serde_json::json!("teal"),
+        serde_json::json!("new description"),
+    )
+    .expect_err("a whitespace-only name must be refused");
+    let reason = error["params"]["reason"]
+        .as_str()
+        .expect("the E_VALIDATION envelope must carry the reason as a string");
+    assert_eq!(
+        reason,
+        ProjectFieldError::NameEmpty.to_string(),
+        "the layers forked: the name arm's refusal wording \
+         (params[\"reason\"] on the wire) is the validator Display \
+         handed through, and must stay byte-equal to eunomia-core's \
+         ProjectFieldError::NameEmpty Display (the #[error] literal)"
+    );
+
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn the_label_refusal_passes_the_validators_class_wording_verbatim() {
+    // The D-358 pass-through pin (T-506), the label twin of the name
+    // pin above: the refusal rides `source.to_string()` onto the
+    // wire, so `ProjectFieldError::LabelEmpty`'s class wording ("no
+    // visible characters") reaches the webview verbatim only while
+    // the pass-through holds — the name pin's stated limit is this
+    // pin's too (a core wording change moves both sides together;
+    // this pin catches the re-spelling, the mock pin catches the
+    // core drift). A single space is the shortest input that takes
+    // the LabelEmpty arm (1 code point, not visible — the length and
+    // control-character arms never fire).
+    let (temp, app) = project_update_app();
+    let database = database_of(&app);
+    let repo_path = temp.path().join("repo").display().to_string();
+    let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
+    let webview = main_webview(&app);
+
+    let error = invoke_project_update(
+        &webview,
+        &project.id,
+        serde_json::json!("New Name"),
+        serde_json::json!(" "),
+        serde_json::json!("teal"),
+        serde_json::json!("new description"),
+    )
+    .expect_err("an invisible label must be refused");
+    let reason = error["params"]["reason"]
+        .as_str()
+        .expect("the E_VALIDATION envelope must carry the reason as a string");
+    assert_eq!(
+        reason,
+        ProjectFieldError::LabelEmpty.to_string(),
+        "the layers forked: the label arm's refusal wording \
+         (params[\"reason\"] on the wire) is the validator Display \
+         handed through, and must stay byte-equal to eunomia-core's \
+         ProjectFieldError::LabelEmpty Display (the #[error] literal)"
+    );
+
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
 fn a_duplicate_name_is_saved_without_refusal() {
     // D-201 point 2: §6.9's name row — "Duplicates are allowed with a
     // warning" — the warning is the modal's live field validation

@@ -72,6 +72,60 @@ const unknownColorDisplay = (() => {
   return match[1]
 })()
 
+// T-506: the audit over the REMAINING class-only wordings of the
+// D-358 corpus (the grouped inventory with citations lives in
+// DECISIONS.md's T-506 entry, D-457) found two more pairs where the mock
+// re-spells a wording that has a second spelling site, plus one pair
+// of the mock's own command-twin family:
+//
+//   1. the name-empty and label-empty §6.9 twins — the real command
+//      passes the core Display through verbatim (the Rust-side
+//      pass-through pins in src-tauri/src/project_update_tests.rs),
+//      so THIS mock's copy is the class's only second spelling site;
+//      the oracle is the core Display read from the .rs source;
+//   2. the file-name class — the core Display
+//      (`ProjectFieldError::UnknownFileName`) is unwired on the real
+//      side (`parse_base_name` never calls the validator, D-358's
+//      recorded posture), so the class's two production spelling
+//      sites are the src-tauri command literal and this mock's twin
+//      of it; the oracle is that command literal read from the .rs
+//      source.
+//
+// The oracle form is T-505's: the literal is READ from the owning
+// .rs source, never copied into this spec, and a missed match fails
+// the run loudly instead of silently testing a default.
+const projectFieldDisplay = (variant: string): string => {
+  const source = readSource('../../../crates/eunomia-core/src/project_validators.rs')
+  const match = source.match(new RegExp(`#\\[error\\("([^"]+)"\\)\\]\\s*\\n\\s*${variant},`))
+  if (!match) {
+    throw new Error(
+      `project_validators.rs: no #[error] literal found above the ${variant} variant — the class-wording pin has no oracle`,
+    )
+  }
+  return match[1]
+}
+
+const nameEmptyDisplay = projectFieldDisplay('NameEmpty')
+const labelEmptyDisplay = projectFieldDisplay('LabelEmpty')
+
+// The file-name class's sentence is a COMMAND-layer literal, not a
+// core Display: the oracle reads `parse_base_name`'s refusal out of
+// src-tauri's project_update.rs, anchored on the call's own shape
+// (the strict-anchor posture of D-445 — a reflow throws loudly
+// rather than silently testing a default).
+const baseNameRefusalLiteral = (() => {
+  const source = readSource('../../../src-tauri/src/project_update.rs')
+  const match = source.match(
+    /fn parse_base_name[\s\S]*?"base_name",\s*&bounded_echo\(literal\),\s*"([^"]+)"/,
+  )
+  if (!match) {
+    throw new Error(
+      'project_update.rs: no parse_base_name refusal literal found — the file-name pin has no oracle',
+    )
+  }
+  return match[1]
+})()
+
 beforeEach(() => {
   resetMockState(PROFILE)
 })
@@ -1850,6 +1904,68 @@ describe('projectUpdate', () => {
     expect(rejection?.code).toBe('E_VALIDATION')
     expect(rejection?.params?.field).toBe('color')
     expect(rejection?.params?.reason).toBe(unknownColorDisplay)
+  })
+
+  it('keeps the name-empty refusal at the core Display wording (T-506)', async () => {
+    // The mock's §6.9 name twin re-spells the core Display (the real
+    // command hands the Display through verbatim, so this copy is the
+    // class's only second spelling site): a drift here would make the
+    // DEV/e2e world answer with words the backend never sends, every
+    // check green. The oracle is the core Display read from the .rs
+    // source (nameEmptyDisplay above) — never a copy in this spec —
+    // and the Rust-side pass-through pin
+    // (the_name_refusal_passes_the_validators_class_wording_verbatim,
+    // src-tauri/src/project_update_tests.rs) holds the wire to the
+    // same Display, so the wording is pinned across all three sites:
+    // core Display, wire reason, mock copy.
+    const row = activeRow()
+    const rejection = await commands
+      .projectUpdate(row.id, '   ', null, null, null, null, null, null, null)
+      .then(
+        () => undefined,
+        (error: AppErrorWire) => error,
+      )
+    expect(rejection?.code).toBe('E_VALIDATION')
+    expect(rejection?.params?.field).toBe('name')
+    expect(rejection?.params?.reason).toBe(nameEmptyDisplay)
+  })
+
+  it('keeps the label-empty refusal at the core Display wording (T-506)', async () => {
+    // The label twin of the name-empty pin above: a single space is
+    // the shortest input taking the LabelEmpty arm (1 code point, not
+    // visible — the length and control-character arms never fire).
+    const row = activeRow()
+    const rejection = await commands
+      .projectUpdate(row.id, null, ' ', null, null, null, null, null, null)
+      .then(
+        () => undefined,
+        (error: AppErrorWire) => error,
+      )
+    expect(rejection?.code).toBe('E_VALIDATION')
+    expect(rejection?.params?.field).toBe('label')
+    expect(rejection?.params?.reason).toBe(labelEmptyDisplay)
+  })
+
+  it('keeps the file-name refusal at the command literal wording (T-506)', async () => {
+    // The file-name class's own sentence — the card's UnknownFileName
+    // example. The core Display never reaches the wire (`parse_base_name`
+    // re-spells the class in the command layer, D-358's recorded
+    // posture), so the class's two production spelling sites are the
+    // src-tauri command literal (pinned by the Rust battery's own
+    // reason oracle) and THIS mock's twin of it. The oracle here is
+    // the command literal read from project_update.rs
+    // (baseNameRefusalLiteral above) — never a copy in this spec —
+    // so neither side can drift alone.
+    const row = activeRow()
+    const rejection = await commands
+      .projectUpdate(row.id, null, null, null, null, null, 'GEMINI.md', null, null)
+      .then(
+        () => undefined,
+        (error: AppErrorWire) => error,
+      )
+    expect(rejection?.code).toBe('E_VALIDATION')
+    expect(rejection?.params?.field).toBe('base_name')
+    expect(rejection?.params?.reason).toBe(baseNameRefusalLiteral)
   })
 
   it('treats U+FEFF as the visible character Rust treats it as (round 2 P3-2)', async () => {
