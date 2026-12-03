@@ -73729,3 +73729,169 @@ Dispositions:
   statements split into the pre-edit and HEAD states
   (dcea5a9:1731-1732 → HEAD:1731-1733; one hit pre-edit, zero at
   HEAD).
+
+### D-465 — CI 47171159815: the smoke spec's filter pin still rode the seed world T-511 retired — the cold-start select re-trues to set S's served active columns; the matrix-grid comment's seed-column claim re-trues with it; and the region spec's restore fold joins the settleEye drain class (crypto.subtle.digest vs flushPromises) — 2026-12-03
+
+**Sources.** CI run 47171159815 (the linearized-main push of ae8614c,
+plus T-512/T-506 landing on top — the fix branch base 044addb): two
+independent reds in an otherwise green run, neither reproduced by the
+unit chain. (1) The e2e half: `e2e/smoke.spec.ts:55` "the shell
+renders its seed content beside the live sync panel (mock cold
+start)" — `select.filter option` expected 9, received 3. (2) The
+test-matrix half (ubuntu-latest only, 2843/2844 green): the D-421
+flake class below. This entry is the CI incident record (the
+D-413/D-415 precedent shape); the fix is the service commit on
+branch `cifix-47171159815` — post-merge breakage, the source task is
+T-511 (D-453).
+
+**Diagnosis (1) — the e2e red.** T-511 (dcea5a9) flipped the
+toolbar/grid feed from the DEV seed to the projects store's served
+`ProjectColumn`s (App.vue's `projects` computed; D-453's ruling) —
+but its check chain ran `pnpm test`, not `pnpm e2e`, and the smoke
+spec's cold-start pin still described the pre-T-511 split world: the
+filter was pinned to "All projects" + the seed's 8 projects (count 9) with a name probe for the seed's own 'EunomiaSync' project. The
+served world the select actually renders (verified against the
+working tree, then generated and dumped through
+`generateFixtures(FIXTURE_PROFILE_S)` — the same module the mock
+serves): set S carries 3 projects, 1 archived, so `projects_list`
+(active only, the store's load) answers 2 columns — "parser-core 0"
+and "sync-engine 1" — and the cold-start select is "All projects"
+plus those two, 3 options. The CI failure's "received 3" IS the
+served count; the pin's 9 was the seed's ghost. No 'EunomiaSync'
+project exists in the served set — the name probe had to move to a
+served name.
+
+**The fix (the smoke spec re-true).** The test's world comment
+re-trues to the post-T-511 reality (the filter rides the store's
+served columns; the archived third project stays behind the include
+flag; the sync panel's cold-start facts keep their D-339 reading 3 —
+they never were seed-fed); the title drops the dead "seed content"
+half for "served columns" (the name is part of the pin); the count
+pin becomes 3; the name probe asserts BOTH served names
+("parser-core 0", "sync-engine 1" — the count plus the two names pin
+the whole option set). The guards behind the literals are three,
+each its own: App.spec's served battery pins the option/name mapping
+dynamically (the option texts equal `served.map(row => row.name)` —
+a mirror of the same generator, not the literals); generator.spec
+pins the generator's determinism (two calls deep-equal), not the
+strings; ONLY this e2e probe pins the literal names against the
+served world (round-1 P3's precision: the battery-mirror alone
+would stay green if the RNG or NAME_WORDS moved). The panel asserts
+(sync-counter zero form, badge 0, no .sync-last slot) stay
+byte-identical — they pin the mock cold start, which T-511 did not
+touch, and the neighboring MAIN-027 and T-480 tests (green in the
+same CI run) pin the same facts on their own pages. One adjacent doc
+lie re-trued with it (rule 11): matrix-grid.spec's world comment
+still claimed "the columns are the dev seed's 8 in both worlds" —
+T-511's re-true missed this file; the comment now states the served
+active set (2 under S, 45 under M — §12.2's 50 less the 5 archived)
+and drops the stale seed-era pixel figures; the spec's assertions
+were never column-count-sensitive, which is why it stayed green.
+
+**Diagnosis (2) — the ubuntu-latest flake.**
+`src/components/matrix/MatrixRegionError.spec.ts:514` "a successful
+restore clears the standing refusal" reddened once
+(`expected 'hidden' to be 'active'` at the final byId state pin)
+while the same leg's ubuntu-24.04 twin, the full local runs and the
+isolated runs stayed green. The mechanism, verified in the worktree:
+the second eye click's restore send is fire-and-forget through the
+component; its success arm journals a revision, and the mock's
+`recordMockRevision` awaits `mockSnapshotHash` →
+`crypto.subtle.digest` — a REAL external task (threadpool) whose
+completion can land after many event-loop turns. VTU's
+`flushPromises` is ONE `setImmediate` turn (node_modules read:
+vue-test-utils.cjs.js `scheduler = setImmediate`), so the store's
+fold of the answered row races the drain: under CI load the digest
+can still be in flight when the assertions read the tree — the row
+reads 'hidden' while writeError (cleared at the send's start, before
+any await) and the alert's unmount already hold. The refusal arms
+carry no such race: `rejectWith` is a plain rejected promise
+(microtask-settled). This is the exact class the house already ruled
+and fixed once: T-182's round-1 P2-1 (D-334) — "the eye-send drain
+was turn-counted … the mock's revision record awaits
+crypto.subtle.digest — the external task could land after fifty
+cheap turns under load" — whose fix, `settleEye` in
+MatrixTreeRows.spec, this spec's author did not carry over: T-434
+landed three days after the fix, written to the pre-fix idiom.
+
+**The fix (the drain, the settleEye precedent verbatim in shape).**
+The second click's wait becomes a wall-clock poll
+(`vi.waitFor`, 1000 ms bound, 10 ms interval — the settleEye
+parameters) that drains the send's fold before the settled-state
+pins; the assertions themselves stay byte-identical (rule 4 — no
+weakening: a broken send trips the drain bound and reddens).
+Mutation-verified: reverting the mock's state flip
+(`row.state = 'active'` → 'hidden' in instructionRestore) reddens
+exactly the drain ("the eye send did not settle within the drain
+bound"); restored byte-identical. The first click (the refusal arm)
+keeps `flushPromises` — its envelope settles in microtasks.
+
+**The D-421 relationship.** The owner's ruling (no config change;
+a standard-load flake is rerun once) stands — this fix is not a
+config change but the per-test application of the already-reviewed
+T-182 fix idiom to the one spec that missed it; the evidence below
+is the flake record the ruling's rerun-once policy would otherwise
+consume forever. Reproduction series (the worktree, BEFORE the fix):
+5 isolated runs of the spec green (10/10 each); the full unit suite
+green twice (see Checks); the failure itself was never reproduced
+locally — the one red is the CI leg's, consistent with a load-window
+race (the runner was executing 2844 tests; the same leg re-ran green
+is the next run's fact, verifiable in the follow-up green CI run of
+this branch).
+
+**Follow-ups.** (1) The next e2e-suite task should consider running
+`pnpm e2e` in T-chains that touch the shell's data surfaces — T-511's
+missed chain is this incident's root cause; the check-chain list in
+AGENTS-style briefs names e2e explicitly for shell-touching cards
+now. (2) The eye-send drain idiom could be lifted to a shared test
+helper if a third spec joins the class — two local twins
+(MatrixTreeRows.settleEye, MatrixRegionError.settleEyeSend) are
+acceptable duplication today.
+
+**Checks (exit codes, the worktree at the service commit):**
+`pnpm lint` 0 (the 3 pre-existing vue/require-default-prop warnings
+— present on the base, none introduced); `pnpm format:check` 0 (the
+D-465 entry itself prettier-collapsed once — the only formatting the
+fix touched); `pnpm typecheck` 0; `pnpm test` 0 twice (102 files /
+2864 tests — both runs green, the flake-protocol pair); `pnpm e2e` 0
+twice — 7/7 (11.1 s, 13.7 s), the re-trued cold-start pin green on
+both. The e2e oracle note: two earlier full runs on this heavily
+loaded machine (sibling worktrees compiling Rust, load 13–14) went
+red on a load-collapse signature unrelated to the fix (the 1420
+vite server dying mid-run → ERR_CONNECTION_REFUSED on the tail
+tests; the store loads outlasting the 5 s expects on the head ones)
+— the same tree greens 7/7 the moment the load spike passes, and the
+CI red this entry fixes (count 9 vs 3) reproduces only as the
+pre-fix pin, never as the load signature.
+
+**Mutation record (rule 4).** M1: the mock's restore state flip
+reverted (`row.state = 'active'` → 'hidden' in `instructionRestore`)
+— the drain reddens exactly ("the eye send did not settle within the
+drain bound"); restored byte-identical (`git checkout --`, the tree
+clean at the commit). M2 for the e2e pin: the count/name pins are
+the spec's own form — the pre-fix red (CI 47171159815: expected 9,
+received 3) is the mutation's own record; a name-twin regression
+(dropping the served feed) reddens the count pin at 1 (the
+load-collapse runs showed exactly that number for a store that never
+answered — the pin sees it).
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash) — APPROVE; 0×P0,
+0×P1, 0×P2, 1×P3 (report
+`.opencode/reviews/cifix47171159815-r1.md`).** The reviewer verified
+the served cold-start set against the source chain (the profile, the
+mock filter, the store load, the App feed, the toolbar rendering —
+and regenerated the world independently), confirmed the drain's
+shape/bound against the settleEye precedent and the
+assertions' byte-identity against the base, and re-ran the whole
+chain read-only with real exit codes: lint 0, format:check 0,
+typecheck 0, `pnpm test` 0 (102/2864), `pnpm e2e` 0 (7/7, 17.3 s,
+the re-trued pin green). Discipline verified: one commit above
+044addb, clean tree, not pushed, D-465 the issued number (peek 466).
+Dispositions — P3 TAKEN (amended into this entry): the entry's
+"already pinned in App.spec's served battery" overstated the unit
+pin — App.spec asserts the option texts against
+`served.map(row => row.name)` (a dynamic mirror), generator.spec
+pins determinism, and only this e2e probe pins the literal names;
+the parenthetical now states the three guards each its own. No code
+change — the amend touches this record alone; the suites are
+unaffected (an md-only diff, prettier re-checked).

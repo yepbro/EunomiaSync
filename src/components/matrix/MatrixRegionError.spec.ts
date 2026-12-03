@@ -211,6 +211,30 @@ const measureGrid = async (wrapper: VueWrapper): Promise<void> => {
   await nextTick()
 }
 
+/** Drain a SUCCESSFUL eye send to ground — a REAL-TIME poll (the
+ *  T-182/D-334 round-1 P2-1 precedent, settleEye in
+ *  MatrixTreeRows.spec): VTU's flushPromises is one setImmediate
+ *  turn, while the mock's revision record awaits `crypto.subtle.digest`
+ *  (an external task) that can land after many cheap turns under
+ *  load — the CI 47171159815 ubuntu-latest flake on this test's
+ *  restore fold. vi.waitFor polls in wall-clock time, so the digest
+ *  always has its window; a send that never lands trips the bound
+ *  and reddens here, keeping the drain falsifiable. The REFUSAL arm
+ *  needs no drain: `rejectWith` is a plain rejected promise, and
+ *  flushPromises covers it deterministically. */
+async function settleEyeSend(predicate: () => boolean): Promise<void> {
+  try {
+    await vi.waitFor(
+      () => {
+        expect(predicate()).toBe(true)
+      },
+      { timeout: 1000, interval: 10 },
+    )
+  } catch {
+    throw new Error('the eye send did not settle within the drain bound')
+  }
+}
+
 const bodyRow = (wrapper: VueWrapper, name: string): HTMLElement => {
   const row = wrapper
     .findAll('.grid-body [role="row"]')
@@ -502,9 +526,15 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     expect(store.writeError?.code).toBe('E_VALIDATION')
 
     // The SECOND row's restore succeeds: its attempt cleared the
-    // standing envelope at its start, the alert unmounts.
+    // standing envelope at its start, the alert unmounts. The send
+    // drains through the wall-clock poll (settleEyeSend) — the
+    // success arm's revision record rides `crypto.subtle.digest`, an
+    // external task one flushPromises turn cannot cover under load.
     await eyeButtons[1]!.trigger('click')
-    await flushPromises()
+    await settleEyeSend(() => {
+      const row = store.byId.get(okRow.id ?? '')
+      return row?.kind === 'instruction' && (row as { state?: string }).state === 'active'
+    })
     await nextTick()
     expect(store.writeError).toBeNull()
     expect(wrapper.find('.app-error').exists()).toBe(false)

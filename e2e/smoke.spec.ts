@@ -37,11 +37,15 @@ test('app shell renders', async ({ page }) => {
   await expect(page.locator('footer.syncbar')).toBeVisible()
 })
 
-// The split reality since T-199 (D-339): the shell's MATRIX data
-// surface still renders on the DEV seed (src/dev/seed) — the project
-// filter carries the seed's tracked projects until the real-data
-// conversion wires `projects_list` in (App.vue's skeleton note). The
-// sync panel is NOT seed-fed anymore: it reads the sync store over
+// The served reality since T-511 (D-453): the shell's MATRIX data
+// surface rides the projects store's served `ProjectColumn`s — the
+// mock's `projects_list` answers set S's ACTIVE columns, so the
+// project filter carries the served world's two ("parser-core 0" and
+// "sync-engine 1"; the third fixture project, "mobile-app 2", is
+// ARCHIVED and stays behind the include flag — the store loads the
+// active columns only). No seed name reaches the select: "EunomiaSync"
+// was the DEV seed's project and left the shell with the seed import.
+// The sync panel is NOT seed-fed anymore: it reads the sync store over
 // the mocked IPC, and the mock's fresh world (set S — pinned by
 // playwright.config's webServer env, so an ambient VITE_IPC_FIXTURES
 // cannot move the pins' world; a locally reused dev server keeps the
@@ -52,13 +56,14 @@ test('app shell renders', async ({ page }) => {
 // world (D-339 reading 3): the counter pill's zero form with the raw
 // badge, and NO stamp slot at all — a stamp before the first success
 // would claim a run that never happened.
-test('the shell renders its seed content beside the live sync panel (mock cold start)', async ({
+test('the shell renders its served columns beside the live sync panel (mock cold start)', async ({
   page,
 }) => {
   await page.goto('/')
   const options = page.locator('select.filter option')
-  await expect(options).toHaveCount(9) // "All projects" + the seed's 8
-  await expect(options.filter({ hasText: 'EunomiaSync' }).first()).toBeAttached()
+  await expect(options).toHaveCount(3) // "All projects" + set S's two active columns
+  await expect(options.filter({ hasText: 'parser-core 0' }).first()).toBeAttached()
+  await expect(options.filter({ hasText: 'sync-engine 1' }).first()).toBeAttached()
   // The counter FIRST: the pill renders only once the store's load
   // has settled, so this wait is what makes the stamp-absence pin
   // below mean the honest cold start, not the pre-load skeleton.

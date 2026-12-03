@@ -20,9 +20,10 @@ import { expect, test, type Page } from '@playwright/test'
 // (200 instructions + 20 headings), 15 instructions hidden — 205
 // visible rows, 5740 px of spacer against the ~695 px window — the
 // DEV seed's 33 rows held the same role pre-T-444. The columns are
-// the dev seed's 8 in both worlds (T-444 adopted the rows, not the
-// columns), and both worlds' content widths overflow the 1280
-// viewport (1540 px under S, 3049 px under M), which is what the
+// the served ACTIVE set since T-511 (D-453) — two under S, 45 under
+// M (§12.2's 50 less the 5 archived behind the include flag) — so
+// the M world's content width overflows the 1280 viewport by a wider
+// margin than the seed's 8 columns ever did, which is what the
 // corner assertion below needs.
 //
 // The assertions ride the scroll mechanics, not the data volume: M
