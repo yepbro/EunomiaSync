@@ -131,6 +131,7 @@ export function useAnyDialogOpen(): Readonly<Ref<boolean>> {
 import { onBeforeUnmount, onMounted, useSlots, useTemplateRef, watch } from 'vue'
 import type { AppErrorWire } from '../../ipc'
 import AppErrorAlert from '../AppErrorAlert.vue'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const open = defineModel<boolean>('open', { default: false })
 
@@ -313,10 +314,12 @@ const onDialogCancel = (event: Event): void => {
   const verdict = guard()
   if (verdict instanceof Promise) {
     event.preventDefault()
-    void verdict.then((allowed) => {
-      const el = dialog.value
-      if (allowed && el !== null && el.open) el.close()
-    })
+    fireAndForget(
+      verdict.then((allowed) => {
+        const el = dialog.value
+        if (allowed && el !== null && el.open) el.close()
+      }),
+    )
     return
   }
   if (!verdict) event.preventDefault()

@@ -53,6 +53,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRef, useTempla
 import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
 import { placeFloating, useDismiss, type Anchor, type VariantEntry } from './floating'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The row's variants, the main variant first (MAIN-032). */
@@ -151,32 +152,34 @@ onMounted(() => {
   )
   if (targets.length === 0) return
   const run = ++cycle
-  void Promise.allSettled(
-    targets.map(async (entry) => {
-      const id = entry.variantId
-      try {
-        const answer = await ipc.commands.variantGet(id)
-        if (run !== cycle) return
-        fetched.value = new Map(fetched.value).set(id, {
-          ok: true,
-          text: answer.content,
-          isEmpty: answer.is_empty,
-        })
-      } catch (reason) {
-        // Both arms gate on the token; the diagnostic stays loud and
-        // carries the row id only (an identifier, not stored text —
-        // house rule 8).
-        console.error(`variant_get failed for the popover's entry ${id}`, reason)
-        if (run !== cycle) return
-        fetched.value = new Map(fetched.value).set(id, { ok: false })
-      }
+  fireAndForget(
+    Promise.allSettled(
+      targets.map(async (entry) => {
+        const id = entry.variantId
+        try {
+          const answer = await ipc.commands.variantGet(id)
+          if (run !== cycle) return
+          fetched.value = new Map(fetched.value).set(id, {
+            ok: true,
+            text: answer.content,
+            isEmpty: answer.is_empty,
+          })
+        } catch (reason) {
+          // Both arms gate on the token; the diagnostic stays loud and
+          // carries the row id only (an identifier, not stored text —
+          // house rule 8).
+          console.error(`variant_get failed for the popover's entry ${id}`, reason)
+          if (run !== cycle) return
+          fetched.value = new Map(fetched.value).set(id, { ok: false })
+        }
+      }),
+    ).then(() => {
+      if (run !== cycle) return
+      // The settle tick: the position computed re-evaluates once the
+      // box has grown to its content (reading 3's re-clamp).
+      settleTick.value += 1
     }),
-  ).then(() => {
-    if (run !== cycle) return
-    // The settle tick: the position computed re-evaluates once the
-    // box has grown to its content (reading 3's re-clamp).
-    settleTick.value += 1
-  })
+  )
 })
 
 onBeforeUnmount(() => {

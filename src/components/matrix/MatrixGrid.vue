@@ -192,6 +192,7 @@ import type { MatrixRegionError } from './region-error'
 import { matrixActionsKey } from '../../stores/matrix/actions'
 import { injectMatrixUi, projectToken, selectionToken } from '../../stores/matrix/ui'
 import { useDialog } from '../ui/useDialog'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The tracked projects: one pinned-width column each — the served
@@ -853,7 +854,7 @@ const onGridFocusin = (event: FocusEvent): void => {
     // The region takeover: keyboard focus forwards to the roving
     // cell; pointer focus does not steal (the demo's guard).
     if (Date.now() - pointerDownAt < 150) return
-    void landFocusOnCell()
+    fireAndForget(landFocusOnCell())
     return
   }
   const cellEl = target.closest('.c-cell')
@@ -980,7 +981,7 @@ watch(
   [focusedCell, rowsWindow, colWindow],
   () => {
     if (focusedCell.value === null) return
-    void landFocusOnCell()
+    fireAndForget(landFocusOnCell())
   },
   { flush: 'post' },
 )
@@ -1087,14 +1088,16 @@ const dragRefusal = ref<AppErrorWire | null>(null)
  *  shows a refusal envelope through the alert. */
 const onRowDrop = (draggedId: string, site: RowDropSite): void => {
   dragRefusal.value = null
-  void dispatchRowDrop(
-    props.rows,
-    matrixActions,
-    (error) => {
-      dragRefusal.value = error
-    },
-    draggedId,
-    site,
+  fireAndForget(
+    dispatchRowDrop(
+      props.rows,
+      matrixActions,
+      (error) => {
+        dragRefusal.value = error
+      },
+      draggedId,
+      site,
+    ),
   )
 }
 
@@ -1170,22 +1173,24 @@ const onRowMoveRequest = (row: MatrixRow, direction: RowKeyboardDirection): void
   if (keyboardMoveInFlight) return
   keyboardMoveInFlight = true
   dragRefusal.value = null
-  void dispatchRowKeyboardMove(
-    props.rows,
-    visibleRows.value,
-    matrixActions,
-    (error) => {
-      dragRefusal.value = error
-    },
-    row,
-    direction,
+  fireAndForget(
+    dispatchRowKeyboardMove(
+      props.rows,
+      visibleRows.value,
+      matrixActions,
+      (error) => {
+        dragRefusal.value = error
+      },
+      row,
+      direction,
+    )
+      .then(async (moved) => {
+        if (moved) await settleMove(row, direction)
+      })
+      .finally(() => {
+        keyboardMoveInFlight = false
+      }),
   )
-    .then(async (moved) => {
-      if (moved) await settleMove(row, direction)
-    })
-    .finally(() => {
-      keyboardMoveInFlight = false
-    })
 }
 
 /**

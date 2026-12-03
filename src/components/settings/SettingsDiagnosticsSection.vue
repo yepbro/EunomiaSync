@@ -90,6 +90,7 @@ import {
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import AppErrorAlert from '../AppErrorAlert.vue'
+import { fireAndForget } from '../../lib/fire-and-forget'
 import {
   entityLabelKey,
   invariantLabelKey,
@@ -129,7 +130,7 @@ async function runCheck(): Promise<void> {
     ran.value = true
     // New error.reported entries may have landed; the records re-read
     // keeps the two facts of one section consistent (reading 2).
-    void loadRecords()
+    fireAndForget(loadRecords())
   } catch (caught: unknown) {
     checkError.value = asAppErrorWire(caught)
   } finally {
@@ -250,7 +251,7 @@ async function loadRecords(): Promise<void> {
 }
 
 onMounted(() => {
-  void loadRecords()
+  fireAndForget(loadRecords())
   // The archived half of the names snapshot (T-470/D-422 reading 1):
   // the store's archived list has no startup warmer (D-396's
   // one-fetch-per-opening posture), so the section's own mount read
@@ -259,7 +260,7 @@ onMounted(() => {
   // never rejects (the store settles every path internally); a
   // refusal keeps the last good list and the raw-id degradation
   // stands, honestly.
-  void projectsStore.loadArchived()
+  fireAndForget(projectsStore.loadArchived())
 })
 
 /** The closed result vocabulary and its chip keys (the activity

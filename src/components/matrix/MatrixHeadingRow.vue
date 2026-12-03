@@ -90,6 +90,7 @@ import { collapseToken, headingLevel, type MatrixHeadingTree } from './tree'
 import { injectMatrixActions } from '../../stores/matrix/actions'
 import { injectMatrixUi } from '../../stores/matrix/ui'
 import { useDialog } from '../ui/useDialog'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The heading row: the tree facts (name, depth, the optional
@@ -321,25 +322,25 @@ function onRenameClick(): void {
 function onPromoteClick(): void {
   const id = props.heading.id
   if (id === undefined || headingActions === undefined) return
-  void headingActions.heading.changeLevel(id, level.value - 1)
+  fireAndForget(headingActions.heading.changeLevel(id, level.value - 1))
 }
 
 function onDemoteClick(): void {
   const id = props.heading.id
   if (id === undefined || headingActions === undefined) return
-  void headingActions.heading.changeLevel(id, level.value + 1)
+  fireAndForget(headingActions.heading.changeLevel(id, level.value + 1))
 }
 
 function onBranchPromoteClick(): void {
   const id = props.heading.id
   if (id === undefined || headingActions === undefined) return
-  void headingActions.heading.shiftBranch(id, -1)
+  fireAndForget(headingActions.heading.shiftBranch(id, -1))
 }
 
 function onBranchDemoteClick(): void {
   const id = props.heading.id
   if (id === undefined || headingActions === undefined) return
-  void headingActions.heading.shiftBranch(id, 1)
+  fireAndForget(headingActions.heading.shiftBranch(id, 1))
 }
 
 /**
@@ -375,7 +376,7 @@ watch(
     const id = pendingDeleteId
     pendingDeleteId = null
     if (id === null || deleteAsk.result !== 'delete' || headingActions === undefined) return
-    void headingActions.heading.deleteHeading(id)
+    fireAndForget(headingActions.heading.deleteHeading(id))
   },
 )
 

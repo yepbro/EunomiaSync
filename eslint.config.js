@@ -30,10 +30,16 @@ const testOnlyModules = ['mount-app', 'warn-filter']
 // the dynamic `import()` spellings get their own no-restricted-syntax
 // selector built from the same list (the T-510 round-1 review P2: a
 // dynamic import of a TEST-ONLY module passed the static gate
-// silently). The pattern tolerates a Vite query suffix (?raw et al);
-// computed specifiers (import(variable)) are not statically gateable
-// and stay outside the gate's reach.
-const testOnlyDynamicImportSelector = `ImportExpression[source.value=/^(?:\\.{1,2}\\/|@\\/).*(?:\\/|^)(?:${testOnlyModules.join('|')})(?:\\.ts)?(?:\\?.*)?$/]`
+// silently). The pattern matches the module's basename preceded by a
+// slash or at the specifier's start, tolerating a Vite query suffix
+// (?raw et al). The T-514 probe found the earlier `.*(?:\/|^)` shape
+// blind to one-dot spellings (`../mount-app`, `./mount-app`): the
+// mid-pattern `^` only matches at index 0, so the shape demanded a
+// slash BETWEEN the leading dots and the basename — the `^(?:.*\/)?`
+// form matches the basename after any path or bare. Computed
+// specifiers (import(variable)) are not statically gateable and stay
+// outside the gate's reach.
+const testOnlyDynamicImportSelector = `ImportExpression[source.value=/^(?:.*\\/)?(?:${testOnlyModules.join('|')})(?:\\.ts)?(?:\\?.*)?$/]`
 
 export default tseslint.config(
   {
@@ -143,6 +149,62 @@ export default tseslint.config(
       ],
       'no-restricted-syntax': [
         'error',
+        {
+          selector: testOnlyDynamicImportSelector,
+          message:
+            'dynamic import() of a TEST-ONLY module is likewise banned: production code (src/** outside *.spec.ts and test setups) must not load it at runtime; see the module header and the eslint.config.js TEST-ONLY gate (D-450, T-510).',
+        },
+      ],
+    },
+  },
+  {
+    // T-514 (D-464): the .vue layer joins the D-435 fire-and-forget
+    // seam — a call-form `void promise(...)` discard in a production
+    // .vue file is a lint error. The bare discard sent a contract-bug
+    // rejection into an unhandled rejection with no single point to
+    // evolve; every migrated site goes through `fireAndForget`
+    // (src/lib/fire-and-forget.ts), and a NEW bare discard fails here.
+    // Scope: src/**/*.vue minus src/dev/** (the DEV-gated showcase
+    // tree, D-435's recorded exclusion). The exception class (D-435):
+    // a site with its OWN failure disposition keeps its explicit
+    // `.catch`, justified in the site's comment — the gate cannot
+    // hear the difference, so such a site carries an eslint-disable
+    // line pointing at the justification. Selector form mirrors the
+    // D-435 call-form census oracle (plain and optional-chain calls;
+    // `void` parses as a `UnaryExpression[operator='void']`, not a
+    // Babel-style VoidExpression); a non-call `void x` (the
+    // never-guard idiom) is not a discard and stays outside the gate.
+    // Scope limits verified by probe: flat config takes each rule's
+    // options from the LAST matching block (this one for .vue files),
+    // so the T-510 dynamic-import selector is RE-DECLARED here —
+    // without it .vue files would silently lose that half of the
+    // TEST-ONLY gate (the static no-restricted-imports half keeps
+    // working: no later block defines that rule). The core
+    // no-restricted-syntax never traverses templateBody (the vue
+    // parser supplies no visitorKeys; only vue rules walk templates
+    // via defineTemplateBodyVisitor), so the gate covers <script>
+    // blocks only — a template-position discard stays a review
+    // finding, and the line-shaped census oracle still sees template
+    // text. No spec pins THIS gate's config block (the repo's only
+    // eslint-config spec is src/i18n/no-raw-ui-text.spec.ts, pinning
+    // the eunomia/no-raw-ui-text wiring) — the gate's oracle is the
+    // recorded mutation probe (D-450's posture).
+    name: 'eunomia/vue-void-discard',
+    files: ['src/**/*.vue'],
+    ignores: ['src/dev/**'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "UnaryExpression[operator='void'] > CallExpression",
+          message:
+            '— a call-form `void` discard: a fire-and-forget promise goes through fireAndForget() (src/lib/fire-and-forget.ts) so a contract-bug rejection reaches the one seam instead of straggling as an unhandled rejection; a site with its own failure disposition keeps its explicit .catch with the justification in the site comment (D-435, D-464, T-514).',
+        },
+        {
+          selector: "UnaryExpression[operator='void'] > ChainExpression > CallExpression",
+          message:
+            '— a call-form `void` discard (optional chain): a fire-and-forget promise goes through fireAndForget() (src/lib/fire-and-forget.ts) so a contract-bug rejection reaches the one seam; a site with its own failure disposition keeps its explicit .catch with the justification in the site comment (D-435, D-464, T-514).',
+        },
         {
           selector: testOnlyDynamicImportSelector,
           message:

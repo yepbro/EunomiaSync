@@ -55,6 +55,7 @@ import AppErrorAlert from '../AppErrorAlert.vue'
 import ConfirmDialog from '../ui/ConfirmDialog.vue'
 import type { ConfirmPayload, ConfirmResult } from '../ui/ConfirmDialog.vue'
 import { useDialog } from '../ui/useDialog'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 /** The data directory path, as the shell's `app_info` read reported it. */
 const props = defineProps<{ dataDir: string }>()
@@ -89,7 +90,7 @@ async function loadCopies(): Promise<void> {
 }
 
 onMounted(() => {
-  void loadCopies()
+  fireAndForget(loadCopies())
 })
 
 /**
@@ -215,7 +216,7 @@ watch(
     if (verdict === null) return
     const action = pendingAction.value
     pendingAction.value = null
-    if (verdict === 'confirm' && action !== null) void runConfirmed(action)
+    if (verdict === 'confirm' && action !== null) fireAndForget(runConfirmed(action))
   },
 )
 
@@ -256,14 +257,19 @@ async function runConfirmed(action: 'restore' | 'recreate'): Promise<void> {
       // re-read (the round-2 P3-2 fix): the re-arm window must not
       // re-send a name the folder no longer serves.
       reloading.value = true
-      void loadCopies()
-        .then(() => {
-          if (selected.value !== null && !copies.value.some((copy) => copy.name === selected.value))
-            selected.value = null
-        })
-        .finally(() => {
-          reloading.value = false
-        })
+      fireAndForget(
+        loadCopies()
+          .then(() => {
+            if (
+              selected.value !== null &&
+              !copies.value.some((copy) => copy.name === selected.value)
+            )
+              selected.value = null
+          })
+          .finally(() => {
+            reloading.value = false
+          }),
+      )
     }
   } finally {
     sendInFlight.value = false

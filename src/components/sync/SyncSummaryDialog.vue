@@ -54,6 +54,7 @@ import { useProjectsStore } from '../../stores/projects/store'
 import { toErrorCode, toSummaryDisplayRows } from '../../stores/sync/mappers'
 import type { SyncVerdict } from '../../stores/sync/types'
 import type { CatalogKey } from '../../i18n'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -69,7 +70,7 @@ const titleId = useId()
 
 /** The cold-only load (reading 9): one read when the store is cold. */
 onMounted(() => {
-  if (!sync.loaded) void sync.load()
+  if (!sync.loaded) fireAndForget(sync.load())
 })
 
 /** The last attempt's summary (null before any terminal run). */

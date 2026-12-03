@@ -104,6 +104,7 @@ import { useSyncStore } from '../../stores/sync/store'
 import ConfirmDialog from '../ui/ConfirmDialog.vue'
 import type { ConfirmPayload, ConfirmResult } from '../ui/ConfirmDialog.vue'
 import { useDialog } from '../ui/useDialog'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const emit = defineEmits<{ error: [error: AppErrorWire | null] }>()
 
@@ -354,7 +355,10 @@ watch(
   () => phase.value === 'idle' && shown.value.kind === 'checking',
   (stuck) => {
     if (stuck && startupPollTimer === null) {
-      startupPollTimer = setInterval(() => void pollStartupOnce(), STARTUP_POLL_INTERVAL_MS)
+      startupPollTimer = setInterval(
+        () => fireAndForget(pollStartupOnce()),
+        STARTUP_POLL_INTERVAL_MS,
+      )
     } else if (!stuck) {
       stopStartupPoll()
     }
@@ -462,7 +466,7 @@ watch(
   () => confirm.result,
   (verdict) => {
     if (verdict === null) return
-    if (verdict === 'confirm') void runConfirmedInstall()
+    if (verdict === 'confirm') fireAndForget(runConfirmedInstall())
   },
 )
 
@@ -523,13 +527,13 @@ onMounted(() => {
   // is built on the session's newest is_running fact, not a stale warm
   // snapshot. A failed load keeps the store's last fact — its own flags
   // carry the story; the backend gate stays the authority.
-  void sync.load()
-  void readStartup()
+  fireAndForget(sync.load())
+  fireAndForget(readStartup())
   // The T-209 opening intent: the scripted immediate click — the
   // card's own check flow starts at mount (see the prop's note). The
   // generation counter hands the mount read's answer to the newer
   // intent exactly as for a user click in the same tick.
-  if (props.autoCheck) void checkNow()
+  if (props.autoCheck) fireAndForget(checkNow())
 })
 
 // The close-calls-cancel seam (UPD-001, D-254): About's close tears the
@@ -548,7 +552,7 @@ onBeforeUnmount(() => {
   stopStartupPoll()
   const checkLive =
     phase.value === 'checking' || startup.value === null || startup.value?.status === 'checking'
-  if (checkLive) void ipc.commands.updateCancel()
+  if (checkLive) fireAndForget(ipc.commands.updateCancel())
 })
 </script>
 

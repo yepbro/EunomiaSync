@@ -68,6 +68,7 @@ import RemoveExclusionDialog, {
 import { excludedRowViews, type ExcludedRowView } from './excluded-views'
 import { asAppErrorWire, ipc, type AppErrorWire } from '../../ipc'
 import type { CatalogKey } from '../../i18n'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -131,7 +132,7 @@ async function fetchList(): Promise<void> {
 }
 
 onMounted(() => {
-  void fetchList()
+  fireAndForget(fetchList())
 })
 
 const hasRows = computed(() => rows.value.length > 0)
@@ -186,7 +187,7 @@ watch(
     pendingId = null
     pendingIndex = -1
     if (verdict !== 'remove' || id === null) return
-    void runConfirmedRemove(id, index)
+    fireAndForget(runConfirmedRemove(id, index))
   },
 )
 

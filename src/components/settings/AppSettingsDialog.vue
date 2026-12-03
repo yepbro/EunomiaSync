@@ -116,6 +116,7 @@ import SettingsScanningSection from './SettingsScanningSection.vue'
 import SettingsLogsSection from './SettingsLogsSection.vue'
 import SettingsUpdatesSection from './SettingsUpdatesSection.vue'
 import SettingsDiagnosticsSection from './SettingsDiagnosticsSection.vue'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -343,21 +344,21 @@ async function commitUpdate(checkOnStart: boolean): Promise<void> {
  * The window stacks on top (BaseModal's native order); this window
  * stays mounted underneath and About's close returns to it. */
 function openAbout(): void {
-  void appDialogs.open('help.about', {})
+  fireAndForget(appDialogs.open('help.about', {}))
 }
 
 /** Opens the About window AND starts the check (UPD-001 — the
  * section's "Check for updates"): the payload's `startCheck` intent
  * is the update card's scripted immediate click. */
 function openAboutCheck(): void {
-  void appDialogs.open('help.about', { startCheck: true })
+  fireAndForget(appDialogs.open('help.about', { startCheck: true }))
 }
 
 /** Opens the Excluded paths window (D-10 — the section's "Excluded
  * paths…"): the window is self-contained (the void payload, D-310
  * reading 1). */
 function openExcluded(): void {
-  void appDialogs.open('projects.excluded', undefined)
+  fireAndForget(appDialogs.open('projects.excluded', undefined))
 }
 
 /** Opens the Archived projects window (D-10 — the section's
@@ -366,7 +367,7 @@ function openExcluded(): void {
  * include_archived list on mount; the seed stand-in the D-331 inert
  * reading rested on is gone, so the link dials the registry). */
 function openArchived(): void {
-  void appDialogs.open('projects.archived', undefined)
+  fireAndForget(appDialogs.open('projects.archived', undefined))
 }
 
 /** The error region's one envelope: a save refusal, else the opening

@@ -83,6 +83,7 @@ import type { Assignment, AssignmentCell } from '../../stores/library/types'
 import type { MatrixProject } from '../../stores/projects/types'
 import { projectToken } from '../../stores/matrix/ui'
 import { isProjectColor } from '../../lib/project-colors'
+import { fireAndForget } from '../../lib/fire-and-forget'
 import { formatDateTime, formatDayMonth } from '../../date'
 import type { MatrixInstructionTree } from './tree'
 
@@ -339,9 +340,11 @@ const onEyeClick = (): void => {
   if (id === undefined || rowActions === undefined) return
   if (props.row.hidden) {
     eyeInFlight = true
-    void rowActions.row.restore(id).finally(() => {
-      eyeInFlight = false
-    })
+    fireAndForget(
+      rowActions.row.restore(id).finally(() => {
+        eyeInFlight = false
+      }),
+    )
     return
   }
   pendingHideId = id
@@ -361,9 +364,11 @@ watch(
     pendingHideId = null
     if (id === null || hideAsk.result !== 'hide' || rowActions === undefined) return
     eyeInFlight = true
-    void rowActions.row.hide(id).finally(() => {
-      eyeInFlight = false
-    })
+    fireAndForget(
+      rowActions.row.hide(id).finally(() => {
+        eyeInFlight = false
+      }),
+    )
   },
 )
 

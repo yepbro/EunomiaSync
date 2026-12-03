@@ -77,6 +77,7 @@ import RestoreVariantDialog, {
   type RestoreVariantPayload,
   type RestoreVariantResult,
 } from './RestoreVariantDialog.vue'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -131,7 +132,7 @@ async function fetchList(): Promise<void> {
   }
   rows.value = outcome.revisions
   error.value = null
-  void fillDeletedNames(outcome.revisions)
+  fireAndForget(fillDeletedNames(outcome.revisions))
 }
 
 /**
@@ -167,7 +168,7 @@ async function fillDeletedNames(revisions: readonly LibraryRevisionRow[]): Promi
 }
 
 onMounted(() => {
-  void fetchList()
+  fireAndForget(fetchList())
 })
 
 // --- The version view (reading 4) -------------------------------------------
@@ -299,7 +300,7 @@ watch(
     pendingRestoreId = null
     pendingRestoreRow = null
     if (verdict !== 'restore' || id === null) return
-    void runConfirmedRestore(id, row)
+    fireAndForget(runConfirmedRestore(id, row))
   },
 )
 

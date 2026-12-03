@@ -43,6 +43,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ipc } from '../../ipc'
 import { placeFloating, type Anchor } from './floating'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The instruction's snapshot text (the main variant's, MAIN-006;
@@ -93,19 +94,21 @@ onMounted(() => {
   const id = props.variantId
   if (id === undefined) return
   const run = ++cycle
-  void (async () => {
-    try {
-      const answer = await ipc.commands.variantGet(id)
-      if (run !== cycle) return
-      fetched.value = { ok: true, text: answer.content, isEmpty: answer.is_empty }
-    } catch (reason) {
-      // The diagnostic stays loud and carries the row id only (an
-      // identifier, not stored text — house rule 8).
-      console.error(`variant_get failed for the name tooltip's variant ${id}`, reason)
-      if (run !== cycle) return
-      fetched.value = { ok: false }
-    }
-  })()
+  fireAndForget(
+    (async () => {
+      try {
+        const answer = await ipc.commands.variantGet(id)
+        if (run !== cycle) return
+        fetched.value = { ok: true, text: answer.content, isEmpty: answer.is_empty }
+      } catch (reason) {
+        // The diagnostic stays loud and carries the row id only (an
+        // identifier, not stored text — house rule 8).
+        console.error(`variant_get failed for the name tooltip's variant ${id}`, reason)
+        if (run !== cycle) return
+        fetched.value = { ok: false }
+      }
+    })(),
+  )
 })
 
 onBeforeUnmount(() => {

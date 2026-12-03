@@ -568,11 +568,14 @@ describe('InstructionEditorDialog — the lifted oracle stays the mock twin (sou
 
 describe('InstructionEditorDialog — the fetch rejection outside the wire contract', () => {
   it('propagates loudly — never dressed as a presentable error region', async () => {
-    // D-290 reading 2's posture: the §7.10 envelope surfaces in the
-    // error region; a rejection that is not an envelope is a wiring
-    // bug and propagates (the void'd selection fetch leaves it as an
-    // unhandled rejection — the loudness), the region showing nothing
-    // that would pretend the lie is presentable.
+    // D-290 reading 2's posture, re-trued by the D-464 sweep: the
+    // §7.10 envelope surfaces in the error region; a rejection that
+    // is not an envelope is a wiring bug and stays loud — since the
+    // sweep it reaches the fire-and-forget seam's console.error (the
+    // D-435 single point, the reason as the structured second
+    // argument), and the region shows nothing that would pretend the
+    // lie is presentable. The process-level bell is the negative pin:
+    // no unhandled rejection exists anymore.
     const { wrapper, row } = await openEditor()
     const seen: unknown[] = []
     const onUnhandled = (reason: unknown): void => {
@@ -580,7 +583,8 @@ describe('InstructionEditorDialog — the fetch rejection outside the wire contr
     }
     // Node's process global is untyped here (the same tsconfig gap the
     // node:fs import carries a directive for) — the runtime IS Node
-    // under vitest, and unhandledRejection is the wiring bug's bell.
+    // under vitest, and unhandledRejection was the wiring bug's bell
+    // before the seam took over.
     const nodeProcess = globalThis as unknown as {
       process: {
         on: (event: string, handler: (reason: unknown) => void) => void
@@ -588,12 +592,17 @@ describe('InstructionEditorDialog — the fetch rejection outside the wire contr
       }
     }
     nodeProcess.process.on('unhandledRejection', onUnhandled)
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       vi.spyOn(ipc.commands, 'variantGet').mockRejectedValueOnce('a wiring bug, not an envelope')
       await rowButtons(wrapper)[1]!.trigger('click')
       await flushPromises()
       await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(seen).toContain('a wiring bug, not an envelope')
+      expect(errorSpy).toHaveBeenCalledWith(
+        'a fire-and-forget promise rejected',
+        'a wiring bug, not an envelope',
+      )
+      expect(seen).toEqual([])
       expect(wrapper.find('.modal-error').exists()).toBe(false)
       void row
     } finally {

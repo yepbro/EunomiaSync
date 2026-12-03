@@ -22,17 +22,18 @@
 // resolved promise logs nothing; the helper keeps
 // no state and adds no UI surface (T-434 owns the error surfaces).
 //
-// The ruling for NEW sites (scoped — see D-435 for the full record):
-// every fire-and-forget promise in the .ts production layer goes
-// through this helper; a bare `void promise` discard there is a
-// review finding. The .vue layer is a recorded sweep follow-up (the
-// D-435 scope note). The exception class — a site with its OWN
-// failure disposition (a site-specific log tag, a `.then`
-// bookkeeping chain, a recorded deliberate silence) keeps its
-// explicit `.catch`, justified in the site's comment (the events.ts
-// pair: stopListening's per-site tag is the recorded round-1 P3-5
-// fix; the subscription chain's `.then` bookkeeping is not a bare
-// discard).
+// The ruling for NEW sites (scoped — see D-435 and D-464 for the
+// full records): every fire-and-forget promise in the production
+// layer (.ts and .vue alike — the .vue sweep is D-464) goes through
+// this helper; a bare `void promise` discard there is a review
+// finding and, in the .vue layer, a lint error (the
+// eunomia/vue-void-discard eslint gate). The exception class — a
+// site with its OWN failure disposition (a site-specific log tag, a
+// `.then` bookkeeping chain, a recorded deliberate silence) keeps
+// its explicit `.catch`, justified in the site's comment (the
+// events.ts pair: stopListening's per-site tag is the recorded
+// round-1 P3-5 fix; the subscription chain's `.then` bookkeeping is
+// not a bare discard).
 
 /**
  * Observes an intentionally-unawaited promise so a rejection cannot

@@ -97,6 +97,7 @@ import RestoreProjectDialog from './RestoreProjectDialog.vue'
 import type { RestoreProjectPayload, RestoreProjectResult } from './RestoreProjectDialog.vue'
 import { toResult, useDialog } from '../ui/useDialog'
 import type { AppDialogOf } from '../ui/app-dialogs'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, void payload, hide(). */
@@ -169,11 +170,13 @@ async function fetchFacts(): Promise<void> {
 const settled = ref(false)
 
 onMounted(() => {
-  void store.loadArchived().then(() => {
-    error.value = store.archivedError
-    settled.value = true
-    return fetchFacts()
-  })
+  fireAndForget(
+    store.loadArchived().then(() => {
+      error.value = store.archivedError
+      settled.value = true
+      return fetchFacts()
+    }),
+  )
 })
 
 /** The render model: the store's rows beside their settled facts. */
@@ -265,7 +268,7 @@ watch(
     const row = pending.value
     pending.value = null
     if (decision !== 'restore' || row === null) return
-    void runRestore(row)
+    fireAndForget(runRestore(row))
   },
 )
 

@@ -197,9 +197,11 @@ const {
   restoreOffer: addRestoreOffer,
 } = useAddProjectFlow({
   openSettings: (added) => {
-    void dialogs.open('projects.settings', {
-      project: settingsFactsFromAdded(added),
-    })
+    fireAndForget(
+      dialogs.open('projects.settings', {
+        project: settingsFactsFromAdded(added),
+      }),
+    )
   },
 })
 
@@ -352,12 +354,15 @@ watch(
 // pending watcher cannot re-fire, the fact never changed): the wire's
 // only Err is D-219's missing-state fallback (a wiring-bug class, no
 // designed error surface), and the ask simply stays answerable
-// (retry or decline).
+// (retry or decline). This is the D-435 exception class — the site's
+// OWN failure disposition is the explicit `.catch`, not a bare
+// discard, so the .vue void gate is silenced here by name.
 watch(
   () => closeConfirmDialog.result,
   (verdict) => {
     if (verdict === null) return
     if (verdict === 'confirm') {
+      // eslint-disable-next-line no-restricted-syntax -- the owned .catch re-shows the ask (the D-435/D-464 exception class), not a bare discard
       void syncStore.confirmExit().catch(() => {
         if (syncStore.closeConfirmationPending && !closeConfirmDialog.open) showCloseConfirm()
       })
@@ -410,7 +415,9 @@ useShortcuts({
     newInstruction: shellAction(openCreateInstruction),
     openSettings: shellAction(openSettings),
     runSync: shellAction(() => {
-      void syncPanel.value?.run()
+      const panel = syncPanel.value
+      if (panel === null) return
+      fireAndForget(panel.run())
     }),
   },
 })
@@ -471,17 +478,19 @@ provide(
     // refusal records into no region slot: the region's typed slots
     // are the load/write refusals (D-439); a per-entity read has none.
     open: (projectId) => {
-      void (async () => {
-        try {
-          const answer = await ipc.commands.projectGet(projectId)
-          if (answer.state !== 'active') return
-          fireAndForget(
-            dialogs.open('projects.settings', { project: settingsFactsFromGet(answer) }),
-          )
-        } catch {
-          return
-        }
-      })()
+      fireAndForget(
+        (async () => {
+          try {
+            const answer = await ipc.commands.projectGet(projectId)
+            if (answer.state !== 'active') return
+            fireAndForget(
+              dialogs.open('projects.settings', { project: settingsFactsFromGet(answer) }),
+            )
+          } catch {
+            return
+          }
+        })(),
+      )
     },
   }),
 )
@@ -611,9 +620,10 @@ projectsStore.watchAvailability({
 // this setup — BEFORE the startup probe's read, which supersedes
 // it by generation (the verdict stays the probe's; D-348 reading
 // 5's "before the first load" covers a read the wiring itself
-// starts). Fire-and-forget: a refused registration load surfaces
-// as an unhandled rejection, so the void is the file's idiom.
-void projectsStore.watchFileChanges({ onFileChanged: events.stateFileChanged.on })
+// starts). Fire-and-forget: a refused registration load lands on
+// the seam's console.error (D-435/D-464), never an unhandled
+// rejection.
+fireAndForget(projectsStore.watchFileChanges({ onFileChanged: events.stateFileChanged.on }))
 onUnmounted(() => {
   syncStore.stopProgressWatching()
   syncStore.stopCloseConfirmationWatching()
@@ -660,10 +670,12 @@ watch(
     const id = offeredRelinkRestoreId.value
     offeredRelinkRestoreId.value = null
     if (!confirmed || id === null) return
-    void (async () => {
-      const outcome = await projectsStore.restoreProject(id)
-      if (!outcome.ok) projectsStore.writeError = outcome.error
-    })()
+    fireAndForget(
+      (async () => {
+        const outcome = await projectsStore.restoreProject(id)
+        if (!outcome.ok) projectsStore.writeError = outcome.error
+      })(),
+    )
   },
 )
 

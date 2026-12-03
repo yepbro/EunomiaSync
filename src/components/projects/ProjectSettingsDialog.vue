@@ -94,6 +94,7 @@ import {
   validateSettingsName,
   type SchemeFieldsValue,
 } from './settings-facts'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -297,7 +298,7 @@ function onFormKeydown(event: KeyboardEvent): void {
   const target = event.target
   if (!(target instanceof HTMLInputElement) || target.type !== 'text') return
   event.preventDefault()
-  void save()
+  fireAndForget(save())
 }
 
 /** The close event's raw result mapped onto the typed union (Esc →

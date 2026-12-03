@@ -30,6 +30,7 @@ import { toResult } from '../ui/useDialog'
 import AboutUpdateCard from './AboutUpdateCard.vue'
 import { DEPENDENCY_LICENSES, PRODUCT_NAME } from './about-facts'
 import type { AppDialogOf } from '../ui/app-dialogs'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -56,7 +57,7 @@ const info = ref<AppInfo | null>(null)
 const error = ref<AppErrorWire | null>(null)
 
 onMounted(() => {
-  void readFacts()
+  fireAndForget(readFacts())
 })
 
 /** The mount read: the fact sheet in, the §7.10 envelope into the

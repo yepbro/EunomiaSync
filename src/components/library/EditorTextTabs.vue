@@ -36,6 +36,7 @@ import { ipc } from '../../ipc'
 import MarkdownPreview from '../ui/MarkdownPreview.vue'
 import VariantTextField from './VariantTextField.vue'
 import type { FieldMessage } from './useInstructionDraft'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 /** The markdown_preview payload — the real wire type via the facade. */
 type PreviewPayload = Awaited<ReturnType<typeof ipc.commands.markdownPreview>>
@@ -135,13 +136,13 @@ const refreshPreview = async (): Promise<void> => {
 }
 
 watch(activeTab, (tab) => {
-  if (tab === 'preview') void refreshPreview()
+  if (tab === 'preview') fireAndForget(refreshPreview())
 })
 
 watch(
   () => previewedText(),
   () => {
-    if (activeTab.value === 'preview') void refreshPreview()
+    if (activeTab.value === 'preview') fireAndForget(refreshPreview())
   },
 )
 </script>

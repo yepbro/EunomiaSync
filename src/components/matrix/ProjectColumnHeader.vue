@@ -116,6 +116,7 @@ import { useDialog } from '../ui/useDialog'
 import { formatDayMonthTime } from '../../date'
 import { isProjectColor } from '../../lib/project-colors'
 import type { MatrixProject, ProjectColumn, ProjectStatus } from '../../stores/projects/types'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The column's project (the header shows its label, color, status) —
@@ -354,7 +355,7 @@ const startColumnBulk = (action: ColumnBulkAction): void => {
     })
     return
   }
-  void runBulk(action, affected)
+  fireAndForget(runBulk(action, affected))
 }
 
 // The confirmation's answer (the T-149 contract: the owner inspects
@@ -367,7 +368,7 @@ watch(
     const pending = pendingBulk
     pendingBulk = null
     if (pending === null || confirmDialog.result !== 'continue') return
-    void runBulk(pending.action, pending.ids)
+    fireAndForget(runBulk(pending.action, pending.ids))
   },
 )
 
@@ -392,10 +393,13 @@ const startLocate = (): void => {
   if (locateInFlight) return
   locateInFlight = true
   // The flow never rejects by contract (the store answers WriteOutcome
-  // and records the envelope); the void is the fire-and-forget posture.
-  void actions.header.locate(projectId).finally(() => {
-    locateInFlight = false
-  })
+  // and records the envelope); the fire-and-forget seam carries a
+  // contract-bug rejection anyway (D-435/D-464).
+  fireAndForget(
+    actions.header.locate(projectId).finally(() => {
+      locateInFlight = false
+    }),
+  )
 }
 
 /**
@@ -441,7 +445,7 @@ watch(
     const id = pendingArchiveId
     pendingArchiveId = null
     if (id === null || archiveAsk.result !== 'archive' || actions === undefined) return
-    void actions.header.archive(id)
+    fireAndForget(actions.header.archive(id))
   },
 )
 

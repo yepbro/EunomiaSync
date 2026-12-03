@@ -65,6 +65,7 @@ import { useI18n } from 'vue-i18n'
 import AppErrorAlert from '../AppErrorAlert.vue'
 import { asAppErrorWire, ipc, type AppErrorWire } from '../../ipc'
 import { backupRowViews, type BackupRowView } from './settings-backups'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The opened project's row id — the page's scope (the caller
@@ -196,7 +197,7 @@ async function loadMore(): Promise<void> {
 }
 
 onMounted(() => {
-  void fetchPage()
+  fireAndForget(fetchPage())
 })
 
 /** The honest empty sentence: a settled, successful, zero-row page —

@@ -179,6 +179,7 @@ import {
 } from './useInstructionDraft'
 import { firstFreeVariantName } from './variant-names'
 import { composeExtend, normalizeVariantText, outputsNoText } from './variant-text'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -303,8 +304,8 @@ async function fetchSelectedText(id: string): Promise<void> {
   } catch (caught: unknown) {
     // The envelope surfaces in the error region; a non-envelope
     // rejection is outside the wire contract — a wiring bug — and
-    // propagates loudly (the void'd call leaves it unhandled on
-    // purpose), never disguised as a presentable error.
+    // rethrown into the fire-and-forget seam's console.error
+    // (D-435/D-464), never disguised as a presentable error.
     const envelope = asAppError(caught)
     if (envelope === null) throw caught
     if (request === textRequest) error.value = envelope
@@ -383,7 +384,7 @@ function seedDrafts(id: string): void {
   keyVariant(variant?.name ?? '')
   error.value = null
   clearFieldRefusals()
-  void fetchSelectedText(id)
+  fireAndForget(fetchSelectedText(id))
 }
 
 watch(selectedId, (id) => seedDrafts(id))
@@ -521,7 +522,7 @@ async function fetchBaseCopy(id: string): Promise<void> {
 }
 
 if (payload.value.mode === 'custom' && baseVariantId !== '') {
-  void fetchBaseCopy(baseVariantId)
+  fireAndForget(fetchBaseCopy(baseVariantId))
 }
 
 /**
@@ -739,7 +740,7 @@ watch(
     const id = pendingDeleteId
     pendingDeleteId = null
     if (verdict !== 'delete' || id === null) return
-    void runConfirmedDelete(id)
+    fireAndForget(runConfirmedDelete(id))
   },
 )
 
@@ -959,7 +960,7 @@ function onFormKeydown(event: KeyboardEvent): void {
   const target = event.target
   if (!(target instanceof HTMLInputElement) || target.type !== 'text') return
   event.preventDefault()
-  void onSave()
+  fireAndForget(onSave())
 }
 
 // --- The guarded close and the guarded switch (UI-003; D-296 reading

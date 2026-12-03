@@ -101,6 +101,7 @@ import UnsyncedChangesDialog from '../sync/UnsyncedChangesDialog.vue'
 import type { UnsyncedChangesResult } from '../sync/UnsyncedChangesDialog.vue'
 import SyncSummaryDialog from '../sync/SyncSummaryDialog.vue'
 import type { SyncSummaryResult } from '../sync/SyncSummaryDialog.vue'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const sync = useSyncStore()
 const projects = useProjectsStore()
@@ -108,7 +109,7 @@ const { t, n } = useI18n()
 
 /** The panel loads its facts at mount (the region-owning fetch). */
 onMounted(() => {
-  void sync.load()
+  fireAndForget(sync.load())
 })
 
 /**
@@ -132,7 +133,7 @@ function openUnsynced(): void {
  */
 function onDialogRun(): void {
   unsyncedDialog.hide('close')
-  void run()
+  fireAndForget(run())
 }
 
 /**
@@ -199,7 +200,7 @@ const awaitingRows = computed(() => {
 watch(
   () => emptyConfirm.result,
   (verdict) => {
-    if (verdict === 'confirm') void run(true)
+    if (verdict === 'confirm') fireAndForget(run(true))
   },
 )
 
@@ -279,7 +280,7 @@ defineExpose({ run })
  */
 function onRunClick(): void {
   if (sync.isRunning) return
-  void run()
+  fireAndForget(run())
 }
 
 /** The stamp slot's partial arm (§9.4 phase 4 step 4; reading 1). */

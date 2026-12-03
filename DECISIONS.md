@@ -73897,6 +73897,193 @@ by round 2 — this record rides the same single commit.
 
 (T-508, D-463)
 
+### D-464 — T-514: the .vue layer joins the D-435 fire-and-forget seam — the call-form census sweeps 69 production .vue sites onto `fireAndForget`, one explicit-catch exception stays (App.vue's confirmExit re-show), and a call-form-`void` eslint gate reds new bare discards — 2026-12-03
+
+Problem: D-435's scope honesty recorded the .vue layer as the sweep
+follow-up — call-form `void promise(...)` sites outside its
+.ts-scoped ruling, several of them rejectable store reads
+(`SyncPanel.vue`'s `void sync.load()`, the D-402 P3-4's own example;
+AboutUpdateCard.vue's mount reads; ActivityDialog.vue's mount
+fetches), so a contract-bug rejection went to an unhandled rejection
+with no single point to evolve — exactly the straggler D-435 retired
+from the .ts layer.
+
+Census (rule 2, the D-435 oracle verbatim):
+`grep -rnE '(^|[^A-Za-z_$.])void [A-Za-z_$][A-Za-z0-9_$.]*\(' src
+--include=*.vue | grep -v spec` — 71 lines; minus the DEV-gated
+src/dev/ tree (SyncPendingShowcase.vue:42, D-435's recorded
+exclusion) — 70 production sites in 26 files. Classification:
+69 bare discards migrate, one exception stays (below). The bare
+discards are statements, `if` bodies and arrow bodies, plus ten
+CHAIN sites whose `.then`/`.finally` bookkeeping carries NO catch —
+the rejection still passed the chain unhandled (MatrixCell.vue's
+`write.finally` pair and `write.then` re-true, MatrixInstructionRow.vue's
+restore/hide `.finally` pair, ProjectColumnHeader.vue's locate
+`.finally`, RecoveryScreen.vue's reload `.then().finally()`,
+ArchivedProjectsDialog.vue's mount `.then`, BaseModal.vue's
+guard-verdict `.then`, and MatrixGrid.vue's keyboard-move
+`dispatchRowKeyboardMove(...).then(...).finally()` whose `.finally`
+clears `keyboardMoveInFlight`).
+
+Migration: the 69 sites → `fireAndForget(X(...))` (the D-435
+reading-1 eager form, mechanical). Chains are wrapped WHOLE —
+`fireAndForget(loadCopies().then(...).finally(...))` — the helper
+observes the chain's terminal rejection and the bookkeeping is
+unchanged. VariantPopover.vue's
+`void Promise.allSettled(...)` migrates too: allSettled is
+unrejectable by construction, so the wrap is a no-op (a settled
+promise logs nothing); taken for the uniform posture, so a future
+`allSettled`→`all` edit keeps the seam instead of opening a bare
+discard. The sites whose comments stated the old unhandled-rejection
+posture re-trued in the same change (rule 11): MatrixCell.vue's
+three latch comments, ProjectColumnHeader.vue's locate comment,
+InstructionEditorDialog.vue's selection-fetch catch comment ("the
+void'd call leaves it unhandled on purpose" — the call is migrated),
+and App.vue's registration-read comment.
+
+The census oracle undercounts — the gate's live run found FIVE more
+sites it cannot see (the line-shaped regex misses them by
+construction, the round-1 widening lesson again): three
+`void (async () => {...})()` IIFEs (the `void (` spelling has no
+identifier after the space — App.vue's settings-opening read and
+relink-restore arm, InstructionTextTooltip.vue's name-tooltip read),
+one optional chain (`void syncPanel.value?.run()` — the `?.` breaks
+the name class; migrated as a null-guard plus
+`fireAndForget(panel.run())` — the optional chain can answer
+`undefined`, which is not a promise), and one MULTI-LINE chain (the
+`void ipc.commands
+    .projectGet(...)` spelling — no `(` on the void's line). Four of
+the five migrated; the fifth is the record's SECOND exception. Total:
+73 migrations, two exceptions.
+
+Exceptions (the D-435 class, two sites): App.vue:366
+`void syncStore.confirmExit().catch(...)` — the confirmed-exit arm's
+OWN failure disposition: a refusal re-shows the ask (the pending
+watcher cannot re-fire), so the site keeps its explicit `.catch`,
+justified in the site comment, tagged with an eslint-disable line
+naming the ruling. ArchiveProjectDialog.vue's mount
+`projectGet` chain — its owned `.catch` IS the ask's disposition (a
+refusal leaves the line without the scan clause and the ask fully
+alive, the quiet posture D-360 reading 4; the ask owns no error
+region), same tagging. The gate cannot hear the difference between a
+bare discard and an owned `.catch`, so both sites carry the
+eslint-disable line pointing at their justification.
+
+Ruling for NEW sites (the gate): a call-form `void promise(...)`
+discard in a production .vue file is a lint error —
+`eslint.config.js` block `eunomia/vue-void-discard` (the D-450 block
+form): `no-restricted-syntax` selectors
+`UnaryExpression[operator='void'] > CallExpression` plus the
+optional-chain twin, `files: ['src/**/*.vue']`, `ignores:
+['src/dev/**']`. Verified facts (rule 2, every one probe-checked
+against the installed toolchain — eslint 10.15.0,
+vue-eslint-parser 10.4.2): `void` parses as a
+`UnaryExpression[operator='void']` — the ESTree `VoidExpression`
+does not exist (that is Babel's shape; the first selector draft was
+dead and the live probes caught it); flat config takes each rule's
+options from the LAST matching block — it does NOT accumulate (the
+first draft of this entry recorded accumulation on a probe that
+turned out confounded; the round-1 review's stdin probes and the
+re-run live probes settled it: with this block active, a .vue
+dynamic `import()` of a TEST-ONLY module produced NO finding until
+the selector was re-declared) — so the T-510 dynamic-import selector
+is RE-DECLARED in this block, or .vue files would silently lose that
+half of the TEST-ONLY gate (the static `no-restricted-imports` half
+keeps working: no later block defines that rule). Re-declaring
+exposed a hole in the shared T-510 selector itself, fixed here as a
+one-line drive-by: the old `.*(?:\/|^)` shape demanded a slash
+between the leading dots and the basename (the mid-pattern `^` only
+matches at index 0), so `../mount-app` and `./mount-app` — the
+natural production spellings from src/components/* — passed
+silently; the corrected `^(?:.*\/)?basename(?:\.ts)?(?:\?.*)?$`
+form matches the basename after any path or bare, verified by the
+probe battery (deep, one-dot, dot, alias, bare spellings all red;
+`./App.vue` clean; the tree has zero production dynamic imports of
+TEST-ONLY modules, so the tightening is green today). The gate
+covers the `<script>` blocks ONLY: the core no-restricted-syntax
+never traverses templateBody (the vue parser supplies no
+visitorKeys; only vue rules walk templates, through
+defineTemplateBodyVisitor — probe: a `{{ void foo() }}` template
+expression produced no finding). A template-position discard stays
+a review finding; the line-shaped census oracle still sees template
+text. No spec pins THIS gate's config block — the repo's only
+eslint-config spec is src/i18n/no-raw-ui-text.spec.ts (pinning the
+eunomia/no-raw-ui-text wiring, not this block) — so the gate's
+oracle is the mutation probe (the D-450 posture).
+
+One spec re-trued with the sweep (rule 11): the
+InstructionEditorDialog selection-fetch spec pinned the RETIRED
+posture — it fed a process-level `unhandledRejection` listener and
+asserted the wiring bug's reason arrived there. After the migration
+the seam swallows that bell (its stderr carries the seam line now),
+so the test re-trued: the positive assertion moved to the seam's
+`console.error` call (the fixed message + the reason as the
+structured second argument), the process-level listener stays as the
+NEGATIVE pin (nothing unhandled), and the region-stays-empty
+assertion is unchanged.
+
+Census-after (the verbatim oracle on the migrated tree): exactly two
+lines — the DEV-gated `src/dev/showcases/SyncPendingShowcase.vue:42`
+and App.vue's confirmExit exception. The second recorded exception
+(ArchiveProjectDialog.vue's projectGet chain) is by construction
+invisible to this line-shaped oracle (no `(` on the `void` line) —
+the AST gate sees it, and finding it is how it entered this record.
+
+Mutation, three probes (rule 4): (1) the helper's `.catch` detached
+(`void promise` in its body) — `fire-and-forget.spec.ts` went red 3
+of 4 tests (both `console.error` spy assertions and the macrotask
+unhandled-rejection pin) AND the re-trued InstructionEditorDialog
+posture spec went red at its seam assertion (4 red of 94); restored,
+94/94 green. (2) a temporary call-form `void sync.load()` probe
+function in SyncPanel.vue — `pnpm lint` exit 1 with the gate's
+message naming D-435/D-464; removed, exit 0. (3) the dynamic-import
+selector battery after the regex fix — five spellings
+(`../../x/mount-app`, `../mount-app`, `./mount-app`, `@/mount-app`,
+bare `mount-app`) each red with the T-510 message, `./App.vue` clean;
+and the coexistence probe — a .vue file carrying both a void discard
+and a dynamic TEST-ONLY import produces BOTH findings.
+
+CHECKS on the pre-amend tree: `pnpm lint` exit 0 (the 3 pre-existing
+MatrixCell prop warnings, T-433's zone); `pnpm format:check` exit 0;
+`pnpm typecheck` exit 0; `pnpm test` exit 0 — 102 files, 2864 passed
+/ 0 failed. One flake observed in the FIRST full run (the MatrixGrid
+far-row-jump scroll test hit its 30 s timeout under full-suite
+parallel load; in isolation 79/79 green, and both subsequent full
+runs green — load contention, not the sweep).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, CHANGES REQUIRED —
+0×P0, 1×P1, 2×P2, 3×P3; report
+`.opencode/reviews/t514-r1.md`). Dispositions, all folded into this
+amend: P1-1 TAKEN — the accumulation "verified fact" was wrong (the
+cited probe was confounded; the reviewer's stdin probes and the
+re-run live probes proved the replacement semantics), the
+dynamic-import selector re-declared in the .vue block; P2-1 TAKEN —
+the template-coverage claim withdrawn (script blocks only, the
+probe-backed facts recorded); P2-2 TAKEN — the
+InstructionEditorDialog catch comment re-trued and added to the
+list; P3-1 TAKEN — the chain count corrected to ten with the
+MatrixGrid keyboard-move chain named; P3-2 TAKEN — the exception
+line citation corrected to App.vue:366; P3-3 TAKEN — these appended
+sections landed. The P1-1 work also surfaced the T-510 selector's
+own one-dot-spelling hole, closed as the recorded drive-by above.
+The full check chain re-ran green on the amended tree (the numbers
+above).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, APPROVE WITH FIXES — 0×P0,
+0×P1, 1×P2; report `.opencode/reviews/t514-r2.md`; the reviewer
+re-ran the census oracle on HEAD and on the ancestor, reproduced the
+gate mutation, probed the dynamic-import battery, verified the
+replacement semantics in the installed eslint sources
+(flat-config-schema.js:453-458, config-array index.cjs:1839-1845),
+re-checked call semantics site by site and the frozen zones, and
+audited the test diff). Dispositions: P2 TAKEN — the "no spec pins
+eslint config blocks" sentence was false in general (the repo's
+no-raw-ui-text spec pins that rule's config wiring); both sentences
+(eslint.config.js's block comment and this record) narrowed to
+"no spec pins THIS gate's block", the operative conclusion
+(the mutation probe is this gate's oracle) unchanged. The check
+chain re-ran green on the final tree (the numbers above).
+
 ### D-465 — CI 47171159815: the smoke spec's filter pin still rode the seed world T-511 retired — the cold-start select re-trues to set S's served active columns; the matrix-grid comment's seed-column claim re-trues with it; and the region spec's restore fold joins the settleEye drain class (crypto.subtle.digest vs flushPromises) — 2026-12-03
 
 **Sources.** CI run 47171159815 (the linearized-main push of ae8614c,

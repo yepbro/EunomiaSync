@@ -55,6 +55,7 @@ import {
 import { EXCLUSION_REMOVED_KEY } from './entry-label'
 import { libraryNameMaps, projectNameMap, type EntityNames } from './entity-name'
 import { useLibraryStore } from '../../stores/library/store'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -222,13 +223,13 @@ const regionError = computed(() => journalError.value ?? projectsError.value)
 // Every filter change re-runs the query (the generation gate makes
 // the in-flight answer install nothing); the mount fetch runs once.
 watch([datePreset, projectId, group, result], () => {
-  void refresh()
+  fireAndForget(refresh())
 })
 
 onMounted(() => {
-  void refresh()
-  void loadProjects()
-  void settings.load()
+  fireAndForget(refresh())
+  fireAndForget(loadProjects())
+  fireAndForget(settings.load())
 })
 
 /** The close event's raw result mapped onto the typed union. */

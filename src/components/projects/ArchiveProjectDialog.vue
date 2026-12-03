@@ -133,6 +133,7 @@ const wireSpoken = ref(false)
 onMounted(() => {
   const projectId = payload.value.projectId
   if (projectId === undefined) return
+  // eslint-disable-next-line no-restricted-syntax -- the owned .catch keeps the ask alive on any refusal (the D-435/D-464 exception class), not a bare discard
   void ipc.commands
     .projectGet(projectId)
     .then((answer) => {

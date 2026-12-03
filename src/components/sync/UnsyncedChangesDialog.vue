@@ -79,6 +79,7 @@ import type { SyncPendingRow } from '../../stores/sync/types'
 import { useSyncStore } from '../../stores/sync/store'
 import { asAppErrorWire, type AppErrorWire } from '../../ipc'
 import { ipc } from '../../ipc'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -120,7 +121,7 @@ const readFailed = ref(false)
  * would never fire for the opening's own set).
  */
 onMounted(() => {
-  for (const row of sync.dirtyRows) void fetchTargetFile(row.id)
+  for (const row of sync.dirtyRows) fireAndForget(fetchTargetFile(row.id))
 })
 
 // The window follows the live set (reading 5): every re-computation
@@ -133,7 +134,7 @@ onMounted(() => {
 watch(
   () => sync.dirtyRows,
   (rows) => {
-    for (const row of rows) void fetchTargetFile(row.id)
+    for (const row of rows) fireAndForget(fetchTargetFile(row.id))
   },
 )
 

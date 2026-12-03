@@ -63,6 +63,7 @@ import BaseModal from '../ui/BaseModal.vue'
 import { toResult, type Dialog } from '../ui/useDialog'
 import { useLibraryStore } from '../../stores/library/store'
 import type { AppErrorWire } from '../../ipc'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, payload, hide(). */
@@ -209,7 +210,7 @@ function onFormKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter') return
   if (!(event.target instanceof HTMLInputElement) || event.target.type !== 'text') return
   event.preventDefault()
-  void onSave()
+  fireAndForget(onSave())
 }
 
 /** The Esc guard: holds only while a save is in flight (rule 7). */

@@ -101,6 +101,7 @@ import { useDialog } from '../ui/useDialog'
 import type { Assignment, AssignmentCell, Variant } from '../../stores/library/types'
 import type { MatrixProject } from '../../stores/projects/types'
 import type { MatrixInstructionTree } from './tree'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = withDefaults(
   defineProps<{
@@ -402,11 +403,13 @@ const toggleAssignment = (): void => {
       : actions.cell.removeAssignment(instructionId, projectId)
   // The latch clears on BOTH arms. A rejection here is a mapper or
   // contract bug (the store answers WriteOutcome for every wire
-  // refusal) — it propagates as an unhandled rejection, loud in the
-  // console, and the latch still clears.
-  void write.finally(() => {
-    toggleInFlight.value = false
-  })
+  // refusal) — it lands on the fire-and-forget seam's console.error
+  // (D-435/D-464), loud in the console, and the latch still clears.
+  fireAndForget(
+    write.finally(() => {
+      toggleInFlight.value = false
+    }),
+  )
 }
 
 /**
@@ -493,7 +496,7 @@ watch(
     const ids = pendingDeleteIds
     pendingDeleteIds = null
     if (ids === null || deleteAsk.result !== 'delete' || actions === undefined) return
-    void actions.cell.clearCustomText(ids.instructionId, ids.projectId)
+    fireAndForget(actions.cell.clearCustomText(ids.instructionId, ids.projectId))
   },
 )
 
@@ -561,10 +564,13 @@ const onVariantChange = (event: Event): void => {
   const write = actions.cell.assignVariant(instructionId, projectId, variantId)
   // The latch clears on BOTH arms — the fold and the quiet refusal
   // alike (the toggle's posture); a rejection here is a mapper or
-  // contract bug and stays loud, the latch still clearing.
-  void write.finally(() => {
-    toggleInFlight.value = false
-  })
+  // contract bug and stays loud on the fire-and-forget seam
+  // (D-435/D-464), the latch still clearing.
+  fireAndForget(
+    write.finally(() => {
+      toggleInFlight.value = false
+    }),
+  )
   // The DOM re-trues on BOTH arms (the round-1 P2-1 fix): the change
   // already ran ahead of the store (a change is not cancelable), and a
   // refusal schedules no re-render — the fold's own re-render re-trues
@@ -573,13 +579,16 @@ const onVariantChange = (event: Event): void => {
   // the store's truth. After the settle (nextTick-awaited, so a
   // successful fold's re-render has applied first) the value re-trues
   // from the served props. A mapper or contract bug (a rejection)
-  // stays loud and skips the re-true — the console carries the truth
-  // (the toggle's posture).
-  void write.then(async () => {
-    await nextTick()
-    if (!select.isConnected) return
-    select.value = selectedName.value ?? ''
-  })
+  // stays loud on the fire-and-forget seam (D-435/D-464) and skips
+  // the re-true — the console carries the truth (the toggle's
+  // posture).
+  fireAndForget(
+    write.then(async () => {
+      await nextTick()
+      if (!select.isConnected) return
+      select.value = selectedName.value ?? ''
+    }),
+  )
 }
 
 /**

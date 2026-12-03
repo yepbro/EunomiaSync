@@ -69,6 +69,7 @@ import {
   variantTextVerdict,
   type FieldMessage,
 } from './useInstructionDraft'
+import { fireAndForget } from '../../lib/fire-and-forget'
 
 const props = defineProps<{
   /** The owner's dialog state (T-149): open flag, hide(). */
@@ -100,7 +101,7 @@ const pickedSection = ref('')
 // select's options and the uniqueness context read. Idempotent and
 // generation-gated; a failure keeps the last good tree and records
 // the envelope this component surfaces in the error region.
-void library.load()
+fireAndForget(library.load())
 
 /** The served headings, in wire order (headings have no hidden
  * state — no filter). */
@@ -283,7 +284,7 @@ function onFormKeydown(event: KeyboardEvent): void {
   const target = event.target
   if (!(target instanceof HTMLInputElement) || target.type !== 'text') return
   event.preventDefault()
-  void onSave()
+  fireAndForget(onSave())
 }
 
 // --- The guarded close (UI-003; T-431, D-387) -------------------------------
