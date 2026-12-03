@@ -17,12 +17,19 @@
 //    form's own contract is date/index.spec's and mappers.spec's),
 //    and the partial arm: "Last attempt: partial" REPLACES the stamp
 //    in the one slot (§9.4 phase 4 step 4; D-339 reading 1's XOR).
-// 2. THE RUN (MAIN-030, §9.4 phase 4): the button is disabled while
-//    a run is live and re-enables on every exit (the optimistic flip
-//    is the store's; the panel's pin is the wiring), and the
+// 2. THE RUN (MAIN-030, §9.4 phase 4): the button RESTS while a run
+//    is live and the rest lifts on every exit (the optimistic flip
+//    is the store's; the panel's pin is the wiring) — SINCE T-433
+//    (D-437) the rest is the ANNOUNCED state (`aria-disabled` + the
+//    dim class), never the native disable: the `disabled` property
+//    staying false is the focusability oracle (HTML bars a disabled
+//    control from focus — the browser drops the keyboard user's
+//    position to body; happy-dom does not simulate the move, so the
+//    fact is read where the platform defines it), and the
 //    acceptance pin is the CLICK-THROUGH (T-201, D-351): a second
-//    start attempted through the live-disabled button — the user
-//    gesture, not merely the property — delivers no second `sync_run`
+//    start attempted through the button — the user gesture landing
+//    on the resting control — is dropped by the click guard and
+//    delivers no second `sync_run`
 //    command; a completed run
 //    re-derives the counter through the store's own post-run read
 //    (T-452/D-402 — the store's completed arm fires the columns read;
@@ -31,7 +38,7 @@
 //    read is what makes the pill match), a success moves the stamp in and a
 //    partial attempt moves it never (the mock's MAIN-027 mirror),
 //    a refused run presents its §7.10 envelope in the panel's error
-//    region and frees the button (reading 4), and a failed status
+//    region and lifts the rest (reading 4), and a failed status
 //    read presents ITS envelope with the load context key while the
 //    facts stay hidden (reading 3).
 // 3. THE PINNED LAYOUT (MAIN-025, source pins): the syncbar is
@@ -373,8 +380,8 @@ describe('SyncPanel facts (MAIN-024/026/027)', () => {
 // ---------------------------------------------------------------------------
 
 describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
-  it('disables the button while a run is live, shows the progress region, re-enables after', async () => {
-    // A held `sync_run`: the panel's optimistic disabled state is
+  it('the button rests while a run is live — announced, still focusable — and the rest lifts after', async () => {
+    // A held `sync_run`: the panel's optimistic resting state is
     // observable mid-flight; releasing completes the run through the
     // store's own folds.
     let release!: (outcome: SyncRunOutcomeWire) => void
@@ -386,18 +393,28 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
     try {
       const wrapper = await mountPanel()
       const button = runButtonOf(wrapper)
-      expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      const el = button.element as HTMLButtonElement
+      expect(el.disabled).toBe(false)
+      expect(button.attributes('aria-disabled')).toBeUndefined()
+      expect(button.classes('sync-run-resting')).toBe(false)
       expect(wrapper.find('.sync-progress').attributes('hidden')).toBeDefined()
 
       await button.trigger('click')
       // The optimistic flip is synchronous inside the store's run()
       // (before its first await): a second start is not possible
       // (MAIN-030), and the progress region shows (the animation
-      // alone — no progress facts ride the held answer). The
-      // property is the state browsers gate clicks on (happy-dom
-      // leaves a stale `disabled=""` attribute behind after
-      // `el.disabled = false`, so the attribute is not the oracle).
-      expect((button.element as HTMLButtonElement).disabled).toBe(true)
+      // alone — no progress facts ride the held answer). SINCE
+      // T-433/D-437 the rest is the ANNOUNCED state, never the native
+      // disable: the `disabled` property stays FALSE — the
+      // focusability fact per HTML (a disabled control is barred from
+      // focus, and the browser drops the focused position to body;
+      // happy-dom does not simulate the move, so the focusability
+      // oracle is the property/attribute pair where the platform
+      // defines it) — while `aria-disabled` announces the state and
+      // the dim class renders it.
+      expect(el.disabled).toBe(false)
+      expect(button.attributes('aria-disabled')).toBe('true')
+      expect(button.classes('sync-run-resting')).toBe(true)
       expect(wrapper.find('.sync-progress').attributes('hidden')).toBeUndefined()
 
       // The progress text's arm (round-1 P3-4): with the store
@@ -426,11 +443,13 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       mockState().lastSyncRun = { summary: heldSummary, errorCode: null }
       release({ outcome: 'completed', summary: heldSummary })
       await flushPromises()
-      // The optimistic flip reconciled: the button is free (the
-      // property is the state browsers gate clicks on — happy-dom
-      // leaves a stale `disabled=""` attribute behind after
-      // `el.disabled = false`, so the attribute is not the oracle).
-      expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      // The optimistic flip reconciled: the rest lifted (the
+      // property still false, the attribute and the class gone —
+      // happy-dom leaves no stale `aria-disabled` behind: Vue removes
+      // the attribute on the false/undefined binding).
+      expect(el.disabled).toBe(false)
+      expect(button.attributes('aria-disabled')).toBeUndefined()
+      expect(button.classes('sync-run-resting')).toBe(false)
       expect(wrapper.find('.sync-progress').attributes('hidden')).toBeDefined()
       // The completed answer's folds are visible: the success verdict
       // moved the stamp in (the summary's finished_at, MAIN-027's
@@ -446,19 +465,17 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
     }
   })
 
-  it('a second start from the UI is not possible: the disabled button delivers no second run (MAIN-030)', async () => {
+  it('a second start from the UI is not possible: the resting button delivers no second run (MAIN-030)', async () => {
     // The card's acceptance test (T-201), read as a click-through
-    // (D-351 reading 1): the disabled-PROPERTY pin has existed since
-    // T-199 (the held-run test above) — this one attempts the second
-    // start THROUGH the user gesture and counts commands. Both
-    // harness layers mirror the browser's gesture semantics (D-351
-    // reading 3, sources cited there): trigger() skips a disabled
-    // element and happy-dom's dispatchEvent refuses a click on one —
-    // the attempt below is the real gesture's shape, not a bypass.
-    // The count is the acceptance WORDING over the same rendered gate
-    // the disabled pin below reads: a gate-dropping mutant reddens at
-    // that pin first, at the count only without it (D-351's testing
-    // paragraph; round-1 P3-3).
+    // (D-351 reading 1) — SINCE T-433/D-437 through the CODE GUARD:
+    // the resting button carries no native disable (the focusability
+    // ruling), so the gesture FIRES and the guard is what drops it —
+    // the user gesture landing on the resting control sends nothing.
+    // The attempt is the real gesture's shape (trigger() fires the
+    // click; nothing skips it), and the count is the acceptance
+    // WORDING over the guard: a guard-dropping mutant reddens at the
+    // count (the store's E_SYNC_RUNNING would answer it — the alert
+    // contract below stays the shortcut path's).
     stageWritable()
     let release!: (outcome: SyncRunOutcomeWire) => void
     const held = new Promise<SyncRunOutcomeWire>((resolve) => {
@@ -476,10 +493,12 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       // The first start: THE one command the UI may send.
       await button.trigger('click')
       expect(calls).toBe(1)
-      expect((button.element as HTMLButtonElement).disabled).toBe(true)
+      expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      expect(button.attributes('aria-disabled')).toBe('true')
 
-      // The second start from the UI: the gesture has no target — no
-      // second command leaves, whatever the number of attempts.
+      // The second start from the UI: the gesture lands, the guard
+      // drops it — no second command leaves, whatever the number of
+      // attempts.
       await button.trigger('click')
       await button.trigger('click')
       expect(calls).toBe(1)
@@ -490,7 +509,7 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       // T-455).
       expect(wrapper.find('.sync-progress').attributes('hidden')).toBeUndefined()
 
-      // Releasing completes THE one run: the button frees on the
+      // Releasing completes THE one run: the rest lifts on the
       // reconciliation and the stamp folds in — a second, hidden run
       // would have raced both folds.
       const summary = wireSummaryFor({ run_id: 'run-second', verdict: 'success' })
@@ -499,9 +518,66 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       release({ outcome: 'completed', summary })
       await flushPromises()
       expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      expect(button.attributes('aria-disabled')).toBeUndefined()
       expect(wrapper.find('.sync-last strong').text()).toBe(
         formatDateTime(summary.finished_at as string),
       )
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('the keyboard position survives the run: focus stays on the button from the start through the settle (T-433)', async () => {
+    // The ruling's own pin (D-437): the button never enters the
+    // native disabled state, so the keyboard user's position — the
+    // focused button — survives the optimistic flip, the whole run
+    // window and the reconciliation. The property pin in the tests
+    // above is the focusability oracle (HTML bars a disabled control
+    // from focus; the browser moves a focused control's position to
+    // body on disable); this test also observes activeElement
+    // directly, with the honest platform note: happy-dom KEEPS a
+    // focused element focused through a disable (verified by probe —
+    // the real browser's move-to-body is NOT simulated here), so the
+    // activeElement half documents the intent while the
+    // property/attribute pins above are what redden under a
+    // disable-restoring mutant.
+    stageWritable()
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = () => held
+    try {
+      const wrapper = await mountPanel()
+      const button = runButtonOf(wrapper)
+      const el = button.element as HTMLButtonElement
+      el.focus()
+      expect(document.activeElement).toBe(el)
+
+      await button.trigger('click')
+      // Mid-flight: the run is live, the rest announced — and the
+      // position is where the user left it.
+      expect(el.disabled).toBe(false)
+      expect(document.activeElement).toBe(el)
+
+      const summary = wireSummaryFor({ run_id: 'run-focus', verdict: 'aborted' })
+      // The `aborted` verdict is deliberate: a phase-4 finish (success/
+      // partial/failed) opens the summary window — MAIN-024's own act,
+      // and a focus MOVE by design (the dialog takes the focus). This
+      // pin isolates the run window itself: an aborted run never
+      // reached the finish, so nothing else competes for the focus
+      // while the pin reads it.
+      mockState().lastSyncSuccessAt = summary.finished_at
+      mockState().lastSyncRun = { summary, errorCode: null }
+      release({ outcome: 'completed', summary })
+      await flushPromises()
+      // Returned from in-flight: the focus is still in place, the
+      // control focusable again (no attribute, no class).
+      expect(document.activeElement).toBe(el)
+      expect(el.disabled).toBe(false)
+      expect(button.attributes('aria-disabled')).toBeUndefined()
+      expect(button.classes('sync-run-resting')).toBe(false)
     } finally {
       ipc.commands.syncRun = real
     }
@@ -594,10 +670,11 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       expect(alert.text()).toContain('The database is busy')
       // The run context key renders as the alert's lead-in line.
       expect(alert.text()).toContain('Running the sync')
-      // The undo arm: the button is free — a wedged disabled button
-      // would be the louder lie (the property, not the attribute —
-      // happy-dom's stale-attribute quirk).
+      // The undo arm: the rest lifts — a wedged announced state would
+      // be the louder lie (the attribute, not the property — the
+      // property never moved; the attribute is what reconciles).
       expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+      expect(runButtonOf(wrapper).attributes('aria-disabled')).toBeUndefined()
 
       // The next attempt clears the refusal and completes.
       ipc.commands.syncRun = real
@@ -613,8 +690,9 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
   it('an E_SYNC_RUNNING refusal keeps the live state: another run holds the flag', async () => {
     // The store's contract (T-155): this refusal means ANOTHER run is
     // live — the optimistic guess was accidentally right, so the live
-    // state stays up and the button stays disabled (MAIN-030), while
-    // the refusal still tells the user why nothing started.
+    // state stays up (the rest is announced with `aria-disabled`, the
+    // control stays focusable — NFR-019/D-437), while the refusal
+    // still tells the user why nothing started.
     const real = ipc.commands.syncRun
     ipc.commands.syncRun = async () => {
       throw mockAppError('E_SYNC_RUNNING', 'errors.sync_running')
@@ -627,7 +705,10 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       const alert = wrapper.find('.sync-panel-error .app-error')
       expect(alert.exists()).toBe(true)
       expect(alert.text()).toContain('A sync is already running')
-      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+      // The live state stays up: the rest is announced, the control
+      // stays focusable (the property never moves — the ruling).
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+      expect(runButtonOf(wrapper).attributes('aria-disabled')).toBe('true')
     } finally {
       ipc.commands.syncRun = real
     }
@@ -657,7 +738,8 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       await (wrapper.vm as unknown as { run: () => Promise<unknown> }).run()
       await flushPromises()
       expect(wrapper.find('.sync-panel-error .app-error').exists()).toBe(true)
-      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+      expect(runButtonOf(wrapper).attributes('aria-disabled')).toBe('true')
 
       const summary = wireSummaryFor({ run_id: 'run-a', verdict: 'success' })
       mockState().lastSyncSuccessAt = summary.finished_at
@@ -666,6 +748,7 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       await flushPromises()
       expect(wrapper.find('.sync-panel-error').exists()).toBe(false)
       expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+      expect(runButtonOf(wrapper).attributes('aria-disabled')).toBeUndefined()
       expect(wrapper.find('.sync-last strong').exists()).toBe(true)
     } finally {
       ipc.commands.syncRun = real
@@ -822,10 +905,12 @@ describe('SyncPanel: the Unsynced changes dialog (T-200, MAIN-026)', () => {
     try {
       const wrapper = await mountPanel()
       // A live run (the panel's own start, held): the optimistic flag
-      // is up, the panel button disabled.
+      // is up, the panel button rests (announced — the property never
+      // moves, the ruling).
       await runButtonOf(wrapper).trigger('click')
       expect(calls).toBe(1)
-      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+      expect((runButtonOf(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+      expect(runButtonOf(wrapper).attributes('aria-disabled')).toBe('true')
 
       // The pill still opens (reading 3: the spec's unconditional
       // sentence — the demo's mid-run gate is declined).

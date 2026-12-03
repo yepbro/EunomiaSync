@@ -6,11 +6,20 @@
 // (MAIN-025; the layout posture is base.css/matrix-frame.css's, pinned
 // by source in the spec). The facts, left to right:
 //
-// - The Run sync button (MAIN-024). Disabled while a run is live
+// - The Run sync button (MAIN-024). Rests while a run is live
 //   (MAIN-030's "a second start … is not possible"; the store holds
-//   the SYS-004 flag). It and the §11.3 Ctrl/Cmd+Shift+Enter shortcut
-//   (App.vue's wiring) share THIS component's `run()` — one entry, one
-//   error surface. The click's await never rejects silently: the
+//   the SYS-004 flag): SINCE T-433 (D-437) the rest is an ANNOUNCED
+//   state, not the native disable — the button keeps native
+//   focusability across the whole run window (the keyboard user's
+//   position survives the app's own async work, NFR-019), the
+//   `aria-disabled` attribute announces the state, the resting dim
+//   class renders it (the .btn:disabled pair's visual), and the
+//   click guard drops the activation the attribute cannot. The
+//   guard lives on the BUTTON's click alone: the §11.3 shortcut and
+//   the dialog paths share THIS component's `run()` unguarded on
+//   this layer — one entry, one error surface, and the store's
+//   E_SYNC_RUNNING refusal remains their second layer. The click's
+//   await never rejects silently: the
 //   store returns the refusals as `{ ok, error }` and a wire lie
 //   throws loudly by its own contract.
 // - The run-progress region (MAIN-030): shown while a run ticks; the
@@ -257,6 +266,22 @@ async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
 
 defineExpose({ run })
 
+/**
+ * The button's click (MAIN-024, T-433/D-437): the code guard drops the
+ * activation the `aria-disabled` state cannot — the attribute
+ * announces the resting state, the guard blocks the action (rule 7's
+ * whole-region posture; the D-313 reading-1 shape with the layers
+ * split: this guard is the button's own first layer, the store's
+ * `E_SYNC_RUNNING` refusal the second for the paths that pass this
+ * one). The button is the ONLY surface this guard owns — the shortcut
+ * and the dialog paths call `run()` directly, their contract
+ * unchanged.
+ */
+function onRunClick(): void {
+  if (sync.isRunning) return
+  void run()
+}
+
 /** The stamp slot's partial arm (§9.4 phase 4 step 4; reading 1). */
 const showPartialNote = computed(() => sync.loaded && !sync.loadFailed && sync.lastAttemptPartial)
 /** The stamp slot's success arm: a settled fact and no partial note in front of it. */
@@ -300,9 +325,10 @@ const dirtyCountText = computed(() => n(sync.dirtyCount))
     <button
       type="button"
       class="btn btn-primary"
-      :disabled="sync.isRunning"
+      :class="{ 'sync-run-resting': sync.isRunning }"
+      :aria-disabled="sync.isRunning || undefined"
       :title="t('sync.runSyncTitle')"
-      @click="run()"
+      @click="onRunClick"
     >
       {{ t('sync.runSync') }}
     </button>

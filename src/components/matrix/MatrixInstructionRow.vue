@@ -53,7 +53,12 @@
 // P2-5): a wire refusal — the restore-into-taken-name arm, a stale id —
 // leaves the row and the count untouched, the surface is the recorded
 // follow-up's. The confirmed id snapshots at ask time
-// (confirm-what-you-saw — the header's pendingBulk posture).
+// (confirm-what-you-saw — the header's pendingBulk posture). SINCE
+// T-433 (D-437) the sends carry the family's silent re-entry latch
+// (the cell's toggleInFlight shape, D-314 P2-4, at the row's scale):
+// a second activation while a send is out re-opens nothing and
+// re-sends nothing — and the button NEVER goes disabled on the send,
+// the focus stays where the keyboard user left it (the ruling).
 import {
   computed,
   inject,
@@ -231,18 +236,39 @@ const hideAsk = useDialog<void, HideInstructionResult>()
 let pendingHideId: string | null = null
 
 /**
+ * The eye send's re-entry latch (T-433/D-437 — the family's silent
+ * in-flight posture: the cell's toggleInFlight shape, D-314 P2-4, at
+ * the row's one-send scale). Armed across BOTH send arms — the direct
+ * restore below and the confirmed hide's watch send — and read first
+ * by the click, so the stale-read double-send dies: a second
+ * activation while a send is out re-opens no dialog and re-sends
+ * nothing. A plain variable on purpose (the header's `locateInFlight`
+ * posture): no template fact rides it, so no re-render belongs to it —
+ * the floating-owner needle's recorded plain-mutable class. The button
+ * itself never gains `disabled` on this state — the ruling keeps the
+ * control focusable from before the send through the settle.
+ */
+let eyeInFlight = false
+
+/**
  * The eye's arm (MAIN-012…013): a visible row asks (the send only
  * follows the confirmed result, the watch below); a hidden row sends
  * `instruction_restore` DIRECTLY — MAIN-013's own sentence ("Restore
  * is the same button, without confirmation"), UI-010's confirmed list
  * names hiding only. Unfed (the seed world: no id) the button stays
- * inert — the demo's native posture, the click writes nothing.
+ * inert — the demo's native posture, the click writes nothing. The
+ * latch is read before the seam so an in-flight send blocks the whole
+ * arm, both postures (rule 7's whole-region shape).
  */
 const onEyeClick = (): void => {
+  if (eyeInFlight) return
   const id = props.row.id
   if (id === undefined || rowActions === undefined) return
   if (props.row.hidden) {
-    void rowActions.row.restore(id)
+    eyeInFlight = true
+    void rowActions.row.restore(id).finally(() => {
+      eyeInFlight = false
+    })
     return
   }
   pendingHideId = id
@@ -251,7 +277,9 @@ const onEyeClick = (): void => {
 
 // The confirmation's answer (the T-149 contract: the owner inspects
 // the typed result after the close). 'hide' sends the snapshot;
-// 'cancel'/'close' drop it and clear the arm.
+// 'cancel'/'close' drop it and clear the arm. The send arms the same
+// latch the direct restore arms — a second ask cannot open while the
+// confirmed send is out (the latch's whole-region read).
 watch(
   () => hideAsk.open,
   (open) => {
@@ -259,7 +287,10 @@ watch(
     const id = pendingHideId
     pendingHideId = null
     if (id === null || hideAsk.result !== 'hide' || rowActions === undefined) return
-    void rowActions.row.hide(id)
+    eyeInFlight = true
+    void rowActions.row.hide(id).finally(() => {
+      eyeInFlight = false
+    })
   },
 )
 

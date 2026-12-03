@@ -2,8 +2,21 @@ import { expect, test } from '@playwright/test'
 
 declare global {
   interface Window {
-    /** The run-flip record the completion observer installs (the MAIN-027 test). */
-    runFlip?: { started: boolean; returned: boolean }
+    /**
+     * The run-flip record the completion observer installs (the
+     * MAIN-027 test). The two halves are EXCLUSIVE per target (the
+     * round-1 P3-1 split, made target-exclusive by the round-2 P3-2
+     * fix): `buttonStarted`/`buttonReturned` key on the Run sync
+     * button's `aria-disabled` flips alone, `started`/`returned` on
+     * the progress region's `hidden` flips alone — each half's
+     * assertions read a mutant's own death, not the sibling's.
+     */
+    runFlip?: {
+      started: boolean
+      returned: boolean
+      buttonStarted: boolean
+      buttonReturned: boolean
+    }
     /** The k-of-N texts the progress observer records (the T-480 test). */
     progressTexts?: string[]
   }
@@ -123,30 +136,50 @@ test('a successful run installs the formatted last-sync stamp (MAIN-027)', async
   // The run-completion record (MAIN-030): the store's optimistic flip
   // is too transient to paint — the whole run resolves inside
   // microtasks, so post-click assertions would read the pre-click DOM
-  // (already enabled, already hidden) and pass vacuously (round-1 P2).
+  // (already rested, already hidden) and pass vacuously (round-1 P2).
   // A pre-installed observer RECORDS the flip instead, from the
   // mutation records themselves (attributeOldValue — batching-proof):
-  // `started` — the disabled state was entered (the optimistic start);
+  // `started` — the resting state was entered (the optimistic start);
   // `returned` — it was left (the store reconciles the flag on every
-  // exit). Each half is falsifiable: a run that never went live
+  // exit). SINCE T-433 (D-437) the rest is the announced state — the
+  // observed attribute is `aria-disabled`, the button never carries
+  // the native `disabled` on a run (the focus stays with the keyboard
+  // user). Each half is falsifiable: a run that never went live
   // records no start; a wedged run records no return.
   await page.evaluate(() => {
-    const record: NonNullable<Window['runFlip']> = { started: false, returned: false }
+    const record: NonNullable<Window['runFlip']> = {
+      started: false,
+      returned: false,
+      buttonStarted: false,
+      buttonReturned: false,
+    }
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         const { attributeName, oldValue, target } = mutation
         if (!(target instanceof HTMLElement)) continue
-        // The button's disable (the optimistic start) and its leave
+        // The button's rest (the optimistic start) and its leave
         // (the answer's reconciliation); old null = the attribute was
-        // absent before the change.
-        if (attributeName === 'disabled' && target.matches('footer.syncbar .btn-primary')) {
-          if (oldValue === null) record.started = true
-          else record.returned = true
+        // absent before the change. The flags are the BUTTON's own —
+        // keyed on the button target ONLY (the round-1 P3-1 split,
+        // kept exclusive by the round-2 P3-2 fix): a mutant dropping
+        // the binding reddens here alone.
+        if (attributeName === 'aria-disabled' && target.matches('footer.syncbar .btn-primary')) {
+          if (oldValue === null) {
+            record.buttonStarted = true
+          } else {
+            record.buttonReturned = true
+          }
         }
-        // The progress region's hidden flips mirror the same flag.
+        // The progress region's hidden flips mirror the same flag —
+        // their own flags (round-2 P3-2): the region-labelled
+        // assertions read these, and a mutant dropping the region's
+        // binding reddens on them alone.
         if (attributeName === 'hidden' && target.matches('.sync-progress')) {
-          if (oldValue !== null) record.started = true
-          else record.returned = true
+          if (oldValue !== null) {
+            record.started = true
+          } else {
+            record.returned = true
+          }
         }
       }
     })
@@ -155,7 +188,7 @@ test('a successful run installs the formatted last-sync stamp (MAIN-027)', async
       observer.observe(footer, {
         subtree: true,
         attributes: true,
-        attributeFilter: ['disabled', 'hidden'],
+        attributeFilter: ['aria-disabled', 'hidden'],
         attributeOldValue: true,
       })
       Object.assign(window, { runFlip: record })
@@ -176,13 +209,17 @@ test('a successful run installs the formatted last-sync stamp (MAIN-027)', async
   await expect(stamp.locator('strong')).toHaveText(MAIN_027_STAMP_FORM)
   // The recorded completion facts (the observer above — the record is
   // complete once the answer has folded): the run went live AND came
-  // back — the button's return to enabled is real, not the pre-click
-  // state.
+  // back — the BUTTON's own flips are asserted separately (the
+  // round-1 P3-1 split), so the resting-state binding is the e2e's
+  // own oracle, not one the region's flips could mask.
   const flip = await page.evaluate(() => window.runFlip)
-  expect(flip?.started, 'the run went live (the optimistic flip entered the disabled state)').toBe(
-    true,
-  )
-  expect(flip?.returned, 'the run returned (the flag reconciled on the answer)').toBe(true)
+  expect(
+    flip?.buttonStarted,
+    'the run went live (the optimistic flip entered the resting state)',
+  ).toBe(true)
+  expect(flip?.buttonReturned, 'the run returned (the flag reconciled on the answer)').toBe(true)
+  expect(flip?.started, 'the progress region mirrored the live flag').toBe(true)
+  expect(flip?.returned, 'the progress region mirrored the reconciliation').toBe(true)
   // The steady state after a completed run: the button free, the
   // region hidden — the same facts the record asserts, read at rest.
   await expect(runButton).toBeEnabled()

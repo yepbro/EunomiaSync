@@ -870,6 +870,12 @@ async function settleEye(predicate: () => boolean): Promise<void> {
 }
 
 describe('the row eye asks, then sends (T-182, over the REAL mock)', () => {
+  // SINCE T-433 (D-437) the describe also pins the family's in-flight
+  // ruling at the row's scale: the send window holds the button
+  // focusable (never natively disabled, no invented aria-disabled —
+  // the silent latch), the keyboard position survives it, and the
+  // stale-read re-send dies on both arms (the direct restore and the
+  // confirmed hide).
   beforeEach(() => {
     eyePinia = createPinia()
     setActivePinia(eyePinia)
@@ -1000,6 +1006,119 @@ describe('the row eye asks, then sends (T-182, over the REAL mock)', () => {
     // The row left the hidden set; the served count followed.
     expect(storeInstructionOf(store, id).state).toBe('active')
     expect(store.hiddenCount).toBe(0)
+  })
+
+  it('the eye keeps the keyboard position across an in-flight restore, and the latch drops a mid-flight re-activation (T-433)', async () => {
+    // The ruling's own pins (D-437) at the row's scale: the send is
+    // held on the wire so the in-flight window is observable. The
+    // button NEVER enters the native disabled state (the
+    // focusability fact per HTML: a disabled control is barred from
+    // focus, and the browser drops the focused position to body;
+    // happy-dom does not simulate the move — verified by probe — so
+    // the property/attribute pair is the oracle where the platform
+    // defines it), the silent latch invents no aria-disabled (the
+    // family's quiet posture), the position stands from before the
+    // send through the settle, and the stale-read double-send dies.
+    // The stub gates the REAL command: on release the truthful
+    // answer folds (the hold answers nothing itself — the store's
+    // fold reads the record).
+    const store = useLibraryStore()
+    const row = eyeInstruction()
+    row.state = 'hidden'
+    await store.load()
+    const id = row.id
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.instructionRestore
+    let calls = 0
+    ipc.commands.instructionRestore = async (restoredId: string) => {
+      calls += 1
+      await gate
+      return real(restoredId)
+    }
+    try {
+      const wrapper = mountEyeRow(servedRow(id, true))
+      const eye = wrapper.get('button.hide-btn')
+      const el = eye.element as HTMLButtonElement
+      el.focus()
+      expect(document.activeElement).toBe(el)
+
+      await eye.trigger('click')
+      await vi.waitFor(() => expect(calls).toBe(1))
+      // Mid-flight: focusable, unannounced, position held.
+      expect(el.disabled).toBe(false)
+      expect(eye.attributes('aria-disabled')).toBeUndefined()
+      expect(document.activeElement).toBe(el)
+
+      // The stale-read re-send dies (the cell's latch posture,
+      // D-314 P2-4): a second activation while the send is out sends
+      // nothing.
+      await eye.trigger('click')
+      expect(calls).toBe(1)
+
+      // Releasing settles THE one send: the truthful fold lands (the
+      // row leaves the hidden set), the latch cleared, the position
+      // still where the user left it.
+      release()
+      await settleEye(() => storeInstructionOf(store, id).state === 'active')
+      expect(calls).toBe(1)
+      expect(store.hiddenCount).toBe(0)
+      expect(el.disabled).toBe(false)
+      expect(document.activeElement).toBe(el)
+    } finally {
+      ipc.commands.instructionRestore = real
+    }
+  })
+
+  it('the confirmed hide send arms the same latch: no second ask can open while the send is out (T-433)', async () => {
+    // The hide arm's half of the whole-region latch (D-437): the send
+    // starts at the confirmation's close, so the latch arms THERE —
+    // with the modal gone, a second eye click would reach the button
+    // and re-open the ask over the stale (visible) read; the latch
+    // drops it. The stub gates the REAL command (the fold's record).
+    const store = useLibraryStore()
+    await store.load()
+    const id = eyeInstruction().id
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.instructionHide
+    let calls = 0
+    ipc.commands.instructionHide = async (hiddenId: string) => {
+      calls += 1
+      await gate
+      return real(hiddenId)
+    }
+    try {
+      const wrapper = mountEyeRow(servedRow(id, false))
+      const eye = wrapper.get('button.hide-btn')
+
+      await eye.trigger('click')
+      await nextTick()
+      ;(wrapper.get('button[value="confirm"]').element as HTMLButtonElement).click()
+      // The confirmed send is OUT and held: the ask window closed
+      // behind the send (the T-182 posture) and the latch is armed.
+      await vi.waitFor(() => expect(calls).toBe(1))
+      expect(wrapper.find('h2').exists()).toBe(false)
+
+      // A second activation mid-send: no second ask opens (the
+      // stale visible row would have offered the hide again).
+      await eye.trigger('click')
+      await nextTick()
+      expect(wrapper.find('h2').exists()).toBe(false)
+      expect(calls).toBe(1)
+
+      // Releasing settles THE one send: the fold lands.
+      release()
+      await settleEye(() => storeInstructionOf(store, id).state === 'hidden')
+      expect(calls).toBe(1)
+      expect(store.hiddenCount).toBe(1)
+    } finally {
+      ipc.commands.instructionHide = real
+    }
   })
 
   it('the seed world (no served id) stays inert in both postures', async () => {

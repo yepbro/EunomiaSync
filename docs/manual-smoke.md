@@ -620,7 +620,10 @@ return, T-457).
 
 Source: §11.3 (the keyboard table + the roving paragraph), MAIN-010's
 arrow-navigation and virtualization clauses, UI-021's "focus is always
-visible", and the unit suite's limits — the specs dispatch synthetic
+visible", the in-flight focus retention of the matrix screen's buttons
+(T-433/D-437: the ruling keeps an in-flight control focusable —
+NFR-019's keyboard-position survival over the app's own async work),
+and the unit suite's limits — the specs dispatch synthetic
 keydowns and stub the scroll extents (happy-dom has no layout and
 hardcodes scrollHeight to 0), so a real keyboard, a real focus ring
 and a real scroll-to-focus composition stay manual.
@@ -660,6 +663,22 @@ unavailable project, and one hidden instruction (Show hidden off).
    cell); Space on the checkbox toggles the assignment.
 6. While a cell's select is focused, Arrow keys work the select's
    native list — the grid never steals them.
+7. Tab out of the matrix to the Run sync button and press Space: the
+   run starts and the button KEEPS the focus ring for the whole run —
+   it never enters the native disabled state (the rest renders as the
+   dimmed, `aria-disabled`-announced look with the spinner beside it,
+   T-433/D-437); Tab and Shift+Tab still walk the panel from it. The
+   ring's fate at the END follows the verdict by design: a run that
+   reaches its finish (success/partial/failed) opens the summary
+   window, which takes the focus (MAIN-024's own act, T-457's modal
+   idiom) and returns it to the opener on close; a gate-stopped run
+   (the empty-result D-25 ask) opens its asking window the same way —
+   the ask takes the focus and returns it on close; only an aborted
+   run with no dialog (a `sync_cancel` abort, the pre-write stops)
+   leaves the ring where it was — on the button, never fallen to the
+   document. (The row eye's own in-flight window
+   is the component battery's: its pins hold the wire mid-send — a
+   hand-observable window does not exist for a one-round-trip send.)
 
 **Pass.** Every step behaves as stated; the focus ring is visible at
 every step (UI-021); the grid is never left with two ringed cells or

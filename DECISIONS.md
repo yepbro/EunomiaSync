@@ -69457,3 +69457,304 @@ mapper-separation rationale carrying that fact, by the same amend;
 the post-review amend re-ran the full check chain on the final tree
 (all five commands below this entry's checks line exit 0; nextest
 2321 passed / 0 failed, doc tests 100).
+
+### D-437 — T-433: the matrix family's in-flight buttons keep keyboard focus — the ruling keeps the control focusable and blocks the action (aria-disabled + the code guard, native `disabled` reserved for structural deadness), the row eye gains the family's silent re-entry latch, and the Run sync button's disable becomes an announced resting state — 2026-12-02
+
+Problem: the card (T-433, reconstructed — the original description was
+lost to a duplicate-paste; the readings below were MANDATED to verify
+the reconstruction against D-314/D-334/T-354) states the a11y problem
+as: a matrix-family button carrying an in-flight latch loses
+focusability when it goes `disabled`, and a keyboard user's focus
+falls to `body` — the position is lost. The reconstruction's factual
+premise does NOT hold on this base (rule 2, verified by grep and by
+reading the sources, not assumed):
+
+- The quote the card attributes to D-334 ("the latched in-flight
+  button") lives in D-331's test record (T-219,
+  SettingsDiagnosticsSection's verify-button battery), not D-334.
+- D-334's hide/restore eye carries NO in-flight latch at all
+  (src/components/matrix/MatrixInstructionRow.vue `onEyeClick`: the
+  sends are fire-and-`void`, a repeat re-sends — D-188's verified
+  no-op makes that converge, but the stale-read re-send class
+  D-314 P2-4 killed on the cell is alive on the row).
+- No matrix-family control goes natively `disabled` while a send is
+  in flight — the family's latch idiom (D-314 P2-4's
+  `toggleInFlight` on the cell's checkbox and select, the header's
+  `locateInFlight`) DROPS the action and keeps the control enabled,
+  so the focus loss the card describes cannot happen there.
+
+The REAL focus-loss case in the matrix screen's family is the Run
+sync button (src/components/shell/SyncPanel.vue): `:disabled="
+sync.isRunning"` — a keyboard user who starts the run from the button
+loses the focus the moment the optimistic flip lands (HTML bars a
+disabled control from focusability; the browser moves focus to
+`body`), and the whole run window has no focus position: Tab restarts
+from the document top. MAIN-030's "a second start is not possible"
+already holds at the store (`E_SYNC_RUNNING`); the button's disable
+is presentation that happens to take the focus away.
+
+The family census (the card's mandated grep — every in-flight
+mechanism on the matrix screen, each verified in source):
+
+| Surface                  | Control                      | In-flight mechanism                                                    | Native `disabled` in flight? |
+| ------------------------ | ---------------------------- | ---------------------------------------------------------------------- | ---------------------------- |
+| MatrixCell.vue           | assign checkbox              | `toggleInFlight` ref, the armed read drops clicks (D-314 P2-4)         | no                           |
+| MatrixCell.vue           | variant select               | the same `toggleInFlight`                                              | no                           |
+| MatrixInstructionRow.vue | hide/restore eye             | NONE (this task adds the silent re-entry latch)                        | no                           |
+| ProjectColumnHeader.vue  | Locate…                      | `locateInFlight` plain var, the arm early-returns                      | no                           |
+| ProjectColumnHeader.vue  | column bulk (the menu items) | none — the menu closes over the send; the ask blocks re-entry          | no                           |
+| MatrixHeadingRow.vue     | the seven heading buttons    | structural disables only (level 6, LIB-037 membership) — not in-flight | structural only              |
+| shell/SyncPanel.vue      | Run sync                     | `sync.isRunning` + `:disabled`                                         | **YES — the focus loss**     |
+
+Readings (rule 1 — the pattern ruling recorded before any code):
+
+1. **The ruling is the card's arm (а): an in-flight button keeps
+   native focusability; the action is blocked by the guard.** The
+   universal half: no matrix-screen control ever gains the native
+   `disabled` state BECAUSE a send is in flight — focusability is
+   never taken away for a transient window (NFR-019 P0, WCAG 2.1 AA:
+   the keyboard user's position must survive the app's own async
+   work). The block lives in the code guard across the whole send
+   (rule 7's whole-region posture — the D-313 reading-1 shape,
+   attribute and code kept separate here: the attribute announces,
+   the guard blocks, the store refuses as the third layer). Native
+   `disabled` stays reserved for STRUCTURAL deadness — controls that
+   can never act on the current facts (the row-8 unavailable law,
+   LIB-037's membership disables, the LIB-024/025 disable-with-hint
+   family), where the hint copy the spec mandates needs the disabled
+   state and no in-flight window exists.
+2. **The announcement splits by state visibility, honestly.** Where
+   the blocked state is a spec-mandated visible state — the Run sync
+   button, MAIN-025/E2E table's "disabled with a spinner" — the
+   resting state renders: `aria-disabled="true"` announces it, the
+   house's dimmed idiom (the `.cell-icon:disabled` opacity 0.35
+   class form) shows it, the spinner region beside it carries the
+   live half. Where the block is the sub-second re-entry latch (the
+   D-314 P2-4 idiom — the cell, and now the row eye), the latch
+   stays SILENT: no aria-disabled, no dimming — the family's
+   recorded quiet posture, and inventing a new presentation for a
+   one-round-trip window is the D-314 P3-5 class (no UI text or
+   state the spec names none of). Both halves share the one law:
+   the focusable element is the same element before, during and
+   after the send.
+3. **Arm (б) — the deliberate focus transfer — is declined.** No
+   transfer target is spec-named anywhere (the ruling would invent
+   one — "the row / the next control" is exactly the unresolved
+   fork the card deferred to this reading); the transfer would fire
+   on EVERY start including the shortcut path where the user's
+   focus sits elsewhere (stealing — the focus-management rule's
+   never-steal half); and the return pin ("focus back in place"
+   after the settle) needs a second remember-and-restore mechanism
+   (б) alone has no use for. (а) is also the family's own recorded
+   posture extended, not a second idiom introduced: the cell latch
+   has kept its checkbox focusable since D-314, and the modal
+   return-focus idiom (BaseModal/T-457) governs the surfaces where
+   focus DOES move — asks, not sends. The roving tabindex (§11.3,
+   the focusCell seat) is untouched by the ruling and by the landed
+   change: the eye stays natively tabbable exactly as before, and no
+   cell takes or yields the one `tabindex=0` seat because of an
+   in-flight block — a blocked control is the same tab stop it was.
+4. **The spec tension is resolved, not papered over.** MAIN-025/
+   MAIN-030's scenario text says "the button is disabled" during a
+   run; NFR-019 (P0, the same spec) targets WCAG 2.1 AA, and the
+   disabled state takes the focus away. The normative reading:
+   MAIN-030's own acceptance sentence — "a second start while
+   running is not possible" — is the behavior; "disabled" is the
+   means the scenario names, and the announced resting state
+   (aria-disabled + dim + the existing guard stack: the click guard,
+   the store's `E_SYNC_RUNNING`) satisfies the acceptance while the
+   focus survives. The E2E row's "disabled with a spinner" holds as
+   the resting VISUAL (dimmed, spinner beside it) — the smoke's
+   flip observer moves with the attribute this task lands.
+5. **Scope line.** The task's family is the matrix screen's. The
+   UnsyncedChanges dialog's Run button keeps its native disable on
+   the IN-FLIGHT arm honestly: that disable state is dead AT OPEN
+   (a run cannot start while any dialog stands — §11.3's shortcut
+   scope names Run sync among the excluded, and the panel button is
+   behind the modal), so no focused control can transition into it —
+   the structural arm of the ruling, not an in-flight window. The
+   button's OTHER disable member (`sync.dirtyRows.length === 0`) is
+   a live fact: a watch recalc cleaning the last dirty row while the
+   dialog stands would flip a focused Run button into the native
+   disabled state — the same class the ruling chases, reachable
+   without any run; the arm is structural per reading 1 (the button
+   cannot act on an empty set), but its live transition is the
+   recorded follow-up, not covered here. Among the OTHERS the grep
+   finds outside the matrix screen — SettingsBackupsTab's save (and
+   Load-more), SettingsDiagnosticsSection's verify (the very button
+   D-331's "latched in-flight button" phrase describes), the library
+   editor dialogs' `:disabled="saving"` action rows, ScanDialog's
+   committing buttons, RecoveryScreen's resting pair,
+   AboutUpdateCard's check/install disables, ActivityDialog's
+   Load-more, and the ProjectSettingsDialog's `saving` action row
+   (a modal opened from the matrix's own column header — adjacent,
+   but a dialog family of its own) — none is a matrix-screen
+   in-place control: recorded as the task's follow-ups for the
+   orchestrator (the same ruling applies there; the card's zone does
+   not reach them). The sync panel rides this task because MAIN-024
+   pins it to the matrix screen and the grep mandate surfaces it.
+
+Solution: (1) the row eye gains the family's silent re-entry latch —
+a plain variable (the header's `locateInFlight` posture: no template
+fact rides it, so no re-render belongs to it; the floating-owner
+needle's recorded plain-mutable class), armed across BOTH send arms
+(the direct restore and the confirmed hide's watch send) and guarding
+the eye's click before either arm — the stale-read double-send dies
+the same death D-314 P2-4 gave the cell's; (2) SyncPanel's Run sync
+button: `:disabled="sync.isRunning"` becomes `:aria-disabled="sync.
+isRunning || undefined"` (the house's absent-at-rest form,
+MatrixCell's custom-arms idiom) plus the resting dim class, and the
+button's click goes through a guard that drops the activation while
+the store holds the run — `run()` itself stays unguarded on this
+layer so the shortcut and dialog paths keep the store's
+`E_SYNC_RUNNING` refusal contract (the round-1 P3-5 test's shape);
+(3) the e2e smoke's run-flip observer watches `aria-disabled`
+instead of `disabled` (rule 11 — the observer's oracle moves with
+the landed attribute).
+
+Tests (the card's pins, over the REAL mock IPC where the family
+batteries live): the row spec — during a held restore send the eye
+stays enabled and unannounced (`disabled` false, no aria-disabled —
+the focusability fact per HTML; the activeElement pin rides it with
+the honest platform note: happy-dom keeps a focused element focused
+through a disable, verified by probe, so the real-browser focus move
+the pins guard against is observable in the property/attribute
+oracles alone), focus stays on the eye from before the send through
+the settle, a second activation during the send sends nothing (the
+latch pin), the hide arm's confirmed send arms the same latch (a
+second ask cannot open mid-send); the panel spec — the resting state
+pins (aria-disabled present while running, the `disabled` property
+false — the focusability oracle; the dim class on), the focus-held
+pins across the optimistic flip and the reconciliation, the
+click-guard pin (a click during the run sends no second `sync_run`
+— the MAIN-030 acceptance now carried by code the gesture reaches),
+the store-refusal arms unchanged. Mutations pin every reading; the
+battery lands in this entry's addendum with both review rounds.
+
+**The mutation battery** (each mutant red at exactly its named
+oracle(s), every restore cmp+sha256-verified byte-identical from the
+pristine snapshots — /tmp/opencode/t-433/pristine/): SM1 the native
+disable restored on the Run sync button (`:disabled="sync.isRunning"`
+replanted beside the kept class binding) → 6 reds: the held-run
+test's mid-flight `disabled`-false and aria pins, the second-start
+pin, the focus test, the refusal arms' reconciliation pins; SM2 the
+click guard dropped (`onRunClick` fires `run()` unconditionally) →
+exactly the second-start count pin (the gesture now lands, the store's
+held stub answers it — calls 2); SM3 the resting class binding
+dropped → exactly the held-run test's class pins; RM1 the row eye's
+click guard dropped → both T-433 row pins (the restore double-send
+and the hide second-ask); RM2 a native disable planted on the eye
+(`:disabled="row.hidden"` — true on the restore arm's fixture) → 3
+reds: the T-433 focusability pin plus the two pre-existing restore
+clicks the disable now blocks; RM3 the hide watch's latch arming
+dropped (the guard kept) → exactly the hide second-ask pin (the
+restore arm's latch stays green — the mutation kills the arming, not
+the guard).
+
+Checks (gated on the real exit codes, the run recorded below the
+entry): the landed tree's chain — lint, format:check, typecheck,
+vitest — all exit 0 (the counts in the commit body). No cargo — the
+diff touches no Rust file.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 0×P1, 2×P2, 5×P3; the reviewer verified the scope — clean tree,
+exactly one commit above 298183a — re-ran the checks read-only (all
+exit 0, 2738/97), reproduced SM1 (6 reds, matching this record), SM2
+and RM3 from the battery, and re-verified the reconstruction's
+counter-evidence against D-331/D-334 and the parent tree; report
+.opencode/review-r1.md). DISPOSITIONS:
+
+- P2-1 TAKEN — manual-smoke §10 step 7's end state was false for a
+  finished run: a phase-4 finish opens the summary window (a focus
+  move by design, MAIN-024/T-457), the D-25 ask likewise; the step
+  now states the per-verdict fate honestly (the unit focus test's
+  `aborted` choice was already the honest shape — the step now
+  agrees with it). [SINCE ROUND 2's P2-1: the gate-stop arm is
+  itself the D-25 ask — the ask window takes the focus and returns
+  it on close; only an aborted run with NO dialog leaves the ring.
+  The disposition's "only an aborted/gate-stopped run" clause was
+  re-trued with the round-2 amend.]
+- P2-2 TAKEN — the census's follow-up enumeration was not the
+  grep's result: ScanDialog's committing buttons, RecoveryScreen's
+  resting pair, AboutUpdateCard's check/install disables,
+  ActivityDialog's Load-more and the ProjectSettingsDialog's
+  `saving` row joined the named settings/library surfaces; the
+  record now says "among the OTHERS the grep finds" and names them
+  (the scope itself unchanged — none is a matrix-screen in-place
+  control; ProjectSettingsDialog noted as adjacent-but-dialog).
+- P3-1 TAKEN — the e2e run-flip observer folded the button's flips
+  with the progress region's (both mirror the store flag): a
+  button-binding mutant would have passed e2e on the region's flips
+  alone. The record now carries `buttonStarted`/`buttonReturned`
+  keyed on the button target only; both halves asserted (the unit
+  pins already caught such a mutant — the e2e oracle is now
+  independently falsifiable too).
+- P3-2 TAKEN AS FOLLOW-UP — four stale "disabled button" comments in
+  src/stores/sync/store.ts (the D-25 refusal shape, the undo-arm
+  shape, the live-state refusal, the P3-5 comment): the file is a
+  parallel task's frozen zone (T-493 — rule 10: not edited), so the
+  re-truing rides the executor report's follow-ups instead of a
+  forced deviation. The generated bindings and the frozen spec's
+  "disabled" wording stay (the deliberate reading 4).
+- P3-3 TAKEN — the record's "no focused control can ever TRANSITION
+  into the disabled state" overreached: the UnsyncedChanges Run
+  button's disable has a SECOND, live member (`dirtyRows.length ===
+0`) a watch recalc can flip under a focused button. The sentence
+  is scoped to the in-flight arm; the empty-dirty arm is named
+  structural with its live transition recorded as the follow-up.
+- P3-4 TAKEN — the ruling now names the roving-tabindex idiom the
+  card required it to engage: untouched by design — the eye stays
+  natively tabbable, no cell takes or yields the one tabindex=0 seat
+  because of an in-flight block.
+- P3-5 TAKEN — the pre-existing comment block above the
+  `sync.run(...)` statement (collapsed into a trailing comment by the
+  executor's no-op edit churn) restored above the statement,
+  comment-only.
+
+REVIEW ROUND 2 (the next different model, opencode-go/hy4-flash,
+ACCEPT WITH FIXES — 0×P0, 0×P1, 1×P2, 2×P3; the reviewer verified the
+scope — clean tree, HEAD the single task commit — re-ran the checks
+read-only (all exit 0, 2738/97), reproduced SM1 (6 reds), SM2 (1 red)
+and RM1 (2 reds) from the battery with byte-identical restores,
+re-ran the family census independently, verified every round-1
+disposition, and audited the tests on all four checks — no deletions,
+no skips, the falsifiability of the property/attribute pins upheld;
+report .opencode/review-r2.md). DISPOSITIONS — all three TAKEN,
+documentation/oracle-precision only, no code behavior change:
+
+- P2-1 TAKEN — the manual-smoke step listed the gate-stopped run
+  among the cases that "leave the ring where it was", but the
+  gate-stop IS the D-25 ask arm (`needsConfirmation` → the ask opens
+  → BaseModal takes the focus; the ask returns it on close): the
+  step's own clauses contradicted each other, in the exact behavior
+  this task is about. "(or gate-stopped)" dropped; the step now says
+  explicitly that a gate-stopped run is the D-25 ask case and only an
+  aborted run with no dialog (a `sync_cancel` abort, the pre-write
+  stops) leaves the ring; D-437's round-1 disposition re-trued the
+  same way (the bracketed note above).
+- P3-1 TAKEN — the E_SYNC_RUNNING test's opening comment still said
+  "the button stays disabled (MAIN-030)" against the test's own
+  `disabled === false` / `aria-disabled === 'true'` assertions (a
+  distinct site from the accepted frozen-zone round-1 P3-2 — this
+  one is in SyncPanel.spec.ts, which the commit edits): reworded to
+  the resting-state fact, comment-only.
+- P3-2 TAKEN — after the round-1 split the legacy `started`/
+  `returned` flags were still set by BOTH the button's and the
+  region's flips while the assertions labelled them "the progress
+  region mirrored…": the flags are now target-exclusive (button
+  flips feed only `buttonStarted`/`buttonReturned`, region flips
+  only `started`/`returned`) and the Window type's doc says so —
+  each half's assertion reads its own mutant's death. No behavior
+  change; the e2e oracle split completes.
+
+No third round per the house rule; no open findings. Final state:
+ONE commit (the round-1 and round-2 fixes and both review records
+folded in by amend), the check chain re-run exit 0 on the final tree
+(the counts below and in the commit body). The cycle is complete:
+ONE commit, TWO review rounds on two different models, every finding
+dispositioned (round 1: six TAKEN — one as the frozen-zone
+follow-up; round 2: three TAKEN), no open findings. (T-433, D-437 —
+the record is closed.)
+
+(The Tests, Mutation, Checks and Review records append below as they
+land — the entry rides the commit and the reviews by amend.)

@@ -44,6 +44,17 @@
   color: var(--ink-muted);
 }
 
+/* The Run sync button's resting state (T-433/D-437): a live run holds
+   the button's action while the control stays focusable — the native
+   `disabled` is gone (the announced `aria-disabled` carries the state,
+   the click guard carries the block), so this class reproduces the
+   .btn:disabled pair's visual (buttons.css): the same dim, the same
+   non-pointer cursor. */
+.syncbar .btn-primary.sync-run-resting {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .sync-last strong {
   color: var(--ink);
   font-weight: 600;
