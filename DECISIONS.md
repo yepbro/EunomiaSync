@@ -74804,3 +74804,141 @@ into this amend:
 The amended tree re-ran green after the fixes (lint, format:check,
 typecheck, test — exit 0 each); the review probes A/B and the new
 shadow probe re-verified red on the amended spec.
+
+### D-470 — T-533: the sync store's `state://dirty` subscription goes production — the shell wires the third sync seam through the facade, and the consumption form rules the event a delta (absolute verdicts folded into the set, never a wholesale replacement) — 2026-12-03
+
+Problem: the dirty-recalc backend (DB-022) and its mock twin (T-423)
+emit `state://dirty`, and the sync store's seam machinery exists and is
+battery-tested (the `DirtyEvents` seam, `watchDirty`, the load-window
+buffering, the generation replay) — but the shell wires only the
+progress and close-confirmation seams (T-455/D-420): "The dirty seam
+(state://dirty) is deliberately NOT wired: its production consumer is
+the dirty-events card's line." This card is that line (the T-511
+follow-up's S9 "live follow between reads" — manual-smoke's pending
+note): without the wiring, the pill and the "Unsynced changes" dialog
+learn the world only on a re-read.
+
+The consumption form (rule 1's fork, resolved BEFORE the code): the
+card posed (i) the payload carries the FULL dirty list ⇒ replace the
+store's whole dirty set with the event, or (ii) an incremental diff
+folded against the current set. **Reading (ii) is ruled**, on the wire
+contract's own letter (rule 2, the installed sources — reading (i)'s
+premise is FALSE):
+
+- `src/bindings.ts:2621-2636` — the generated `DirtyEvent` doc: "only
+  the projects whose dirty verdict changed since the previous pass, in
+  `sort_order`"; the `changes` member: "The changed projects; empty
+  diffs are not emitted."
+- `src/bindings.ts:3780-3793` — `ProjectDirtyChange` carries
+  `project_id` plus `dirty: boolean`, "The verdict that now holds" —
+  absolute verdicts, contradictions only.
+- `src-tauri/src/dirty_recalc.rs:199-201` — the Rust payload struct's
+  doc, the same delta sentence the bindings mirror ("only the projects
+  whose dirty verdict changed since the previous pass... Never emitted
+  with an empty `changes`"); `:561-563` — the producer itself:
+  `let changes = state.diff_against_last(&verdicts);` — the emission
+  IS a diff against the service's cached verdicts (round-1 P3-4's
+  citation, verified here against the installed tree; the range
+  corrected :198-200 → :199-201 by round-2's P3 — the quoted "Never
+  emitted" phrase sits on :201).
+- `src/ipc/mock/state.ts` (`settleDirtyPass`, the T-423 twin): the diff
+  is the pass's verdicts against the session cache "contradictions
+  only", the cache prunes WITHOUT emitting for projects that leave the
+  set, never an empty `changes`.
+
+A diff names only the projects whose verdict FLIPPED: replacing the
+store's set with the changes list would drop every dirty id the diff
+does not name — one unrelated project flipping would wipe the rest from
+the pill and the dialog (a data-corrupting form). The incremental fold
+of absolute verdicts is the only sound reading, and it is ALREADY the
+store's machinery (`foldDirtyEvent` — admit/remove per id, the
+read-backed initialization reconciles the benign races): the card's
+code delta is the production wiring alone, nothing in the fold changes.
+
+The wiring (the T-455 pattern, through the facade seam — not around
+it): App.vue's setup adds the FIFTH subscription before the first load
+(D-348 reading 5's order covers it the same way),
+`syncStore.watchDirty({ onDirtyChange: events.stateDirty.on })` beside
+its two sync-store siblings; the stop handle joins the unmount block —
+the listener lives the whole subscription window (rule 7: the
+setup-scope guard, no take-and-drop). The store's header battery line
+and the shell's wiring comment re-true (rule 11); the D-420
+"deliberately NOT wired" clause is superseded by this record.
+
+Tests (the card's falsifiable pins, App.spec's wiring block): the
+shell-level dirty pin — the read-backed world stages ONE dirty id (set
+S's own rows are all clean, the T-199 staging idiom) and the emission
+names a DIFFERENT one, which makes the pin the ruling's discriminator:
+the delta fold must keep the UNNAMED id standing while admitting the
+named one (a wholesale replacement leaves only the named id — count
+1 ≠ 2 — and reddens), with the read commands spy-frozen across the
+emission (no re-read fires — the S9 "between reads" letter) and the
+pill's badge asserted at both slices; the two-emission pin — a SECOND
+event still folds after the first (the listener survives its
+deliveries; mutation M2's oracle). The store-level seam battery stands
+as landed (T-423's end-to-end pins over `mockEvents.stateDirty`).
+Mutations: M1 — the wiring line dropped ⇒ both shell pins redden; M2 —
+the listener unsubscribed after its first delivery (a one-shot guard
+inside the store's fold) ⇒ the two-emission pin reddens while the
+single-emission pin stays green (its one delivery completes its fold);
+M3 — the fold replaced by the rejected wholesale set assignment ⇒ the
+discriminator pin reddens alone (the unnamed staged id drops). All
+verified, restored byte-identical.
+
+Smoke (rule 11): manual-smoke's pending half names the
+`state://dirty` event wiring no more — the follow line moves to Landed
+in S9's entry ("the real event wiring" sentence re-trued to the landed
+shell wiring), and the pending-list mention drops.
+
+Review round 1. opencode-go/deepseek-v4.1-flash, ACCEPT — 0×P0/P1/P2,
+5×P3 (report /home/brooks/projects/business/EunomiaSync/.opencode/
+reviews/t533-r1.md; the reviewer re-ran the checks — exit 0 each —
+reproduced M1/M2 in a throwaway copy, and added two of its own: the
+unmount stop deleted reddens the describe's `listenerCount() === 0`
+net, and a handler that re-reads reddens the spy freeze). Every claim
+verified against the tree, the Rust emitter included. Dispositions
+(all TAKEN, amended):
+
+- _P3-1 TAKEN, with a stronger form than the sketch_ — the shell pin
+  could not discriminate the ruled delta fold from the rejected
+  wholesale replacement (set S's rows are all clean, so admitting one
+  id satisfies both folds). The reviewer's sketch (two emission ticks,
+  both ids asserted) would have broken M2's specificity (the
+  single-emission pin would redden under the one-shot mutation too);
+  the taken fix stages ONE dirty id into the read-backed world and
+  emits for a DIFFERENT id — the UNNAMED id standing is the
+  discriminator, one emission, M2's exact specificity preserved (the
+  one delivery still completes its fold under the one-shot).
+- _P3-2 TAKEN_ — the badge oracles compare the literals the emission
+  implies ('1', '2', '0'), the pre-existing pill pin's form, not
+  `String(count)` beside the component's `n()`.
+- _P3-3 TAKEN_ — `.get('.sync-counter .badge')` everywhere (the file's
+  named-failure idiom).
+- _P3-4 TAKEN_ — D-470's citation list carries the Rust producer:
+  `dirty_recalc.rs:198-200` (the struct doc) and `:561-563`
+  (`diff_against_last`), re-verified against the installed tree before
+  the citation landed.
+- _P3-5 TAKEN_ — the mutations paragraph now says M1 reddens BOTH
+  shell pins (the observed truth; the card's own criterion's wording).
+- _Observation routed (not this commit's defect)_ — S9's pre-existing
+  column-dot bullet ("the column headers show the 'unsynced changes'
+  state") describes MAIN-028's fact whose store-side carrier (the
+  projects store's columns) is not event-driven — the recorded
+  matrix-side follow-up (src/stores/sync/store.ts's header). The
+  orchestrator's follow-up list carries it; this card's Landed
+  sentence already speaks of the pill and the dialog alone.
+
+Review round 2. opencode-go/hy4-flash, ACCEPT — 0×P0/P1/P2, 1×P3
+(report /home/brooks/projects/business/EunomiaSync/.opencode/
+reviews/t533-r2.md; the reviewer re-ran the checks — exit 0 each —
+and reproduced all five mutation probes M1–M5 independently in a
+throwaway clone, including the exact specificity claims: M1 both
+pins, M2 only the second, M3 only the discriminator, M4 the
+listenerCount net, M5 the spy freeze). Every round-1 disposition
+re-verified as fixed. Disposition:
+
+- _P3 (round 2) TAKEN_ — the Rust doc citation's line range corrected
+  `:198-200` → `:199-201` (line 198 is blank; the quoted "Never
+  emitted" phrase sits on :201), re-verified against the installed
+  tree before the correction landed; the citation itself now records
+  the correction. The citation clause notes the verified range.

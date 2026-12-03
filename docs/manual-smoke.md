@@ -1008,10 +1008,7 @@ per-cell sends are live. S1/S2's grid-visible halves and
 the column-header pencil's settings read surface closed with the
 column feed (T-511). The editor's row pencil and S3a's heading/drag
 flows are live on the served rows (T-444/D-403, T-198/D-398). The
-other pending halves their entries name: the
-state://dirty event wiring for the live follow between reads (S9 —
-the consumer card's line; the progress and close-confirmation
-seams wired with T-455), the post-run
+other pending halves their entries name: the post-run
 summary opening (S7/S10), a mid-run
 Cancel control and the per-column state icons (S7), and S5's
 real-IPC-mode run: S3b/S4/S6 had their real-IPC pass on 2026-12-03
@@ -1843,9 +1840,10 @@ sync store's dirty facts (one row per dirty project with its target
 file, fetched per project; the "Everything is synced." empty state and
 the "Run sync" start, which closes the window and runs through the
 panel's one entry). The dirty-recalc backend — DB-022,
-`state://dirty` — is landed; the real event wiring is the store
-consumers' line (the facade seam exists since T-417/D-373), so between
-reads the dialog follows the world the way the pill does.
+`state://dirty` — and its shell wiring (T-533/D-470: the sync store's
+production subscription through the events facade, the T-455 pattern)
+are landed, so between reads the dialog follows the world the way the
+pill does — live, without a re-read.
 
 **Prepare.** Two projects, one instruction assigned to both; one sync
 done — the pill is empty, the dialog's empty state is "Everything is

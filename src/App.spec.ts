@@ -2357,6 +2357,80 @@ describe('the events wiring (T-455: the facade reaches the stores)', () => {
       ipc.commands.projectsList = realList
     }
   })
+
+  it('a state://dirty tick folds into the store and the pill through the shell’s wiring — no re-read fires (T-533, D-470)', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    // The read-backed world stages ONE dirty verdict (the T-199
+    // staging idiom — set S's own rows are all clean): the set the
+    // read derives holds this id, and the emission below names a
+    // DIFFERENT one. That makes the pin D-470's discriminator: the
+    // ruled delta fold keeps the UNNAMED id standing, while the
+    // rejected wholesale replacement (the set := the changes list)
+    // would drop it and redden here (round-1 P3-1).
+    const staged = mockState().projects.find((row) => row.state === 'active')!
+    staged.dirty = true
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const sync = useSyncStore()
+    const projects = useProjectsStore()
+    await Promise.all([sync.load(), projects.load()])
+    // The emission's target: a clean active column other than the
+    // staged one.
+    const target = projects.columns.find((column) => !column.dirty && column.id !== staged.id)
+    if (target === undefined) throw new Error('the fixture holds no second clean column')
+    // The before-slice: the staged id stands alone, the pill at its
+    // count.
+    expect(sync.dirtyRows.some((row) => row.id === staged.id)).toBe(true)
+    expect(sync.dirtyRows.some((row) => row.id === target.id)).toBe(false)
+    expect(sync.dirtyCount).toBe(1)
+    expect(shell.get('.sync-counter .badge').text()).toBe('1')
+    // The read freeze across the emission: the fold must run WITHOUT
+    // a re-read (the S9 "between reads" letter — the pin's point).
+    const statusSpy = vi.spyOn(ipc.commands, 'syncStatus')
+    const lastResultSpy = vi.spyOn(ipc.commands, 'syncLastResult')
+    const listSpy = vi.spyOn(ipc.commands, 'projectsList')
+    mockEvents.stateDirty.emit({ changes: [{ project_id: target.id, dirty: true }] })
+    await flushPromises()
+    // The after-slice: the named id admitted — and the UNNAMED staged
+    // id still stands (the delta accumulator; a wholesale replacement
+    // leaves only the named one, count 1 ≠ 2). The pill's badge
+    // followed. No read command ran.
+    expect(sync.dirtyRows.some((row) => row.id === target.id)).toBe(true)
+    expect(sync.dirtyRows.some((row) => row.id === staged.id)).toBe(true)
+    expect(sync.dirtyCount).toBe(2)
+    expect(shell.get('.sync-counter .badge').text()).toBe('2')
+    expect(statusSpy).not.toHaveBeenCalled()
+    expect(lastResultSpy).not.toHaveBeenCalled()
+    expect(listSpy).not.toHaveBeenCalled()
+  })
+
+  it('the dirty listener lives the whole subscription window — a second emission still folds (rule 7, T-533)', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const sync = useSyncStore()
+    const projects = useProjectsStore()
+    await Promise.all([sync.load(), projects.load()])
+    const target = projects.columns.find((column) => !column.dirty)
+    if (target === undefined) throw new Error('the fixture holds no clean active column')
+    expect(sync.dirtyRows.some((row) => row.id === target.id)).toBe(false)
+    // The FIRST emission admits the id; the SECOND removes it — two
+    // deliveries through the same listener. A subscription that dies
+    // with its first delivery (the M2 shape, rule 7's take-and-drop)
+    // leaves the stale row standing and reddens here.
+    mockEvents.stateDirty.emit({ changes: [{ project_id: target.id, dirty: true }] })
+    await flushPromises()
+    expect(sync.dirtyRows.some((row) => row.id === target.id)).toBe(true)
+    expect(sync.dirtyCount).toBe(1)
+    expect(shell.get('.sync-counter .badge').text()).toBe('1')
+    mockEvents.stateDirty.emit({ changes: [{ project_id: target.id, dirty: false }] })
+    await flushPromises()
+    expect(sync.dirtyRows.some((row) => row.id === target.id)).toBe(false)
+    expect(sync.dirtyCount).toBe(0)
+    expect(shell.get('.sync-counter .badge').text()).toBe('0')
+  })
 })
 
 // The scan window's live progress (T-417, D-373): the shell wires the

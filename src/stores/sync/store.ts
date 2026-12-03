@@ -40,10 +40,10 @@
 // `CloseConfirmationEvents` (sync://close-confirmation — the mock
 // bus's accessor exists, no runtime source: the emitting backend is
 // the close interception, D-219; T-205/D-369). The facade's
-// `ipc.events` serves both backends since T-417; the app passes the
-// progress and close-confirmation seams from it (the shell's wiring,
-// T-455) — the dirty seam's production consumer remains the
-// dirty-events card's line — and the tests pass the mock
+// `ipc.events` serves both backends since T-417; the app passes all
+// three seams from it (the shell's wiring — progress and
+// close-confirmation with T-455, the dirty seam with T-533/D-470's
+// delta ruling) and the tests pass the mock
 // bus's accessors (the dirty one now end to end, the
 // source-less close-confirmation one hand-rolled). The store itself
 // imports no bindings and no mock module (the mock layer must stay

@@ -604,15 +604,18 @@ const matrixRegionError = computed<MatrixRegionError | null>(() =>
 )
 
 // The events wiring (T-455, D-373's facade reaches its consumers):
-// the four subscriptions BEFORE the first load (D-348 reading 5's
+// the five subscriptions BEFORE the first load (D-348 reading 5's
 // order — a read's diff folds against the subscription's snapshot; a
 // subscription after the first load loses the events the read's
 // window spans). App lives the whole process, so the subscriptions
 // ride the setup scope (rule 7's whole-region guard); the stores'
 // stop handles release them at the unmount — the test shells' hygiene
-// (the mock bus is a module singleton).
+// (the mock bus is a module singleton). The dirty seam (T-533,
+// D-470's delta reading) completes the sync store's trio: the pill
+// and the "Unsynced changes" dialog follow the world between reads.
 syncStore.watchProgress({ onProgress: events.syncProgress.on })
 syncStore.watchCloseConfirmation({ onCloseConfirmation: events.syncCloseConfirmation.on })
+syncStore.watchDirty({ onDirtyChange: events.stateDirty.on })
 projectsStore.watchAvailability({
   onAvailabilityChange: events.stateProjectAvailability.on,
 })
@@ -627,6 +630,7 @@ fireAndForget(projectsStore.watchFileChanges({ onFileChanged: events.stateFileCh
 onUnmounted(() => {
   syncStore.stopProgressWatching()
   syncStore.stopCloseConfirmationWatching()
+  syncStore.stopDirtyWatching()
   projectsStore.stopAvailabilityWatching()
   projectsStore.stopFileChangesWatching()
 })
