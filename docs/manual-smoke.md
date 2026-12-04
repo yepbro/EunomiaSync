@@ -521,7 +521,9 @@ previous installed build available for the restore step.
    Tab until the list itself takes the focus ring (the ring hugs the
    list's inside edge), then press the arrow keys: the list's rows
    scroll (T-405's keyboard-scrollable container, D-356 — the
-   tabindex="0" DOM half is pinned by the component battery).
+   tabindex="0" DOM half (T-235) and the inset-ring css rule (T-559)
+   are both pinned by the component battery; the rendered ring and the
+   real tab-and-arrows gesture stay manual).
 
 **Pass when.** Declining starts no artifact GET and reports no install.
 During the sync the install button stays disabled and no manifest or

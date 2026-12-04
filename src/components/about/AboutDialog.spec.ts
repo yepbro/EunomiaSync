@@ -16,6 +16,10 @@
 // DataRootMissing diagnostic, commands.rs:414–419).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+// @ts-expect-error node builtins are not part of the src tsconfig
+// project (the VariantPopover.spec pattern); vitest runs in Node, so
+// the import resolves at runtime.
+import { readFileSync } from 'node:fs'
 import { createPinia } from 'pinia'
 import AboutDialog from './AboutDialog.vue'
 import { DEPENDENCY_LICENSES } from './about-facts'
@@ -189,6 +193,38 @@ describe('AboutDialog facts (T-212, UPD-005/REL-004 over the real mock IPC)', ()
     // The hint keeps the prototype's sentence, now true; the demo-data
     // prefix retired with the stub (rule 11, D-326 P3-5).
     expect(details.find('.ps-hint').text()).toBe('The full list is generated at build time.')
+  })
+
+  it('the focused license list keeps the house focus ring — the inset offset (the css source pin, T-559)', () => {
+    // The rule's provenance: D-481's review P2-1 landed the rule while
+    // the T-235 battery pinned only the tabindex="0" DOM half (T-556
+    // added the manual-smoke row) — this pin closes that css half
+    // (T-559). The ring definition is the global UI-021 :focus-visible
+    // rule (theme.spec pins it); the component adds only the list's
+    // inset offset (the .variants-popover idiom — no new pattern,
+    // D-356 reading 2). The readFileSync indirection is load-bearing
+    // (the MatrixGrid.spec pattern): vite rewrites a literal-URL
+    // new URL() into an asset reference, so the relative path rides a
+    // variable. Both files are read COMMENT-STRIPPED (the theme.spec
+    // posture): a commented-out rule or import cannot fake the pin.
+    // The block body is EQUALITY-pinned so any extra declaration
+    // smuggled into the rule reds the pin (the VariantPopover round-1
+    // P3-2 strengthening); and the stylesheet must stay IMPORTED for
+    // the ring to reach the app at all (the MatrixGrid round-1 P3-6b
+    // lesson).
+    const stripComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, '')
+    const cssRelative = './about.css'
+    const css = stripComments(readFileSync(new URL(cssRelative, import.meta.url), 'utf8'))
+    const block = css.match(/\.about-license-list:focus-visible \{([^}]*)\}/)
+    if (block === null) {
+      throw new Error(
+        'about.css: no .about-license-list:focus-visible rule — the inset-ring pin has nothing to assert',
+      )
+    }
+    expect(block[1].trim()).toBe('outline-offset: -2px;')
+    const mainCssRelative = '../../assets/main.css'
+    const mainCss = stripComments(readFileSync(new URL(mainCssRelative, import.meta.url), 'utf8'))
+    expect(mainCss).toMatch(/@import '\.\.\/components\/about\/about\.css';/)
   })
 
   it('composes the update card (T-211, untouched): the startup verdict renders at rest inside the window', async () => {

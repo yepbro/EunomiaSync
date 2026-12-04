@@ -77667,3 +77667,91 @@ taking):
 
 The review phase ends here: two rounds on two different models, both
 APPROVE, every finding taken, none rejected.
+
+### D-489 — T-559: the About license list's inset focus ring gets its css source pin — the readFileSync idiom closes the P1 pin gap of the T-235 battery — 2026-12-04
+
+Problem: D-481's review P2-1 made the licenses list keyboard-focusable
+(`tabindex="0"` on `.about-license-list`) and landed the inset focus
+ring (`.about-license-list:focus-visible { outline-offset: -2px; }`,
+about.css — the .variants-popover idiom), but the battery pinned only
+the DOM half — the tabindex attribute (AboutDialog.spec.ts, the T-235
+pin, 621a282; T-556 added the manual-smoke row alone, d1d198b — the
+card's "T-556 gap" framing re-trued in review round 1 below). The css
+half had no automation: at the pinned idiom (VariantPopover.spec.ts:
+239–250) a dropped or distorted rule would pass every test — the
+card's P1 gap, closed here.
+
+Sources: the card; the landed rule (the exact shape verified at HEAD:
+the rule anchors after the comment block naming the global-ring
+posture, its body is the single inset declaration); the idiom
+(VariantPopover.spec.ts:239–250 — anchor on the rule name, the block
+body EQUALITY-pinned); D-356 (the T-405 pattern the rule
+instantiates); theme.spec.ts:360 (the UI-021 global-ring pin — the
+ring definition stays global, this rule adds only the inset offset)
+and theme.spec.ts:101 (stripComments — a commented-out rule or import
+cannot fake a source pin); the MatrixGrid round-1 P3-6b lesson (the
+stylesheet must stay IMPORTED for the rule to reach the app at all).
+
+Tests (AboutDialog.spec.ts +1, the battery 8 → 9): the css source
+pin — readFileSync over about.css and main.css (the relative paths
+ride variables, the load-bearing indirection against vite's
+literal-URL rewriting), both files read COMMENT-STRIPPED (a
+commented-out rule or import reds, not greens — the review round 1
+P2-1 strengthening), the rule anchored by name, the block body
+EQUALITY-pinned to `outline-offset: -2px;` (any extra declaration
+smuggled into the rule reds it — the VariantPopover round-1 P3-2
+strengthening), an absent rule throws the diagnostic before the
+equality pin (the theme.spec throw convention), plus the main.css
+import pin for about.css. The test title cites T-559 (grep
+traceability — round 1 P3-1). The visual ring and the real
+tab-and-arrows gesture stay manual-smoke §8 step 8 (rule 11); the
+step's pin-half note re-worded honest (the DOM half T-235's, the css
+half T-559's, both pinned by the battery; the rendered ring and the
+gesture stay manual).
+
+Mutation battery (each red at the named pin only — 1 failed | 8
+passed — then restored, cmp-proven byte-identical against the
+pre-battery copies): M1 the inset declaration dropped (the rule body
+empty); M2 the offset distorted to +2px (an outside ring); M3 an
+extra `outline-width: 4px;` declaration smuggled into the rule (the
+equality arm); M4 the whole rule commented out (the stripComments
+arm, the diagnostic throw); M5 the main.css import commented out
+(the stripComments arm of the reachability pin).
+
+Checks, all exit-code gated on the real status: pnpm lint 0;
+format:check 0; typecheck 0; test 0 (104 files / 2897 tests). The
+diff touches .ts, so the md-only discipline does not apply.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, ACCEPT WITH FIXES —
+0×P0, 2×P2, 2×P3; report `.opencode/reviews/t559-r1.md`). The
+reviewer verified the rule's uniqueness repo-wide, the main.css
+import as the ring's only route into the app, the test count
+8 → 9 with no skip/only, the D-489 number's legitimacy (peek 490
+after the issued 489), and probed both comment-out mutations green
+before the fix. Dispositions, folded into the amend:
+
+- **P2-1 TAKEN** — a commented-out rule or import passed both
+  assertions over raw text. Both reads now strip css comments first
+  (the theme.spec posture); the battery gains M4 and M5, each red,
+  restores cmp-proven.
+- **P2-2 TAKEN** — the DOM half was credited to T-556, but T-556
+  (d1d198b) added only the manual-smoke row; the tabindex assertion
+  is T-235's (621a282). The record's title, problem paragraph, the
+  spec comment and the step 8 wording re-trued (the attribution this
+  record now carries).
+- **P3-1 TAKEN** — the test title cites T-559, the pin's own task
+  (T-405/D-356 stay in the comment as the pattern's provenance).
+- **P3-2 TAKEN (half)** — an absent rule now throws the named
+  diagnostic before the equality pin; the import match stays the
+  sibling idiom's exact-quoted form (consistency — the reviewer's
+  stated alternative).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, APPROVE — 0×P0, 0×P1, 0×P2,
+0×P3; report `.opencode/reviews/t559-r2.md`). The reviewer re-verified
+the landed round-1 fixes against the tree (the stripComments posture
+identical to theme.spec's, the named throw, the T-559 title, the
+T-235/T-559 attributions, the D-489 claims including d1d198b and
+621a282's contents, task-id last_issued 489 / peek 490) and passed
+the four-check test audit (all five mutations caught by a distinct
+arm). No findings; nothing to fix. The house two-round cycle is
+complete (deepseek-v4.1-flash, hy4-flash).
