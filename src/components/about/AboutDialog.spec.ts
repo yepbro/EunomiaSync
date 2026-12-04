@@ -6,8 +6,10 @@
 // (UPD-005's identifier/author/dual-license facts and channel line,
 // REL-004's repository), the wire answers themselves (the window
 // renders `app_info` verbatim — the DOM must equal the wire) and the
-// prototype's markup literals (the linked license hrefs, the licenses
-// stub's demo rows) — not the component's internals. The failure arms
+// prototype's markup literals (the linked license hrefs) plus the
+// generated licenses resource (REL-004 — the DOM must equal the
+// resource, with independent spot-check rows) — not the component's
+// internals. The failure arms
 // are synthesized at the facade seam (the App.spec.ts idiom: a runtime
 // stub of the commands object, no module mocks), shaped like the real
 // backend's answer (the D-037 fallback: `E_DB_LOCKED` with the
@@ -16,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import AboutDialog from './AboutDialog.vue'
+import { DEPENDENCY_LICENSES } from './about-facts'
 import { resetSessionInstallFact } from './AboutUpdateCard.vue'
 import type { AppDialogs } from '../ui/app-dialogs'
 import { useDialog } from '../ui/useDialog'
@@ -155,7 +158,7 @@ describe('AboutDialog facts (T-212, UPD-005/REL-004 over the real mock IPC)', ()
     )
   })
 
-  it('renders the licenses stub inside the collapsible details, closed at rest (REL-004, the T-235 seam)', async () => {
+  it('renders the generated dependency-licenses resource inside the collapsible details, closed at rest (REL-004, the T-235 seam served)', async () => {
     const wrapper = mountWindow()
     await settleUntil(() => wrapper.find('.about-brand').exists())
 
@@ -163,17 +166,29 @@ describe('AboutDialog facts (T-212, UPD-005/REL-004 over the real mock IPC)', ()
     expect(details.exists()).toBe(true)
     const detailsEl = details.element
     if (!(detailsEl instanceof HTMLDetailsElement)) throw new Error('no details element')
-    // Closed at rest; opening it reveals the demo's compact sample
-    // (the prototype's six rows) and the demo-data hint.
+    // Closed at rest; opening reveals the generated resource (D-481):
+    // every row rendered, the DOM equal to the module's data — the
+    // same verbatim posture the wire facts use.
     expect(detailsEl.open).toBe(false)
     detailsEl.open = true
+    const list = details.find('.about-license-list')
+    // The generated list's scroll region is keyboard-reachable
+    // (T-405's scrollable-region-focusable fix, WCAG 2.1.1 — the P2-1
+    // review finding): the list carries tabindex="0".
+    expect(list.attributes('tabindex')).toBe('0')
     const rows = details.findAll('.about-license-list li')
-    expect(rows.length).toBe(6)
-    expect(rows[0].text()).toBe('rusqlite 0.32 — MIT/Apache-2.0')
-    expect(rows[5].text()).toBe('pulldown-cmark 0.12 — MIT')
-    expect(details.find('.ps-hint').text()).toBe(
-      'Demo data — the full list is generated at build time.',
+    expect(rows.map((row) => row.text())).toEqual([...DEPENDENCY_LICENSES])
+    // Independent spot-checks, not the module's own data: one Rust-side
+    // row and one npm-side row the app verifiably depends on (tauri's
+    // declared expression, vue's MIT) — a broken side of the generator
+    // loses its row here.
+    expect(rows.some((row) => /^tauri \d+\.\d+\.\d+ — Apache-2\.0 OR MIT$/.test(row.text()))).toBe(
+      true,
     )
+    expect(rows.some((row) => /^vue \d+\.\d+\.\d+ — MIT$/.test(row.text()))).toBe(true)
+    // The hint keeps the prototype's sentence, now true; the demo-data
+    // prefix retired with the stub (rule 11, D-326 P3-5).
+    expect(details.find('.ps-hint').text()).toBe('The full list is generated at build time.')
   })
 
   it('composes the update card (T-211, untouched): the startup verdict renders at rest inside the window', async () => {

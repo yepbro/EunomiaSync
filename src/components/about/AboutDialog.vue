@@ -12,8 +12,8 @@
 // render verbatim (version, identifier, author, repository — the
 // label derived from the URL's scheme-stripped form, one source); the
 // static facts the wire does not serve live in about-facts (the brand
-// line's product name, the dependency licenses — T-235's stub, D-326
-// reading 3); the dual-license display and the stable-channel line
+// line's product name, the dependency licenses — T-235's generated
+// resource, D-326 reading 3 / D-481); the dual-license display and the stable-channel line
 // (D-27) are catalog text. The update block is the update card's
 // (T-211, AboutUpdateCard — UPD-001…003's check, result states and
 // install flow); its §7.10 envelopes AND the read's own failure land
@@ -180,7 +180,13 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<'close'>(raw))
 
       <details class="about-licenses">
         <summary>{{ t('about.licensesSummary') }}</summary>
-        <ul class="about-license-list">
+        <!-- The list is a KEYBOARD-REACHABLE scroll region (T-405's
+             pattern, D-356): tabindex="0" — the axe
+             scrollable-region-focusable fix (WCAG 2.1.1) — so the
+             arrow keys scroll the generated rows once the list is
+             focused; the ring is the global UI-021 one with the
+             about.css inset offset. -->
+        <ul class="about-license-list" tabindex="0">
           <li v-for="license in DEPENDENCY_LICENSES" :key="license">{{ license }}</li>
         </ul>
         <p class="ps-hint">{{ t('about.licensesHint') }}</p>

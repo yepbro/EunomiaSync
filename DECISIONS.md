@@ -76534,3 +76534,289 @@ task-matched, falsifiable, no evasion). Findings: none — round-1's
 three P3s verified fixed, not re-raised. No third round: the review
 phase is complete per the house two-round cycle (two different
 models: deepseek-v4.1-flash, hy4-flash).
+
+### D-481 — T-235: the dependency-licenses resource — a dependency-free generator reads both policy carriers (deny.toml, allow-list.txt) and emits the committed About-list JSON; CI regenerates it and gates drift — 2026-12-04
+
+**The card.** «Сбор лицензий Rust и npm зависимостей в ресурс
+приложения для окна About; проверка совместимости с MIT/Apache 2.0.
+Готово, когда: ресурс генерируется в CI и попадает в сборку» (the
+release block T-227…T-237; no dependencies). Spec: REL-004
+(docs/spec.md:926 — "The About window shows the list of dependency
+licenses"), UPD-005 (:574 — the collapsible `<details>` section),
+§5.3 (:154 — the License-checks row: cargo-deny for Rust, an
+allow-list over `pnpm licenses list` for npm), §15.5 (:997 — the
+release condition "the dependency license list [is] up to date"),
+SEC-010 (:911 — the CI license gates). The window exists: AboutDialog
+renders the D-326 stub seam (src/components/about/about-facts.ts),
+whose record says "T-235 replaces the constant with the generated
+resource (and keeps PRODUCT_NAME)" — reading 3, the seam this card
+was pre-recorded to serve.
+
+**The forks (rule 1, resolved before code).**
+
+- (i) **Policy source — dynamic, both carriers read per run.** The
+  card's "совместимости с MIT/Apache 2.0" names the app's own dual
+  license, not the operative dependency policy; the policy lives in
+  deny.toml `[licenses] allow` (Rust) and
+  .github/scripts/licenses/allow-list.txt (the npm twin, D-184 — two
+  entries the Rust tree never needed). The generator parses BOTH at
+  run time and judges every collected expression against its side's
+  list under check.mjs's SPDX semantics (OR/AND/WITH/parentheses —
+  its exported `isAllowed`), so T-553's planned BSL-1.0 addition to
+  deny.toml lands with no generator change. The hardcode alternative
+  would fork the policy a third time (rule 11).
+- (ii) **Tools — installed only (rule 9).** `cargo metadata
+--format-version 1 --locked` (name/version/license per package),
+  `pnpm licenses list --prod --json` (npm's own inventory), assembly
+  by a dependency-free Node script beside check.mjs
+  (.github/scripts/licenses/generate.mjs, node --test tests) that
+  imports check.mjs's exports — D-184's no-dependency posture,
+  check.mjs itself untouched. Measured and rejected: `cargo deny
+list` as the data source — it splits OR-alternatives per crate
+  (winapi@0.3.9 "MIT/Apache-2.0" is listed under both MIT and
+  Apache-2.0; walkdir@2.5.0 "Unlicense/MIT" under both Unlicense and
+  MIT) and carries no one-row-per-package expression; cargo-deny
+  stays the Rust-side ENFORCEMENT gate (the deny job), the generator
+  collects and re-checks.
+- (iii) **Resource form — a generated, COMMITTED frontend asset, not
+  a bundle resource.** src/components/about/dependency-licenses.json
+  (a plain array of display rows), imported and re-exported by the
+  D-326 seam: about-facts.ts keeps `PRODUCT_NAME` and
+  `DEPENDENCY_LICENSES` stays the constant AboutDialog renders — the
+  component's code does not change. Vite bundles the JSON into dist
+  and Tauri embeds `frontendDist` (tauri.conf.json:10) in every
+  build and bundle — the "попадает в сборку" half, provable locally
+  through `pnpm run build` + the dist output. Rejected:
+  `bundle.resources` + a runtime read — the webview cannot read a
+  resource file without a new IPC command (a contract change this
+  card's done-when never asks for) or an asset-protocol/CSP widening
+  (tauri.conf.json:25 carries no asset: scope) — both heavier than
+  the seam, which is a synchronous module constant by design (D-326
+  reading 3).
+- (iv) **"Generated in CI" — committed artifact + CI regeneration +
+  drift gate.** The lint job (where the license tooling already runs
+  and both cargo and pnpm are installed) runs the generator over the
+  real tree and fails on (a) any license outside its side's policy,
+  (b) byte-drift between the committed JSON and the fresh output —
+  so the resource that ships is byte-identical to what CI
+  regenerated over the same tree the gates checked. The
+  committed-artifact posture is the house pattern (src/bindings.ts,
+  Cargo.lock, pnpm-lock.yaml): every fresh-clone lint/typecheck/dev
+  run works without a generation step; the uncommitted alternative
+  (generate in the build jobs only) breaks a fresh clone's typecheck
+  (a Vite import of a missing file).
+- (v) **Package scope — the shipped app's dependencies, not the whole
+  lock.** Rust: packages reachable from the workspace members over
+  normal+build resolve edges (dev-only out — 27 of 611 on this tree:
+  proptest and friends never reach the binary); npm: `--prod` (45
+  versions under 5 license groups; the dev-inclusive inventory stays
+  D-184's gate's business, and cargo-deny keeps checking the whole
+  graph — the POLICY gates are untouched, only the DISPLAY list is
+  prod-scoped). Dev tooling in a user-facing About list would claim
+  dependencies the shipped app does not carry.
+- (vi) **The seam integration (D-326 reading 3's recorded follow-up —
+  in scope).** The six-row demo stub retires into the generated
+  resource; the hint locale (`about.licensesHint`) drops the
+  now-false "Demo data — " prefix (rule 11; D-326's P3-5 disposition
+  named this card as landing "the truth the sentence already
+  describes"); the list gains a scroll bound (.about-license-list
+  max-height + overflow-y in about.css — the real list is 629 rows,
+  the frozen prototype's 6-row demo needed no bound; a container
+  limit, not a visual redesign of the frozen reference).
+
+**Contract facts (rule 2, measured on this tree).** `cargo metadata
+--format-version 1 --locked`: 616 packages, 5 workspace members, 611
+deps, none without a `license` field. Declared expressions include
+non-SPDX slash forms ("MIT/Apache-2.0" ×20, "Apache-2.0/MIT" ×3,
+"Apache-2.0 / MIT", "Unlicense/MIT" ×2, "BSD-3-Clause/MIT") —
+cargo-deny treats "/" as an alternative separator exactly like OR
+(verified: the `cargo deny list` output above; `cargo deny check
+licenses` exits 0), so the generator normalizes slashes to OR before
+judging (Rust side only — the npm inventory carries no slash forms,
+and the npm gate keeps check.mjs's strict semantics). Resolve edges:
+1958, none without `pkg` or `dep_kinds`; cargo metadata spells normal
+dependencies `kind: null` (1940), build 73, dev 9. Reachability over
+normal+build edges: 584 of 611. `pnpm licenses list --prod --json`:
+44 names / 45 versions under MIT, Apache-2.0 OR MIT, BSD-2-Clause,
+ISC, BSD-3-Clause — every npm expression inside allow-list.txt, every
+Rust expression inside deny.toml's allow (the OR branches naming
+Unlicense/0BSD/MIT-0/LGPL-2.1-or-later all carry an allowed
+alternative). Resource size: 584 + 45 = 629 rows, 26.5 KB.
+
+**The implementation.** `.github/scripts/licenses/generate.mjs`
+(dependency-free, imports check.mjs's `parseAllowList`/`isAllowed`/
+`InputError`/`checkInventory`; check.mjs itself untouched):
+`parseDenyTomlAllow` reads the `[licenses]` allow array (inline and
+one-per-line forms, comments, other keys and tables tolerated — a
+future confidence-threshold must not break the read; a missing table,
+a missing/unclosed/duplicate/unquoted allow, an entry that is not an
+SPDX id are refused); `collectRust` walks the resolve graph from the
+workspace members over non-dev edges (an edge without dep_kinds is
+refused — dev-or-shipped is never guessed), one row per shipped
+package, judging each expression through the slash normalization;
+`collectNpm` formats what `checkInventory` validated and judged;
+`buildResource` merges, sorts (code-unit order over the full row),
+deduplicates rows AND violations (two ids with one name@version and
+license are one entry); `serializeResource` is `JSON.stringify(rows,
+null, 2) + '\n'` — deterministic bytes. The CLI is check.mjs's
+posture: inventories as file args, the policy carriers from their
+canonical repo paths, `--write`/`--check` (one required), `--out`
+(default the committed resource) so every exit path is spawn-testable;
+exit 0 green (and written or matching), 1 violations or drift, 2 usage
+or refused input — and a violating tree never rewrites the resource.
+The seam: `src/components/about/dependency-licenses.json` (committed,
+machine-written, added to .prettierignore beside src/bindings.ts)
+re-exported as `DEPENDENCY_LICENSES` by about-facts.ts (PRODUCT_NAME
+untouched, AboutDialog.vue's code unchanged — comment updated to
+the served seam); the locale hint drops the demo prefix; about.css
+bounds the list (max-height 240px, overflow-y). CI (the lint job,
+after the existing license steps): the generator's unit tests, then
+the regeneration check — `cargo metadata --locked` and `pnpm licenses
+list --prod --json` into `$RUNNER_TEMP` files, `generate.mjs --check`
+over them. The build jobs are untouched: they bundle the committed,
+CI-verified resource through the ordinary Vite build.
+
+**The oracle plan (rule 4).** `generate.test.mjs` (node --test, 14
+tests): the hand-written expected resource literal (8 rows over a
+fixture pair — dev-only and member packages absent, one row per
+name+version, duplicate rows collapsed, sorted; the fixture's package
+order and version arrays deliberately unsorted); determinism (two
+builds, byte-equal); the real deny.toml parse equals the file's eleven
+ids read by eye, and allow-list.txt stays its superset (that file
+header's own claim); slash normalization vs the OR expansion; refusal
+arms (no table, no allow, unclosed, unquoted, duplicate allow, an
+expression as an entry; edges without dep_kinds; licenseless reached
+packages; empty inventories); violations (a GPL-3.0-only package:
+collected per package id, collapsed in the resource, CLI exit 1, no
+rewrite); CLI exit codes through spawnSync (write 0, check-match 0,
+drift 1, missing resource 1, usage 2 ×7, non-JSON 2).
+`AboutDialog.spec.ts` re-pins the seam (the D-326 "DOM equals the
+wire" posture, now "DOM equals the resource"): every row rendered,
+independent spot-checks (`tauri \d+.\d+.\d+ — Apache-2.0 OR MIT`,
+`vue \d+.\d+.\d+ — MIT` — one per collection side, version-wildcarded
+so a lockfile bump stays green but a broken side reddens), and the
+hint without the demo prefix. Mutation battery (each mutation red at
+its named oracle, restore byte-identical by cmp against the pristine
+copy): M1 sort dropped → the expected-literal test; M2 dev edges
+followed → the exclusion test; M3 slash normalization identity →
+the normalization test; M4 judgment skipped → the violations tests;
+M5 drift swallowed → the CLI drift test; M6 the seam emptied → the
+AboutDialog pin; M7 the hint re-prefixed → the hint pin.
+
+**Verification on the current tree.** The generator's own runs:
+policy green, 629 rows (584 Rust + 45 npm), two independent `cargo
+metadata` invocations → byte-identical resources (cmp); the
+regeneration check over the committed file matches (exit 0). The
+compatibility verdict — every license of both inventories inside its
+side's allow-list — is the generator's exit 0 beside cargo-deny's own
+`cargo deny check licenses` exit 0 and the check.mjs gate's green CI
+history: three gates, one policy. The resource lands in the build:
+`pnpm run build` (exit 0) emits dist/assets/index-C3Q0KG2K.js
+containing the resource's rows (grep: "tauri 2.12.6 — Apache-2.0 OR
+MIT", "vue 3.5.45 — MIT") — and Tauri embeds `frontendDist ../dist`
+(tauri.conf.json:10) into every build and bundle; the full `tauri
+build` is not run locally (heavy — the CI build legs run it after
+merge; the config needs no change for this form, which is the form
+decision's point).
+
+**Checks.** pnpm run lint 0; pnpm run format:check 0 (after
+prettier --write on the generator, its tests and DECISIONS.md);
+pnpm run typecheck 0; pnpm run test 0 (103 files / 2879 tests);
+node --test .github/scripts/licenses/generate.test.mjs 0 (14);
+node --test .github/scripts/licenses/check.test.mjs 0 (8 — the
+landed checker untouched); the generator --check over the real tree
+0; pnpm run build 0 with the resource rows grepped in dist; the
+workflow YAML parsed clean (no YAML linter exists in the repo —
+actionlint absent; the new steps mirror the neighboring steps'
+shapes); cargo deny check licenses 0 (local). Not run: cargo test
+(no Rust file, no manifest, no lockfile change — git status carries
+only the files listed above); the full tauri build (declared above).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 1×P2, 5×P3; report `.opencode/reviews/t235-r1.md`). The
+reviewer re-ran the generator twice from fresh `cargo metadata` +
+`pnpm licenses list --prod` (byte-identical to the committed
+resource), re-derived every count of this record (616/5/611, 1958
+edges, 27 dev-only, 584+45=629, 11 deny ids, the npm superset), and
+verified slash-as-OR in cargo-deny 0.21.0's source
+(`allow_slash_as_or_operator: true`, `spdx::Expression::
+evaluate_with_failures`) — a stronger citation than this record's
+list-output observation; adopted above. Dispositions, folded into
+the amend:
+
+- **P2-1 TAKEN** — the 629-row scroll list was not keyboard
+  reachable (no focusable descendant; WebKit-based Tauri webviews
+  scroll focused regions). T-405's pattern (D-356) applied:
+  `tabindex="0"` on `.about-license-list`
+  (AboutDialog.vue) + the inset focus ring
+  (.about-license-list:focus-visible, about.css — the
+  .variants-popover idiom), pinned by the spec's new
+  tabindex assertion. The reviewer's manual-smoke line suggestion
+  is NOT taken here: docs/manual-smoke.md is the parallel task
+  T-542's named zone (rule 10) — reported as a follow-up for the
+  board instead.
+- **P3-1 TAKEN** — the entry parser's `]`-stripping
+  (`body.replace(/]/g, '')`) would silently read `["MIT]"]` as MIT,
+  against the fail-closed contract. Now the array's closing bracket
+  is the LAST `]` of the body and any entry still carrying one is
+  refused; two refusal cases added ("MIT]" and "MI]T").
+- **P3-2 TAKEN** — the "`--out` without a value" test case fed
+  `--out` a path and exited 2 through the file-count branch; the
+  real branch (`--out` last, no value) is now the case.
+- **P3-3 measured, LIMIT RECORDED** — the BFS roots are all five
+  workspace members, so an app-unreachable member would over-include
+  its normal deps. Measured on this tree: the app member's
+  (eunomia-sync) own closure IS the all-members closure (eunomia-load
+  adds only itself; its deps all ship through the app) — the
+  resource is correct under either root semantics today. The limit
+  (a future bench- or tool-only member over-includes until the root
+  set narrows) stays a follow-up, not a change: "which member is the
+  app" is an owner naming fact, not a generator guess.
+- **P3-4 TAKEN** — the determinism test now states permutation
+  invariance: packages reversed, every resolve edge list reversed,
+  npm groups re-inserted in reverse — byte-identical output.
+- **P3-5 LIMIT RECORDED** — the byte-exact drift gate runs on
+  ubuntu-latest (the lint job, the only place it runs): the committed
+  resource is the Linux view of `pnpm licenses list --prod`. A
+  future platform-specific PROD optional dependency would make the
+  npm inventory platform-dependent and the gate platform-scoped;
+  moot today (no such dependency in the prod tree). Stated here
+  (rule 11) rather than fixed: the fix belongs to the day such a
+  dependency exists.
+
+The post-amend chain: node --test generate.test.mjs 0 (14, with the
+two new refusal cases and the permutation case); the generator
+--check over the real tree 0 (the parser fix changed no byte of the
+real output); AboutDialog.spec.ts 8/8 (the new tabindex pin);
+pnpm run lint 0; format:check 0; typecheck 0. The reviewer's test
+audit passed: real coverage (the empty/malformed/refused arms),
+task match, non-vacuous (the M6 nuance — the DOM-equality line
+reddens only through the spot checks when both sides are empty —
+noted and accepted, the spot checks are the oracle), no check
+evasion (the old 6-row pin was strengthened, not weakened).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, APPROVE — 0×P0, 0×P1, 0×P2,
+1×P3; report `.opencode/reviews/t235-r2.md`). The reviewer verified
+the CI step placement (after pnpm install and the toolchain, before
+fmt/clippy — and the multi-line run block's bash `-e -o pipefail`
+defaults mean a failed `cargo metadata` or `pnpm licenses list`
+aborts the step, no silent-pass path), re-judged the 629 rows
+independently, ran a fresh regeneration check, and audited the tests
+(all four checks passed; no evasion — the old pin was strengthened).
+Dispositions, folded into the second amend:
+
+- **P3-1 TAKEN** — three source comments carried the literal row
+  count ("the 629 generated rows", "the 629-row scroll region", "the
+  real list is ~629 rows"): a property of a resource the CI drift
+  gate deliberately churns on every dependency bump, so the comments
+  would go false exactly when the resource is most recently verified
+  (rule 11). The literals are dropped from AboutDialog.vue,
+  AboutDialog.spec.ts and about.css; THIS record's counts stay — they
+  are dated measurements ("on this tree"), which the reviewer
+  explicitly held fine.
+
+After the second amend: pnpm run lint 0; format:check 0; typecheck
+0; pnpm run test 0 (103 files / 2879 tests, re-run on the final
+tree); node --test generate.test.mjs 0 (14); the generator --check
+over the real tree 0 (629 rows, policy green — the count lives here,
+dated, not in the source).

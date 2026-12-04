@@ -81,7 +81,11 @@
   color: var(--accent);
 }
 
-/* Dependency licenses (REL-004): compact demo list inside a <details> */
+/* Dependency licenses (REL-004): the generated resource's rows inside a
+   <details> (T-235, D-481). The generated list is far longer than the
+   frozen prototype's 6-row demo, which needed no bound: the modal
+   itself does not scroll (modal.css has no max-height), so the list is
+   the scroll container. */
 .about-licenses summary {
   cursor: pointer;
   font-size: 13px;
@@ -104,6 +108,19 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-size: 12.5px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* Keyboard focus (T-405's pattern, D-356): the clamped list IS a
+   scroll region and carries tabindex="0" (AboutDialog.vue) — the axe
+   scrollable-region-focusable fix, so the arrow keys scroll the rows
+   once the list is focused (WCAG 2.1.1). The ring definition stays the
+   global UI-021 :focus-visible rule; this adds only the inset offset
+   (the .variants-popover idiom) — the ring hugs the inside edge
+   instead of crowding the row the list's own frame keeps. */
+.about-license-list:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Muted REL-004 note under the list (closed hides it with the list) */

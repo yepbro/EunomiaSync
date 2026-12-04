@@ -54,6 +54,22 @@ jobs:
         run: node --test .github/scripts/licenses/check.test.mjs
       - name: Dependency licenses — installed packages against the allow-list
         run: pnpm licenses list --json > "$RUNNER_TEMP/licenses.json" && node .github/scripts/licenses/check.mjs "$RUNNER_TEMP/licenses.json"
+      # The About-list resource (T-235, REL-004, D-481): the generator
+      # re-reads both policy carriers (deny.toml [licenses] allow;
+      # allow-list.txt) and the two shipped-dep inventories, fails on
+      # any license outside the policy, and byte-compares its fresh
+      # output against the committed
+      # src/components/about/dependency-licenses.json — the resource is
+      # generated in CI and what ships is what CI regenerated. The
+      # inventories are files (the check.mjs posture), so each producing
+      # command's exit status stays its own step's.
+      - name: Dependency licenses — generator unit tests
+        run: node --test .github/scripts/licenses/generate.test.mjs
+      - name: Dependency licenses — resource regeneration check
+        run: |
+          cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/cargo-metadata.json"
+          pnpm licenses list --prod --json > "$RUNNER_TEMP/npm-licenses.json"
+          node .github/scripts/licenses/generate.mjs --check "$RUNNER_TEMP/cargo-metadata.json" "$RUNNER_TEMP/npm-licenses.json"
       - name: cargo fmt
         run: cargo fmt --all -- --check
       - name: cargo clippy

@@ -15,7 +15,7 @@
     "channelKey": "Update channel",
     "channelValue": "stable — signed updates via the Tauri updater from GitHub Releases",
     "licensesSummary": "Dependency licenses",
-    "licensesHint": "Demo data — the full list is generated at build time.",
+    "licensesHint": "The full list is generated at build time.",
     "checkUpdates": "Check for updates",
     "checkingLabel": "Checking…",
     "checkChecking": "Checking for updates…",
