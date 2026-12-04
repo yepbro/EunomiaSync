@@ -62,11 +62,20 @@ const RULED_TEST_ONLY_MODULES = ['mount-app', 'warn-filter']
 
 /** Extracts the config's testOnlyModules entries, or throws naming the loss. */
 const readTestOnlyModules = (source: string): string[] => {
+  // The D-477 comment awareness (T-548): comments are stripped
+  // (literal-aware, see stripBlockComments below) BEFORE the matching
+  // — the declaration anchor below runs on comment-free text.
   // Anchored to a line start: a commented-out declaration (`//
   // const testOnlyModules = [...]` kept "for reference") must not
-  // shadow the live list — the review round proved an unanchored match
-  // reads the stale comment and stays green over a shrunk live list.
-  const declaration = source.match(/^const testOnlyModules = \[([^\]]*)\]/m)
+  // shadow the live list — the T-526 review round proved an unanchored
+  // match reads the stale comment and stays green over a shrunk live
+  // list. A `/* … */`-shadowed declaration cannot match either: the
+  // strip spaces out `//`- and `/* … */`-commented lines alike, while
+  // quoted marker sequences survive it untouched (the shadow test
+  // below pins the /* */ half; the quoted-marker half is pinned
+  // through the shared strip by the readBlockScope tests below).
+  const live = stripBlockComments(source)
+  const declaration = live.match(/^const testOnlyModules = \[([^\]]*)\]/m)
   if (declaration === null) {
     throw new Error(
       'eslint.config.js carries no `const testOnlyModules = [...]` declaration — the pin has nothing to read',
@@ -321,5 +330,31 @@ describe(`the scope reader's comment awareness: readBlockScope (T-547)`, () => {
     const scope = readBlockScope(source, 'synthetic/escape')
     expect(scope.files, 'an escaped quote blanked the live arrays').toContain('src/live/**')
     expect(scope.ignores, 'an escaped quote blanked the live arrays').toContain('src/dev/**')
+  })
+})
+
+describe(`the TEST-ONLY list reader's comment awareness: readTestOnlyModules (T-548)`, () => {
+  // Synthetic sources exercise the reading machinery on the shapes the
+  // live config does not carry yet — the adversarial inputs the pin
+  // must survive. readTestOnlyModules is module-local, so the test
+  // calls it directly: the observable contract is the returned list.
+  it('reads the live declaration, not a /* */-shadowed stale one', () => {
+    // The shadow shape the line-start anchor cannot defeat (the
+    // D-477 out-of-scope note): the stale declaration sits INSIDE a
+    // multi-line block comment — the "kept for reference" shape — and
+    // is line-shape-identical to the live one (a top-level declaration
+    // commented out wholesale stays at column 0). The reader must read
+    // the live list only; reading a shadow as alive is the false green
+    // over a shrunk gate this test exists to catch.
+    const source = [
+      '/*',
+      "const testOnlyModules = ['stale-module']",
+      '*/',
+      "const testOnlyModules = ['mount-app', 'warn-filter']",
+    ].join('\n')
+    const modules = readTestOnlyModules(source)
+    expect(modules, 'a /* */-shadowed declaration was read as alive').not.toContain('stale-module')
+    expect(modules, 'the live declaration was not read').toContain('mount-app')
+    expect(modules, 'the live declaration was not read').toContain('warn-filter')
   })
 })

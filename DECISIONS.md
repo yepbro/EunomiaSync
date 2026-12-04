@@ -75995,3 +75995,125 @@ this amend:
   pins", mutations (a)/(b) only); the message now names the three
   pins (shadow both keys, literal integrity, escape) and all three
   mutations, and records both review rounds.
+
+### D-480 — T-548: the TEST-ONLY list pin's declaration reading turns comment-aware — readTestOnlyModules reuses the inlaid stripBlockComments, closing D-477's out-of-scope candidate — 2026-12-04
+
+**The card.** D-477's out-of-scope note (the readTestOnlyModules
+branch): the T-526 helper (src/eslint-config.spec.ts) read the
+config's `const testOnlyModules = [...]` declaration from RAW text —
+the inlaid stripBlockComments served readBlockScope only. The m-flag
+line-start anchor (the T-526 review P3-1 lesson — the helper's `//`
+comment carried it) defeats only `//` shadows; a stale declaration
+inside a multi-line `/* … */` comment — the "kept for reference"
+shape, a top-level declaration commented out wholesale stays at
+column 0 — is line-shape-identical to the live one, so the raw
+anchor matched the shadow FIRST and the pin read the stale list as
+alive: the same false green over a weakened gate T-547 closed for
+readBlockScope (D-473's recorded limit).
+
+**The implementation (reuse, not a copy — rule 9).**
+readTestOnlyModules strips once at entry — the SAME module-local
+stripBlockComments helper, no duplicate — and the line-start
+declaration anchor runs on the stripped text. No new dependencies,
+no new imports. Because the literal-awareness mechanics are the
+shared strip, the quoted-marker half (literals carrying `/* */`
+pairs inside quotes must survive) needs NO separate pin here: the
+T-547 literal and escape tests already pin the strip through
+readBlockScope, and one synthetic shadow test pins the new half
+through readTestOnlyModules. Rule 11: the helper's comment now
+states the strip awareness (the T-526 `//`-anchor lesson retained in
+substance, the `/* … */` half added — shadowed declarations spaced
+out before the anchor runs, quoted marker sequences inert); the
+helper's docstring and the T-526/T-543 pins stay untouched; D-477 is
+a historical record, not edited.
+
+**The oracle (rule 4).** One synthetic-source test calling
+readTestOnlyModules directly (module-local; the observable contract
+is the returned list): a multi-line `/* … */` shadow holding a stale
+column-0 declaration above the live one — the read list must contain
+the live basenames ('mount-app', 'warn-filter') and NOT the stale
+one. Mutations on the fixed code, each restored byte-identical
+(cmp + sha256): (a) the strip wiring reverted (the raw-source match
+returns) → the shadow test red; (b) the strip swapped for a naive
+`/\/\*[\s\S]*?\*\//g` regex (no string states) → the T-547 literal
+test red (the discriminator — the corruption
+`src    *.vue` of `src/**/*.vue`) and the two real-config tests red
+too (the naive strip's spans deleting live code — see the runs),
+while the shadow test stays green: the mutants are discriminated.
+
+**The runs.** Pre-fix red: with only the shadow test added and the
+helper untouched, vitest reddened exactly it —
+`a /* */-shadowed declaration was read as alive: expected
+[ 'stale-module' ] to not include 'stale-module'` (exit 1; the other
+seven green) — the raw anchor matched the shadowed declaration first.
+Post-fix: 8/8 green in the file. Mutation (a): the shadow test red
+(exit 1), the seven others green. Mutation (b): exit 1 — three red,
+discriminated from the shadow test (green): the T-547 literal test
+red via the quoted-pair corruption (`src    *.vue` of
+`src/**/*.vue`), and BOTH real-config tests red via the naive
+strip's spans — the strip, carrying no comment states at all, opens
+a span wherever the text carries `/*`, even inside `//` comment
+text: the span 1089–3371 opens at line 20's comment (`src/** files`)
+and eats the `const testOnlyModules` declaration (the list helper
+threw naming the loss), while the span 8976–9356 opens at line 190's
+comment (`files 'src/**/*.vue',`) and eats the
+`name: 'eunomia/vue-void-discard'` line (the scope helper threw the
+same way); verified with a node probe locating both spans. Both
+restores verified byte-identical (sha256
+29bd1283dfaa5f8b3a515106ab544488e7d9c3fb837d3cd6cb8a7ee2e44e063d
+before/after).
+
+**Checks (exit codes, gated).** `pnpm lint` 0; `pnpm format:check` 0
+(prettier joined one new expect line — the shadow test's stale-module
+assert — onto a single line); `pnpm typecheck` 0; `pnpm test` 0 (103
+files, 2880 passed — the shadow test joins src/eslint-config.spec.ts,
+7 → 8, the file count unchanged). .ts touched — the full discipline;
+the md waiver does not apply.
+
+Out of scope: the rule-shape pins (the D-450 mutation-probe posture
+stays); readBlockScope (closed by T-547); every other helper of the
+pin file.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 3×P3; report `.opencode/reviews/t548-r1.md`). The
+reviewer reproduced both recorded mutations end-to-end (restores
+byte-identical, sha256 29bd1283…e063d), re-ran the full chain green
+on the committed tree (103 files / 2880 — matching this record),
+verified eslint.config.js byte-identical to the base (sha256), the
+D-477 entry untouched, the single strip definition (no copy, no new
+imports), and reproduced the pre-fix red, confirming the column-0
+shadow-shape claim. Dispositions, folded into this amend:
+
+- P3-1 TAKEN — the record's corruption fingerprints and the quoted
+  pre-fix error message were prettier-mangled in plain-text prose
+  ('src _.vue' of 'src/\**/_.vue'; "a /* _/-shadowed"); the true
+  spellings (`src    *.vue` of `src/**/*.vue`; the full
+  `a /* */-shadowed declaration was read as alive…` message) now sit
+  in code spans prettier leaves intact.
+- P3-2 TAKEN — "both real-config tests red via the same swallowing
+  span" was false: two spans delete the two anchors — 1089–3371
+  (opened at line 20's `src/** files` comment text) eats the
+  declaration, 8976–9356 (opened at line 190's
+  `files 'src/**/*.vue',` comment text) eats the
+  `name: 'eunomia/vue-void-discard'` line; the record now names both
+  ranges and the plural mechanism.
+- P3-3 TAKEN — "retained verbatim" overstated the comment true-up
+  (the lesson sentence gained the "T-526" qualifier and was
+  re-wrapped); now "retained in substance".
+
+The amended record re-ran prettier clean; the fixes are md-only (no
+executable line changed) — the fast chain and the full suite re-ran
+green before the amend.
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, APPROVE — 0×P0, 0×P1, 0×P2,
+0×P3; report `.opencode/reviews/t548-r2.md`). The reviewer re-ran the
+full chain green on the amended tree (103 files / 2880), reproduced
+both mutations end-to-end with byte-identical restores, ran its own
+two-span probe (confirming the corrected P3-2 wording), verified the
+frozen zones (eslint.config.js and D-477 sha256-identical to the
+base), swept the amended D-480 for rule-11 claims (all three round-1
+fixes present and accurate) and audited the test (real coverage,
+task-matched, falsifiable, no evasion). Findings: none — round-1's
+three P3s verified fixed, not re-raised. No third round: the review
+phase is complete per the house two-round cycle (two different
+models: deepseek-v4.1-flash, hy4-flash).
