@@ -85,18 +85,90 @@ const VOID_DISCARD_SCOPE: Record<'files' | 'ignores', string[]> = {
   ignores: ['src/dev/**'],
 }
 
+/**
+ * Replaces every comment byte (markers included) with a space,
+ * preserving length and newlines. The D-477 reading (i): a
+ * code/string/comment state machine — quoted comment-marker sequences
+ * are inert, so the pinned scope literals (they carry comment-marker
+ * pairs inside quotes) survive intact.
+ */
+const stripBlockComments = (source: string): string => {
+  // Stated limits: regex literals are not modeled (the config source
+  // carries none); a template literal is one opaque string state —
+  // its `${…}` interpolation expressions are not parsed, so a
+  // backtick inside one would close the template early (the config's
+  // interpolations carry none). An unterminated block comment spaces
+  // out the rest of the input — a loud miss, never a stale read.
+  // Quoted marker sequences are inert: 'src/**/*.vue' carries both
+  // the open and the close pair inside quotes and must survive
+  // untouched.
+  const out: string[] = []
+  let state: 'code' | "'" | '"' | '`' | 'line' | 'block' = 'code'
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i]
+    const next = i + 1 < source.length ? source[i + 1] : ''
+    if (state === 'code') {
+      if (char === '/' && next === '/') {
+        state = 'line'
+        out.push('  ')
+        i += 1
+      } else if (char === '/' && next === '*') {
+        state = 'block'
+        out.push('  ')
+        i += 1
+      } else {
+        if (char === "'" || char === '"' || char === '`') state = char
+        out.push(char)
+      }
+    } else if (state === 'line') {
+      // A line comment runs to the newline; the newline passes
+      // through so line anchors keep working.
+      if (char === '\n') {
+        state = 'code'
+        out.push(char)
+      } else {
+        out.push(' ')
+      }
+    } else if (state === 'block') {
+      if (char === '*' && next === '/') {
+        state = 'code'
+        out.push('  ')
+        i += 1
+      } else {
+        out.push(char === '\n' ? '\n' : ' ')
+      }
+    } else {
+      // A string state: bytes pass through verbatim; a backslash
+      // escapes the next character (an escaped quote cannot close).
+      out.push(char)
+      if (char === '\\') {
+        out.push(next)
+        i += 1
+      } else if (char === state) {
+        state = 'code'
+      }
+    }
+  }
+  return out.join('')
+}
+
 /** Extracts the block's files/ignores entries, or throws naming the loss. */
 const readBlockScope = (
   source: string,
   blockName: string,
 ): { files: string[]; ignores: string[] } => {
-  const nameLine = source.match(new RegExp(`^\\s*name: '${blockName}',?$`, 'm'))
+  // The D-477 comment awareness: comments are stripped (literal-aware,
+  // see stripBlockComments) BEFORE any matching — the name anchor, the
+  // block's closing-brace bound and the array anchors below all run on
+  // comment-free text.
+  const live = stripBlockComments(source)
+  const nameLine = live.match(new RegExp(`^\\s*name: '${blockName}',?$`, 'm'))
   if (nameLine === null) {
     throw new Error(
       `eslint.config.js carries no \`name: '${blockName}'\` property line — the pin has nothing to read`,
     )
   }
-  const afterName = source.slice((nameLine.index ?? 0) + nameLine[0].length)
+  const afterName = live.slice((nameLine.index ?? 0) + nameLine[0].length)
   // The slice is bounded at THIS block's closing brace — the first
   // two-space-indented `}` line, where flat-config block elements of
   // the top-level array close. A next-`name:` bound would NOT isolate
@@ -104,12 +176,15 @@ const readBlockScope = (
   // BEFORE its own `name:` line, so that foreign array falls inside a
   // name-bounded slice and answers for a lost `files:` line (the
   // review round reproduced the leak). Anchored to line starts (the
-  // T-526 review P3-1 lesson): a `//`-commented-out array line cannot
-  // shadow the live one — `//` is a non-whitespace barrier before the
-  // anchored `files:`/`ignores:`. Known limit: a `/* … */`-commented
-  // array line is textually identical to the live one and stays
-  // outside this pin's reach — the shape/rot territory of the
-  // mutation probe (D-450's posture).
+  // T-526 review P3-1 lesson): the array must be a line-start
+  // property — a `files:`/`ignores:` mention inside a longer line
+  // cannot answer for the block's own array. Shadowed array lines
+  // cannot match either: the strip above spaces out `//`- and
+  // `/* … */`-commented lines alike, so a commented-out "kept for
+  // reference" array line — line-shape-identical to the live one
+  // (D-473's former recorded limit) — is gone before this anchor
+  // runs, while quoted marker sequences survive it untouched (the
+  // synthetic-source tests below pin both halves).
   const blockEnd = afterName.match(/^ {2}\},?$/m)
   const block =
     blockEnd === null ? afterName : afterName.slice(0, blockEnd.index ?? afterName.length)
@@ -162,5 +237,89 @@ describe(`the vue-void-discard gate pin: eslint.config.js ${VOID_DISCARD_BLOCK_N
         ).toContain(pattern)
       }
     }
+  })
+})
+
+describe(`the scope reader's comment awareness: readBlockScope (T-547)`, () => {
+  // Synthetic blocks exercise the reading machinery on the shapes the
+  // live config does not carry yet — the adversarial inputs the pin
+  // must survive. readBlockScope is module-local, so the tests call it
+  // directly: the observable contract is the returned scope arrays.
+  it('reads the live array, not a /* */-shadowed stale one', () => {
+    // The shadow shape the line-start anchor cannot defeat (D-473's
+    // recorded limit): the stale array lines sit INSIDE a multi-line
+    // block comment — the "kept for reference" shape — and are
+    // line-shape-identical to the live ones. The pin must read the
+    // live arrays only; reading a shadow as alive is the false green
+    // over a weakened gate this test exists to catch.
+    const source = [
+      'const config = [',
+      '  {',
+      "    name: 'synthetic/shadow',",
+      '    /*',
+      "    files: ['src/stale/**'],",
+      "    ignores: ['src/stale-ign/**'],",
+      '    */',
+      "    files: ['src/live/**'],",
+      "    ignores: ['src/dev/**'],",
+      '  },',
+      ']',
+    ].join('\n')
+    const scope = readBlockScope(source, 'synthetic/shadow')
+    expect(scope.files, 'a /* */-shadowed array line was read as alive').not.toContain(
+      'src/stale/**',
+    )
+    expect(scope.files, 'the live array line was not read').toContain('src/live/**')
+    expect(scope.ignores, 'a /* */-shadowed ignores line was read as alive').not.toContain(
+      'src/stale-ign/**',
+    )
+    expect(scope.ignores, 'the live ignores line was not read').toContain('src/dev/**')
+  })
+
+  it('reads literals carrying /* */ sequences inside quotes intact', () => {
+    // The pinned spellings themselves contain the comment-open/close
+    // pairs inside quotes ('src/**/*.vue' carries both; 'src/dev/**'
+    // carries the open pair) — the comment strip must be
+    // literal-aware: a strip without string awareness corrupts the
+    // literal ('src    *.vue' under a length-preserving strip,
+    // 'src*.vue' under a deleting one) and reddens this test.
+    const source = [
+      'const config = [',
+      '  {',
+      "    name: 'synthetic/literals',",
+      "    files: ['src/**/*.vue'],",
+      "    ignores: ['src/dev/**'],",
+      '  },',
+      ']',
+    ].join('\n')
+    const scope = readBlockScope(source, 'synthetic/literals')
+    expect(scope.files, 'a quoted /* */ sequence corrupted the files literal').toContain(
+      'src/**/*.vue',
+    )
+    expect(scope.ignores, 'a quoted /* */ sequence corrupted the ignores literal').toContain(
+      'src/dev/**',
+    )
+  })
+
+  it('keeps an escaped quote from closing a string literal early', () => {
+    // The escape oracle (round-1 review P3): the string state must
+    // honor backslash escapes. Without the escape branch the literal
+    // below closes at the escaped quote, the tail of the line turns
+    // into code, its /* pair opens a phantom block comment and blanks
+    // every line after it — the live arrays vanish and this test
+    // reddens (the helper throws naming the lost files anchor).
+    const source = [
+      'const config = [',
+      '  {',
+      "    name: 'synthetic/escape',",
+      "    note: 'it\\'s not /* a comment',",
+      "    files: ['src/live/**'],",
+      "    ignores: ['src/dev/**'],",
+      '  },',
+      ']',
+    ].join('\n')
+    const scope = readBlockScope(source, 'synthetic/escape')
+    expect(scope.files, 'an escaped quote blanked the live arrays').toContain('src/live/**')
+    expect(scope.ignores, 'an escaped quote blanked the live arrays').toContain('src/dev/**')
   })
 })

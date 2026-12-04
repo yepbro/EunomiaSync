@@ -75847,3 +75847,151 @@ changed); the fast chain re-ran on the fix tree and the full suite
 re-ran green before the amend. After the round-2 fixes the review
 phase is complete per the house two-round cycle (two different
 models: deepseek-v4.1-flash, hy4-flash).
+
+### D-477 — T-547: the eslint scope pin's array reading turns comment-aware — a literal-aware state-machine strip closes the /* */-shadow blind zone (D-473's recorded limit); the mutation-probe posture stays for the rule shape — 2026-12-04
+
+**The card.** D-473's review P3, recorded as a limit in the spec
+comment ("Known limit: a `/* … */`-commented array line … stays
+outside this pin's reach") and in D-473 itself: `readBlockScope`
+(src/eslint-config.spec.ts) reads the files/ignores arrays textually
+from the block slice; the m-flag line-start anchor (the T-526 P3-1
+lesson) defeats only `//` shadows — a `/* … */`-commented array line
+is line-shape-identical to the live one, so a stale "kept for
+reference" array could shadow the live one and the pin would read the
+stale list as alive — a false green over a weakened gate.
+
+**The fork (rule 1, resolved before code).** Two readings:
+
+- (i) a state-machine strip of comments from the source BEFORE the
+  name/array matching: one linear pass over the states code / `'…'` /
+  `"…"` / `` `…` `` / `// …` / `/* … */`; backslash escapes honored
+  inside string states; every comment byte (markers included) becomes
+  a space and newlines are preserved — so every m-flag line anchor
+  keeps working and line positions stay stable;
+- (ii) a simplified line heuristic without literal awareness (e.g. a
+  raw `\/\*[\s\S]*?\*\/` regex strip, or a comment-only line scan).
+
+The card's criterion — correctness on array strings containing `/*`
+or `*/` inside quotes — decides it, and it falsifies (ii) by
+construction: the live pinned literals themselves carry the pairs
+('src/**/\*.vue' contains both `/*` and `*/`; 'src/dev/**' contains
+`/*`), so a literal-unaware strip corrupts the healthy config and
+reddens the existing pin — the oracle kills reading (ii). READING (i)
+TAKEN: quoted comment-marker sequences survive (the string states
+make them inert), shadowed lines turn into spaces the anchors cannot
+match, and every pre-existing guarantee is preserved (the
+`//`-shadow immunity stays, membership semantics unchanged, the
+real-config reads identical — the T-543 tests are that oracle).
+
+**The implementation (no dependencies — rule 9).** A module-local
+`stripBlockComments(source): string` helper in the spec file;
+`readBlockScope` strips once at entry and runs ALL its matching (the
+name anchor, the block's closing-brace bound, the files/ignores
+anchors) on the stripped text — a commented-out name line or closing
+brace can no longer anchor the slice either. Stated limits (rule 11):
+regex literals are not modeled (the config source carries none); a
+template literal is one opaque string state — its `${…}` interpolation
+expressions are not parsed, so a backtick inside one would close the
+template early (the config's interpolations — the selector
+composition, eslint.config.js:42 — carry none); an unterminated `/*`
+degrades the rest of the input to spaces (the safe direction — a loud
+miss, never a stale read).
+
+**The oracle plan (rule 4).** Two synthetic-source tests calling
+`readBlockScope` directly (the helper is module-local to the spec
+file): (a) a multi-line `/* … */` shadow holding a stale
+`files: [...]` line at line start (the "kept for reference" shape)
+above the live array — the read scope must contain the live literal
+and NOT the stale one (pre-fix red: the untouched helper's anchor
+matches the shadowed line first); (b) a live block carrying the real
+pinned spellings — the read scope must contain them verbatim (the
+mutation-(b) falsifier: any literal-unaware strip corrupts
+`'src/**/*.vue'` → red). Mutations on the fixed code: (a) remove the
+strip call (the naive textual slice returns) → test (a) red; (b) swap
+the strip for a literal-unaware variant → test (b) red; restores
+byte-identical.
+
+**The runs.** Pre-fix red: with the two synthetic tests added and
+readBlockScope untouched, vitest reddens exactly the shadow test —
+"a /* */-shadowed array line was read as alive: expected
+[ 'src/stale/**' ] to not include 'src/stale/**'" (exit 1; the other
+five green, the literal test among them). Post-fix: 6/6 green in the
+file. The mutations (each a `cmp`-verified byte-identical restore, the
+task's own diff shape intact): (a) the strip call reverted to the raw
+source → the shadow test red (exit 1); (b) the strip swapped for a
+naive `\/\*[\s\S]*?\*\/` regex (no string states) → the literal test
+red AND the real-config scope test red (the same corruption of the
+quoted pairs; exit 1) — the shadow test stays green under (b) and the
+literal test stays green under (a): the two mutants are discriminated.
+
+**Checks (exit codes, gated).** `pnpm lint` 0; `pnpm format:check` 0
+(prettier normalized the new D-entry's markdown — one hunk, this
+record only); `pnpm typecheck` 0; `pnpm test` 0 (103 files, 2879
+passed after the round-1 fixes — the three synthetic tests join
+src/eslint-config.spec.ts, 4 → 7, the file count unchanged). .ts
+touched — the full discipline; the md waiver does not apply. Grep
+oracle (rule 11): "Known limit" and "stays outside this pin's reach"
+no longer occur in src/eslint-config.spec.ts.
+
+Out of scope: the rule-shape pins (the D-450 mutation-probe posture
+stays); the no-raw-ui-text block; external parser dependencies; the
+readTestOnlyModules helper (T-526's territory — its own `/* */`-shadow
+exposure under the same multi-line shape is a follow-up candidate;
+its `//` anchor stands).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 3×P3; report `.opencode/reviews/t547-r1.md`). The
+reviewer reproduced both recorded mutations end-to-end (each restored
+byte-identical), fuzzed the state machine with 200,000 random inputs
+over the marker alphabet — zero length or newline-position violations
+— and verified the live-config strip changes exactly the comment
+lines (101 of 231; no code line, array literal or name line touched).
+Dispositions, folded into this amend:
+
+- P3-1 TAKEN — the backslash-escape branch had no oracle. A third
+  synthetic test pins it: a string literal with an escaped quote sits
+  before the live arrays; with the escape branch removed the literal
+  mis-closes, the line tail turns into code, its `/*` pair opens a
+  phantom block comment and blanks every line after — the read throws
+  naming the lost `files:` anchor and the test reddens. Verified by
+  mutation (red, exit 1; the naive-slice mutation (a) re-verified red
+  on the extended shadow test; both restores cmp-verified
+  byte-identical).
+- P3-2 TAKEN — only the `files` shadow half was pinned. The shadow
+  test now carries a stale `ignores:` line inside the same block
+  comment: both keys assert the stale spelling is not read and the
+  live one is.
+- P3-3 TAKEN — doc precision (rule 11): the stated-limits scope reads
+  "the config source" (the strip runs over the whole source, not only
+  the block slices); "textually line-identical" narrowed to
+  "line-shape-identical" (the stale and live lines must differ in the
+  literal for the asserts to discriminate); the corruption example now
+  names both naive-strip forms (`src    *.vue` length-preserving,
+  `src*.vue` deleting).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, APPROVE — 0×P0, 0×P1, 0×P2,
+2×P3; report `.opencode/reviews/t547-r2.md`). The reviewer re-ran the
+full chain green on the amended tree (103 files / 2879), held the
+grep oracle, fuzzed the state machine independently (50,000 seeded
+inputs — length and newline positions always preserved), ran its own
+`//`-branch mutation (the real-config scope test reddened; restored
+byte-identical), and audited the three-test battery as real-coverage,
+task-matched, non-vacuous, non-evasive. Dispositions, folded into
+this amend:
+
+- P3-1 TAKEN — the round-1 rewording had traded one imprecision for a
+  false claim: "the config source carries none today" is false for
+  template interpolations (eslint.config.js:42
+  `${testOnlyModules.join('|')}`; :143 `${moduleName}.ts` — the code
+  handles both correctly through the opaque template state, the
+  justification did not). The stated limit now separates the two
+  claims truthfully: regex literals are not modeled (the config
+  source carries none — a code-position fact, round-1 verified); a
+  template literal is one opaque string state and its interpolation
+  expressions are not parsed (a backtick inside one would close the
+  template early; the config's interpolations carry none). The
+  implementation section above carries the same wording.
+- P3-2 TAKEN — the amend had left the commit message stale ("two
+  pins", mutations (a)/(b) only); the message now names the three
+  pins (shadow both keys, literal integrity, escape) and all three
+  mutations, and records both review rounds.
