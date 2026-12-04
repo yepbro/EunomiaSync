@@ -75057,3 +75057,195 @@ The amend is record-only over the fully checked tree (no
 executable line changed — the D-455 md-mode discipline); `pnpm
 format:check` exit 0 and the two new pins re-ran green on the
 amended tree.
+
+### D-472 — T-538: the port-isolated real-IPC smoke launcher and drivers — the scripted form T-513 ran ad hoc, its first application walks the remaining real-IPC-pending halves of S3b/S4/S6 — 2026-12-04
+
+**Problem:** the repo has no scripted real-IPC smoke form:
+`playwright.config.ts` pins `VITE_IPC_MOCK: '1'` on both browser
+servers (`:38-79`), `vite.config.ts` pins the flag and the 1420
+strictPort for dev and tests (`:22-25`, `:39-49`), and `scripts/` held
+only the startup measurement. T-513's real-IPC pass (D-466) was ad
+hoc — a hand-run recipe whose drivers lived in /tmp (transient, gone)
+and whose one foreign-Vite run was refused by the port-1420 preflight.
+The pending halves the pass left open: S3b's colliding restore refusal
+and LIB-026's no-change-save count; S4's rendered dashed-border empty
+cell and D-13's next-sync build half; S6's already-assigned warning,
+the custom cell's untouched half and any file-content check (no sync
+was run).
+
+**Sources:** D-466 (DECISIONS.md:74253-74368 — the ad-hoc recipe, the
+port refusal, the blank-webview F5 episode and follow-up 4), the
+config pins above, `scripts/measure-startup.sh` (the house script
+style), and the S3b/S4/S6 entries of `docs/manual-smoke.md`.
+
+**Readings (the launcher's facts, verified at the installed sources
+before any code; rule 2):**
+
+1. **The dev URL is a compile-time constant of the binary.**
+   tauri-codegen 2.7.5 reads the `TAURI_CONFIG` env var at macro
+   expansion and RFC-7396-merges it over the config file's contents
+   (`src/lib.rs:56-91`); tauri-build 2.7.5 emits
+   `cargo:rerun-if-env-changed=TAURI_CONFIG` (`src/lib.rs:668`), so a
+   changed value rebuilds; tauri 2.12.6 resolves the dev-mode app URL
+   from the embedded `devUrl` (`src/manager/mod.rs:342-357`) — no
+   runtime override exists. Port isolation therefore REBUILDS the
+   binary with `TAURI_CONFIG={"build":{"devUrl":"http://localhost:<p>"}}`
+   onto a dedicated port (default 1429, next-free fallback), never
+   1420 — the mock servers' port whose foreign occupancy refused one
+   T-513 run (D-466 reading 1).
+2. **The data directory follows `XDG_DATA_HOME`.** The data dir is
+   Tauri's `app_local_data_dir()` = `dirs::data_local_dir()` +
+   identifier (`src-tauri/src/data_dirs.rs` module docs; tauri 2.12.6
+   `src/path/desktop.rs:86`, `:265-267`), and on Linux
+   `data_local_dir()` is `$XDG_DATA_HOME` or `~/.local/share`
+   (dirs 6.0.0 `src/lib.rs:119-135`) — the launcher runs the app with
+   an isolated `XDG_DATA_HOME`, so the DB, backups and logs of the run
+   land in the scratch and the user's data dir is never touched.
+3. **The private D-Bus bus isolates the smoke instance.**
+   tauri-plugin-single-instance 2.5.5 registers a
+   `<identifier>.SingleInstance…` name on the session bus on Linux
+   (`src/platform_impl/linux.rs:49-58`); `dbus-run-session` gives the
+   app its own bus, so a running user instance cannot absorb the smoke
+   launch (SYS-006's handoff stays scoped to the smoke bus) and the
+   GTK folder picker still works (D-466's form).
+4. **The blank-webview episode gets a structural re-arm.** T-513's one
+   blank webview under Xvfb cleared on F5 (D-466 follow-up 4); the
+   launcher's readiness preflight counts the distinct bytes of a
+   downscaled frame (a uniform frame is the blank signature) and
+   re-arms with an F5 keypress under bounded retries.
+5. **Scenario worlds are seeded through the repo's own migrations.**
+   The store's four migration files (`crates/eunomia-store/migrations/`,
+   `storage.rs:89-98`, `user_version` 4 at the end) applied by sqlite3
+   plus the scenario's INSERT rows give a first-launch database whose
+   schema is the app's own; the served grid then renders the seeded
+   world (T-444/D-403, T-511/D-453, T-512/D-458). A seed stages only
+   the checklist's Prepare state; every closed pass line records what
+   the seed staged versus what the UI walked (rule 11).
+6. **The checked halves' expectations:** the colliding restore is the
+   `E_VALIDATION` field refusal naming `variant_name` with nothing
+   changed (`src-tauri/src/variants.rs:1068-1075` — the name-collision
+   gate delegates to the store's active-name check,
+   `crates/eunomia-store/src/library.rs:2137-2142` — mapped to
+   `variant_name` by the variants module's field refusal), rendered by
+   the panel's error region; a no-change save records no version
+   (LIB-026/D-16); the row bulk's enable arm writes `none` pairs,
+   answers variant-backed pairs into `already_assigned` without
+   writing and skips custom cells un-named
+   (`src/components/matrix/row-bulk.ts:6-17`); an empty variant keeps
+   its heading but contributes no block
+   (`crates/eunomia-core/src/body.rs`, D-13).
+
+**The form (scripts/):**
+
+- `scripts/real-ipc-session.sh` — ONE synchronous call: preflight the
+  tools and the port free, build with the port override, spawn Vite
+  directly (the D-018 rule; `env -u VITE_IPC_MOCK -u VITE_IPC_FIXTURES
+-u TAURI_DEV_HOST`, `--port <p> --strictPort`), pick a free Xvfb
+  display, launch the app under `dbus-run-session` with
+  `GDK_BACKEND=x11` and the isolated data dir, preflight Vite's HTTP →
+  the window mapped → a non-blank frame (the downscaled frame's
+  distinct-byte count, re-armed with an F5 keypress under bounded
+  retries), run the scenario hook (`stage` before any launch, `run`
+  inside the session), stop everything in the same call, and gate
+  every stage on real exit codes. No background jobs outlive the call.
+- `scripts/real-ipc/drivers.sh` — the sourced driver library: the a11y
+  action driving (AT-SPI presses with the in-process retry budget),
+  xte keys and typing for the keyboard-only paths (dialog Escape, the
+  select popup's arrows), ffmpeg frame grabs saved to the scratch as
+  evidence, sqlite3 reads over the live database, and assertion
+  helpers that fail with real exit codes.
+- `scripts/real-ipc/smoke-s3b.sh` and `scripts/real-ipc/smoke-s4-s6.sh`
+  — the scenarios: `stage` prepares the scratch (throwaway git repos,
+  migrations, seed SQL), `run` walks the checklist steps inside the
+  session.
+
+**Run results (the first application, 2026-12-04; both sessions
+finished with the scenario verdict PASS, exit 0):**
+
+- **S3b** (`smoke-s3b.sh`, one session): the Prepare state re-staged
+  through the UI's own flows (rename, Main-text edit, soft-delete —
+  each recorded its own revision; the restore from the delete row
+  re-armed the variant with its own `restore` version), then step 4's
+  colliding restore: the twin staged through the UI's own create flow,
+  the restore from the OLDER delete row pressed, and the panel answered
+  the refusal — the error region rendered "A field or value failed
+  validation", `E_VALIDATION` (the frame grab in the session's
+  `shots/11-collision-refusal.png`), the backend's journal recorded the
+  typed refusal naming `variant_name`, and nothing changed: the variant
+  stayed soft-deleted and the revisions count did not move. LIB-026:
+  the no-change save recorded no version (the count unchanged). The
+  save is not dirty-gated at the button — the press lands, the editor
+  closes (the scenario proves the press by the editor's fields leaving
+  the accessibility tree) and the dirty gate withholds the send — so
+  the count is the criterion, and it is machine-asserted. The entry's
+  real-IPC halves are all closed (Do step 2's version-view half remains
+  D-466's observation).
+- **S4** (`smoke-s4-s6.sh`): r2's Be brief cell picked the empty
+  variant through the cell's own select (the checkbox's assign first —
+  an unassigned cell has no select yet — then the option pick), the
+  stored pair read back as the empty variant, and the cell rendered the
+  **dashed-border** empty state (the crop kept as
+  `shots/05-cell-crop.png`). The next sync wrote r2's file with the
+  heading surviving and NO block under it (D-13's build half) while the
+  control project's file carried its assignments. S4's halves are all
+  closed.
+- **S6** (the same session, two sync runs): a bulk over two rows (one
+  fresh, one carrying existing non-main pairs) against all three
+  projects answered the warning strip "Already assigned (left
+  unchanged): r2" (the frame grab `shots/09-after-bulk.png`; the a11y
+  tree does not expose the strip on this bridge — the frame is the
+  evidence), kept r2's non-main pairs (its Empty pick and its Copy2
+  read back unchanged), wrote the none pairs the main variant in ONE
+  transaction (one `assignment.changed` journal row, `changed: 3`,
+  machine-asserted), left the custom cell untouched (the text read
+  back verbatim), and the second sync wrote every project's file
+  exactly per its assignments (r2: heading + Copy2 text, no block from
+  the empty variant; r3: custom text + the bulk's main text; r1: its
+  own assignment + the bulk's two main texts). The error arm stays
+  pending (fault-injection territory). Recorded deviations: project 1
+  entered the bulk UNASSIGNED (the pick driver's same-named-combo
+  ambiguity — the world moved r1's staged pair to a separate
+  single-variant instruction), so the warning's named carrier is r2
+  alone; and project 3's custom text was seeded into the database
+  rather than staged through the cell's own "+" flow (S5's surface —
+  the seed stages the Prepare state, reading 5). The kept, not-
+  duplicated and untouched facts were all read back from the database.
+- **The pass proved in passing (not claimed as closed surfaces):** the
+  sync summary window opens on each finished run (S7's M3/M5 surface —
+  observed opening and closing; S7's pending line re-trued to the
+  opener's landed state in the same change), and the per-project
+  "unsynced changes" column state followed the assignments (S3's
+  chain).
+
+**The WebKitGTK lessons the drivers encode (this machine's engine;
+the release platforms' own engines run their own smoke runs):**
+
+1. The grid's first two body rows paint under the sticky header at
+   every scroll offset — scenario worlds seed two filler instructions
+   on top so every observed row paints below it. A candidate
+   app-compat finding for the Linux release platform (WebKitGTK is
+   Linux's engine): raised as a follow-up card, not fixed here.
+2. The a11y bridge flaps after UI updates (a name reads NO MATCH on
+   one connection and FOUND on the next): the retries live inside one
+   python process, and every press is verified by the database or the
+   file system afterwards — the UI interaction is never the oracle.
+3. `Text::get_text(0, -1)` hangs the bridge; the explicit character
+   count is the working read. The EditableText SetValue is refused on
+   the web inputs (the typing path: focus, Home, the text, then Delete
+   over the staged length — no modifier keys: Xvfb's keymap drops
+   xte's lowercase `control_l`, and `ctrl+a` types a literal `a`).
+4. A combo's exposed children are not its option list; the pick opens
+   the popup (the combo's own action) and clicks the exposed option
+   item, committing with Enter when the item click only highlights.
+   The a11y option pick leaves the popup open — the drivers dismiss it
+   before the evidence frame.
+
+**Checks (exit codes):** `pnpm lint` 0, `pnpm format:check` 0 (the
+mandatory md gate; the shell/python sources are outside prettier's
+globs and pass eslint's scope trivially — no .ts/.vue was touched, so
+the suites are NOT run in this task and that is stated, not implied:
+no vitest, no playwright, no cargo test). Diff scope: README.md,
+docs/manual-smoke.md, DECISIONS.md, scripts/real-ipc-session.sh,
+scripts/real-ipc/{drivers.sh,seed.sh,a11y-drive.py,smoke-s3b.sh,
+smoke-s4-s6.sh}. The session artifacts (frames, dumps, databases) live
+under `target/real-ipc-smoke/` — gitignored with `target/`.

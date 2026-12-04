@@ -63,6 +63,44 @@ pnpm e2e                              # Playwright, mock-backed (playwright.conf
 Components never call `invoke()` directly and never import
 `src/bindings.ts` — everything goes through `src/ipc` (D-003).
 
+### Real-IPC smoke runs (the desktop app)
+
+The scenario runs S1–S7, S9, S10 have real-IPC halves the mock cannot
+reach (docs/manual-smoke.md): the desktop app driving the real
+commands, the real database writes and the real file syncs.
+`scripts/real-ipc-session.sh` is the scripted form of that run — one
+synchronous call per scenario (DECISIONS.md D-472):
+
+```sh
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s3b.sh    # S3b's halves
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s4-s6.sh  # S4's and S6's halves
+```
+
+- **Port rule**: the session builds the dev binary against a DEDICATED
+  port (default 1429, next-free fallback) — never 1420, the mock
+  servers' port. The dev URL is embedded at compile time
+  (`TAURI_CONFIG` merge; the rebuild is automatic), so the app loads
+  the session's own Vite server even when a foreign server holds 1420.
+- **Isolation**: the app runs with its own `XDG_DATA_HOME`
+  (the scratch data directory under `target/real-ipc-smoke/`) and
+  inside its own `dbus-run-session`, so a running user instance and
+  the user's data directory are never touched.
+- **Driving**: the scenario walks the app through its accessibility
+  tree (`scripts/real-ipc/a11y-drive.py` over AT-SPI — the controls'
+  aria labels are the driver names), not through blind coordinates;
+  the frame grabs and tree dumps land in the scenario's `shots/`
+  directory as the evidence, and the state assertions read the live
+  SQLite database, the synced files or the app's own journal/log.
+- **Prerequisites**: Xvfb, x11-utils (xwininfo/xdpyinfo),
+  xautomation (xte), ffmpeg, sqlite3, dbus (dbus-run-session, gdbus)
+  and python3-gi with the Atspi bindings — the launcher's preflight
+  names anything missing.
+- **Scenarios**: `smoke-s3b.sh` and `smoke-s4-s6.sh` seed their world
+  through the store's own migrations (crates/eunomia-store/migrations/)
+  plus INSERT rows, then walk the checklist steps; a scenario's exit
+  status is its verdict. New scenarios follow the same `stage`/`run`
+  contract (the launcher's header documents it).
+
 ## Localization
 
 The UI is localized with vue-i18n (spec UI-020): one catalog per locale

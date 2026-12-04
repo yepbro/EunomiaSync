@@ -1442,11 +1442,28 @@ the refusal step below.
   and its "Restored" chip; one variant version opened with its complete
   snapshot; a confirmed restore from the delete row returned the variant
   to the editor and added its own `restore` version. Listing and opening
-  versions added no Activity entry and changed no file. Still pending:
-  step 4's colliding restore refusal — the active name twin was staged,
-  but the confirming click did not land, so the panel's refusal was not
-  observed — and LIB-026's no-change-save version count, which was not
-  checked on real IPC.
+  versions added no Activity entry and changed no file.
+- Real-IPC pass (2026-12-04, D-472): the Prepare state was re-staged
+  through the UI's own flows (rename, Main-text edit, soft-delete —
+  each edit recorded its own revision), and Do steps 3-4 were walked in
+  the desktop app (the scripted launcher session,
+  `scripts/real-ipc/smoke-s3b.sh`; Do step 2's version-view half
+  remains D-466's observation above). Step 4's colliding restore — the
+  restore from the OLDER delete row with the active name twin staged
+  (the twin itself staged by the UI's own create flow: add a copy of
+  main, rename it to the deleted variant's name, save) — was refused
+  in the panel's error region ("A field or value failed validation",
+  `E_VALIDATION`, the frame grab in the session's `shots/`), and
+  nothing changed: the variant stayed soft-deleted, the backend's
+  journal recorded the typed refusal naming `variant_name`, and no new
+  version was written (the live database and the file log).
+  LIB-026's no-change count: a save over a clean draft is not
+  dirty-gated at the button — the press lands, the editor closes, and
+  the dirty gate withholds the send (the scenario proves the press by
+  the editor's fields leaving the accessibility tree), so no version
+  was recorded — the revisions count unchanged in the database. The
+  entry's real-IPC halves are all observed; nothing remains pending
+  for S3b.
 
 ### S4. Choosing a variant
 
@@ -1479,9 +1496,18 @@ the editor confirmed "1 project is affected"; project 1's cell refreshed to Main
 and the dead variant left the select's options. The main variant's
 Delete stayed disabled with "Make another variant main first" while a
 second variant existed, and disabled with no hint in the instruction
-that had only Main. Still pending: a rendered dashed-border check of the
-empty-variant cell, and D-13's build half (the heading without a text
-block at the next sync) — no sync was run in this pass.
+that had only Main.
+Real-IPC pass (2026-12-04, D-472): the two halves this entry still
+named are both observed in the desktop app (the scripted session,
+`scripts/real-ipc/smoke-s4-s6.sh`). The rendered empty-variant cell:
+r2's Be brief cell picked the empty variant through the cell's own
+select, and the cell renders the dashed-border empty state — the frame
+grab in the session's `shots/` keeps the crop (§11.2 row 6, LIB-014).
+D-13's build half: the next sync wrote r2's target file with the
+heading surviving and NO text block under it ("## Style", the empty
+variant contributing nothing), while the control project's file
+carried its assignments — the database held the empty variant as the
+stored pair for r2. Nothing remains pending for S4.
 
 **Prepare.** One instruction, two projects, assigned to both (Main).
 Add a second variant (a copy) and an empty one ("Add variant" →
@@ -1606,10 +1632,32 @@ over three rows and three projects wrote nine assignments and logged one
 rows and three projects announced "the main variant will be assigned in
 19 assignments" at the UI-010 threshold and produced ONE Activity row,
 "Assignments changed: 19", with result `ok` (one store entry, not one
-per project). Still pending: the "already assigned" warning with an
-existing non-main variant kept, project 3's custom cell left untouched,
-the no-partially-applied error arm (fault-injection territory), and any
-project-file content check — no sync was run in this pass.
+per project).
+Real-IPC pass (2026-12-04, D-472): the remaining halves are observed in
+the desktop app (the scripted session, `scripts/real-ipc/smoke-s4-s6.sh`;
+two sync runs included). The "already assigned" warning: a bulk over two
+rows (one carrying an existing non-main variant, one fresh) against all
+three projects answered the warning strip "Already assigned (left
+unchanged): r2" (the frame grab in the session's `shots/`), and r2's
+non-main pairs were KEPT — the database held its Empty pick and its
+Copy2 unchanged after the bulk, while the none pairs received the main
+variant (the write arm) and the custom cell was untouched (its text
+read back verbatim, MAIN-007). The project-file content checks: both
+sync runs finished `success` (the journal), and after the second run
+each project's file carried exactly its assignments — r1: the bulk's
+two main texts plus its own earlier assignment; r2: the heading with no
+block from the empty variant plus the kept Copy2 text; r3: the custom
+text plus the bulk's main text. The applied bulk stayed one
+transaction (one `assignment.changed` journal entry, `changed: 3`).
+Still pending: only the no-partially-applied error arm —
+fault-injection territory, not a manual check (the entry's own
+wording). A deviation of this walk, recorded honestly: the checklist's
+prepare stages project 1 as pre-assigned (Main) so the warning names it
+too; in this walk project 1 entered the bulk unassigned (the pick
+driver's cell-select ambiguity — D-472's run notes), so the warning's
+named carrier is r2 alone; the not-duplicated and kept-variant facts
+above are the entry's own claims and were all read back from the
+database.
 
 **Prepare.** Three projects: project 1 assigned (Main); project 2
 carrying a different variant of the same instruction (S4's setup
@@ -1643,15 +1691,16 @@ reused). One more instruction unassigned anywhere.
 Source: spec §8 S7; §9.4; §7.5 OUT-006…020; ALG-031…033; D-24; §10
 (the `E_*` table).
 
-Pending: the post-run opening of the summary window and the per-column
-state icons — spec §16 M3/M5. (The backend `sync_run`, the phase
-modules, the `sync://progress` event (T-119) and `sync_cancel` (T-120)
-are registered. The sync panel itself landed with T-199 — the Run sync
-button, the progress region, the last-sync stamp and the counter
-pill over the sync store; the summary window's component landed with
-T-203/D-357 over the run's answer and the cold `sync_last_result`
-read. But nothing opens the summary after a completed run yet (the
-run entry's owner is the opener — the recorded follow-up), and any
+Pending: the per-column state icons — spec §16 M3/M5. (The backend
+`sync_run`, the phase modules, the `sync://progress` event (T-119) and
+`sync_cancel` (T-120) are registered. The sync panel itself landed
+with T-199 — the Run sync button, the progress region, the last-sync
+stamp and the counter pill over the sync store; the summary window's
+component landed with T-203/D-357 over the run's answer and the cold
+`sync_last_result` read, and its opener is landed and wired: a
+completed run opened the summary window in the 2026-12-04 real-IPC
+session (observed opening and closing through its Close button —
+D-472's pass, in passing; the full S7 run remains pending). Any
 Cancel control that would call `sync_cancel` mid-run is not landed
 (MAIN-024's row names none). The run's "k of N" text is LIVE: the
 sync store's production subscription over the facade seam landed
