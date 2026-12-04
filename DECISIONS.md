@@ -79591,3 +79591,71 @@ finding reasonable (do not escalate). The findings:
 The review phase ends here: two rounds on two different models,
 both APPROVE, every finding taken or explicitly declined with its
 reason on the record.
+
+### D-501 — T-570: `.gitignore`'s `.opencode/` rule is replaced by the slash-free `.opencode` so the orchestrator's worktree symlink stops appearing as `?? .opencode` — closes the t563-r1 finding-4 follow-up — 2026-12-04
+
+**Problem:** t563-r1 finding 4 (`opencode-go/deepseek-v4.1-flash`,
+2026-12-04) established that `.gitignore`'s `.opencode/` — a pattern
+with a trailing slash, which by git semantics matches directories
+only — does not match the `.opencode` SYMLINK the orchestrator
+creates in every worktree: `git check-ignore -v .opencode` returned
+rc=1 and every worktree's `git status` carried a permanent
+`?? .opencode` untracked entry (each executor had to state it; D-491
+records exactly this fact for the T-563 worktree — "the link itself
+is UNTRACKED ... a directory pattern that does not match a symlink").
+The finding proposed the follow-up: add a separate slash-free
+`.opencode` rule; T-570 lands it.
+
+**Mechanics:** `.gitignore:3` is now the single line `.opencode`.
+A pattern WITHOUT a trailing slash matches both files (symlinks
+included — gitignore matches pathnames, and a symlink is not
+resolved to its target kind) and directories, so the two forms the
+project actually has — the worktree symlink and the main tree's real
+`.opencode/` directory — are covered by one line, and the old
+`.opencode/` became redundant: the dedup was verified, not assumed
+(rule 2), and the duplicate was removed in the same edit. No other
+`.gitignore` rule and no `.opencode` content was touched
+(owner-local), and the orchestrator's worktree infrastructure is out
+of scope.
+
+**Verification (falsifiable, rule 4):** with the new rule —
+`git check-ignore -v .opencode` in the t-570 worktree matches
+`.gitignore:3:.opencode` (rc=0, symlink form), and a scratch repo
+(a throwaway `git init` dir with the new `.gitignore` copied in and
+a real `.opencode` directory created inside — recipe reproduces the
+proof after the ephemeral `/tmp/opencode/t570-checkignore` instance
+is host-cleaned) matches the same `.gitignore:3:.opencode`
+line (rc=0, directory form, contents ignored transitively); the main
+tree's directory stayed ignored throughout (read-only check there:
+rc=0 — main at a4a6106 still carries the legacy `.opencode/`, so
+that rc=0 shows no regression there, not the new line's coverage;
+the scratch repo above carries the directory-form proof). Mutation:
+with the slash-free line removed, check-ignore on
+the worktree symlink returns rc=1 — and the same rc=1 with the OLD
+`.opencode/` restored from HEAD, proving the match is caused by the
+new rule specifically, not by the legacy line; the edit was then
+re-applied and re-verified (rc=0). At the pre-commit verification
+moment, `git status --porcelain` in the worktree showed only
+` M .gitignore` (empty once the commit lands) — `?? .opencode` is
+gone. D-491's
+statement remains true as written for its moment (checked for
+consistency; the historical record was NOT edited): after this
+change lands on main, the same symlink in future worktrees is
+ignored, which retires the per-task `?? .opencode` caveat this entry
+closes.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t570-r1.md`): APPROVE — 0×P0, 0×P1, 0×P2, 3×P3.**
+The reviewer independently reproduced the core claim on both forms
+(symlink rc=0 in the worktree, real directory rc=0 in its own scratch
+repo), re-ran the removal mutation (rc=1 ruleless, rc=1 with the
+legacy `.opencode/` restored), re-ran `pnpm lint` / `pnpm
+format:check` (rc=0 both), and verified the D-number provenance
+(`peek` → 502, `last_issued: 501`) and D-491's untouched state. All
+three P3s TAKEN and folded into the amended commit: the main-tree
+check re-labeled as a no-regression observation (main still carries
+the legacy line at a4a6106), the scratch-proof recipe recorded
+against the ephemeral /tmp path, the status snapshot time-anchored to
+the pre-commit moment. Second round NOT run — the single-round
+discipline is the explicit owner ruling in the T-570 brief, which
+overrides the house two-round cycle.

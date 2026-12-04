@@ -1,6 +1,6 @@
 # Local tooling artifacts
 .codegraphcontext/
-.opencode/
+.opencode
 
 # Local agent instructions (not committed)
 AGENTS.local.md
