@@ -78833,3 +78833,143 @@ cross-reference wordings tightened. Second round waived by the md-only
 ruling. The reviewer's optional follow-up — a separate `.opencode`
 (no-slash) ignore rule for the symlink — is reported to the owner as a
 board follow-up, not applied here.
+
+### D-494 — T-560: the filler-free wave re-runs s5/s7/s10 to PASS on the launcher's real exit codes — all three scenarios read their first frame before any a11y call, so each gains the lesson-8 focus step in the T-554 local form, and the manual pass paragraphs name only the walked scenarios — 2026-12-04
+
+**Problem:** T-541/D-479 removed the filler workaround from all six
+real-IPC scenario worlds and re-proved only two of them (s3b,
+s4-s6); s5/s7/s10 had not walked their filler-free forms, so the
+wave's evidence base was incomplete. (s9 was re-proven with its
+live-dot work by T-554/D-490 and is not this task's; its manual
+paragraph is D-490's own.)
+
+**Sources:** D-479 (DECISIONS.md:76237-76422 — the filler removal and
+the two re-runs), D-475 (:75489-75729 — the scenarios, the WebKitGTK
+lessons 5-8), D-490 (:78514-78755 — the focus step's local form and
+verdict semantics), `scripts/real-ipc/{smoke-s5.sh,smoke-s7.sh,
+smoke-s10.sh}`, and the run logs kept at
+`target/real-ipc-smoke/t560-run-s{5,7,10}.log` (gitignored with
+`target/`).
+
+**The fork, by fact (the card's reading rule):** all three scenarios
+open their run part with `sleep 2; shot 01-initial` — the FIRST frame
+read precedes ANY a11y call — so each lands on the fork's first arm
+and gains the focus step, locally, in the T-554 form: the a11y focus
+call on the grid's own aria label ("Assignment matrix: instructions
+by project" — `src/locales/en/shell.json`'s caption, pinned by
+`MatrixGrid.spec.ts:596`) before the first shot, with D-490's
+verdict semantics verbatim: NO MATCH (the label never appeared) and
+non-transient driver errors fail loudly; rc 2 (found, the press
+refused) and a bridge still transient after the a11y wrapper's
+retries are tolerated. The step stays LOCAL per D-490's reading 4: a
+shared `drivers.sh` helper would be dead code until every scenario
+adopts it — a separate card if taken; the zone is shared with the
+parallel T-550 (whose smoke-s6-fault.sh/launcher/drivers.sh/S6
+records this task does not touch).
+
+**The walks (2026-12-04; one synchronous launcher call per walk,
+`free -h` before each — the first walks at 14-15 GB available, the
+post-fix re-runs at 15-17 GB; the cold dev binary built once with
+CARGO_BUILD_JOBS=2, exit 0 in 5m27s, the launcher's build stage then
+a no-op over the pinned port; each scenario walked twice — the
+second walk the final bytes' proof, both walks PASS exit 0):**
+
+- **s5** (`smoke-s5.sh`) — PASS, exit 0. The focus step's ATK answer
+  was False (rc 2, the tolerated line), and the paint held: 01-initial
+  reads 35 675 bytes (not the toolbar-only ~8 KB ghost) and its OCR
+  reads the rendered grid (the rows, the columns' sub-lines, the
+  pill's "2 projects with unsynced changes"). Every assert green in
+  sequence: the "+"-flow custom text, the untouched shared variant,
+  MAIN-007's clear, the file half, the T-357 keyboard-path write, the
+  confirmed deletion returning the main.
+- **s7** (`smoke-s7.sh`) — PASS, exit 0. The same focus fact (rc 2;
+  01-initial 45 904 bytes, the OCR reads the rendered grid — the four
+  columns' sub-lines and the first three row labels; the fourth row
+  sits below the fold). The k-of-N
+  region read "[0 of 4]" live mid-run, the §9.4 close-ask fired on
+  the real WM close and the Cancel arm kept the window and the run;
+  the three runs' machine oracles green (4 written with one backup
+  each and the ALG-032 stamp clause; the run-2 per-project statuses
+  with the summary's reason rows; the byte-identical repair with no
+  new backup).
+- **s10** (`smoke-s10.sh`) — PASS, exit 0. The same focus fact (rc 2;
+  01-initial 31 788 bytes, the OCR reads the grid). The blocked-
+  backup abort (`aborted`/`E_BACKUP_FAILED`, every row `not_started`,
+  the sweep's `discarded` copy), the alert's full BKP-005 OCR set,
+  the journal/log/os_code cross-checks, and the re-sync's BKP-001
+  names — all green in sequence.
+
+Artifacts: `target/real-ipc-smoke/smoke-s{5,7,10}/` (the shots, the
+tree dumps, the scratch worlds — gitignored with `target/`).
+
+**Checks (exit codes):** `pnpm lint` 0, `pnpm format:check` 0, and
+`bash -n` on the three scenarios. The diff touches only `.sh` and
+`.md` — no `.ts`/`.vue`, so the suites are NOT run in this task and
+that is stated, not implied (the T-538/D-472 precedent): no vitest,
+no playwright; no Rust touched, so no cargo run is due (the D-195
+rule gates it on Rust diffs).
+
+**Docs (rule 11):** manual-smoke's S5/S7/S10 pass paragraphs gain the
+dated filler-free re-run lines naming ONLY the walked scenarios (the
+labeled pass-line shape S9's "Live-dot pass" line established); the
+falsifiability check is the grep cross-check against the three run
+logs (each log carries the scenario's `[sN] PASS` line and the
+launcher's PASS sentinel — printed only on exit 0, the RUN_STATUS
+gate — while the numeric code lives in the call's `sN-exit=0`
+receipt).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t560-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+0×P2, 4×P3. The reviewer verified the real exit receipts, the PASS
+sentinels against the launcher's RUN_STATUS gate
+(real-ipc-session.sh:317-320), the artifacts' byte sizes and OCR
+reads, the fork's pre-change code order, the zone discipline (no
+T-550/s9 files, one commit above the base, no assert weakened — the
+only deletions are the three replaced step-0 echo lines), and the
+citation ranges; the test audit judged the added block the card's
+ordered precondition with the oracles unchanged. All four findings
+are record/comment accuracy, TAKEN in the amended commit (the three
+scenarios re-run green over the fixed bytes — PASS, exit 0 each, the
+rc-2 focus fact reproduced in every walk):
+
+- _P3-1 TAKEN_ — the Docs paragraph's falsifiability sentence
+  claimed the exit code "is in its log"; the log carries the PASS
+  sentinel while the numeric code lives in the call receipt.
+  Reworded to name both.
+- _P3-2 TAKEN_ — s7's bullet said "the OCR reads the four rows";
+  the frame reads the four columns' sub-lines and the first three
+  row labels (the fourth row below the fold). Reworded; the paint
+  conclusion unchanged.
+- _P3-3 TAKEN_ — the scenarios' focus-step comments described the
+  pre-step frame order in the present tense ("runs before any a11y
+  call"), contradicting the committed order (the step now sits
+  between). Re-trued to the past-tense fork fact.
+- _P3-4 TAKEN_ — the entry's "separate-paragraph form" misnamed the
+  manual shape (the dated lines are appended in-paragraph, the same
+  shape S9's line has). Reworded to "the labeled pass-line shape".
+
+The round's non-blocking test-audit note — the focus step's NO MATCH
+branch not mutation-exercised, a one-off negative check (a mistyped
+label) as the possible closer — is recorded here as a follow-up
+candidate for the owner, not applied in this task.
+
+Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t560-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+0×P2, 1×P3. The reviewer re-verified the scope (exactly the five
+files, no T-550/s9 files, no .ts/.vue/.rs), both walks' real
+receipts and RUN_STATUS sentinels (the first walks 09:04-09:07, the
+post-fix re-runs 10:30-10:32 after the scripts' final bytes), the
+focus blocks' structural equivalence to D-490's reviewed form, all
+four round-1 fixes landed, the pass-paragraph honesty (S9's line
+untouched), the test audit (no assert deleted, skipped or loosened),
+and the checks re-run. The one finding, TAKEN in the amended commit:
+
+- _P3-1 TAKEN_ — the walks parenthetical's "one synchronous launcher
+  call per scenario ... 14-15 GB available" described only the first
+  walks: after the round-1 fixes each scenario walked a second time
+  (the final bytes' proof, PASS exit 0), the re-runs' memory
+  receipts 15-17 GB. The parenthetical now states both walks and
+  both figures; the verdicts and artifact claims were unaffected.
+
+The review phase ends here: two rounds on two different models, both
+ACCEPT WITH FIXES, every finding taken.

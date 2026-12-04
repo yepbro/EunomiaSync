@@ -1748,6 +1748,10 @@ block) and r1's the edited variant text (§9.2). The confirmed
 deletion returned the active main (the pair read back the Main variant
 with `custom_text` NULL) and the closing sync wrote the variant text
 back into r2's file. Nothing of S5's checklist remains pending.
+Filler-free re-run (2026-12-04, D-494): the scenario passed over its
+T-541 filler-free world on the launcher's real exit 0 — the walk now
+opens with the lesson-8 focus step before its first frame read (the
+T-554 local form, D-490's reading 4).
 
 **Prepare.** One instruction, two projects, both assigned (Main); one
 sync done (a clean baseline) — or fold the file half into S7.
@@ -1923,6 +1927,12 @@ second launch the one-session smoke form cannot stage — the same
 class as the D-472 deviations) and the Cancel-control walk above (the
 control is landed; the Activity-window bracket observation wants the
 next real-IPC session).
+Filler-free re-run (2026-12-04, D-494): the scenario passed over its
+T-541 filler-free world on the launcher's real exit 0 (the k-of-N
+region read "[0 of 4]" live mid-run, the §9.4 cancel arm fired on the
+window close) — the walk now opens with the lesson-8 focus step
+before its first frame read (the T-554 local form, D-490's reading
+4).
 
 The manual check the Cancel control makes exercisable
 (T-337/D-234; the control landed with T-552/D-488 — the check is
@@ -2257,6 +2267,11 @@ copy per project in the BKP-001 name shape. Still pending: the
 summary window's no-write line on a COLD start (the entry's bullet
 below names it; a second launch the one-session smoke form cannot
 stage — the same class as S7's §9.4 confirm arm).
+Filler-free re-run (2026-12-04, D-494): the scenario passed over its
+T-541 filler-free world on the launcher's real exit 0 (the abort, the
+alert's BKP-005 fields, the sweep and the re-sync green in sequence)
+— the walk now opens with the lesson-8 focus step before its first
+frame read (the T-554 local form, D-490's reading 4).
 
 **Prepare.** Three scheme-A projects sharing one assigned instruction.
 Sync once — it creates the target files, and phase 2 backs up existing

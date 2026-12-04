@@ -172,7 +172,40 @@ CREATION_MARKER='<!-- Created by EunomiaSync'
 
 sleep 2
 
-echo "[s7] step 0: the initial frame + the served tree"
+echo "[s7] step 0: the lesson-8 focus step, then the initial frame + the served tree"
+# Lesson 8 (D-475): the grid body sometimes paints NOTHING until the
+# first a11y-focus interaction — non-blank is not "rendered" — and
+# this scenario's first frame read (the shot below) ran before any
+# a11y call before this step existed (the fork's first arm), so the
+# grid's focus STEP is inserted before that read, in the T-541-proven
+# form (D-479), local like S9's (the T-554 precedent, D-490): the
+# a11y focus call on the grid's own aria label. On this bridge the ATK
+# grab_focus answer for the grid's node is False (observed in every
+# walk) — the focus itself does not land, and the outcome the step is
+# used for is the PAINT: the walk's own OCR reads below (the k-of-N
+# band, the summary's rows, the stamp slot) read rendered surfaces,
+# and the frames are the visual evidence. The driver's own verdict
+# decides the step: NO MATCH (the label never appeared) and any
+# non-transient driver error fail loudly; rc 2 (found, the focus press
+# refused) and a bridge still transient after the a11y wrapper's
+# retries are tolerated.
+FOCUS_OUT="" FOCUS_RC=0
+FOCUS_OUT=$(a11y focus "Assignment matrix: instructions by project") || FOCUS_RC=$?
+echo "  [a11y] $FOCUS_OUT"
+if ((FOCUS_RC == 0)); then
+  :
+elif ((FOCUS_RC == 2)); then
+  echo "  [a11y] the focus press was refused (rc 2, tolerated; the paint shows in the frames below)"
+elif ((FOCUS_RC == 3)); then
+  echo "  [a11y] the focus step's bridge stayed transient (rc 3, tolerated; the paint shows in the frames below)"
+else
+  if grep -q "NO MATCH" <<<"$FOCUS_OUT"; then
+    echo "FAIL: the grid's label never appeared in the tree (the lesson-8 focus step)" >&2
+  else
+    echo "FAIL: the focus step's driver failed (rc $FOCUS_RC): $FOCUS_OUT" >&2
+  fi
+  exit 1
+fi
 shot 01-initial
 a11y_dump >"$SMOKE_SHOTS/01-tree.txt"
 
