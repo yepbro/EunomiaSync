@@ -79846,6 +79846,221 @@ record/evidence-traceability, TAKEN in the amended commit:
 The review phase ends here: two rounds on two different models, both
 ACCEPT WITH FIXES, every finding taken, none rejected.
 
+### D-499 — T-568: the focus-step uniformity completes — s3b, s4-s6 and s6-fault each read their first frame before any a11y call and gain the lesson-8 focus step in the T-554 local form, and the step's NO MATCH branch is mutation-proven to discriminate against the tolerated arms — 2026-12-04
+
+**Problem:** lesson 8's focus step (D-475's lesson 8, the local form
+D-490) sat in 4 of the six registered real-IPC scenarios (s9 —
+T-554/D-490; s5/s7/s10 — T-560/D-494), while the two remaining
+registered scenarios s3b and s4-s6 — and the separate S6 fault-arm
+script smoke-s6-fault.sh (the seventh script, outside the
+six-scenario registry: README.md:109-110 lists the six, README.md:77
+names s6-fault "S6's fault arm") — still opened
+their run parts with a bare first frame read. The triage follow-up
+folded
+into this task's brief (the D-494 test-audit note) held one more
+obligation: the focus step's NO MATCH branch had never been
+mutation-exercised — it must discriminate (fail loudly), not silently
+tolerate any rc like the tolerated arms do.
+
+**Sources:** D-494 (DECISIONS.md:79291-79430 — the fork, the local
+form, the verdict semantics), D-490 (:78514-78755 — the form's
+original review and verdict semantics), D-475 (:75489-75729 — lesson
+8), `scripts/real-ipc/{smoke-s3b.sh,smoke-s4-s6.sh,smoke-s6-fault.sh}`
+(the pre-change order), `scripts/real-ipc/a11y-drive.py:346-358` (the
+focus command's OWN verdicts: found-and-grabbed 0, found-refused 2,
+NO MATCH 1 — its loop catches the transient and answers NO MATCH;
+rc 3 is the driver's top-level transient exit, main's handler at
+a11y-drive.py:278-280 with the TRANSIENT constant at :32, so it never
+fires for the focus call — the scenario's rc-3 tolerated arm stays
+the accepted D-490/D-494 form's belt, a dead branch for this call
+today) and `scripts/real-ipc/drivers.sh:26-36` (the a11y
+wrapper's three transient retries), the run logs at
+`target/real-ipc-smoke/t568-run-s3b.log`, `t568-run-s4s6.log`,
+`t568-run-s6fault.log`, `t568-mutation-s3b-nomatch.log`,
+`t568-rerun-s3b.log`, `t568-rerun-s4s6.log`, `t568-rerun-s6fault.log`
+and the pre-mutation hashes
+`t568-final-sha256.txt` (gitignored with `target/`).
+
+**The fact-check (the card's fork, by the pre-change code order):**
+all three scenarios opened their run part with `sleep 2; shot
+01-initial` — smoke-s3b.sh:75-78, smoke-s4-s6.sh:100-103,
+smoke-s6-fault.sh:139-142 (the PRE-change files' numbers) — the FIRST
+frame read preceding ANY a11y call (each scenario's first a11y call
+is the tree dump right after the shot). None of the three starts
+with a drive, so the fork's "step not needed" arm (drive-first, non-
+toolbar-only frames) stays empty and all three land on the first arm:
+each gains the step. Post-change the order is sleep 2 → focus step →
+shot 01-initial → a11y_dump in all three.
+
+**The steps:** each scenario gains the focus step in the T-554 local
+form — the a11y focus call on the grid's own aria label ("Assignment
+matrix: instructions by project", src/locales/en/shell.json:35,
+pinned by src/components/matrix/MatrixGrid.spec.ts:596) inserted
+before the first frame read, with D-490's verdict semantics verbatim:
+NO MATCH (the label never appeared) and any non-transient driver
+error fail loudly; rc 2 (found, the focus press refused) and a bridge
+still transient after the a11y wrapper's retries are tolerated. The
+step stays LOCAL per D-490's reading 4 — no drivers.sh helper (the
+brief's out-of-scope note; the shared-helper card was declined by
+triage). The per-scenario comment names that scenario's paint
+evidence honestly: s3b has no band OCR (the frames are the visual
+evidence; the oracles the served tree, the database and the file
+log), s4-s6's frame grabs are its visual evidence (the dashed-border
+cell crop among them — created and reviewed, never machine-read; the
+oracles stay the served tree, the database and the written files),
+s6-fault's alert-band OCR reads anchor
+their liveness on the grid's own last row (the "Cont" fragment) and
+are themselves machine oracles (each an asserted fragment). The
+parallel T-551's zone (s7/s10) and the merged s5/s9 are untouched.
+
+**Runs (2026-12-04; one synchronous launcher call per walk, free -h
+before each — 10-19 GB available across the calls; the s3b walk
+cold-built this worktree's fresh target (410 crates, 9m34s), the
+s4-s6 walk recompiled eunomia-sync for its port (14.31s), the
+s6-fault/mutation/re-run build stages were no-ops
+(0.60s/1.57s/0.42s); every green walk ran over the final bytes —
+s3b walked again after the mutation's byte-identical restore, s4-s6
+walked again over the r1-amended comment bytes; the port-isolated
+launcher met no conflict with the parallel T-551 runs — each walk
+took its own free port, 1429-1430):**
+
+- **s3b** (`smoke-s3b.sh`) — PASS, exit 0 (t568-run-s3b.log): the
+  focus answer False (rc 2, the tolerated line), 01-initial 29,790
+  bytes and the grid band's OCR reads the rows (the paint held — not
+  the toolbar-only ~8 KB ghost); every assert green in sequence (the
+  rename/text/delete versions, the restore and its delete-row
+  version, the colliding restore refusal, LIB-026's no-change count).
+- **s4-s6** (`smoke-s4-s6.sh`) — PASS, exit 0 (t568-run-s4s6.log):
+  rc 2; 01-initial 40,771 bytes; 23 green asserts (S4a's stored Empty
+  pair — the DB read, the dashed-border cell crop being the walk's
+  frame evidence, never a machine oracle; S4b's heading-only file;
+  S6a's kept non-main pairs and
+  the one journal entry, S6b's untouched custom cell, S6c's two file
+  checks); re-run PASS exit 0 over the r1-amended comment bytes
+  (t568-rerun-s4s6.log, rc 2 again).
+- **s6-fault** (`smoke-s6-fault.sh`) — PASS, exit 0
+  (t568-run-s6fault.log): rc 2; 01-initial 37,980 bytes; 25 green
+  asserts (the refused bulk's rollback, the alert's full OCR set, the
+  journal/log cross-checks, the recovery's four pairs and the alert's
+  departure); re-run PASS exit 0 over the r2-amended comment bytes
+  (t568-rerun-s6fault.log, rc 2 again).
+
+Artifacts: `target/real-ipc-smoke/smoke-s{3b,4-s6,6-fault}/` (the
+shots, the tree dumps, the scratch worlds — gitignored with
+`target/`).
+
+**The NO MATCH mutation (the folded commitment, D-494's test-audit
+note):** s3b's focus label typo'd to "...by projecT" — a11y-drive.py's
+matches() is a case-sensitive substring walk (a11y-drive.py:150-157),
+so the fragment cannot match anything — and the
+scenario re-run: the driver printed NO MATCH, answered rc 1, and the
+branch failed LOUDLY at step 0 ("FAIL: the grid's label never
+appeared in the tree (the lesson-8 focus step)"), scenario FAIL,
+launcher call exit 1 (t568-mutation-s3b-nomatch.log), the walk dying
+BEFORE any frame grab. The branch therefore does not silently
+tolerate: only the press-refused rc 2 and the post-retry transient
+rc 3 tolerate (D-490's semantics), and a lost label — the failure
+mode a refactored aria label or a collapsed tree would produce —
+reddens the walk. The typo was then reverted and the file verified
+byte-identical (sha256 3a83b05309aa6f7a17e016c5552f6e254acb4c11ee2b6
+21d6bdeaf81ecc2c5c2, t568-final-sha256.txt), and s3b walked again
+over the restored bytes: PASS, exit 0, rc 2 again
+(t568-rerun-s3b.log) — the committed bytes re-proved.
+
+**Checks (exit codes):** `bash -n` on the three scenarios (0),
+`pnpm lint` 0, `pnpm format:check` 0. The diff touches only .sh and
+.md — no `.ts`/`.vue`, so the suites are NOT run in this task and
+that is stated, not implied (the T-538/D-472 precedent): no vitest,
+no playwright; no Rust touched, so no cargo run is due (the D-195
+rule gates it on Rust diffs).
+
+**Docs (rule 11):** manual-smoke's S3b, S4 and S6 entries gain the
+dated focus-step line in the labeled pass-line shape D-494's lines
+established, naming the walked scenarios; S3b's line also names the
+mutation's discrimination result. The falsifiability check: each
+green log carries the launcher's PASS sentinel (printed only on exit
+0, the RUN_STATUS gate, real-ipc-session.sh:317-326) while the
+numeric code lives in the call receipts; the mutation's red log
+carries "scenario FAIL (exit 1)" and the named NO MATCH FAIL — both
+grep-checked in the logs above.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t568-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+0×P2, 5×P3. The reviewer verified the T-554/D-490 form verbatim in
+all three scenarios, the pre-change fork order at HEAD^, the real
+exit receipts and the mutation's red log, the byte-identical restore,
+the zone discipline, and the docs' walked-scenarios-only naming; the
+test audit found no assert weakened (the only replaced lines the
+three step-0 echo lines). All five findings are record/comment
+accuracy, TAKEN in the amended commit (s4-s6 re-run green over the
+fixed bytes — PASS, exit 0, rc 2):
+
+- _P3-1 TAKEN_ — the Runs parenthetical claimed "the build stage a
+  no-op over the existing dev binary"; the kept logs show the s3b
+  walk cold-built this worktree's fresh target (410 crates, 9m34s)
+  and the s4-s6 walk recompiled eunomia-sync (14.31s), only the
+  s6-fault/mutation/re-run stages no-ops. The parenthetical now
+  states the actual per-walk build facts.
+- _P3-2 TAKEN_ — s4-s6's focus comment (and this entry's mirror)
+  overclaimed "the frame grabs are among this scenario's oracles ...
+  an unpainted grid reddens them downstream": the scenario never
+  asserts on a frame (the crop is created and reviewed, never
+  machine-read; the dialog is asserted from the tree dump). Reworded
+  to the s5-style honest form (frames = the walk's visual evidence;
+  oracles = tree/DB/files); the scenario re-run backs the amended
+  bytes.
+- _P3-3 TAKEN_ — the s4-s6 bullet counted "S4a's dashed-border empty
+  cell" among the 23 green asserts; the dashed border is the crop
+  evidence, S4a's assert is the stored-pair DB read. Reworded; the
+  crop named as evidence, not an oracle.
+- _P3-4 TAKEN_ — the Sources citation mislabeled "transient 3" as a
+  focus-command verdict: a11y-drive.py:346-358 answers only 0/2/1
+  (the focus loop catches the transient and prints NO MATCH); rc 3 is
+  main's top-level handler (:278-280, the constant at :32) and never
+  fires for the focus call. The citation now states this; the
+  scenario's rc-3 tolerated arm stays the accepted D-490/D-494 form's
+  belt. The inherited driver gap (a focus-call bridge that never
+  settles surfaces as NO MATCH/rc 1, not rc 3) is recorded as a
+  follow-up candidate for the owner, not a T-568 code fix.
+- _P3-5 TAKEN_ — the Problem sentence's "4 of the 6 ... while s3b,
+  s4-s6 and s6-fault" counted seven: README registers six scenarios
+  (README.md:108-109) with s6-fault listed separately as "S6's fault
+  arm" (README.md:77). The sentence now names s3b and s4-s6 as the
+  two remaining registered scenarios and s6-fault as the seventh,
+  fault-arm script.
+
+Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t568-r2.md` — its own audit section; the log's
+earlier Findings block is the embedded cat of the r1 report, not
+this round's): ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2, 2×P3. The
+reviewer verified all five r1 fixes landed (against the amended
+commit 63fa2e4), the pre-change fork order at HEAD^, the focus
+block's byte-identity with s5/s7/s10 (diff -q), the five green
+receipts' PASS sentinels and the mutation's red log, the artifact
+byte sizes and the s3b OCR read, the zone discipline, and the test
+audit (no assert deleted, skipped or loosened). Both findings,
+record/comment accuracy, TAKEN in the amended commit (s6-fault
+re-run green over the fixed bytes — PASS, exit 0, rc 2):
+
+- _P3-1 TAKEN_ — D-499's README citation was off by one, twice:
+  "README.md:108-109 lists the six" — line 108 is the prerequisites
+  tail, the six are listed at README.md:109-110. Both occurrences
+  (the Problem sentence and the r1 record's own citation) corrected
+  to README.md:109-110; the substantive seventh-script correction
+  from r1 intact.
+- _P3-2 TAKEN_ — s6-fault's focus comment omitted the scenario's own
+  alert-band OCR reads from its machine-oracle list ("the machine
+  oracles stay the served tree, the database, the journal and the
+  file log") while those reads are asserted fragments (the 25 green
+  asserts include "the alert's full OCR set"). Reworded: the
+  oracles here are tree/DB/journal/log AND the alert-band OCR reads
+  themselves (asserted fragments, the grid's row their liveness
+  anchor); the scenario re-run backs the amended bytes. D-499's
+  steps paragraph mirrors the corrected form.
+
+The review phase ends here: two rounds on two different models, both
+ACCEPT WITH FIXES, every finding taken.
+
 ### D-501 — T-570: `.gitignore`'s `.opencode/` rule is replaced by the slash-free `.opencode` so the orchestrator's worktree symlink stops appearing as `?? .opencode` — closes the t563-r1 finding-4 follow-up — 2026-12-04
 
 **Problem:** t563-r1 finding 4 (`opencode-go/deepseek-v4.1-flash`,
@@ -79913,3 +80128,4 @@ against the ephemeral /tmp path, the status snapshot time-anchored to
 the pre-commit moment. Second round NOT run — the single-round
 discipline is the explicit owner ruling in the T-570 brief, which
 overrides the house two-round cycle.
+=======

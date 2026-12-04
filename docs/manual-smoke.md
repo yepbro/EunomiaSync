@@ -1617,6 +1617,14 @@ the refusal step below.
   was recorded — the revisions count unchanged in the database. The
   entry's real-IPC halves are all observed; nothing remains pending
   for S3b.
+  Focus-step re-run (2026-12-04, D-499): the scenario passed on the
+  launcher's real exit 0 — the walk now opens with the lesson-8 focus
+  step before its first frame read (the T-554 local form, D-490's
+  reading 4), completing the uniformity (6/6 scenarios), and the
+  step's NO MATCH branch is mutation-proven to discriminate: with the
+  grid's aria label typo'd the walk reddens at step 0 (the named NO
+  MATCH FAIL, exit 1), then passed again over the byte-identical
+  restore.
 
 ### S4. Choosing a variant
 
@@ -1661,6 +1669,10 @@ heading surviving and NO text block under it ("## Style", the empty
 variant contributing nothing), while the control project's file
 carried its assignments — the database held the empty variant as the
 stored pair for r2. Nothing remains pending for S4.
+Focus-step re-run (2026-12-04, D-499): the scenario passed on the
+launcher's real exit 0 — the walk now opens with the lesson-8 focus
+step before its first frame read (the T-554 local form, D-490's
+reading 4), completing the uniformity (6/6 scenarios).
 
 **Prepare.** One instruction, two projects, assigned to both (Main).
 Add a second variant (a copy) and an empty one ("Add variant" →
@@ -1856,6 +1868,11 @@ chmod-u+w posture), the SAME bulk re-sent through the UI applied the
 whole set — four pairs, one journal entry, `changed: 4` — and the
 alert left with the next send's writeError clear (D-360's rule). S6's
 halves are all closed.
+Focus-step re-run (2026-12-04, D-499): both scenarios passed on the
+launcher's real exit 0 (`smoke-s4-s6.sh` and `smoke-s6-fault.sh`) —
+each walk now opens with the lesson-8 focus step before its first
+frame read (the T-554 local form, D-490's reading 4), completing the
+uniformity (6/6 scenarios).
 
 **Prepare.** Three projects: project 1 assigned (Main); project 2
 carrying a different variant of the same instruction (S4's setup
