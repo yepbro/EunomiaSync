@@ -75624,6 +75624,13 @@ machine's engine; the release platforms run their own smoke):**
    popup exposes its options as TABLE CELLS whose first a11y action
    is "expand or contract" (a press that does not commit) — the pick
    rides the keyboard (one Down, Return), the s4-s6 idiom.
+8. The grid body sometimes paints NOTHING until the first
+   a11y-focus interaction (toolbar-only ~8 KB frames that a
+   stability check alone cannot distinguish from a rendered one):
+   the drivers must focus a cell/row before reading the grid's
+   frames. The T-541 walk's proven form is a11y focus on the
+   grid's own label — it also pins the scroll at 0, the
+   before-frame's requirement.
 
 **Docs (rule 11):** S5/S7/S9/S10's entries name their observed halves
 (the pass paragraphs above) and what stays pending: S7's per-column
