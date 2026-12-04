@@ -33,3 +33,7 @@ To help us better understand the nature and scope of the possible issue, please 
 ## Disclosure Policy
 
 We ask that you give us a reasonable amount of time to address the issue before any public disclosure. We are committed to fixing confirmed vulnerabilities promptly and will announce security-relevant releases in the changelog.
+
+## Update Signing Keys
+
+Update artifacts are signed with a minisign keypair. The operational procedure for this key — generation, the CI secrets that carry the private key and its password, rotation, and backup — lives in [docs/release-keys.md](docs/release-keys.md).
