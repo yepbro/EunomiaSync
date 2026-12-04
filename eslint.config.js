@@ -185,10 +185,14 @@ export default tseslint.config(
     // via defineTemplateBodyVisitor), so the gate covers <script>
     // blocks only — a template-position discard stays a review
     // finding, and the line-shaped census oracle still sees template
-    // text. No spec pins THIS gate's config block (the repo's only
-    // eslint-config spec is src/i18n/no-raw-ui-text.spec.ts, pinning
-    // the eunomia/no-raw-ui-text wiring) — the gate's oracle is the
-    // recorded mutation probe (D-450's posture).
+    // text. This gate's config block itself is pinned now:
+    // src/eslint-config.spec.ts asserts the block's name property line
+    // and its scope (files 'src/**/*.vue', ignores 'src/dev/**' —
+    // membership: patterns may join freely). It is one of the repo's
+    // two eslint-config specs — the other,
+    // src/i18n/no-raw-ui-text.spec.ts, pins the eunomia/no-raw-ui-text
+    // wiring. The gate's rule SHAPE — the selectors — keeps its
+    // recorded mutation probe as its oracle (D-450's posture).
     name: 'eunomia/vue-void-discard',
     files: ['src/**/*.vue'],
     ignores: ['src/dev/**'],

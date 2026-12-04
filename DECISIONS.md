@@ -75250,6 +75250,104 @@ scripts/real-ipc/{drivers.sh,seed.sh,a11y-drive.py,smoke-s3b.sh,
 smoke-s4-s6.sh}. The session artifacts (frames, dumps, databases) live
 under `target/real-ipc-smoke/` — gitignored with `target/`.
 
+### D-473 — T-543: the vue-void-discard gate gets a fs-oracle pin — the spec reads the block's name and scope arrays from the config source, and the D-469 rule-11 fork (the stale "only eslint-config spec" parenthetical) closes in the same diff — 2026-12-03
+
+**The card.** D-469's recorded fork, now with its task: the
+`eunomia/vue-void-discard` block (T-514/D-464, eslint.config.js) had
+no spec pin — weakening its name or scope was caught only by the
+review mutation probe (D-450/D-464 posture) — and the block's comment
+carried two rule-11 claims in one paragraph: the stale "the repo's
+only eslint-config spec is src/i18n/no-raw-ui-text.spec.ts" (false
+since the T-526 pin landed) and "No spec pins THIS gate's config
+block" (made false by this very pin). One diff fixes both: the pin
+and the true-up land together, so neither stale claim survives the
+change that invalidates it.
+
+**The pin.** `src/eslint-config.spec.ts` gains a second describe
+under the D-469 fs idiom (node:fs bytes, the variable-indirected
+`new URL` — no bundler-transformed import, no copy of the config in
+the spec). It asserts the two structural facts the card assigns it:
+(a) a line-start property line `name: 'eunomia/vue-void-discard'`
+exists (the T-526 P3-1 anchor: m-flag line start — a commented-out
+line cannot match, `//` is a non-whitespace barrier), and (b) the
+block's scope still names BOTH ruled spellings — `files`
+'src/**/\*.vue' and `ignores` 'src/dev/**' — membership, not equality:
+patterns may join either array freely; removing or replacing either
+literal reddens. The scope parser reads the arrays from the slice
+that starts at the name line and is bounded at THIS block's own
+closing brace (the first two-space-indented `}` line — where
+flat-config block elements of the top-level array close): no later
+block's arrays can answer for this one, and a `//`-commented-out
+array line cannot shadow a live one (the `//` barrier before the
+line-start-anchored key; an absent array throws with the block and
+key named). Known limit, recorded: a `/* … */`-commented array line
+is textually identical to the live one and stays outside this pin's
+reach — the shape/rot territory of the mutation probe (D-450's
+posture). The
+gate's rule SHAPE — the selectors — stays out of scope: the recorded
+mutation probe remains its oracle (D-450's posture, T-510/T-514); the
+no-raw-ui-text block is untouched.
+
+**The comment true-up (rule 11).** The block comment now states both
+live facts: the repo has TWO eslint-config specs (this pin is one of
+them; the other, src/i18n/no-raw-ui-text.spec.ts, pins the
+eunomia/no-raw-ui-text wiring), and THIS gate's name+scope IS
+spec-pinned while the rule shape keeps the mutation probe as its
+oracle (D-450's posture). Grep oracles: "the repo's only" and "No
+spec pins THIS gate's config block" no longer occur in
+eslint.config.js.
+
+**Mutations (rule 4), each restored byte-identical
+(`git diff --quiet` exit 0).** (a) deleting the block's `name:` line
+→ the name test red (vitest exit 1; the scope helper anchors on the
+same line, so its explicit error reddens the scope test too);
+(b) narrowing files (`'src/**/*.vue'` → `'src/dev/**/*.vue'`) → the
+membership test red (exit 1); widening ignores (`'src/dev/**'` →
+`'src/**'`) → the membership test red (exit 1) — both spellings of
+the card's (b).
+
+**Checks (exit codes).** `pnpm lint` 0, `pnpm format:check` 0,
+`pnpm typecheck` 0, `pnpm test` 0 (103 files, 2876 passed; the pin
+adds 2 tests to src/eslint-config.spec.ts — 2 → 4 — the file count
+unchanged). .js/.ts touched — the full discipline; the md waiver does
+not apply.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, CHANGES REQUIRED —
+0×P0, 0×P1, 1×P2, 1×P3; report `.opencode/reviews/t543-r1.md`). The
+reviewer reproduced the recorded mutations end-to-end on the tracked
+config (each `git checkout`-restored, byte-identical confirmed),
+proved the membership semantics live (addition of a pattern → green,
+array reordering → green), re-ran the full chain green (103 files /
+2876 tests, matching this record), verified the diff is
+additions-only on the spec (the T-526 pin untouched) and the config
+comment-only, and confirmed the grep oracles. Dispositions, folded
+into this amend:
+
+- P2 TAKEN — the slice's next-`name:` bound did NOT isolate the
+  block: the i18n block declares `files: ['**/*.vue']` BEFORE its own
+  `name:` line (eslint.config.js:222-223), so a lost `files:` line of
+  the vue-void-discard block was answered by the foreign array — the
+  test reddens, but for the wrong reason (a misleading "lost"
+  message), and the documented isolation claim was false in both the
+  spec comment and this record; a future block with `files` before
+  `name` carrying the pinned literal would have made the loss a false
+  green. Fixed: the slice is bounded at the block's own closing brace
+  (the first two-space-indented `}` line); the leak probe (deleting
+  the `files:` line) now throws with the block and key named; both
+  corrected claims are now implemented behavior.
+- P3 TAKEN — the line-start anchor defeats only `//` shadows; a
+  `/* … */`-commented array line is textually identical to the live
+  one (a textual match cannot distinguish them without a lexer), so
+  that shadow shape stays outside the pin's reach. Closed as a
+  recorded limit in the spec comment and this record — the shape/rot
+  territory of the mutation probe (D-450's posture), the same
+  posture the card assigns the rule shape.
+
+The amended tree re-ran the full chain green (exit 0 each) and the
+mutation battery re-verified: (a) name-line deletion, (b) files
+narrowing, ignores widening — red; the leak probe (files line
+deleted) — red via the explicit throw; pattern addition — green.
+
 ### D-474 — T-528: the ExcludedPathsDialog spec's date pin becomes the formatter-answer oracle — the two ASCII-regex asserts over the "Added <date>" stamp were the only locale-fragile members of the file's 90; the other 88 are static by construction — 2026-12-03
 
 The card: the dialog spec (T-167's pin file) carried form-level

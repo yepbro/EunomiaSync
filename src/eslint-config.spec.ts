@@ -25,6 +25,18 @@
 // Placement at the src root is D-367's ruling: no src/ subdirectory owns
 // the repo-root config, and vitest collects only src/**/*.spec.ts.
 //
+// The file's second pin (T-543) covers the D-464 gate's config block:
+// `eunomia/vue-void-discard` (the .vue fire-and-forget gate, T-514)
+// had no spec pin either — weakening its name or scope was caught only
+// by review. The pin asserts the block's structural facts: the name
+// property line exists, and the scope still names BOTH ruled
+// spellings — `files` 'src/**/*.vue' (the production .vue gate) and
+// `ignores` 'src/dev/**' (the DEV-gated showcase exclusion,
+// D-435's recorded exclusion). Membership, not equality: patterns may
+// join either array freely. The gate's rule SHAPE — the selectors —
+// stays out of scope: the recorded mutation probe remains its oracle
+// (D-450's posture, T-510/T-514).
+//
 // @ts-expect-error node builtins are not part of the src tsconfig
 // project (it declares no node types; adding them is a tsconfig change
 // outside this task's file scope). At runtime vitest runs in Node, so
@@ -63,6 +75,56 @@ const readTestOnlyModules = (source: string): string[] => {
   return [...declaration[1].matchAll(/'([^']+)'/g)].map((quoted) => quoted[1])
 }
 
+const VOID_DISCARD_BLOCK_NAME = 'eunomia/vue-void-discard'
+
+// The spec literals of the vue-void-discard scope pin — the D-464
+// ruling's scope spellings. New patterns may join either array freely:
+// the pin demands membership, not equality.
+const VOID_DISCARD_SCOPE: Record<'files' | 'ignores', string[]> = {
+  files: ['src/**/*.vue'],
+  ignores: ['src/dev/**'],
+}
+
+/** Extracts the block's files/ignores entries, or throws naming the loss. */
+const readBlockScope = (
+  source: string,
+  blockName: string,
+): { files: string[]; ignores: string[] } => {
+  const nameLine = source.match(new RegExp(`^\\s*name: '${blockName}',?$`, 'm'))
+  if (nameLine === null) {
+    throw new Error(
+      `eslint.config.js carries no \`name: '${blockName}'\` property line — the pin has nothing to read`,
+    )
+  }
+  const afterName = source.slice((nameLine.index ?? 0) + nameLine[0].length)
+  // The slice is bounded at THIS block's closing brace — the first
+  // two-space-indented `}` line, where flat-config block elements of
+  // the top-level array close. A next-`name:` bound would NOT isolate
+  // the block: the i18n block below declares its `files: ['**/*.vue']`
+  // BEFORE its own `name:` line, so that foreign array falls inside a
+  // name-bounded slice and answers for a lost `files:` line (the
+  // review round reproduced the leak). Anchored to line starts (the
+  // T-526 review P3-1 lesson): a `//`-commented-out array line cannot
+  // shadow the live one — `//` is a non-whitespace barrier before the
+  // anchored `files:`/`ignores:`. Known limit: a `/* … */`-commented
+  // array line is textually identical to the live one and stays
+  // outside this pin's reach — the shape/rot territory of the
+  // mutation probe (D-450's posture).
+  const blockEnd = afterName.match(/^ {2}\},?$/m)
+  const block =
+    blockEnd === null ? afterName : afterName.slice(0, blockEnd.index ?? afterName.length)
+  const readArray = (key: 'files' | 'ignores'): string[] => {
+    const array = block.match(new RegExp(`^\\s*${key}: \\[([^\\]]*)\\]`, 'm'))
+    if (array === null) {
+      throw new Error(
+        `the ${blockName} block carries no line-start \`${key}: [...]\` array — the pin has nothing to read`,
+      )
+    }
+    return [...array[1].matchAll(/'([^']+)'/g)].map((quoted) => quoted[1])
+  }
+  return { files: readArray('files'), ignores: readArray('ignores') }
+}
+
 const configSource = readSource('../eslint.config.js')
 
 describe(`the TEST-ONLY gate pin: eslint.config.js ${GATE_BLOCK_NAME} (T-526)`, () => {
@@ -79,6 +141,26 @@ describe(`the TEST-ONLY gate pin: eslint.config.js ${GATE_BLOCK_NAME} (T-526)`, 
     const modules = readTestOnlyModules(configSource)
     for (const moduleName of RULED_TEST_ONLY_MODULES) {
       expect(modules, `the gate's list lost '${moduleName}'`).toContain(moduleName)
+    }
+  })
+})
+
+describe(`the vue-void-discard gate pin: eslint.config.js ${VOID_DISCARD_BLOCK_NAME} (T-543)`, () => {
+  it('the config still declares the vue-void-discard block', () => {
+    // Matched as a property line, not any stray mention — the same
+    // structural idiom as the TEST-ONLY pin above.
+    expect(configSource).toMatch(new RegExp(`^\\s*name: '${VOID_DISCARD_BLOCK_NAME}',?$`, 'm'))
+  })
+
+  it("the block's scope still names the production .vue gate and the dev-tree exclusion", () => {
+    const scope = readBlockScope(configSource, VOID_DISCARD_BLOCK_NAME)
+    for (const key of ['files', 'ignores'] as const) {
+      for (const pattern of VOID_DISCARD_SCOPE[key]) {
+        expect(
+          scope[key],
+          `the ${VOID_DISCARD_BLOCK_NAME} block's ${key} lost '${pattern}'`,
+        ).toContain(pattern)
+      }
     }
   })
 })
