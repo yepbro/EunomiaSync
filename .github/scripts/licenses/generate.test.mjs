@@ -165,12 +165,13 @@ test('parseDenyTomlAllow: refuse the shapes it cannot read (fail closed)', () =>
 test('parseDenyTomlAllow: the REAL deny.toml parses, and the npm allow-list stays its superset', () => {
   const denyAllow = parseDenyTomlAllow(realDenyToml)
   // deny.toml's entries read from the file itself (the parser's word is
-  // not taken for them): eleven ids, WITH form included.
+  // not taken for them): twelve ids, WITH form included.
   assert.deepEqual([...denyAllow].sort(), [
     'Apache-2.0',
     'Apache-2.0 WITH LLVM-exception',
     'BSD-2-Clause',
     'BSD-3-Clause',
+    'BSL-1.0',
     'CC0-1.0',
     'CDLA-Permissive-2.0',
     'ISC',
