@@ -79474,3 +79474,120 @@ nowhere in D-487, whose block carries the law under its open flag
 (its own lone "confirmed" token is the round-1 counter-bug
 replication, not a ruling); `git diff` names exactly one file with
 one appended hunk, D-487's bytes untouched.
+
+### D-497 — T-565: SECURITY.md's pointer at the release-keys runbook is pinned — the t558-r1 P3 closes as an extraction-plus-existence test in the T-229 guard — 2026-12-04
+
+Problem: the t558 review round 1 (P3, hardening) flagged that
+SECURITY.md:39's markdown link to docs/release-keys.md is the only
+markdown link to the runbook from a doc no test reads — the T-229
+guard (src/release-key-pins.spec.ts) cross-checks the runbook's
+`Key id:` line, not the pointer — so a runbook rename would strand
+the pointer silently.
+
+Solution: a fourth pin in the same guard, in the neighbors' idiom —
+the variable-URL `readSource`, a shape-anchored regex, a loud throw
+when the anchor is lost, a message-carrying expect. The pin reads
+SECURITY.md, extracts the target of the first markdown link whose
+target names the runbook
+(`/\[[^\]]+\]\(([^()\s#]*release-keys\.md)(?:#[^)\s]*)?(?:\s+"[^"]*")?\)/`;
+the link text is deliberately not assumed, and a `#fragment` or a
+quoted title after the path is tolerated and stripped — the path is
+what gets checked) and asserts the target exists as a
+repo-root-relative path (`existsSync` through the `moduleUrl`
+indirection — the interpolated URL form cannot trip vite's literal
+asset rewrite). The anchor ends on the runbook's basename, the
+`Key id:` line-anchor precedent: a rename that changes the basename
+must update the link and the pin together (the suite reddens until
+it does), while a relocation that keeps the basename is followed
+automatically.
+
+Mutation-verified on both prongs (rule 4): renaming
+docs/release-keys.md reddens the existence assert (the message names
+both ends of the pointer), and breaking the link target inside
+SECURITY.md fires the anchor-loss throw; both mutations were
+restored byte-for-byte (sha256 + `cmp` against the HEAD blob).
+
+Stated limits (rule 6): the pin resolves the first link whose target
+names the runbook and does not crawl SECURITY.md's other links — the
+mailto: pointer is out of the anchor's reach by construction; an
+external-URL rewrite of the pointer still matches the anchor but
+fails the existence check — `existsSync` answers false because no
+such local path exists — so the pin reddens on any target that does
+not resolve to an existing path; it is a filesystem-existence guard,
+not a repo-membership check (a `../` traversal naming an existing
+file outside the repository stays green — membership would be a
+different pin, and the task asked an existence assertion), and not a
+web-link checker; a general link checker is a different, wider tool
+and out of this card's scope.
+
+Round-1 review addendum (opencode-go/deepseek-v4.1-flash,
+2026-12-04; report `.opencode/reviews/t565-r1.md`): APPROVE — 0×P0,
+0×P1, 1×P2, 5×P3 (+1 optional). The reviewer re-verified the diff
+scope (exactly the two files), the pin's live behavior in an
+isolated tree copy (green baseline; the runbook rename → false on
+the existence assert; the broken link target → the anchor-loss
+throw; restore → green with an identical sha256), the idiom
+conformance, the Windows-safe URL base, and the test audit (the
+three neighboring tests touched only by the header comment and the
+import line). Findings — all TAKEN in the amended commit except the
+one noted decline:
+
+- P2 TAKEN — the anchor rejected two legitimate markdown link forms
+  (a `#fragment`, a quoted title) as anchor-loss false reds; the
+  anchor now tolerates and strips both — specifically `#fragment`s
+  and double-quoted titles; other title/query spellings (single-
+  quoted, parenthesized, query strings) still fire the anchor-loss
+  throw, which is the shape pin working as intended. The fragment
+  form was probed stay-green against the mutated SECURITY.md,
+  restored byte-for-byte.
+- P3 TAKEN — the test comment's "stats" reworded to plain "checks".
+- P3 TAKEN — the entry's external-URL mechanism corrected (above):
+  the anchor still matches a URL target; the existence check is
+  what reddens.
+- P3 TAKEN — "the only reference" narrowed to "the only markdown
+  link" (ARCHITECTURE.md carries a code-span mention no test reads
+  either; the link-vs-code-span distinction is the point).
+- P3 TAKEN — the "must update the link and the pin together" claim
+  qualified to a basename-changing rename; a basename-preserving
+  relocation is followed automatically.
+- P3 TAKEN — the test comment now names the first-match semantics
+  ("the first such link in SECURITY.md") instead of implying
+  section scoping.
+- P3 (optional) DECLINED, documented acceptance — `existsSync` is
+  true for a directory: a tracked-tree directory named
+  docs/release-keys.md is not a realistic shape (the neighboring
+  pins read tracked paths with `readFileSync` and break on it
+  first); `statSync().isFile()` would complicate the neighbor idiom
+  for a contrived case.
+
+Round-2 review addendum (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t565-r2.md`): APPROVE — 0×P0, 0×P1, 0×P2, 2×P3,
+both documentation-precision, both TAKEN in this entry-only
+touch-up (the reviewer's recommendation: merge — no code change
+required). The reviewer re-verified every round-1 fix against the
+code, the idiom and prettier cleanliness, the diff scope, the test
+audit (no assertion of the neighboring tests touched), the mutation
+liveness on both red prongs, and judged the declined optional
+finding reasonable (do not escalate). The findings:
+
+- P3 TAKEN — "reddens on anything else" overclaimed: a `../`
+  traversal naming an existing file outside the repository stays
+  green, since the check is filesystem existence, not repo
+  membership; the stated limits now claim exactly that, and the
+  external-URL mechanism is restated precisely (the `file:` URL
+  fails existence because no such local path exists). A membership
+  check beside `existsSync` was offered and not taken: the task
+  asked an existence assertion and the shape is contrived — the
+  limit is stated instead of the capability asserted.
+- P3 TAKEN — "the single remaining trigger" overclaimed: the
+  anchor's tolerance covers `#fragment` and double-quoted-title
+  forms specifically; single-quoted or parenthesized titles and
+  query-string targets still fire the anchor-loss throw. The
+  round-1 bullet above now says so; widening the anchor further was
+  declined — the anchor is a deliberate shape pin (the `Key id:`
+  line precedent), and every unrecognized spelling still reddens,
+  which is the pin's job.
+
+The review phase ends here: two rounds on two different models,
+both APPROVE, every finding taken or explicitly declined with its
+reason on the record.

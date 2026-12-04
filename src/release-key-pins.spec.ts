@@ -5,7 +5,11 @@
 // the rotation runbook (docs/release-keys.md) get shape and
 // truthfulness pins. The acceptance criterion the card names — "the
 // key is not in the repository; the rotation procedure is described" —
-// is exactly what these three tests watch.
+// is exactly what these four tests watch. The fourth pin (T-565,
+// closing the t558-r1 follow-up) guards the pointer itself: no other
+// test reads SECURITY.md, so its "Update Signing Keys" link to the
+// runbook could be stranded by a runbook rename silently — the pin
+// extracts the markdown link's target and asserts that file exists.
 //
 // The scan's oracle is the key MATERIAL's format, not any value this
 // repository happens to carry: a Tauri CLI private key is a
@@ -28,7 +32,8 @@
 // appended wrapped-secret base64 line each redden the scan by name;
 // garbage and empty values in `plugins.updater.pubkey` redden the
 // shape pin; a stale key id in docs/release-keys.md reddens the
-// cross-check.
+// cross-check; a renamed docs/release-keys.md reddens the pointer pin
+// (T-565).
 //
 // Stated limits (rule 6's honesty): a secret pasted WITHOUT its header
 // line, or base64 wrapped mid-prose rather than on its own line, is
@@ -60,7 +65,7 @@
 // project (the version-pin.spec.ts house pattern): once node types are
 // added this directive becomes unused and typecheck FAILS until it is
 // deleted (the cue to remove it).
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 // @ts-expect-error same house pattern, same removal cue.
 import { fileURLToPath } from 'node:url'
 // @ts-expect-error same house pattern, same removal cue.
@@ -239,5 +244,35 @@ describe('the release-key pins (T-229, SEC-011, D-484)', () => {
       docId,
       `docs/release-keys.md names key id ${docId} but the config carries ${pubkey.keyId} — a rotation must update the config AND the runbook together (see its rotation section)`,
     ).toBe(pubkey.keyId)
+  })
+
+  it("SECURITY.md's pointer at docs/release-keys.md targets an existing file", () => {
+    // The pointer pin (T-565, closing the t558-r1 follow-up): the
+    // markdown link to the runbook is the only such link in a doc no
+    // other test reads, so a runbook rename could strand it silently.
+    // The anchor is the link FORM whose target names the runbook —
+    // the extracted value is whatever the pointer actually says (the
+    // link text is not assumed; a #fragment or a quoted title after
+    // the path is tolerated and stripped — the path is what gets
+    // checked), and the assertion checks the existence of that
+    // repo-root-relative path, the root a root-level SECURITY.md's
+    // relative links render against. The match is the first such
+    // link in SECURITY.md, and the anchor ends on the runbook's
+    // basename, neighbor-pin style: a rename that changes the
+    // basename must update this link AND this pin together, while a
+    // relocation that keeps the basename is followed automatically.
+    const security = readSource('../SECURITY.md')
+    const target = /\[[^\]]+\]\(([^()\s#]*release-keys\.md)(?:#[^)\s]*)?(?:\s+"[^"]*")?\)/.exec(
+      security,
+    )?.[1]
+    if (target === undefined) {
+      throw new Error(
+        'SECURITY.md lost its markdown link to docs/release-keys.md — the pointer pin has no target to resolve',
+      )
+    }
+    expect(
+      existsSync(new URL(`../${target}`, moduleUrl)),
+      `SECURITY.md's link targets "${target}", which does not exist in the repository — a runbook rename must update the pointer (docs/release-keys.md is the pinned target)`,
+    ).toBe(true)
   })
 })
