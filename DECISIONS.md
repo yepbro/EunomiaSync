@@ -79427,3 +79427,50 @@ and the checks re-run. The one finding, TAKEN in the amended commit:
 
 The review phase ends here: two rounds on two different models, both
 ACCEPT WITH FIXES, every finding taken.
+
+### D-496 — T-564: the owner confirms the benchmark's 2D-uniform pair law — D-487's overrulable benchmark-shape flag closes as ruled-confirmed, the per-row sr-only summary candidate is declined, and the chip window's a11y trade-off stays recorded in D-487 unchanged — 2026-12-04
+
+**The card.** D-487 (T-557) changed the fixture generator's
+assignment pair law to 2D-uniform — the columns cycle every
+P-block, the instruction jumps by 31, coprime with each profile's
+active-instruction count — under the banner "THE BENCHMARK-SHAPE
+DECISION (overrulable, flagged for the owner)": the law was the
+card's own test-infrastructure decision, and its follow-up (2) held
+the confirmation slot open ("The benchmark-shape ruling
+confirmation"). The owner confirmed the 2D-uniform form on
+2026-12-04 — the triage ruling on the DRAFT follow-up card, this
+task's own. This entry is that ruling's record; D-487 is historical
+and stands byte-unchanged — the ruling resolves it by reference.
+
+**The ruling.** The 2D-uniform benchmark form is confirmed: set L
+(§12.2's count-defined world) keeps the pair law D-487 landed, the
+concentrated spread it replaced is not restored, and no §12.2
+amendment is due — follow-up (2)'s alternative (an owner amendment
+of the rest-position semantics to admit a concentrated benchmark)
+lapses with the confirmation. The ruling is record-only: the
+generator's landed law, spec.md, the cell seam and the gate form
+are untouched — the hard-vs-soft gate question stays D-487
+follow-up (4)'s open owner item, unaffected.
+
+**The sr-only candidate, declined.** D-487's round-1 record folded
+one owner question into the same ruling slot: "if the owner wants
+AT completeness, ONE sr-only summary node per row (one element, not
+a "+N" marker) is the candidate shape". Considered and NOT chosen:
+the chip window's accessibility trade-off — the accessibility tree
+exposes the windowed prefix per row where the old markup carried
+every assigned project name as sr text — remains exactly as
+recorded in D-487, without a summary node. Re-opening AT
+completeness later is a new card, not a pending half of this
+ruling.
+
+**Checks (exit codes).** `pnpm format:check` exits 0. Suites are
+NOT run — stated explicitly per the md-only exemption (owner
+ruling, 2026-11-22): the diff is this entry appended to
+DECISIONS.md and nothing else (no `.ts`/`.vue`/`.rs`), so no
+vitest, no playwright, no cargo run. The falsifiability oracle: the
+discriminating literal "confirmed the 2D-uniform form" — both
+tokens of the brief's grep pair — appears in this new entry and
+nowhere in D-487, whose block carries the law under its open flag
+(its own lone "confirmed" token is the round-1 counter-bug
+replication, not a ruling); `git diff` names exactly one file with
+one appended hunk, D-487's bytes untouched.
