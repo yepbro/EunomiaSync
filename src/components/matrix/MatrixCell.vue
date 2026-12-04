@@ -158,7 +158,19 @@ const props = withDefaults(
      */
     readonly gridFocus?: boolean
   }>(),
-  { gridFocus: undefined },
+  // The optional facts' explicit zero defaults: for these props the
+  // absent value is `undefined` and the explicit entry keeps it so —
+  // on a Boolean prop it is the declared default that keeps absence
+  // as absence (an undeclared absent Boolean casts to `false`; the
+  // gridFocus case, spec-pinned) — so these entries change no
+  // behavior; they state the optionality as deliberate (each prop's
+  // JSDoc, or the props block header, carries its posture).
+  {
+    instructionId: undefined,
+    projectId: undefined,
+    gridColumn: undefined,
+    gridFocus: undefined,
+  },
 )
 
 const { t } = useI18n()

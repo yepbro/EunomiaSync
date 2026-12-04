@@ -75480,3 +75480,136 @@ amend:
 The amend is record-only over the fully checked tree (no executable
 line changed — the D-455 md-mode discipline): `pnpm format:check`
 exit 0 and the pinned spec re-ran green on the amended tree.
+
+### D-476 — T-546: MatrixCell's three optional props declare the runtime's own zero default — the D-343 residual warning trio closes in the declaration, not in a disable comment — 2026-12-04
+
+(The reading fork recorded before the edit, rule 1: the card posed
+two silencings for the three `vue/require-default-prop` warnings on
+`instructionId` (:141), `projectId` (:142) and `gridColumn` (:150) —
+(i) explicit `undefined` entries in the existing `withDefaults`
+object, (ii) per-line `eslint-disable-next-line` comments with a
+justification. Behavior is identical in both — the point is the
+mechanics a reader sees.)
+
+**Chosen reading: (i), the explicit zero defaults.** Reasons, against
+the card's honesty criterion ("a visible reader can tell what is
+silenced and why, without a structural wrapper for the linter's
+sake"):
+
+1. **The file already answered this question once.** `gridFocus`
+   (T-175) rides the same optional-facts posture and carries exactly
+   `{ gridFocus: undefined }` in the same `withDefaults` object — the
+   rule's warning never fired for it. Adding the three siblings to
+   that object keeps ONE mechanism for the declaration's optional
+   facts; per-line disables would put two silencings side by side in
+   one props block (gridFocus by default, the trio by comment).
+2. **The rule's intent is satisfied, not bypassed.**
+   `vue/require-default-prop` asks the declaration to state an
+   optional prop's default; for THESE props the absent value IS
+   `undefined`, and the explicit entry declares it (on a Boolean prop
+   it is the declared default that keeps absence as absence — an
+   undeclared absent Boolean casts to `false`, the `gridFocus` case
+   the spec pins at MatrixCell.spec.ts's bare-mount description) — a
+   disable suppresses the question instead.
+3. **No structural wrapper, no behavior.** `withDefaults` already
+   exists on this props block; filling it adds no wrapping, no
+   required flag, no type change — the four optional facts stay
+   optional (`required: true` is forbidden by the card: bare mounts
+   are legitimate — the T-172 battery, the DEV showcase
+   MatrixCellStates.vue; the T-173/D-314 reading-3 id pair and the
+   T-169 gridColumn fact are absent there by design), and the mount
+   guards read the same `undefined` — the half-pair and
+   ids-without-provider throws keep their teeth unchanged.
+
+**Mechanics.** The defaults object gains `instructionId: undefined`,
+`projectId: undefined`, `gridColumn: undefined` beside the existing
+`gridFocus: undefined`, under a one-comment statement of the posture.
+The JSDoc on each prop is untouched — it (or the props block header,
+for the id pair) already carries the why.
+
+**Falsifiability** (the card's oracle): dropping any of the THREE
+silencing entries this card adds (`instructionId`, `projectId`,
+`gridColumn`) re-raises exactly that prop's `vue/require-default-prop`
+warning in `pnpm lint`; the restoration is byte-identical
+(hash-compared). `gridFocus`'s entry is exempt from the probe — the
+rule skips a prop whose single type is Boolean (the eslint-plugin-vue
+require-default-prop source), so its entry is the T-175
+runtime-absence default (the Boolean-cast guard), never a silencing —
+which is also why the pre-edit baseline counted exactly three
+warnings, not four. The oracle was live before the edit: the baseline
+`pnpm lint` printed exactly the three warnings (0 errors, exit 0).
+
+**Discipline.** The diff touches .vue script code — not the md path:
+the full chain runs (lint, format:check, typecheck, test — all exit
+0, gated on the real exit codes) and the review is the full
+two-round cycle on two different models per AGENTS.local.md (the
+brief's "one round" line belongs to the comment-only/md reading,
+which was not chosen). Commit type `fix:` — the card frames the
+CI annotations as the defect; no behavior fix is claimed.
+
+**Follow-up closure.** The trio has ridden every lint record since
+T-173 as "pre-existing" — D-343 fixed the baseline wording at "3
+warnings, all `vue/require-default-prop` on MatrixCell.vue's optional
+served-id props (pre-existing, unrelated)". This card closes that
+residual: after the edit `pnpm lint` prints 0 warnings, 0 errors. Any
+OTHER component found carrying the same warning class is a separate
+card (the card's explicit out-of-scope line); none were searched for
+here.
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 2×P3; the reviewer verified the tree clean and the single
+commit above the base, reproduced the lint oracle in both directions
+(warning COUNT as the oracle — eslint exits 0 with warnings too),
+re-derived the compiled props shape and the installed runtime-core
+resolver, walked the bare mounts (MatrixCellStates.vue:105, the spec
+battery's mounts, the row fragment's conditional `cellIds(...)?.`
+feed), confirmed no eslint-disable and no config change in the diff,
+and audited the test diff (zero test files touched, nothing weakened;
+report `.opencode/reviews/t546-r1.md`). Dispositions, folded into
+this amend — both wording-precision fixes (rule 11):
+
+- P3-1 TAKEN — the "an absent optional prop already reads
+  `undefined`" generalization was imprecise for Boolean props (an
+  undeclared absent Boolean casts to `false`; the repo's own
+  MatrixCell.spec.ts bare-mount description documents the nuance and
+  the runtime resolver confirms it): the defaults comment and this
+  record's point 2 now scope the claim to these props and name the
+  Boolean cast explicitly (the `gridFocus` case).
+- P3-2 TAKEN — "each prop's JSDoc carries its bare-mount posture" was
+  literal only for `gridColumn`/`gridFocus`; the id pair's JSDoc
+  documents the posture in other words and the header carries the
+  bare-mount sentence: both spots now say "the JSDoc, or the props
+  block header".
+
+The round-1 fix is comment-and-record-only over the fully checked
+tree (no executable line changed); the fast chain re-ran on the fix
+tree and the full suite re-ran green before the amend (the counts in
+the commit body are the pre-amend run's, stated as such).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, APPROVE — 0×P0, 0×P1, 0×P2,
+2×P3; the reviewer re-ran the whole oracle matrix read-only — the
+base blob via `eslint --stdin` printing exactly the three warnings at
+:141/:142/:150, the committed file printing 0, a per-entry stdin
+mutation battery, the compiled SFC props (`required: false, default:
+undefined` on all four) and the installed runtime resolver — and
+confirmed the round-1 P3 fixes landed without a regression; report
+`.opencode/reviews/t546-r2.md`). Dispositions, folded into this
+amend — record precision (rules 2/11):
+
+- P3-1 TAKEN — the falsifiability paragraph above overreached to
+  `gridFocus`: dropping its entry re-raises nothing, because the rule
+  skips a prop whose single type is Boolean (the reviewer cited the
+  installed plugin's rule source); the paragraph now scopes the
+  mutation claim to the three new entries and records the Boolean
+  exemption (which also explains the pre-edit count of three, not
+  four).
+- P3-2 TAKEN — the commit body retained the unscoped "an absent
+  optional prop already reads `undefined`" generalization that the
+  round-1 P3-1 fixed in the comment and this record: the body line is
+  reworded in the same amend.
+
+The round-2 fix is record-and-commit-message-only (no executable line
+changed); the fast chain re-ran on the fix tree and the full suite
+re-ran green before the amend. After the round-2 fixes the review
+phase is complete per the house two-round cycle (two different
+models: deepseek-v4.1-flash, hy4-flash).
