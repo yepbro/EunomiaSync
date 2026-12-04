@@ -74,6 +74,8 @@ synchronous call per scenario (DECISIONS.md D-472):
 ```sh
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s3b.sh    # S3b's halves
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s4-s6.sh  # S4's and S6's halves
+# S6's fault arm (the staged refusal and the recovery walk):
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s6-fault.sh
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s5.sh     # S5's halves
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s7.sh     # S7's full run
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s9.sh     # S9's halves

@@ -11,8 +11,8 @@
 #        variant kept (S6's Alt: the variant is not replaced);
 #   S6b. the custom cell left untouched by the bulk (MAIN-007);
 #   S6c. the project-file content checks (no sync was run in D-466).
-# S6's error arm stays pending (fault-injection territory, not a manual
-# check — the entry's own wording).
+# S6's error arm is its own scenario now (smoke-s6-fault.sh, T-550/
+# D-493 — the staged refusal and the rollback walk).
 #
 # The world (stage): heading "Style" with "Be brief" (Main/Copy/Empty)
 # and "Bulk target" (Main/Copy2); projects r1, r2, r3 (throwaway repos).

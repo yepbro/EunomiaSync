@@ -1157,9 +1157,9 @@ column feed (T-511). The editor's row pencil and S3a's heading/drag
 flows are live on the served rows (T-444/D-403, T-198/D-398). The
 other pending halves their entries name: the §9.4 confirm arm and
 S10's cold-start summary line (both need a second launch the
-one-session real-IPC smoke form cannot stage), and S6's
-fault-injection error arm. The mid-run Cancel control and the
-per-column run marking (S7) landed with T-552/D-488 — the panel's
+one-session real-IPC smoke form cannot stage). The mid-run Cancel
+control and the per-column run marking (S7) landed with T-552/D-488 —
+the panel's
 progress region carries the Cancel button while a run holds the flag,
 and each project column shows its in-run marking (the wire's
 aggregate progress carries no project ids, so the per-project
@@ -1829,15 +1829,33 @@ two main texts plus its own earlier assignment; r2: the heading with no
 block from the empty variant plus the kept Copy2 text; r3: the custom
 text plus the bulk's main text. The applied bulk stayed one
 transaction (one `assignment.changed` journal entry, `changed: 3`).
-Still pending: only the no-partially-applied error arm —
-fault-injection territory, not a manual check (the entry's own
-wording). A deviation of this walk, recorded honestly: the checklist's
+A deviation of this walk, recorded honestly: the checklist's
 prepare stages project 1 as pre-assigned (Main) so the warning names it
 too; in this walk project 1 entered the bulk unassigned (the pick
 driver's cell-select ambiguity — D-472's run notes), so the warning's
 named carrier is r2 alone; the not-duplicated and kept-variant facts
 above are the entry's own claims and were all read back from the
 database.
+Real-IPC pass (2026-12-04, D-493): the error arm is walked as its own
+automated scenario, `scripts/real-ipc/smoke-s6-fault.sh` — the
+D-099/D-101 fault arm cannot reach the store transaction this arm
+lives on (its points are fs-layer, armed in-process by Rust tests), so
+the refusal is STAGED BY THE ENVIRONMENT, the S10 chmod-a-w class: the
+seed installs a BEFORE INSERT trigger on `project_instructions` that
+refuses the product's last pair. The refusal itself is a real
+backend error: the bulk's own loop order puts the three earlier pairs
+before the abort (an in-flight fact not externally observable —
+D-493's deviation note), and the OBSERVED outcome is exactly §7.4's
+AC: the transaction rolled every pair back — nothing applied, no
+`assignment.changed` row landed, the backend logged the typed refusal
+(`E_VALIDATION`, the constraint-abort class), and the matrix region
+alert rendered the full UI-011 set (the OCR read of the frame: the
+matrix context line, the title, the Why row with the code and the
+constraint class, the action row). After the trigger was dropped (the
+chmod-u+w posture), the SAME bulk re-sent through the UI applied the
+whole set — four pairs, one journal entry, `changed: 4` — and the
+alert left with the next send's writeError clear (D-360's rule). S6's
+halves are all closed.
 
 **Prepare.** Three projects: project 1 assigned (Main); project 2
 carrying a different variant of the same instruction (S4's setup
@@ -1859,8 +1877,8 @@ reused). One more instruction unassigned anywhere.
   replaced); project 3's custom cell is untouched (MAIN-007).
 - The applied bulk is one transaction — no partially applied state is
   visible after the confirm (§7.4's AC: on an error nothing is
-  applied; forcing the error half is fault-injection territory, not a
-  manual check).
+  applied; the error half is forced by the smoke's staged refusal —
+  the D-493 walk — never a manual check).
 - The ≥10 bulk asked for a confirmation carrying the number of changes
   (UI-010).
 - The Activity window shows ONE entry for the bulk with the number of

@@ -78834,6 +78834,243 @@ ruling. The reviewer's optional follow-up — a separate `.opencode`
 (no-slash) ignore rule for the symlink — is reported to the owner as a
 board follow-up, not applied here.
 
+### D-493 — T-550: S6's fault arm reaches the real-IPC smoke — the D-099 mechanics cannot arm a store transaction from outside the process, so the refusal is staged by the environment (a seeded SQLite trigger), the real rollback and the real E_VALIDATION region alert are observed live, and the recovery re-send applies the whole set — 2026-12-04
+
+**Problem:** the real-IPC smoke form (D-472/D-475) had closed every S6
+half except the error arm — §7.4's AC "on an error nothing is applied"
+(manual-smoke's S6 entry called it fault-injection territory, not a
+manual check, and the section-4 summary named it as pending). The only
+fault-injection mechanics in the repo (eunomia-fs's `fault-injection`
+feature, D-099/D-101) exist at the Rust-test level: the module's own
+gate refuses release-profile builds, and nothing in the launcher's
+form could arm a fault inside the running desktop app.
+
+**Sources:** D-099 (DECISIONS.md:7926-8043 — the injected-refusal
+ladder and the `Armed` guard discipline it established),
+`crates/eunomia-fs/src/fault_injection.rs`
+(:1-152 — the release guarantee, the fs-layer point catalogue, the
+thread-local armed-fault discipline), `src-tauri/Cargo.toml` (:144-156 — the dev-dependency
+edge's test-targets-only posture), D-472 (:75069-75265 — the launcher
+contract, the S6 walk), D-475 (:75489-75729 — the wave, the S10
+chmod-a-w precedent, the OCR posture, the WebKitGTK lessons), D-490
+(:78514-78755 — the newest scenario form), D-037's executor
+(`src-tauri/src/db.rs:50-69` — one transaction, rollback on error),
+the command and its loop (`src-tauri/src/assignments.rs:481-594`,
+the pair order :547-548), the flow's refusal recording
+(`src/components/matrix/useBulkAssignFlow.ts:224-250`, D-314 P2-5's
+quiet posture) and the region alert it feeds (D-439), the base error
+mapper (`src-tauri/src/db.rs:1188-1222` — ConstraintViolation →
+`E_VALIDATION`), the command's log line
+(`src-tauri/src/logging.rs:2650-2660`), and the S6/S10 entries of
+`docs/manual-smoke.md`.
+
+**Readings (rule 1 — the fork the card named, decided at the sources
+before any scenario byte):**
+
+1. **Reading (i) — the second, fault-featured debug binary — refused
+   by the mechanics themselves, not by build cost.** Three
+   independent blockers, each verified at the installed sources:
+   (a) the D-099/D-101 points are fs-layer — backup copy failure,
+   atomic-replace refusal, the free-space override, the pause points
+   (the module's own catalogue) — while the bulk's failure surface is
+   the STORE transaction; no point exists on that path, so a
+   fault-featured binary still has nothing to arm for this arm;
+   (b) the armed state is THREAD-LOCAL behind an RAII guard, armed by
+   the Rust test on the thread that runs the operation
+   (fault_injection.rs's armed-fault discipline) — the smoke driver is
+   a shell script outside the process, no arming surface exists, and
+   building one would be new production Rust code (a test hook in the
+   app binary — the very shape the release guarantee's structure
+   exists to prevent); (c) the app binary compiles eunomia-fs with
+   the feature off BY CONSTRUCTION (`cargo build` never resolves
+   dev-dependencies; src-tauri's Cargo.toml documents the edge as
+   test-targets-only, "no features are added to the release path") —
+   a smoke passthrough feature would weaken that documented posture
+   and still leave (a) and (b) standing. The gate's debug allowance
+   (what :420's manual-smoke note describes — the gate refuses
+   release-profile TEST builds) admits test binaries, and the smoke
+   needs the app binary.
+2. **Reading (ii) — the environmental refusal, the S10 chmod-a-w
+   class — TAKEN.** The scenario's seed stages the fault: a BEFORE
+   INSERT trigger on `project_instructions` refusing the product's
+   LAST pair (`RAISE(ABORT)`). The refusal is a real backend
+   error at every layer that matters: SQLite's constraint abort
+   (SQLITE_CONSTRAINT_TRIGGER, result code 1811 — the run's own log
+   line) through the real `Db::run` transaction, the real mapper belt
+   (`E_VALIDATION` with the constraint class), the real region alert
+   and the real file log. Only the fault's PROVENANCE is
+   environmental — exactly S10's posture in D-475 ("T-F1's 'second of
+   three' on a real `chmod a-w` refusal").
+3. **Reading (iii) — hybrid — rejected:** its Rust half is reading
+   (i)'s unavailable surface (a)–(c); its environmental half alone is
+   reading (ii). A hybrid buys no honesty over (ii) for the store
+   layer.
+4. **The escalation finding (the card's own anticipation):** the
+   D-099 mechanics are structurally INSUFFICIENT for store-layer
+   faults in a real-IPC run — the module's docs scope it to spec
+   §15.1's "failure points in `fs`" by design. Store-layer fault
+   injection at the real-IPC level would need an owner ruling (a new
+   fault surface plus an arming path). Reported to the orchestrator
+   for a follow-up card (the board rule: the executor reports, the
+   main session files it — see the final report); no Rust was touched
+   here (the card's out-of-scope line).
+
+**The form:** `scripts/real-ipc/smoke-s6-fault.sh` (the T-538
+contract unchanged — stage before any launch, run inside the session,
+the verdict is the real exit code). Stage: the world (heading
+"Staging" with "Fault A"/"Fault B" — the bulk's rows, unassigned
+everywhere — and "Control row" pre-assigned to r1 as the count
+queries' discriminator; projects r1/r2 as throwaway repos), then the
+trigger AFTER the data seed (the seed's own inserts never meet it).
+Run: select the two rows, the bulk dialog (check r1, r2, Apply — the
+plan's 4 pairs sit under UI-010's threshold, the direct send), then
+the refusal's machine oracles: the pairs count 0 — the command's own
+loop order (assignments.rs:547-548, instructions outer, projects
+inner) had inserted the three earlier pairs before the trigger
+aborted the product's last one, and the refusal aims at (Fault B, r2)
+precisely so the insert-before-refusal window survives any column
+reordering (the refused pair is the last of the second instruction's,
+and the instruction loop is outer with Fault A selected first): a
+broken one-transaction discipline would leave those pairs and redden
+the count; the journal 0 (the
+journal write sits after the loop and the rollback would undo it
+anyway); the log line `changing a bulk assignment set failed
+code="E_VALIDATION"` with `os_kind=Some("ConstraintViolation")` (the
+press's own proof — the S3b posture: "nothing changed" alone would
+also hold for a press that never landed). The alert's observation is
+the OCR read of its frame band (y 195 h 140, x 0-1000 — this world's
+measured layout: the four rows end at ~220 and the alert mounts right
+below the grid; the band holds the grid's own last row AND the
+alert's whole cluster): the context line "A matrix action" (D-439),
+the title "A field or value failed validation", the Why row's
+`E_VALIDATION` and the constraint class, the action row — the
+presence asserts are their own liveness check (a dead crop reddens
+them). The recovery (the chmod-u+w posture): the trigger dropped over
+the live WAL database (the app holds no write transaction between
+commands; the CLI's busy timeout absorbs a collision), the SAME bulk
+re-sent through the UI (the row selection survived the refused send —
+the quiet posture folds nothing), and the recovery's oracles: four
+pairs each holding its instruction's main, exactly one journal entry
+`{"changed":4}`, the control pair unmoved, and the alert GONE with
+the next send's writeError clear (D-360's rule) — the same band's
+grid fragment is the liveness anchor, so a dead crop cannot pass the
+absence check as "gone" (the D-475 P2-2 lesson).
+
+**Run (2026-12-04):** the scenario PASS, exit 0 — the launcher's real
+exit code, every assert green in sequence (the artifacts under
+`target/real-ipc-smoke/smoke-s6-fault/`, gitignored with `target/`).
+The falsifiability (rule 4): the central rollback assert inverted
+(expecting the partially-applied state — the earlier pairs surviving
+the refusal) reddened the scenario at exactly that assert (exit 1);
+the bytes restored byte-for-byte, the final run green over them. The
+dev run and both falsifiability runs ran over the pre-review bytes
+(the refusal aimed at the second pair then); after round 1's P3-4
+moved the refusal to the product's LAST pair, the inverted assert was
+re-run red and the final green re-proven over the amended bytes —
+the final inverted-assert red and the final green are over the bytes
+the repository now carries.
+
+**Deviations, recorded honestly:** the mid-transaction inserts are
+not directly observable from outside — an external reader cannot see
+uncommitted WAL rows — so that step of the story rests on the
+command's own loop order plus the trigger's WHEN clause; the OBSERVED
+outcome is the count 0 the rollback leaves. The falsifiability probe
+was the inverted ASSERT (the oracle proven to read the count); the
+broken-discipline mutant itself would be a Rust change — outside this
+task's scope — but its failure mode is exactly what the count assert
+discriminates (the surviving pairs would redden it). The trigger's
+RAISE text ("smoke: the bulk write is refused mid-transaction") rides
+the error's `os_message` into the log and the alert's collapsed
+envelope — seed-staged text, never user content (rule 8 unaffected).
+The alert band geometry is THIS world's measured layout (the D-490
+posture for per-world bands). The runs shared the machine with the
+parallel T-560/T-562 builds — no port or display conflict occurred
+(the launcher's next-free fallbacks).
+
+**Docs (rule 11):** the section-4 pending summary drops "S6's
+fault-injection error arm" (the two pending clauses that remain — the
+§9.4 confirm arm and S10's cold-start summary line — stay named); the
+S6 entry's "Still pending: only the no-partially-applied error arm"
+clause is replaced by this record's pass paragraph (naming only the
+observed halves); the entry's Pass-when bullet re-trues its
+"fault-injection territory" parenthetical to the staged-refusal walk;
+`smoke-s4-s6.sh`'s header pointer re-trued (its pending claim was
+stale the moment this scenario landed); README's real-IPC registry
+gains the scenario line. The grep falsifiability: "S6's
+fault-injection error arm" leaves the pending summary's text, and the
+new pass paragraph names the refusal facts and the recovery that were
+actually observed.
+
+**Checks (exit codes):** `pnpm lint` 0, `pnpm format:check` 0,
+`bash -n scripts/real-ipc/smoke-s6-fault.sh` 0 (plus `bash -n` on the
+re-trued `smoke-s4-s6.sh`). No `.ts`/`.vue` was touched, so the
+suites are NOT run in this task and that is stated, not implied: no
+vitest, no playwright (the T-538/T-540/T-554 precedent). No Rust was
+touched, so `cargo test --doc --workspace` is not required (the D-195
+rule gates it on Rust diffs). Diff scope: README.md,
+docs/manual-smoke.md, DECISIONS.md,
+scripts/real-ipc/{smoke-s6-fault.sh (new), smoke-s4-s6.sh (the header
+comment)}.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t550-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+1×P2, 5×P3.** The reviewer verified the injection honesty from the
+sources (the command's loop, the executor's rollback, the mapper, the
+alert chain), the reading (i) blockers at `fault_injection.rs` and
+the Cargo.toml edge, the frozen zones, and the re-true; independently
+re-ran the committed scenario (PASS, exit 0), re-OCR'd the frames and
+read the final database read-only. All six findings taken in the
+amended commit:
+
+- _P2-1 TAKEN_ — the escalation's carrier was a dangling pointer
+  ("reported as a follow-up (below)" — nothing below): the entry now
+  reports it to the orchestrator for a follow-up card (the board
+  rule; the final report carries it).
+- _P3-2 TAKEN_ — "reddens under the broken-discipline mutant"
+  overstated the probe: the run inverted the ASSERT; the Rust mutant
+  itself is out of scope. The Deviations paragraph now names the
+  inverted-assert probe as the fact and the mutant only as the
+  failure mode the count assert discriminates.
+- _P3-3 TAKEN_ — the pass paragraph stated the inferred loop-order
+  half as observed, with the caveat living only here: manual-smoke's
+  D-493 paragraph now carries the not-externally-observable note
+  inline and names the count 0 as the observed outcome.
+- _P3-4 TAKEN_ — the insert-before-refusal premise was
+  order-dependent (a flipped column order would abort the FIRST
+  insert and the rollback coverage would go vacuous while every
+  assert stayed green): the trigger now refuses the product's LAST
+  pair — (Fault B, r2) — so under any column ordering at least Fault
+  A's two pairs land first (the instruction loop is outer and Fault A
+  is selected first). The inverted assert re-run red and the final
+  green re-proven over the amended bytes.
+- _P3-5 TAKEN_ — the D-099 citation carried claims that live in the
+  Rust source: narrowed to the injected-refusal ladder and the
+  `Armed` guard discipline; the fs-layer catalogue and thread-local
+  arming stay cited to `fault_injection.rs`.
+- _P3-6 TAKEN_ — README's registry comment: round 1 padded the
+  trailing comment; round 2 found a longer path cannot column-align
+  with the siblings, so the comment moved to its own line above the
+  command.
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t550-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+0×P2, 2×P3.** The reviewer verified the injection honesty from the
+sources, the oracles against the run's own artifacts (re-OCRing the
+frames and reading the final database read-only), the falsifiability
+record, the re-true, the frozen zones, and the round-1 fixes; it also
+re-ran the whole scenario over the amended bytes (PASS, exit 0). Both
+findings taken:
+
+- _P3-1 TAKEN_ — the Run section's closing sentence ("every recorded
+  run is over the bytes the repository now carries") contradicted its
+  own previous sentence (the dev and first falsifiability runs were
+  over the pre-review bytes): now only the final inverted-assert red
+  and the final green claim the repository's bytes.
+- _P3-2 TAKEN_ — the round-1 README "alignment" could not hold (a
+  longer path cannot column-align with the block's comment column):
+  the comment moved to its own line above the command, and the P3-6
+  disposition above re-trues what actually happened.
+
 ### D-494 — T-560: the filler-free wave re-runs s5/s7/s10 to PASS on the launcher's real exit codes — all three scenarios read their first frame before any a11y call, so each gains the lesson-8 focus step in the T-554 local form, and the manual pass paragraphs name only the walked scenarios — 2026-12-04
 
 **Problem:** T-541/D-479 removed the filler workaround from all six
