@@ -7,12 +7,11 @@
 # fetched per row), the "Run sync" start FROM the dialog, the
 # one-project-dirty state, and the DB-021/DB-023 cross-checks.
 #
-# The world (stage): two filler instructions on top (the WebKitGTK
-# paint quirk keeps the first two body rows under the sticky header —
-# D-472's run notes), "Sync probe" assigned Main to both r1 and r2
+# The world (stage): "Sync probe" assigned Main to both r1 and r2
 # (the checklist's prepare), "Solo probe" with NO assignment (its
 # assignment lands through the UI in step 3, the checklist's own
-# move). The seeded schema is the app's own (D-472 reading 5); the
+# move), and the unassigned "Hide probe" — the DB-021 hide's target.
+# The seeded schema is the app's own (D-472 reading 5); the
 # prepare's "one sync done" is WALKED through the Run sync button,
 # never seeded.
 #
@@ -57,7 +56,7 @@ P1="019a0000-0000-7000-8000-0000000000p1"
 P2="019a0000-0000-7000-8000-0000000000p2"
 
 if [[ "${1:-}" == "stage" ]]; then
-  # --- The world: fillers + Sync probe (both projects) + Solo probe --
+  # --- The world: Sync probe (both projects) + Solo + Hide probes ----
   source "$SMOKE_REAL_IPC/seed.sh"
   stage_dirs
   make_repo "$SMOKE_REPOS/r1"
@@ -65,17 +64,14 @@ if [[ "${1:-}" == "stage" ]]; then
   apply_migrations
   seed_sql "
     INSERT INTO library_items (id, kind, position, heading_level, title, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000f1', 'instruction', 1, NULL, 'Filler one', 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000f2', 'instruction', 2, NULL, 'Filler two', 'active', '$TS', '$TS'),
-           ('$SYNC_PROBE', 'instruction', 3, NULL, 'Sync probe', 'active', '$TS', '$TS'),
-           ('$SOLO_PROBE', 'instruction', 4, NULL, 'Solo probe', 'active', '$TS', '$TS');
+    VALUES ('$SYNC_PROBE', 'instruction', 1, NULL, 'Sync probe', 'active', '$TS', '$TS'),
+           ('$SOLO_PROBE', 'instruction', 2, NULL, 'Solo probe', 'active', '$TS', '$TS'),
+           ('019a0000-0000-7000-8000-0000000000f1', 'instruction', 3, NULL, 'Hide probe', 'active', '$TS', '$TS');
     INSERT INTO instruction_variants (id, instruction_id, name, content, is_main, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000g1', '019a0000-0000-7000-8000-0000000000f1', 'Main',
-            'Filler one text.', 1, 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000g2', '019a0000-0000-7000-8000-0000000000f2', 'Main',
-            'Filler two text.', 1, 'active', '$TS', '$TS'),
-           ('$V_SYNC', '$SYNC_PROBE', 'Main', 'Sync probe text.', 1, 'active', '$TS', '$TS'),
-           ('$V_SOLO', '$SOLO_PROBE', 'Main', 'Solo probe text.', 1, 'active', '$TS', '$TS');
+    VALUES ('$V_SYNC', '$SYNC_PROBE', 'Main', 'Sync probe text.', 1, 'active', '$TS', '$TS'),
+           ('$V_SOLO', '$SOLO_PROBE', 'Main', 'Solo probe text.', 1, 'active', '$TS', '$TS'),
+           ('019a0000-0000-7000-8000-0000000000g1', '019a0000-0000-7000-8000-0000000000f1', 'Main',
+            'Hide probe text.', 1, 'active', '$TS', '$TS');
     INSERT INTO projects (id, path, path_key, name, label, color, description, state, added_via, sort_order,
                           scheme, base_name, extra_local_enabled, extra_local_position,
                           extra_project_enabled, extra_project_position, last_synced_at, last_synced_hash,
@@ -88,7 +84,7 @@ if [[ "${1:-}" == "stage" ]]; then
     VALUES ('$P1', '$SYNC_PROBE', '$V_SYNC', NULL, '$TS', '$TS'),
            ('$P2', '$SYNC_PROBE', '$V_SYNC', NULL, '$TS', '$TS');
   "
-  echo "[s9] stage complete: fillers + Sync probe on r1/r2 + Solo probe unassigned"
+  echo "[s9] stage complete: Sync probe on r1/r2 + Solo and Hide probes unassigned"
   exit 0
 fi
 
@@ -215,13 +211,13 @@ echo "[s9] the DB-021 cross-check: hiding an assignment-free instruction adds no
 # recovered on close), so the confirm rides the keyboard: focus lands
 # on Cancel, one Tab reaches Hide, Return submits. The database is
 # the oracle; the pill's wording after is the tree fact.
-click_name "Hide instruction: Filler two"
+click_name "Hide instruction: Hide probe"
 sleep 1 # the dialog opens; the tree collapses meanwhile
 win_key "Tab" # focus: Cancel -> Hide
 sleep 0.3
 win_key "Return" # submit the confirm
 sleep 2 # the hide lands and the DB-022 recalc settles
-STATE=$(db_scalar "SELECT state FROM library_items WHERE title='Filler two';")
+STATE=$(db_scalar "SELECT state FROM library_items WHERE title='Hide probe';")
 assert_eq "$STATE" "hidden" "DB-021: the hide landed (the instruction is hidden)"
 pill_reads "no projects with unsynced changes"
 a11y_wait "Run sync" 10 # the tree recovered after the dialog closed

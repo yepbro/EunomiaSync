@@ -29,11 +29,7 @@
 # coordinates. The scenario's `run` hook executes INSIDE the same
 # dbus-run-session as the app (the a11y bus is the session's); the
 # launcher hands it AT_SPI_BUS_ADDRESS. The Xvfb frame grabs stay the
-# visual evidence. The run also recorded a WebKitGTK paint quirk the
-# drivers must respect: on this engine the grid's first two body rows
-# paint under the sticky header until the list is long enough (D-472's
-# run notes) — a11y driving is immune, and the seeded worlds put
-# fillers first so any pixel evidence lives below the header.
+# visual evidence.
 #
 # Usage:
 #   scripts/real-ipc-session.sh <scenario-script>

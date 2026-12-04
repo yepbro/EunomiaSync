@@ -95,6 +95,21 @@ test('the matrix grid lays out: rows scroll inside the grid under a sticky, opaq
   //     the page while only the empty spacer scrolls).
   const offsetParentClass = await firstRow.evaluate((el) => el.offsetParent?.className ?? '(null)')
   expect(offsetParentClass).toContain('grid-body')
+
+  // T-541 (D-479), the covering fact the pins above never measured —
+  // measured at the UNSCROLLED state: the header row is the sticky head's
+  // only child, and when it stops contributing flow height (the T-541
+  // defect: it carried the body rows' absolute .matrix-row class, the
+  // sticky head collapsed to 0, and the first two body rows painted under
+  // the header on every engine) the first body row starts AT the header's
+  // top. The first body row's box must start at or below the header row's
+  // bottom edge (1 px tolerance).
+  const headRect = await rectOf(page, '.grid-headrow')
+  const firstRowTop = (await rectOf(page, '.grid-body [role="row"]')).top
+  expect(firstRowTop).toBeGreaterThanOrEqual(headRect.bottom - 1)
+  // The band's other edge (round 1, P3-4): the row must not hang a
+  // visible gap below the header either — "exactly below" is two-sided.
+  expect(firstRowTop).toBeLessThanOrEqual(headRect.bottom + 1)
   const stableTop = await rectOf(page, '.grid-body [role="row"][aria-rowindex="4"]')
   await grid.evaluate((el) => {
     el.scrollTop = 28
@@ -102,6 +117,29 @@ test('the matrix grid lays out: rows scroll inside the grid under a sticky, opaq
   })
   const stableTopAfter = await rectOf(page, '.grid-body [role="row"][aria-rowindex="4"]')
   expect(stableTopAfter.top - stableTop.top).toBeLessThanOrEqual(-20)
+
+  // T-541 (D-479), the scrolled half of the covering fact: at a one-row
+  // scroll offset the SECOND item sits exactly below the header (the
+  // virtualizer's headerH skew — MatrixGrid.vue's LAYOUT comment). The
+  // collapsed head had it AT the header's top, covered like the first.
+  const scrolledHeadBottom = (await rectOf(page, '.grid-headrow')).bottom
+  const secondItemTop = await rectOf(page, '.grid-body [role="row"][aria-rowindex="3"]')
+  expect(secondItemTop.top).toBeGreaterThanOrEqual(scrolledHeadBottom - 1)
+  expect(secondItemTop.top).toBeLessThanOrEqual(scrolledHeadBottom + 1)
+
+  // T-541's falsifiability oracle (D-479): the vertical half of the
+  // header's stickiness — after a scroll the header row stays pinned at
+  // the grid's top edge (a non-sticky head would have scrolled away with
+  // the content), and its background stays opaque so the scrolled-under
+  // rows cannot read through it.
+  const gridRectAfter = await rectOf(page, '[role="grid"]')
+  const headAfter = await rectOf(page, '.grid-headrow')
+  expect(Math.abs(headAfter.top - gridRectAfter.top)).toBeLessThan(2)
+  const headBackground = await page
+    .locator('.grid-headrow')
+    .evaluate((el) => getComputedStyle(el).backgroundColor)
+  expect(headBackground).not.toBe('rgba(0, 0, 0, 0)')
+  expect(headBackground).not.toBe('transparent')
 
   // P2-3: the header row's height comes from its two-line project
   // headers (the P2-3 defect had them absolute — contributing no

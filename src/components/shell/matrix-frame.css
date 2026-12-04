@@ -88,6 +88,19 @@
   z-index: 20;
 }
 
+/* The header row must CONTRIBUTE the head's flow height (T-541, D-479):
+   it shares the body rows' .matrix-row class, whose position: absolute
+   made it out-of-flow — the sticky head collapsed to height 0, the body
+   spacer started at the scroller's content top, and the first two body
+   rows painted under the pinned header on every engine (the
+   virtualizer's headerH-skew math in MatrixGrid.vue's LAYOUT comment
+   assumes the in-flow head). relative restores the flow height while
+   keeping the row positioned, so the sticky corner cells inside keep
+   their containing block and the e2e corner pin keeps its geometry. */
+.grid-head .matrix-row {
+  position: relative;
+}
+
 .grid-headrow {
   background: var(--surface-2);
   border-block-end: 1px solid var(--line);

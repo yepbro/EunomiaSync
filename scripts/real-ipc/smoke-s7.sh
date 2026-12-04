@@ -20,9 +20,7 @@
 # next-startup half needs a second launch the one-session smoke form
 # cannot stage.
 #
-# The world (stage): two filler instructions on top (the WebKitGTK
-# paint quirk keeps the first two body rows under the sticky header —
-# D-472's run notes), then the checklist's four projects, each with an
+# The world (stage): the checklist's four projects, each with an
 # instruction of its own (shared instructions would couple their dirty
 # states): r-a healthy scheme A, r-b scheme B with the marker pair and
 # a hand-written title line above, r-c healthy (to be made
@@ -83,7 +81,7 @@ PC="019a0000-0000-7000-8000-0000000000p3"
 PD="019a0000-0000-7000-8000-0000000000p4"
 
 if [[ "${1:-}" == "stage" ]]; then
-  # --- The world: fillers + the four own-instruction projects -------
+  # --- The world: the four own-instruction projects -----------------------
   source "$SMOKE_REAL_IPC/seed.sh"
   stage_dirs
   make_repo "$SMOKE_REPOS/r-a"
@@ -93,18 +91,12 @@ if [[ "${1:-}" == "stage" ]]; then
   apply_migrations
   seed_sql "
     INSERT INTO library_items (id, kind, position, heading_level, title, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000f1', 'instruction', 1, NULL, 'Filler one', 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000f2', 'instruction', 2, NULL, 'Filler two', 'active', '$TS', '$TS'),
-           ('$IA', 'instruction', 3, NULL, 'Alpha', 'active', '$TS', '$TS'),
-           ('$IB', 'instruction', 4, NULL, 'Bravo', 'active', '$TS', '$TS'),
-           ('$IC', 'instruction', 5, NULL, 'Charlie', 'active', '$TS', '$TS'),
-           ('$ID', 'instruction', 6, NULL, 'Delta', 'active', '$TS', '$TS');
+    VALUES ('$IA', 'instruction', 1, NULL, 'Alpha', 'active', '$TS', '$TS'),
+           ('$IB', 'instruction', 2, NULL, 'Bravo', 'active', '$TS', '$TS'),
+           ('$IC', 'instruction', 3, NULL, 'Charlie', 'active', '$TS', '$TS'),
+           ('$ID', 'instruction', 4, NULL, 'Delta', 'active', '$TS', '$TS');
     INSERT INTO instruction_variants (id, instruction_id, name, content, is_main, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000g1', '019a0000-0000-7000-8000-0000000000f1', 'Main',
-            'Filler one text.', 1, 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000g2', '019a0000-0000-7000-8000-0000000000f2', 'Main',
-            'Filler two text.', 1, 'active', '$TS', '$TS'),
-           ('$VA', '$IA', 'Main', 'Alpha main text.', 1, 'active', '$TS', '$TS'),
+    VALUES ('$VA', '$IA', 'Main', 'Alpha main text.', 1, 'active', '$TS', '$TS'),
            ('$VB', '$IB', 'Main', 'Bravo main text.', 1, 'active', '$TS', '$TS'),
            ('$VC', '$IC', 'Main', 'Charlie main text.', 1, 'active', '$TS', '$TS'),
            ('$VD', '$ID', 'Main', 'Delta main text.', 1, 'active', '$TS', '$TS');
@@ -150,7 +142,7 @@ with open(sys.argv[1], "w", encoding="ascii") as handle:
         n += 1
 PYEOF
   BIG=$(stat -c%s "$SMOKE_REPOS/r-a/AGENTS.md")
-  echo "[s7] stage complete: fillers + r-a/r-b/r-c/r-d (r-a's hand-written file is $BIG bytes)"
+  echo "[s7] stage complete: r-a/r-b/r-c/r-d (r-a's hand-written file is $BIG bytes)"
   exit 0
 fi
 

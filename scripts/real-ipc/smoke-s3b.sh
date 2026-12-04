@@ -13,10 +13,8 @@
 # re-staged through the UI (each edit its own revision) because step 4's
 # refusal needs the exact state the Prepare leaves behind.
 #
-# The world (stage): one project column r1, two filler instructions on
-# top (the WebKitGTK paint quirk keeps the first two body rows under
-# the sticky header — D-472's run notes), then "History probe" with the
-# variants Main and Second. The seeded schema is the app's own (D-472
+# The world (stage): one project column r1, then "History probe" with
+# the variants Main and Second. The seeded schema is the app's own (D-472
 # reading 5); every version the checklist needs is created by the UI's
 # own sends, never by the seed.
 #
@@ -46,7 +44,7 @@ INSTRUCTION_ID="019a0000-0000-7000-8000-0000000000a1"
 SECOND_ID="019a0000-0000-7000-8000-0000000000b2"
 
 if [[ "${1:-}" == "stage" ]]; then
-  # --- The world: r1 + two fillers + History probe (Main, Second) ---------
+  # --- The world: r1 + History probe (Main, Second) -----------------------
   source "$SMOKE_REAL_IPC/seed.sh"
   stage_dirs
   make_repo "$SMOKE_REPOS/r1"
@@ -59,20 +57,14 @@ if [[ "${1:-}" == "stage" ]]; then
     VALUES ('019a0000-0000-7000-8000-0000000000p1', '$SMOKE_REPOS/r1', '$SMOKE_REPOS/r1', 'r1', 'R1', 'red', '',
             'active', 'manual', 1, 'A', 'AGENTS.md', 0, 'end', 0, 'end', NULL, NULL, '$TS', '$TS', NULL);
     INSERT INTO library_items (id, kind, position, heading_level, title, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000f1', 'instruction', 1, NULL, 'Filler one', 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000f2', 'instruction', 2, NULL, 'Filler two', 'active', '$TS', '$TS'),
-           ('$INSTRUCTION_ID', 'instruction', 3, NULL, 'History probe', 'active', '$TS', '$TS');
+    VALUES ('$INSTRUCTION_ID', 'instruction', 1, NULL, 'History probe', 'active', '$TS', '$TS');
     INSERT INTO instruction_variants (id, instruction_id, name, content, is_main, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000g1', '019a0000-0000-7000-8000-0000000000f1', 'Main',
-            'Filler one text.', 1, 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000g2', '019a0000-0000-7000-8000-0000000000f2', 'Main',
-            'Filler two text.', 1, 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000b1', '$INSTRUCTION_ID', 'Main',
+    VALUES ('019a0000-0000-7000-8000-0000000000b1', '$INSTRUCTION_ID', 'Main',
             'History main text.', 1, 'active', '$TS', '$TS'),
            ('$SECOND_ID', '$INSTRUCTION_ID', 'Second',
             'Second variant text.', 0, 'active', '$TS', '$TS');
   "
-  echo "[s3b] stage complete: r1 + two fillers + History probe (Main, Second)"
+  echo "[s3b] stage complete: r1 + History probe (Main, Second)"
   exit 0
 fi
 

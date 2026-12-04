@@ -14,10 +14,8 @@
 # S6's error arm stays pending (fault-injection territory, not a manual
 # check — the entry's own wording).
 #
-# The world (stage): two filler instructions on top (the WebKitGTK paint
-# quirk keeps the first two body rows under the sticky header — D-472's
-# run notes), heading "Style" with "Be brief" (Main/Copy/Empty) and
-# "Bulk target" (Main/Copy2); projects r1, r2, r3 (throwaway repos).
+# The world (stage): heading "Style" with "Be brief" (Main/Copy/Empty)
+# and "Bulk target" (Main/Copy2); projects r1, r2, r3 (throwaway repos).
 # Staged assignments (the seed, recorded honestly): r1+Be brief=Main;
 # r2+Bulk target=Copy2 (S6's non-main variant kept); r3+Be brief=custom
 # text (S5's setup shape). The S4 pick (r2's Be brief -> Empty) is the
@@ -60,18 +58,12 @@ if [[ "${1:-}" == "stage" ]]; then
   apply_migrations
   seed_sql "
     INSERT INTO library_items (id, kind, position, heading_level, title, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000f1', 'instruction', 1, NULL, 'Filler one', 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000f2', 'instruction', 2, NULL, 'Filler two', 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000h1', 'heading', 3, 2, 'Style', 'active', '$TS', '$TS'),
-           ('$I1', 'instruction', 4, NULL, 'Be brief', 'active', '$TS', '$TS'),
-           ('$I6', 'instruction', 5, NULL, 'Bulk target', 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000i0', 'instruction', 6, NULL, 'Unrelated', 'active', '$TS', '$TS');
+    VALUES ('019a0000-0000-7000-8000-0000000000h1', 'heading', 1, 2, 'Style', 'active', '$TS', '$TS'),
+           ('$I1', 'instruction', 2, NULL, 'Be brief', 'active', '$TS', '$TS'),
+           ('$I6', 'instruction', 3, NULL, 'Bulk target', 'active', '$TS', '$TS'),
+           ('019a0000-0000-7000-8000-0000000000i0', 'instruction', 4, NULL, 'Unrelated', 'active', '$TS', '$TS');
     INSERT INTO instruction_variants (id, instruction_id, name, content, is_main, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000g1', '019a0000-0000-7000-8000-0000000000f1', 'Main',
-            'Filler one text.', 1, 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000g2', '019a0000-0000-7000-8000-0000000000f2', 'Main',
-            'Filler two text.', 1, 'active', '$TS', '$TS'),
-           ('$V1', '$I1', 'Main', 'Be brief.', 1, 'active', '$TS', '$TS'),
+    VALUES ('$V1', '$I1', 'Main', 'Be brief.', 1, 'active', '$TS', '$TS'),
            ('019a0000-0000-7000-8000-0000000000v2', '$I1', 'Copy', 'Be brief, the copy way.', 0, 'active', '$TS', '$TS'),
            ('$V3', '$I1', 'Empty', '', 0, 'active', '$TS', '$TS'),
            ('$W1', '$I6', 'Main', 'Bulk the main way.', 1, 'active', '$TS', '$TS'),
@@ -93,7 +85,7 @@ if [[ "${1:-}" == "stage" ]]; then
            ('$P2', '$I6', '$W2', NULL, '$TS', '$TS'),
            ('$P3', '$I1', NULL, 'Custom text for r3.', '$TS', '$TS');
   "
-  echo "[s4s6] stage complete: fillers + Style/Be brief/Bulk target, r1-r3, staged pairs"
+  echo "[s4s6] stage complete: Style/Be brief/Bulk target, r1-r3, staged pairs"
   exit 0
 fi
 
@@ -166,8 +158,11 @@ win_key "Escape" # the a11y pick commits but leaves the popup open — dismiss i
 sleep 1
 shot 05-empty-cell-picked
 echo "[s4s6] S4a: the cell's crop for the dashed-border evidence"
+# The crop's y is the post-T-541 row grid's (the header band ends at
+# ~107, rows from 108 at a 28 px pitch: Be brief is the second row,
+# ~136-164 — the pre-fix crop at y=138 clipped the cell's top border).
 ffmpeg -loglevel error -y -i "$SMOKE_SHOTS/05-empty-cell-picked.png" \
-  -vf "crop=140:50:500:138,scale=420:150:flags=neighbor" \
+  -vf "crop=140:50:500:132,scale=420:150:flags=neighbor" \
   "$SMOKE_SHOTS/05-cell-crop.png"
 VID=$(db_scalar "SELECT variant_id FROM project_instructions WHERE project_id='$P2' AND instruction_id='$I1';")
 assert_eq "$VID" "$V3" "S4a: r2's Be brief holds the Empty variant"

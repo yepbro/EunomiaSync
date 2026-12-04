@@ -9,9 +9,7 @@
 # subfolder blocked (chmod a-w), the failing run, the alert, the
 # sweep, the rights restored and the re-sync.
 #
-# The world (stage): two filler instructions on top (the WebKitGTK
-# paint quirk keeps the first two body rows under the sticky header —
-# D-472's run notes), "Shared probe" (the checklist's one shared
+# The world (stage): "Shared probe" (the checklist's one shared
 # instruction), projects p1/p2/p3 (sort order 1/2/3 — the copy loop
 # walks sort_order, so the failure lands mid-batch: the second of
 # three, T-F1's shape), all three assigned the Main variant. The
@@ -57,7 +55,7 @@ P2="019a0000-0000-7000-8000-0000000000p2"
 P3="019a0000-0000-7000-8000-0000000000p3"
 
 if [[ "${1:-}" == "stage" ]]; then
-  # --- The world: fillers + Shared probe on p1/p2/p3 ------------------
+  # --- The world: Shared probe on p1/p2/p3 ----------------------------
   source "$SMOKE_REAL_IPC/seed.sh"
   # A prior run's blocked backup subfolder (chmod a-w) must be
   # writable again before the wipe — the checklist's own restore step
@@ -70,15 +68,9 @@ if [[ "${1:-}" == "stage" ]]; then
   apply_migrations
   seed_sql "
     INSERT INTO library_items (id, kind, position, heading_level, title, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000f1', 'instruction', 1, NULL, 'Filler one', 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000f2', 'instruction', 2, NULL, 'Filler two', 'active', '$TS', '$TS'),
-           ('$SHARED', 'instruction', 3, NULL, 'Shared probe', 'active', '$TS', '$TS');
+    VALUES ('$SHARED', 'instruction', 1, NULL, 'Shared probe', 'active', '$TS', '$TS');
     INSERT INTO instruction_variants (id, instruction_id, name, content, is_main, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000g1', '019a0000-0000-7000-8000-0000000000f1', 'Main',
-            'Filler one text.', 1, 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000g2', '019a0000-0000-7000-8000-0000000000f2', 'Main',
-            'Filler two text.', 1, 'active', '$TS', '$TS'),
-           ('$V_SHARED', '$SHARED', 'Main', 'Shared text v1.', 1, 'active', '$TS', '$TS');
+    VALUES ('$V_SHARED', '$SHARED', 'Main', 'Shared text v1.', 1, 'active', '$TS', '$TS');
     INSERT INTO projects (id, path, path_key, name, label, color, description, state, added_via, sort_order,
                           scheme, base_name, extra_local_enabled, extra_local_position,
                           extra_project_enabled, extra_project_position, last_synced_at, last_synced_hash,
@@ -94,7 +86,7 @@ if [[ "${1:-}" == "stage" ]]; then
            ('$P2', '$SHARED', '$V_SHARED', NULL, '$TS', '$TS'),
            ('$P3', '$SHARED', '$V_SHARED', NULL, '$TS', '$TS');
   "
-  echo "[s10] stage complete: fillers + Shared probe shared by p1/p2/p3"
+  echo "[s10] stage complete: Shared probe shared by p1/p2/p3"
   exit 0
 fi
 

@@ -24,9 +24,7 @@
 # step-2 text replaces wholesale; an EXISTING custom cell's field
 # opens empty (T-357's own read — the store serves no custom text).
 #
-# The world (stage): two filler instructions on top (the WebKitGTK
-# paint quirk keeps the first two body rows under the sticky header —
-# D-472's run notes), "Custom probe" (the checklist's one instruction)
+# The world (stage): "Custom probe" (the checklist's one instruction)
 # and "Clear probe" (the deviation below), projects r1/r2; r1 and r2
 # both assigned Custom probe=Main (the checklist's prepare), r2 also
 # Clear probe=Main. The seeded schema is the app's own (D-472
@@ -74,7 +72,7 @@ P1="019a0000-0000-7000-8000-0000000000p1"
 P2="019a0000-0000-7000-8000-0000000000p2"
 
 if [[ "${1:-}" == "stage" ]]; then
-  # --- The world: fillers + Custom probe + Clear probe, r1/r2 --------
+  # --- The world: Custom probe + Clear probe, r1/r2 -----------------------
   source "$SMOKE_REAL_IPC/seed.sh"
   stage_dirs
   make_repo "$SMOKE_REPOS/r1"
@@ -82,16 +80,10 @@ if [[ "${1:-}" == "stage" ]]; then
   apply_migrations
   seed_sql "
     INSERT INTO library_items (id, kind, position, heading_level, title, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000f1', 'instruction', 1, NULL, 'Filler one', 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000f2', 'instruction', 2, NULL, 'Filler two', 'active', '$TS', '$TS'),
-           ('$PROBE', 'instruction', 3, NULL, 'Custom probe', 'active', '$TS', '$TS'),
-           ('$CLEAR', 'instruction', 4, NULL, 'Clear probe', 'active', '$TS', '$TS');
+    VALUES ('$PROBE', 'instruction', 1, NULL, 'Custom probe', 'active', '$TS', '$TS'),
+           ('$CLEAR', 'instruction', 2, NULL, 'Clear probe', 'active', '$TS', '$TS');
     INSERT INTO instruction_variants (id, instruction_id, name, content, is_main, state, created_at, updated_at)
-    VALUES ('019a0000-0000-7000-8000-0000000000g1', '019a0000-0000-7000-8000-0000000000f1', 'Main',
-            'Filler one text.', 1, 'active', '$TS', '$TS'),
-           ('019a0000-0000-7000-8000-0000000000g2', '019a0000-0000-7000-8000-0000000000f2', 'Main',
-            'Filler two text.', 1, 'active', '$TS', '$TS'),
-           ('$VPROBE', '$PROBE', 'Main', 'Main text.', 1, 'active', '$TS', '$TS'),
+    VALUES ('$VPROBE', '$PROBE', 'Main', 'Main text.', 1, 'active', '$TS', '$TS'),
            ('$VCLEAR', '$CLEAR', 'Main', 'Clear probe text.', 1, 'active', '$TS', '$TS');
     INSERT INTO projects (id, path, path_key, name, label, color, description, state, added_via, sort_order,
                           scheme, base_name, extra_local_enabled, extra_local_position,
@@ -106,7 +98,7 @@ if [[ "${1:-}" == "stage" ]]; then
            ('$P2', '$PROBE', '$VPROBE', NULL, '$TS', '$TS'),
            ('$P2', '$CLEAR', '$VCLEAR', NULL, '$TS', '$TS');
   "
-  echo "[s5] stage complete: fillers + Custom/Clear probe, r1/r2, the checklist's prepare pairs"
+  echo "[s5] stage complete: Custom/Clear probe, r1/r2, the checklist's prepare pairs"
   exit 0
 fi
 

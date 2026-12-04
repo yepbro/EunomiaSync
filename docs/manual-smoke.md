@@ -1991,7 +1991,8 @@ r2's clean row absent), observed in the frame (the OCR read; the
 bridge names no table-cell text), and the sync ran FROM the dialog's
 "Run sync" button twice (the dialog closed, the run landed, the files
 carried the new texts). The DB-021 cross-check held: hiding the
-assignment-free filler left the pill at its zero form. The DB-023
+assignment-free filler (since T-541/D-479 the seeded, assignment-free
+Hide probe) left the pill at its zero form. The DB-023
 cross-check held: the settings' base-file change dirtied r2 alone
 (the pill's singular form), the following sync wrote
 `CLAUDE.md`, and the old `AGENTS.md` stayed with its pre-run bytes.

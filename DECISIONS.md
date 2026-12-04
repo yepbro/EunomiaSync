@@ -75233,6 +75233,11 @@ the release platforms' own engines run their own smoke runs):**
    on top so every observed row paints below it. A candidate
    app-compat finding for the Linux release platform (WebKitGTK is
    Linux's engine): raised as a follow-up card, not fixed here.
+   (_Re-trued by T-541/D-479: an engine-independent CSS flow collapse
+   — the header row carried the body rows' absolute `.matrix-row`
+   class, so the sticky head had no flow height — fixed in
+   `matrix-frame.css`, and the filler workaround removed from the six
+   scenario worlds._)
 2. The a11y bridge flaps after UI updates (a name reads NO MATCH on
    one connection and FOUND on the next): the retries live inside one
    python process, and every press is verified by the database or the
@@ -76221,6 +76226,192 @@ exit 0 each, 2882 tests green). Dispositions:
   triple.
 - _P3-2 TAKEN_ — the mutation paragraph records M6/M7 (the round-1
   boundary probes) and M8 (the round-2 flag-alone probe).
+
+### D-479 — T-541: the "first two body rows under the sticky header" is not WebKitGTK compositing — the header row's own `.matrix-row` absolute class collapses the sticky head's flow height on every engine; the live-desktop walk disproves the engine attribution, the fix returns the row to flow, and the filler workaround leaves with it — 2026-12-04
+
+**Problem:** T-538's Xvfb run (D-472 lesson 1) observed the grid's first
+two body rows painting under the sticky header at every scroll offset,
+attributed it to WebKitGTK compositing (Xvfb, GDK_BACKEND=x11), and
+worked around it by seeding two filler instructions on top in every
+real-IPC scenario world. The card's premise was the same: a
+WebKitGTK-specific paint defect to verify on the live desktop and fix
+or rule as an Xvfb artifact. Chromium was called clean — but only in
+the sense that the e2e geometry pin (`e2e/matrix-grid.spec.ts`) is
+green there; the pin never measured the covering fact.
+
+**Verification (the live desktop, not Xvfb):** the dev binary was built
+and launched on the machine's real GNOME Wayland session (seat0, the
+XWayland `:0` screen, GDK_BACKEND=x11 — the same WebKitGTK engine the
+release runs, composited by mutter, no Xvfb), inside the launcher's
+own isolation form (private D-Bus session, isolated XDG_DATA_HOME,
+dedicated Vite port). The world seeded r1 and 45 instructions Row
+01..Row 45 — NO fillers. The window was wheel-scrolled (XTest button-5
+notches at a grid-body point) and frame-grabbed at three offsets.
+(The pre-fix frames were captured under the same shots/ names the
+post-fix walk later reused — the files there now show the POST-FIX
+state; the pre-fix facts above come from the first walk's reads,
+recorded here and in the task log.)
+Pixel evidence lives in `target/real-ipc-smoke/t541-live/shots/`
+(win-before/before2/after5/after10.png — the window rect, the portal
+/XGetImage protocol below). Facts:
+
+- At scroll 0 the first VISIBLE body row is Row 03 (its text at
+  window y≈189, row pitch 28 px): Row 01 and Row 02's slots sit exactly
+  under the header band (header text at y≈141-158), and no row pixels
+  read there — the header's opaque background covers them.
+- The pre-scroll noise-floor pair (two grabs 1.2 s apart) diffs to
+  NOTHING — the observed changes are scroll/content, not capture noise.
+- Confirmed: the defect reproduces on the LIVE desktop. Not an Xvfb
+  artifact. At scroll 0 the first VISIBLE body row is Row 03 (rows
+  1-2 hidden); the scrolled offsets' pre-fix contamination (the
+  portal dialog, the protocol note below) left the offset-independence
+  to the mechanism reading and the post-fix walk.
+
+**Readings (rule 2, at the installed sources, before any code; and the
+protocol discoveries, recorded because they cost the walk):**
+
+1. **The header row is absolutely positioned — the sticky head has no
+   flow height.** `src/components/shell/matrix-frame.css:103-108`
+   (`.matrix-row { position: absolute; ... }`) applies to BOTH the body
+   rows and the header row — the header carries the same class
+   (`src/components/matrix/MatrixGrid.vue:1371`,
+   `class="matrix-row grid-headrow"`), and no rule re-positions it:
+   `.grid-head` (:85-89) is only `position: sticky; inset-block-start:
+0; z-index: 20;`, `.grid-headrow` (:91-94) only background/border.
+   An absolute row contributes no height (the file's own comment says
+   so for the cells), so the sticky head collapses to height 0 and the
+   body spacer starts at the scroller's content top — under the pinned
+   header. Measured in Chromium (`e2e` probe, the M world):
+   `grid-head` computed `position: sticky`, height **0**;
+   `grid-headrow` computed `position: absolute`, height 47.2; the
+   first body row's top = the head's top (53) — both at y 53, 47 px
+   above where a covered header would end (the header's bottom,
+   100.19). The defect is
+   therefore ENGINE-INDEPENDENT CSS flow collapse, not WebKitGTK
+   compositing: the "Chromium clean" of the card's premise was the
+   absence of a pin for this fact, not an absence of the defect.
+2. **The component's own LAYOUT comment states the intended shape** —
+   `MatrixGrid.vue:16-41`: "The header rowgroup sits IN FLOW above the
+   body spacer, so body row i lives at content y = headerH + i·28 …
+   the sticky header covers the top headerH px of the viewport, the
+   first rendered row starts precisely below it". The implementation
+   contradicts the comment (the row is absolute), and the virtualizer
+   math (scrollMargin 0, rows 28 px) is built ON the comment's premise:
+   at scroll s the top rendered item lands at viewport y =
+   headerH + (i·28 − s) ∈ (headerH − 28, headerH] — just below the
+   header — exactly when the head carries its flow height. The observed
+   offset-independence (always ~2 rows hidden) follows from the same
+   arithmetic with height 0: every rendered window has its topmost
+   items under the pinned header band.
+3. **The fix reading: return the header row to flow while keeping it a
+   containing block.** `.grid-head .matrix-row { position: relative; }`
+   (not `static`): relative keeps the row POSITIONED, so the sticky
+   corner cells inside (`.grid-head .c-check`/`.c-name`,
+   matrix-frame.css:165-177) keep their containing block (the row) and
+   the e2e P2-2 corner pin keeps its geometry; relative + no offsets
+   renders the same box the absolute row had (auto offsets used the
+   static position) while now CONTRIBUTING the flow height the sticky
+   head — and the virtualizer's headerH skew — need. One rule, one
+   file; no `.vue` change needed.
+4. **The live-desktop pixel protocol (recorded for the next walk):**
+   XWayland's root window carries NO pixels — ffmpeg x11grab reads
+   black, and `org.gnome.Shell.Screenshot` is AccessDenied to
+   non-shell callers. The freedesktop portal Screenshot
+   (interactive=false) works but RE-ASKS permission mid-session: the
+   modal dialog parked over the app window and swallowed the scroll
+   input (the first walk's after-offset grabs caught the dialog, not
+   the grid). The working form reads the app window's OWN X11 window
+   (the app under GDK_BACKEND=x11 is an X11 client): a ctypes-Xlib
+   XGetImage of the window id — no portal, no dialogs, no root reads.
+   Wheel scroll: XTest button-5 notches at a grid-body pointer
+   position (no clicks, no focus changes, no state mutations). The
+   task-local drivers live in `target/real-ipc-smoke/`
+   (t541-live.sh, xgetimage.py, portal-shot.py, analyze_t541.py —
+   gitignored with target/, not part of the committed smoke form).
+
+**The fix (one rule):** matrix-frame.css gains, beside the grid-head
+block, `.grid-head .matrix-row { position: relative; }` with the
+collapse story in a comment. The e2e geometry pin gains the covering
+facts: the UNSCROLLED first body row's box must start at or below the
+header row's bottom edge (red pre-fix — received 53 vs expected ≥
+99.19 in the M world — green after); at a one-row scroll offset the
+second item sits exactly below the header; the header row stays
+pinned at the grid's top edge after a scroll (the vertical
+stickiness half) and its background stays opaque. Falsifiability
+demanded and shown: stripping sticky/background from the head turns
+the pin red; the file restored byte-identical. The post-fix
+live-desktop walk ran the same protocol over the fixed frontend (the
+CSS is Vite-served; the binary needed no rebuild): Row 01 VISIBLE at
+the header's bottom edge at scroll 0 (pre-fix the first visible row
+was Row 03); a deep offset (~20 rows) leaves the header band
+PIXEL-IDENTICAL — the single change band starts AT the band's bottom
+edge; a small offset shows the partially-scrolled first row's sliver
+correctly covered. Frames: `target/real-ipc-smoke/t541-live/shots/`
+(win-before/before2/after5/after10.png + analysis.txt).
+
+**The filler workaround leaves (rule 11):** the two filler instructions
+leave all six real-IPC scenario worlds (smoke-s3b, smoke-s4-s6,
+smoke-s5, smoke-s7, smoke-s9, smoke-s10 — seeds, comments, and the
+step counts that named them; the probe positions renumbered into the
+freed slots), the launcher header's obsolete paint-quirk paragraph is
+REMOVED (it described the workaround, not a live fact), manual-smoke's
+S9 line re-trues with the substitution annotated, and D-472's lesson 1
+gets an inline re-true note pointing here. Two scenarios re-run
+through the launcher (the standard Xvfb form) over their filler-free
+worlds as the regression proof — smoke-s3b and smoke-s4-s6, PASS exit
+0 each (the s4-s6 walk also covers the re-tuned dashed-border crop);
+the live-desktop walk is this entry's engine proof.
+
+**Checks:** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
+`pnpm test` (the full frontend chain — the diff touches .css/.vue),
+`npx playwright test e2e/matrix-grid.spec.ts` (the pin, exit 0), the
+launcher smoke re-runs (smoke-s3b, smoke-s4-s6 — exit 0 each). No Rust was touched, so
+`cargo test --doc --workspace` is not required (the D-195 rule gates
+it on Rust diffs). Results are recorded in the task commit's body.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t541-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2,
+5×P3.** The reviewer independently re-measured the fix in Chromium
+(head 0 → 47.19, first row 53 → 100.19), reproduced both
+falsifiability mutations, re-ran the pin and the matrix suites, and
+verified the scenario worlds' name-addressing. All five findings
+taken in the amended commit:
+
+- _P3-1 TAKEN_ — manual-smoke's dated D-475 pass line named "Hide
+  probe", which did not exist at that run; the line now keeps the
+  historical fact ("hiding the assignment-free filler") with the
+  substitution annotated.
+- _P3-2 TAKEN_ — the Chromium-measurement paragraph's "94 px" figure
+  corrected to 47 px (53 → the header bottom 100.19).
+- _P3-3 TAKEN_ — the verification paragraph now states the pre-fix
+  frames were captured under the same shots/ names the post-fix walk
+  later reused; the files show the post-fix state, the pre-fix facts
+  live in the recorded reads.
+- _P3-4 TAKEN_ — the two new covering pins gained the upper bound
+  (≤ bottom + 1 each): "exactly below" is pinned two-sidedly (the
+  reviewer demonstrated a 28 px-gap regression that the one-sided
+  form missed); the pin re-ran green.
+- _P3-5 TAKEN_ — s4-s6's dashed-border evidence crop re-tuned to the
+  fixed row grid (y 138 → 132, the reasoning in a comment);
+  smoke-s4-s6 re-ran green through that step.
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t541-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1, 0×P2,
+2×P3.** The reviewer confirmed every round-1 fix landed and raised no
+re-raises. Both findings are record-accuracy fixes in this entry,
+taken in the same amend:
+
+- _P3-1 TAKEN_ — the entry's "One scenario re-runs through the
+  launcher" understated the verification: two re-ran (smoke-s3b,
+  smoke-s4-s6); the filler-workaround paragraph and the checks line
+  now say so.
+- _P3-2 TAKEN_ — "the paint-quirk paragraph re-trues to the fixed
+  state" misdescribed a deletion; the paragraph now says the obsolete
+  paragraph is REMOVED.
+
+After the round-2 fixes the review phase is complete per the house
+two-round cycle (two different models: deepseek-v4.1-flash,
+hy4-flash).
 
 ### D-480 — T-548: the TEST-ONLY list pin's declaration reading turns comment-aware — readTestOnlyModules reuses the inlaid stripBlockComments, closing D-477's out-of-scope candidate — 2026-12-04
 
