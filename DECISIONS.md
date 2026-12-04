@@ -77357,3 +77357,313 @@ re-trued; §16 narrowed to the two asks the walk actually covered
 citations labeled pre-fix; the unused `mountFlowGrid` stub
 parameter dropped. Third round not demanded — the house two-round
 cycle is complete (deepseek-v4.1-flash, hy4-flash).
+
+### D-486 — T-232: the dmg/deb/AppImage packages — the explicit targets list, the deb's webkit2gtk dependency, and the push-gated package job — 2026-12-04
+
+Source: card T-232 (release block; spec §14, NFR-001…003). "macOS
+.dmg/.app for arm64 and x64, Linux .deb and .AppImage with a
+webkit2gtk-4.1 dependency; installers are not signed (P1)."
+
+**The readings (rule 1, before any edit).** All bundler facts below
+were verified against the installed CLI's own sources (tauri-cli
+2.12.5, tag `tauri-cli-v2.12.5`, cited per file), not assumed:
+
+- (i) **The targets form**: an explicit list
+  `bundle.targets: ["dmg", "deb", "appimage"]` in
+  `src-tauri/tauri.conf.json` — not `"all"`, not per-platform
+  `--bundles` flags in CI. Intent: the config states the shipped
+  formats — spec §14's non-optional set (`.rpm` is "optional", the
+  Windows row is another card's scope, so `nsis`/`msi` stay out).
+  Duplication: `Settings::package_types()` (tauri-bundler
+  `bundle/settings.rs`) filters a configured list by the host's
+  native targets — macOS → `dmg`, Linux → `deb`+`appimage` — so ONE
+  uniform CI step (`pnpm run tauri build`) builds each leg's formats
+  with zero per-platform flags; `"all"` would additionally build the
+  optional `rpm` and, on any future Windows package leg, `msi`+`nsis`
+  outside this card. A list that filters to empty on a platform is
+  not an error (`bundle.rs` `bundle()`: `if package_types.is_empty() {
+return Ok(()) }` — and the Rust-level filter in
+  `bundle.rs` `bundle_project()` likewise returns empty). The `.app`
+  half of spec §14's macOS row arrives through the `dmg` target
+  itself: `macos/dmg/mod.rs` `bundle_project()` builds the `.app`
+  (`app::bundle_project`) and reports both `dmg` and `app` paths.
+- (i-b) **The deb dependency**: `bundle.linux.deb.depends:
+["libwebkit2gtk-4.1-0"]`. The full verified chain has two layers (the
+  second of which the local build corrected): the deb control file's
+  `Depends:` line is written only from the bundler settings'
+  `deb().depends` (tauri-bundler `bundle/linux/debian.rs`,
+  `generate_control_file`), but the CLI POPULATES those settings on
+  Linux by concatenating the config list with unconditional defaults
+  `libwebkit2gtk-4.1-0` and `libgtk-3-0` (tauri-cli
+  `src/interface/rust.rs`: `depends_deb.push("libwebkit2gtk-4.1-0")`,
+  `push("libgtk-3-0")` — the config list is extended, never replaced,
+  never deduplicated). The locally built control file shows the exact
+  consequence: `Depends: libwebkit2gtk-4.1-0, libwebkit2gtk-4.1-0,
+libgtk-3-0` — the config entry twice (ours plus the CLI's) and gtk3.
+  Reading: the §14 dependency is delivered by either half, so the
+  config line is not load-bearing for today's CLI; it is kept anyway
+  as the repo-owned statement of the spec sentence — a default the CLI
+  may change (a future webkit2gtk major) would otherwise silently move
+  the deb's declared dependency, while this line pins it in this tree
+  at the cost of one duplicate control-file entry (dpkg semantics: the
+  same unversioned package twice — harmless). The spelling is the
+  runtime binary package `libwebkit2gtk-4.1-0`, verified published for
+  both supported series (Launchpad API: noble
+  2.52.6-0ubuntu0.24.04.2, resolute 2.52.6-0ubuntu0.26.04.2) — the
+  `-dev` package CI installs is the build-time half of the same source
+  package.
+- (i-c) **The macOS floor in the package metadata**:
+  `bundle.macOS.minimumSystemVersion: "12.3"`. The bundler default is
+  `10.13` (tauri-utils config docs), which would make the dmg's
+  `LSMinimumSystemVersion` lie about NFR-001's floor (macOS 12.3,
+  D-207: the native `<dialog>` needs Safari 15.4 = 12.3 — the floor
+  the spec and the two code comments already carry). The CLI also
+  exports `MACOSX_DEPLOYMENT_TARGET` from the key (build.rs
+  `command()`), aligning the Rust compile's availability floor with
+  the shipped claim.
+- (ii) **The CI form**: a separate `package` job in
+  `.github/workflows/ci.yml`, modeled on the build matrix, matrix
+  `[ubuntu-24.04, macos-15, macos-15-intel]`, gated
+  `if: github.event_name == 'push'` (main pushes only), uploading
+  `target/release/bundle/{dmg,deb,appimage}` via
+  `actions/upload-artifact@v7` with `if-no-files-found: error`.
+  Criterion (normal-CI cycle vs heavy bundles): extending the build
+  legs was rejected — five PR legs would turn from a debug compile
+  smoke into release+bundle builds, the exact heavy cost the
+  criterion names; a separate workflow file was rejected — the house
+  keeps the pipeline in ci.yml (the release workflow is T-234's own
+  file), one concurrency group, one file to read. Push-gating keeps
+  the PR cycle unchanged while every merge to main proves "the
+  packages build in CI" (the card's acceptance half); a packaging
+  regression that slips a PR reddens the post-merge push, which the
+  standing CI control (AGENTS.local.md) works up. The Linux leg is
+  pinned to `ubuntu-24.04` — the support floor: a deb/AppImage built
+  against the floor's glibc installs across 24.04→26.04, one built on
+  26.04 (`ubuntu-latest`) may reference symbols 24.04 lacks; the
+  "installable on clean systems" half is exactly what pins the build
+  to the oldest supported system. macOS legs mirror the build matrix
+  (`macos-15` = arm64, `macos-15-intel` = x64).
+- (iii) **AppImage system dependencies**: none beyond the existing
+  Tauri dependency set. Verified from tauri-bundler
+  `bundle/linux/appimage/linuxdeploy.rs`: the bundler itself
+  downloads `linuxdeploy-07333c6` and `AppRun` into the user cache
+  (`dirs::cache_dir()/tauri`), writes the embedded gtk plugin script
+  beside them, and runs linuxdeploy with `APPIMAGE_EXTRACT_AND_RUN=1`
+  plus `--appimage-extract-and-run` — no FUSE on the runner is
+  needed; the WebKitNetworkProcess/WebKitWebProcess/injected-bundle
+  files are copied from the build machine's system dirs into the
+  AppDir when present. Two output facts (both verified against the
+  locally built image, round-1 review): the extract-and-run flag is
+  a BUILD-time detail of executing linuxdeploy — the shipped image
+  embeds the standard type-2 AppImage runtime
+  (`--appimage-version` → AppImage/type2-runtime@fedfad5), which
+  mounts through FUSE when the USER runs it, with the runtime's own
+  `APPIMAGE_EXTRACT_AND_RUN=1` as the documented FUSE-less escape;
+  and the image is self-contained for the web stack — linuxdeploy's
+  gtk plugin puts `libwebkit2gtk-4.1.so.0` (94.8 MB) and
+  `libgtk-3.so.0` into the AppDir's `usr/lib/` (259 MB uncompressed,
+  hence the 88.57 MiB artifact), which is why §14 assigns the
+  webkit dependency to the DEB, not to the AppImage.
+- (iv) **"Installable on clean systems"**: CI proves the BUILD half
+  (green package legs, artifacts uploaded, `if-no-files-found:
+error`); the INSTALL half is the owner's manual smoke — a new
+  section in `docs/manual-smoke.md` (the spec's designated home:
+  §15.1 "manual smoke checks tracked in docs/manual-smoke.md", §15.3
+  Linux row "running the AppImage") covering deb install on a clean
+  Ubuntu, AppImage launch, and the unsigned dmg's context-menu open
+  (§14 P1 posture). A local container install test was rejected: a
+  clean-system claim needs a clean system, which this dev machine
+  (Ubuntu 26.04 with webkit2gtk already installed) is not; the local
+  proof below inspects the built deb's control file with the
+  distro's own `dpkg-deb` instead.
+
+**The unsigned posture (P1), verified on all three signing seams.**
+No signing keys enter the config or the job: (a) macOS — with no
+`signingIdentity` and no `APPLE_CERTIFICATE` env, `keychain()`
+returns `None` and codesigning is skipped entirely (tauri-bundler
+`bundle/macos/app.rs`/`sign.rs`) — the dmg ships unsigned and
+un-notarized, exactly §14's "opened by hand through the context
+menu" until the P1 task lands; (b) the updater — `sign_updaters()`
+runs only when `bundle.createUpdaterArtifacts` is set (tauri-cli
+`bundle.rs`; tauri-utils `Updater::default()` is `Bool(false)`), so
+no `TAURI_SIGNING_PRIVATE_KEY` is required for these legs — that
+seam stays T-234's boundary (D-484); a vitest pin keeps the flag
+unset so flipping it is a conscious release-workflow edit, not a
+silent CI breakage; (c) Windows — not this card's target set. The
+CI job sets no secrets.
+
+**The implementation.** `tauri.conf.json`'s bundle section gains the
+three-targets list, `macOS.minimumSystemVersion`, and
+`linux.deb.depends`; the `plugins.updater` zone (T-229/D-484) is
+untouched. The `package` job in ci.yml follows the build job's step
+skeleton (checkout, pnpm, Node 22, rust toolchain, rust-cache, the
+Linux apt line, then `pnpm run tauri build` — the pnpm-without-`--`
+flag form of D-018, no flags to forward since the config targets do
+the selecting) plus the artifact upload. The build job's stale
+comment ("the bundled .dmg/.app artifacts arrive with the release
+task") is corrected to name the package job; ARCHITECTURE.md's CI
+section (job count, job list) follows; `docs/manual-smoke.md` gains
+the install section.
+
+**The pins (`src/packaging-pins.spec.ts`, vitest — the src-root
+placement and node:fs readSource pattern of D-367/D-484).** Four
+tests over the real `tauri.conf.json`: (1) `bundle.targets` is
+exactly the three-format list (sorted compare — a reorder is not a
+behavior change, an add/remove is); (2) `bundle.linux.deb.depends`
+is exactly `["libwebkit2gtk-4.1-0"]` (the repo-owned statement of
+§14's webkit dependency; the CLI injects the same package too — the
+(i-b) concatenated form); (3) `bundle.macOS.minimumSystemVersion` is
+`"12.3"` (NFR-001's floor in the shipped metadata); (4) the unsigned posture —
+`macOS.signingIdentity`, `windows.certificateThumbprint`,
+`windows.signCommand` absent and `createUpdaterArtifacts` absent or
+false (the P1 ruling until a signing task consciously edits this
+pin). The CI yaml is NOT pinned: no YAML parser exists in the repo,
+a textual grep would mirror the implementation rather than test it
+(rule 4), and adding a parser/linter is a dependency decision (rule 9) — the declared form is GitHub Actions' own parser at dispatch
+(a syntax error reddens the run before any job) plus review; the
+Rust config suite already parses the whole config (every build leg
+runs `tauri build`, whose `get_config` schema-validates it with
+`deny_unknown_fields`), so a malformed bundle section cannot land
+silently.
+
+**The mutations (each verified red, restored, then green).** M1
+`targets` → `"all"`; M2 `targets` minus `appimage`; M3 `depends`
+removed; M4 `depends` → `["webkit2gtk-4.1"]` (the spec's prose
+spelling, not the binary package); M5 `minimumSystemVersion` →
+`"10.13"`; M6 a `signingIdentity` value; M7 `createUpdaterArtifacts:
+true`. Each reddened the pin's own test (M1/M2 the targets test, M7
+the updater-flag test — a distinct assertion so a flip cannot hide
+inside a boolean-or); all restored green.
+
+**The local bundle proof (the one sanctioned release run).** One
+`pnpm run tauri build` on this Ubuntu 26.04 dev machine (release
+profile; the config's targets list selects deb + appimage on a Linux
+host), under the resource policy: `free -h` showed 12 Gi available
+(floor 6 Gi), `CARGO_BUILD_JOBS=2`, `target/` on disk — exit 0: the
+frontend build (vue-tsc + vite), a 12m 06s release compile, then both
+bundles — `target/release/bundle/deb/EunomiaSync_0.1.0_amd64.deb`
+(7.55 MiB, 7 914 474 bytes) and
+`target/release/bundle/appimage/EunomiaSync_0.1.0_amd64.AppImage`
+(88.57 MiB, 92 871 160 bytes; `file` reports an ELF static-pie — the
+AppImage type-2 self-mounting form, with the AppDir beside it). The
+AppImage half proves the bundler's download path too (linuxdeploy,
+AppRun and the appimage plugin fetched into `~/.cache/tauri`, run
+extract-and-run — the reading (iii) form). The deb was inspected with
+the distribution's own `dpkg-deb` (the independent oracle — not the
+bundler that wrote it): exit 0, `Package: eunomia-sync`, `Version:
+0.1.0`, `Architecture: amd64`, `Maintainer: Den Brooks
+<denis@yepbro.pro>` (from the Cargo.toml authors), the Cargo.toml
+description, and `Depends: libwebkit2gtk-4.1-0,
+libwebkit2gtk-4.1-0, libgtk-3-0` — the concatenated (i-b) form, the
+observation that corrected the first one-layer reading. What the run
+does NOT prove (stated honestly): the .dmg/.app halves (macOS hosts
+build them — CI's package legs), the floor-built deb (this machine is
+26.04; the CI Linux leg is pinned to 24.04 for exactly that), and
+installation anywhere (no clean system here — manual-smoke section
+17).
+
+**The CI yaml validation (declared form + one local parser pass).**
+No YAML linter lives in the repo (adding one is a dependency
+decision, rule 9), so the standing validation is GitHub Actions' own
+parser at dispatch — a syntax error reddens the run before any job
+starts — plus review. For this task one extra local pass ran
+actionlint 1.7.7 (binary downloaded to /tmp/opencode, outside the
+repo, not committed): the only findings are three `label
+"macos-15-intel" is unknown` warnings — a stale label database in
+that Feb-2025 actionlint release; two of the three hits are main's
+pre-existing matrix lines, the third is the new package matrix
+repeating the same label the repo already runs on (the label exists
+per actions/runner-images#13045, the CI comments track its
+lifecycle). No findings on the new job's structure, steps, or
+expressions.
+
+**The checks.** `pnpm lint`, `pnpm format:check` (after
+`prettier --write` on the touched md/ts files), `pnpm typecheck`,
+`pnpm test` (105 files, 2894 tests, the four pin tests included) —
+all exit 0 on the task tree. No `.rs` file changed
+(`grep '\["bundle"\]' src-tauri/src/` finds no reader — the Rust
+config pins read identifier/app/security/plugins, none the bundle
+section), so the local doc-test chain (D-195) is not triggered by
+this task's file set; CI's `cargo test --workspace` and every build
+leg's `get_config` schema parse still cover the Rust side of the
+config on all platforms.
+
+**Stated limits / what CI and the owner will prove.** CI's first
+green run after the merge proves: the three package legs build their
+formats on real hosts (the dmg path — including bundle_dmg.sh's
+osascript/Finder leg, a macOS-runner fact this Linux machine cannot
+check; Tauri's own release CI exercises the same path, but the first
+run is the proof), the floor-pinned 24.04 deb/AppImage, and the
+artifact upload (`if-no-files-found: error`). The owner proves:
+install on clean systems (manual-smoke section 17). Watched, not
+provable here: the macOS Intel label's queue times (infra noise per
+AGENTS.local.md, verified by the next green run).
+
+Round-1 review addendum (D-486, same task; report
+`.opencode/reviews/t232-r1.md`, deepseek-v4.1-flash — VERDICT:
+APPROVE, 0×P0/P1, 1×P2, 3×P3; the T-229-zone untouched-ness, the
+push gating, the ubuntu-24.04 floor pin and the unsigned posture all
+re-verified independently) — the findings processed (each re-verified
+against the built artifacts before taking, not taken on the
+reviewer's word):
+
+- **P2 (manual-smoke claimed "the image is built to extract-and-run,
+  so no FUSE wrapper is expected" — wrong layer: the
+  APPIMAGE_EXTRACT_AND_RUN=1 the bundler sets is how LINUXDEPLOY is
+  executed at build time; the shipped image embeds the standard
+  type-2 runtime, which mounts through FUSE when the USER runs it,
+  and a container/FUSE-less clean system — which the same entry's
+  Prepare explicitly allows — would fail the step as written)
+  TAKEN** — re-verified locally: `--appimage-version` prints
+  AppImage/type2-runtime@fedfad5, the binary's strings carry
+  fusermount/libfuse; the step now names the FUSE mount and the
+  runtime's documented `APPIMAGE_EXTRACT_AND_RUN=1` escape, and the
+  reading (iii) records both layers.
+- P3 (the smoke's "the webkit runtime itself comes from the system"
+  was backwards — the AppDir carries libwebkit2gtk-4.1.so.0
+  (94 803 433 bytes) and libgtk-3.so.0 in usr/lib/, which is why the
+  artifact is 88 MiB and why §14 assigns the webkit dependency to
+  the deb, not the AppImage) TAKEN — re-verified by listing the
+  AppDir (usr/lib 259 MB uncompressed); the Pass bullet and the
+  reading (iii) now state the self-contained web stack.
+- P3 ("no installer asked for elevation anywhere (SEC-012)" was
+  self-contradictory with the step-1 `sudo apt install` — SEC-012
+  speaks of the app running unprivileged, not of apt's usual root)
+  TAKEN — the criterion now scopes SEC-012 to the app, names step
+  1's root as the package manager's own, and keeps the
+  AppImage/dmg legs elevation-free.
+- P3 (this entry's pins section still said "the verified no-default
+  fact above makes this the only carrier", the pre-correction
+  wording that reading (i-b) had already superseded — the record
+  contradicting itself ten lines apart) TAKEN — the pins section now
+  cross-references the (i-b) concatenated form.
+
+Round-2 review addendum (D-486, same task; report
+`.opencode/reviews/t232-r2.md`, hy4-flash — the second, different
+model; VERDICT: APPROVE, 0×P0/P1, 3×P3; every round-1 fix re-verified
+landed, the T-229 zone, the push gating and the pins re-audited) —
+the findings processed (each verified against the files before
+taking):
+
+- P3 (a markdown-list accident in this entry's local-proof paragraph:
+  a rewrapped line beginning `+ AppRun` is a list marker to
+  prettier, so a blank line and a `- ` bullet split the sentence and
+  indented the next eight lines into a bogus list item, mangling the
+  record of the dpkg-deb inspection) TAKEN — the paragraph is one
+  flowing sentence again ("linuxdeploy, AppRun and the appimage
+  plugin fetched…"); the lesson: no prose line in a DECISIONS entry
+  may begin with a `+`/`-`/`*` marker character, or prettier will
+  re-list it.
+- P3 (ARCHITECTURE.md's package bullet cited "(§15.1)" for the
+  install proof — the SPEC section, ambiguous against the smoke
+  file's own numbering) TAKEN — the bullet now cites
+  `docs/manual-smoke.md` §17 (spec §15.1's manual-smoke home).
+- P3 (the ci.yml comment "runs it with APPIMAGE_EXTRACT_AND_RUN=1,
+  so no FUSE is required" left the build/user layer distinction
+  implicit — the same ambiguity round 1 corrected in the smoke
+  entry) TAKEN — the comment scopes the claim to the BUILD runner
+  and points at the user-side FUSE escape recorded in the manual
+  smoke.
+
+The review phase ends here: two rounds on two different models, both
+APPROVE, every finding taken, none rejected.

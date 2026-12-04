@@ -1037,6 +1037,79 @@ luck), and the document returns after the close. If an ask is
 missing from the tree while visible on screen, that is the D-485
 defect class returning — record the frame and the tree dump.
 
+## 17. The packages install and run on a clean system (desktop OS; platform split below)
+
+Source: spec §14 (the package table: macOS `.dmg`/`.app` arm64 and
+x64, Linux `.deb` and `.AppImage` with the `webkit2gtk-4.1`
+dependency, installers not signed — P1), §15.1 (the manual smoke
+home), §15.3's Linux row ("running the AppImage"); card T-232/D-486.
+CI proves the build half — the `package` job produces the artifacts
+and uploads them (`if-no-files-found: error`) — but a built package
+is not an installed one, and a clean system is a state this dev
+machine cannot reproduce. This entry is the install half.
+
+**Prepare.** The `packages-*` artifacts from a green `package` run
+(downloaded from the workflow run page), and a clean OS per leg:
+Ubuntu 24.04 or newer without `libwebkit2gtk-4.1-0` installed (a VM
+or container fresh enough that `dpkg -l libwebkit2gtk-4.1-0` reports
+not-installed), macOS 12.3 or newer matching the artifact's
+architecture (arm64 dmg on Apple Silicon, x64 dmg on Intel).
+
+**Do.**
+
+1. Linux, deb: `sudo apt install ./EunomiaSync_<version>_amd64.deb`
+   (apt, not `dpkg -i`, so the dependency resolution is real), then
+   launch EunomiaSync from the desktop entry.
+2. Linux, AppImage: `chmod +x EunomiaSync_<version>_amd64.AppImage`
+   and run it (`./EunomiaSync_<version>_amd64.AppImage`). The image
+   embeds the standard type-2 AppImage runtime, which mounts through
+   FUSE: on a system without FUSE (a container, or a desktop that
+   ships no libfuse2) the plain run fails with the runtime's own
+   "Cannot mount AppImage" error — then run it as
+   `APPIMAGE_EXTRACT_AND_RUN=1 ./EunomiaSync_<version>_amd64.AppImage`
+   (the runtime's documented escape; the extract-and-run flag the
+   BUNDLER sets is a build-time detail of running linuxdeploy, not a
+   property of the shipped image).
+3. macOS: mount the dmg, drag the `.app` to `/Applications`, eject
+   the dmg. Open the app BY HAND through the context menu (right
+   click → Open, then confirm in the dialog).
+
+**Pass when.**
+
+- Step 1's apt line reports the webkit2gtk resolution (the
+  `libwebkit2gtk-4.1-0` dependency pulled or already satisfied by an
+  explicit apt line, never a missing-dependency error — spec §14's
+  "Depends on webkit2gtk-4.1") and the app window opens and renders
+  the empty-project state.
+- Step 2's AppImage opens the same window without a missing-library
+  dialog (§15.3's Linux row: running the AppImage) — either through
+  FUSE or through the extract-and-run escape above. The image is
+  self-contained for the web stack: the AppDir carries
+  `libwebkit2gtk-4.1.so.0` and `libgtk-3.so.0` inside `usr/lib/`
+  (that is why the artifact is tens of MiB and why §14 assigns the
+  webkit dependency to the DEB, not to the AppImage); the rest of
+  the system stack (glibc, X11/Wayland client libs) still comes from
+  the OS.
+- Step 3 shows the unsigned-app dialog (§14 P1: "Installers are not
+  signed or notarized for now… the app must be opened by hand
+  through the context menu") and the app opens after the explicit
+  confirm — on a system older than 12.3 the Finder refuses instead
+  (the package declares the NFR-001 floor, D-207).
+- Every leg: the app runs unprivileged and writes its data directory
+  under the spec §5.5 identifier (`pro.yepbro.eunomiasync`);
+  SEC-012/NFR-011 speak of the app, not of apt itself — only the
+  deb's system-wide install step uses the package manager's usual
+  root (step 1), and the AppImage/dmg legs never elevate at all.
+
+**Restore.** Uninstall per leg: `sudo apt remove eunomia-sync` (the
+deb's Package field is the product name's kebab spelling;
+REL-003: the data directory survives an uninstall — check
+`~/.local/share/pro.yepbro.eunomiasync/` is still there after the
+remove); delete the AppImage file; drag the `.app` to the Trash and
+remove `~/Library/Application Support/pro.yepbro.eunomiasync/` if
+the scratch state is not wanted. The clean-system machine itself is
+the throwaway.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

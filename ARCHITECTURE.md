@@ -1476,8 +1476,8 @@ scope (spec 7.9).
 
 ## CI
 
-GitHub Actions workflow (`.github/workflows/ci.yml`) runs fourteen jobs
-(DECISIONS.md D-060, D-074, D-168):
+GitHub Actions workflow (`.github/workflows/ci.yml`) runs seventeen jobs
+(DECISIONS.md D-060, D-074, D-168, D-486):
 
 - **lint** — `cargo fmt --check`, `cargo clippy -D warnings`, ESLint,
   Prettier, TypeScript.
@@ -1500,6 +1500,19 @@ GitHub Actions workflow (`.github/workflows/ci.yml`) runs fourteen jobs
 - **build** — `tauri build --debug --no-bundle` on the same five OS
   legs as the test matrix (a compile/link smoke; the macOS legs cover
   both arm64 and x64).
+- **package** — `tauri build` (release, bundled) on
+  `ubuntu-24.04` (deb + AppImage, the support floor so the artifacts
+  install across 24.04→26.04), `macos-15` and `macos-15-intel` (dmg
+  for arm64 and x64; the .app rides inside the dmg path), main pushes
+  only — the PR cycle keeps the fast build smoke, and every merge
+  proves the packages build. The format list lives in
+  `tauri.conf.json` `bundle.targets`; the artifacts upload as CI
+  artifacts (`if-no-files-found: error`). Installers are unsigned
+  (spec §14 P1): the job configures no signing identity or secret,
+  and the update-artifact signing seam stays with the release
+  workflow (T-234, D-484). Installing the artifacts on clean systems
+  is the manual smoke in `docs/manual-smoke.md` §17 (spec §15.1's
+  manual-smoke home).
 
 ## Platform notes
 

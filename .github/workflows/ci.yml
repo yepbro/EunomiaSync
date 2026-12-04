@@ -405,10 +405,10 @@ jobs:
         # the pinned ubuntu-24.04 beside ubuntu-latest — 26.04 — so the
         # compile smoke covers both supported versions too).
         # macos-15-intel adds the macOS x64 compile leg (spec §14 wants
-        # arm64 and x64 artifacts; the bundled .dmg/.app artifacts arrive
-        # with the release task — this is the x64 build smoke); for the
-        # Intel-label lifecycle see the comment on the test-matrix job
-        # above.
+        # arm64 and x64 artifacts; the bundled .dmg/.app artifacts are
+        # the package job's work — this leg is the x64 build smoke);
+        # for the Intel-label lifecycle see the comment on the
+        # test-matrix job above.
         os: [ubuntu-latest, ubuntu-24.04, windows-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -437,3 +437,91 @@ jobs:
         # forward `--debug --no-bundle` to cargo and fail; pass them as tauri
         # options directly (npm swallowed `--`, pnpm does not).
         run: pnpm run tauri build --debug --no-bundle
+
+  # The package job (T-232, spec §14, NFR-001…003): release-profile
+  # builds that produce the shipped formats — .dmg (+ the .app inside
+  # the dmg path) on the two macOS architectures, .deb and .AppImage
+  # on Linux. Kept a SEPARATE job from the build legs on purpose: the
+  # build legs are a debug compile smoke that keeps the PR cycle
+  # light, while this job pays the release-compile price — so it runs
+  # on main pushes only (`github.event_name == 'push'`; the workflow's
+  # push trigger is already main-only). Every merge to main proves the
+  # packages build in CI (the card's acceptance); a packaging
+  # regression that slips a PR reddens the post-merge push, which the
+  # standing CI control works up.
+  #
+  # The format selection is entirely in tauri.conf.json
+  # `bundle.targets: ["dmg","deb","appimage"]`: the bundler filters
+  # that list by the host platform (macOS → dmg, Linux → deb +
+  # appimage), so the build step is the same command on every leg —
+  # no per-platform `--bundles` flags to drift apart (D-486).
+  #
+  # The Linux leg is pinned to ubuntu-24.04 — the spec's support
+  # floor — rather than ubuntu-latest: a deb/AppImage built against
+  # the floor's glibc installs across 24.04→26.04, while one built on
+  # 26.04 may reference symbols 24.04 lacks. The macOS legs mirror the
+  # build matrix: macos-15 is arm64, macos-15-intel is x64 (spec §14
+  # wants both; for the Intel-label lifecycle see the comment on the
+  # test-matrix job).
+  #
+  # Unsigned on purpose (spec §14 P1): the job sets no signing env or
+  # secrets — with no signingIdentity configured, macOS codesigning is
+  # skipped entirely; `bundle.createUpdaterArtifacts` stays unset, so
+  # the CLI never asks for TAURI_SIGNING_PRIVATE_KEY here (that seam
+  # is the release workflow's, T-234/D-484). The AppImage bundler
+  # needs no extra system packages: it downloads its own linuxdeploy
+  # into the runner's cache and runs it with
+  # APPIMAGE_EXTRACT_AND_RUN=1, so no FUSE is required on the BUILD
+  # runner (the shipped type-2 runtime still mounts through FUSE
+  # when the user runs the image — the documented
+  # APPIMAGE_EXTRACT_AND_RUN escape is in the manual smoke).
+  package:
+    name: package (${{ matrix.os }})
+    if: github.event_name == 'push'
+    strategy:
+      # A red leg must not cancel the others, same as the matrices
+      # above: which package format broke is the signal.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Tauri system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential curl wget file
+      - name: Build packages
+        # The same pnpm-without-`--` flag form as the build job
+        # (D-018); no tauri flags at all — the config's targets list
+        # selects what each platform builds.
+        run: pnpm run tauri build
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.os }}
+          # The workspace-root target dir (the Cargo workspace's root
+          # is the repo root, so the bundles land in target/release,
+          # not src-tauri/target). The globs that do not apply on a
+          # leg match nothing, which is fine — only a leg that built
+          # NO package at all fails, via if-no-files-found.
+          path: |
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
