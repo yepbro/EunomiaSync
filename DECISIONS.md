@@ -80061,6 +80061,180 @@ re-run green over the fixed bytes — PASS, exit 0, rc 2):
 The review phase ends here: two rounds on two different models, both
 ACCEPT WITH FIXES, every finding taken.
 
+### D-500 — T-569: actionlint lands as a pinned dev dependency behind the lint:workflows script and a lint-job CI step — the D-486 "parser + review + one-off actionlint" posture trued to a permanent gate — 2026-12-04
+
+**Problem:** D-486's posture pinned ci.yml's shape as "an Actions
+parser on dispatch + review + a one-off local actionlint" — no
+permanent workflows linter existed, and drift was caught only by a
+red CI run or by review. The owner ruling (2026-12-04 triage):
+actionlint enters devDependencies behind `pnpm run lint:workflows`;
+the "CI step without a dependency" recommendation is declined. This
+record trues the D-486 posture claim to the ruling; D-486 itself is
+not edited (rule 11 — the historical record stays, the supersession
+is stated here).
+
+**Sources:** the npm registry records of five candidate packages;
+upstream `rhysd/actionlint` v1.7.12 sources (the tag's
+`rule_runner_label.go`, `docs/config.md`, `docs/usage.md` — read
+from the tag, cited below); the packed
+`github-actionlint@1.7.12` tarball (`dist/bin/actionlint.js`,
+`dist/lib/download.js`, its `package.json`); the audit log of the
+unfloored tree; `.github/scripts/licenses/allow-list.txt`.
+
+**The readings (rule 1, before any edit):**
+
+- (i) **The package.** Five npm candidates, read from the registry,
+  not assumed:
+  - `actionlint` v2.0.6 — "Actionlint as wasm", last publish
+    2022-12-07, wrapping a 2022-era actionlint. Rejected: stale.
+  - `node-actionlint` v1.2.2 (2021-12-24, ISC). Rejected: stale.
+  - `@tktco/node-actionlint` v1.6.0 (2025-07-10, ISC) — own version
+    line not tracking upstream, binary fetched by an install script.
+    Rejected.
+  - `@kjanat/actionlint` v1.17.1 (2026-11-09, MIT) — read at its
+    repo: a FORK with its own 1.15–1.17 release line, own TOML
+    config, wasm plugin system and an announced v2 — not a wrapper
+    of the official tool. Rejected on the ruling's shape.
+  - **`github-actionlint` v1.7.12 — TAKEN** (published 2026-04-13,
+    MIT, judeallred/github-actionlint): the npm version tracks
+    upstream releases exactly (upstream v1.7.12, released
+    2026-03-30 — the latest), and it spawns the OFFICIAL
+    rhysd/actionlint binary, fetched once per machine from the
+    release page into `~/.github-actionlint/bin/<version>/` and
+    cached. Verified in the packed tarball: no install scripts
+    (pnpm 12's build-script blocking is a non-issue); the exit code
+    is forwarded verbatim (`dist/bin/actionlint.js:20-30`, stdio
+    inherited); `ACTIONLINT_BIN`/`ACTIONLINT_RELEASE` provide
+    escape hatches. Pinned EXACT `1.7.12` in devDependencies (the
+    house `^` default would float; the pin is the ruling's
+    requirement) plus the lockfile.
+  - **The honest gap, on the record:** the wrapper does NOT verify
+    the downloaded archive's sha256 (`dist/lib/download.js` never
+    fetches `actionlint_1.7.12_checksums.txt`; upstream publishes
+    it and ships artifact attestations since v1.7.11 — both
+    unused). Integrity rests on TLS plus GitHub's immutable release
+    assets. Follow-up candidate: a checksum-verifying delivery or
+    an upstream PR.
+- (ii) **The labels config.** T-232's "unknown label
+  `macos-15-intel`" ×3 warnings are a STALE LABELS-DB fact, not a
+  missing config: v1.7.12 knows the label
+  (`rule_runner_label.go:55` and `:96` in the tag). The escape
+  would be `.github/actionlint.yaml`
+  `self-hosted-runner.labels` (`docs/config.md:18-23`; the
+  `[runner-label]` error message itself names it) — NOT needed at
+  1.7.12, proven both ways: the clean run is silent, and the
+  mutation below fires `[runner-label]` on all three matrices with
+  the escape spelled in the message. The card's "labels config if
+  needed" resolves negatively: NO `actionlint.yaml` in this change.
+- (iii) **The integration.** A separate `lint:workflows` script
+  (the ruling; extending `pnpm lint` — eslint over the whole repo —
+  rejected: a different domain and tool, and the criterion wants a
+  separate step beside the other linters). Script form: bare
+  `github-actionlint` with NO file args — the official CLI
+  auto-discovers `.github/workflows` (`-verbose` run: 2 files
+  collected — ci.yml AND ci-rerun.yml), while a directory ARGUMENT
+  fails with exit 3 (`docs/usage.md:181-190`: 0 clean, 1 problems,
+  2 bad option, 3 fatal). CI: one step appended to the lint job
+  after TypeScript (the pnpm-script linters stay grouped), a single
+  `run: pnpm run lint:workflows` — the step's exit status is its
+  own (rule 5).
+
+**The audit floors (rule-9 exception, the pnpm-workspace.yaml
+precedent):** the wrapper's declared ranges (`adm-zip ^0.5.16`,
+`tar ^7.4.0`) cannot reach the patched lines — 27 advisories (8 on
+adm-zip, all patched in ≥0.6.1; 19 on tar 7.5.22+, most patched in
+≥8.0.0 and GHSA-7c32-79xj-j3jp — a path-reservation memory/CPU
+exhaustion, fixed in the `v8.0.2` release, verified from the OSV
+record's `introduced: 0, fixed: 8.0.2` events — only in ≥8.0.2;
+the floor takes the strictest bound), every audit path
+`.>github-actionlint>{adm-zip,tar}`, all dev-side (the extractor
+unpacks the pinned release archive once per machine). Floors
+`github-actionlint>adm-zip: ^0.6.1` and
+`github-actionlint>tar: ^8.0.2`, scoped to the parent — the same
+shape as the js-beautify/editorconfig/cross-spawn entries. The
+wrapper's extractor API usage (`tar.extract({file, cwd})`;
+adm-zip's entries/extractAllTo) is unchanged across the bumps,
+re-proven by the green run and the mutation reds after a cold
+re-fetch through tar 8.1.2.
+
+**Licenses:** wrapper MIT; adm-zip 0.6.1 MIT; tar 8.1.2
+BlueOak-1.0.0 (the wrapped actionlint binary itself is MIT,
+upstream LICENSE.txt) — all three already satisfy the npm
+allow-list (`pnpm licenses list --json` + `check.mjs` exit 0): no
+list widening, and no cargo-deny surface (npm is outside it). The
+`--prod` inventory feeding the About resource is untouched — the
+generator `--check` gate stays green.
+
+**Checks (exit codes, final tree):** `lint:workflows` 0; `lint` 0;
+`format:check` 0; `typecheck` 0; `test` 0 (105 files, 2928 tests);
+`audit` 0 ("No known vulnerabilities found"); licenses checker
+tests 0; installed allow-list check 0; generator tests 0;
+generator `--check` 0.
+
+**Mutation (rule 4):** (A) a tab-indented junk line appended to
+ci.yml → exit 1, `syntax-check` at ci.yml:536; (B)
+`macos-15-intel` → `macos-15-intelx` across the three matrices →
+exit 1, `[runner-label]` ×3 with the actionlint.yaml escape in the
+message; both restores byte-identical (sha256 equality). Lesson
+encoded: `git checkout -- <file>` restores the INDEX, not the
+working-tree edit — the first mutation's restore destroyed the
+unstaged CI step and had to be re-applied; the copy-aside
+(`cp` + sha256 compare) is the correct byte-identical restore for
+unstaged mutations.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t569-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+1×P2, 3×P3. The reviewer independently reproduced the unfloored
+audit's shape (27 advisories, the two single audit paths), the exit
+forwarding, the label behavior (a /tmp scratch workflow, the tree
+untouched), the no-install-scripts fact, the exit-3 directory
+argument, the license gates and D-486's untouched state; the test
+audit judged the mutation receipts sufficient and honest (syntax +
+semantic rule, no check weakened). Findings:
+
+- _P2-1 TAKEN_ — the tar boundary claim "patched ≥8.0.0" was false:
+  GHSA-7c32-79xj-j3jp (path-reservation memory/CPU exhaustion, HIGH,
+  published 2026-12-02) is fixed only in ≥8.0.2, so the floor
+  `^8.0.0` admitted still-vulnerable 8.0.0/8.0.1. Verified from the
+  OSV record (`introduced: 0, fixed: 8.0.2`) and re-floored to
+  `^8.0.2`; the comment and this record re-trued; audit stays 0.
+- _P3-1 TAKEN_ — CONTRIBUTING's pre-PR checklist gained the
+  `lint:workflows` line (the first run downloads the binary).
+- _P3-2 TAKEN (wording)_ — the ci.yml comment claimed "fetched once
+  onto the runner"; ephemeral runners have no cache behind the
+  step, re-trued to "downloaded on each run (~2 MB)". Adding an
+  actions/cache step was declined: the asset is ~2 MB and the extra
+  cache step buys seconds, not correctness.
+- _P3-3 FOLLOW-UP (the reviewer's own verdict: not a merge
+  blocker)_ — the wrapper executes the downloaded binary without
+  sha256/attestation verification; the checksums file exists and
+  the asset matches it. Reported to the orchestrator for a
+  follow-up card (checksum-verifying delivery or an upstream PR);
+  D-500's honest-gap wording stands until then.
+
+Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t569-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+0×P2, 1×P3. The reviewer re-verified the amended commit's scope,
+the pin/lock consistency, the wrapper mechanics (exit forwarding,
+cache, ACTIONLINT_BIN/RELEASE, no checksum fetch anywhere — the
+honest gap re-confirmed), the label DB at the tag and the
+no-config decision, the script/CI shape and exit propagation, the
+re-floored `^8.0.2` boundary against OSV, every license/audit/
+format gate (re-run green), both mutation receipts (reproduced on
+/tmp copies, the tree untouched — including a scratch workflow
+proving analysis beyond syntax: `[job-needs]` fired), and D-486's
+untouched state. Finding:
+
+- _P3-1 TAKEN_ — the exit-status citation said
+  `docs/usage.md:181-188`; the table's `3 fatal` row sits at line
+  190, so the citation was `:181-190` (rule 11 applies to
+  citations). Corrected; the behavioral claim itself was reproduced
+  true (directory argument → exit 3).
+
+The review phase ends here: two rounds on two different models,
+both ACCEPT WITH FIXES with every finding taken or explicitly
+declined with its reason on the record.
+
 ### D-501 — T-570: `.gitignore`'s `.opencode/` rule is replaced by the slash-free `.opencode` so the orchestrator's worktree symlink stops appearing as `?? .opencode` — closes the t563-r1 finding-4 follow-up — 2026-12-04
 
 **Problem:** t563-r1 finding 4 (`opencode-go/deepseek-v4.1-flash`,
@@ -80128,4 +80302,3 @@ against the ephemeral /tmp path, the status snapshot time-anchored to
 the pre-commit moment. Second round NOT run — the single-round
 discipline is the explicit owner ruling in the T-570 brief, which
 overrides the house two-round cycle.
-=======

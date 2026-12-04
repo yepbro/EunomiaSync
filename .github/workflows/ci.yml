@@ -80,6 +80,15 @@ jobs:
         run: pnpm run format:check
       - name: TypeScript
         run: pnpm run typecheck
+      # The workflows lint (T-569): actionlint as a dev dependency, its
+      # npm version pinned to the upstream release. The wrapper runs the
+      # official rhysd/actionlint binary, downloaded from the release
+      # page on each run (~2 MB; ephemeral runners, no cache behind
+      # this step); its 1.7.12 label database knows every label this
+      # file uses (macos-15-intel included — the T-232 warnings were a
+      # stale labels DB, so no actionlint.yaml label config exists).
+      - name: Workflow lint (actionlint)
+        run: pnpm run lint:workflows
 
   test-matrix:
     name: test-matrix (${{ matrix.os }})

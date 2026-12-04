@@ -33,7 +33,26 @@
 # security patch of a transitive dev dependency, not a dependency
 # decision). Removable once a lock refresh demonstrably holds the
 # patched line without the rule (or eslint declares ^7.1.0 itself).
+#
+# github-actionlint's extractors (T-569): the wrapper downloads the
+# actionlint release archive and unpacks it with adm-zip (Windows
+# .zip) and tar (everything else), declaring ranges (^0.5.16,
+# ^7.4.0) that cannot reach the patched lines. 27 advisories — 8 on
+# adm-zip (memory DoS, bomb-protection bypass, SUID/SGID bit
+# preservation, crash-on-error; all patched in >=0.6.1) and 19 on
+# tar 7.5.22+ (symlink containment, PEND/UNPEND imbalance, and kin;
+# most patched in >=8.0.0, GHSA-7c32-79xj-j3jp only in >=8.0.2 —
+# the floor takes the strictest bound) — all with the single audit
+# path .>github-actionlint>{...}, all dev-side: the extractor runs
+# once per machine against the pinned upstream release asset. Both
+# APIs the wrapper uses (tar's extract({file, cwd}); adm-zip's
+# entries/extractAllTo) are unchanged across the bumps — re-proven
+# by the lint:workflows green run and the mutation reds after the
+# floor (D-500). Same rule-9 exception as cross-spawn above;
+# removable once the wrapper declares the patched lines itself.
 overrides:
   'js-beautify>glob': '^14.0.2'
   'editorconfig>minimatch': '^11.0.1'
   'cross-spawn@>=7.0.0 <7.1.0': '^7.1.0'
+  'github-actionlint>adm-zip': '^0.6.1'
+  'github-actionlint>tar': '^8.0.2'
