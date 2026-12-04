@@ -1401,11 +1401,13 @@ through the same facade (D-155).
 
 Auto-updates use `tauri-plugin-updater`, wired in `src-tauri/src/lib.rs`
 (DECISIONS.md D-005, D-023, D-229). The plugin initializes from the live
-`plugins.updater` section of `tauri.conf.json`: an embedded minisign
-public key — T-133 generated a dev-grade keypair whose private half
-lives outside the repository (SEC-011); the release task may swap the
-pair freely because nothing has been signed yet (D-229 records the swap
-path) — and the single endpoint of the app's one update channel,
+`plugins.updater` section of `tauri.conf.json`: the embedded minisign
+public key of the production signing pair (T-229, D-484) — its
+password-protected private half lives outside the repository (SEC-011)
+in the CI secrets and the owner's offline backup, and everything about
+the key's life (generation, CI wiring, rotation, backup) is documented
+in `docs/release-keys.md` — and the single endpoint of the app's one
+update channel,
 `stable`: GitHub Releases `latest.json` under the REL-004 repository.
 `src-tauri/src/updater.rs` owns the channel/endpoint truth (the config
 is pinned to it by `config_tests.rs`) and is the module the updater

@@ -76916,3 +76916,219 @@ run, stated explicitly: the diff is TOML policy config, the twin
 allow-list, a Cargo.toml comment, and this record — no executable
 code changed. The md-only fast path is NOT claimed (the diff is not
 md-only); the full two-round review discipline applies.
+
+### D-484 — T-229: the production update signing key, its runbook, and the repo-side key-hygiene pins — 2026-12-04
+
+Source: card T-229 (SEC-011, D-27, UPD-003, the §16 risk row "Loss of
+the update signing key"). SEC-011's two halves each get a landed,
+falsifiable form: the private key is generated, kept out of the
+repository, and handed to the owner for the CI secret and backup; the
+rotation procedure is documented; and a vitest pin guards the
+"not in the repository" half mechanically.
+
+**The readings (rule 1, before any edit).**
+
+- (i) The pubkey form: `plugins.updater.pubkey` in
+  `src-tauri/tauri.conf.json`, value = the `.pub` file's content
+  (base64 of the two-line minisign key — D-229's decode-chain
+  verification). UPD-003 says "a public key built into the app", and
+  the shipped state (T-133's value) already lives exactly there;
+  `bundle.windows` is Authenticode — §14's unsigned-for-now P1, a
+  different key family this card does not touch. The swap is the one
+  config line; the D-229 Rust pins hold the key's SHAPE, never its
+  value, so they survive it.
+- (ii) The runbook home: a new `docs/release-keys.md` — procedures
+  live in docs/ (the manual-smoke.md precedent), while SECURITY.md is
+  the vulnerability-report template; a pointer section there was
+  considered and rejected (minimal diff, no release-block collision —
+  the runbook is discoverable by its content and this record).
+- (iii) CI: no workflow edits. SEC-011's "a CI secret" is the owner's
+  GitHub repository secrets; the consumer is T-234's future release
+  workflow (the boundary is declared in the runbook); the existing
+  jobs already check every file this task ships.
+
+**The key material.** The production pair was generated 2026-12-04
+with the installed `tauri-cli` 2.12.5, password-protected (a 256-bit
+`openssl rand -hex 32` password), key id `98F2F4FF312CEA01`; the
+config's pubkey value was swapped to the new `.pub` content (a
+one-line diff). The T-133 dev-grade passwordless pair (D-229, id
+`927CDB65E554F451`) is retired: nothing was ever signed with it, so
+the swap carries no invalidation cost; its private half — kept outside
+the repository since T-133 — should be destroyed wherever the owner
+holds it. The new private half and its password live OUTSIDE the
+repository (SEC-011): in a gitignored directory of the task worktree
+until the handoff, then in the owner's CI secrets and offline backup;
+the exact location is reported to the owner in the task report, not
+recorded here (the D-229 posture).
+
+**The generation hygiene incident (rule 8).** The first generation
+attempt ran `pnpm tauri signer generate -p "$(cat <file>)"` — and the
+pnpm wrapper ECHOES the resolved command line into the transcript, so
+that attempt's password reached a log. The pair was destroyed and
+regenerated through the CLI binary directly
+(`node_modules/.bin/tauri`), command-substitution form: the final
+password has appeared in no log, no commit and no record. The pitfall
+is documented in the runbook (interactive prompt preferred; the pnpm
+wrapper never carries `-p`).
+
+**The runbook.** `docs/release-keys.md`: scope (the update signature
+key, not Authenticode/notarization), the where-each-half-lives table,
+the current-instance section (its key id is cross-checked by a pin),
+the generation procedure, the CI secret names and who sets them
+(`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`;
+the T-234 boundary), the rotation procedure (trigger conditions; six
+steps; the invalidation semantics stated honestly —
+already-released apps embed the old public key, fail the new
+signatures, and need one manual update; artifacts signed with the old
+key are rejected by every app built after the swap), the backup
+guidance (the §16 row), the policy flags (`requireSignedVersion` and
+`allowDowngrades` stay at their plugin defaults — D-023 assigned them
+to the signing-workflow cards, i.e. T-234), and the pin's stated
+limits.
+
+**The pins (`src/release-key-pins.spec.ts`, vitest — placement at the
+src root per D-367).** Three tests. (1) The tracked-tree scan: `git
+ls-files` is the tracked-file oracle (a filesystem walk would also
+see gitignored — key-carrying — paths); probes: tracked `.key`
+filenames (the CLI's private-half spelling), PEM private-key blocks,
+line-anchored plaintext minisign/rsign secret headers, and standalone
+base64 lines ≥200 chars decoded and probed for the same header — the
+Tauri CLI's boxed form (the generated private key IS one 348-char
+base64 line, observed on the pair). The anchoring keeps the pin
+file's own pattern constants from matching, so no self-exemption
+exists. Binary files are skipped by a NUL-head heuristic. (2) The
+config pubkey shape pin, mirroring the D-229 Rust decode chain on the
+Node side (base64 → two-line key → comment with 16-hex id, 56-char RW
+line, 42-byte `Ed`-prefixed box) — the Rust pin stays the authority;
+this one makes the frontend suite redden too. (3) The doc cross-check:
+the runbook must name the config's current key id, so a rotation that
+swaps the config but forgets the runbook reddens.
+
+**The mutations (each verified red, restored, then green).** M1 a
+staged `probe-mutation.key` (the name prong; its content deliberately
+matched no other probe, so the red isolated the prong); M2 an appended
+plaintext secret header; M3 an appended PEM block; M4 an appended
+348-char wrapped box; M5a a garbage pubkey value; M5b an empty pubkey;
+M6 a stale key id in the runbook. Two protocol lessons the battery
+itself taught: (a) a mutated TRACKED file whose task change is still
+uncommitted must be restored from a backup copy, never `git restore`
+— M5's restores reverted the pubkey swap itself, and the damage
+surfaced as M6's false green (the config had silently returned to the
+old dev key, whose id the runbook mentions in its D-229 history, so
+the cross-check passed against the wrong key); root-caused via a
+debug spec, the swap re-applied, M5/M6 re-run red with backup-copy
+restores; (b) `new URL('<literal>', import.meta.url)` is rewritten by
+vite into an asset reference — the version-pin.spec.ts lesson applies
+to the scan's repo-root derivation too, so the URL base travels
+through a `moduleUrl` variable (the first run failed loudly with "git
+ls-files: not a git repository", which is how the rewrite was caught).
+
+**The checks.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
+`pnpm test` exit 0 on the task tree (the runbook and the pin file are
+prettier-formatted; the pin file typechecks under the house
+@ts-expect-error node-builtin pattern). The Rust half is stated
+honestly: no `.rs` file changed, but `tauri.conf.json` is read by the
+D-229 config pins — the Node pin runs the same decode chain over the
+new value locally, and CI's `cargo test --workspace` is what proves
+the Rust pin green on it (a fresh-workspace cargo build for one
+swapped string was declined under the resource policy; 13 Gi were
+available, the cost was the full tauri-graph compile).
+
+**Stated limits.** The password is ungreppable by content by design —
+a probe for a specific password value would have to state it, in a
+tracked file; its safety rests on the generation rules (gitignored
+paths only, `git check-ignore` + clean `git status` at commit time)
+and review. A secret pasted without its header line, or base64
+wrapped mid-prose rather than on its own line, is out of the probes'
+reach — both limits are written into the runbook and the pin header.
+
+Follow-ups: T-234 (the release workflow that consumes the two
+secrets; the `requireSignedVersion`/`allowDowngrades` decision lands
+there); the owner's handoff actions (set the two GitHub secrets, make
+the offline backup, destroy the retired dev-grade private half) are
+recorded in the task report, not the board.
+
+Round-1 review addendum (D-484, same task; report
+`.opencode/reviews/t229-r1.md`, deepseek-v4.1-flash — VERDICT:
+APPROVE, 0×P0/P1, 3×P2, 8×P3; the security greps, the pubkey decode,
+the CLI-flag and runbook cross-checks all independently re-verified)
+— the findings processed:
+
+- **P2 (the pubkey shape regex dropped the base64 character `0` —
+  ~56 % of legitimately generated keys would have been rejected on
+  the NEXT rotation, the one procedure this pin exists to keep
+  honest; the Rust twin accepts them) TAKEN** — the charset is the
+  full alphabet now; the fix's proof is a 20 000-key synthetic
+  battery (the new regex rejects 0, the old rejected 11 307 — the
+  reviewer's verification, re-run locally).
+- **P2 (the doc cross-check was whole-document containment, so a
+  config reverted to the old key stayed green — the runbook's
+  history sentence mentions the retired id) TAKEN** — the pin now
+  extracts the runbook's own `Key id:` line and asserts equality; the
+  mutation battery gained the exact false-green scenario (config
+  reverted to the dev key → red naming both ids) plus the doc-side
+  stale id → red.
+- **P2 (ARCHITECTURE.md's Updater section still described the
+  embedded key as T-133's dev-grade pair — rule 11: docs must not
+  lie) TAKEN** — the section now names the production pair, the
+  CI-secret/backup private half, and points at docs/release-keys.md.
+- P3 (a Cyrillic quote in this entry) TAKEN — translated.
+- P3 (the rotation trigger said "rotate when the key is lost" while
+  the backup section says restore-not-rotate) TAKEN — the trigger
+  splits by backup state.
+- P3 (git history is not scanned and the stated limits did not say
+  so) TAKEN — the limit is stated in the pin header, the runbook and
+  here.
+- P3 (a CRLF-terminated wrapped box line evaded the base64 probe —
+  a `\n` split leaves the `\r` and the `$` anchor then rejects it)
+  TAKEN — the split is `\r?\n` now; mutation-verified (the old split
+  provably blind to the appended CRLF box, the new one red on it).
+- P3 (the rotation left an unflagged unsafe window between the
+  config swap and the CI-secret update) TAKEN — the runbook forbids
+  tagging, building or publishing inside the window.
+- P3 (repoRoot from `URL.pathname` is not Windows-portable —
+  `/C:/…` fails `spawnSync`) TAKEN — `fileURLToPath` (node:url, the
+  same @ts-expect-error house pattern).
+- P3 (this entry recorded the worktree key path and then claimed it
+  was "not recorded here") TAKEN — the entry says "a gitignored
+  directory of the task worktree" now.
+- P3 (the CI-secret VALUE form was not stated) TAKEN — the runbook
+  says `TAURI_SIGNING_PRIVATE_KEY` takes the `.key` file's content,
+  the password its own secret.
+
+**The round's own hygiene note.** While verifying the handoff file's
+shape, the REVIEWER's shell echoed the private key's encrypted blob
+(one 348-char line) into its captured transcript
+(`.opencode/reviews/t229-r1.md`, owner-local and gitignored). The
+executor redacted the line (the blob no longer appears anywhere under
+`.opencode`; the password never appeared anywhere — both grepped as
+literal patterns). The blob is the password-encrypted box, so its
+appearance without the password is a file copy, not a key disclosure
+— but the runbook's own trigger reads "pasted into a transcript", and
+whether that warrants regenerating the pair before the handoff is an
+owner decision, left to the task report: the pins make a regeneration
+cheap (swap the config value, update the runbook's id line, re-set
+the secrets), and nothing has been signed yet.
+
+Round-2 review addendum (D-484, same task; report
+`.opencode/reviews/t229-r2.md`, hy4-flash — the second, different
+model; VERDICT: APPROVE, 0×P0/P1, 1×P2; the security greps re-run
+clean, every round-1 fix re-verified landed, the CLI env-var wording
+confirmed against the binary's own strings) — the finding processed:
+
+- **P2 (the runbook's "interactive prompt preferred" generation
+  instruction is a trap when `CI` is set: the CLI's `--ci` flag is
+  wired to the `CI` environment variable, so a GitHub-Actions or
+  CI-image shell silently generates a PASSWORDLESS key instead of
+  prompting — the exact dev-grade shape this task retires, and the
+  CLI only warns) TAKEN** — the generation section now names the trap
+  (unset `CI`, or the direct-binary `-p` form) and adds the
+  post-generation verification the reviewer asked for: the private
+  key must decode to an encrypted box, checked by
+  `base64 -d <key> | grep -c 'encrypted secret key'` answering 1 —
+  run against the real pair before the commit (answers 1, exit 0),
+  and the doc's new lines do not trip the pin's own probes (the
+  suite stayed green through the edit).
+
+The review phase ends here: two rounds on two different models, both
+APPROVE, every finding taken, none rejected.
