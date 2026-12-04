@@ -470,9 +470,9 @@ const openCustomEditor = (): void => {
 
 /**
  * The deletion confirmation (UI-010): the cell fragment's own dialog
- * on the T-149 owner rule — mounted `v-if` at this cell while open;
- * BaseModal is a native top-layer `<dialog>`, so the cell-fragment
- * mount point is position-safe (the row's recorded reasoning, T-182).
+ * on the T-149 owner rule — the component instance mounts `v-if` at
+ * this cell while open, and its DOM anchor is document.body via the
+ * dialog's own Teleport (T-549/D-485).
  */
 const deleteAsk = useDialog<void, CustomDeleteResult>()
 
@@ -860,10 +860,12 @@ const cellTabindex = computed<number | undefined>(() => {
       {{ t('matrix.cell.changedSuffix') }}
     </span>
     <!-- The cell's own deletion confirmation (T-188, UI-010): mounted
-         at this cell's fragment while open — the native top-layer
-         `<dialog>` is position-safe here (the row's reasoning, T-182).
-         The confirmed result sends the ask-time snapshot through
-         `clearCustomText` (the watch above). -->
+         while open — and anchored at the document root (its own
+         Teleport, T-549/D-485): a top-layer dialog is position-safe at
+         any anchor, but WebKitGTK's aria-modal pruning exposes only
+         the root-anchored ones (the observed contrast; nested anchors
+         untested). The confirmed result sends the ask-time snapshot
+         through `clearCustomText` (the watch above). -->
     <CustomDeleteDialog v-if="deleteAsk.open" :dialog="deleteAsk" />
     <!-- Bare-mount fallback (D-294 reading 3, the script comment): a
          provided cell renders nothing here — the grid's host does. -->

@@ -41,7 +41,7 @@
 //      variants.length, and the whole facts group absent on the seed
 //      rows (byte-compatible demo — D-307 reading 1).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, TeleportStub } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 // @ts-expect-error node builtins are not part of the src tsconfig
 // project (it declares no node types; the project-palette.spec
@@ -830,7 +830,7 @@ const servedRow = (id: string, hidden: boolean): MatrixInstructionTree => ({
   hidden,
 })
 
-const mountEyeRow = (row: MatrixInstructionTree): VueWrapper => {
+const mountEyeRow = (row: MatrixInstructionTree, stubTeleport = true): VueWrapper => {
   const projects = [project('p0'), project('p1')]
   const wrapper = mount(EyeHarness, {
     props: {
@@ -845,6 +845,11 @@ const mountEyeRow = (row: MatrixInstructionTree): VueWrapper => {
     global: {
       plugins: [eyePinia, i18n],
       config: { warnHandler: bareFloatingWarnHandler },
+      // T-549/D-485 (review r1 P2-2): the asks anchor at document.body;
+      // these flow pins render the teleport in place, and TeleportStub
+      // (not the default stub) keeps the dialog subtree mounted across
+      // owner re-renders. The anchor pins mount unstubbed.
+      ...(stubTeleport ? { stubs: { Teleport: TeleportStub } } : {}),
     },
     attachTo: document.body,
   })
@@ -928,6 +933,19 @@ describe('the row eye asks, then sends (T-182, over the REAL mock)', () => {
     expect(wrapper.get('button[value="cancel"]').text()).toBe('Cancel')
     // The ask is not the send.
     expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('the hide ask anchors at the document root (T-549/D-485): body holds the dialog, the row fragment does not', async () => {
+    // UNSTUBBED: the real teleport is the behavior under pin here.
+    const wrapper = mountEyeRow(servedRow(eyeInstruction().id, false), false)
+
+    wrapper.get('button.hide-btn').trigger('click')
+    await nextTick()
+
+    const dialog = document.querySelector('body > dialog[open]')
+    expect(dialog).not.toBeNull()
+    expect(wrapper.element.contains(dialog)).toBe(false)
+    expect(dialog!.querySelector('h2')?.textContent).toBe('Hide instruction')
   })
 
   it('the confirmed ask sends instruction_hide with EXACTLY the row id — the fold lands', async () => {
@@ -1352,10 +1370,19 @@ const mountFlowHeading = (
   sectionHasItems = false,
   branchMinDepth = 0,
   branchMaxDepth = 4,
+  stubTeleport = true,
 ): VueWrapper => {
   const wrapper = mount(HeadingHarness, {
     props: { heading, sectionHasItems, branchMinDepth, branchMaxDepth },
-    global: { plugins: [flowPinia, i18n], provide: uiProvided() },
+    global: {
+      plugins: [flowPinia, i18n],
+      provide: uiProvided(),
+      // T-549/D-485 (review r1 P2-2): the asks anchor at document.body;
+      // these flow pins render the teleport in place, and TeleportStub
+      // (not the default stub) keeps the dialog subtree mounted across
+      // owner re-renders. The anchor pins mount unstubbed.
+      ...(stubTeleport ? { stubs: { Teleport: TeleportStub } } : {}),
+    },
     attachTo: document.body,
   })
   mounted.push(wrapper)
@@ -1374,6 +1401,11 @@ const mountFlowGrid = (rows: readonly LibraryRow[], ownerUi = useMatrixUi()): Vu
     global: {
       plugins: [flowPinia, i18n],
       provide: { [matrixUiKey]: ownerUi, [matrixActionsKey]: createMatrixActions() },
+      // T-549/D-485 (review r1 P2-2): the asks anchor at document.body;
+      // these flow pins render the teleport in place, and TeleportStub
+      // (not the default stub) keeps the dialog subtree mounted across
+      // owner re-renders. The anchor pins mount unstubbed.
+      stubs: { Teleport: TeleportStub },
     },
     props: {
       projects: [project('p0')],
@@ -1674,6 +1706,21 @@ describe("the row's delete flow asks, then sends (T-196, UI-010, over the REAL m
     expect(wrapper.get('button[value="cancel"]').text()).toBe('Cancel')
     // The ask is not the send.
     expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('the delete ask anchors at the document root (T-549/D-485): body holds the dialog, the row fragment does not', async () => {
+    // UNSTUBBED: the real teleport is the behavior under pin here.
+    const store = useLibraryStore()
+    await store.load()
+    const wrapper = mountFlowHeading(servedHeading('h-root', 0), false, 0, 4, false)
+
+    await wrapper.get('button.hbtn--delete').trigger('click')
+    await nextTick()
+
+    const dialog = document.querySelector('body > dialog[open]')
+    expect(dialog).not.toBeNull()
+    expect(wrapper.element.contains(dialog)).toBe(false)
+    expect(dialog!.querySelector('h2')?.textContent).toBe('Delete section')
   })
 
   it('the confirmed ask sends heading_delete with EXACTLY the ask-time id — the reload lands', async () => {

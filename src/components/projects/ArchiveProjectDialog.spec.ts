@@ -17,9 +17,9 @@
 // ArchivedProjectsDialog spec's posture), and no mock implementation
 // replaces the happy-path world.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, TeleportStub } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { defineComponent, h, nextTick, type PropType } from 'vue'
 import ArchiveProjectDialog from './ArchiveProjectDialog.vue'
 import type { ArchiveProjectPayload, ArchiveProjectResult } from './ArchiveProjectDialog.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
@@ -31,14 +31,39 @@ import type { FixtureProfile } from '../../ipc/fixtures/generator'
 
 const mounted: VueWrapper[] = []
 
+/**
+ * The harness wraps the dialog one level deep: a ROOT-level teleport
+ * bypasses VTU's stub replacement (the stub never sees it), and these
+ * contract pins render the teleport in place (T-549/D-485 — the real
+ * dialog anchors at document.body; the anchor pin lives in
+ * ProjectColumnHeader.spec, unstubbed).
+ */
+const ArchiveHost = defineComponent({
+  components: { ArchiveProjectDialog },
+  props: {
+    dialog: {
+      type: Object as PropType<Dialog<ArchiveProjectPayload, ArchiveProjectResult>>,
+      required: true,
+    },
+  },
+  setup(props) {
+    return () => h(ArchiveProjectDialog, { dialog: props.dialog })
+  },
+})
+
 const mountArchive = (
   payload: ArchiveProjectPayload,
 ): { wrapper: VueWrapper; dialog: Dialog<ArchiveProjectPayload, ArchiveProjectResult> } => {
   const dialog = useDialog<ArchiveProjectPayload, ArchiveProjectResult>()
   dialog.show(payload)
-  const wrapper = mount(ArchiveProjectDialog, {
+  const wrapper = mount(ArchiveHost, {
     props: { dialog },
-    global: { plugins: [i18n] },
+    // T-549/D-485: the dialog anchors at document.body now; these
+    // contract pins render the teleport in place (the anchor pin
+    // lives in ProjectColumnHeader.spec, unstubbed).
+    // T-549/D-485 (review r1 P2-2): TeleportStub, not the default —
+    // see MatrixTreeRows.spec's stub note.
+    global: { plugins: [i18n], stubs: { Teleport: TeleportStub } },
     attachTo: document.body,
   })
   mounted.push(wrapper)

@@ -77132,3 +77132,228 @@ confirmed against the binary's own strings) — the finding processed:
 
 The review phase ends here: two rounds on two different models, both
 APPROVE, every finding taken, none rejected.
+
+### D-485 — T-549: the three WebKitGTK a11y-bridge defects verify on the live desktop — the modal collapse is aria-modal working (ruling, no code), the grid-fragment dialogs vanish from the pruned tree (fixed: every grid-fragment dialog teleports to the document root), and bare block text stays unexposed (escalation candidate; the OCR workaround stands) — 2026-12-04
+
+**Problem:** T-540's Xvfb wave (D-475 lessons 5–7) observed three
+a11y-bridge defects — (1) with any modal open the document collapses
+into one empty `menu` node, (2) a dialog mounted at a GRID-fragment
+point is not exposed at all, (3) plain text carries no names (the
+tesseract OCR wave landed as the workaround) — and the card's premise
+was the same as T-541's: verify on the live desktop, then per-defect
+reading (i) app fix / (ii) upstream escalation / (iii) platform
+ruling. D-479's precedent (an Xvfb "WebKitGTK" defect that turned out
+engine-independent CSS) demanded the walk before any attribution.
+
+**Verification (the live desktop; the D-479 reading-4 protocol):** the
+dev binary launched on the machine's real GNOME Wayland session
+(seat0's XWayland `:0`, GDK_BACKEND=x11, private D-Bus session,
+isolated XDG_DATA_HOME — the release engine, composited by mutter, no
+Xvfb); the a11y tree read through a11y-drive on the session bus; the
+pixels read by a window-scoped ctypes-Xlib XGetImage (XWayland's root
+carries no pixels; the portal re-asks). World: one repo + "Sync probe"
+(variant pair), "Hide probe" (unassigned — the row ask's target),
+"Custom probe" (a per-project custom pair — the cell ask's target).
+The walk and its evidence (dumps, static-text walks, whole-bus walks,
+find probes, window frames) live under
+`target/real-ipc-smoke/t549-live/` (gitignored; the Chromium contrast
+log `chromium-ax-probe.log` beside them). Facts:
+
+1. **The modal collapse (lesson 5) reproduces live — and is
+   aria-modal working.** With the Unsynced-changes dialog open the
+   tree prunes to the empty `menu` stub plus the dialog's FULL subtree
+   (`dialog "Unsynced changes"`: heading, table, Close, Run sync —
+   `40-unsynced-textwalk.txt`); same for the Activity dialog
+   (`50-activity-textwalk.txt`); the background probes go NO MATCH
+   while open and FOUND again after Escape (`probes.txt`:
+   activity-background-gone rc=1, activity-recovered rc=0). Chromium's
+   ARIA snapshot with the same dialog shape open KEEPS the whole
+   background (`chromium-ax-probe.log`) — the hard prune is this
+   engine's tree shape for `aria-modal="true"`.
+2. **The grid-fragment dialog (lesson 6) reproduces live — a real
+   exposure defect.** The row's hide ask renders VISIBLE on screen
+   (observed live in the first walk's frame — the file was later
+   reused by the post-fix walks, see the proof note below) while the
+   tree holds the 8-node stub ending in `menu: ''` and NOTHING of the
+   dialog (title/Cancel/Hide all NO MATCH; the pre-fix walk's run log
+   survives as `outer.log`: the 8-line dump, the three rc=1 probes,
+   the SKIP S3, and the whole-bus walk of that session showing the
+   dialog's subtree nowhere on the bus). The controlled contrast
+   sits in fact 1: the SAME BaseModal/ConfirmDialog machinery mounted
+   at app level exposes fully — only the DOM mount point differs.
+   Chromium exposes the same grid-fragment dialog inside its ARIA
+   tree with the full message paragraph (`chromium-ax-probe.log`:
+   `dialog "Hide instruction"`). Root (the OBSERVED rule, two anchors
+   tested): WebKitGTK's modal pruning kept the app-level-anchored
+   dialogs and dropped the fragment-anchored one wholesale; the
+   nested case (a dialog inside an app-level dialog's own subtree —
+   the editor's VariantDeleteDialog/HistoryDialog, mounted inside the
+   registry-level editor) was NOT tested and is not condemned by this
+   rule. An AT user gets silence — only BaseModal's own focus move
+   lands them invisibly in the dialog's buttons.
+3. **Plain text (lesson 7) reproduces live — the shape sharpened.**
+   Static text exists ONLY where the app rendered visually-hidden
+   spans: the `<time>` facts read as `static` with name=the full date
+   (`10-baseline-textwalk.txt`; the app's parity pattern,
+   MatrixInstructionRow.vue:683-701). Bare block text exposes EMPTY
+   nodes — `<p>` paragraphs (the dialog subtitles, the confirm
+   messages) and `<th>`/`<td>` cells (the unsynced table's project and
+   target-file cells) carry `name=''` AND zero Atspi.Text content
+   (`nodes carrying text content: 0` in EVERY walk) — an AT user hears
+   nothing of them. Chromium reads all of it (the snapshot's
+   `paragraph: The instruction will be excluded…`). The OCR workaround
+   therefore covers a real exposure gap, not a name-lookup limitation.
+
+**Readings (rule 1/2; at the installed sources and the walks above,
+before any code):**
+
+1. **Defect 1 → (iii), platform/intended behavior, no code.** The
+   collapse is `aria-modal="true"` (BaseModal.vue:413) doing exactly
+   what the attribute asks: the WAI-ARIA definition of aria-modal
+   directs user agents to exclude the modal's backdrop from the
+   accessibility tree. The app sets it deliberately (modality is the
+   product's own contract — §11.4's confirmations and §11.3's
+   shortcut scope assume it); weakening it would harm AT on every
+   engine. The backdrop's context removal is the modality working;
+   the empty `menu` stub's odd role carries no functional cost we
+   could observe (a cosmetic quirk — the stub's shape was not
+   validated with a live screen reader). The committed drivers'
+   posture for open modals (keyboard driving, the database and files
+   as oracles — D-475's lessons) already matches and stays unchanged.
+2. **Defect 2 → (i), app fix.** Every grid-fragment dialog mounts at
+   the document root: `<Teleport to="body">` in the six components the
+   grid fragments own — CustomDeleteDialog (MatrixCell.vue,
+   the mount line was 867 pre-fix), HideInstructionDialog
+   (MatrixInstructionRow.vue, 742 pre-fix), HeadingDialog and
+   HeadingDeleteDialog (MatrixHeadingRow.vue, 656/:659 pre-fix),
+   BulkConfirmDialog and ArchiveProjectDialog (ProjectColumnHeader.vue,
+   :900/:905 pre-fix; the comments the fix adds shift every mount line
+   down by a few). The walk's own contrast is
+   the justification: a root-level anchor exposes fully on this engine
+   (fact 1), a fragment anchor drops wholesale (fact 2). Top-layer
+   rendering, BaseModal's focus trap and the open-dialog registry are
+   DOM-position-independent, and the `.modal` styles are global
+   classes — the move is behavior-neutral on engines that already
+   worked (Chromium: the ARIA snapshot's dialog paragraph rides
+   name-from-contents at any anchor). The ROOT CAUSE is bridge-side —
+   an upstream WebKitGTK report is the owner's move, with this entry
+   plus the saved dumps as the evidence pack. The owners' "the
+   row-fragment/grid-header mount point is position-safe" comments —
+   five template/script comment sites across MatrixCell.vue,
+   MatrixInstructionRow.vue, MatrixHeadingRow.vue and
+   ProjectColumnHeader.vue (the line ranges drifted with the fix; the
+   review rounds swept seven stale sites in total) — claimed top-layer
+   position safety and never claimed AX exposure — they re-true to
+   the exposure fact (rule 11).
+3. **Defect 3 → (ii), escalation, the workaround stands — the
+   escalation stays OPEN with the owner.** The exposure gap is
+   engine-side (Chromium contrast in fact 3); the app's parity
+   pattern is the app-side tool and ALREADY covers the AT-critical
+   facts the app deliberately names (the dates, the project chips,
+   every control's aria-label). Sweeping it across every message and
+   table is a sized follow-up, not a defensible in-task sweep; the
+   tesseract OCR instrumentation (D-475) stays the drivers' automated
+   read of the frame evidence, and STATE oracles stay the database and
+   the file system. Per the house split, the upstream report and the
+   follow-up card are the OWNER's moves: both are reported in the
+   task's final report and remain open there — no ticket number or
+   card exists yet at this entry's writing.
+
+**The fix (defect 2's reading) and its falsifiability:** six
+`<Teleport to="body">` wraps, one comment line each carrying the
+live-desktop reason and this entry's number. The pins: one per
+component, each opening the dialog — through its owner flow where the
+spec's world provides one (the hide, heading-delete, bulk, archive
+and delete pins), and through a bare `useDialog` host for the
+HeadingDialog component pin (its flow spec stages the world the same
+way) — and pinning the anchor OUTSIDE the grid fragment: the dialog
+element must be `document.body`'s descendant and must NOT be the
+mounting wrapper's descendant (a mutation stripping the Teleport
+turns the pin red; the mutation is run and restored). The spec files
+that exercise the flows keep riding the owner wrapper: they render
+the teleport IN PLACE with VTU's `TeleportStub` (not the default
+stub — that one unmounts/remounts the dialog subtree on owner
+re-render, which is not production behaviour and broke the settle
+pin's same-element read; review r1 P2-2), so their wrapper queries
+stay meaningful; the two component-direct specs (HeadingDialog,
+ArchiveProjectDialog) host the dialog one level deep in an `h()`
+harness because a ROOT-level teleport bypasses VTU's stub
+replacement. e2e-Chromium pins are untouched (the top-layer geometry
+is mount-independent); `e2e/matrix-grid.spec.ts` re-runs as the
+regression gate. The exposure half that automation cannot prove on
+the real engine is manual-smoke §16 (rule 11).
+
+**Checks (exit codes):** `pnpm lint`, `pnpm format:check`,
+`pnpm typecheck`, `pnpm test` (the diff touches .vue/.spec.ts), and
+`npx playwright test e2e/matrix-grid.spec.ts` — recorded in the task
+commit's body. The live-desktop re-walk (the same protocol, the hide
+and delete asks re-opened) is the before/after proof: the asks must
+appear in the tree the way the app-level dialogs already do.
+
+**The fix's live proof (the after walk, 2026-12-04):** the same
+protocol over the fixed frontend (Vite-served; the binary needed no
+rebuild). The hide ask's tree holds the FULL dialog now
+(`20-hidedialog-tree.txt`: `dialog 'Hide instruction'` → heading,
+Cancel, Hide — 14 lines where the pre-fix walk read the 8-line stub
+ending in `menu: ''`), the probes answer FOUND for the title, Cancel
+and Hide (`probes.txt`), and the same holds for the cell fragment's
+delete ask (`30-deletedialog-tree.txt`, delete probes rc=0 — the ask
+the pre-fix walk could not even reach). The background pruning stays
+(while open, the grid probes answer NO MATCH — reading 1's ruling
+intact), and every recovery answers FOUND within the walk's settle
+(hide/delete/activity poll rc=0). The pre-fix walk's files were
+REUSED by the post-fix walks under the same shots/ names (the D-479
+P3-3 pattern): the pre-fix facts above are the recorded reads (the
+8-line stub, the three NO MATCH probes, the 03:10 walk). One more
+honesty note: the FINAL walk's window grabs came out flat — the
+webview's paint did not reach the X drawable in that session (the
+D-466-adjacent paint state; the a11y tree was alive and is the
+evidence cited above) — so this entry's pixel artifacts died with
+the first walk's file set, and the surviving machine evidence is the
+tree dumps, the probe logs and the run logs.
+
+**The walk's own driver lessons (the live desktop; the committed
+drivers under scripts/real-ipc/ keep their launcher-contract
+behavior):**
+
+- **Two application nodes ride the bus, either order.** The live
+  session exposes TWO `eunomia-sync` application nodes (the UI-process
+  shell and the web process), and EITHER can be first in registration
+  order; the dead one answers with a 7-node stub. The committed
+  driver's `app_root()` takes the FIRST match — correct under the
+  Xvfb launcher where the live node led every run, but the live walk
+  must pick the LIVE node (the largest subtree). The task-local copy
+  (`a11y-drive-live.py`, gitignored with target/) does.
+- **Closes ride the dialog's own buttons, never synthetic keys.** The
+  after-walks blanked the webview twice on the `xte Escape`/F5 path
+  (the D-466 blank state, unrecoverable in-session); the same close
+  through the dialog's Cancel button (AT-SPI `do_action`) closes and
+  republishes within ~1s — the minimal close probe's recorded
+  timeline: FOUND at +1s, stable through +9s (the generated
+  `close-probes.txt` was wiped by the final walk's stage; the
+  scratch's shots/ reuse hazard again — `close-probe.sh` stays beside
+  the drivers). The committed scenarios' keyboard posture is unchanged
+  (their Xvfb sessions never blanked this way).
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t549-r1.md`): ACCEPT WITH FIXES — 0×P0, 1×P1,
+5×P2, 6×P3.** The reviewer independently reproduced the pin
+mutation and verified every cited line. All findings taken (the
+evidence citations re-trued to `outer.log`; the TeleportStub posture
+described and the settle pin's same-element read restored; four more
+stale position-safe comments re-trued; the vacuous wrapper-level
+modal assertion made document-level; manual-smoke §16 added; the
+debris comment dropped; the root-cause/aria-modal citations narrowed
+to the observed rule and the WAI-ARIA definition; the escalation's
+open-with-owner status stated).
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t549-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+2×P2, 2×P3.** The reviewer verified every round-1 fix landed
+(table-by-table) and raised no re-raises. Both P2s and both P3s
+taken: the three remaining script-level position-safe comments
+re-trued; §16 narrowed to the two asks the walk actually covered
+(the other four stated as unit-pinned only); the mount-line
+citations labeled pre-fix; the unused `mountFlowGrid` stub
+parameter dropped. Third round not demanded — the house two-round
+cycle is complete (deepseek-v4.1-flash, hy4-flash).

@@ -258,11 +258,10 @@ const branchDemoteDisabled = computed(() => branchMaxLevel.value >= 6)
 
 /**
  * The add/rename dialog (the T-149 owner rule — the row is the
- * component the flow starts from): mounted `v-if` at this row's
- * fragment while open. BaseModal is a native top-layer `<dialog>`, so
- * the row-fragment mount point is position-safe (the header's
- * recorded reasoning, T-184). One window, the payload decides the
- * arm — the demo's shared #heading-dialog.
+ * component the flow starts from): the component instance mounts
+ * `v-if` at this row while open, and its DOM anchor is document.body
+ * via the dialog's own Teleport (T-549/D-485). One window, the
+ * payload decides the arm — the demo's shared #heading-dialog.
  */
 const flowAsk = useDialog<HeadingPayload, HeadingResult>()
 
@@ -649,12 +648,14 @@ const fillStyle = computed((): CSSProperties => ({
   ></div>
   <!-- The row's add/rename dialog (T-196, LIB-030/031): one window,
        the payload decides the arm — mounted while open (the T-149
-       owner rule; the header's exact posture). BaseModal is a native
-       top-layer <dialog> — the row-fragment mount point is
-       position-safe. -->
+       owner rule; the header's exact posture). The dialog anchors at
+       the document root (its own Teleport, T-549/D-485): a top-layer
+       dialog is position-safe at any anchor, but WebKitGTK's aria-modal
+       pruning dropped the fragment-anchored dialogs in the live walk
+       (app-level anchors exposed; nested anchors untested). -->
   <HeadingDialog v-if="flowAsk.open" :dialog="flowAsk" />
   <!-- The row's delete confirmation (T-196, LIB-033, UI-010): the
        ask over the ask-time id snapshot; only the confirmed result
-       sends (the D-334 posture). -->
+       sends (the D-334 posture). Root anchor: see the T-549 note above. -->
   <HeadingDeleteDialog v-if="deleteAsk.open" :dialog="deleteAsk" />
 </template>

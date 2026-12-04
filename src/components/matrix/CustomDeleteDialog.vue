@@ -79,5 +79,10 @@ const confirmDialog: Dialog<ConfirmPayload, ConfirmResult> = {
 </script>
 
 <template>
-  <ConfirmDialog :dialog="confirmDialog" />
+  <!-- T-549/D-485: anchor at the document root — WebKitGTK's aria-modal
+       pruning drops a top-layer dialog whose DOM anchor sits inside the
+       grid's subtree (the live-desktop walk; app-level anchors expose). -->
+  <Teleport to="body">
+    <ConfirmDialog :dialog="confirmDialog" />
+  </Teleport>
 </template>

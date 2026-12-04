@@ -49,16 +49,21 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<BulkConfirmRes
 </script>
 
 <template>
-  <BaseModal :open="props.dialog.open" :labelled-by="titleId" @close="onClose">
-    <form method="dialog">
-      <h2 :id="titleId">{{ t('matrix.bulkConfirm.title') }}</h2>
-      <p class="modal-text">{{ line }}</p>
-      <div class="modal-actions">
-        <button value="cancel" class="btn btn-ghost">{{ t('matrix.bulkConfirm.cancel') }}</button>
-        <button value="continue" class="btn btn-primary">
-          {{ t('matrix.bulkConfirm.continue') }}
-        </button>
-      </div>
-    </form>
-  </BaseModal>
+  <!-- T-549/D-485: anchor at the document root — WebKitGTK's aria-modal
+       pruning drops a top-layer dialog whose DOM anchor sits inside the
+       grid's subtree (the live-desktop walk; app-level anchors expose). -->
+  <Teleport to="body">
+    <BaseModal :open="props.dialog.open" :labelled-by="titleId" @close="onClose">
+      <form method="dialog">
+        <h2 :id="titleId">{{ t('matrix.bulkConfirm.title') }}</h2>
+        <p class="modal-text">{{ line }}</p>
+        <div class="modal-actions">
+          <button value="cancel" class="btn btn-ghost">{{ t('matrix.bulkConfirm.cancel') }}</button>
+          <button value="continue" class="btn btn-primary">
+            {{ t('matrix.bulkConfirm.continue') }}
+          </button>
+        </div>
+      </form>
+    </BaseModal>
+  </Teleport>
 </template>

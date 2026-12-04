@@ -1001,6 +1001,42 @@ app); stale tokens (a heading renamed or deleted after its collapse
 was saved) are inert — they match nothing and never break the
 restore.
 
+## 16. The grid asks are present in the screen reader's tree (Linux)
+
+Landed since T-549 (D-485): the confirmation dialogs the GRID
+fragments own anchor at the document root now, because WebKitGTK's
+`aria-modal` pruning dropped a fragment-anchored dialog from the
+accessibility tree entirely (the live-desktop walk: the ask visible
+on screen, the tree holding only an empty stub). Six dialogs carry
+the anchor (the row's hide ask, the cell's delete ask, the heading
+add/delete pair, the column bulk confirm, the header's archive ask);
+this item walks the TWO the live-desktop verification walked — the
+hide and the delete asks. The other four are covered by the unit
+anchor pins only (the same anchor mechanism; no real-engine AT walk
+has staged their worlds yet). The DOM anchor is unit-pinned; what
+automation cannot prove is that the REAL engine exposes the asks to
+a screen reader — the half this item keeps manual.
+
+**Prepare.** A library with at least one instruction (the row hide
+ask) and one per-project custom text (the cell delete ask), a screen
+reader running (the Linux engine's consumer — Orca or an AT-SPI tree
+walker).
+
+**Do.**
+
+1. Open the row's hide ask (the eye-off button) and walk the tree:
+   the dialog, its heading, and both buttons must be present.
+2. Open the cell's delete ask (the delete icon on a custom-text
+   cell) and walk the tree the same way.
+3. Close both by the dialog's own buttons and confirm the row and
+   cell controls return to the tree.
+
+**Pass.** Both asks are present in the tree with their heading and
+buttons while open (the dialog must not be silence behind keyboard
+luck), and the document returns after the close. If an ask is
+missing from the tree while visible on screen, that is the D-485
+defect class returning — record the frame and the tree dump.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

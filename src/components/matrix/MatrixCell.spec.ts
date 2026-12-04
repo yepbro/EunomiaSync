@@ -17,7 +17,7 @@
 // keeps the variant (LIB-019), and the option list follows a variant
 // deleted by another action (S4's Alt).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, TeleportStub } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { computed, defineComponent, provide } from 'vue'
@@ -1802,6 +1802,7 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
     assignment: Assignment,
     ids: { instructionId: string; projectId: string },
     row: LibraryInstruction = instruction,
+    stubTeleport = true,
   ): VueWrapper =>
     track(
       mount(DialogHostHarness, {
@@ -1815,6 +1816,11 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
         global: {
           plugins: [pinia, i18n],
           config: { warnHandler: bareFloatingWarnHandler },
+          // T-549/D-485 (review r1 P2-2): the asks anchor at document.body;
+          // these flow pins render the teleport in place, and TeleportStub
+          // (not the default stub) keeps the dialog subtree mounted across
+          // owner re-renders. The anchor pins mount unstubbed.
+          ...(stubTeleport ? { stubs: { Teleport: TeleportStub } } : {}),
         },
         attachTo: document.body,
       }),
@@ -1881,9 +1887,11 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
     await flushPromises()
 
     // The id seam returns before the actions owner is touched: no
-    // window opened, no confirmation, nothing on the wire.
+    // window opened, no confirmation, nothing on the wire. The modal
+    // check rides the DOCUMENT (T-549/D-485 review r1 P2-4: a mounted
+    // dialog anchors at document.body now, invisible to the wrapper).
     expect(document.querySelector('.modal.modal-xl')).toBeNull()
-    expect(wrapper.find('.modal').exists()).toBe(false)
+    expect(document.querySelector('.modal')).toBeNull()
   })
 
   it('the delete icon asks (UI-010); cancel drops the ask and sends nothing', async () => {
@@ -1911,6 +1919,23 @@ describe('the custom flow opens the editor and clears with confirmation (T-188, 
     expect(wireSpy).not.toHaveBeenCalled()
     // The cell keeps its custom text.
     expect(store.cellFor(ids.instructionId, ids.projectId).state).toBe('custom')
+  })
+
+  it('the delete ask anchors at the document root (T-549/D-485): body holds the dialog, the grid fragment does not', async () => {
+    const { ids } = await customWorld()
+    const store = useLibraryStore()
+    await store.setAssignmentCustom(ids.projectId, ids.instructionId, 'Stored text.', 'replace')
+    // UNSTUBBED: the real teleport is the behavior under pin here.
+    const wrapper = mountFlow(CUSTOM, ids, instruction, false)
+
+    await wrapper.find('.cell-icon--delete').trigger('click')
+    await flushPromises()
+
+    const dialog = document.querySelector('body > dialog[open]')
+    expect(dialog).not.toBeNull()
+    expect(wrapper.element.contains(dialog)).toBe(false)
+    // The exposed ask is the real one — its title reads at the root.
+    expect(dialog!.querySelector('h2')?.textContent).toBe('Delete custom instruction')
   })
 
   it('the Escape close sends nothing either (the canonical close arm, the T-182 mirror)', async () => {

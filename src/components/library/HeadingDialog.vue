@@ -229,65 +229,70 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<HeadingResult>
 </script>
 
 <template>
-  <BaseModal
-    :open="props.dialog.open"
-    :labelled-by="titleId"
-    :error="regionError"
-    :before-close="beforeClose"
-    @close="onClose"
-  >
-    <form method="dialog" novalidate @keydown="onFormKeydown">
-      <h2 :id="titleId">{{ title }}</h2>
-      <div class="ps-field">
-        <label class="field-label" :for="nameId">{{ t('library.heading.nameLabel') }}</label>
-        <!-- The save-in-flight freeze (T-507/D-447): `readonly`, not a
-             native disable — the form's Enter-save path keeps the
-             focus IN this input while `saving` flips, and a disabled
-             input would drop it to body; the input stays focusable,
-             edits blocked natively, the rest announced. -->
-        <input
-          :id="nameId"
-          ref="nameField"
-          v-model="nameDraft"
-          class="ps-input"
-          type="text"
-          autocomplete="off"
-          maxlength="200"
-          :aria-invalid="nameError !== null"
-          :aria-describedby="nameError !== null ? nameErrorId : undefined"
-          :readonly="saving"
-          :aria-disabled="saving || undefined"
-        />
-        <p v-if="nameError !== null" :id="nameErrorId" class="ps-error">
-          {{ t(nameError) }}
-        </p>
-      </div>
-      <p class="ps-hint">{{ t('library.heading.hint') }}</p>
-      <div class="modal-actions">
-        <!-- Both action buttons rest while a save is in flight (rule
-             7's one guarded region) — the announced rest (T-507/D-447,
-             the D-437 idiom): the handlers' own guards block, the
-             focusable element is the same element before, during and
-             after the send. -->
-        <button
-          type="button"
-          class="btn btn-ghost"
-          :class="{ 'btn-resting': saving }"
-          :aria-disabled="saving || undefined"
-          @click="closeFromCancel"
-        >
-          {{ t('library.heading.cancel') }}
-        </button>
-        <button
-          type="button"
-          class="btn btn-primary"
-          :class="{ 'btn-resting': saving }"
-          :aria-disabled="saving || undefined"
-          @click="onSave"
-        >
-          {{ t('library.heading.save') }}
-        </button>
-      </div>
-    </form>
-  </BaseModal>
+  <!-- T-549/D-485: anchor at the document root — WebKitGTK's aria-modal
+       pruning drops a top-layer dialog whose DOM anchor sits inside the
+       grid's subtree (the live-desktop walk; app-level anchors expose). -->
+  <Teleport to="body">
+    <BaseModal
+      :open="props.dialog.open"
+      :labelled-by="titleId"
+      :error="regionError"
+      :before-close="beforeClose"
+      @close="onClose"
+    >
+      <form method="dialog" novalidate @keydown="onFormKeydown">
+        <h2 :id="titleId">{{ title }}</h2>
+        <div class="ps-field">
+          <label class="field-label" :for="nameId">{{ t('library.heading.nameLabel') }}</label>
+          <!-- The save-in-flight freeze (T-507/D-447): `readonly`, not a
+               native disable — the form's Enter-save path keeps the
+               focus IN this input while `saving` flips, and a disabled
+               input would drop it to body; the input stays focusable,
+               edits blocked natively, the rest announced. -->
+          <input
+            :id="nameId"
+            ref="nameField"
+            v-model="nameDraft"
+            class="ps-input"
+            type="text"
+            autocomplete="off"
+            maxlength="200"
+            :aria-invalid="nameError !== null"
+            :aria-describedby="nameError !== null ? nameErrorId : undefined"
+            :readonly="saving"
+            :aria-disabled="saving || undefined"
+          />
+          <p v-if="nameError !== null" :id="nameErrorId" class="ps-error">
+            {{ t(nameError) }}
+          </p>
+        </div>
+        <p class="ps-hint">{{ t('library.heading.hint') }}</p>
+        <div class="modal-actions">
+          <!-- Both action buttons rest while a save is in flight (rule
+               7's one guarded region) — the announced rest (T-507/D-447,
+               the D-437 idiom): the handlers' own guards block, the
+               focusable element is the same element before, during and
+               after the send. -->
+          <button
+            type="button"
+            class="btn btn-ghost"
+            :class="{ 'btn-resting': saving }"
+            :aria-disabled="saving || undefined"
+            @click="closeFromCancel"
+          >
+            {{ t('library.heading.cancel') }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            :class="{ 'btn-resting': saving }"
+            :aria-disabled="saving || undefined"
+            @click="onSave"
+          >
+            {{ t('library.heading.save') }}
+          </button>
+        </div>
+      </form>
+    </BaseModal>
+  </Teleport>
 </template>

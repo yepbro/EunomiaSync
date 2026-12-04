@@ -21,7 +21,7 @@
 // instant's short date-time sub-line, the never-synced note, the
 // live-wins rule, the stale-id fallback).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, TeleportStub } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, nextTick, provide } from 'vue'
@@ -193,6 +193,7 @@ const ActionsOnlyHarness = defineComponent({
 const mountHeader = (
   harness: typeof BulkHarness = BulkHarness,
   projectId?: string,
+  stubTeleport = true,
 ): { wrapper: VueWrapper; ui: MatrixUi; dialogs: Dialogs<AppDialogs> } => {
   const wrapper = track(
     mount(harness, {
@@ -200,6 +201,11 @@ const mountHeader = (
       global: {
         plugins: [i18n],
         config: { warnHandler: bareFloatingWarnHandler },
+        // T-549/D-485 (review r1 P2-2): the asks anchor at document.body;
+        // these flow pins render the teleport in place, and TeleportStub
+        // (not the default stub) keeps the dialog subtree mounted across
+        // owner re-renders. The anchor pins mount unstubbed.
+        ...(stubTeleport ? { stubs: { Teleport: TeleportStub } } : {}),
       },
       attachTo: document.body,
     }),
@@ -543,6 +549,23 @@ describe('MAIN-007: a custom cell changes under NEITHER arm (the AC)', () => {
 })
 
 describe('the 10+ confirmation (UI-010)', () => {
+  it('the bulk confirm anchors at the document root (T-549/D-485): body holds the dialog, the header fragment does not', async () => {
+    resetMockState(BULK_PROFILE)
+    activateAll()
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    // UNSTUBBED: the real teleport is the behavior under pin here.
+    const { wrapper } = mountHeader(BulkHarness, projectIdOf(), false)
+
+    await clickMenuItem(wrapper, 'Assign all visible')
+
+    const dialog = document.querySelector('body > dialog[open]')
+    expect(dialog).not.toBeNull()
+    expect(wrapper.element.contains(dialog)).toBe(false)
+    expect(dialog!.querySelector('h2')?.textContent).toBe('Bulk change')
+  })
+
   it('12 affected open the dialog with the count; cancel sends nothing; continue sends the snapshot', async () => {
     resetMockState(BULK_PROFILE)
     activateAll()
@@ -1958,6 +1981,23 @@ describe('the D-09 unavailable pair (T-177, D-360)', () => {
     } finally {
       ipc.commands.dialogPickFolder = realPick
     }
+  })
+
+  it('the archive ask anchors at the document root (T-549/D-485): body holds the dialog, the header fragment does not', async () => {
+    const world = await stageProject((row) => {
+      row.available = false
+      row.unavailableReason = 'missing'
+    })
+    // UNSTUBBED: the real teleport is the behavior under pin here.
+    const { wrapper } = mountHeader(BulkHarness, world.id, false)
+
+    await actionButton(wrapper, 'Archive').trigger('click')
+    await flushPromises()
+
+    const dialog = document.querySelector('body > dialog[open]')
+    expect(dialog).not.toBeNull()
+    expect(wrapper.element.contains(dialog)).toBe(false)
+    expect(dialog!.querySelector('h2')?.textContent).toBe('Archive project')
   })
 
   it('Archive… asks through the landed dialog with the served name — a manual-born row states no exclusions clause', async () => {

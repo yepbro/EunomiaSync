@@ -346,9 +346,9 @@ const colorStyle = computed<CSSProperties>(() =>
 
 /**
  * The flow's confirmation dialog (the T-149 owner rule — the header
- * is the component the flow starts from): mounted `v-if` at this
- * header's root while open. BaseModal is a native top-layer
- * `<dialog>`, so the grid-header mount point is position-safe.
+ * is the component the flow starts from): the component instance
+ * mounts `v-if` at this header while open, and its DOM anchor is
+ * document.body via the dialog's own Teleport (T-549/D-485).
  */
 const confirmDialog = useDialog<BulkConfirmPayload, BulkConfirmResult>()
 
@@ -895,13 +895,17 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
     <MatrixFloatingLayer v-if="bareHost && menuOpen" />
     <!-- The column bulk's confirmation (T-184, UI-010): the flow's
          own dialog state, mounted while open (the T-149 owner rule).
-         BaseModal is a native top-layer <dialog> — the grid-header
-         mount point is position-safe. -->
+         The dialog anchors at the document root (its own Teleport,
+         T-549/D-485): a top-layer dialog is position-safe at any
+         anchor, but WebKitGTK's aria-modal pruning dropped the
+         fragment-anchored dialogs in the live walk (app-level anchors
+         exposed; nested anchors untested). -->
     <BulkConfirmDialog v-if="confirmDialog.open" :dialog="confirmDialog" />
     <!-- The archive ask (T-177, UI-010, reading 2): the landed
          ArchiveProjectDialog through this header's own dialog state —
          the confirmed 'archive' result sends header.archive with the
-         ask-time id snapshot (the watch above). -->
+         ask-time id snapshot (the watch above). Root anchor: see the
+         T-549 note above. -->
     <ArchiveProjectDialog v-if="archiveAsk.open" :dialog="archiveAsk" />
   </div>
 </template>

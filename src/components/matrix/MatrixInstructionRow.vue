@@ -41,8 +41,8 @@
 // initHideButtons) — and its flow: a visible row's eye asks through the
 // shared renderer behind HideInstructionDialog (the row is the flow's
 // owner, the T-149 rule as T-184 applied it to the header; the window
-// mounts v-if at the fragment, BaseModal's top layer makes the
-// position safe), the confirmed result sends instruction_hide through
+// mounts v-if and anchors at the document root — its own Teleport,
+// T-549/D-485), the confirmed result sends instruction_hide through
 // the ONE MatrixActions object; a hidden row's eye sends
 // instruction_restore DIRECTLY (MAIN-013's own sentence: "without
 // confirmation"). The sends are live exactly when the row carries the
@@ -293,10 +293,11 @@ const rowActions = props.row.id === undefined ? undefined : injectMatrixActions(
 
 /**
  * The flow's confirmation dialog (the T-149 owner rule — the row is
- * the component the flow starts from): mounted `v-if` at this row's
- * fragment while open. BaseModal is a native top-layer `<dialog>`, so
- * the row-fragment mount point is position-safe (the header's
- * recorded reasoning, T-184).
+ * the component the flow starts from): mounted `v-if` while open.
+ * The dialog anchors at the document root (its own Teleport,
+ * T-549/D-485) — a top-layer dialog is position-safe at any anchor,
+ * but WebKitGTK's aria-modal pruning exposes only the root-anchored
+ * ones (the observed contrast; nested anchors untested).
  */
 const hideAsk = useDialog<void, HideInstructionResult>()
 
@@ -737,8 +738,8 @@ onBeforeUnmount(() => {
   />
   <!-- The row's hide confirmation (T-182, UI-010): the flow's own
        dialog state, mounted while open (the T-149 owner rule; the
-       header's exact posture). BaseModal is a native top-layer
-       <dialog> — the row-fragment mount point is position-safe. -->
+       header's exact posture). The dialog anchors at the document
+       root (its own Teleport, T-549/D-485) — see the script note. -->
   <HideInstructionDialog v-if="hideAsk.open" :dialog="hideAsk" />
   <!-- The name tooltip's bare-mount host (T-187, D-294 reading 3):
        without a provider this row renders its own host instance for

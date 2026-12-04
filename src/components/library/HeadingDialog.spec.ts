@@ -13,9 +13,10 @@
 // region (anything else). The store folds' own battery lives in
 // store.spec.ts; this spec pins the window's behavior.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, TeleportStub } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, h, type PropType } from 'vue'
 import HeadingDialog from './HeadingDialog.vue'
 import type { HeadingPayload, HeadingResult } from './HeadingDialog.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
@@ -96,6 +97,25 @@ type HeadingDialogState = Dialog<HeadingPayload, HeadingResult>
 
 const mounted: VueWrapper[] = []
 
+/**
+ * The harness wraps the dialog one level deep: a ROOT-level teleport
+ * bypasses VTU's stub replacement (the stub never sees it), and these
+ * contract pins render the teleport in place (T-549/D-485 — the real
+ * dialog anchors at document.body; the anchor pin mounts unstubbed).
+ */
+const HeadingHost = defineComponent({
+  components: { HeadingDialog },
+  props: {
+    dialog: {
+      type: Object as PropType<Dialog<HeadingPayload, HeadingResult>>,
+      required: true,
+    },
+  },
+  setup(props) {
+    return () => h(HeadingDialog, { dialog: props.dialog })
+  },
+})
+
 beforeEach(() => {
   setActivePinia(createPinia())
   resetMockState(PROFILE)
@@ -124,9 +144,15 @@ async function openHeading(
   if (options.preload !== false) await store.load()
   const dialog = useDialog<HeadingPayload, HeadingResult>()
   dialog.show(payload)
-  const wrapper = mount(HeadingDialog, {
+  const wrapper = mount(HeadingHost, {
     attachTo: document.body,
-    global: { plugins: [i18n] },
+    // T-549/D-485: the dialog anchors at document.body now; these
+    // contract pins render the teleport in place (the anchor pin
+    // mounts unstubbed).
+    // T-549/D-485 (review r1 P2-2): TeleportStub renders in place
+    // WITHOUT remounting on re-render — the settle pin's same-element
+    // read below needs the node to survive.
+    global: { plugins: [i18n], stubs: { Teleport: TeleportStub } },
     props: { dialog },
   })
   await flushPromises()
@@ -516,6 +542,24 @@ describe('HeadingDialog — the rename arm sends heading_update over the REAL mo
     expect(wrapper.find('h2').exists()).toBe(false)
   })
 
+  it('the dialog anchors at the document root (T-549/D-485): body holds it, the mount wrapper does not', async () => {
+    const dialog = useDialog<HeadingPayload, HeadingResult>()
+    dialog.show({ mode: 'add', level: 2, parentId: null })
+    // UNSTUBBED: the real teleport is the behavior under pin here.
+    const wrapper = mount(HeadingHost, {
+      props: { dialog },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    const el = document.querySelector('body > dialog[open]')
+    expect(el).not.toBeNull()
+    expect(wrapper.element.contains(el)).toBe(false)
+    expect(el!.querySelector('h2')?.textContent).toBe('Add section')
+  })
+
   it('a refused save lifts the rest with the window standing (the settle pin)', async () => {
     // The close-on-success arm's window is GONE at settle, so the
     // rest's lift is observable only over a refusal: the gate rejects
@@ -537,9 +581,15 @@ describe('HeadingDialog — the rename arm sends heading_update over the REAL mo
     ;(save.element as HTMLButtonElement).click()
     await flushPromises()
     release()
+    // Three drains: the refusal's state flip crosses the T-549/D-485
+    // harness's extra render layer (one more component tick than the
+    // direct mount this pin rode before).
+    await flushPromises()
     await flushPromises()
     await flushPromises()
     expect(wrapper.find('h2').exists()).toBe(true)
+    // The rest lifted on the SAME element (TeleportStub keeps the
+    // subtree mounted across the refusal's re-render — review r1 P2-2).
     expect((save.element as HTMLButtonElement).disabled).toBe(false)
     expect(save.element.getAttribute('aria-disabled')).toBeNull()
     expect(save.classes('btn-resting')).toBe(false)
