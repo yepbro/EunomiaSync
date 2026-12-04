@@ -96,9 +96,11 @@ rustix = { version = "1", features = ["fs"] }
 #   §5.2 fs row pins it and D-004 is the owner ruling. 0.7.0 re-exports
 #   `notify` 8.2, so no separate notify edge exists. Deliberately held
 #   below 0.8: 0.8 resolves `notify` 9, which adds `xxhash-rust`
-#   (BSL-1.0) — outside deny.toml's license allow list, and widening
-#   that list is an owner ruling this task does not carry; notify 8.2
-#   serves §5.7 identically. The own deps add `notify` (CC0-1.0 —
+#   (BSL-1.0). The license angle is settled: BSL-1.0 joined deny.toml's
+#   allow list by the owner ruling of 2026-12-04 (T-553, DECISIONS.md),
+#   so the earlier license-based hold stands retired and the hold now
+#   lives only in T-545's INBOX queue position, not in licensing; notify
+#   8.2 serves §5.7 identically. The own deps add `notify` (CC0-1.0 —
 #   already in deny.toml's allow list) plus `file-id`/`notify-types`
 #   (MIT OR Apache-2.0) and the per-OS backends (`inotify` on Linux,
 #   `kqueue` on the BSDs — MIT OR Apache-2.0), none outside the allow
