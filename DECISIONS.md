@@ -78049,6 +78049,7 @@ owner amendment (the cell seam makes the budget unreachable there).
 D-483's own follow-ups (1)–(3) close with this landing (the ruling,
 the labeled unit fixtures, the spec landed and green); (4) the CI
 gate-form re-check stays the main session's.
+
 ### D-488 — T-552: the S7 per-column run markings and the mid-run Cancel go live — the wire's aggregate-only progress rules the per-column facts a join (the D-478 shape, no second fold), and the cancel rides the store's new seam with the three-state answer consumed as a state, never an error — 2026-12-04
 
 **Problem:** two S7 surfaces named pending since the T-199 re-scope
@@ -78421,7 +78422,6 @@ amend:
 The cycle is complete: ONE commit, TWO review rounds on two different
 models (deepseek-v4.1-flash, hy4-flash), every finding dispositioned,
 no open findings.
-
 
 ### D-489 — T-559: the About license list's inset focus ring gets its css source pin — the readFileSync idiom closes the P1 pin gap of the T-235 battery — 2026-12-04
 
