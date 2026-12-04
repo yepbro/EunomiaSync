@@ -218,20 +218,24 @@ shot() { # name -> save a full-screen grab as <name>.png in SMOKE_SHOTS
   return 1
 }
 
-# ocr_region <image> <y> <h> — the tesseract reading of one horizontal
-# band of a frame. The WebKitGTK a11y bridge on this box exposes only
-# interactive elements and headings — plain <span>/<p> text carries no
-# accessible name (the T-540 development probes; the D-472 warning
-# strip was the first sighting) — so the UI's own TEXT claims (the
-# k-of-N region, the dialog tables' rows, the alert's field rows) are
-# read from the frame grabs by OCR: the automated read of the visual
-# evidence. STATE oracles stay the database and the file system; the
-# OCR never substitutes for one (D-472 lesson 2's line held).
-ocr_region() { # image y h -> the band's text on stdout (newlines folded)
-  local image=$1 y=$2 h=$3 out rc=0
+# ocr_region <image> <y> <h> [x w] — the tesseract reading of one
+# horizontal band of a frame, optionally scoped to an x-window: the
+# per-column form (T-554 — the matrix columns' sub-lines, where the
+# read must name WHICH column carries a marking; the default x=0
+# w=1440 is the full-width band the older callers use). The WebKitGTK
+# a11y bridge on this box exposes only interactive elements and
+# headings — plain <span>/<p> text carries no accessible name (the
+# T-540 development probes; the D-472 warning strip was the first
+# sighting) — so the UI's own TEXT claims (the k-of-N region, the
+# dialog tables' rows, the alert's field rows) are read from the frame
+# grabs by OCR: the automated read of the visual evidence. STATE
+# oracles stay the database and the file system; the OCR never
+# substitutes for one (D-472 lesson 2's line held).
+ocr_region() { # image y h [x w] -> the band's text on stdout (newlines folded)
+  local image=$1 y=$2 h=$3 x=${4:-0} w=${5:-1440} out rc=0
   local crop="$SMOKE_SCRATCH/.ocr-crop.png"
   if ! ffmpeg -loglevel error -y -i "$image" \
-    -vf "crop=1440:${h}:0:${y},scale=4320:$((h * 3)):flags=neighbor" \
+    -vf "crop=${w}:${h}:${x}:${y},scale=$((w * 3)):$((h * 3)):flags=neighbor" \
     "$crop" >/dev/null 2>&1; then
     echo "FAIL: the OCR crop of $image failed" >&2
     return 1

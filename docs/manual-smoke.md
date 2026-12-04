@@ -2116,10 +2116,35 @@ Hide probe) left the pill at its zero form. The DB-023
 cross-check held: the settings' base-file change dirtied r2 alone
 (the pill's singular form), the following sync wrote
 `CLAUDE.md`, and the old `AGENTS.md` stayed with its pre-run bytes.
-Still pending: none — the column headers' LIVE "unsynced changes"
-update after an edit landed with T-542/D-478 (the dots join the sync
-store's live dirty set; the D-470 recorded matrix-side follow-up is
-closed).
+Live-dot pass (2026-12-04, D-490): the columns' marking is
+machine-asserted in the same session — the per-column OCR read of the
+header band is the marking's observation (the bridge names no cell
+text and the dot itself is aria-hidden, while the column header's
+a11y NAME is its tooltip sentence, identical for ok and dirty by the
+catalog's shape, D-478; the machine oracles stay the pill's tree
+wording and the DB rows — one DirtyState cache behind pill, dialog
+and dots). Observed: both columns' bands read their clean stamps
+after the prepare sync (the settled clean state — the run's post-run
+read re-derives the set, so the live-clear direction itself is
+D-478's shell pin's proof, not this frame's); the "unsynced changes"
+marking on BOTH columns after the shared variant edit (the marking
+followed the edit — the live fold); r1's column alone carrying it
+after the solo assignment's edit (r2's band stayed at its stamp); at
+the DB-023 moment r2's column showing the "target deleted" warning
+instead of the dot (the read's deleted verdict outranks the live
+dirty one while the new target file does not exist yet — D-478's
+precedence), both bands back at their stamps after the filename sync
+wrote `CLAUDE.md`. The walk also encodes lesson 8 (D-475): the a11y
+focus STEP runs on the grid's own aria label BEFORE the first frame
+read — in this world the frame right after the readiness preflight is
+the toolbar-only one — and the band reads are their own paint
+verification (the ATK grab_focus answer is False on this bridge; the
+paint, not the focus, is the step's verified outcome). Still pending:
+none — the column headers' LIVE
+"unsynced changes" update after an edit landed with T-542/D-478 (the
+dots join the sync store's live dirty set; the D-470 recorded
+matrix-side follow-up is closed) and is now machine-asserted by this
+scenario's per-column reads (D-490).
 
 **Prepare.** Two projects, one instruction assigned to both; one sync
 done — the pill is empty, the dialog's empty state is "Everything is

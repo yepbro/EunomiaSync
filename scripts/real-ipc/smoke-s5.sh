@@ -146,12 +146,12 @@ fi
 echo "  ok: step 1: the pill reads the plural form (both projects dirty, DB-021)"
 # The columns' dirty state (MAIN-028) and the cells' missing "(changed)"
 # mark are SPAN text — the bridge exposes no accessible name for them
-# (the T-540 probes) — and the columns' dirty state is served by the
-# projects read alone (not event-driven — D-470's recorded matrix-side
-# follow-up), so the state's frame evidence is the STARTUP frame
-# (01-initial.png, the never-synced prepare world), not this one; the
-# machine half of the "no assignment change" claim is the pair's own
-# row.
+# (the T-540 probes); the columns' verdict is event-driven since
+# T-542/D-478 (the header joins the sync store's state://dirty folds —
+# the pre-D-478 "served by the projects read alone" claim is retired,
+# and S9's scenario now asserts the live marking per column, D-490).
+# The machine half of the "no assignment change" claim is the pair's
+# own row.
 PAIR=$(db_scalar "SELECT COALESCE(variant_id, 'NULL') || '|' || COALESCE(custom_text, 'NULL') FROM project_instructions WHERE project_id='$P1' AND instruction_id='$PROBE';")
 assert_eq "$PAIR" "$VPROBE|NULL" "step 1: r1's assignment row is untouched (a variant edit is no assignment change)"
 shot 03-after-edit

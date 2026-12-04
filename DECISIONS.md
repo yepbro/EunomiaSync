@@ -78138,6 +78138,248 @@ the four-check test audit (all five mutations caught by a distinct
 arm). No findings; nothing to fix. The house two-round cycle is
 complete (deepseek-v4.1-flash, hy4-flash).
 
+### D-490 — T-554: S9's smoke asserts the columns' live dirty dot — the per-column OCR read of the header band is the marking's observation (the bridge exposes no name for it), the pill's tree wording and the DB rows stay the machine oracles, and the walk encodes lesson 8's focus step — 2026-12-04
+
+**Problem:** the live column dot (T-542/D-478: the header joins the
+sync store's `state://dirty` folds by the served column id — one
+DirtyState cache behind pill, dialog and dots) was pinned at the
+component and shell levels only. S9's real-IPC scenario (T-540/D-475)
+STAGES the dirty states — the DB-021/DB-023 cross-checks, the pill's
+three wordings — but never reads the dot, and its step-1 comment
+still claimed the columns' flags "are served by the projects read
+alone — not event-driven ... the live column update after an edit
+stays pending with that follow-up": the D-470 follow-up's pre-T-542
+shape, stale since D-478 landed the overlay.
+
+**Sources:** D-478 (DECISIONS.md:76011-76236 — the overlay, the
+precedence, the one-cache ruling), D-475 (:75489-75729 — the S9
+scenario, lessons 5-8), D-472 (:75069-75265 — the launcher contract,
+lesson 2), D-470 (:74816-74953 — the seam), D-485 (:77136-77360 —
+the bridge's name exposure), `scripts/real-ipc/{drivers.sh,
+smoke-s9.sh}`, `src/components/matrix/ProjectColumnHeader.vue` (the
+name surfaces), `src/locales/en/matrix.json` (the catalog's
+sentences), and the observation run of the committed scenario — the
+walk that decided the fork before any assert was written.
+
+**Readings (rule 1; the fork resolved by a live walk, not by
+preference):**
+
+1. **Reading (i) — the dot through the a11y NAME of the column
+   header — refused by the platform, verified live.** The header's
+   only named surface is the `:title` tooltip (headerTitle), and the
+   catalog gives ok and dirty the SAME sentence
+   (`matrix.header.titleOk` — D-478's own "behavior-neutral" note;
+   the walk's probes: `column-header name='r1 — last successful
+sync: <stamp>'` at BOTH the clean and the two-dirty moments); the
+   sub-line's "unsynced changes" is a bare span (D-485's lesson 7 —
+   `section: ''`, no name); the dot itself is aria-hidden (pruned:
+   "Unsynced changes" NO MATCH in every state). The clean and
+   two-dirty tree dumps differ ONLY in the pill button's wording —
+   no a11y name carries the live verdict. The criterion (machine
+   oracle against visual evidence; D-472 lesson 2) therefore lands
+   as: the machine oracles are the pill's TREE wording (a button,
+   readable) and the DB rows; the marking's OBSERVATION is the
+   per-column OCR read of the frame's header band — D-475 lesson 7's
+   own posture (the automated read of the visual evidence, never a
+   state oracle, every OCR-named status cross-checked by machine
+   facts).
+2. **The band geometry (this world's measured layout).** The
+   columns' sub-lines paint at y 94-105 — the y=80 h=30 band holds
+   them (14 px above, 5 below; the body row's top sits just past the
+   band's bottom edge, so the crop stays the sub-lines' own) — and
+   the two columns sit at x 320-480 (r1) and x 480-630 (r2); the
+   per-column x-window (ocr_region's new optional [x w]) names WHICH
+   column carries the marking (the full-width band would only
+   count). The dirty marking renders the dot glyph beside the fixed
+   "unsynced changes" text (one v-else-if branch, MAIN-028); the
+   clean one the short day-month-time stamp — the stamp-shape check
+   is the positive liveness read, so a dead crop cannot pass the
+   not-unsynced checks as "clean".
+3. **The DB-023 moment's column (observed): "target deleted".** The
+   base-name change leaves the new target file nonexistent until the
+   sync writes it, and the read's deleted verdict outranks the live
+   dirty one (D-478's precedence: a dirty event never promotes a
+   column the read shows deleted) — the pill counts r2 dirty while
+   r2's column shows the warning, not the dot; the post-sync band
+   returns to the stamp. The assert pins the precedence as observed.
+4. **Lesson 8 confirmed in S9's world; the focus step is LOCAL.**
+   The frame right after the readiness preflight is the
+   toolbar-only ~6 KB one (non-blank is not "rendered": its header
+   band OCRs to nothing), so the grid's focus STEP runs BEFORE the
+   first frame read — the T-541-proven form (D-479): the a11y focus
+   call on the grid's own aria label. On this bridge the ATK
+   grab_focus answer for the grid's node is False (observed in every
+   walk) — the focus itself does not land, and the outcome this step
+   is used for is the PAINT (the band reads verify it; an unpainted
+   grid reddens them). The driver's own verdict decides the step:
+   NO MATCH (the label never appeared) and any non-transient driver
+   error fail loudly; rc 2 (found, the press refused) and a bridge
+   still transient after the a11y wrapper's retries are tolerated
+   with the paint check as the verdict. LOCAL over a drivers.sh
+   helper: the step serves THIS scenario's frames and asserts; a
+   shared helper would be dead code until the other five scenarios
+   adopt it (each adoption needing its own re-run — a separate
+   task), and the zone is shared with T-550/T-551/T-560.
+
+**The form:** `smoke-s9.sh` gains the `column_band` and
+`assert_clean_subline` helpers plus the lesson-8 focus step, and the
+dot asserts: the prepare world's both-dirty marking (step 0 — also
+the focus step's paint verification, cross-checked by the pill's
+startup wording and the never-synced rows), the settled clean state
+after the prepare sync (the post-run projects read is waited on by
+its own machine marker — the columnheader's a11y NAME flipping from
+"no successful sync yet." to "last successful sync:" — before the
+frame is grabbed), the two-dirty marking after the shared variant
+edit (the live fold: no re-read sits between the edit and the read),
+the r1-alone marking after the solo edit (r2's band at its stamp),
+the DB-023 precedence marking (with the new target's ABSENCE as the
+deleted verdict's own fs cause, and the deleted-to-ok flip waited on
+r2's own name — the r2-prefixed lowercase "last successful sync";
+the deleted sentence's capital "Last" cannot match it, and a generic
+fragment would pass on r1's name alone), and the settled clean state
+after the filename sync; the two live-fold reads are cross-checked
+by the assignment rows (the cause) and the pill's wording (the
+count), the clean reads by the pill's zero form. `drivers.sh`'s
+`ocr_region` gains the optional x-window (backward compatible: the
+default x=0 w=1440 is the old full-width crop byte-for-byte). The
+clean-state asserts read the END STATE, not the live-clear mechanism
+— the run's post-run read re-derives the set, so the
+fold-clears-the-dot direction (a dot clearing live, without a read)
+stays D-478's shell pin 2's proof; this walk's step-1/step-3 reads
+are the live-fold proof (no projects read sits between the edit and
+the band, the round-1 reviewer's call-site check).
+
+**Run (2026-12-04):** the scenario PASS, exit 0 — the launcher's
+real exit code, every band assert green in sequence; re-proven over
+the round-1-amended bytes (the artifacts under
+`target/real-ipc-smoke/smoke-s9/`, gitignored with `target/`). The
+stale step-1 comment is re-trued to the D-478 story, and the closing
+PASS line names the dots.
+
+**Mutation (rule 4):** the step-1 r1 assert inverted (expect the
+CLEAN column at the dirty moment) — the scenario reddened exactly
+there ("FAIL: ... the text must not contain [unsynced]", exit 1) and
+was restored byte-identical (sha256 match); the final green run
+re-proved the committed bytes (PASS, exit 0). One pre-existing flake
+noted on the record: the first mutation attempt died at step 1's
+fill_field DB check — the keyboard path typed a double "." (the
+xte-typing fragility, present in the committed scenario since
+D-475, unrelated to this diff); the re-run reached the mutated
+assert and reddened there.
+
+**Checks (exit codes):** `pnpm lint` 0, `pnpm format:check` 0. The
+shell sources are outside prettier's globs; no `.ts`/`.vue` was
+touched, so the suites are NOT run in this task and that is stated,
+not implied (the T-538/D-472 and D-475 precedent): no vitest, no
+playwright; no Rust was touched, so no cargo run is due (the D-195
+rule gates it on Rust diffs). Diff scope: docs/manual-smoke.md,
+DECISIONS.md, scripts/real-ipc/{drivers.sh,smoke-s9.sh,smoke-s5.sh}
+(S5's hunk is comment-only — the round-1 P3-5 true-up).
+
+**Docs (rule 11):** manual-smoke's S9 entry gains the live-dot pass
+paragraph (this entry) naming the observed markings — both-dirty at
+the prepare world, cleared by the prepare sync, both-dirty after the
+edit, r1-alone, the DB-023 "target deleted" precedence, the clean
+bands after the filename sync — and the lesson-8 focus step; the
+"Still pending: none" line now also names the machine assert. The
+scenario's own stale comment (the "not event-driven" claim) is
+re-trued in the same change.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t554-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+2×P2, 5×P3. The reviewer independently re-cropped and OCR'd the
+recorded frames with the helpers' own geometry, re-verified the
+lesson-8 toolbar-only frame (the launcher's readiness `frame.png`
+OCRs empty in the y 80-120 band), confirmed the run end-to-end from
+the artifacts (4 sync runs, `base_name` CLAUDE.md, the shots' one
+sequential pass), checked the live-fold discrimination by call-site
+(no `projectsStore.load()` sits between the edit and the shots — the
+only callers are app startup, the sync store's load/post-run read
+and the scan flow), verified `ocr_region`'s backward compatibility
+at every existing caller, and confirmed the zones (S7 records, the
+section-4 summary, T-557/T-559 files untouched). Dispositions, all
+TAKEN in the amended commit (the scenario re-run green over the
+fixed bytes):
+
+- _P2-1 TAKEN_ — the focus step's wording overclaimed the landing:
+  "the grid gets its focus" / "it also pins the scroll at 0" beside
+  the recorded `grab_focus -> False`. All three texts (the scenario
+  comment, the manual paragraph, this entry's reading 4) now state
+  the honest form: the focus STEP runs in the T-541-proven form, the
+  ATK answer is False on this bridge, and the paint — verified by
+  the band reads — is the step's outcome; the scroll-pin clause is
+  dropped (it was the form's T-541 property, never observed here).
+- _P2-2 TAKEN_ — the clean-state comments credited the overlay's
+  live-clear direction to frames that cannot attribute it: every
+  completed run fire-and-forgets the sync store's load, which
+  re-reads `projects_list` and re-derives the set, so the clean
+  bands at 02/11 are the settled state either way. The comments (and
+  the manual's parenthetical) now read the END STATE and point the
+  live-clear direction at D-478's shell pin 2; the form paragraph
+  records the attribution split (the step-1/step-3 reads remain the
+  live-fold proof — the reviewer's call-site check).
+- _P3-1 TAKEN_ — step 0's "dirty cause" oracle was an assignment
+  count (2 even if synced); the step now asserts the pill's startup
+  wording ("2 projects with unsynced changes", in the recorded tree)
+  and the never-synced rows (`last_synced_at IS NULL` = 2) — the
+  read-derived dirty verdict's own cause.
+- _P3-2 TAKEN_ — the first-sync clean-stamp assert raced the
+  fire-and-forget post-run projects read (a frozen PNG cannot be
+  re-read into a later state). The wait now rides the read's own
+  machine marker: the columnheader's a11y NAME flips from "no
+  successful sync yet." to "last successful sync:" (`a11y_wait`
+  before `shot 02`).
+- _P3-3 TAKEN_ — the focus step's status branch conflated the
+  driver's NO MATCH with any driver error and silently swallowed a
+  persistent rc 3. The branch now reads the driver's own verdict
+  (the D-475 round-2 P2-2 idiom): NO MATCH and non-transient errors
+  fail loudly with distinct messages; rc 2 and a persistent rc 3 are
+  tolerated with a named line (the paint check is the verdict).
+- _P3-4 TAKEN_ — the y=80 h=40 band's bottom edge clipped the body
+  row's top (the OCR's trailing row fragments); the band shrinks to
+  h=30 (80-110, the sub-lines' own crop — verified against the
+  recorded frames) and the comment states the measured range.
+- _P3-5 TAKEN_ — the twin of the re-trued stale sentence survived in
+  `smoke-s5.sh` ("served by the projects read alone ... not
+  event-driven"); the comment is re-trued comment-only (no behavior,
+  no S5 re-run due — bash comments are inert), naming D-478 and this
+  entry. The zone note: T-550/T-551/T-560 are in TODO (sequential
+  window), so the one-comment hunk carries no live conflict; if
+  their briefs rework S5's comments, the orchestrator may prefer a
+  follow-up card — the report offers both.
+
+Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t554-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+1×P2, 2×P3. The reviewer first re-verified every round-1 disposition
+against the amended tree (all seven landed as recorded — including
+the focus wording, the clean-state attribution, the name-flip wait's
+fragment safety, the rc semantics, the h=30 re-crop of the final
+frames, and the S5 comment), confirmed the one-commit shape and the
+byte-clean tree, and re-read the run's artifacts (the readiness
+frame's empty band, the mutation log's step-1 red). Dispositions, all
+TAKEN in the second amend (the scenario re-run green over the fixed
+bytes, PASS exit 0):
+
+- _P2-1 TAKEN_ — the round-1 race fix was incomplete: the FINAL
+  filename sync's shot was grabbed with no wait on the post-run
+  projects read, while the two r2 clean asserts need the
+  deleted-to-ok flip (the same fire-and-forget load; the recorded
+  run had only landed in time). The wait now rides r2's OWN name —
+  the r2-prefixed lowercase "last successful sync" (the deleted
+  sentence carries capital "Last", so only the ok title matches; a
+  generic fragment would pass early on r1's name).
+- _P3-1 TAKEN_ — the "target deleted" OCR status had no machine
+  fact for the new target's absence (the one OCR-named status
+  without its own D-472 lesson-2 oracle): a fail-loud fs check now
+  proves the new target file is absent at the observation moment —
+  the deleted verdict's own cause.
+- _P3-2 TAKEN_ — the focus step's rc-2 tolerance was unnamed in the
+  run log (only rc 3 carried a line): the rc-2 branch now prints its
+  own tolerated line, so both tolerations are visible.
+
+The review phase ends here: two rounds on two different models, both
+ACCEPT WITH FIXES, every finding taken, none rejected.
+
 ### D-491 — T-563: two owner-filing drafts for the WebKitGTK ATK/AT-SPI bridge defects live outside the repo — the Bugzilla draft carries the grid-fragment dialog and the bare-text cases, the Tauri draft duplicates the dialog in wry/tao terms and cross-references the text case; only this record enters the repository — 2026-12-04
 
 **Problem:** D-485 verified three WebKitGTK a11y-bridge facts on the
