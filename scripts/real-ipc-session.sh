@@ -95,6 +95,10 @@ from gi.repository import Atspi' >/dev/null 2>&1; then
   echo "FAIL: the preflight stage: python3-gi with the Atspi typelib (gi.repository.Atspi) is missing" >&2
   exit 1
 fi
+if ! command -v tesseract >/dev/null 2>&1; then
+  echo "FAIL: the preflight stage: tesseract is missing (the drivers' OCR reads of the frame evidence)" >&2
+  exit 1
+fi
 
 SCENARIO=$1
 if [[ ! -f "$SCENARIO" ]]; then

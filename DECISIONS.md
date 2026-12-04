@@ -75481,6 +75481,240 @@ The amend is record-only over the fully checked tree (no executable
 line changed — the D-455 md-mode discipline): `pnpm format:check`
 exit 0 and the pinned spec re-ran green on the amended tree.
 
+### D-475 — T-540: the real-IPC smoke wave for S5/S7/S9/S10 — four scenarios on the T-538 launcher close the entries' remaining real-IPC halves, the manual-smoke lines re-true, and the walk adds three WebKitGTK bridge lessons to D-472's list — 2026-12-04
+
+**Problem:** the real-IPC checklist was closed only to S3b/S4/S6
+(D-466/D-472). S5's custom-text surface had never run through the
+cell's own "+" flow (D-472's deviation: r3's custom text was seeded
+into the database); S7's full run was pending (the summary opener had
+been observed only in passing); S9's pill/dialog/dirty surface was
+mock-proven (D-470 wired the third seam but no real run followed);
+S10's backup failure was pinned by the injected-seam test (T-F1) but
+never walked against a real refusal — and the S10/section-4 smoke
+lines still named the recorded T-203 follow-up as the pending
+post-run opening, stale since T-462/D-409 landed it.
+
+**Sources:** D-472 (DECISIONS.md:75061-75252 — the launcher contract,
+the drivers, the WebKitGTK lessons, reading 5's seed rule),
+D-466 (DECISIONS.md:74253-74368), D-470 (DECISIONS.md:74808-74945),
+D-409 (DECISIONS.md:66536-66638), the S5/S7/S9/S10 entries of
+`docs/manual-smoke.md`, and the installed sources for every surface
+the scenarios drive (cited inline below where a reading was decided).
+
+**The form (scripts/real-ipc/, the T-538 contract unchanged):**
+
+- `smoke-s5.sh` — S5: the custom text through the cell's own "+"
+  (the fresh cell's replace draft — the base variant's copy, landed by
+  the editor's `variant_get` fetch, `InstructionEditorDialog.vue`'s
+  `fetchBaseCopy` — replaced wholesale), the shared variant untouched,
+  "Clear column" leaving the custom cell standing (MAIN-007), the
+  file half after a sync, T-357's reopen-empty read, and the confirmed
+  deletion returning the active main.
+- `smoke-s7.sh` — S7: three runs (healthy/partial/repaired) with the
+  k-of-N region observed mid-run, the summary at every finish, and
+  §9.4's close-confirmation CANCEL arm fired by a real window close
+  mid-run.
+- `smoke-s9.sh` — S9: the pill's three MAIN-026 forms, the dialog's
+  rows, the "Run sync" start from the dialog, the one-project-dirty
+  state, and the DB-021/DB-023 cross-checks.
+- `smoke-s10.sh` — S10: T-F1's "second of three" on a real `chmod a-w`
+  refusal — the abort, the alert's BKP-005 rows, the sweep, the
+  rights restored and the re-sync.
+- `wm-close.py` (new) — the WM_DELETE_WINDOW protocol message via
+  ctypes-X11, the only synthetic X11 event GTK honors by contract:
+  the smoke session runs under bare Xvfb with no window manager, so
+  the scenario sends the polite close itself (the §9.4 road needs
+  one). The script preflights that the window lists WM_DELETE_WINDOW
+  in WM_PROTOCOLS before sending.
+- `drivers.sh` gained ONE helper, `ocr_region` (a frame band through
+  tesseract), and the launcher's preflight gained tesseract — both
+  forced by the bridge lessons below. Nothing else in the contract
+  moved.
+
+**Run results (2026-12-04; every session finished with the scenario
+verdict PASS, exit 0 — re-validated as one sequential pass over the
+final scripts):**
+
+- **S5** (`smoke-s5.sh`): the "+"-flow staged the custom text through
+  the cell itself (the pair read back `variant_id` NULL with the exact
+  text; one `assignment.changed` journal row, `{"changed":1}`); the
+  fresh cell's replace draft was observed as the base variant's copy
+  (the first development run proved it — a fill over old length 0
+  saved the typed text CONCATENATED with the copy — so the fill
+  clears the copy by length, robust whether or not the fetch has
+  landed); the shared variant's stored content was unchanged by the
+  custom save; "Clear column" removed a variant-backed pair while the
+  custom pair stood (MAIN-007); after the sync r2's file carried the
+  custom text alone (no variant block, no cleared block) and r1's the
+  edited variant; T-357's read held (an existing custom cell's reopen
+  stored EXACTLY the typed replacement — nothing concatenated, the
+  write is the read because the bridge reads no entry content); the
+  confirmed deletion returned the Main pair and the closing sync
+  wrote the variant text back. D-472's r3-seeded deviation is closed
+  at its root.
+- **S7** (`smoke-s7.sh`): run 1 — the k-of-N region observed live
+  (the OCR of a mid-run frame: "0 of 4"), the WM close mid-run fired
+  the §9.4 ask (both arms exposed; Cancel kept the window and the run
+  finishing), 4 written with one backup copy each, every scheme-A file
+  ending in the ALG-032 creation-marker line, (b)'s outside-marker
+  title byte-identical with the managed block inside (ALG-031); run
+  2 — (a) `written`, (b) `skipped` `E_MARKERS_INVALID`, (c)
+  `skipped` `E_PROJECT_UNAVAILABLE`, (d) `unchanged` (the summary's
+  reason rows observed in the frame; the machine rows assert the
+  same), only (a) re-backed-up, (b)/(c) kept their run-1 times, the
+  stamp slot read "Last attempt: partial"; run 3 — all four
+  `unchanged`, no new backup, every file's bytes unmoved (ALG-033's
+  safe re-run).
+- **S9** (`smoke-s9.sh`): the pill read "2 projects with unsynced
+  changes" after the variant edit, the singular "1 project" after
+  dirtying r1 alone (the second instruction's checkbox plus its
+  variant edit), and the zero form after every sync; the dialog listed
+  one row per dirty project with the target file (two rows, then
+  r1's row alone — r2's clean row absent), and the sync ran from the
+  dialog's "Run sync" twice (the files carried the new texts); the
+  hide of an assignment-free instruction left the pill at zero
+  (DB-021); the base-file change dirtied r2 alone, the sync wrote
+  CLAUDE.md, and the old AGENTS.md kept its pre-run bytes (DB-023).
+- **S10** (`smoke-s10.sh`): after two walked syncs left each project
+  one copy (each file differing from its copy — BKP-010's guard,
+  machine-checked), `chmod a-w` on p2's backup subfolder aborted the
+  third run mid-batch: the run row `aborted`/`E_BACKUP_FAILED`, all
+  three project rows `not_started`, p1's swept copy `discarded` with
+  its file gone and p3's subfolder unmoved, no `backup.created` for
+  the run, the `sync.run_aborted` journal entry (error/error, the
+  failing project, the code + source path + os_code in details), the
+  file log's `running a sync failed code="E_BACKUP_FAILED"` line, the
+  three files' bytes and last-sync times unmoved, no summary window
+  (the D-409 gate — a real negative tree check); the alert rendered
+  the full BKP-005 set (the OCR read of the frame: the title, Where,
+  Why with the code and "OS error 13", the Cause row naming the
+  failed copy, the backups folder and the OS refusal, What-to-do, and
+  "No project file was changed"); after `chmod u+w` the re-sync wrote
+  all three with exactly one new copy per project in the BKP-001 name
+  shape.
+
+**The WebKitGTK lessons this wave adds to D-472's list (this
+machine's engine; the release platforms run their own smoke):**
+
+5. While ANY modal dialog is open the a11y tree exposes ONLY the
+   dialog — the whole document beneath collapses into one empty
+   `menu` node (recovered on close). The one "Run sync" the open
+   Unsynced dialog's tree holds is therefore the dialog's own start.
+6. A top-layer native `<dialog>` mounted at a GRID-fragment mount
+   point (the cell's CustomDeleteDialog, the row's
+   HideInstructionDialog) is not exposed AT ALL while open — the tree
+   holds the empty node and nothing of the dialog. Such confirms are
+   driven by KEYBOARD alone: BaseModal's open focuses the first
+   focusable (the Cancel arm), one Tab reaches the confirm, Return
+   submits it; the database is the oracle.
+7. The bridge names NO plain text: `<span>`/`<p>`/`<td>` content
+   carries no accessible name (the pill's WORDING is a button and
+   reads fine; the k-of-N region, the stamp slot, the dialog tables'
+   rows and the alert's rows read nothing). The drivers therefore
+   read the frames' text bands with tesseract — the automated read of
+   the visual evidence (D-472's "the frames are the evidence",
+   machine-checked); STATE oracles stay the database and the file
+   system, and every status the OCR names is cross-checked by the
+   machine rows. A related sub-lesson: the settings' native select
+   popup exposes its options as TABLE CELLS whose first a11y action
+   is "expand or contract" (a press that does not commit) — the pick
+   rides the keyboard (one Down, Return), the s4-s6 idiom.
+
+**Docs (rule 11):** S5/S7/S9/S10's entries name their observed halves
+(the pass paragraphs above) and what stays pending: S7's per-column
+state icons and mid-run Cancel control (the entry's own lines), the
+§9.4 CONFIRM arm and S10's cold-start summary line (both need a
+second launch the one-session smoke form cannot stage — the same
+class as D-472's deviations), and S6's fault-injection error arm.
+The stale pending marks are re-trued: S10's "the recorded T-203
+follow-up" and the section-4 "the post-run summary opening (S7/S10)"
+wait lines are gone (the opener landed T-462/D-409 and an aborted run
+never opens the window by its phase-4-verdict gate), S7's "the full
+S7 run remains pending" clause, S5's "the real IPC mode has not
+shipped this surface's run" wait, and §6's "nothing opens the summary
+after a completed run yet" (the same stale claim outside the scenario
+section). README's real-IPC registry lists all six scenarios, the
+OCR read of the frame evidence, and the tesseract prerequisite.
+
+**Checks (exit codes):** `pnpm lint` 0, `pnpm format:check` 0. The
+shell/python sources are outside prettier's globs; no `.ts`/`.vue`
+was touched, so the suites are NOT run in this task and that is
+stated, not implied: no vitest, no playwright. No Rust was touched,
+so `cargo test --doc --workspace` is not required (the D-195 rule
+gates it on Rust diffs). Diff scope: README.md, docs/manual-smoke.md,
+DECISIONS.md, scripts/real-ipc-session.sh, scripts/real-ipc/
+{drivers.sh,wm-close.py,smoke-s5.sh,smoke-s7.sh,smoke-s9.sh,
+smoke-s10.sh}. The session artifacts (frames, dumps, databases —
+including S7's ~400 MB world and its equally large backup copy) live
+under `target/real-ipc-smoke/` — gitignored with `target/`.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t540-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+3×P2, 4×P3.** All seven taken in the amended commit; the scenarios
+re-run green (exit 0 each) over the fixed scripts. Dispositions:
+
+- _P2-1 TAKEN_ — S9's closing "nothing remains pending" was
+  overstated: the columns' dirty flags ride the projects read alone
+  (not event-driven — D-470's recorded matrix-side follow-up), so the
+  post-edit frames show the stale clean stamp while the pill already
+  counts; the entry now names the LIVE column update as pending, and
+  the S5/S9 scenario comments point at the STARTUP frame (the
+  never-synced prepare world) as the state's evidence. (The reviewer
+  re-OCR'd the frames to catch this.)
+- _P2-2 TAKEN_ — S10's negative "no summary window" check swallowed
+  every driver status (a dead oracle reading as absence); it now
+  branches on the rc — NO MATCH is the expected absence, anything
+  else fails loudly.
+- _P2-3 TAKEN_ — the D-475 source citations drifted into the NEXT
+  entries (D-472 `:75061-75330` etc.); corrected to the heading-verified
+  ranges `75061-75252`, `66536-66638`, `74808-74945`.
+- _P3-1 TAKEN_ — S5's T-357 write-proof now rides the keyboard path
+  directly (focus + Home + the text, no EditableText SetValue
+  attempt): a successful SetValue would replace wholesale and mask a
+  prefill, so the proof must not depend on that branch.
+- _P3-2 TAKEN_ — the pill/wording tree reads now capture the driver's
+  status and fail with a NAMED message (rc 1 = the wording absent,
+  anything else = the bridge's failure); the tautological
+  FOUND-string asserts are gone; S10's log probe no longer exits
+  under `set -e` before its named FAIL.
+- _P3-3 TAKEN_ — S10 pins the journal's start entry (info/ok) and the
+  abort entry's level=error, the details' `"os_code":13`, and the log
+  line's `"project": "p2"` and `os_code=Some(13)` (the §10 field list
+  the entry claims).
+- _P3-4 TAKEN_ — S7 asserts ALG-032's own clause: the creation-marker
+  stamp is the SAME in all four projects of run 1 (b's inside its
+  managed block, the scheme-A trio at their files' ends).
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t540-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+3×P2, 2×P3.** All five taken in the amended commit; the scenarios
+re-run green (exit 0 each) over the fixed scripts. Dispositions:
+
+- _P2-1 TAKEN_ — `ocr_region` swallowed tesseract's exit status (the
+  `|| true` + `return 0` answered zero on a failed read — the same
+  dead-oracle class round 1 fixed in S10); it now captures the
+  pipeline's rc, names the failed band, and returns it.
+- _P2-2 TAKEN_ — S10's negative summary check treated ANY rc 1 as the
+  expected absence, but `a11y-drive.py` also answers 1 for hard
+  internal errors; the expected absence is now the driver's OWN
+  "NO MATCH" verdict on stdout — rc 1 with the NO MATCH line — and
+  every other combination fails loudly.
+- _P2-3 TAKEN_ — S7's k-of-N accept pinned only the total ("of4"),
+  not the done count, and never re-checked the run's liveness at the
+  acceptance moment; the accept now extracts the done numeral
+  (normalized "N0f4" — the OCR reads 0 as o/O and the separator's o
+  alike; base-10 forced against octal surprises), requires it
+  strictly below the total AND `sync_running` at the moment the frame
+  matched — the recorded run reads "[0 of 4] live mid-run".
+- _P3-1 TAKEN_ — S7's window probe (`WID=$(app_window)`) exited
+  under `set -e` before its named FAIL when the grep found no window;
+  the `|| true` idiom keeps the failure reachable.
+- _P3-2 TAKEN_ — `wm-close.py` passed the 64-bit `Display*` through
+  four UNdeclared X11 calls (XGetWindowProperty, XFree, XFlush,
+  XCloseDisplay) — ctypes converts undeclared integers to C int, a
+  latent truncation this host's low allocations masked; all four now
+  carry restype/argtypes with `c_void_p`.
+
 ### D-476 — T-546: MatrixCell's three optional props declare the runtime's own zero default — the D-343 residual warning trio closes in the declaration, not in a disable comment — 2026-12-04
 
 (The reading fork recorded before the edit, rule 1: the card posed

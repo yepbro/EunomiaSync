@@ -74,6 +74,10 @@ synchronous call per scenario (DECISIONS.md D-472):
 ```sh
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s3b.sh    # S3b's halves
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s4-s6.sh  # S4's and S6's halves
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s5.sh     # S5's halves
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s7.sh     # S7's full run
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s9.sh     # S9's halves
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s10.sh    # S10's backup failure
 ```
 
 - **Port rule**: the session builds the dev binary against a DEDICATED
@@ -91,11 +95,17 @@ scripts/real-ipc-session.sh scripts/real-ipc/smoke-s4-s6.sh  # S4's and S6's hal
   the frame grabs and tree dumps land in the scenario's `shots/`
   directory as the evidence, and the state assertions read the live
   SQLite database, the synced files or the app's own journal/log.
+  Text the a11y tree cannot name on WebKitGTK (span/table text) is
+  read from the frames by tesseract — the automated read of the
+  visual evidence, never a state oracle; and S7's mid-run
+  close-confirmation is driven by the WM protocol message itself
+  (`scripts/real-ipc/wm-close.py`).
 - **Prerequisites**: Xvfb, x11-utils (xwininfo/xdpyinfo),
-  xautomation (xte), ffmpeg, sqlite3, dbus (dbus-run-session, gdbus)
-  and python3-gi with the Atspi bindings — the launcher's preflight
-  names anything missing.
-- **Scenarios**: `smoke-s3b.sh` and `smoke-s4-s6.sh` seed their world
+  xautomation (xte), ffmpeg, sqlite3, dbus (dbus-run-session, gdbus),
+  tesseract and python3-gi with the Atspi bindings — the launcher's
+  preflight names anything missing.
+- **Scenarios**: `smoke-s3b.sh`, `smoke-s4-s6.sh`, `smoke-s5.sh`,
+  `smoke-s7.sh`, `smoke-s9.sh` and `smoke-s10.sh` seed their world
   through the store's own migrations (crates/eunomia-store/migrations/)
   plus INSERT rows, then walk the checklist steps; a scenario's exit
   status is its verdict. New scenarios follow the same `stage`/`run`

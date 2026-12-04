@@ -218,6 +218,34 @@ shot() { # name -> save a full-screen grab as <name>.png in SMOKE_SHOTS
   return 1
 }
 
+# ocr_region <image> <y> <h> — the tesseract reading of one horizontal
+# band of a frame. The WebKitGTK a11y bridge on this box exposes only
+# interactive elements and headings — plain <span>/<p> text carries no
+# accessible name (the T-540 development probes; the D-472 warning
+# strip was the first sighting) — so the UI's own TEXT claims (the
+# k-of-N region, the dialog tables' rows, the alert's field rows) are
+# read from the frame grabs by OCR: the automated read of the visual
+# evidence. STATE oracles stay the database and the file system; the
+# OCR never substitutes for one (D-472 lesson 2's line held).
+ocr_region() { # image y h -> the band's text on stdout (newlines folded)
+  local image=$1 y=$2 h=$3 out rc=0
+  local crop="$SMOKE_SCRATCH/.ocr-crop.png"
+  if ! ffmpeg -loglevel error -y -i "$image" \
+    -vf "crop=1440:${h}:0:${y},scale=4320:$((h * 3)):flags=neighbor" \
+    "$crop" >/dev/null 2>&1; then
+    echo "FAIL: the OCR crop of $image failed" >&2
+    return 1
+  fi
+  out=$(tesseract "$crop" stdout --psm 6 2>/dev/null | tr '\n' ' ') || rc=$?
+  if ((rc != 0)); then
+    echo "FAIL: the OCR read of $image (band $y+$h) failed (rc $rc)" >&2
+    return "$rc"
+  fi
+  printf '%s ' "$out"
+  return 0
+}
+
+
 # --- Reads over the live database -------------------------------------------
 
 db() { # sql -> stdout (a read over the app's live WAL database)

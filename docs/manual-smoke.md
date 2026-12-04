@@ -337,15 +337,16 @@ the composition this item walks: a REAL held-open target inside a
 REAL app run — the app's own watch service, progress and finish
 included.
 
-Pending: the post-run opening of the summary window — spec §16 M3/M5,
-the same dependency S7 names (the backend the item drives is landed
-and pinned; the window itself landed with T-203/D-357 — the component
-reads the run's own answer and the cold `sync_last_result` read, its
-component batteries pin the badge, the counted cells and the E_* + hint
-rows). The sync panel landed with T-199 — the Run sync button and the
-progress region — and nothing opens the summary after a completed run
-yet (the run entry's owner is the opener; the wiring is the recorded
-follow-up), so the run still keeps this item waiting beside S7.
+The post-run summary opening this item waited on is landed (T-462/
+D-409: the panel's run entry opens the window gated on the §9.4
+phase-4 verdicts), so that dependency is gone; what keeps this item
+waiting is its own Windows-only nature — a real Windows machine with
+a real held-open target. The sync panel landed with T-199 — the Run
+sync button and the progress region — and the backend the item
+drives is landed and pinned; the window itself landed with
+T-203/D-357 (the component reads the run's own answer and the cold
+`sync_last_result` read, its component batteries pin the badge, the
+counted cells and the E_* + hint rows).
 
 **Prepare.** Two throwaway scheme-A repos (the scenario section's
 common preparation), each added as a project and synced once, so both
@@ -1034,12 +1035,13 @@ per-cell sends are live. S1/S2's grid-visible halves and
 the column-header pencil's settings read surface closed with the
 column feed (T-511). The editor's row pencil and S3a's heading/drag
 flows are live on the served rows (T-444/D-403, T-198/D-398). The
-other pending halves their entries name: the post-run
-summary opening (S7/S10), a mid-run
-Cancel control and the per-column state icons (S7), and S5's
-real-IPC-mode run: S3b/S4/S6 had their real-IPC pass on 2026-12-03
-(D-466); the halves each entry still names remain pending. Each entry
-below names its surfaces and their
+other pending halves their entries name: a mid-run Cancel control
+and the per-column state icons (S7), the §9.4 confirm arm and S10's
+cold-start summary line (both need a second launch the one-session
+real-IPC smoke form cannot stage), and S6's fault-injection error
+arm. The scenario runs themselves are closed: S3b/S4/S6 had their
+real-IPC pass on 2026-12-03 (D-466) and 2026-12-04 (D-472), and
+S5/S7/S9/S10 followed (2026-12-04, D-475). Each entry below names its surfaces and their
 state in its own line — the Landed note lists the live halves, the
 Pending line names what keeps the remaining steps unexercisable;
 where such a line names a spec §16 milestone, it names the entry's
@@ -1586,10 +1588,8 @@ grid, so the steps below are executable against the running app. The
 custom flow itself landed BEHAVIOR-side earlier (T-188): the custom
 Save sends `assignment_set_custom` through the store (dirty-gated; the
 text stored in the assignment itself), and the confirmed delete
-returns the active main. Pending: the real IPC mode has not shipped
-this surface's run — the component battery pins the behavior over the
-mock IPC meanwhile. The prefill of an existing custom text is T-357's own
-read (the store serves no custom text) — the manual replace flow types
+returns the active main. The prefill of an existing custom text is
+T-357's own read (the store serves no custom text) — the manual replace flow types
 the full text. `assignment_set_custom` (T-331) is registered; clearing
 custom text restores the active main, and bulk clear leaves custom cells
 untouched. The column menu's bulk pair ("Assign all visible" / "Clear
@@ -1598,6 +1598,31 @@ the visible, affected set over the served tree, confirms at 10+
 (UI-010) and sends `assignments_bulk` through MatrixActions with the
 served column ids the grid feeds (the component battery pins the
 behavior over the mock IPC).
+Real-IPC pass (2026-12-04, D-475): the halves are observed in the
+desktop app (the scripted session, `scripts/real-ipc/smoke-s5.sh`;
+three sync runs included). D-472's deviation is closed at its root:
+the custom text was staged through the CELL'S OWN "+" (the fresh cell's
+replace draft opens as the base variant's copy — the prototype's
+opening, landed by the editor's `variant_get` fetch — and the typed
+text replaces that copy wholesale; the pair read back `variant_id`
+NULL with the exact text, one `assignment.changed` journal row). The
+prefill behaved exactly as the entry's two sentences claim: the fresh
+cell carried the base variant's copy, and an EXISTING custom cell's
+field opened empty (T-357's read — proven by the write: a typed
+replacement stored exactly the typed text, nothing concatenated). The
+shared variant was untouched by the custom save (the stored content
+read back unchanged, S5's success line). "Clear column" on r2's column
+cleared a variant-backed pair while the custom cell's pair stood
+(MAIN-007) — a deviation recorded honestly: the checklist's
+one-instruction world would make "Clear column" a no-op whose press
+cannot be proven to land (the LIB-026 lesson), so the world adds a
+second instruction ("Clear probe", a variant pair in r2's column) as
+the clear's write arm. The file half: after the following sync r2's
+file carried the custom text alone (no variant block, no cleared
+block) and r1's the edited variant text (§9.2). The confirmed
+deletion returned the active main (the pair read back the Main variant
+with `custom_text` NULL) and the closing sync wrote the variant text
+back into r2's file. Nothing of S5's checklist remains pending.
 
 **Prepare.** One instruction, two projects, both assigned (Main); one
 sync done (a clean baseline) — or fold the file half into S7.
@@ -1726,12 +1751,39 @@ component landed with T-203/D-357 over the run's answer and the cold
 `sync_last_result` read, and its opener is landed and wired: a
 completed run opened the summary window in the 2026-12-04 real-IPC
 session (observed opening and closing through its Close button —
-D-472's pass, in passing; the full S7 run remains pending). Any
-Cancel control that would call `sync_cancel` mid-run is not landed
+D-472's pass, in passing), and the full S7 run has its own pass below.
+Any Cancel control that would call `sync_cancel` mid-run is not landed
 (MAIN-024's row names none). The run's "k of N" text is LIVE: the
 sync store's production subscription over the facade seam landed
 with the shell's events wiring (T-455), and the region renders the
 stream's ticks (the browser-level pin rides smoke's T-480 test).
+Real-IPC pass (2026-12-04, D-475): the full run walked in the
+desktop app (the scripted session, `scripts/real-ipc/smoke-s7.sh`;
+three runs). Run 1, everything healthy: the live "k of N" region was
+observed mid-run (the OCR read of the frame — the bridge names no
+span text), the §9.4 close-confirmation fired on a real window close
+mid-run (the WM protocol message; the ask appeared with both arms,
+and CANCEL kept the window and the run finishing — its summary then
+opened and closed through its Close button), every project written
+with one backup copy each, every scheme-A file ending in the
+ALG-032 creation-marker line, and (b)'s outside-marker title
+surviving byte for byte with the managed block inside (ALG-031).
+Run 2, broken things: exactly one status per project — (a) `written`,
+(b) `skipped` with `E_MARKERS_INVALID`, (c) `skipped` with
+`E_PROJECT_UNAVAILABLE`, (d) `unchanged` (the summary's reason rows
+observed in the frame; the machine rows assert the same); only (a)
+gained a new backup; (b) and (c) kept their run-1 times; the panel's
+stamp slot read "Last attempt: partial". Run 3, the byte-identical
+repair: every project `unchanged`, no new backup anywhere, and every
+file's bytes unmoved (ALG-033/§10's safe re-run). A deviation,
+recorded honestly: the §9.4 mid-run window needs a run long enough
+to close into, so (a)'s hand-written pre-run file is a generated
+~400 MB of ASCII lines instead of the prepare's "any line of text"
+(the checklist's own "or a large project" road); only run 1 walked
+the large file. Still pending: the per-column state icons (the
+entry's own line above), a mid-run Cancel control, and the §9.4
+CONFIRM arm (its exit needs a second launch the one-session smoke
+form cannot stage — the same class as the D-472 deviations).
 
 The manual check a Cancel control gains when one lands
 (T-337/D-234): cancel a run mid-flight (before the backups) and open
@@ -1919,6 +1971,30 @@ panel's one entry). The dirty-recalc backend — DB-022,
 production subscription through the events facade, the T-455 pattern)
 are landed, so between reads the dialog follows the world the way the
 pill does — live, without a re-read.
+Real-IPC pass (2026-12-04, D-475): the halves are observed in the
+desktop app (the scripted session, `scripts/real-ipc/smoke-s9.sh`;
+four sync runs). The pill read all three MAIN-026 forms at their
+checklist moments — "2 projects with unsynced changes" after the
+variant edit, the singular "1 project" after dirtying project 1 alone
+(the second instruction's checkbox plus its variant edit), and "no
+projects with unsynced changes" with the zero form after every sync
+(the pill's own tree wording is the observation; each count's cause
+and effect are the database rows and the files the following sync
+writes). The dialog listed one row per dirty project with the
+project and its target file (two rows in step 2, r1 alone in step 4 —
+r2's clean row absent), observed in the frame (the OCR read; the
+bridge names no table-cell text), and the sync ran FROM the dialog's
+"Run sync" button twice (the dialog closed, the run landed, the files
+carried the new texts). The DB-021 cross-check held: hiding the
+assignment-free filler left the pill at its zero form. The DB-023
+cross-check held: the settings' base-file change dirtied r2 alone
+(the pill's singular form), the following sync wrote
+`CLAUDE.md`, and the old `AGENTS.md` stayed with its pre-run bytes.
+Still pending: the column headers' LIVE "unsynced changes" update
+after an edit — the columns' dirty flags ride the projects read alone
+(D-470's recorded matrix-side follow-up; the startup frame of the
+never-synced prepare world showed the state, the post-edit frames
+show the stale clean stamp while the pill already counts).
 
 **Prepare.** Two projects, one instruction assigned to both; one sync
 done — the pill is empty, the dialog's empty state is "Everything is
@@ -1962,10 +2038,10 @@ synced" (MAIN-026).
 Source: spec §8 S10; §7.5 OUT-006/019; §7.6 BKP-005/009/010; §9.4
 phase 2; §15.2 T-F1; §10 `E_BACKUP_FAILED`.
 
-Pending: the post-run opening wiring only — MAIN-024's "When it
-finishes, a summary opens" needs the run entry's owner (SyncPanel's
-`run()` outcome arm) to `show()` the window (the recorded T-203
-follow-up). The detailed-error presentation itself landed with
+Landed: the post-run summary opening is behind us (T-462/D-409 — the
+panel's run entry `show()`s the window gated on the §9.4 phase-4
+verdicts; an ABORTED run deliberately never opens it, the same
+ruling). The detailed-error presentation itself landed with
 T-204/D-363: the LIVE refusal (the panel's error region) renders the
 full BKP-005 message through the error alert — what happened, Where
 (project name — source file path), Why (code — OS error and type), a
@@ -1977,7 +2053,36 @@ beside the run-level `E_*` code chip and the §10 what-to-do hint. The
 phase-2 abort semantics are landed backend and pinned by the run-level
 T-F1 test in `sync_pipeline_tests.rs` over the injected copy seam,
 T-127; the mechanics below are real-OS — an actually refused folder,
-the production retrier, the log line.
+the production retrier, the log line. The cold-start arm of the
+summary's no-write line (the `sync_last_result` read after a restart)
+stays pending: the one-session real-IPC smoke form cannot stage a
+second launch.
+
+Real-IPC pass (2026-12-04, D-475): the mechanics are observed in the
+desktop app (the scripted session, `scripts/real-ipc/smoke-s10.sh`;
+four sync runs — two preparing, one blocked, one recovering). T-F1's
+shape held on a real refusal: `chmod a-w` on the second project's
+backup subfolder (after two walked syncs left each project one copy,
+each file differing from its copy so BKP-010's dedup could not blur
+the run) aborted the third run mid-batch — the run row `aborted` with
+`E_BACKUP_FAILED`, every project's row `not_started`, p1's swept copy
+recorded `discarded` with its file deleted and p3's subfolder
+unmoved, no `backup.created` entry for the run, the journal's
+`sync.run_aborted` entry (error/error) naming the failing project with
+the code, the source path and the OS code in its details, the file
+log's `running a sync failed code="E_BACKUP_FAILED"` line, all three
+target files' bytes and last-sync times unmoved, and no summary
+window (the D-409 gate). The alert itself rendered the full BKP-005
+set (observed in the frame — the OCR read; the machine rows above
+carry the same envelope): the title, the Where row "p2 — <source>",
+the Why row with the code and "OS error 13", the visible Cause row
+naming the failed copy, the backups folder and the OS refusal, the
+What-to-do recommendation, and the "No project file was changed" line.
+After `chmod u+w` and a re-sync: all three `written`, exactly one new
+copy per project in the BKP-001 name shape. Still pending: the
+summary window's no-write line on a COLD start (the entry's bullet
+below names it; a second launch the one-session smoke form cannot
+stage — the same class as S7's §9.4 confirm arm).
 
 **Prepare.** Three scheme-A projects sharing one assigned instruction.
 Sync once — it creates the target files, and phase 2 backs up existing
@@ -2015,10 +2120,12 @@ second of three).
   window's same line (the `E_BACKUP_FAILED` code with the no-write
   fact beside it) shows on a COLD start — the aborted row arrives
   through the `sync_last_result` read; a warm session keeps the
-  previous run (a refusal touches no state), and no production path
-  opens the window after a run yet (the recorded T-203 follow-up —
-  this half stays pending with it; the DEV gallery can stage the
-  window meanwhile).
+  previous run (a refusal touches no state), and the post-run
+  opening is landed but gated (T-462/D-409): an aborted run never
+  opens the window by the same ruling, so the cold start is the only
+  observation road — this half stays pending on it (the DEV gallery
+  can stage the window meanwhile; the one-session real-IPC form
+  cannot stage a second launch).
 - Project 1's subfolder holds exactly what it held before the run: the
   copy this run created was deleted (the copies of the run are
   discarded and removed, §9.4 phase 2 step 2), and copies predating
