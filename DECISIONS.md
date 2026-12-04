@@ -77755,3 +77755,84 @@ T-235/T-559 attributions, the D-489 claims including d1d198b and
 the four-check test audit (all five mutations caught by a distinct
 arm). No findings; nothing to fix. The house two-round cycle is
 complete (deepseek-v4.1-flash, hy4-flash).
+
+### D-491 — T-563: two owner-filing drafts for the WebKitGTK ATK/AT-SPI bridge defects live outside the repo — the Bugzilla draft carries the grid-fragment dialog and the bare-text cases, the Tauri draft duplicates the dialog in wry/tao terms and cross-references the text case; only this record enters the repository — 2026-12-04
+
+**Problem:** D-485 verified three WebKitGTK a11y-bridge facts on the
+live desktop and left TWO upstream moves with the owner: the
+bridge-side root cause of the grid-fragment dialog's disappearance and
+the engine-side bare-text exposure gap (D-485 readings 2–3). No ticket
+existed at that entry's writing. T-563 asks for filing-ready English
+drafts — not filing — with STR, expected/actual, material references
+and a Chromium contrast, and forbids new technical claims (rule 2).
+
+**The card's one ambiguity, resolved here (rule 1):** the title names
+"AT-SPI dialogs and block text", while items 1–2 describe a Bugzilla
+dialog ticket and a Tauri "same essence" duplicate. Question: is the
+block-text defect a third draft? Chosen reading: TWO drafts only — the
+Bugzilla draft has the dialog as Case A and the bare text as Case B
+(the owner may split Case B into a separate tracker bug), and the
+Tauri draft duplicates the dialog in wry/tao terms and cross-references
+Case B rather than repeating its STR. No third file exists.
+
+**Prepared (outside the repository):**
+`.opencode/escalations/webkitgtk-dialog-atk.md` — the WebKitGTK
+Bugzilla draft (title, environment, reduction-of-observed-shape HTML
+case, STR, expected/actual, attachment list, Chromium contrast,
+minimum form fields); and
+`.opencode/escalations/tauri-wry-dialog.md` — the Tauri issue duplicate
+in wry/tao terms, with the upstream link left as the explicit
+`<WEBKITGTK_TICKET_ID>` placeholder and the app-side anchoring
+workaround distinguished from the engine fix. The `.opencode` symlink
+points into the main tree; the link itself is UNTRACKED (`.gitignore`
+has `.opencode/`, a directory pattern that does not match a symlink —
+`git status` shows `?? .opencode`), while the drafts sit inside the
+main tree's ignored `.opencode/`. These files are the owner's filing
+material, not repository docs —
+nothing was added under `docs/`, and the repository diff is
+DECISIONS.md only.
+
+**Fact discipline (rule 2, all from cited sources):** the defect facts
+are D-485's facts 1–3, readings 1–3, after-walk and honesty notes; the
+environment numbers come from `dpkg-query -W` (`gnome-shell`
+50.1-0ubuntu1.5, `libwebkit2gtk-4.1-0` and `gir1.2-webkit2-4.1`
+2.52.6-0ubuntu0.26.04.2), `lsb_release -ds` / `uname -m` (Ubuntu
+26.04.1 LTS, x86_64), and `Cargo.lock` package entries (tauri 2.12.6
+at :4649, wry 0.57.2 at :6236, tao 0.37.2 at :4581, webkit2gtk 2.0.2
+at :5710). The Chromium contrast and the empty-node text evidence come
+from `.opencode/reports/t549-live/chromium-ax-probe.log` and the
+`shots/` textwalks/dumps. The minimal HTML is labeled a reduction of
+the observed DOM shape, NOT an independently run repro; the untested
+nested-dialog case is marked as such; the `aria-modal` background
+pruning is stated as intended behavior, not a defect.
+
+**Waiting for the owner:** file draft 1 in WebKitGTK Bugzilla (confirm
+the exact ATK/AT-SPI component label), file draft 2 in the Tauri issue
+tracker with `<WEBKITGTK_TICKET_ID>` replaced by the real number,
+decide whether Case B ships as a separate bug, pick severity/priority
+and labels, and attach the listed gitignored artifacts from the local
+`.opencode/reports/t549-live/` path. Nothing was filed; no product code
+was touched; the board was not edited by this executor — these
+obligations are reported to the orchestrator as follow-ups.
+
+**Checks (md-only ruling, owner 2026-11-22):** no suites were run —
+the repository diff is a single Markdown file; the drafts live outside
+the repository; `pnpm format:check` exit 0. One review round on
+`opencode-go/deepseek-v4.1-flash` (second waived by the same ruling).
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t563-r1.md`): REQUEST_CHANGES — 0×P0, 2×P1, 4×P2,
+3×P3.** The reviewer read both drafts, verified the commit scope
+(`DECISIONS.md | 60 +`), the D-number (`d` counter at 491), and every
+cited evidence file. All findings TAKEN and folded into the amended
+commit: `shots/probes.txt` re-trued as the AFTER-walk log (pre-fix
+`rc=1` probes live in `outer.log`); Case A's expected/actual no longer
+promises text exposure that the after-walk leaves empty (Case B); the
+`Cargo.lock` line mapping corrected; the `.opencode` symlink's
+untracked state recorded honestly; the reuse note broadened from pixels
+to all `shots/` files; `Reproducible` added to the Bugzilla fields;
+the untested Accerciser claim dropped; the `outer.log` and
+cross-reference wordings tightened. Second round waived by the md-only
+ruling. The reviewer's optional follow-up — a separate `.opencode`
+(no-slash) ignore rule for the symlink — is reported to the owner as a
+board follow-up, not applied here.
