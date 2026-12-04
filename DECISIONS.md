@@ -72564,12 +72564,20 @@ amended commit:**
 
 **Round 2 review (opencode-go/hy4-flash) — APPROVED; 0×P0, 0×P1,
 4×P3 (report `.opencode/reviews/t511-r2.md`; the reviewer re-ran the
-suite — 102 files / 2836 tests — mutation spot-checked the round-1
-fixes, and confirmed every round-1 disposition landed). Dispositions:**
+suite at its own run moment, after the round-1 amend and before these
+dispositions: 102 files / 2836 tests, 18 new pins then; the final
+battery is 19 new pins / 102 files / 2843 tests, the T-536
+reconciliation of the chain's count; the reviewer mutation
+spot-checked the round-1 fixes and confirmed every round-1
+disposition landed). Dispositions:**
 
-- P3-1 TAKEN — the record's own numbers were one amend behind: the
-  battery is 18 new pins / 102 files / 2836 tests (the growth pin);
-  corrected above.
+- P3-1 TAKEN — the record's own numbers were one amend behind at the
+  reviewer's run moment: the battery was then 18 new pins / 102 files
+  / 2836 tests (the growth pin, added by the round-1 amend); after
+  these dispositions the final battery is 19 new pins / 102 files /
+  2843 tests (the T-536 reconciliation of the chain's count) —
+  corrected above (the Tests line's pin count) and below (the final
+  chain re-run's 102 files / 2843 tests).
 - P3-2 TAKEN — AppToolbar's `filterValue` doc said "the ONE visible
   project's name"; re-trued to the identity token (the served id in
   the live world, the demo name otherwise).
