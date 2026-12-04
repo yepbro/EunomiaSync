@@ -1155,11 +1155,16 @@ per-cell sends are live. S1/S2's grid-visible halves and
 the column-header pencil's settings read surface closed with the
 column feed (T-511). The editor's row pencil and S3a's heading/drag
 flows are live on the served rows (T-444/D-403, T-198/D-398). The
-other pending halves their entries name: a mid-run Cancel control
-and the per-column state icons (S7), the §9.4 confirm arm and S10's
-cold-start summary line (both need a second launch the one-session
-real-IPC smoke form cannot stage), and S6's fault-injection error
-arm. The scenario runs themselves are closed: S3b/S4/S6 had their
+other pending halves their entries name: the §9.4 confirm arm and
+S10's cold-start summary line (both need a second launch the
+one-session real-IPC smoke form cannot stage), and S6's
+fault-injection error arm. The mid-run Cancel control and the
+per-column run marking (S7) landed with T-552/D-488 — the panel's
+progress region carries the Cancel button while a run holds the flag,
+and each project column shows its in-run marking (the wire's
+aggregate progress carries no project ids, so the per-project
+verdicts stay the summary window's). The scenario runs themselves are
+closed: S3b/S4/S6 had their
 real-IPC pass on 2026-12-03 (D-466) and 2026-12-04 (D-472), and
 S5/S7/S9/S10 followed (2026-12-04, D-475). Each entry below names its surfaces and their
 state in its own line — the Landed note lists the live halves, the
@@ -1862,7 +1867,8 @@ reused). One more instruction unassigned anywhere.
 Source: spec §8 S7; §9.4; §7.5 OUT-006…020; ALG-031…033; D-24; §10
 (the `E_*` table).
 
-Pending: the per-column state icons — spec §16 M3/M5. (The backend
+Pending surfaces: none — the per-column run marking and the
+mid-run Cancel control landed with T-552/D-488. (The backend
 `sync_run`, the phase modules, the `sync://progress` event (T-119) and
 `sync_cancel` (T-120) are registered. The sync panel itself landed
 with T-199 — the Run sync button, the progress region, the last-sync
@@ -1872,8 +1878,19 @@ component landed with T-203/D-357 over the run's answer and the cold
 completed run opened the summary window in the 2026-12-04 real-IPC
 session (observed opening and closing through its Close button —
 D-472's pass, in passing), and the full S7 run has its own pass below.
-Any Cancel control that would call `sync_cancel` mid-run is not landed
-(MAIN-024's row names none). The run's "k of N" text is LIVE: the
+THE TWO T-552 SURFACES: the panel's progress region carries a Cancel
+button while a run holds the flag — one `sync_cancel` send per click
+window (the rule-7 latch), no confirmation (cancel-before-backups
+destroys nothing), the three-state answer consumed as a state (the
+run's own `sync_run` answer stays the authoritative outcome — an
+aborted run closes the region with NO summary, the D-409 gate); and
+each project column's header sub-line shows the in-run marking
+(`role="img"` named per project, the D-475 lesson) while the store
+holds the flag, clearing at the answer — the per-project verdicts
+stay the summary window's, because the wire's aggregate progress
+carries no project ids and MAIN-028 gives a clean column its
+last-sync time as visible text (the reading is recorded in D-488).
+The run's "k of N" text is LIVE: the
 sync store's production subscription over the facade seam landed
 with the shell's events wiring (T-455), and the region renders the
 stream's ticks (the browser-level pin rides smoke's T-480 test).
@@ -1900,21 +1917,28 @@ recorded honestly: the §9.4 mid-run window needs a run long enough
 to close into, so (a)'s hand-written pre-run file is a generated
 ~400 MB of ASCII lines instead of the prepare's "any line of text"
 (the checklist's own "or a large project" road); only run 1 walked
-the large file. Still pending: the per-column state icons (the
-entry's own line above), a mid-run Cancel control, and the §9.4
-CONFIRM arm (its exit needs a second launch the one-session smoke
-form cannot stage — the same class as the D-472 deviations).
+the large file. Still pending (as a check to WALK, not a surface to
+land): the §9.4 CONFIRM arm (its exit needs a
+second launch the one-session smoke form cannot stage — the same
+class as the D-472 deviations) and the Cancel-control walk above (the
+control is landed; the Activity-window bracket observation wants the
+next real-IPC session).
 
-The manual check a Cancel control gains when one lands
-(T-337/D-234): cancel a run mid-flight (before the backups) and open
-the Activity window — the run's bracket shows the `sync.run_started`
+The manual check the Cancel control makes exercisable
+(T-337/D-234; the control landed with T-552/D-488 — the check is
+EXERCISABLE now, not yet walked on the live desktop; the walk below
+is the line the next real-IPC session picks up): cancel a run
+mid-flight (before the backups) and open the Activity window — the
+run's bracket shows the `sync.run_started`
 entry (info, ok) closed by the `sync.run_cancelled` entry (info,
 skipped), the same window a backup failure closes with its
 `sync.run_aborted` entry (S10 below); the run's summary answers
-`aborted` with no target file changed. Until the control exists the
-backend half is covered by the automated battery (the real-command
-cancel test in `ipc_tests.rs` pins the entry's shape); this line
-waits with the panel.
+`aborted` with no target file changed, the progress region closes
+without opening the summary window, and the columns' in-run markings
+clear with the flag. The backend half is covered by the automated
+battery (the real-command cancel test in `ipc_tests.rs` pins the
+entry's shape; the panel, store and shell batteries pin the control's
+send, latch and state consumption).
 
 **§9.4's "Closing the window or exiting the app during a sync" — the
 dialog half landed (T-205/D-369); the end-to-end line is exercisable

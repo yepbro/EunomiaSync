@@ -81,6 +81,20 @@
 // (confirm-what-you-saw, the pendingBulk discipline). Refusals stay
 // quiet here: the store records the envelope for the ONE region alert
 // (D-360 reading 4) — the matrix layer never rejects on one.
+// THE RUN MARKING (T-552, §16 M3/M5, the D-478 join pattern): the
+// header's sub-line gains the column's in-run state while a sync run
+// is live — the run covers every active project (OUT-011) and the
+// aggregate `sync://progress` ticks carry no project ids, so the
+// one honest per-column run fact is the run's liveness (the store's
+// flag: the optimistic start's flip and the ticks' fold alike); the
+// marking clears at the answer and MAIN-028's own rendering resumes
+// (the post-run stamps ride the T-452 read). The hard states keep
+// outranking it (the D-478 mirror); the outcome markings are declined
+// by MAIN-028's own clean-column letter — the reading is recorded in
+// D-488, the outcomes stay the summary window's. The marking carries
+// its name for the tree (role="img" + an aria-label naming the
+// project — the D-475 lesson 7; the D-09 precedent: per-column names
+// never bare). The seed world overlays nothing.
 // CONTAINER-AGNOSTIC: props in, one header cell out — no DOM-order
 // traversal. SINCE T-169 the header renders the grid's header cell —
 // a `div[role="columnheader"]`, the ARIA-grid twin of the old `<th>`
@@ -623,6 +637,66 @@ const statusText = computed(() => {
   }
 })
 
+// --- The run marking (T-552, the D-478 join pattern; the readings in
+// --- DECISIONS.md D-488): the sync run's per-column fact. The run is
+// --- column-agnostic on the wire (the aggregate `sync://progress`
+// --- ticks carry no project ids), so the one honest per-column run
+// --- fact is the run's own liveness — the store's flag.
+
+/**
+ * The in-run marking this header's sub-line shows, or null for
+ * MAIN-028's own rendering. The readings' recorded rule (D-488): the
+ * run covers EVERY active column (OUT-011 — "Run sync … covers all
+ * active projects"), the wire's aggregate ticks cannot name projects,
+ * so no per-project mid-run claim is fabricated — one marking per
+ * column while the store holds the flag (the optimistic start's flip
+ * and the `sync://progress` ticks' fold alike). The three hard states
+ * keep outranking a run fact (D-348 reading 3's independence — the
+ * D-478 mirror): an external/unavailable/deleted column keeps its
+ * MAIN-028 marking through the run, the panel's "k of N" carries the
+ * liveness. At the answer the marking clears and MAIN-028's own
+ * rendering resumes — the stamps the post-run read installs (OUT-020,
+ * T-452) and the dot that survives a stopped run. The seed world
+ * (bare mounts, the D-324 lookup-miss posture) overlays nothing.
+ * THE OUTCOME MARKINGS ARE DECLINED BY THE SPEC'S OWN LETTER
+ * (MAIN-028): a clean column shows the short time of its last sync as
+ * visible text — a per-project outcome marking standing after the run
+ * would replace exactly that stamp on exactly the columns the run
+ * cleaned, and the third header line is the grid layout this card is
+ * out of scope to rework; the per-project outcomes render in the
+ * summary window (MAIN-024's letter, landed T-203/D-357), fed by the
+ * same answer this marking's clearing reads.
+ */
+type RunMark = { readonly kind: 'running' }
+
+const runMark = computed<RunMark | null>(() => {
+  const id = props.projectId
+  // The seed world's both arms overlay nothing (the D-324 posture): an
+  // unfed header AND a served id the projects store does not hold —
+  // the sub-line renders the prop's world, a live run fact would mix
+  // two worlds in one line (the D-338 reading-1 posture).
+  if (id === undefined || servedColumn.value === undefined || syncStore === undefined) {
+    return null
+  }
+  const status = liveStatus.value
+  if (status === 'external' || status === 'unavailable' || status === 'deleted') return null
+  if (syncStore.isRunning) return { kind: 'running' }
+  return null
+})
+
+/** The marking's visible short text (MAIN-028's anatomy). */
+const runText = computed(() => (runMark.value === null ? '' : t('sync.runState.running')))
+
+/**
+ * The marking's accessible name (the D-475 lesson 7 — the bridge
+ * names no plain text, and per-column names are never bare, the D-09
+ * precedent): the project and the state, one sentence; the `title`
+ * carries the same sentence (hover parity).
+ */
+const runAria = computed(() =>
+  runMark.value === null ? '' : t('sync.runState.runningAria', { project: view.value.name }),
+)
+
 // --- The menu rides the ONE floating-layer owner (T-368): the
 // --- header holds no layer state — the "⋮" toggles through the owner.
 // Bare mounts (no provider — the showcases, the specs) fall back to
@@ -825,7 +899,25 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
         </svg>
       </button>
     </span>
-    <span v-if="isOk" class="proj-sub">{{ statusText }}</span>
+    <!-- The run marking (T-552): the column's in-run state in
+         MAIN-028's icon + visible-short-text anatomy, live exactly
+         while the store holds the run flag. role="img" + the
+         aria-label carry the name for the tree (the D-475 lesson: the
+         bridge names no plain text); the spinner is decoration inside
+         the named span and reuses the panel's .sync-spinner visual
+         (shipped globally via main.css) — its reduce-motion rule
+         (UI-022) rides along. -->
+    <span
+      v-if="runMark !== null"
+      class="proj-sub st-run"
+      role="img"
+      :title="runAria"
+      :aria-label="runAria"
+    >
+      <span class="sync-spinner" aria-hidden="true"></span>
+      {{ runText }}
+    </span>
+    <span v-else-if="isOk" class="proj-sub">{{ statusText }}</span>
     <!-- Dirty: the dot with its fixed unsynced-changes tooltip (DB-021,
          D-338 reading 4), then the text (the mock-up's st-dirty line).
          SINCE T-542/D-478 the marking follows the sync store's live

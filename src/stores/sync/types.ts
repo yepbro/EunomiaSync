@@ -118,6 +118,21 @@ export type SyncProgressView = {
 }
 
 /**
+ * The `sync_cancel` answer's three states (§7.10, §9.4 phase 2 step 3,
+ * D-210), as the store's `cancel()` serves them: `cancelled` — the
+ * request was latched onto a live run that had not passed the point of
+ * no return (its single consultation still ahead — ADVISORY: the run's
+ * own `sync_run` answer, the `aborted` summary, stays the
+ * authoritative outcome); `tooLate` — the run already passed it, the
+ * latch is the harmless no-op and the run finishes visibly;
+ * `nothingToCancel` — no run is live (the converging no-op). A state,
+ * never an error: §10's vocabulary names no code for a declined
+ * cancel, and the run's own answer carries every fact a consumer
+ * needs.
+ */
+export type SyncCancelOutcomeView = 'cancelled' | 'tooLate' | 'nothingToCancel'
+
+/**
  * The sync panel's between-runs facts, as the `sync_status` read maps
  * them (MAIN-024…027). `lastSuccessAt` is the RAW DB-002 instant and
  * `lastSuccessAtLabel` its DISPLAY form (formatted through src/date

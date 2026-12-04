@@ -29,6 +29,15 @@
 //   ticks in production. "k of N" is a polite live region, the spinner is
 //   decorative and drops its animation under reduced motion (UI-022,
 //   D-257 — the spec file keeps the motion battery).
+// - The mid-run Cancel control (T-552, §9.4 phase 2 step 3): live
+//   exactly while a run holds the flag, sending `sync_cancel` through
+//   the store's ONE cancel seam — no confirmation (cancel-before-
+//   backups destroys nothing: outside NFR-021's class, UI-010 names it
+//   not), the three-state answer consumed as a state (the run's own
+//   `sync_run` answer stays the authoritative outcome the panel
+//   renders), no phase-based gating (the ticks are rate-bounded and
+//   advisory; the command's honest answer is the truth), and the
+//   rule-7 latch keeps one send across the await.
 // - The last-sync slot (MAIN-027, §9.4 phase 4 step 4): the last
 //   successful sync's local time with the zone (the store's display
 //   form, mapped through src/date), or — after a partial attempt —
@@ -283,6 +292,43 @@ function onRunClick(): void {
   fireAndForget(run())
 }
 
+/**
+ * The mid-run Cancel control (T-552, §9.4 phase 2 step 3): visible
+ * exactly while a run is live (`v-if` on the store's flag — its whole
+ * lifetime is the run window), sending `sync_cancel` through the
+ * store's ONE cancel seam. No confirmation: cancel-before-backups
+ * destroys nothing (files and rows stay untouched, the run answers
+ * the `aborted` summary, re-running is safe) — outside NFR-021's
+ * destructive class, and UI-010's list names it not. The three-state
+ * answer is consumed as a state with no surface of its own: the run's
+ * own `sync_run` answer is the authoritative outcome the panel
+ * already renders (the progress region closes when the run concludes;
+ * the summary opens only on a §9.4 phase-4 finish, so a cancelled run
+ * closes silently and a tooLate one finishes visibly). NO phase-based
+ * gating: the progress ticks are rate-bounded and advisory, so a
+ * `write`-phase disable would lie in both directions — the command's
+ * honest answer is the truth.
+ *
+ * The guard (rule 7's whole-region posture): a plain latch holds
+ * across the send's await — a second click while the first
+ * `sync_cancel` is in flight drops (the command is idempotent by
+ * contract, the latch keeps one send — the double-click race). The
+ * rejection propagates into the fire-and-forget seam (D-435): the
+ * wire's only `Err` is the managed slot's missing-state fallback, a
+ * contract-bug class with no designed error surface.
+ */
+let cancelInFlight = false
+
+function onCancelClick(): void {
+  if (cancelInFlight) return
+  cancelInFlight = true
+  fireAndForget(
+    sync.cancel().finally(() => {
+      cancelInFlight = false
+    }),
+  )
+}
+
 /** The stamp slot's partial arm (§9.4 phase 4 step 4; reading 1). */
 const showPartialNote = computed(() => sync.loaded && !sync.loadFailed && sync.lastAttemptPartial)
 /** The stamp slot's success arm: a settled fact and no partial note in front of it. */
@@ -338,13 +384,25 @@ const dirtyCountText = computed(() => n(sync.dirtyCount))
     <!-- Run progress (MAIN-030): shown while a run ticks; the "k of N"
          text waits for progress facts (the sync store's production
          subscription — the facade seam exists since T-417/D-373), the
-         spinner alone covers the optimistic start. -->
+         spinner alone covers the optimistic start. The mid-run Cancel
+         control (T-552, §9.4 phase 2 step 3) rides beside it, live
+         exactly while a run holds the flag. -->
     <span class="sync-progress" aria-live="polite" :hidden="!sync.isRunning">
       <span class="sync-spinner" aria-hidden="true"></span>
       <span v-if="sync.progress !== null">{{
         t('sync.progress', { done: n(sync.progress.done), total: n(sync.progress.total) })
       }}</span>
     </span>
+    <button
+      v-if="sync.isRunning"
+      type="button"
+      class="btn btn-ghost sync-cancel"
+      :title="t('sync.cancelRunTitle')"
+      :aria-label="t('sync.cancelRunTitle')"
+      @click="onCancelClick"
+    >
+      {{ t('sync.cancelRun') }}
+    </button>
 
     <!-- The last-sync slot (MAIN-027, reading 1): the partial note
          replaces the stamp until the next success moves the time in. -->

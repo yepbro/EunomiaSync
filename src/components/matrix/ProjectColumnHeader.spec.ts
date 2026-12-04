@@ -43,6 +43,7 @@ import { mockState, resetMockState, type MockAssignmentRow } from '../../ipc/moc
 import type { MockLibraryRow, MockProjectRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import type { Project } from '../../stores/projects/types'
+import type { SyncRunOutcomeWire, SyncRunSummaryWire } from '../../ipc/contract'
 // @ts-expect-error node builtins are not part of the src tsconfig
 // project (it declares no node types; the floating-owner.spec
 // pattern). At runtime vitest runs in Node, so the import resolves.
@@ -1739,6 +1740,251 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     // blind clean stamp.
     expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
     expect(wrapper.find('.proj-sub.st-warn').exists()).toBe(false)
+  })
+})
+
+describe('the run marking (T-552, D-488): the column\u2019s in-run state', () => {
+  // The store's seams ride the module bus; the stops are idempotent,
+  // so this runs after EVERY test of the describe — a failed assertion
+  // must not leak a live listener into the file's later pins (the
+  // served-facts describe's round-1 P3-3 discipline).
+  afterEach(() => {
+    const sync = useSyncStore()
+    sync.stopProgressWatching()
+    sync.stopDirtyWatching()
+  })
+
+  /** Wires the seams the way the shell does and settles the reads. */
+  const wireAndLoad = async (): Promise<void> => {
+    const sync = useSyncStore()
+    sync.watchProgress({ onProgress: mockEvents.syncProgress.on })
+    sync.watchDirty({ onDirtyChange: mockEvents.stateDirty.on })
+    await sync.load()
+  }
+
+  /**
+   * A hand-built aborted answer (the wire's own shape, the store.spec
+   * `wireSummaryFor` posture): one `not_started` row — the undecided
+   * rest a stop before the backups leaves — nothing written.
+   */
+  const wireSummary = (projectId: string): SyncRunSummaryWire => ({
+    run_id: 'run-held',
+    verdict: 'aborted',
+    started_at: '2026-11-17T12:00:00.000Z',
+    finished_at: '2026-11-17T12:00:09.000Z',
+    projects_total: 1,
+    projects_written: 0,
+    projects_unchanged: 0,
+    projects_skipped: 0,
+    projects_failed: 0,
+    details: 'cancelled by the user before the backups',
+    projects: [
+      {
+        project_id: projectId,
+        status: 'not_started',
+        target_path: null,
+        error_code: null,
+        error_message: null,
+      },
+    ],
+  })
+
+  /** The fire-and-forget read's bounded drain (the settle idiom). */
+  const drainUntil = async (until: () => boolean): Promise<void> => {
+    for (let round = 0; round < 50; round += 1) {
+      await flushPromises()
+      if (until()) return
+    }
+    throw new Error('the post-run columns read did not settle within the drain bound')
+  }
+
+  it('a progress tick lights the in-run marking with NO re-read — and a second tick keeps it standing while the fold advances (the two-emission discriminator)', async () => {
+    const world = await stageProject((row) => {
+      row.lastSyncedAt = SYNCED_AT
+    })
+    await wireAndLoad()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(wrapper.find('.proj-sub.st-run').exists()).toBe(false)
+
+    // The read freeze across the emissions: the marking must move on
+    // the EVENT fold alone (the S7 letter — the icon changes on the
+    // phase emission without a re-read).
+    const statusSpy = vi.spyOn(ipc.commands, 'syncStatus')
+    const lastResultSpy = vi.spyOn(ipc.commands, 'syncLastResult')
+    const listSpy = vi.spyOn(ipc.commands, 'projectsList')
+
+    mockEvents.syncProgress.emit({ phase: 'preflight', done: 0, total: 1 })
+    await flushPromises()
+    const mark = wrapper.get('.proj-sub.st-run')
+    // The name for the tree (the D-475 lesson 7) and the visible short
+    // text (MAIN-028's anatomy) — the project named per column.
+    expect(mark.attributes('aria-label')).toBe(`${world.name} — sync in progress`)
+    expect(mark.attributes('role')).toBe('img')
+    expect(mark.text()).toContain('syncing…')
+    expect(mark.find('.sync-spinner').exists()).toBe(true)
+    expect(statusSpy).not.toHaveBeenCalled()
+    expect(lastResultSpy).not.toHaveBeenCalled()
+    expect(listSpy).not.toHaveBeenCalled()
+
+    // The second emission: a one-shot listener dies here — the marking
+    // itself cannot tell, but the fold's advance can (the store's
+    // phase moved), and BOTH must hold. A mutant stopping the
+    // listener after its first delivery reddens exactly this pair.
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 1 })
+    await flushPromises()
+    expect(wrapper.find('.proj-sub.st-run').exists()).toBe(true)
+    expect(useSyncStore().progress?.phase).toBe('write')
+    expect(statusSpy).not.toHaveBeenCalled()
+    expect(lastResultSpy).not.toHaveBeenCalled()
+    expect(listSpy).not.toHaveBeenCalled()
+  })
+
+  it('the cancel arm: the marking replaces the dot while the run decides, and the aborted answer restores it — nothing was written', async () => {
+    const world = await stageProject((row) => {
+      row.dirty = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    await wireAndLoad()
+    // The held-run idiom: the answer is the test's to time, so the
+    // mid-run world is observable (the mock's own run lives only in
+    // microtasks — too fast for a render tick).
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = () => held
+    try {
+      const { wrapper } = mountHeader(BulkHarness, world.id)
+      expect(wrapper.find('.proj-sub.st-dirty').exists()).toBe(true)
+      void useSyncStore().run()
+      await flushPromises()
+      // The optimistic flip lit the marking over the dot: the run is
+      // deciding exactly this fact.
+      expect(wrapper.find('.proj-sub.st-run').exists()).toBe(true)
+      expect(wrapper.find('.proj-sub.st-dirty').exists()).toBe(false)
+      // The cancel's answer: the run's OWN answer is the aborted stop
+      // with the undecided rest (the wire's `not_started` spelling) —
+      // nothing was written, no verdict row moved.
+      release({ outcome: 'completed', summary: wireSummary(world.id) })
+      await flushPromises()
+      // MAIN-028's own rendering resumes: no run marking lingers over
+      // a run that is no longer live, and the dirty verdict stands
+      // (the partially-completed answer's column truth).
+      expect(wrapper.find('.proj-sub.st-run').exists()).toBe(false)
+      expect(wrapper.find('.proj-sub.st-dirty').exists()).toBe(true)
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('the completion arm: at the answer the marking clears and the clean column shows the moved stamp — MAIN-028\u2019s letter holds (OUT-020, T-452)', async () => {
+    const world = await stageProject((row) => {
+      row.dirty = true
+      row.targetMatchesBuild = false
+      row.lastSyncedAt = SYNCED_AT
+    })
+    await wireAndLoad()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    const outcome = await useSyncStore().run()
+    expect(outcome.ok && outcome.kind === 'completed' && outcome.summary.verdict).toBe('success')
+    // The post-run columns read (T-452/D-402) is fire-and-forget: the
+    // bounded drain gives its install the window before the claim.
+    const projects = useProjectsStore()
+    await drainUntil(() => projects.byId.get(world.id)?.lastSyncedAt !== SYNCED_AT)
+    await nextTick()
+    expect(wrapper.find('.proj-sub.st-run').exists()).toBe(false)
+    // The run cleaned the column: the short last-sync time is the
+    // visible text again (MAIN-028), the fresh stamp the answer moved.
+    expect(wrapper.find('.proj-sub.st-dirty').exists()).toBe(false)
+    expect(subLine(wrapper)).toBe(
+      formatDayMonthTime(projects.byId.get(world.id)?.lastSyncedAt as string),
+    )
+  })
+
+  it('the hard states outrank the run — each of the three keeps its own marking while the run is live (the D-478 precedence mirror)', async () => {
+    // The guard names three literals with three different markings
+    // (st-warn twice, st-off once): the pin walks all three — dropping
+    // any one literal from the guard leaves its arm red here.
+    const arms: ReadonlyArray<{
+      readonly name: string
+      readonly stage: (row: MockProjectRow) => void
+      readonly assert: (wrapper: VueWrapper) => void
+    }> = [
+      {
+        name: 'external',
+        stage: (row) => {
+          row.externalChanged = true
+        },
+        assert: (wrapper) => {
+          expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
+          expect(wrapper.find('.proj-sub.st-off').exists()).toBe(false)
+        },
+      },
+      {
+        name: 'deleted',
+        stage: (row) => {
+          row.fileDeleted = true
+        },
+        assert: (wrapper) => {
+          expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
+          expect(wrapper.find('.proj-sub.st-off').exists()).toBe(false)
+        },
+      },
+      {
+        name: 'unavailable',
+        stage: (row) => {
+          row.available = false
+          row.unavailableReason = 'missing'
+        },
+        assert: (wrapper) => {
+          expect(wrapper.find('.proj-sub.st-off svg').exists()).toBe(true)
+          expect(wrapper.find('.proj-sub.st-warn').exists()).toBe(false)
+        },
+      },
+    ]
+    for (const arm of arms) {
+      const world = await stageProject((row) => {
+        row.lastSyncedAt = SYNCED_AT
+        arm.stage(row)
+      })
+      await wireAndLoad()
+      const { wrapper } = mountHeader(BulkHarness, world.id)
+      mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 1 })
+      await flushPromises()
+      // The §5.7/availability state is the header's ONE visible line
+      // (D-348 reading 3's independence): no run marking demotes it.
+      // The arm's name rides the failure message, so a red tells WHICH
+      // literal's guard dropped.
+      arm.assert(wrapper)
+      expect(wrapper.find('.proj-sub.st-run').exists(), `${arm.name}: no run marking`).toBe(false)
+    }
+  })
+
+  it('the seed world overlays nothing — an unfed header keeps its sub-line even with a run live', async () => {
+    const sync = useSyncStore()
+    sync.watchProgress({ onProgress: mockEvents.syncProgress.on })
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 1 })
+    await flushPromises()
+    expect(sync.isRunning).toBe(true)
+    const wrapper = mountSeed(project())
+    expect(wrapper.find('.proj-sub.st-run').exists()).toBe(false)
+    expect(subLine(wrapper)).toBe('19 Nov, 09:14')
+  })
+
+  it('the lookup-miss arm overlays nothing either — a carried id the projects store does not hold renders the prop world (the D-324 posture)', async () => {
+    resetMockState(TINY_PROFILE)
+    const store = useLibraryStore()
+    const projects = useProjectsStore()
+    await Promise.all([store.load(), projects.load()])
+    const sync = useSyncStore()
+    sync.watchProgress({ onProgress: mockEvents.syncProgress.on })
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 1 })
+    await flushPromises()
+    expect(sync.isRunning).toBe(true)
+    const { wrapper } = mountHeader(BulkHarness, 'no-such-project-id')
+    expect(wrapper.find('.proj-sub.st-run').exists()).toBe(false)
+    expect(subLine(wrapper)).toBe('19 Nov, 09:14')
   })
 })
 

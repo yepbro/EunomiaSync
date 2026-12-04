@@ -28,6 +28,7 @@ import type { ErrorCode } from '../../ipc'
 import type {
   DirtyEventWire,
   ProjectDirtyChangeWire,
+  SyncCancelOutcomeWire,
   SyncProgressEventWire,
   SyncRunSummaryWire,
   SyncStatusWire,
@@ -35,6 +36,7 @@ import type {
 import type { ProjectColumn } from '../projects/types'
 import type {
   DirtyRow,
+  SyncCancelOutcomeView,
   SyncProgressView,
   SyncProjectOutcome,
   SyncRunCounts,
@@ -83,6 +85,24 @@ export function toProjectOutcome(raw: string): SyncProjectOutcome {
     throw new Error(`unknown sync project status (one of: ${OUTCOMES.join(', ')})`)
   }
   return outcome
+}
+
+/**
+ * Narrows the `sync_cancel` answer into the store's three-state view
+ * (§9.4 phase 2 step 3, D-210). The wire is a serde-tagged union whose
+ * members carry no payload, so the tag IS the whole fact; an unknown
+ * tag is a contract bug and throws (the verdict rule above — the raw
+ * wire text never interpolates).
+ */
+export function toCancelOutcome(wire: SyncCancelOutcomeWire): SyncCancelOutcomeView {
+  switch (wire.outcome) {
+    case 'cancelled':
+    case 'tooLate':
+    case 'nothingToCancel':
+      return wire.outcome
+    default:
+      throw new Error(`unknown sync cancel outcome (one of: cancelled, tooLate, nothingToCancel)`)
+  }
 }
 
 /**

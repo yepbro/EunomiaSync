@@ -78049,6 +78049,379 @@ owner amendment (the cell seam makes the budget unreachable there).
 D-483's own follow-ups (1)–(3) close with this landing (the ruling,
 the labeled unit fixtures, the spec landed and green); (4) the CI
 gate-form re-check stays the main session's.
+### D-488 — T-552: the S7 per-column run markings and the mid-run Cancel go live — the wire's aggregate-only progress rules the per-column facts a join (the D-478 shape, no second fold), and the cancel rides the store's new seam with the three-state answer consumed as a state, never an error — 2026-12-04
+
+**Problem:** two S7 surfaces named pending since the T-199 re-scope
+(D-339's round-1 P3-3) and re-stated by D-475's wave: the per-column
+state icons (manual-smoke.md's S7 entry: "spec §16 M3/M5" — the run's
+per-project outcomes on the matrix's columns) and a mid-run Cancel
+control (the backend `sync_cancel` is registered and battery-pinned,
+the mock mirrors it — no UI sends it). Rule 11: the pending lines and
+the summary bullet re-true with the landing.
+
+**Sources:** D-475 (DECISIONS.md:75489-75729 — the S7 wave, the
+pending halves), D-478 (DECISIONS.md:76011-76235 — the dot's join
+pattern this card follows), D-470 (the delta-fold seam), D-409 (the
+summary gate — a phase-4 finish opens the window, an aborted stop
+never), the wire sources (`src-tauri/src/commands.rs:1259-1351` — the
+`SyncProgressEvent` struct and the rate-bounded reporter;
+`src/bindings.ts:4665-4700` — the `SyncCancelOutcome` three-state
+union; `src/ipc/mock/commands.ts:3327/3560` — the mock's consultation
+window and cancel), and the store's recorded no-cancel line
+(`src/stores/sync/store.ts:113-117`).
+
+**The readings (rule 1's fork, resolved BEFORE the code):**
+
+1. **Reading (i) — the run markings' status source: events-fold vs
+   slice polling. RESOLVED BY A WIRE FACT, then patterned per
+   D-478.** Verified (rule 2): `sync://progress` carries
+   `{phase, done, total}` only — four phase-boundary reports plus
+   phase 3's per-write reports, NO project ids anywhere
+   (commands.rs:1260-1271, the emit sites 1613-1852); there is NO
+   command serving a live run's per-project slice (`sync_last_result`
+   answers the newest TERMINAL run only — the live run is explicitly
+   not an attempt yet), and Rust is out of this card's scope, so no
+   wire extension is available. A per-project mid-run SLIP (which
+   project is being written NOW) is therefore not derivable from the
+   wire at all — polling a slice has nothing to poll, and deriving
+   per-project states from the aggregate k would fabricate facts
+   (writes go in `sort_order`, but k mixes phase-1 verdicts and
+   phase-3 completions unpredictably under the rate bound). CHOSEN:
+   the D-470/D-478 pattern — the header joins the sync store's
+   EXISTING facts by the served column id, no second fold, no new
+   subscription: the IN-RUN marking from `isRunning` — flipped by the
+   run's optimistic start and by the `sync://progress` ticks' fold
+   (the emission proving liveness pre-answer, SYS-003). The
+   per-project OUTCOME markings the card first drafted (a derived
+   id-keyed map over `lastRun.rows`) are DECLINED after the first
+   implementation pass — by MAIN-028's own clean-column letter, the
+   recorded paragraph below; the per-project outcomes stay the
+   summary window's. The honest mid-run per-column fact is "this run
+   covers this project" (OUT-011: Run sync covers ALL active
+   projects) — one marking per column; the per-project verdicts
+   appear at the terminal answer exactly where MAIN-024 renders them
+   (the summary), and the columns resume their MAIN-028 states with
+   the post-run stamps (OUT-020, T-452).
+2. **Reading (ii) — the Cancel control's place and semantics.**
+   PLACE: the sync panel's progress region (MAIN-030's run surface —
+   the store's own recorded line names "a cancel button … the panel
+   card's extension"; the summary window is post-run only per the
+   D-409 gate; the matrix header is a per-column surface with no
+   run-level control duty). CONFIRMATION: none — NFR-021's
+   destructive class does not cover cancel-before-backups (nothing
+   is written, no row changes, the run's own answer is the `aborted`
+   summary; a way back exists: run the sync again), and UI-010's list
+   does not name it. SEMANTICS: the click sends `sync_cancel` ONCE
+   (a rule-7 latch guards the await window — the T-177 locate
+   idiom); the three-state answer (`cancelled`/`tooLate`/
+   `nothingToCancel`) is consumed as a typed STATE with no surface of
+   its own — §9.4 phase 2 step 3's own letter: past the point of no
+   return the run "finishes on its own", and the run's `sync_run`
+   answer is the authoritative outcome the panel already renders (a
+   cancelled run closes the progress region WITHOUT a summary — the
+   aborted verdict is outside the D-409 gate; a tooLate one finishes
+   visibly). NO phase-based gating of the button: the progress ticks
+   are rate-bounded and advisory (commands.rs's reporter —
+   :1312-1347 — never sends a suppressed report, and the next
+   emission carries its OWN newest state), so a delivered tick's
+   phase can only LAG or match the current phase, never lead it: the
+   one real failure of a `phase ∈ {write, finish}` disable is the
+   dropped-backups-tick case — the button left armed in the
+   uncancellable tail, harmless because the answer says `tooLate`
+   (a cross-run reordered straggler naming a stale phase is a
+   different, D-431-governed case — the store drops it before the
+   phase could gate anything). The button stays armed through the
+   run and the command's honest answer is the truth. The button
+   exists only while a run is live (`v-if` on
+   `isRunning`) — its whole lifetime is the run window, the natural
+   lifecycle; no announced resting state is due (the T-433 posture
+   keeps the PERSISTENT Run button focusable; a control born with the
+   run and dying with it has no rest state to announce).
+3. **The partially-completed cells' answer (the card's cancel
+   question):** §9.4 phase 2 step 3 — the latch stops the run BEFORE
+   the backups; phase 1's terminal verdicts (`skipped`/`unchanged`)
+   stand in the aborted summary, everything else is `not_started`
+   (the wire's own spelling, the mock's `abortedSummaryOf` mirror).
+   The markings render exactly that: skipped/unchanged stand,
+   written/failed are impossible pre-backup, `not_started` rows
+   render no marking.
+
+**The markings' precedence and the DECLINED outcome half (recorded
+with the reading, before the template):** the run marking renders in
+the header's sub-line — MAIN-028's icon + visible-short-text
+anatomy — and moves only what the run owns: `external`/
+`unavailable`/`deleted` keep outranking a run fact (D-348 reading 3's
+independence — the D-478 mirror; a run outcome never demotes a hard
+state's marking, the panel's "k of N" carries the liveness for the
+demoted column). **The per-project OUTCOME markings are DECLINED by
+the spec's own letter:** MAIN-028 gives a clean column the short time
+of its last sync as visible text, and the four icon states' own
+renderings are its rest vocabulary — a per-project outcome marking
+standing after the run would replace exactly the stamp on exactly the
+columns the run cleaned (the T-452/D-402 post-run stamp surface
+caught this in the first implementation pass: the "the post-run stamp
+follows the sync run" pins reddened), and the alternative third
+header line is the grid layout this card is out of scope to rework.
+The per-project outcomes stay where MAIN-024 puts them — the summary
+window (landed T-203/D-357), fed by the same terminal answer. At the
+answer the marking clears and MAIN-028's own rendering resumes: the
+stamps the post-run read installs (OUT-020, T-452) for the run's
+written/unchanged columns, the dirty dot that survives a stopped run
+(nothing was written — the cancel's partially-completed answer).
+During the run the marking replaces the stamp/dot for the soft-state
+columns — the transient state the run is deciding; the seed world
+(bare mounts, the D-324 lookup-miss posture) overlays nothing.
+
+**A11y (the D-475 lesson 7 — the bridge names no plain text):** the
+marking is one `role="img"` span whose `aria-label` names the project
+and the state ("{project} — sync in progress"; the D-09 precedent —
+per-column names never bare), `title` the same sentence; the spinner
+is `aria-hidden` decoration inside it and reuses the panel's
+`.sync-spinner` visual (shipped globally via main.css — its own
+reduce-motion rule covers UI-022 here too). The resting MAIN-028
+states' five visible texts stay pairwise distinct (NFR-020), and the
+marking's own text is distinct from all five.
+
+Surface (all additive): the sync store gains `cancel()` (the recorded
+no-cancel line re-trued — this landing is the named extension);
+SyncPanel.vue gains the Cancel button in the progress region;
+ProjectColumnHeader.vue gains the `runMark` computed and the
+sub-line's run branch; the catalog gains `sync.runState.running`/
+`runningAria` and the cancel pair. NO new store fact feeds the
+marking — it reads the existing `isRunning` flag (the T-155/T-176
+surface untouched otherwise). T-557's frozen zone
+(MatrixInstructionRow.vue, tree.ts, their specs, the scroll-perf e2e,
+playwright.config.ts) is untouched; e2e/matrix-grid.spec.ts stays the
+geometry gate.
+
+Mechanics, pins, mutations, checks and the review rounds append below
+as they land.
+
+**Mechanics.** The boundary keeps its shape: the wire union gains its
+contract alias (`SyncCancelOutcomeWire`), the store's view type is
+`SyncCancelOutcomeView` (types.ts — the closed three-literal
+vocabulary with the §9.4 letter), and `toCancelOutcome` narrows the
+tagged union in mappers.ts (an unknown tag throws, the verdict rule).
+The store's `cancel()` awaits `ipc.commands.syncCancel()` through the
+narrower and touches NO state — the latch is the backend's, the
+panel's world moves when the run's own answer resolves through
+`run()` (the authoritative-outcome rule); the recorded no-cancel
+header line is re-trued (rule 11 — this landing is the named
+extension). SyncPanel.vue's button lives `v-if="sync.isRunning"` in
+the progress region (one catalog pair, `title`/`aria-label` the same
+sentence); the click handler takes the plain-variable latch before
+the send and releases it in the send's own `finally` (rule 7's
+whole-region posture — the await window covered; the T-177 locate
+idiom, the recorded plain-mutable class), and the send rides the
+fire-and-forget seam (D-435 — the wire's only rejection is the
+managed slot's missing-state fallback, a contract-bug class).
+ProjectColumnHeader.vue gains the `runMark` computed (null unless the
+served id is carried AND the projects store holds the column — the
+D-324 lookup-miss arm overlays nothing with the unfed arm — and the
+store holds the flag; the three hard states return null first — the
+D-478 precedence mirror) and the
+sub-line's first branch: one `role="img"` span, the panel's
+`.sync-spinner` visual (shipped globally via main.css — its
+reduce-motion rule covers UI-022 here too), the visible short text
+(`sync.runState.running`) and the per-project `aria-label`/`title`
+name; the MAIN-028 branches chain after it as `v-else-if`, so the
+marking's presence renders exactly one sub-line (the chain subtlety
+the battery caught: the dirty branch `v-else-if`es the OK branch — a
+chain broken off the run branch rendered TWO sub-lines while the
+marking stood, the cancel-arm pin's red). `.st-run` carries no CSS
+rule of its own — the ink and metrics ARE `.proj-sub`'s; the class
+is the pin hook and the semantics anchor (round-1 P3-12).
+
+**Falsifiability (rule 4 — the pins; each names its red).**
+
+- Shell pin (App.spec, the events-wiring describe): one tick through
+  the mock bus lights EVERY active column's marking with the read
+  commands spy-frozen (no re-read — the S7 letter), each
+  `aria-label` naming its own project; a second tick keeps the
+  markings standing while `progress.phase` advances (the one-shot
+  listener's discriminator). M1 (the shell `watchProgress` line
+  dropped) reddens it beside the T-455 tick pin; M5 reddens its
+  second half.
+- Component pins (ProjectColumnHeader.spec, the run-marking
+  describe): the component pin mirrors the shell one over the
+  BulkHarness (M2 — `runMark` nulled unconditionally — reddens it and
+  the cancel arm); the cancel arm holds `sync_run`, lights the
+  marking over the dot on the optimistic flip, releases the hand-
+  built aborted answer (`not_started` rows) and asserts the marking
+  cleared while the dirty verdict stands (nothing was written); the
+  completion arm runs the real mock run, drains the post-run columns
+  read and asserts the clean column shows the MOVED stamp
+  (MAIN-028's letter — the T-452 pins stay green untouched); the
+  precedence pin walks all THREE hard states (external/deleted with
+  `st-warn`, unavailable with `st-off`), each arm its own marking and
+  no run marking (M3 — the hard-state guard dropped — reddens it
+  alone); the seed pin and the lookup-miss pin assert an unfed header
+  and a carried unknown id overlay nothing while the flag is live
+  (the guard round-1 P3-1 added).
+- Panel pins (SyncPanel.spec, the Cancel describe): the control's
+  lifecycle (`v-if` with the flag, the title/aria sentence), the
+  latch (two clicks in one frame — ONE send; the latch re-arms after
+  the send settles; M7 reddens the pin alone), and the wiring pin
+  over the real mock (the click reaches `sync_cancel`, the state
+  answer renders no error strip, the run's own aborted answer closes
+  the region with no summary; M6 — the send dropped — reddens the
+  panel pair and the App pin).
+- App pins (the cancel describe): the shell-mounted walk — Run click,
+  the control exists, the columns marked, two Cancel clicks one send,
+  the aborted release concluding with no summary window and the
+  markings cleared (M6 reddens it with the panel pins) — and the
+  held-send latch pin (the answer held across the clicks; one send,
+  the re-arm after the release; the timing-independent fact, round-1
+  P3-10), the describe restoring its facade spies in the afterEach
+  (round-1 P3-9).
+- Store pins (store.spec, the cancel describe): the three states map
+  through the boundary (`cancelled` inside the live window,
+  `nothingToCancel` at rest, `tooLate` past the mark — staged by a
+  MICROTASK drain, since the mock clears its mark at the finish and a
+  macrotask settle only ever sees the finished world), the unknown
+  tag throws (the verdict rule — a `{outcome:'won'}` mock reddens a
+  returning-narrowing mutant), the `cancelled` pin asserts the
+  no-touch letter (`isRunning` stands, `progress` untouched between
+  the cancel's answer and the run's resolution), and the cancel
+  discriminator: the completion's rows are `written` where the
+  aborted answer's are `not_started` — the run state is the answer's,
+  never a mid-way fabrication.
+
+**Mutation battery M1–M7** — each red at exactly its measured set,
+every restore cmp-verified byte-identical (pristine copies under
+/tmp/opencode/t-552/pristine; the sets re-measured on the amended
+tree, round-1 P3-5): M1 the shell wiring line dropped → App's two
+wiring pins (the T-455 tick pin + the marking pin); M2 `runMark`
+nulled → FOUR (the component's tick and cancel-arm pins, the App
+marking pin, the App cancel walk's marking assert); M3 the hard-state
+guard dropped → the three-arm precedence pin alone; M4 the marking's
+name pair dropped → the component and shell a11y asserts; M5 the
+store's listener made one-shot → the two-emission pair's second
+halves beside the pre-existing store listener-liveness pins; M6 the
+cancel send dropped → FOUR (the panel's lifecycle and wiring pins,
+the App walk, the held-send pin); M7 the latch dropped → THREE (the
+panel latch pin, the App walk, the held-send pin).
+
+**Checks (exit codes, gated on the real status):** `pnpm lint` 0;
+`pnpm format:check` 0 (one prettier pass over the touched files);
+`pnpm typecheck` 0; `pnpm test` 0 (104 files, 2909 passed); the e2e
+gate `playwright test e2e/matrix-grid.spec.ts` 0 (1 passed). THE
+E2E'S HONEST VALUE (round-1 P3-7): it measures the RESTING grid — it
+never starts a run, so it proves the landing introduced no resting
+geometry shift (a regression signal), not the mid-run layout claim
+itself; the no-shift reasoning for the marking is the CSS facts: the
+marking renders inside the EXISTING sub-line (same 11px text line,
+the spinner's 12px matching the dot/triangle's `.ic` box) with no new
+line or block. Rust untouched: no cargo doc-test run is due (the
+D-195 rule gates it on Rust diffs). Docs re-trued (rule 11):
+manual-smoke's summary bullet and the S7 entry's Pending line,
+"Still pending" line and the Cancel-check paragraph — the pending
+phrases "per-column state icons" and "a mid-run Cancel control" are
+gone from the pending surfaces (the grep oracle; the remaining
+mentions are the landed statements), and the Cancel walk is stated
+EXERCISABLE but not yet walked (the next real-IPC session's line).
+
+**The silent aftermath, accepted as a product reading (round-1
+P3-11):** a `tooLate` answer and an aborted stop render NO text of
+their own — the user's feedback is the run's own conclusion (the
+region closes; a finishing run opens the summary, a stopped one
+leaves the panel at rest with the columns back to their MAIN-028
+states). The reading is deliberate: the command's answer is advisory
+and the run's answer is authoritative, so any cancel-side note could
+only precede a conclusion it does not control; a polite `aria-live`
+note for the `tooLate` arm remains a possible follow-up card for the
+owner (reported, not created — the board is the main session's).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t552-r1.md`): APPROVE — 0×P0, 0×P1, 0×P2, 12×P3.
+The reviewer verified the single commit above the base, the clean
+tree, the spec letters (MAIN-028's anatomy, §9.4 phase 2 step 3,
+NFR-021/UI-010's no-confirmation), the carrier unity (no second
+fold, no subscription, no re-read), the rule-7 latch, the frozen
+zones, and audited the test diff (no evasion, no tautologies). All
+twelve findings TAKEN in the amended commit:
+
+- _P3-1 TAKEN_ — the recorded "lookup-miss overlays nothing" was not
+  in the code: `runMark` now guards `servedColumn === undefined`
+  beside the unfed arm, and a lookup-miss pin (a carried unknown id
+  with the flag live — no marking, the prop sub-line) pins it.
+- _P3-2 TAKEN_ — the narrowing's unknown-tag throw had no oracle: a
+  store pin mocks `syncCancel` resolving `{outcome:'won'}` and
+  asserts the rejection message.
+- _P3-3 TAKEN_ — "the store touches NO state" was unpinned: the
+  cancelled pin now asserts `isRunning` stands and `progress` is
+  untouched between the cancel's answer and the run's resolution (a
+  state-resetting mutant reddens exactly there).
+- _P3-4 TAKEN_ — the precedence pin walked `external` alone: it now
+  walks all THREE hard states (external/deleted with `st-warn`,
+  unavailable with `st-off`), each arm asserting its own marking and
+  no run marking — dropping any one literal reddens its arm.
+- _P3-5 TAKEN_ — the mutation record overclaimed ("each red at
+  exactly its named pins"): M2 reddens FOUR (the component pair + the
+  App marking pin + the App cancel walk's marking assert), M6 FOUR
+  (the panel pair + the App walk + the held-send pin), M7 THREE (the
+  panel latch pin + the App walk + the held-send pin); the battery
+  re-run on the amended tree and the record below states the sets as
+  measured.
+- _P3-6 TAKEN_ — the S7 entry's "Pending surfaces: none" collided
+  with the entry's own "Still pending" line: the wording now
+  separates the unlanded-surface question (none) from the
+  not-yet-walked checks (the §9.4 CONFIRM arm and the Cancel walk,
+  named explicitly).
+- _P3-7 TAKEN_ — the e2e parenthetical claimed the mid-run no-shift:
+  re-worded to the honest basis (the resting-grid regression signal;
+  the layout reasoning is the CSS facts, recorded above).
+- _P3-8 TAKEN_ — the D-475 citation range swallowed D-476: corrected
+  to 75489-75729.
+- _P3-9 TAKEN_ — the new App describe leaked its `syncCancel` spy:
+  `vi.restoreAllMocks()` in the describe's afterEach, with the
+  documented convention cited.
+- _P3-10 TAKEN_ — the App latch pin rested on microtask ordering: a
+  second pin mirrors the held-send idiom (the send's answer held;
+  two clicks one send; the latch re-arms after the release), and the
+  timing-independent fact is the pinned one.
+- _P3-11 TAKEN as the recorded product reading_ — the silent
+  `tooLate`/aborted aftermath is accepted explicitly (the paragraph
+  above), the `aria-live` note recorded as a possible follow-up for
+  the owner (not created — the board rule).
+- _P3-12 TAKEN_ — the no-op `.st-run` color rule and the misaimed
+  `.ic` comment: the rule is gone, the comment states the truth
+  (`.proj-sub`'s own metrics; `.st-run` is the pin hook and the
+  semantics anchor).
+
+REVIEW ROUND 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t552-r2.md`): APPROVE — 0×P0, 0×P1, 0×P2, 3×P3.
+The reviewer verified all twelve round-1 fixes against the SOURCES
+(table of citations), the amend's production delta (the `runMark`
+guard alone; the store's run/load/applyProgress paths unchanged), the
+test arithmetic (2909 + 3 = 2912, no skips, no weakened asserts), the
+spec letters, the frozen zones (the T-557 diff empty), and audited
+the amended test diff (all four checks pass). All three TAKEN in this
+amend:
+
+- _P3 (dup hook) TAKEN_ — the P3-9 fix had added a SECOND afterEach
+  beside the describe's original unmount-only one (harmless LIFO, but
+  the dead hook obscured which cleanup owns the spy restoration): the
+  original removed, the surviving hook owns both duties.
+- _P3 (dead metadata) TAKEN_ — the precedence table's `name` field
+  was read by nothing: it now rides the failing assertion's message
+  (`expect(..., '${arm.name}: no run marking')`), so a red names the
+  literal whose guard dropped.
+- _P3 (docs accuracy, rule 11) TAKEN_ — reading (ii)'s phase-gating
+  sentence claimed a second lie direction the source does not
+  support: the reporter's own doc (:1312-1318, verified here) says a
+  suppressed report is never sent and the next emission carries its
+  own newest state — a delivered tick's phase can only lag or match.
+  The sentence now states the one supported direction (the dropped-
+  backups-tick case leaves the button armed in the uncancellable
+  tail, harmless — `tooLate`) and names the cross-run straggler as
+  D-431's governed case explicitly. The behavior itself (no phase
+  gating) was never in question.
+
+The cycle is complete: ONE commit, TWO review rounds on two different
+models (deepseek-v4.1-flash, hy4-flash), every finding dispositioned,
+no open findings.
+
 
 ### D-489 — T-559: the About license list's inset focus ring gets its css source pin — the readFileSync idiom closes the P1 pin gap of the T-235 battery — 2026-12-04
 

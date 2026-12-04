@@ -94,6 +94,7 @@ export type {
   ScannedRepository,
   SettingChange,
   SettingItem,
+  SyncCancelOutcome as SyncCancelOutcomeWire,
   SyncCloseConfirmationEvent as SyncCloseConfirmationEventWire,
   SyncLastResult_Serialize as SyncLastResultWire,
   SyncPhaseWire,

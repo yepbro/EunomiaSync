@@ -110,11 +110,13 @@
 // state touched — except the flag bookkeeping the code names:
 // `E_SYNC_RUNNING` means ANOTHER run holds the flag, so the live state
 // stays up (its events keep folding); any other failure undoes the
-// optimistic run state (nothing is live). No `cancel()` action: the
-// panel of MAIN-024 has no cancel control and the card names none —
-// the `aborted` arm stays reachable through `run()` itself (a latch
-// set before the pipeline's consultation answers the aborted summary);
-// a cancel button is the panel card's extension.
+// optimistic run state (nothing is live). The `cancel()` action (T-552,
+// §9.4 phase 2 step 3): the mid-run control's send — the three-state
+// `sync_cancel` answer narrows through the boundary and returns as a
+// STATE, never an error (the run's own `sync_run` answer stays the
+// authoritative outcome; the store touches no state here — the latch is
+// the backend's, and the panel's state moves when the run's answer
+// resolves through `run()`).
 
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
@@ -132,13 +134,14 @@ import { useProjectsStore } from '../projects/store'
 import { fireAndForget } from '../../lib/fire-and-forget'
 import {
   foldDirtyEvent,
+  toCancelOutcome,
   toDirtyRows,
   toLastSuccess,
   toProgressView,
   toRunStatus,
   toRunSummary,
 } from './mappers'
-import type { DirtyRow, SyncProgressView, SyncRunSummaryView } from './types'
+import type { DirtyRow, SyncCancelOutcomeView, SyncProgressView, SyncRunSummaryView } from './types'
 
 /**
  * The `sync://progress` subscription, as the store consumes it — the
@@ -810,6 +813,24 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
+  /**
+   * Sends the mid-run cancel request (§9.4 phase 2 step 3, §7.10's
+   * `sync_cancel`; T-552): latching the token IS the pipeline's own
+   * single check, so there is no second cancellation path and nothing
+   * to fold — the answer is the three-state outcome (see
+   * `SyncCancelOutcomeView`), a state never an `Err` (the wire's only
+   * rejection is the managed slot's missing-state fallback, a wiring
+   * bug that propagates like `confirmExit`'s). The store touches NO
+   * state here: the latch is the backend's, and the panel's world
+   * moves when the run's own `sync_run` answer resolves through
+   * `run()` — the authoritative outcome in every arm (a cancelled run
+   * answers the `aborted` summary; a tooLate one finishes on its own;
+   * nothingToCancel converged).
+   */
+  async function cancel(): Promise<SyncCancelOutcomeView> {
+    return toCancelOutcome(await ipc.commands.syncCancel())
+  }
+
   return {
     isRunning,
     progress,
@@ -826,6 +847,7 @@ export const useSyncStore = defineStore('sync', () => {
     dirtyRows,
     load,
     run,
+    cancel,
     closeConfirmationPending,
     confirmExit,
     dismissCloseConfirmation,

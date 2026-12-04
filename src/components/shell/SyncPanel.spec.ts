@@ -129,6 +129,7 @@ import { mockState, resetMockState, type MockProjectRow } from '../../ipc/mock/s
 import { busEvent, createEventBus } from '../../ipc/mock/events'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
 import type {
+  SyncCancelOutcomeWire,
   SyncProgressEventWire,
   SyncRunOutcomeWire,
   SyncRunSummaryWire,
@@ -1143,6 +1144,112 @@ describe('SyncPanel: the empty-build confirmation (T-202, D-25)', () => {
 // posture): the pin is the window's presence, not its inner render —
 // the render itself is SyncSummaryDialog.spec's.
 // ---------------------------------------------------------------------------
+
+describe('SyncPanel: the mid-run Cancel control (T-552, §9.4 phase 2 step 3)', () => {
+  it('the control lives exactly while a run holds the flag, and the rule-7 latch keeps ONE send across the await', async () => {
+    stageWritable()
+    // The held-command idiom: the run stays live (the button mounted)
+    // and the cancel's await window stays open (the latch observable).
+    let releaseRun!: (outcome: SyncRunOutcomeWire) => void
+    const heldRun = new Promise<SyncRunOutcomeWire>((resolve) => {
+      releaseRun = resolve
+    })
+    let releaseCancel!: (outcome: SyncCancelOutcomeWire) => void
+    const heldCancel = new Promise<SyncCancelOutcomeWire>((resolve) => {
+      releaseCancel = resolve
+    })
+    const realRun = ipc.commands.syncRun
+    ipc.commands.syncRun = () => heldRun
+    const cancelSpy = vi.spyOn(ipc.commands, 'syncCancel').mockImplementation(() => heldCancel)
+    try {
+      const wrapper = await mountPanel()
+      // No run — no control (the natural lifecycle: born with the run,
+      // dying with it).
+      expect(wrapper.find('.sync-cancel').exists()).toBe(false)
+
+      await runButtonOf(wrapper).trigger('click')
+      const cancel = wrapper.find('.sync-cancel')
+      expect(cancel.exists()).toBe(true)
+      expect(cancel.attributes('aria-label')).toBe('Cancel the running sync')
+
+      // Two clicks in the same synchronous frame: the first takes the
+      // latch, the second drops — ONE send (a mutant dropping the
+      // latch reddens exactly here).
+      await cancel.trigger('click')
+      await cancel.trigger('click')
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      releaseCancel({ outcome: 'cancelled' })
+      await flushPromises()
+      // The latch re-arms after the send settles: a further click is a
+      // NEW send (the guard is the await window's, not a one-shot).
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      await cancel.trigger('click')
+      expect(cancelSpy).toHaveBeenCalledTimes(2)
+      releaseCancel({ outcome: 'nothingToCancel' })
+      await flushPromises()
+
+      // The run's own answer concludes it: the aborted summary is the
+      // authoritative outcome — the panel returns to rest with NO
+      // summary window (the stop never reached the finish, D-409's
+      // gate) and NO error strip (a state answer, never an error).
+      releaseRun({
+        outcome: 'completed',
+        summary: wireSummaryFor({ run_id: 'r', verdict: 'aborted' }),
+      })
+      await flushPromises()
+      expect(wrapper.find('.sync-cancel').exists()).toBe(false)
+      expect(wrapper.find('.sync-progress').attributes('hidden')).toBeDefined()
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+      expect(wrapper.find('.sync-panel-error .app-error').exists()).toBe(false)
+      expect(runButtonOf(wrapper).attributes('aria-disabled')).toBeUndefined()
+    } finally {
+      ipc.commands.syncRun = realRun
+    }
+  })
+
+  it("the click reaches sync_cancel through the store's ONE seam over the REAL mock, and the state answer is consumed silently", async () => {
+    stageWritable()
+    let releaseRun!: (outcome: SyncRunOutcomeWire) => void
+    const heldRun = new Promise<SyncRunOutcomeWire>((resolve) => {
+      releaseRun = resolve
+    })
+    const realRun = ipc.commands.syncRun
+    ipc.commands.syncRun = () => heldRun
+    // The REAL mock cancel: with the held run the stand-in's flag is
+    // down, so the honest answer is the converging no-op — the pin is
+    // the WIRING (the button's click lands on `sync_cancel`), not the
+    // pipeline's latch (the store's aborted-arm test owns that road).
+    const cancelSpy = vi.spyOn(ipc.commands, 'syncCancel')
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      expect(wrapper.find('.sync-cancel').exists()).toBe(true)
+
+      await wrapper.find('.sync-cancel').trigger('click')
+      await flushPromises()
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      // The state answer rendered nothing: no error strip, the run
+      // still live (its own answer has not resolved).
+      expect(wrapper.find('.sync-panel-error .app-error').exists()).toBe(false)
+      expect(wrapper.find('.sync-progress').attributes('hidden')).toBeUndefined()
+
+      // The run's OWN answer (the aborted stop) is the outcome the
+      // panel renders: the region closes, the control unmounts, and
+      // the summary stays shut — the cancelled arm of the
+      // cancel-vs-finish discriminator.
+      releaseRun({
+        outcome: 'completed',
+        summary: wireSummaryFor({ run_id: 'r2', verdict: 'aborted' }),
+      })
+      await flushPromises()
+      expect(wrapper.find('.sync-cancel').exists()).toBe(false)
+      expect(wrapper.find('.sync-progress').attributes('hidden')).toBeDefined()
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+    } finally {
+      ipc.commands.syncRun = realRun
+    }
+  })
+})
 
 describe('SyncPanel: the run summary window (T-462, MAIN-024)', () => {
   it('a finished run opens the summary window (§9.4 phase 4 step 5)', async () => {

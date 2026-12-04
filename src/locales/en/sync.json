@@ -45,6 +45,12 @@
     "lastSyncLabel": "Last successful sync:",
     "lastAttemptPartial": "Last attempt: partial",
     "progress": "{done} of {total}",
+    "cancelRun": "Cancel",
+    "cancelRunTitle": "Cancel the running sync",
+    "runState": {
+      "running": "syncing…",
+      "runningAria": "{project} — sync in progress"
+    },
     "counterTitle": "Projects with unsynced changes — click for the list",
     "counter": "no projects with unsynced changes | {count} project with unsynced changes | {count} projects with unsynced changes",
     "runContext": "Running the sync",

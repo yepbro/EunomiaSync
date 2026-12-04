@@ -10,6 +10,8 @@ import { useProjectsStore } from './stores/projects/store'
 import { useLibraryStore } from './stores/library/store'
 import { useAnyDialogOpen } from './components/ui/BaseModal.vue'
 import RecoveryScreen from './components/recovery/RecoveryScreen.vue'
+import SyncSummaryDialog from './components/sync/SyncSummaryDialog.vue'
+import type { SyncRunOutcomeWire, SyncRunSummaryWire } from './ipc/contract'
 
 // The file's timeout ceiling (T-430/D-394's harness note): the two
 // heavy mounted-shell pins (the D-14 battery, the T-181 toggle) swing
@@ -1195,6 +1197,167 @@ describe('App — the §11.3 Run sync row reaches the panel (T-199)', () => {
   })
 })
 
+describe('App — the mid-run Cancel control reaches sync_cancel (T-552, §9.4 phase 2 step 3)', () => {
+  const attached: VueWrapper[] = []
+
+  afterEach(() => {
+    for (const shell of attached.splice(0)) shell.unmount()
+    // The facade spies restore explicitly: this file sets no global
+    // restoreMocks config — a leaked syncCancel spy would poison a
+    // later describe's count assertions (the events-wiring describe's
+    // own documented convention).
+    vi.restoreAllMocks()
+  })
+
+  /**
+   * A hand-built aborted answer (the wire's own shape): every active
+   * row `not_started` — the undecided rest a stop before the backups
+   * leaves.
+   */
+  const abortedSummary = (): SyncRunSummaryWire => {
+    const actives = mockState().projects.filter((row) => row.state === 'active')
+    return {
+      run_id: 'run-held',
+      verdict: 'aborted',
+      started_at: '2026-11-17T12:00:00.000Z',
+      finished_at: '2026-11-17T12:00:09.000Z',
+      projects_total: actives.length,
+      projects_written: 0,
+      projects_unchanged: 0,
+      projects_skipped: 0,
+      projects_failed: 0,
+      details: 'cancelled by the user before the backups',
+      projects: actives.map((row) => ({
+        project_id: row.id,
+        status: 'not_started' as const,
+        target_path: null,
+        error_code: null,
+        error_message: null,
+      })),
+    }
+  }
+
+  it("the panel's Cancel click sends sync_cancel ONCE through the store's seam (the rule-7 latch), and the aborted answer concludes the run with NO summary — the cancel-vs-finish discriminator", async () => {
+    // A writable world (the T-199 staging idiom); the run is HELD so
+    // the mid-run surface is observable, and the answer is the test's
+    // to time.
+    resetMockState({
+      seed: 199,
+      projects: 2,
+      instructions: 2,
+      headings: 0,
+      assignments: 2,
+      archivedProjects: 0,
+      variantsPerInstruction: 1,
+      exclusions: 0,
+    })
+    for (const row of mockState().projects) {
+      if (row.state === 'active') {
+        row.available = true
+        row.unavailableReason = null
+        row.targetMatchesBuild = false
+        row.emptyBuildOverNonEmptyFile = false
+        row.writeFails = false
+      }
+    }
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const realRun = ipc.commands.syncRun
+    ipc.commands.syncRun = () => held
+    const cancelSpy = vi.spyOn(ipc.commands, 'syncCancel')
+    try {
+      const shell = await mountApp({ attach: true })
+      attached.push(shell)
+      expect(shell.find('.sync-cancel').exists()).toBe(false)
+
+      await shell.find('.syncbar .btn-primary').trigger('click')
+      await flushPromises()
+      // The run is live (held): the control exists and the columns
+      // carry the in-run marking.
+      expect(shell.find('.sync-cancel').exists()).toBe(true)
+      expect(shell.findAll('.proj-sub.st-run').length).toBeGreaterThan(0)
+
+      // Two clicks in the same frame: ONE send (the await-window
+      // latch; a mutant dropping it reddens exactly here).
+      await shell.find('.sync-cancel').trigger('click')
+      await shell.find('.sync-cancel').trigger('click')
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+
+      // The run's OWN answer is the aborted stop: the authoritative
+      // outcome — the region closes, the control unmounts, the
+      // markings clear, and the summary stays shut (a §9.4 phase-4
+      // finish opens it; a stop never reached the finish — the
+      // D-409 gate through the button's aftermath).
+      release({ outcome: 'completed', summary: abortedSummary() })
+      await flushPromises()
+      expect(shell.find('.sync-cancel').exists()).toBe(false)
+      expect(shell.find('.sync-progress').attributes('hidden')).toBeDefined()
+      expect(shell.findAll('.proj-sub.st-run').length).toBe(0)
+      expect(shell.findComponent(SyncSummaryDialog).exists()).toBe(false)
+      // A state answer, never an error: no strip.
+      expect(shell.find('.sync-panel-error .app-error').exists()).toBe(false)
+    } finally {
+      ipc.commands.syncRun = realRun
+    }
+  })
+
+  it('the latch holds across the send\u2019s await window — the held-send idiom makes the one-send fact independent of task timing', async () => {
+    resetMockState({
+      seed: 199,
+      projects: 2,
+      instructions: 2,
+      headings: 0,
+      assignments: 2,
+      archivedProjects: 0,
+      variantsPerInstruction: 1,
+      exclusions: 0,
+    })
+    let releaseRun!: (outcome: SyncRunOutcomeWire) => void
+    const heldRun = new Promise<SyncRunOutcomeWire>((resolve) => {
+      releaseRun = resolve
+    })
+    let releaseCancel!: (outcome: { outcome: 'cancelled' }) => void
+    const heldCancel = new Promise<{ outcome: 'cancelled' }>((resolve) => {
+      releaseCancel = resolve
+    })
+    const realRun = ipc.commands.syncRun
+    ipc.commands.syncRun = () => heldRun
+    const cancelSpy = vi
+      .spyOn(ipc.commands, 'syncCancel')
+      .mockImplementation(() => heldCancel as unknown as ReturnType<typeof ipc.commands.syncCancel>)
+    try {
+      const shell = await mountApp({ attach: true })
+      attached.push(shell)
+      await shell.find('.syncbar .btn-primary').trigger('click')
+      await flushPromises()
+      expect(shell.find('.sync-cancel').exists()).toBe(true)
+      // Two clicks while the send's await window is open (the held
+      // answer): the latch keeps ONE send — the fact no longer rests
+      // on microtask ordering.
+      await shell.find('.sync-cancel').trigger('click')
+      await shell.find('.sync-cancel').trigger('click')
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      releaseCancel({ outcome: 'cancelled' })
+      await flushPromises()
+      // The latch re-armed: the next click is a NEW send.
+      await shell.find('.sync-cancel').trigger('click')
+      expect(cancelSpy).toHaveBeenCalledTimes(2)
+      releaseCancel({ outcome: 'cancelled' })
+      await flushPromises()
+      // The run's own answer concludes it (the aborted stop): no
+      // summary window, the region closes.
+      releaseRun({ outcome: 'completed', summary: abortedSummary() })
+      await flushPromises()
+      expect(shell.find('.sync-cancel').exists()).toBe(false)
+      expect(shell.findComponent(SyncSummaryDialog).exists()).toBe(false)
+    } finally {
+      ipc.commands.syncRun = realRun
+    }
+  })
+})
+
 // The create-instruction window's shell seam (T-185): the toolbar's
 // "+ New instruction" emit and the owner binding are compile-checked
 // (the typed emits), but the mounted-shell path — click the entry,
@@ -2300,6 +2463,61 @@ describe('the events wiring (T-455: the facade reaches the stores)', () => {
     mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 3 })
     await flushPromises()
     expect(sync.progress).toEqual({ phase: 'write', done: 1, total: 3 })
+  })
+
+  it('the same tick lights the columns’ in-run marking through the shell’s wiring — no re-read fires (T-552, D-488)', async () => {
+    resetMockState(FIXTURE_PROFILE_S)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    // The §5.7 staging (the tests own the verdict set — the T-199
+    // idiom): set S's fixture marks its active rows external/deleted
+    // by design, and those hard states outrank the run marking — the
+    // pin needs the soft world every resting matrix shows.
+    for (const row of mockState().projects) {
+      if (row.state === 'active') {
+        row.externalChanged = false
+        row.fileDeleted = false
+        row.unwatchedReason = null
+      }
+    }
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const sync = useSyncStore()
+    const projects = useProjectsStore()
+    await Promise.all([sync.load(), projects.load()])
+    // The before-slice: no column carries the marking at rest.
+    expect(shell.find('.proj-sub.st-run').exists()).toBe(false)
+    // The read freeze across the emissions: the marking must move on
+    // the EVENT fold alone (the S7 letter — the icon changes on the
+    // phase emission without a re-read).
+    const statusSpy = vi.spyOn(ipc.commands, 'syncStatus')
+    const lastResultSpy = vi.spyOn(ipc.commands, 'syncLastResult')
+    const listSpy = vi.spyOn(ipc.commands, 'projectsList')
+    const named = projects.columns[0]
+    if (named === undefined) throw new Error('the fixture holds no active column')
+
+    mockEvents.syncProgress.emit({ phase: 'preflight', done: 0, total: 2 })
+    await flushPromises()
+    const marks = shell.findAll('.proj-sub.st-run')
+    // Every active column is IN the run (OUT-011 covers all of them);
+    // each marking names its own project for the tree (the D-475
+    // lesson — the bridge names no plain text).
+    expect(marks.length).toBe(projects.columns.length)
+    expect(marks[0]?.attributes('aria-label')).toBe(`${named.name} — sync in progress`)
+    expect(marks[0]?.attributes('role')).toBe('img')
+    expect(statusSpy).not.toHaveBeenCalled()
+    expect(lastResultSpy).not.toHaveBeenCalled()
+    expect(listSpy).not.toHaveBeenCalled()
+
+    // The second emission: the markings stand and the fold advanced —
+    // a one-shot listener reddens exactly here (the phase moved).
+    mockEvents.syncProgress.emit({ phase: 'write', done: 1, total: 2 })
+    await flushPromises()
+    expect(shell.findAll('.proj-sub.st-run').length).toBe(projects.columns.length)
+    expect(sync.progress?.phase).toBe('write')
+    expect(statusSpy).not.toHaveBeenCalled()
+    expect(lastResultSpy).not.toHaveBeenCalled()
+    expect(listSpy).not.toHaveBeenCalled()
   })
 
   it('the projects store folds the availability and file-changed diffs live', async () => {

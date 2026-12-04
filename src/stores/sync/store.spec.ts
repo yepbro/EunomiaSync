@@ -28,7 +28,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { ipc } from '../../ipc'
 import { formatDateTime } from '../../date'
-import type { DirtyEventWire, SyncRunSummaryWire, SyncStatusWire } from '../../ipc/contract'
+import type {
+  DirtyEventWire,
+  SyncCancelOutcomeWire,
+  SyncRunOutcomeWire,
+  SyncRunSummaryWire,
+  SyncStatusWire,
+} from '../../ipc/contract'
 import { mockCommands } from '../../ipc/mock/commands'
 import { busEvent, createEventBus, mockEventBus, mockEvents } from '../../ipc/mock/events'
 import { mockAppError } from '../../ipc/mock/errors'
@@ -1577,6 +1583,119 @@ describe('useSyncStore.run — the post-run columns refresh (T-452, OUT-020)', (
     for (const column of projects.columns) {
       expect(column.lastSyncedAt).toBe(column.id === rows[0].id ? keptStamp : null)
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// cancel — the sync_cancel seam (T-552, §9.4 phase 2 step 3)
+// ---------------------------------------------------------------------------
+
+describe('useSyncStore.cancel (the sync_cancel seam, T-552)', () => {
+  it('answers cancelled inside the live window — the state maps through the boundary, and the seam touches NO state', async () => {
+    cleanVerdicts()
+    const store = useSyncStore()
+    await store.load()
+    // The held-run idiom: the answer is the test's to time, so the
+    // mid-run world is observable (the real mock's run concludes the
+    // moment the latch lands — the consultation sees it and answers).
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const realRun = ipc.commands.syncRun
+    ipc.commands.syncRun = () => held
+    const cancelSpy = vi
+      .spyOn(ipc.commands, 'syncCancel')
+      .mockResolvedValue({ outcome: 'cancelled' } as SyncCancelOutcomeWire)
+    try {
+      const runPromise = store.run()
+      await expect(store.cancel()).resolves.toBe('cancelled')
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      // The seam touches NO state (the D-488 reading): the run stays
+      // the store's live fact until its OWN answer resolves — a mutant
+      // resetting the flag (or the region) inside cancel() would make
+      // the panel's control and every column marking vanish mid-run
+      // and reddens exactly here.
+      expect(store.isRunning).toBe(true)
+      expect(store.progress).toBeNull()
+      // The run's own answer (the aborted stop) is the authoritative
+      // outcome: the verdict folds, the live state resets.
+      release({
+        outcome: 'completed',
+        summary: wireSummaryFor({ run_id: 'r', verdict: 'aborted' }),
+      })
+      const outcome = await runPromise
+      expect(outcome.ok && outcome.kind === 'completed' && outcome.summary.verdict).toBe('aborted')
+      expect(store.isRunning).toBe(false)
+    } finally {
+      ipc.commands.syncRun = realRun
+    }
+  })
+
+  it('an unknown cancel tag is a contract bug: the narrowing throws (the verdict rule)', async () => {
+    const store = useSyncStore()
+    await store.load()
+    // The wire's closed vocabulary is three states; a fourth literal is
+    // a wire lie and must not pass as a state (the toVerdict rule —
+    // the raw wire text never interpolates).
+    vi.spyOn(ipc.commands, 'syncCancel').mockResolvedValue({
+      outcome: 'won',
+    } as unknown as SyncCancelOutcomeWire)
+    await expect(store.cancel()).rejects.toThrow('unknown sync cancel outcome')
+  })
+
+  it('answers nothingToCancel with no run live — the converging no-op', async () => {
+    const store = useSyncStore()
+    await store.load()
+    await expect(store.cancel()).resolves.toBe('nothingToCancel')
+    expect(store.isRunning).toBe(false)
+  })
+
+  it('answers tooLate after the point of no return — the run finishes on its own', async () => {
+    cleanVerdicts()
+    const store = useSyncStore()
+    await store.load()
+    const runPromise = store.run()
+    // The mark is the RUN's own (the mock sets it right after its one
+    // consultation and clears it at the finish — the real mark's
+    // certainty shape: latched only after the consultation completed).
+    // A MICROTASK drain is due: the whole write window lives inside
+    // microtask turns, so a macrotask settle would only ever see the
+    // finished world (the mark cleared). The drain stops the moment
+    // the mark is up — the run is then past its consultation and can
+    // no longer consult the latch: the answer names the state, and the
+    // run's own answer is a normal finish.
+    for (let turn = 0; turn < 50; turn += 1) {
+      if (mockState().syncPastNoReturn) break
+      await Promise.resolve()
+    }
+    expect(mockState().syncPastNoReturn).toBe(true)
+    await expect(store.cancel()).resolves.toBe('tooLate')
+    const outcome = await runPromise
+    expect(outcome.ok && outcome.kind === 'completed' && outcome.summary.verdict).toBe('success')
+  })
+
+  it('the cancel discriminator: an aborted answer\u2019s rows stay not_started where a completion\u2019s are written — the run state is the answer\u2019s', async () => {
+    cleanVerdicts()
+    const rows = activeRowsInOrder()
+    const store = useSyncStore()
+    await store.load()
+    // The completion: every writable row wrote — the summary's rows
+    // carry the terminal verdicts.
+    const outcome = await store.run()
+    expect(outcome.ok && outcome.kind === 'completed' && outcome.summary.verdict).toBe('success')
+    expect(store.lastRun?.rows.map((row) => row.status)).toEqual(rows.map(() => 'written' as const))
+    // The cancel: the latch lands inside the live window (the aborted
+    // arm's own idiom) — the run stops BEFORE the backups, and the
+    // undecided rest is the wire's `not_started`, never a fabricated
+    // mid-way verdict.
+    const second = store.run()
+    await mockCommands.syncCancel()
+    const aborted = await second
+    expect(aborted.ok && aborted.kind === 'completed' && aborted.summary.verdict).toBe('aborted')
+    expect(store.lastRun?.rows.map((row) => row.status)).toEqual(
+      rows.map(() => 'not_started' as const),
+    )
   })
 })
 

@@ -79,6 +79,16 @@
   color: var(--danger);
 }
 
+/* ----- The run marking (T-552, D-488): the column's in-run state in
+   the sub-line's anatomy, live exactly while the sync store holds the
+   run flag. No dedicated rule: the ink and the metrics ARE
+   .proj-sub's (the muted ink keeps the marking subordinate to
+   MAIN-028's states), and the spinner reuses the panel's
+   .sync-spinner visual (sync-summary.css, shipped via main.css; its
+   own 12px sizing and reduce-motion rule cover UI-022 here too).
+   `.st-run` itself is the pin hook — the batteries select it — and
+   the semantics anchor beside `st-dirty`/`st-warn`/`st-off`. --- */
+
 /* The D-09 unavailable actions (T-177, D-360 reading 1): Locate… /
    Archive under the unavailable marking — compact text buttons in the
    fixed-width column, ≥24px tap targets (NFR-019), visible focus
