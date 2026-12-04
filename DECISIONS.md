@@ -75249,3 +75249,128 @@ docs/manual-smoke.md, DECISIONS.md, scripts/real-ipc-session.sh,
 scripts/real-ipc/{drivers.sh,seed.sh,a11y-drive.py,smoke-s3b.sh,
 smoke-s4-s6.sh}. The session artifacts (frames, dumps, databases) live
 under `target/real-ipc-smoke/` — gitignored with `target/`.
+
+### D-474 — T-528: the ExcludedPathsDialog spec's date pin becomes the formatter-answer oracle — the two ASCII-regex asserts over the "Added <date>" stamp were the only locale-fragile members of the file's 90; the other 88 are static by construction — 2026-12-03
+
+The card: the dialog spec (T-167's pin file) carried form-level
+asserts whose date-bearing members could redden under a runner-locale
+swap (CI) or a foreign-locale machine while the component's behavior
+stayed correct. Scope: the spec file and this record only —
+ExcludedPathsDialog.vue and the sibling specs untouched.
+
+The fact-check (rule 2). The stamp renders
+`t('projects.excluded.addedAt', { date: row.date })`
+(src/components/projects/ExcludedPathsDialog.vue:285) over the mapper's
+`row.date = formatDate(row.created_at, formatOptions)` with production
+calling it options-less
+(src/components/projects/excluded-views.ts:51) — and options-less
+`formatDate` formats under the SYSTEM locale and zone
+(src/date/index.ts:127-133; the module notes :17-24 document the
+`undefined` defaults). The "Added " half is the catalog's
+`"addedAt": "Added {date}"` (src/locales/en/projects.json:175), and the
+app's one i18n instance is pinned to the single 'en' locale
+(`AppLocale = 'en'`, `locale: 'en'` — src/i18n/index.ts:105,124), so no
+other-locale rendering path exists for catalog copy.
+
+The classification (complete, over all 90 expect statements of the
+base file, grepped):
+
+- **Date-bearing → oracle (2):** the `.ar-meta` regexes
+  `/^Added \w/` and `/\d/` (base :142-143). Fragility verified, not
+  assumed: under `LC_ALL=ar_SA.UTF-8` a Node one-liner renders
+  `Added ٢٦‏/١١‏/٢٠٢٦` for the same stamp and BOTH regexes answer
+  false on the correctly rendered text (ASCII `\w`/`\d` vs
+  Arabic-Indic digits). The pair also could not name WHICH row's date
+  rendered — a shared or shifted stamp passed.
+- **Static by construction → stay (88):** fixture path literals (the
+  generator's own EXCLUSION_WORDS spellings, `.scan-row-path`
+  toEqual/toBe); catalog wordings (the badge toEqual, "No excluded
+  paths.", the confirm h2, the remove aria-label template — all
+  'en'-pinned per the fact-check); enum/class literals
+  (`ex-reason--removed_scanned`, `ex-reason--manual`, the degrade-arm
+  spellings); wire-verbatim facts (ids and paths read through
+  `served[]`, `E_VALIDATION`/`E_SYNC_RUNNING` codes); and DOM,
+  focus, dialog-state and call-count facts. None carries a date.
+
+The change (src/components/projects/ExcludedPathsDialog.spec.ts): the
+oracle read `servedRows()` carries `created_at` along (the wire row's
+own field — the same read the window's mount makes, :101-117); the
+regex pair is replaced by the T-481 formatter-answer oracle in its
+component-level member — the mirror-of-the-mapper shape App.spec.ts
+documents (:131-136): each rendered meta must equal the catalog's
+"Added " wrap around the date module's OWN answer for THAT row's wire
+stamp — the loop body is exactly
+
+```ts
+expect(meta).toBe(`Added ${formatDate(served[index]!.created_at)}`)
+```
+
+(spec :164), plus a toHaveLength guard making the loop non-vacuous
+(:162). The "Added "
+prefix stays a literal: the App.spec precedent keeps static catalog
+words as literals and delegates only the date to the formatter. Why
+not the T-481 archived-views.spec.ts literal-pin form? That form
+pins exact strings under an explicit locale+zone, which needs the
+caller to accept `FormatDateOptions` — and the component calls the
+mapper options-less (the production shape), so the explicit locale
+cannot be injected at this level. The mapper's own spec
+(excluded-views.spec.ts) already pins the exact literals under an
+explicit locale+zone one level down. A formatDateTime swap fails the
+oracle too: the mirror inherits formatDate's date-only contract.
+
+Falsification (rule 4), each temp edit → red run → byte-identical
+restore (the post-restore diff re-read: 31 insertions, 10 deletions —
+the task's own shape, no mutation remains):
+
+- M1 (a foreign-locale string pinned in the assert): the oracle's
+  `formatDate` gains `{ locale: 'cs-CZ' }` → vitest exit 1,
+  `expected 'Added Nov 26, 2026' to be 'Added 26. 11. 2026'` — the
+  pin binds the exact rendered string.
+- M2 (the binding shifted off its row):
+  `served[(index + 1) % served.length]` → vitest exit 1,
+  `expected 'Added Nov 26, 2026' to be 'Added Nov 27, 2026'` (received
+  = the rendered stamp, expected = the shifted oracle) — the
+  per-row binding the digit-hunting regexes never had (the fixture
+  serves the three stamps one DAY apart, generator.ts:486).
+- The independence check (no mechanism to set a test locale exists in
+  the project, so the runner environment itself is the mechanism):
+  `LC_ALL=ru_RU.UTF-8 pnpm exec vitest run` on the untouched tree →
+  exit 0, 20/20 — Intl renders «26 нояб. 2026 г.» and the mirror moves
+  with the window, which is the locale-independence the oracle buys.
+  (ru keeps ASCII digits, so the OLD regex pair passed under it too;
+  the review round re-ran the untouched tree under ar_SA — the locale
+  the old form actually redden under — also exit 0, 20/20.)
+
+Checks on the finished tree, gated on the real exit codes: `pnpm lint`
+exit 0; `pnpm format:check` exit 0; `pnpm typecheck` exit 0;
+`pnpm test` exit 0. Diff scope:
+src/components/projects/ExcludedPathsDialog.spec.ts, DECISIONS.md.
+
+Out of scope, unchanged: ExcludedPathsDialog.vue (byte-identical to
+the base), the sibling specs (excluded-views.spec.ts and
+archived-views.spec.ts carry the mapper-level pins; archived-views is
+this task's inlaid oracle sample).
+
+REVIEW ROUND 1 (opencode-go/deepseek-v4.1-flash, APPROVE — 0×P0,
+0×P1, 0×P2, 2×P3; the reviewer re-ran the spec green, the ru AND ar
+locale swaps green, a TZ swap green, re-ran M1/M2 red plus two extra
+mutations of their own — a mapper formatDateTime swap red and a
+missing-stamp-class red — verified every restore byte-identical via
+`git diff --exit-code`, re-counted the 90 expect statements of both
+base and current file, walked every remaining assert against the
+classification, and confirmed the mirror shares the component's Intl
+defaults in one vitest process; report
+`.opencode/reviews/t528-r1.md`). Dispositions, folded into this
+amend:
+
+- P3-1 TAKEN — the M2 transcript above had vitest's message reversed
+  (expected/received swapped); the quote now matches the actual run.
+- P3-2 TAKEN — the line citations were off: the guard is spec :162
+  (not :163) and servedRows() is :101-117 (not :99-116); corrected.
+- The reviewer's note folded in: ru keeps ASCII digits, so ar_SA is
+  the discriminating locale for the old form's fragility; the
+  independence clause above now carries the round's ar_SA green run.
+
+The amend is record-only over the fully checked tree (no executable
+line changed — the D-455 md-mode discipline): `pnpm format:check`
+exit 0 and the pinned spec re-ran green on the amended tree.

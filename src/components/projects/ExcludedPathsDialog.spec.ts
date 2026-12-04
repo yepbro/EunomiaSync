@@ -3,8 +3,12 @@
 // removal over the mocks — WITHOUT the confirmation no command leaves;
 // with it, `exclusion_remove` fires with THAT row's id; after the
 // removal the focus stays inside the window. The row facts are the
-// spec's literals (the path, the human-readable reason badge, the
-// "Added <date>" stamp). The oracles are the spec's literals, the
+// spec's literals (the path, the human-readable reason badge); the
+// "Added <date>" stamp's date half is the date module's OWN answer
+// (the T-481 formatter-answer oracle: formatDate over the same wire
+// input the window formatted — a runner-locale swap moves both sides
+// together, so the pin cannot redden, while a wrong row's date fails
+// it). The other oracles are the spec's literals, the
 // useDialog state, the REAL mock backend world (the happy-path pins
 // drive the real `exclusionsList`/`exclusionRemove` — a spy only
 // records the call, and the mock's store actually moves) and the
@@ -17,6 +21,7 @@ import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/tes
 import ExcludedPathsDialog from './ExcludedPathsDialog.vue'
 import type { AppDialogs } from '../ui/app-dialogs'
 import { useDialog, type Dialog } from '../ui/useDialog'
+import { formatDate } from '../../date'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
 import { mockAppError } from '../../ipc/mock/errors'
@@ -94,12 +99,21 @@ const removeButtonOf = (wrapper: VueWrapper, index: number): HTMLButtonElement =
 const windowElement = (wrapper: VueWrapper): Element => wrapper.find('.excluded-dialog').element
 
 /** The served rows, in the wire's own order — the test's oracle read
- * (the same read the window's mount makes). */
-const servedRows = async (): Promise<{ id: string; path: string; reason: string }[]> =>
+ * (the same read the window's mount makes); `created_at` rides along
+ * as the "Added <date>" stamp's oracle input. */
+const servedRows = async (): Promise<
+  {
+    id: string
+    path: string
+    reason: string
+    created_at: string
+  }[]
+> =>
   (await ipc.commands.exclusionsList()).map((row) => ({
     id: row.id,
     path: row.path,
     reason: row.reason,
+    created_at: row.created_at,
   }))
 
 /** The open confirmation dialog (the window's h2 reads "Excluded
@@ -134,13 +148,20 @@ describe('ExcludedPathsDialog row facts (PRJ-013…018: path, reason badge, date
     const badges = wrapper.findAll('.ex-reason').map((node) => node.text())
     expect(badges).toEqual(['Removed by archiving', 'Removed by archiving', 'Added manually'])
 
-    // The "Added <date>" stamp: the calendar day of created_at (the
-    // exact rendering is the date module's own suite and the mapper's
-    // pinned literals; here the stamp must carry the wrap and a date).
+    // The "Added <date>" stamp: the catalog's static "Added " wrap
+    // (the app's one i18n instance is pinned to 'en' — locale-
+    // independent by construction) around the date module's OWN answer
+    // for the same wire input (the T-481 formatter-answer oracle,
+    // App.spec.ts's mirror-of-the-mapper shape): production formats
+    // created_at under the system locale/zone, so a pinned literal or
+    // the replaced ASCII regexes would redden under a runner-locale
+    // swap — the mirror cannot, and the exact equality binds the date
+    // to ITS row (a shifted or shared stamp fails, which the digit-
+    // hunting regexes could not see).
     const metas = wrapper.findAll('.ar-meta').map((node) => node.text())
-    for (const meta of metas) {
-      expect(meta).toMatch(/^Added \w/)
-      expect(meta).toMatch(/\d/)
+    expect(metas).toHaveLength(served.length)
+    for (const [index, meta] of metas.entries()) {
+      expect(meta).toBe(`Added ${formatDate(served[index]!.created_at)}`)
     }
 
     // The Remove button repeats the path for screen readers (the
