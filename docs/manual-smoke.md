@@ -465,7 +465,11 @@ real About flow and platform installer. The About update card is live
 since T-211 (D-319): the check button, the startup-verdict at-rest state,
 the confirm-gated install button (resting while a sync holds the flag)
 and the §10 error region render in About — the smoke below drives the
-real plugin through them.
+real plugin through them. REL-004's collapsible dependency-licenses
+list (UPD-005; the generated resource since T-235/D-481) is the last
+step's subject: its tab-and-arrows gesture is T-405's
+keyboard-scrollable container (WCAG 2.1.1 / the axe
+scrollable-region-focusable rule — D-356).
 
 **Prepare.** A throwaway data directory and a test-only release build
 on each claimed desktop OS. Its configured updater endpoint points to
@@ -513,6 +517,11 @@ previous installed build available for the restore step.
    the settings-off line, the result card or the §10 error region)
    without a new GET — compare the fixture's GET count before and after
    opening About. Repeat with the setting disabled.
+8. With About open, expand the licenses list (closed at rest) and press
+   Tab until the list itself takes the focus ring (the ring hugs the
+   list's inside edge), then press the arrow keys: the list's rows
+   scroll (T-405's keyboard-scrollable container, D-356 — the
+   tabindex="0" DOM half is pinned by the component battery).
 
 **Pass when.** Declining starts no artifact GET and reports no install.
 During the sync the install button stays disabled and no manifest or
