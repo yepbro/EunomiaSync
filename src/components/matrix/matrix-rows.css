@@ -11,7 +11,11 @@
  * neither; the spec wins) as the shrinkable .row-facts line that
  * clips inside the pinned strip. T-198 adds the rows' drag
  * affordances (the grab cursor on the served rows' name cells and the
- * sortablejs drag classes — D-398 reading 2). Rendered by
+ * sortablejs drag classes — D-398 reading 2). SINCE T-557/D-487 the
+ * chips render as the facts strip's clip-window (grid-metrics
+ * chipWindow — the strip's overflow clip is the boundary of record;
+ * the served labels fact stays the full assignment set), one DOM node
+ * per chip. Rendered by
  * MatrixHeadingRow.vue / MatrixInstructionRow.vue; the drag mechanics
  * live in row-drag.ts.
  */
@@ -144,11 +148,17 @@
   flex: none;
 }
 
-/* One project chip: the colored dot (the DB-040 member through
+/* One project chip (T-171, LIB-001): since T-557/D-487 ONE DOM node
+   — the colored dot is the ::before (the DB-040 member through
    --proj-<member>, set inline by the guarded dotStyle; a miss leaves
-   --c unset and this fallback renders the muted gray — the
-   .proj-color idiom), the 1–6 char short label (DB-042) and the
-   visually-hidden project name. */
+   --c unset and the ::before fallback renders the muted gray — the
+   .proj-color idiom), the visible text is the 1–6 char short label
+   (DB-042), and the project NAME is the chip's aria-label (it
+   overrides the visible text for the accessible name exactly as the
+   old aria-hidden pair did). A pseudo-element is not a DOM node —
+   the §12.2 counter's own scope. overflow/nowrap clip a label that
+   violates the DB-042 bound (a wire-contract bug renders degraded,
+   never bleeding — the strip's own clip contains it). */
 .proj-chip {
   display: inline-flex;
   align-items: center;
@@ -161,20 +171,17 @@
   padding: 2px 6px 2px 4px;
   flex: none;
   cursor: help;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
-.proj-chip-dot {
+.proj-chip::before {
+  content: '';
   inline-size: 8px;
   block-size: 8px;
   border-radius: 999px;
   background: var(--c, var(--ink-muted));
   flex: none;
-}
-
-.proj-chip-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .edit-btn {

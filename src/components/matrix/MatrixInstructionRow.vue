@@ -85,6 +85,7 @@ import { projectToken } from '../../stores/matrix/ui'
 import { isProjectColor } from '../../lib/project-colors'
 import { fireAndForget } from '../../lib/fire-and-forget'
 import { formatDateTime, formatDayMonth } from '../../date'
+import { chipWindow as stripWindow } from './grid-metrics'
 import type { MatrixInstructionTree } from './tree'
 
 /** One visible project column as the grid hands it to the row. */
@@ -218,6 +219,18 @@ const changed = computed(() => {
 const hasFacts = computed(
   () => created.value !== null || changed.value !== null || props.row.labels !== undefined,
 )
+
+/**
+ * The chips' clip-window (T-557, D-487): the facts strip is a
+ * non-scrollable clip (`overflow: hidden`, no wrap), so its visible
+ * chips are exactly a PREFIX of the served order — the renderer
+ * windows the served labels to that prefix and the strip's own clip
+ * stays the boundary of record. The MODEL keeps the full served set:
+ * `props.row.labels` passes the mapping verbatim and is never
+ * truncated here (the owner ruling — full assignment delivery, no
+ * cap, no counter); the window drops only what the strip already hid.
+ */
+const chips = computed(() => (props.row.labels === undefined ? [] : stripWindow(props.row.labels)))
 
 /**
  * The chip dot's inline style: the DB-040 member resolved through the
@@ -678,9 +691,11 @@ onBeforeUnmount(() => {
            deterministic oracle); the visible compact form is
            aria-hidden shorthand — the full string lives in the title
            and the visually-hidden label alike (the parity pattern).
-           A chip's sr text is the project NAME — the same string its
-           tooltip carries; the dot and the short visible label are
-           decorative (aria-hidden), the color never the only signal. -->
+           A chip's accessible name is the project NAME (aria-label on
+           the role=img chip — T-557's one-node shape) — the same
+           string its tooltip carries; the dot (::before) and the short
+           visible label are presentational, the color never the only
+           signal. -->
       <span v-if="hasFacts" class="row-facts">
         <time
           v-if="created !== null"
@@ -700,17 +715,29 @@ onBeforeUnmount(() => {
           <span class="visually-hidden">{{ changed.full }}</span>
           <span aria-hidden="true">{{ changed.compact }}</span>
         </time>
+        <!-- The project chips (T-171, LIB-001), virtualized since
+             T-557/D-487: the clip-window prefix of the served labels
+             (grid-metrics chipWindow — the strip's own overflow clip
+             is the boundary of record; the served labels fact stays
+             the full assignment set). ONE node per chip: the colored
+             dot is the css ::before (the --proj-<member> var rides
+             the chip span), the accessible name is the project NAME
+             (role="img" — the badge pattern; it overrides the short
+             visible label for AT exactly as the old aria-hidden pair
+             did), the title carries the same string. No counter, no
+             "+N" marker exists — the ruling forbids one; the window's
+             honesty is pinned by the MatrixTreeRows battery. -->
         <span v-if="row.labels !== undefined" class="row-labels">
           <span
-            v-for="label in row.labels"
+            v-for="label in chips"
             :key="label.projectId"
             class="proj-chip"
+            role="img"
             :title="label.name"
+            :aria-label="label.name"
+            :style="dotStyle(label.color)"
+            >{{ label.label }}</span
           >
-            <span class="proj-chip-dot" aria-hidden="true" :style="dotStyle(label.color)"></span>
-            <span class="proj-chip-label" aria-hidden="true">{{ label.label }}</span>
-            <span class="visually-hidden">{{ label.name }}</span>
-          </span>
         </span>
       </span>
     </span>

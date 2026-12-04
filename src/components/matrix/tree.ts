@@ -216,12 +216,18 @@ export type MatrixInstructionTree = {
    *  on this instruction — the served labels verbatim (backend-derived,
    *  in the projects' own sort_order; never recomputed here, the
    *  D-305 reading-2 posture). Absent on the seed rows: no chips.
-   *  The AC ("labels match the assignments") pins the rendered set
-   *  against the assignment matrix — see MatrixTreeRows.spec.ts. The
-   *  mapping passes the store's `ProjectLabel` rows structurally (the
-   *  extra `variantId`/`mode` fields stay on — the chip names the
-   *  project; the label's variant/mode facts ride along for the
-   *  entry-point family, the T-359/D-384 projectId obligation). */
+   *  SINCE T-557/D-487 the fact stays the FULL assignment set — the
+   *  owner ruling takes full delivery, no cap, no counter — while the
+   *  DOM renders the facts strip's clip-window over it (grid-metrics
+   *  chipWindow, a rendering fact of MatrixInstructionRow): the AC
+   *  ("labels match the assignments") pins THIS MODEL set against the
+   *  assignment matrix, and the rendered pins state the window truth
+   *  (the rendered chips are exactly the served-order prefix, no
+   *  counter exists) — see MatrixTreeRows.spec.ts. The mapping passes
+   *  the store's `ProjectLabel` rows structurally (the extra
+   *  `variantId`/`mode` fields stay on — the chip names the project;
+   *  the label's variant/mode facts ride along for the entry-point
+   *  family, the T-359/D-384 projectId obligation). */
   readonly labels?: readonly MatrixProjectChip[]
 }
 

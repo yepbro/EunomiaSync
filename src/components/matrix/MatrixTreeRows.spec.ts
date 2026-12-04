@@ -29,17 +29,28 @@
 //      P2-1's information parity), the glyph aria-hidden (D-305
 //      reading 5), the color the theme's contrast-pinned --warning
 //      token (pinned by source).
-//   4. THE INSTRUCTION ROW'S OWN FACTS (T-171, LIB-001/008, D-307):
-//      the card's AC — the project chips match the assignments (the
-//      expected set derived from the rowAssignments fixture, the
-//      projects whose cell is not `none` — never echoed from the
-//      labels the row carries), each chip with its palette color, the
-//      dates rendering through the `<time datetime>` attribute (the
-//      exact served ISO — the deterministic oracle; the full
-//      UI-020 string rides the tooltip and the sr label alike, the
-//      parity pattern), the served count fact winning over the seed's
-//      variants.length, and the whole facts group absent on the seed
-//      rows (byte-compatible demo — D-307 reading 1).
+//   4. THE INSTRUCTION ROW'S OWN FACTS (T-171, LIB-001/008, D-307,
+//      virtualized since T-557/D-487): the card's AC — the row's
+//      labels MODEL matches the assignments (the expected set derived
+//      from the rowAssignments fixture, the projects whose cell is
+//      not `none` — never echoed from the labels the row carries),
+//      each chip with its palette color, the dates rendering through
+//      the `<time datetime>` attribute (the exact served ISO — the
+//      deterministic oracle; the full UI-020 string rides the tooltip
+//      and the sr label alike, the parity pattern), the served count
+//      fact winning over the seed's variants.length, and the whole
+//      facts group absent on the seed rows (byte-compatible demo —
+//      D-307 reading 1). SINCE T-557 the chips DOM-render the facts
+//      strip's clip-window over the served labels (the owner ruling:
+//      full delivery, no cap, no counter): the rendered set is
+//      exactly the served-order prefix inside the window (identity —
+//      not a count), the model stays full, and no overflow marker
+//      exists; the window arithmetic itself is pinned against
+//      hand-computed vectors in this file's clip-window describe plus
+//      the chip-css source pin in MatrixGrid.spec.ts, and the
+//      model-level AC (the served labels equal the assignment set)
+//      stays pinned mock-side (commands.spec.ts's project_labels
+//      battery).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, TeleportStub } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -66,6 +77,7 @@ import { matrixUiKey, useMatrixUi } from '../../stores/matrix/ui'
 import { useFloatingLayer } from './floating'
 import type { Assignment, AssignmentMatrix, LibraryRow } from '../../stores/library/types'
 import type { Project } from '../../stores/projects/types'
+import { chipWindow, chipWidth, CHIP_STRIP_W } from './grid-metrics'
 import type { MatrixHeadingTree, MatrixInstructionTree, MatrixProjectChip } from './tree'
 
 // ---------------------------------------------------------------------------
@@ -501,52 +513,66 @@ const instructionWithFacts = (): MatrixInstructionTree => ({
   labels: AC_LABELS,
 })
 
-describe('MatrixTreeRows: the project chips match the assignments (LIB-001 AC, T-171)', () => {
-  it('the chips are exactly the assigned projects — no more, no fewer, served order, full names', () => {
+describe("MatrixTreeRows: the row's labels match the assignments — the DOM renders the strip's window (LIB-001 AC, T-171, T-557)", () => {
+  it('the model matches the assignments — and the window renders exactly that set on an unsaturated strip: no more, no fewer, served order, full names', () => {
     const wrapper = mountInstruction(instructionWithFacts(), 4, AC_ASSIGNMENTS)
     const chips = wrapper.findAll('.proj-chip')
     // THE ORACLE derives from the ASSIGNMENTS (the projects whose cell
     // is not `none`) — never from the labels the row carries (the
     // rule-4 independence: echo the labels and the assertion proves
     // nothing). The fixture documents one consistent read, so the two
-    // agree; the rendering must too.
+    // agree; the rendering must too. The three chips fit the strip's
+    // window by a wide margin (3 × ~31 px against the 183 px ceiling —
+    // the T-557 arithmetic), so the rendered set here IS the model
+    // set: the AC's no-more-no-fewer claim stays checkable in the DOM
+    // on every honest (unsaturated) strip.
     const assigned = Object.entries(AC_ASSIGNMENTS)
       .filter(([, cell]) => cell.state !== 'none')
       .map(([name]) => name)
-    const rendered = chips.map((c) => c.get('.visually-hidden').text())
+    const rendered = chips.map((c) => c.attributes('aria-label'))
     expect(rendered).toEqual(assigned)
     // And each rendered chip resolves its own palette member through
     // the D-258 tokens (the round-1 P3-5: the AC comment claims the
     // colors — the mount asserts them; written out, not the fixture
-    // echoed).
-    const dots = wrapper.findAll('.proj-chip-dot')
+    // echoed). SINCE T-557 the --proj var rides the chip span (the
+    // dot is the css ::before — not a DOM node).
+    const dots = wrapper.findAll('.proj-chip')
     expect(dots).toHaveLength(3)
     expect(dots[0].attributes('style')).toMatch(/--c:\s*var\(--proj-red\)/)
     expect(dots[1].attributes('style')).toMatch(/--c:\s*var\(--proj-blue\)/)
     expect(dots[2].attributes('style')).toMatch(/--c:\s*var\(--proj-amber\)/)
   })
 
-  it('each chip shows the short label, the full name in the tooltip and the sr text alike (the parity pattern)', () => {
+  it('each chip shows the short label, the full name in the tooltip and as its accessible name alike (the parity pattern)', () => {
     const wrapper = mountInstruction(instructionWithFacts(), 4, AC_ASSIGNMENTS)
     const chips = wrapper.findAll('.proj-chip')
     expect(chips).toHaveLength(3)
     // The visible short labels (DB-042) and the full names behind them,
     // paired by position — written out, not the fixture echoed (the
-    // round-1 P2-2 oracle-table discipline).
-    expect(chips[0].get('.proj-chip-label').text()).toBe('EUNO')
-    expect(chips[1].get('.proj-chip-label').text()).toBe('YPS')
-    expect(chips[2].get('.proj-chip-label').text()).toBe('QTM')
-    expect(chips[0].get('.visually-hidden').text()).toBe('p0')
-    expect(chips[1].get('.visually-hidden').text()).toBe('p1')
-    expect(chips[2].get('.visually-hidden').text()).toBe('p2')
-    // The tooltip carries the SAME string the sr text does (a title
-    // alone is mouse-only — the D-305 round-1 P2-1 pattern).
+    // round-1 P2-2 oracle-table discipline). The full name is the
+    // chip's aria-label (T-557: one node per chip — it overrides the
+    // visible text for the accessible name, the same override the old
+    // aria-hidden sr pair performed).
+    expect(chips[0].text()).toBe('EUNO')
+    expect(chips[1].text()).toBe('YPS')
+    expect(chips[2].text()).toBe('QTM')
+    // The NAME-exposing role: a generic span would not expose the
+    // aria-label as an accessible name — role="img" is what makes the
+    // chip a named leaf (P3, round 2). Pinned alongside the string.
+    expect(chips[0].attributes('role')).toBe('img')
+    expect(chips[1].attributes('role')).toBe('img')
+    expect(chips[2].attributes('role')).toBe('img')
+    expect(chips[0].attributes('aria-label')).toBe('p0')
+    expect(chips[1].attributes('aria-label')).toBe('p1')
+    expect(chips[2].attributes('aria-label')).toBe('p2')
+    // The tooltip carries the SAME string the accessible name does (a
+    // title alone is mouse-only — the D-305 round-1 P2-1 pattern).
     expect(chips[0].attributes('title')).toBe('p0')
     expect(chips[1].attributes('title')).toBe('p1')
     expect(chips[2].attributes('title')).toBe('p2')
   })
 
-  it('the dot resolves the palette member through the guarded --proj token; an unknown member falls back silently', () => {
+  it('the dot resolves the palette member through the guarded --proj token on the chip; an unknown member falls back silently', () => {
     const wrapper = mountInstruction(
       {
         ...instructionWithFacts(),
@@ -555,14 +581,18 @@ describe('MatrixTreeRows: the project chips match the assignments (LIB-001 AC, T
       2,
       { p0: { state: 'main', dirty: false }, p1: { state: 'none', dirty: false } },
     )
-    const dots = wrapper.findAll('.proj-chip-dot')
-    expect(dots).toHaveLength(2)
-    // A DB-040 member → the token reference (the css resolves it
-    // theme-adaptively; the inline style carries the var, not a hex).
-    expect(dots[0].attributes('style')).toMatch(/--c:\s*var\(--proj-red\)/)
-    // A miss → NO --c at all: the css rule's own fallback
+    const chips = wrapper.findAll('.proj-chip')
+    expect(chips).toHaveLength(2)
+    // A DB-040 member → the token reference on the chip's inline
+    // style (the ::before css resolves it theme-adaptively; the
+    // inline style carries the var, not a hex).
+    expect(chips[0].attributes('style')).toMatch(/--c:\s*var\(--proj-red\)/)
+    // A miss → NO --c at all: the ::before rule's own fallback
     // (var(--c, var(--ink-muted))) renders the muted gray.
-    expect(dots[1].attributes('style') ?? '').not.toMatch(/--c/)
+    expect(chips[1].attributes('style') ?? '').not.toMatch(/--c/)
+    // The dot itself is the pseudo-element — no dot element exists
+    // (the T-557 one-node shape; pinned by source in MatrixGrid.spec).
+    expect(wrapper.findAll('.proj-chip-dot')).toHaveLength(0)
   })
 
   it('a row with no labels fact renders no chips (the seed posture)', () => {
@@ -571,25 +601,148 @@ describe('MatrixTreeRows: the project chips match the assignments (LIB-001 AC, T
     expect(wrapper.findAll('.proj-chip')).toHaveLength(0)
   })
 
-  it('a dense served row renders EVERY served chip — no silent client-side cap (the rule-6 volume arm)', () => {
-    // The rule-6 large-input arm (the round-1 P2-3): the wire serves
-    // one label per assignment with no cap, and the rendering is
-    // fact-faithful — a chip dropped client-side would break the AC's
-    // exact match on a densely assigned row. 100 labels render 100
-    // chips, first and last included; the volume POLICY (what happens
-    // when the served labels exceed the pinned strip) is the adoption
-    // card's recorded seam (D-307 reading 7) — when an owner rules a
-    // cap with the honest "+N" indicator (the D-302 truncation-notice
-    // precedent), this pin changes with it, knowingly.
+  it("a dense served row renders the strip's window — the served-order PREFIX, the model full, no counter (the ruled volume arm, T-557/D-487)", () => {
+    // The ruled volume arm (the owner ruling on D-307 reading 7's
+    // recorded seam): the wire still serves one label per assignment
+    // with no cap, and the MODEL keeps every one of them — but the
+    // DOM renders the facts strip's clip-window, which drops only
+    // what the strip's own overflow clip already hid. 100 labels of
+    // 2-char short labels ('00'…'99'): chipWidth = 4+6 padding + 2
+    // border + 3 gap + 8 dot + 2×2.5 chars = 28 px (the css-literal
+    // arithmetic the source pin holds to matrix-rows.css), left edges
+    // 0, 28, …, 168 all inside the 183 px ceiling, the 8th at 196
+    // outside — a hand-derived window of SEVEN, independent of
+    // the implementation's own constant.
     const labels = Array.from({ length: 100 }, (_, i) =>
       chip(`proj-${i}`, `project ${i}`, String(i).padStart(2, '0'), 'red'),
     )
     const dense = mountInstruction({ ...instructionAt(2), labels }, 0)
     const chips = dense.findAll('.proj-chip')
-    expect(chips).toHaveLength(100)
-    expect(chips[0].get('.visually-hidden').text()).toBe('project 0')
-    expect(chips[99].get('.visually-hidden').text()).toBe('project 99')
-    expect(chips[99].get('.proj-chip-label').text()).toBe('99')
+    expect(chips).toHaveLength(7)
+    // PREFIX IDENTITY — the discriminator: the rendered seven are
+    // exactly the served order's first seven (names AND short labels
+    // paired), so a wholesale window swap (a suffix, an every-Nth, a
+    // reorder) reddens here.
+    expect(chips.map((c) => c.attributes('aria-label'))).toEqual(
+      Array.from({ length: 7 }, (_, i) => `project ${i}`),
+    )
+    expect(chips.map((c) => c.text())).toEqual(
+      Array.from({ length: 7 }, (_, i) => String(i).padStart(2, '0')),
+    )
+    // THE MODEL IS FULL: the row's own labels fact carries all 100 —
+    // the window truncates only the render, never the served fact
+    // (the ruling's "full delivery" half). This pin proves the
+    // component does not mutate its prop; the model-level AC itself
+    // (the served labels equal the assignment set) is pinned
+    // mock-side, in commands.spec.ts's project_labels battery.
+    const rowModel = (dense.props() as { row: MatrixInstructionTree }).row
+    expect(rowModel.labels).toHaveLength(100)
+    // NO COUNTER, NO OVERFLOW MARKER (the ruling): the facts group's
+    // children are EXACTLY the labels strip — a "+N" span placed as a
+    // sibling of the chips (the natural spot for the rejected marker)
+    // or any other extra node reddens here — and no +N text exists
+    // anywhere in the facts. The dense fixture carries no dates, so
+    // the facts' whole text is the chips' own text.
+    const factsChildren = Array.from(dense.get('.row-facts').element.children) as HTMLElement[]
+    expect(factsChildren.map((c) => c.className)).toEqual(['row-labels'])
+    expect(dense.get('.row-facts').text()).not.toMatch(/\+\d/)
+    expect(dense.findAll('[data-overflow], .proj-chip-more, .row-labels-more')).toHaveLength(0)
+  })
+
+  it('the window breathes with the label widths — wider chips, smaller window (the L-distribution pin)', () => {
+    // The served L world (rows 0–199 carry every project's label)
+    // with 1-char short labels: chipWidth = 23 + 2.5 = 25.5 px, left
+    // edges 0…178.5 inside the 183 px ceiling, the 9th at 204 outside
+    // — a hand-derived window of EIGHT where the 2-char rows above
+    // render seven. A window that ignored the widths (a fixed-count
+    // slice) would render the same number for both — this pin
+    // discriminates it. The one-node-per-chip shape holds: the strip's
+    // DOM is exactly the window's chips and nothing else.
+    const labels = Array.from({ length: 480 }, (_, i) =>
+      chip(`proj-${i}`, `project ${i}`, String(i % 10), 'red'),
+    )
+    const dense = mountInstruction({ ...instructionAt(2), labels }, 0)
+    const chips = dense.findAll('.proj-chip')
+    expect(chips).toHaveLength(8)
+    expect(chips.map((c) => c.attributes('aria-label'))).toEqual(
+      Array.from({ length: 8 }, (_, i) => `project ${i}`),
+    )
+    // The model stays the full L-shaped set.
+    const rowModel = (dense.props() as { row: MatrixInstructionTree }).row
+    expect(rowModel.labels).toHaveLength(480)
+    // One DOM node per chip: the strip's descendants are the eight
+    // chips themselves (the ::before dot and the aria name cost no
+    // node — the §12.2 counter's scope).
+    expect(dense.findAll('.row-labels *')).toHaveLength(8)
+  })
+
+  it('a chip whose left edge sits inside the ceiling renders even when its right edge clips (the partial-visibility arm)', () => {
+    // 16-char labels: chipWidth = 23 + 40 = 63 px. Left edges 0, 63
+    // and 126 are inside the 183 px ceiling — the THIRD chip spans
+    // 126…189 and its right half clips, yet its left half is visible
+    // and it MUST render (a chip starting inside the strip is at
+    // least partly visible; omitting it would hide a half-shown
+    // chip). The fourth chip's left edge (189) is outside — dropped.
+    const labels = Array.from({ length: 4 }, (_, i) =>
+      chip(`proj-${i}`, `project ${i}`, 'x'.repeat(16), 'red'),
+    )
+    const dense = mountInstruction({ ...instructionAt(2), labels }, 0)
+    const chips = dense.findAll('.proj-chip')
+    expect(chips).toHaveLength(3)
+    expect(chips[2].attributes('aria-label')).toBe('project 2')
+  })
+
+  it('the mounted row carries exactly the four 24 px action buttons the ceiling subtracts (the DOM pin)', () => {
+    // CHIP_STRIP_W's derivation (grid-metrics.ts) subtracts four 24 px
+    // buttons from the name cell — a css or template change that
+    // removes or adds one silently shrinks or widens the real strip
+    // against the ceiling. The rule-level inputs are source-pinned in
+    // MatrixGrid.spec; THIS pin holds the mounted DOM to the same
+    // count.
+    const wrapper = mountInstruction(instructionAt(2), 2)
+    const buttons = wrapper.findAll('.name-wrap button')
+    expect(buttons.map((b) => b.classes())).toEqual([
+      ['edit-btn'],
+      ['hide-btn'],
+      ['move-btn', 'move-btn--up'],
+      ['move-btn', 'move-btn--down'],
+    ])
+  })
+})
+
+describe('MatrixTreeRows: the clip-window arithmetic (T-557, D-487 — the chipWindow vectors)', () => {
+  // The pure function against HAND-COMPUTED vectors (the rule-4
+  // external oracle — never the implementation's own constants
+  // echoed): chipWidth = 10 padding + 2 border + 3 gap + 8 dot +
+  // 2.5·len chars (the strict per-char floor the omission guarantee
+  // rests on), CHIP_STRIP_W = 300 − 20 − 1 − 96 = 183 (NAME_W less
+  // the cell's inline padding/border less the four 24 px buttons).
+  it('chipWidth computes the hand arithmetic at the DB-042 bounds', () => {
+    expect(chipWidth('0')).toBe(25.5) // 23 chrome + 2.5·1
+    expect(chipWidth('00')).toBe(28) // 23 chrome + 2.5·2
+    expect(chipWidth('EUNOMI')).toBe(38) // 23 chrome + 2.5·6 — the widest honest label
+    expect(chipWidth('')).toBe(23) // the chrome alone
+  })
+  it('chipWindow keeps the maximal in-ceiling prefix — the boundary chip included, the first outside dropped', () => {
+    // Widths of 63 px each ('x'×16): left edges 0, 63, 126 — three
+    // inside the 183 ceiling, the fourth at 189 outside. The THIRD
+    // chip spans 126…189 and its right half clips, yet it renders: a
+    // chip whose LEFT edge is inside is at least partly visible.
+    const wide = ['x'.repeat(16), 'x'.repeat(16), 'x'.repeat(16)].map((label, i) => ({
+      label,
+      projectId: `p${i}`,
+    }))
+    expect(chipWindow(wide).map((c) => c.projectId)).toEqual(['p0', 'p1', 'p2'])
+    // A saturated 28 px-chip strip (2-char labels): left edges
+    // 0, 28, …, 168 inside, 196 outside — exactly seven of the ten.
+    const exact = Array.from({ length: 10 }, (_, i) => ({ label: '00', projectId: `p${i}` }))
+    expect(chipWindow(exact)).toHaveLength(7)
+    // An empty fact and a degenerate width are the honest empty
+    // window; a single chip always renders.
+    expect(chipWindow([])).toEqual([])
+    expect(chipWindow(exact, 0)).toEqual([])
+    expect(chipWindow(exact, 1)).toHaveLength(1)
+    expect(chipWindow(exact, CHIP_STRIP_W)).toHaveLength(7)
   })
 })
 
@@ -723,7 +876,10 @@ describe('MatrixTreeRows: the facts layout and the grid flow (T-171)', () => {
     expect(css).toMatch(
       /\.row-facts \{[^}]*flex: 0 1 auto;[^}]*min-inline-size: 0;[^}]*overflow: hidden;[^}]*white-space: nowrap;/,
     )
-    expect(css).toMatch(/\.proj-chip-dot \{[^}]*background: var\(--c, var\(--ink-muted\)\);/)
+    // The T-557 one-node chip: the muted fallback dot lives on the
+    // ::before pseudo-element (not a DOM node — the §12.2 counter's
+    // own scope).
+    expect(css).toMatch(/\.proj-chip::before \{[^}]*background: var\(--c, var\(--ink-muted\)\);/)
   })
 
   it('a served-shaped row flows through the frozen grid with its facts intact', async () => {
@@ -745,7 +901,7 @@ describe('MatrixTreeRows: the facts layout and the grid flow (T-171)', () => {
     const gridRow = wrapper.get('.grid-body .row-instruction')
     const chips = gridRow.findAll('.proj-chip')
     expect(chips).toHaveLength(3)
-    expect(chips.map((c) => c.get('.visually-hidden').text())).toEqual(['p0', 'p1', 'p2'])
+    expect(chips.map((c) => c.attributes('aria-label'))).toEqual(['p0', 'p1', 'p2'])
     const times = gridRow.findAll('.fact-date')
     expect(times.map((t) => t.attributes('datetime'))).toEqual([
       '2026-11-12T14:03:22.123Z',

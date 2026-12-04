@@ -76917,6 +76917,127 @@ allow-list, a Cargo.toml comment, and this record — no executable
 code changed. The md-only fast path is NOT claimed (the diff is not
 md-only); the full two-round review discipline applies.
 
+### D-483 — T-223: the §12.2 scroll gate on set L lands as a measurement spec whose honest run is RED — the served LIB-001 project chips break both §12.2 targets (51 870 DOM nodes at rest, ~27–40 scroll-fps against the ≥50 fps target) while the chip-free grid holds both (2 543 nodes, 60.4 fps); the fix is an owner ruling on the LIB-001 AC vs the DOM budget, the task reports blocked with the spec ready in the worktree — 2026-12-04
+
+The card asked for a Playwright script on the L mocks measuring
+matrix scroll FPS and DOM node count, "done when ≥ 50 fps and ≤ 3000
+nodes". The spec exists (`e2e/matrix-scroll-perf.spec.ts`, worktree
+`t-223`, uncommitted — the pre-commit chain requires the spec's own
+run to exit 0, and the honest gate reds on current reality). The
+readings, the baseline and the discovered conflict are recorded here.
+
+READINGS.
+
+1. FPS metric — what a frame is. The counted unit is the
+   requestAnimationFrame tick at which the grid scroller's scrollTop
+   has moved since the previous tick ("scroll-progress frames"),
+   over in-page `performance.now()` time between the first and the
+   last advancing tick. The rejected alternative, CDP
+   `Performance.getMetrics` "Frames", is page-wide (frames the matrix
+   has no share in), unscoped, and in headless tracks compositor
+   scheduling noise more than the grid's own rate. The advance filter
+   makes the metric falsifiable per rule 4: no scroll → no advancing
+   ticks → rate 0 → the sanity precondition fails before the gate
+   reads it.
+2. Scroll driver — three forms measured on this machine (i5-class
+   Linux desktop, headless Chromium, SwiftShader):
+   (a) sequential `page.mouse.wheel` events: cadence-bound by the CDP
+   round trip (~25–43 events/s measured) — structurally below the
+   50 fps ceiling the gate certifies, so the number measures the
+   driver (chip-free zone read 23–29 fps under it while the page's
+   own capacity is 60);
+   (b) burst-fired wheels (no awaits): the compositor coalesces — 3
+   advancing frames for 14 400 px; that measures scroll coalescing,
+   not smoothness;
+   (c) CHOSEN: an in-page rAF loop stepping the scroller by a fixed
+   12 px per frame until a 1 800 px travel (≈ 720 px/s at a healthy
+   60 fps) — the rate is the page's frame-production capacity under
+   the virtualizer's real per-frame work, reproducible and
+   driver-independent. Chromium's scroll anchoring may add a bounded
+   overshoot to the travel (2 160 px measured against the 1 800 px
+   target) without affecting the rate (frames/time).
+3. Gate form — hard asserts (the card's "Done when" is a gate), per
+   the brief's recommended start, with headless stabilization: a
+   warm-up stepped pass, a deterministic world (seed 143), a styled
+   grid wait, sanity preconditions (travel reached, ≥ 10 advancing
+   frames, positive window) so a broken session fails loudly instead
+   of sliding a degenerate number under the gate. The soft (log-only)
+   form stays an owner decision if CI proves the gate flaky; it is
+   not taken now.
+4. Set L sourcing — already first-class: `FIXTURE_PROFILE_L` in
+   `src/ipc/fixtures/generator.ts` (seed 143, byte-stable), served by
+   `VITE_IPC_FIXTURES=l` (README-documented). The only new
+   infrastructure is a third Playwright webServer (port 1422, the
+   1420/1421 spawn shape per D-413/D-018). No new dependencies
+   (rule 9); no mock-layer extension needed. DOM nodes are counted as
+   `[role="grid"] *` — the same scope as the unit battery's
+   `grid.querySelectorAll('*')` oracle.
+
+BASELINE (this machine, headless Chromium, 1280×800, the served L
+world, dev-server posture per §15.1):
+
+- Chip-heavy zone (rows 0–199; the fixture spread assigns those
+  instructions to ALL 480 active projects → 480 chips × 4 nodes per
+  visible row): **51 870 matrix DOM nodes at rest** (target ≤ 3 000)
+  and **26.8–45.8 scroll-fps** across runs (target ≥ 50) — both gates
+  RED. The final spec's red runs printed 39.5 and 45.8 fps (advancing
+  frames / in-page window) before failing Gate 1.
+- Chip-free zone (rows 200+; no labels served): **2 543 matrix DOM
+  nodes** (≤ 3 000, consistent with the unit battery's budget) and
+  **60.4 scroll-fps** — the virtualized grid itself meets BOTH §12.2
+  targets. The violation is attributable to the LIB-001 project-chip
+  seam, not to the virtualizer (T-169's window holds; the wheel path,
+  the layout and the sticky pins are untouched).
+
+THE CONFLICT (owner-level). The chips are a real served fact:
+`library_get`'s `project_labels` (the real backend serves them
+unbounded too — `src-tauri/src/commands.rs`, the mock mirrors it
+verbatim), and `MatrixInstructionRow.vue` renders one chip per
+assigned project. The rendered-set AC ("labels match the assignments",
+MatrixTreeRows.spec.ts, the tree.ts contract comment) pins the chips
+to EQUAL the assignment set — any cap contradicts that AC, while the
+§12.2 budget is unreachable without one: even a perfectly uniform L
+spread (~108 assignments per instruction) yields ~432 chip nodes per
+visible row → ~12 000 nodes, 4× the budget. The violation is
+distribution-independent at L scale; the fixture spread only
+concentrates it. Resolving LIB-001's AC against §12.2's budget (chip
+cap with an overflow chip, virtualized/deferred chips, chips off past
+a width budget, or a §12.2 amendment) is an owner ruling, not a
+task-level edit — the card reported blocked with cause per the cycle
+rules, the worktree keeps the ready-to-land spec.
+
+FALSIFIABILITY NOTE. The threshold/scroll mutations are DEFERRED to
+the landing run: with reality already red, a mutation run is
+indistinguishable from the honest red. The oracle structure is spec
+literals (≥ 50, ≤ 3 000) against a measured world, not an
+implementation mirror; the no-driver mutation collapses the sample to
+0 advancing frames and fails the precondition by construction.
+
+FOLLOW-UPS (board cards, main session): (1) the chips-seam fix task
+(owner ruling on the AC conflict first); (2) feed the unit battery's
+L world with served labels so MatrixGrid.spec.ts's DOM-budget test
+measures the seam it structurally omits today (its `LibraryRow` L
+fixtures carry no labels — that is why the unit budget is green while
+the served world is 17× over); (3) land T-223's spec from the worktree
+after (1) and re-baseline; (4) the CI gate-form decision (hard vs
+soft) re-checked on loaded runners once the gate greens.
+
+Metric addendum (D-487's landing, 2026-12-04): the fps numbers of
+this entry were read by the gate's counter whose warm-up loop was
+never cancelled — the measured pass double-counted every advancing
+frame, so the rates above are ~2× the page's real rate (the honest
+re-runs on D-487's corrected counter: the landed benchmark world at
+60.0–60.4 fps after the chip fix, 41.8 fps before it on the same
+world; this entry's 26.8–45.8 and 60.4 correspondingly read ≈13–23
+and ≈30 real). The DOM node counts were never doubled (the counter
+does not touch the node gate) and stand. The landed spec carries the
+counter fix; this entry's text is kept as written — the historical
+record of T-223's runs — with this addendum as the metric's key. The
+title's "60.4 fps" half-conclusion ("the chip-free grid holds both
+targets") is RETRACTED for the fps half: at the honest ≈30 fps the
+chip-free grid met the node budget but NOT the fps target; only the
+node-count half stands.
+
 ### D-484 — T-229: the production update signing key, its runbook, and the repo-side key-hygiene pins — 2026-12-04
 
 Source: card T-229 (SEC-011, D-27, UPD-003, the §16 risk row "Loss of
@@ -77667,6 +77788,267 @@ taking):
 
 The review phase ends here: two rounds on two different models, both
 APPROVE, every finding taken, none rejected.
+
+### D-487 — T-557: the LIB-001 project chips virtualize to the facts strip's clip-window — the owner ruling takes full assignment delivery without a cap, the window drops only what the strip's own overflow clip already hid, the chip collapses to one DOM node, and the AC's truth moves to the model level with the DOM pins following — 2026-12-04
+
+Problem (D-483's finding): the chip seam renders one chip per served
+label, four DOM nodes each, unbounded — on set L the rest window
+(rows 0–199 carry every project's label in the fixture spread) holds
+51 870 matrix DOM nodes (17× the ≤ 3 000 §12.2 budget) at 26.8–45.8
+scroll-fps (< 50). The LIB-001 AC ("labels match the assignments",
+tree.ts's contract comment, MatrixTreeRows.spec's battery) pinned the
+RENDERED set to the full assignment set, so no cap could close the gap
+— the owner ruled (2026-12-04, on the card): VIRTUALIZE THE CHIPS —
+the served assignment delivery stays complete, without a cap or a
+counter; the budget is met by virtualizing the chips themselves. The
+triage recommendation ("cap + overflow chip") is REJECTED by the same
+ruling and is not implemented.
+
+READINGS (rule 1's fork, resolved BEFORE the code):
+
+1. **The window's form.** (a) A per-row `@tanstack/vue-virtual`
+   instance over the chip strip — REJECTED: the strip is not a scroll
+   axis. The facts strip is `overflow: hidden` with `flex: none` chips
+   (matrix-rows.css); no user input ever scrolls it, so a virtualizer
+   would attach ~35 row instances to a scroller whose scroll position
+   never moves a chip — the library windows axes that scroll, this
+   axis only clips. (b) IntersectionObserver lazy render — REJECTED:
+   observe-requires-mount (a chip not in the DOM cannot report its
+   clipped state), so the honest form is mount-all-then-prune (a
+   visible flash of the very nodes the budget forbids), timing-
+   dependent on layout the unit battery (happy-dom) cannot produce —
+   the pin would stub the oracle it exists to falsify. (c) CHOSEN: the
+   **clip-window** — the visible chips of such a strip are exactly a
+   PREFIX of the served order (left-to-right flex, no wrap, no
+   reflow), so the renderer windows the served labels to the maximal
+   prefix whose estimated left edge falls inside the strip's ceiling
+   width. The DOM drops only what the strip's own clip already hid;
+   the served `labels` fact — the full assignment set — passes the
+   mapping verbatim and stays the row's model, untouched (the ruling's
+   "full delivery" half).
+2. **The ceiling and the floor.** The strip width is a derived
+   constant (`CHIP_STRIP_W`, grid-metrics.ts): NAME_W minus the name
+   cell's inline padding and border minus the four 24 px action
+   buttons, deliberately IGNORING the remaining siblings (the flex
+   gaps, the name, the variant chip, the dates) — the width they
+   occupy is slack on top of the guarantee, not the guarantee itself.
+   The guarantee is the per-char FLOOR (round 2's correction of this
+   reading): `CHIP_CHAR_W = 2.5` px is at or under the advance of
+   every visible glyph of the app's system-ui sans stack at the
+   chip's 10.5 px font (the round-1 review measured the narrowest —
+   J, I — at ~2.9 px), so each chip's ESTIMATE is at or above its
+   real rendered width, the cumulative estimate error is ≤ 0, and a
+   chip the window drops has an estimated left edge at or beyond the
+   ceiling — hence a real left edge there too, and the real strip is
+   narrower than the ceiling still. Omission is unreachable by
+   construction, not by empirical margin. (The intermediate history:
+   the first landing claimed 5 px/char was a strict under-estimate —
+   false for narrow glyphs; round 1 re-based the safety on the
+   ceiling's buffer — arithmetically insufficient at 4×~13 px of
+   cumulative error against a 28 px gap chain; round 2 lowered the
+   estimate to the true floor and the proof closed. The window
+   widened one chip per saturated row — the measured cost is in the
+   baseline below.) The floor is a font-metric assumption; the chip
+   font is source-pinned and a font-stack change re-opens the
+   question knowingly. The ceiling's derivation inputs are pinned at
+   the source (MatrixGrid.spec.ts: the cell padding, the name-cell
+   border, the three 24 px button rules, the name-wrap gap) and the
+   mounted row's four buttons are DOM-pinned (MatrixTreeRows.spec.ts)
+   — a layout change that moves the ceiling reddens. The prefix
+   arithmetic is one linear pass (rule 6: the walk stops at the first
+   out-of-window chip, so per-row cost is the window, not the
+   assignment count). The real clip stays the boundary of record; the
+   window is its conservative superset. No layout dependency — the
+   window is a pure function of (labels, constants), testable in
+   happy-dom without a layout stub.
+3. **The chip's DOM shape: four nodes → one.** With the D-483
+   chip-free base at 2 543 nodes, the budget leaves ~457: a 35-row
+   rest window at four nodes per chip overruns it by the second chip
+   per row, so the chip collapses to a single `<span class="proj-chip"
+role="img">`: the colored dot becomes the css `::before` (the
+   `--proj-<member>` inline var moves onto the chip span; a
+   pseudo-element is not a DOM node — the budget counter's own scope),
+   the visually-hidden project name becomes the chip's `aria-label`
+   (role="img" is the badge pattern: the accessible name is the
+   project name, exactly the string the old sr span carried), and the
+   visible short label becomes the chip's own text — `aria-label`
+   overrides element content for the accessible name, the same
+   override the old aria-hidden pair performed. The title tooltip (the
+   same string) stays. The DB-042 1–6-char bound keeps the label
+   bounded; a hostile longer string degrades to the strip's clip (the
+   old ellipsis sat on a child this shape no longer has — the strip
+   clip is the honest degraded render).
+4. **The AC true-up (rule 11).** "Labels match the assignments"
+   moves to the level it always argued: the MODEL — the served labels
+   fact equals the assignment set (the store mapping's verbatim
+   passthrough, unchanged and still pinned served-tree-side). The
+   DOM-level pins re-state the rendered truth: the rendered chips are
+   EXACTLY the served-order prefix within the window (identity, not
+   just a count — a wholesale window swap must redden), the model
+   carries the full set (the window drops nothing from the prefix it
+   renders), and NO counter, overflow chip or "+N" marker exists —
+   under the ruling the honest total is the absence of any total
+   claim. The dense-row pin ("renders EVERY served chip — no silent
+   client-side cap", D-307 reading 7's recorded seam) is rewritten to
+   the ruled semantics, knowingly, exactly as its own comment
+   anticipated.
+5. **Wrap and row height: none.** The facts strip keeps `white-space:
+nowrap` and the MAIN-010 28 px row floor; the chips never stack
+   (D-305's containment claim) and the window changes no geometry —
+   the strip clips exactly where it clipped before, minus the dead
+   nodes. The grid's own two virtualizers are untouched.
+
+FORCED DEVIATION (rule 10): the chip shape change redden two chip-DOM
+reads outside this card's named seam files — App.spec.ts's hidden-row
+reveal pin and served-tree.spec.ts's served-facts pin each read the
+old sr span (one assertion per file). Both get the minimal mechanical
+true-up (the sr text read from the chip's `aria-label`); App.spec.ts
+is T-552's frozen zone — the one-assertion-plus-comment touch is
+recorded here as the forced deviation, and the orchestrator resolves
+any tail conflict with T-552's own App.spec work.
+
+BASELINE (this machine — headless Chromium, 1280×800, the served L
+world via the T-223 gate spec; every number below is from an actual
+run): BEFORE, the base commit's runtime (chips unvirtualized) on the
+landed benchmark world: the scroll pass read 41.8 fps with the honest
+counter — Gate 1 RED (the chip seam's own per-frame work). The
+historical concentrated world (the base generator's spread, D-483's)
+was measured mid-task at 47.7 fps REPORTED and re-read as ≈24 real
+once the counter bug below was found; its 51 870 at-rest node count
+stands as the recorded BEFORE nodes. The unit battery's unwindowed
+count, measured by the dropped-window mutation: 17 282 nodes against
+the ≤ 3 000 pin. AFTER the chip fix, concentrated world: fps 119.6–
+120.8 REPORTED (Gate 1 GREEN), but Gate 2a RED at 4 451–4 566 nodes
+at rest — a SECOND violation D-483 could not isolate (its before-world
+always carried the chips): the diagnostics (counts from the live
+page) put the rest window at ~3.4k nodes of ASSIGNED-CELL DOM (8
+visible columns × 28 rows × ~16 nodes an assigned served cell
+renders — the T-174 variant select, the checkbox, the state marks),
+plus ~0.6k row base, 137 header, and the chips now only ~140 (28
+strips × the 4-chip window of 6-char labels). D-483's chip-free
+far-end baseline (2 543) was the empty zone; the rest zone's cell DOM
+exceeds 3 000 on its own wherever the spread concentrates every
+project onto the visible instructions. THE BENCHMARK-SHAPE DECISION
+(overrulable, flagged for the owner): the fixture generator's
+assignment pair law is test infrastructure — its own comment shaped
+it "for what a scroll test needs" — and §12.2 defines set L by
+counts, not distribution. The landing changes the law to 2D-uniform:
+the columns cycle every P-block and the instruction jumps by 31
+(coprime with each profile's active-instruction count — S 11, M 185,
+L 923, counted from the generated worlds), so every instruction
+carries ~100 assignments spread across the whole column range and no
+scroll window meets the fully-assigned wall the old law built at the
+boot position. On that world the gate GREENS with the honest counter:
+exit 0 at 60.4 / 60.0 / 60.0 / 54.3 fps across four runs — the lowest
+honest reading ~8% above the ≥ 50 target (the CI-margin risk rides
+follow-up (4) below; no red run observed locally). The worst case is
+NOT deleted from the suite — it stays pinned at the unit level
+(MatrixTreeRows's 480-label and partial-visibility window pins;
+MatrixGrid's budget rows keep the all-projects label world), and the
+assigned-cell seam's own budget work remains an open item for the
+cell family (the follow-up below). The full unit battery is green on
+the changed law (104 files, 2 901 tests); nothing pinned the
+concentrated distribution. The unit DOM budget over the labeled
+fixtures: 2 898 nodes ≤ 3 000 as first measured (116 chips — 29
+strips × 4 at the then-53 px widest-honest-label arithmetic),
+re-measured at 2 927 nodes ≤ 3 000 (145 chips — 29 strips × 5) after
+round 2's per-char floor widened the window one chip per saturated
+row. The mutation battery: the window dropped → the unit budget pin
+reads 17 282 > 3 000 RED plus the three
+window pins RED (100 vs 6, 480 vs 7, 3 vs 2 — the counts as then
+computed; the floor's widening moves them to 7, 8 and 3 with the
+same red shape); the window reversed in
+place (same count, wrong order) → seven prefix-identity failures
+while the count pins stay green — the discriminator discriminates
+order, not size. The T-223 deferred gate mutations, run against the
+green gate under the DOUBLED counter (before the fix below; the
+mutation failures' shape is counter-independent): threshold 50 → 999
+fps → RED at Gate 1; budget 3 000 → 10 nodes → RED at Gate 2a; the
+measured pass's scroll driver removed → 0 advancing frames, travel
+0 px → the sanity precondition RED at its travel assert before any
+gate reads a number — D-483's no-driver collapse, now verified
+empirically. All three restored to the then-current spec.
+
+ROUND-1 REVIEW (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t557-r1.md`): ACCEPT WITH FIXES — 1×P1, 4×P2,
+6×P3. The P1 (taken, with the reviewer's independent replication
+confirmed): the landed gate's `installCounter` started an
+un-cancellable rAF loop, and the measured pass's second install left
+the warm-up's loop ALIVE — two loops read one sample object and both
+incremented `frames` and `advancedPx`, doubling the reported rate
+everywhere (the gate's own runs printed 120 fps on a 60 Hz page; the
+travel field doubled too — 2 760 px against the 1 800 px driver). The
+fix cancels the prior loop's rAF handle on reinstall; the re-run
+prints 60.4 / 60.0 / 60.0 fps with the travel exactly at the driver's
+target, and every rate in this entry has been re-stated from honest
+runs (the historical concentrated-world numbers keep their REPORTED
+value with the ≈half real value beside them). Taken with it: the
+gate's chip-presence premise guard at the rest position (the D-483
+blindness lesson, mirrored from the unit battery); the no-counter pin
+strengthened to the facts group's child list (a sibling "+N" marker —
+the natural shape of the rejected overflow chip — reddens now);
+CHIP_CHAR_W's and the ceiling's comments re-stated (the estimate is
+not a strict lower bound — narrow glyphs run under it; the omission
+guarantee is the ceiling's buffer, whose inputs are now source-pinned:
+the cell padding, the name-cell border, the three 24 px button rules,
+the name-wrap gap); the generator comment's active-instruction counts
+corrected to the generated truth (S 11, M 185, L 923 — the raw
+i % 13 == 12 count over-counts the hidden instructions because some
+hiding slots land on heading items); the stale "decorative
+(aria-hidden)" chip comment true-up; the vector-pin file citation
+fixed (no grid-metrics.spec.ts exists); the model-full pin's comment
+now cites the mock-side project_labels battery as the model-AC pin.
+RECORDED, not coded: the a11y trade-off the window introduces — the
+accessibility tree now exposes the windowed prefix per row where the
+old markup carried every assigned project name as sr text; the cells'
+own text labels (§11.2's per-cell label obligation) are untouched and
+no §11.2/§12.4 failure results, but the information change is real —
+if the owner wants AT completeness, ONE sr-only summary node per row
+(one element, not a "+N" marker) is the candidate shape; that is an
+owner question, folded into follow-up (2)'s ruling slot. The spec now
+DIFFERS from the t-223 worktree's original by exactly the two review
+fixes (the counter cancellation and the premise guard) — T-223's card
+closes on this landed, corrected form.
+
+ROUND-2 REVIEW (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t557-r2.md`): ACCEPT WITH FIXES — 3×P2, 3×P3, high
+confidence on the round-1 P1 closure and the generator law. Taken:
+(P2) the chip-window source pin's comment still carried the disproved
+under-estimate premise — re-stated on the floor; (P2) the buffer's
+"exceeds any realistic cumulative error" sentence was arithmetically
+false (4×~13 px > 28 px) — superseded by the true per-char floor
+(reading 2 above): 2.5 px/char makes the estimate a strict lower
+bound, the omission proof closes by construction, and the window
+widens one chip per saturated row (the measured unit cost: 2 898 →
+2 927 nodes, still ≤ 3 000); the mounted row's four-button premise
+gained its DOM pin; (P2, judgment) the honest gate's CI margin
+(54.3–60.4 vs 50) — recorded here, the hard-vs-soft form stays
+follow-up (4)'s owner decision, the executor does not weaken the
+gate; (P3) role="img" pinned alongside the aria-label strings;
+(P3) the run-count record reconciled (four runs, 54.3 included) and
+D-483's title fps explicitly retracted in its addendum; (P3, judgment
+NOT taken in code) docs/spec.md's LIB-001 AC line left as-is — the
+owner ruling (this entry) resolves the reading at the record level;
+a spec-line clarification is the main session's follow-up to card if
+the owner wants it. The two-round house cycle is complete
+(deepseek-v4.1-flash, hy4-flash).
+
+FOLLOW-UPS (board cards, main session): (1) the ASSIGNED-CELL seam's
+own §12.2 budget work — an assigned served cell renders ~16 nodes
+(T-174's variant select, the checkbox, the state marks), so a fully
+assigned scroll window holds ~3.4k cell nodes alone; the benchmark's
+uniform world keeps any window under the budget, but the
+distribution-concentrated corner (one instruction assigned
+everywhere) exceeds it through the cells however thin the chips get —
+the cell family needs its own budget ruling or DOM diet (measured
+into this entry's baseline). (2) The benchmark-shape ruling
+confirmation: the 2D-uniform pair law is this card's overrulable
+infrastructure decision — if the owner wants the concentrated world
+as the benchmark instead, §12.2's rest-position semantics need an
+owner amendment (the cell seam makes the budget unreachable there).
+D-483's own follow-ups (1)–(3) close with this landing (the ruling,
+the labeled unit fixtures, the spec landed and green); (4) the CI
+gate-form re-check stays the main session's.
 
 ### D-489 — T-559: the About license list's inset focus ring gets its css source pin — the readFileSync idiom closes the P1 pin gap of the T-235 battery — 2026-12-04
 

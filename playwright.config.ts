@@ -6,17 +6,19 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:1420',
   },
-  // Two worlds, two servers (CI 46822674092, D-413): the smoke specs
-  // ride set S's facts, and the matrix-grid geometry spec rides set
+  // Three worlds, three servers (CI 46822674092, D-413): the smoke specs
+  // ride set S's facts, the matrix-grid geometry spec rides set
   // M's — since T-444/D-403 the grid's rows are the SERVED tree, and
   // set S serves 12 visible rows (336 px of content), which the
   // content-sized grid (flex: 0 1 auto inside the 600 px-floored app
   // column) fits at every viewport: its scroll premise needs a world
-  // whose content exceeds the window. Both entries spawn vite
-  // directly (the D-018 rule below), and both worlds are pinned for
+  // whose content exceeds the window — and the scroll-performance
+  // spec (T-223) rides set L's, §12.2's upper-limit set the
+  // scroll targets name. Every entry spawns vite
+  // directly (the D-018 rule below), and all worlds are pinned for
   // the same round-1 P2-1 reason: an ambient VITE_IPC_FIXTURES (the
   // README's `=m`/`=l` dev commands) must not move a spec's world.
-  // TAURI_DEV_HOST is overridden to '' in both spawns: the e2e
+  // TAURI_DEV_HOST is overridden to '' in every spawn: the e2e
   // servers are browser-facing test servers, not `tauri dev` device
   // sessions, and with the variable ambient vite.config's device-dev
   // HMR pin (hmr.port 1421) makes the 1420 server occupy the M
@@ -74,6 +76,27 @@ export default defineConfig({
         ...process.env,
         VITE_IPC_MOCK: '1',
         VITE_IPC_FIXTURES: 'm',
+        // The merge-proof unset (see the webServer comment above).
+        TAURI_DEV_HOST: '',
+      },
+    },
+    {
+      // The matrix scroll-performance spec's world (T-223): set L —
+      // §12.2's upper-limit scroll set (500 projects, 1000
+      // instructions + 100 headings, 100 000 assignments), the data
+      // set the "at least 50 frames per second; no more than 3000
+      // matrix DOM nodes" targets are measured against. The same
+      // direct-vite spawn shape as the S and M servers (D-018); a
+      // locally REUSED 1422 server keeps the world it was started
+      // with — the same caveat the smoke spec's header documents for
+      // 1420; nothing else starts a server on 1422.
+      command: 'node node_modules/vite/bin/vite.js --port 1422 --strictPort',
+      url: 'http://localhost:1422',
+      reuseExistingServer: !process.env.CI,
+      env: {
+        ...process.env,
+        VITE_IPC_MOCK: '1',
+        VITE_IPC_FIXTURES: 'l',
         // The merge-proof unset (see the webServer comment above).
         TAURI_DEV_HOST: '',
       },

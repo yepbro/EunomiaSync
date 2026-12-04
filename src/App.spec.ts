@@ -1508,7 +1508,10 @@ describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)'
       expect(revealed.findAll('input.assign:checked')).toHaveLength(1)
       const chips = revealed.findAll('.row-labels .proj-chip')
       expect(chips).toHaveLength(1)
-      expect(chips[0]!.find('.visually-hidden').text()).toBe('parser-core 0')
+      // The T-557 forced true-up (D-487): the chip's sr text moved to
+      // its aria-label (one node per chip — the visually-hidden span
+      // is gone); the name read follows the attribute.
+      expect(chips[0]!.attributes('aria-label')).toBe('parser-core 0')
       expect(chips[0]!.text()).toContain('PARSER')
       // The chip's number is the TOTAL, unchanged by the reveal (the
       // served count is scope-independent — not "the number now shown").

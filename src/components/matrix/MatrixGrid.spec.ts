@@ -24,8 +24,22 @@ import { nextTick } from 'vue'
 // pattern). At runtime vitest runs in Node, so the import resolves.
 import { readFileSync } from 'node:fs'
 import MatrixGrid from './MatrixGrid.vue'
-import { CHECK_W, NAME_W, PINNED_W, PROJ_W, colX, totalHeight, totalWidth } from './grid-metrics'
-import type { MatrixRow } from './tree'
+import {
+  CHIP_BORDER_W,
+  CHIP_CHAR_W,
+  CHIP_DOT_W,
+  CHIP_GAP_W,
+  CHIP_PAD_W,
+  CHIP_STRIP_W,
+  CHECK_W,
+  NAME_W,
+  PINNED_W,
+  PROJ_W,
+  colX,
+  totalHeight,
+  totalWidth,
+} from './grid-metrics'
+import type { MatrixInstructionTree, MatrixRow } from './tree'
 import { i18n } from '../../i18n'
 import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { createMatrixActions, matrixActionsKey } from '../../stores/matrix/actions'
@@ -130,8 +144,27 @@ const solo = project('EunomiaSync')
 
 const L_PROJECTS: readonly Project[] = Array.from({ length: 500 }, (_, c) => project(`p${c}`))
 
-const L_ROWS: readonly LibraryRow[] = (() => {
-  const rows: LibraryRow[] = []
+// SINCE T-557/D-487 the L rows carry the SERVED labels fact — the
+// D-483 follow-up's blindness fix: the budget test must measure the
+// chip seam, not a structurally label-free world (that blindness was
+// why the unit budget stayed green while the browser read 51 870
+// nodes). The label shape here is the DOM-WORST CASE — the first 200
+// instructions list EVERY project (one instruction assigned
+// everywhere) — deliberately harder than the served generator's
+// 2D-uniform spread (D-487's pair law: ~100 projects per
+// instruction, spread across the whole column range), so the unit
+// budget stays the conservative pin while the e2e gate measures the
+// served world. The chip's identity is the fixture world's own key
+// (the name — these Project fixtures carry no id); the label text
+// rides the fixture project's own 6-char label, so the window
+// arithmetic sees the widest honest chips. The rows stay
+// `LibraryRow`-shaped plus the optional labels fact (the MatrixRow
+// union's MatrixInstructionTree arm accepts the extra field — the
+// seed rows without labels flow through unchanged).
+const L_SERVED_LABEL_ROWS = 200
+
+const L_ROWS: readonly (LibraryRow | MatrixInstructionTree)[] = (() => {
+  const rows: (LibraryRow | MatrixInstructionTree)[] = []
   let i = 0
   for (let h = 0; h < 100; h++) {
     const headingDepth = (h % 2) as 0 | 1
@@ -148,6 +181,16 @@ const L_ROWS: readonly LibraryRow[] = (() => {
           { name: `v${i}-2`, text: `Second variant of instruction ${i}.` },
           { name: `v${i}-3`, text: `Third variant of instruction ${i}.` },
         ],
+        ...(i < L_SERVED_LABEL_ROWS
+          ? {
+              labels: L_PROJECTS.map((p) => ({
+                projectId: p.name,
+                name: p.name,
+                label: p.label,
+                color: p.color,
+              })),
+            }
+          : {}),
       })
     }
   }
@@ -306,9 +349,32 @@ describe('MatrixGrid: the DOM budget on the L set (§12.2, the card’s AC)', ()
       const grid = wrapper.get('[role="grid"]').element
       // The oracle: the REAL element subtree of the grid (the spec's
       // "no more than 3000 matrix DOM nodes", §12.2), counted, not
-      // derived from the library's claims.
+      // derived from the library's claims. SINCE T-557/D-487 the L
+      // rows carry the served labels fact (the first 200 instructions
+      // list every project — the DOM-worst-case label world), so
+      // this budget measures the CHIP SEAM the served world loads:
+      // the windowed chips must fit inside the same 3000 the
+      // chip-free grid held (D-483's 51 870-node world was exactly
+      // this seam unwindowed).
       const nodes = grid.querySelectorAll('*').length
       expect(nodes).toBeLessThanOrEqual(3000)
+      // The premise guard (the blindness lesson): the rest window
+      // MUST actually carry chips — a fixture regression that
+      // silently dropped the labels fact would green this budget on
+      // a chip-free world again. The served window rows carry the
+      // widest honest chips (6-char labels), windowed by the
+      // D-487 clip arithmetic.
+      const chips = wrapper.findAll('.grid-body .proj-chip')
+      expect(chips.length).toBeGreaterThan(0)
+      // And the window shape holds under the L spread: every
+      // chip-carrying row renders the same bounded window (≤ the
+      // ceiling's chip capacity at 6-char labels: 5), never the
+      // 500-label model.
+      const firstLabels = wrapper
+        .findAll('.grid-body .row-labels')
+        .map((strip) => strip.findAll('.proj-chip').length)
+      expect(firstLabels.length).toBeGreaterThan(0)
+      for (const count of firstLabels) expect(count).toBeLessThanOrEqual(5)
       // And the small DOM is the VIRTUAL WINDOW, not an empty grid:
       // the body renders a bounded slice of the 1100 rows, starting
       // at the first one (aria-rowindex 2 = the first data row; the
@@ -778,6 +844,56 @@ describe('MatrixGrid: the grid is measured from base.css (the metric pin)', () =
     expect(/\.grid-body \{[^}]*position: relative/.test(frameCss)).toBe(true)
     expect(/\.grid-headrow \{[^}]*background: var\(--surface-2\)/.test(frameCss)).toBe(true)
     expect(/\.grid-head \.c-check \{[^}]*background: var\(--surface-2\)/.test(frameCss)).toBe(true)
+  })
+
+  it('the chip-window constants equal the chip css they estimate against (T-557, D-487)', () => {
+    // The clip-window arithmetic (grid-metrics chipWidth) must never
+    // drift from the rendered chip (matrix-rows.css): a css change
+    // that widens the real chip past the estimate would eventually
+    // UNDER-render — the estimate's whole safety argument (render
+    // more, never fewer) rests on the estimate staying at or below
+    // the real advance. Pinned at the source, the base.css-token
+    // precedent — happy-dom has no layout to measure.
+    const rowsCss = readSource('./matrix-rows.css')
+    // The chrome: inline padding 4 + 6, the two 1 px borders, the
+    // 3 px gap, the 8 px ::before dot.
+    expect(/\.proj-chip \{[^}]*padding: 2px 6px 2px 4px;/.test(rowsCss)).toBe(true)
+    expect(/\.proj-chip \{[^}]*border: 1px solid var\(--border\);/.test(rowsCss)).toBe(true)
+    expect(/\.proj-chip \{[^}]*gap: 3px;/.test(rowsCss)).toBe(true)
+    expect(/\.proj-chip::before \{[^}]*inline-size: 8px;/.test(rowsCss)).toBe(true)
+    expect(CHIP_GAP_W).toBe(3)
+    expect(CHIP_PAD_W).toBe(10)
+    expect(CHIP_BORDER_W).toBe(2)
+    expect(CHIP_DOT_W).toBe(8)
+    // And the omission guarantee's input: 2.5 px per char is the
+    // STRICT per-char floor (the round-1 review measured the narrowest
+    // glyphs — J, I — at ~2.9 px), so each chip's estimate is at or
+    // above its real width and the window can never drop a chip whose
+    // left edge is inside the ceiling. The font-size pin holds the
+    // floor's scaling input: the estimate and the real advance both
+    // scale off the chip font — a font-stack change re-opens the
+    // floor's question knowingly.
+    expect(/\.proj-chip \{[^}]*font-size: 10\.5px;/.test(rowsCss)).toBe(true)
+    expect(CHIP_CHAR_W).toBe(2.5)
+    expect(CHIP_STRIP_W).toBe(NAME_W - 2 * 10 - 1 - 4 * 24)
+    // The one-node shape is total: the old dot/label child rules are
+    // GONE from the stylesheet (dead css would render nothing but
+    // keep the drift alive).
+    expect(rowsCss).not.toMatch(/\.proj-chip-dot/)
+    expect(rowsCss).not.toMatch(/\.proj-chip-label/)
+    // THE CEILING'S BUFFER (the omission guarantee, CHIP_STRIP_W's
+    // comment): the window's safety rests on the strip being smaller
+    // than the ceiling by the ignored siblings' width — the cell
+    // padding, the name-cell border, the three 24 px button rules and
+    // the name-wrap gap chain. Any of these shrinking reddens HERE,
+    // before an estimate error can drop a visible chip.
+    const frameCss = readSource('../shell/matrix-frame.css')
+    expect(/\[role='row'\] > \* \{[^}]*padding: 3px 10px;/.test(frameCss)).toBe(true)
+    expect(/border-inline-end: 1px solid var\(--border\);/.test(frameCss)).toBe(true)
+    expect(/\.edit-btn \{[^}]*inline-size: 24px;/.test(rowsCss)).toBe(true)
+    expect(/\.hide-btn \{[^}]*inline-size: 24px;/.test(rowsCss)).toBe(true)
+    expect(/\.move-btn \{[^}]*inline-size: 24px;/.test(rowsCss)).toBe(true)
+    expect(/\.name-wrap \{[^}]*gap: 7px;/.test(rowsCss)).toBe(true)
   })
 })
 

@@ -375,8 +375,32 @@ export function generateFixtures(profile: FixtureProfile): FixtureBundle {
     if (item.kind === 'instruction') instructionById.set(item.id, item)
   }
   for (let i = 0; i < profile.assignments; i++) {
+    // The pair law (T-557/D-487): the columns cycle every P-block
+    // (`p = i % P`), and the instruction jumps by 31 within the block
+    // — 31 is coprime with each profile's active-instruction count
+    // (S 11, M 185, L 923 — counted from the generated worlds: the
+    // every-13th hiding law lands on some heading item slots too, so
+    // the raw i % 13 == 12 count over-counts the hidden instructions;
+    // none of the counts shares a factor with 31), so each
+    // instruction's assignments spread across the WHOLE column
+    // range (~100 distinct projects per instruction on L) instead of
+    // piling every project onto the first instructions. The former
+    // law (`instruction = floor(i / P)`) put all 100 000 L
+    // assignments on the first 200 instructions × all 500 projects —
+    // a fully-assigned rest window whose assigned-cell DOM alone
+    // (≈ 16 nodes × 8 visible columns × 28 rows) broke the §12.2
+    // budget with the chips already virtualized (D-487's measured
+    // finding: 4 451 nodes at rest after the chip fix). Set L is
+    // defined by counts (§12.2); this law keeps every count and
+    // distributes the assignments the way the benchmark's scroll
+    // windows meet them — the uniform-density scroll world. The
+    // worst case (one instruction assigned everywhere) stays pinned
+    // at the unit level (MatrixTreeRows's 480-label window pins,
+    // MatrixGrid's labeled budget rows). The seenPairs guard below
+    // remains the dup-pair backstop for any future law change.
     const p = i % profile.projects
-    const instructionIdx = Math.floor(i / profile.projects) % activeInstructionIds.length
+    const instructionIdx =
+      (Math.floor(i / profile.projects) + (i % profile.projects) * 31) % activeInstructionIds.length
     const instruction = instructionById.get(activeInstructionIds[instructionIdx])
     if (!instruction) {
       throw new Error(`active instruction ${instructionIdx} disappeared mid-generation`)

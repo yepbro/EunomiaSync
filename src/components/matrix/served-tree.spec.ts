@@ -366,10 +366,11 @@ describe('the served tree through the grid (the adoption oracle)', () => {
       '2026-11-20T00:00:01.000Z',
       '2026-11-21T00:00:02.000Z',
     ])
-    // The project chip: the served label verbatim (sr text = the
-    // project name).
+    // The project chip: the served label verbatim (the accessible
+    // name IS the project name — the T-557 one-node chip carries it
+    // as aria-label, where the old visually-hidden span sat).
     const chip = byName('Chipped').find('.proj-chip')!
-    expect(chip.find('.visually-hidden').text()).toBe('parser-core')
+    expect(chip.attributes('aria-label')).toBe('parser-core')
     // The MAIN-009 arm: the empty-mark and the dimmed name render on
     // the empty-main row; the chipped row renders neither.
     expect(byName('Empty main').find('.empty-mark').exists()).toBe(true)
