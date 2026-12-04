@@ -302,7 +302,14 @@ const clickMenuItemOpen = async (wrapper: VueWrapper, label: string): Promise<vo
 const dialogText = (wrapper: VueWrapper): string => {
   const line = wrapper.find('.modal-text')
   if (!line.exists()) throw new Error('the confirmation dialog is not open')
-  return line.text()
+  // The parity pair (D-492): the AT-read name span is the oracle — the
+  // raw textContent doubles since the pair landed (the hidden span +
+  // the aria-hidden twin). The span must stay visible to AT: a
+  // doubly-hidden span would silence the ask while every text read
+  // still passes (the r2 guard, mirroring AppErrorAlert's atText).
+  const span = line.get('.visually-hidden')
+  expect(span.attributes('aria-hidden')).toBeUndefined()
+  return span.text()
 }
 
 const clickDialogButton = async (wrapper: VueWrapper, value: string): Promise<void> => {
@@ -580,9 +587,16 @@ describe('the 10+ confirmation (UI-010)', () => {
     const { wrapper } = mountHeader(BulkHarness, pid)
 
     await clickMenuItem(wrapper, 'Assign all visible')
-    // The ask: the count rides the payload text (the exact plural).
+    // The ask: the count rides the payload text (the exact plural),
+    // read through the parity pair (D-492): the AT-read name span
+    // carries the composed question, the aria-hidden twin the same
+    // string — a mutant stripping the span or un-hiding the twin reds
+    // here.
     expect(wrapper.find('.modal-text').exists()).toBe(true)
     expect(dialogText(wrapper)).toBe('the main variant will be assigned in 12 assignments')
+    expect(wrapper.get('.modal-text span[aria-hidden="true"]').text()).toBe(
+      'the main variant will be assigned in 12 assignments',
+    )
     expect(spy).not.toHaveBeenCalled()
 
     // Cancel: the arm drops, nothing sends.

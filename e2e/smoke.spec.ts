@@ -262,13 +262,16 @@ test('the live region carries the run’s k-of-N facts from the mock stream (T-4
   // with the k-of-N texts): installed BEFORE the run, so the ticks are
   // recorded as they mutate — not read after the world is done. The
   // array is assigned UNCONDITIONALLY: a missing region reads as zero
-  // recorded ticks (the pin's own diagnostic), not a type error.
+  // recorded ticks (the pin's own diagnostic), not a type error. The
+  // read targets the parity pair's AT name span (D-492): the region's
+  // raw textContent doubles since the pair landed (the visually-hidden
+  // span + the aria-hidden twin), and the span is what an AT user hears.
   await page.evaluate(() => {
     const texts: string[] = []
     const region = document.querySelector('.sync-progress')
     if (region !== null) {
       const observer = new MutationObserver(() => {
-        const value = region.textContent ?? ''
+        const value = region.querySelector('.visually-hidden')?.textContent ?? ''
         if (value !== '' && texts[texts.length - 1] !== value) texts.push(value)
       })
       observer.observe(region, { childList: true, characterData: true, subtree: true })

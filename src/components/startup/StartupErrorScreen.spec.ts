@@ -58,23 +58,33 @@ afterEach(() => {
   while (mounted.length > 0) mounted.pop()?.unmount()
 })
 
-/** The alert's fact rows, in DOM order: where (when present), why, action. */
+/** The alert's fact rows, in DOM order: where (when present), why,
+ * action — each read through its parity name span (D-492), which must
+ * stay visible to AT (the doubly-hidden guard, review r1 P2-2). */
 const factValues = (wrapper: VueWrapper): string[] =>
-  wrapper.findAll('.app-error .facts dd').map((dd) => dd.text())
+  wrapper.findAll('.app-error .facts dd').map((dd) => {
+    const span = dd.get('.visually-hidden')
+    expect(span.attributes('aria-hidden')).toBeUndefined()
+    return span.text()
+  })
 
 describe('StartupErrorScreen — the §10 startup-refusal message (T-220)', () => {
   it('renders its heading and the operation context over the envelope', () => {
     const wrapper = mountScreen(tooNewEnvelope)
     expect(wrapper.find('h1.startup-error-title').text()).toBe('Cannot open the database')
-    expect(wrapper.find('.app-error .context').text()).toBe(
+    // The parity name span (D-492): the AT-read context line.
+    expect(wrapper.get('.app-error .context .visually-hidden').text()).toBe(
       'Opening the database at startup failed.',
     )
   })
 
   it('the too-new arm: the title interpolates both schema versions (the message_key text)', () => {
     const wrapper = mountScreen(tooNewEnvelope)
-    expect(wrapper.find('.app-error .title').text()).toBe(
-      '⚠ The database uses schema 7, but this app supports only 6',
+    // The parity name span (D-492): the title's AT-read text — the
+    // catalog line itself (the ⚠ icon is presentational, never part
+    // of the name).
+    expect(wrapper.get('.app-error .title .visually-hidden').text()).toBe(
+      'The database uses schema 7, but this app supports only 6',
     )
   })
 
@@ -87,8 +97,8 @@ describe('StartupErrorScreen — the §10 startup-refusal message (T-220)', () =
 
   it('the migration arm: the action row carries the pre-migration copy path (UPD-004)', () => {
     const wrapper = mountScreen(migrationEnvelope)
-    expect(wrapper.find('.app-error .title').text()).toBe(
-      '⚠ A database migration failed and was rolled back; the app did not change the database',
+    expect(wrapper.get('.app-error .title .visually-hidden').text()).toBe(
+      'A database migration failed and was rolled back; the app did not change the database',
     )
     const values = factValues(wrapper)
     expect(values[values.length - 1]).toBe(

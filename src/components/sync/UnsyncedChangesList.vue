@@ -36,19 +36,40 @@ const hasRows = computed(() => props.rows.length > 0)
       </caption>
       <thead>
         <tr>
-          <th scope="col" class="ss-col-proj">{{ t('sync.colProject') }}</th>
-          <th scope="col">{{ t('sync.colTargetFile') }}</th>
+          <th scope="col" class="ss-col-proj">
+            <!-- The header/cell parity pairs (D-492, the
+                 `<time>`-fact shape): the bridge exposes bare th/td
+                 text as empty nodes (D-485 fact 3) — the
+                 visually-hidden span carries the full text as the
+                 block's name, the visible twin is aria-hidden so a
+                 healthy engine reads it once. -->
+            <span class="visually-hidden">{{ t('sync.colProject') }}</span>
+            <span aria-hidden="true">{{ t('sync.colProject') }}</span>
+          </th>
+          <th scope="col">
+            <span class="visually-hidden">{{ t('sync.colTargetFile') }}</span>
+            <span aria-hidden="true">{{ t('sync.colTargetFile') }}</span>
+          </th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in props.rows" :key="row.id">
-          <td class="ss-proj">{{ row.project }}</td>
+          <td class="ss-proj">
+            <span class="visually-hidden">{{ row.project }}</span>
+            <span aria-hidden="true">{{ row.project }}</span>
+          </td>
           <td class="ss-file">
-            <code>{{ row.targetFile }}</code>
+            <span class="visually-hidden">{{ row.targetFile }}</span>
+            <span aria-hidden="true"
+              ><code>{{ row.targetFile }}</code></span
+            >
           </td>
         </tr>
       </tbody>
     </table>
   </div>
-  <p class="hist-empty" :hidden="hasRows">{{ t('sync.pendingEmpty') }}</p>
+  <p class="hist-empty" :hidden="hasRows">
+    <span class="visually-hidden">{{ t('sync.pendingEmpty') }}</span>
+    <span aria-hidden="true">{{ t('sync.pendingEmpty') }}</span>
+  </p>
 </template>

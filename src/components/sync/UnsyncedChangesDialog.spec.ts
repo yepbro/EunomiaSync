@@ -121,11 +121,16 @@ async function mountDialog(): Promise<{
   return { wrapper, store }
 }
 
-/** The rendered rows' (project, file) pairs, in render order. */
+/**
+ * The rendered rows' (project, file) pairs, in render order, read
+ * through the cells' parity pairs (D-492): the project cell's AT-read
+ * name span; the file twin's inner `<code>` (the aria-hidden twin
+ * carries the visible code element).
+ */
 function renderedRows(wrapper: VueWrapper): { project: string; file: string }[] {
   return wrapper.findAll('tbody tr').map((row) => ({
-    project: row.find('.ss-proj').text(),
-    file: row.find('.ss-file code').text(),
+    project: row.get('.ss-proj .visually-hidden').text(),
+    file: row.get('.ss-file code').text(),
   }))
 }
 
@@ -145,6 +150,62 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
         // the fixture default's literal, the mock world's own fact.
         file: `${row.path}/AGENTS.md`,
       })),
+    )
+  })
+
+  it('the table headers and row cells carry the parity pairs (D-492)', async () => {
+    // The walk's convicted table (D-485 fact 3): bare th/td text
+    // exposes empty on the WebKitGTK bridge. Each header and cell now
+    // names itself through the visually-hidden span; the visible twin
+    // is aria-hidden carrying the same string, so a healthy engine
+    // reads it once. A mutant stripping a span (or un-hiding a twin)
+    // goes red here.
+    stageDirty(1)
+    const { wrapper } = await mountDialog()
+    const world = activeRows()[0]
+    const headers = wrapper.findAll('thead th')
+    expect(headers.map((th) => th.get('.visually-hidden').text())).toEqual([
+      'Project',
+      'Target file',
+    ])
+    expect(headers.map((th) => th.get('span[aria-hidden="true"]').text())).toEqual([
+      'Project',
+      'Target file',
+    ])
+    const row = wrapper.get('tbody tr')
+    expect(row.get('.ss-proj .visually-hidden').text()).toBe(world.name)
+    expect(row.get('.ss-proj span[aria-hidden="true"]').text()).toBe(world.name)
+    expect(row.get('.ss-file .visually-hidden').text()).toBe(`${world.path}/AGENTS.md`)
+    expect(row.get('.ss-file code').text()).toBe(`${world.path}/AGENTS.md`)
+    // The file twin too (review r1 P2-2): the twin read selects on the
+    // aria-hidden attribute — un-hiding it reds here.
+    expect(row.get('.ss-file span[aria-hidden="true"]').text()).toBe(`${world.path}/AGENTS.md`)
+    // The caption's coexistence (the D-492 pin): the table's
+    // visually-hidden caption rides beside the parity pairs, naming
+    // the whole table.
+    expect(wrapper.get('caption.visually-hidden').text()).toBe(
+      'Projects with unsynced changes and their target files',
+    )
+  })
+
+  it("the window's subtitle and hint paragraphs carry the parity pairs (D-492)", async () => {
+    // The walk convicted "the dialog subtitles" class on THIS dialog
+    // (D-485 fact 3) — both prose lines name themselves the same way.
+    stageDirty(0)
+    const { wrapper } = await mountDialog()
+    const subtitle = wrapper.get('p.modal-text')
+    expect(subtitle.get('.visually-hidden').text()).toBe(
+      'Projects whose current assignments differ from the last sync.',
+    )
+    expect(subtitle.get('span[aria-hidden="true"]').text()).toBe(
+      'Projects whose current assignments differ from the last sync.',
+    )
+    const hint = wrapper.get('p.ps-hint')
+    expect(hint.get('.visually-hidden').text()).toBe(
+      'Files change only on the explicit “Run sync” command (G5) — nothing is written meanwhile.',
+    )
+    expect(hint.get('span[aria-hidden="true"]').text()).toBe(
+      'Files change only on the explicit “Run sync” command (G5) — nothing is written meanwhile.',
     )
   })
 
@@ -250,7 +311,7 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
       const { wrapper } = await mountDialog()
       const empty = wrapper.find('.hist-empty')
       expect(empty.exists()).toBe(true)
-      expect(empty.text()).toBe('Everything is synced.')
+      expect(empty.get('.visually-hidden').text()).toBe('Everything is synced.')
       // The run gate still keys on the dirty set (the row IS dirty by
       // the store's facts — the start stays available, round-1 P1).
       const runButton = wrapper.find('.modal-actions button[type="button"].btn-primary')
@@ -304,8 +365,11 @@ describe('UnsyncedChangesDialog list (MAIN-026)', () => {
       projectId === world[0].id ? gate.then(() => real(projectId)) : real(projectId)
     try {
       const { wrapper, store } = await mountDialog()
-      // The clean world's honest empty state.
-      expect(wrapper.find('.hist-empty').text()).toBe('Everything is synced.')
+      // The clean world's honest empty state (the AT-read parity span,
+      // D-492).
+      expect(wrapper.find('.hist-empty').get('.visually-hidden').text()).toBe(
+        'Everything is synced.',
+      )
       const dirty = makeDirtyBus()
       store.watchDirty(dirty)
       dirty.emit({ changes: [{ project_id: world[0].id, dirty: true }] })
@@ -382,9 +446,12 @@ describe('UnsyncedChangesDialog empty state (MAIN-026)', () => {
     stageDirty(0)
     const { wrapper } = await mountDialog()
     // The spec literal (MAIN-026's empty state), rendered by the list
-    // skeleton; the table half hides with it.
+    // skeleton; the table half hides with it. The parity pin (D-492):
+    // the AT-read name span carries the spec literal, the visible twin
+    // is aria-hidden with the same string.
     const empty = wrapper.find('.hist-empty')
-    expect(empty.text()).toBe('Everything is synced.')
+    expect(empty.get('.visually-hidden').text()).toBe('Everything is synced.')
+    expect(empty.get('span[aria-hidden="true"]').text()).toBe('Everything is synced.')
     expect(empty.attributes('hidden')).toBeUndefined()
     expect(wrapper.find('.ss-body').attributes('hidden')).toBeDefined()
     // The footer button shows (the acceptance's pairing) and rests on

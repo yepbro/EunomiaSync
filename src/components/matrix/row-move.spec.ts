@@ -768,7 +768,9 @@ describe('the grid wiring: the buttons, the sends, the refusal, the announcement
     await flushPromises()
     expect(rowMove).toHaveBeenCalledOnce()
     expect(wrapper.find('.app-error').exists()).toBe(true)
-    expect(wrapper.find('.app-error .title').text()).toBe('⚠ A field or value failed validation')
+    expect(wrapper.get('.app-error .title .visually-hidden').text()).toBe(
+      'A field or value failed validation',
+    )
     // The next attempt clears the refusal first (the D-360 rule): a
     // valid plan leaves no alert standing.
     rowMove.mockResolvedValueOnce({ ok: true })

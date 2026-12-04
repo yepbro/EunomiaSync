@@ -361,6 +361,25 @@ describe('SyncPanel facts (MAIN-024/026/027)', () => {
     expect(stamp.text()).toBe(formatDateTime('2026-11-19T11:32:22.123Z'))
   })
 
+  it('stamp: the parity pair names the composed line (D-492)', async () => {
+    // The syncbar's status text is bare block text otherwise — empty
+    // nodes on the WebKitGTK bridge (D-485 fact 3). The slot's
+    // visually-hidden span carries the composed line (label + space +
+    // display form) as the block's name; the visible label and stamp
+    // are aria-hidden twins carrying the same strings, so a healthy
+    // engine reads the line exactly once.
+    mockState().lastSyncSuccessAt = '2026-11-19T11:32:22.123Z'
+    const wrapper = await mountPanel()
+    const slot = wrapper.find('.sync-last')
+    expect(slot.get('.visually-hidden').text()).toBe(
+      `Last successful sync: ${formatDateTime('2026-11-19T11:32:22.123Z')}`,
+    )
+    expect(slot.get('span[aria-hidden="true"]').text()).toBe('Last successful sync:')
+    expect(slot.get('strong[aria-hidden="true"]').text()).toBe(
+      formatDateTime('2026-11-19T11:32:22.123Z'),
+    )
+  })
+
   it('a partial attempt replaces the stamp with the partial note (reading 1 XOR)', async () => {
     // Both facts served at once (the §7.10 status read carries them
     // independently) — the ONE slot shows the partial note only
@@ -373,6 +392,11 @@ describe('SyncPanel facts (MAIN-024/026/027)', () => {
     const wrapper = await mountPanel()
     expect(wrapper.find('.sync-last').text()).toContain('Last attempt: partial')
     expect(wrapper.find('.sync-last strong').exists()).toBe(false)
+    // The parity pair (D-492): the AT-read name span and the
+    // aria-hidden twin carry the same settled form.
+    const slot = wrapper.find('.sync-last')
+    expect(slot.get('.visually-hidden').text()).toBe('Last attempt: partial')
+    expect(slot.get('span[aria-hidden="true"]').text()).toBe('Last attempt: partial')
   })
 })
 
@@ -430,6 +454,14 @@ describe('SyncPanel run (MAIN-030, §9.4 phase 4)', () => {
       progress.emit({ phase: 'write', done: 2, total: 8 })
       await flushPromises()
       expect(wrapper.find('.sync-progress').text()).toContain('2 of 8')
+      // The parity pair (D-492): the aria-live region announces through
+      // the AT-read name span (bare "k of N" text is empty on the
+      // WebKitGTK bridge, D-485 fact 3); the aria-hidden twin carries
+      // the same string (the spinner's own aria-hidden span excluded).
+      expect(wrapper.find('.sync-progress .visually-hidden').text()).toBe('2 of 8')
+      expect(
+        wrapper.find('.sync-progress span[aria-hidden="true"]:not(.sync-spinner)').text(),
+      ).toBe('2 of 8')
 
       // The replaced command never ran the mock's body, so the
       // store's post-run read (the completed arm's own columns read,
@@ -855,7 +887,7 @@ describe('SyncPanel: the Unsynced changes dialog (T-200, MAIN-026)', () => {
     const world = activeRows()
     expect(
       wrapper.findAll('tbody tr').map((row) => ({
-        project: row.find('.ss-proj').text(),
+        project: row.get('.ss-proj .visually-hidden').text(),
         file: row.find('.ss-file code').text(),
       })),
     ).toEqual([{ project: world[0].name, file: `${world[0].path}/AGENTS.md` }])
@@ -994,11 +1026,19 @@ describe('SyncPanel: the empty-build confirmation (T-202, D-25)', () => {
       // reading makes the write destructive).
       expect(wrapper.find('dialog.modal').exists()).toBe(true)
       expect(wrapper.findAll('h2').some((h2) => h2.text() === 'Empty sync result')).toBe(true)
-      expect(wrapper.find('.modal-text').text()).toContain('2 projects')
-      expect(wrapper.findAll('.sync-empty-list li').map((li) => li.text())).toEqual([
-        rows[0].name,
-        rows[1].name,
-      ])
+      // The parity pair (D-492): the count sentence reads from the
+      // message block's visually-hidden name span; the twin read
+      // selects on the aria-hidden attribute (review r1 P2-2).
+      expect(wrapper.find('.modal-text .visually-hidden').text()).toContain('2 projects')
+      expect(wrapper.get('.modal-text span[aria-hidden="true"]').text()).toContain('2 projects')
+      expect(
+        wrapper.findAll('.sync-empty-list li').map((li) => li.get('.visually-hidden').text()),
+      ).toEqual([rows[0].name, rows[1].name])
+      expect(
+        wrapper
+          .findAll('.sync-empty-list li')
+          .map((li) => li.get('span[aria-hidden="true"]').text()),
+      ).toEqual([rows[0].name, rows[1].name])
       expect(
         wrapper.find('.modal-actions button[value="confirm"]').classes().includes('btn-danger'),
       ).toBe(true)
@@ -1096,10 +1136,13 @@ describe('SyncPanel: the empty-build confirmation (T-202, D-25)', () => {
       await flushPromises()
 
       expect(wrapper.find('dialog.modal').exists()).toBe(true)
-      expect(wrapper.find('.modal-text').text()).toContain('2 projects')
+      expect(wrapper.find('.modal-text .visually-hidden').text()).toContain('2 projects')
       const names = wrapper.findAll('.sync-empty-list li')
       expect(names).toHaveLength(1)
-      expect(names[0]?.text()).toBe(rows[0].name)
+      expect(names[0]?.get('.visually-hidden').text()).toBe(rows[0].name)
+      // The parity twins (review r1 P2-2).
+      expect(wrapper.get('.modal-text span[aria-hidden="true"]').text()).toContain('2 projects')
+      expect(names[0]?.get('span[aria-hidden="true"]').text()).toBe(rows[0].name)
     } finally {
       ipc.commands.syncRun = real
     }

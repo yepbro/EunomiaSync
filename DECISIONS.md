@@ -78834,6 +78834,223 @@ ruling. The reviewer's optional follow-up — a separate `.opencode`
 (no-slash) ignore rule for the symlink — is reported to the owner as a
 board follow-up, not applied here.
 
+### D-492 — T-562: the parity pattern lands on the four AT-critical surface families — the ConfirmDialog message, the unsynced-changes list's table and its window's prose, the error alert's lines, the syncbar's status texts — each block's name rides the in-flown `<time>`-fact shape (a visually-hidden span carrying the full text, the visible twin aria-hidden) — 2026-12-04
+
+**Problem:** D-485's fact 3 (the live-desktop walk): bare block text
+exposes EMPTY nodes on the WebKitGTK a11y bridge — `<p>` paragraphs
+and `<th>`/`<td>` cells carry `name=''` AND zero Atspi.Text content
+("nodes carrying text content: 0" in every walk); static text exists
+ONLY where the app rendered visually-hidden spans (the `<time>` facts,
+MatrixInstructionRow.vue:700-717, the hidden spans :706/:715, observed
+reading as `static` with name=the full date). The upstream escalation is the owner's open move
+(T-563's drafts) with upstream timelines attached; the surfaces stay
+blind NOW. The parity pattern is in-flown and live-proven; this task
+sweeps it across the AT-critical surfaces the card names: ConfirmDialog
+messages, the UnsyncedChangesList table, the alert's lines, the
+syncbar's statuses.
+
+**Evidence note:** the walk dumps themselves (`*-textwalk.txt`) lived
+in t-549's gitignored `target/` and did not survive; the recorded
+reads live in D-485's text and the surviving machine evidence in
+`.opencode/reports/t549-live/` — the walk driver `textwalk.py` (its
+final line prints the `nodes carrying text content: N` stat), the run
+logs `outer*.log` (the walks' timeline: 10-baseline, 20-hidedialog,
+40-unsynced, 50-activity each walked), and `chromium-ax-probe.log`
+(the healthy-engine contrast: bare paragraphs read there, and the
+`<time>` facts read exactly once — the aria-hidden compact excluded).
+
+**Readings (rule 1/2, before code):**
+
+1. **The name form → the literal `<time>`-fact parity span,
+   name=content.** The fork: (a) a visually-hidden span carrying the
+   full text plus the visible twin aria-hidden, inside the same block —
+   the in-flown MatrixInstructionRow shape — against (b) a short
+   aria-label on the block. The criterion is what AT reads: for dialog
+   MESSAGES the full text — NFR-021's contract is the dialog explains
+   what will happen, and a label shortening it would break the parity
+   between what a sighted user and an AT user hear; for STATUSES the
+   settled form is likewise the visible text itself (already short —
+   "k of 8", "Last successful sync: …"). An aria-label on
+   non-interactive blocks (`p`/`th`/`td`/`span`) is advisory in ARIA
+   practice and unproven on this engine; the parity span is the
+   OBSERVED-working form (D-485 fact 3). The aria-hidden twin is
+   load-bearing, not decoration: without it a healthy engine would read
+   the block's content TWICE (the visible text plus the hidden span),
+   and the Chromium contrast shows the time facts reading exactly once
+   with the twin aria-hidden. So every surface takes
+
+   `<span class="visually-hidden">{{ full }}</span><span
+aria-hidden="true">{{ visible }}</span>`
+
+   inside the same block, both spans binding the same string (the
+   name equals the content the block shows); composed lines bind the
+   composed string through one computed so the twins cannot drift.
+   The global `.visually-hidden` utility (styles/base.css:108) needs
+   no new styles; AppErrorAlert's older scoped copy (:343-354, the
+   T-143 shape) hides identically and stays untouched.
+
+2. **The surface list, grep-verified against the walk convictions**
+   (the four families the card names; every surface is bare static
+   text in the convicted class):
+   - ConfirmDialog.vue:173-175 — the renderer's own message paragraph
+     (`{{ payload.message }}`) — the walk's "confirm messages"; one
+     fix covers every renderer consumer that passes a `message`
+     payload (HideInstruction, CustomDelete, ArchiveProject,
+     AboutUpdateCard's install-confirm…). Two confirm dialogs compose
+     through BaseModal DIRECTLY with their own bare
+     `<p class="modal-text">`: BulkConfirmDialog (:59, the matrix
+     column's 10+ ask — the same convicted class, an in-zone dialog
+     component, fixed with its own pair and pinned through the
+     owner-flow spec, ProjectColumnHeader.spec) and VariantDeleteDialog
+     (:63, the library-editor zone — a recorded residual). The only
+     `#message` slot consumer is in-zone and fixed at its call site
+     (SyncPanel's D-25 ask, below).
+   - UnsyncedChangesList.vue — the walk's convicted table: the project
+     cell (`td.ss-proj`, :45), the target-file cell (`td.ss-file
+code`, :46-48), and the two `th` column headers (:39-41, the same
+     convicted th/td class; the visually-hidden caption already
+     exists); plus the component's empty state `<p class="hist-empty">`
+     (:53, "Everything is synced." — a convicted bare-paragraph status
+     line).
+   - UnsyncedChangesDialog.vue:246/:248 — the window's own subtitle
+     and hint paragraphs: the walk convicted "the dialog subtitles"
+     class ON THIS dialog (the 40-unsynced walk), and the window is
+     the list surface's owner.
+   - AppErrorAlert.vue — the alert's lines, all bare static text
+     inside the `role="alert"` cluster (which therefore announces an
+     empty shell on the engine): the context line (:197), the title
+     (:198-201, its icon already aria-hidden), the facts `dl`'s
+     dt/dd rows (:202-219, including the cause row), the no-write
+     reassurance (:223). The copy-status region (:238) already rides a
+     visually-hidden span — no fix.
+   - SyncPanel.vue — the syncbar's status texts, bare static text in
+     non-interactive elements: the "k of N" progress line (:392-394,
+     inside the aria-live region — the announcement carries nothing on
+     the engine without it), the last-sync slot's two arms (:409 the
+     partial note; :410-413 the label plus the `<strong>` stamp), and
+     the D-25 empty-confirm `#message` slot (:448-453 — a
+     ConfirmDialog-class message in this panel's own markup, with the
+     wiped projects' NAMES in its list: NFR-021's informed-consent
+     content, so the `li` rows take the pair too — the observed rule
+     "static text exists ONLY where the app rendered visually-hidden
+     spans" covers them though no walk enumerated an `li`). The
+     panel's BUTTONS (Run sync, the counter pill, mid-run Cancel)
+     already read — interactive elements compose their names from
+     contents (the walks read the dialogs' buttons; the counter's
+     words compose into the button's name) — no fix, no pin.
+
+**Out of the list (honest residuals, rule 11 — the grep sweep after
+the fix):** the summary window's prose and result-table cells
+(SyncSummaryDialog's subtitle/note/empty paragraphs :182/:191/:202/:229,
+SyncSummaryTable's bare header and reason/file cells :72-79 — a fifth
+family the card does not name); VariantDeleteDialog's own bare
+message paragraph (:63, the BaseModal-direct composition, the
+library-editor zone); the bare labeled `th` cells and text `td` cells
+of the other tables (ActivityDialog :314-321, HistoryDialog
+:378-379, SettingsBackupsTab :285-302 — captions exist, cells bare);
+every other bare `<p>`/`<span>` line across the editor and library
+surfaces. NO live-desktop walk was performed in this task (the card
+makes it optional and T-561's driver-form work is queued): the shipped
+shape is the literal in-flown `<time>`-fact shape whose live exposure
+D-485 already proved on this engine; the unit pins prove the DOM
+shape, the engine reading stays attributed to that recorded
+observation and must not be claimed as re-verified here.
+
+**The fix and its falsifiability:** parity spans on the surfaces above
+— one visually-hidden span plus one aria-hidden twin per block, the
+block's name = its full visible content; composed lines (the syncbar
+stamp, the progress count) single-source the string through computeds;
+BulkConfirmDialog's composed question takes the same pair (its `line`
+computed bound to both spans). The pins (rule 4), one per surface in
+the component's own spec:
+ConfirmDialog.spec.ts (the message pair), UnsyncedChangesDialog.spec.ts
+(the list's only spec home — the caption's text pin, each row's
+project/file cell pair with the file twin, the two header pairs, the
+empty-state pair, the window's subtitle/hint pairs), AppErrorAlert.spec.ts
+(the title/context pairs — the context twin included, the facts rows'
+pairs, the cause pair with its twin, the no-write pair with its twin),
+ProjectColumnHeader.spec.ts (the bulk ask's pair through the owner-flow
+`dialogText` read plus the twin), SyncPanel.spec.ts (the progress pair,
+the stamp and partial-note pairs, the D-25 message and list-name pairs
+with their twins). Each pin asserts the AT-read string (the
+visually-hidden span's text equals the block's full content) and the
+visible twin; the shared readers (AppErrorAlert's `atText`,
+RecoveryScreen's `alertRow`, StartupErrorScreen's `factValues`) guard
+the name span against being doubly hidden (`aria-hidden` on it would
+silence the block while every text read still passes — review r1
+P2-2). Strip the hidden span, or un-hide the twin, and the pin goes
+red (mutations run and restored byte-identical; the mutation backups
+in `.opencode/reports/t562-mutations/` are refreshed from the final
+committed tree after the review fixes, so they mirror it for
+re-verification; the original round's restorations were cmp-verified
+at run time, before the Prettier pass re-wrapped two files).
+Existing textContent-based assertions that the doubled DOM text would
+break re-true to the span-scoped reads (the same string, the new
+shape) — no assertion loosens; the e2e smoke's k-of-N observer
+re-trues the same way (it records the region's AT-name span, not the
+doubled textContent — review r1 P1-1).
+
+**Checks (exit codes; the diff touches .ts/.vue):** `pnpm lint` — 0;
+`pnpm format:check` — 0 (after `prettier --write` on the touched
+files); `pnpm typecheck` — 0 (one narrowing fix: the facts-row pin's
+`find` guards throw instead of the non-narrowing `toBeDefined`);
+`pnpm test` — 0, 2927 passed (105 files; 43 in-place failures and 21
+consumer-spec failures during the sweep were all the textContent
+doubling class, re-trued to the parity-span reads, none loosened);
+`pnpm run e2e` (the FULL Playwright suite — the shape CI runs,
+.github/workflows/ci.yml:397) — 0, 8 passed, run after review r1's
+P1-1: the smoke spec's k-of-N observer recorded the progress region's
+raw textContent, which the parity pair doubles — the observer re-trued
+to the region's AT-name span (the same re-true the unit consumers
+took), the strict `^k of N$` oracle and the tick facts unchanged; the
+pre-fix "e2e not run — no layout zone touched" excuse covered only the
+geometry spec and was WRONG for this text oracle on a changed surface.
+Mutations (rule 4, all run and restored byte-identical,
+`cmp`-verified): stripping a visually-hidden span reds the pin on
+every family (ConfirmDialog message, the list's project cell,
+the alert title, the syncbar stamp), and un-hiding a visible twin
+reds the twin assertion. The mutation backups live in the gitignored
+`.opencode/reports/t562-mutations/`, refreshed from the final
+committed tree after the review fixes so they mirror it (the original
+round's restorations were verified at run time; two files were later
+re-wrapped by Prettier, so the stale copies no longer proved anything —
+review r1 P3-3).
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t562-r1.md`): REQUEST_CHANGES — 0×P0, 1×P1, 2×P2,
+3×P3.** The reviewer re-ran the checks (lint/typecheck/test 2927,
+Prettier clean) and measured the e2e failure live. All findings taken
+into the amended commit: P1-1 the e2e smoke k-of-N oracle (fixed: the
+observer reads the AT-name span; the full suite ran green); P2-1
+BulkConfirmDialog is a BaseModal-direct composition, not a renderer
+consumer — the false coverage claim corrected AND the dialog fixed
+with its own pair, pinned through the owner-flow spec; P2-2 five
+surfaces whose pins did not select the twin's aria-hidden (twin reads
+added; the shared readers now guard the name span against being
+doubly hidden); P3-1 the claimed caption pin added for real; P3-2 two
+line citations corrected (VariantDeleteDialog.vue:63, the `<time>`
+facts :700-717); P3-3 the stale mutation backups refreshed from the
+committed tree and the record re-worded.
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t562-r2.md`): REQUEST_CHANGES — 0×P0, 1×P1, 0×P2,
+2×P3.** The reviewer verified five of six round-1 fixes landed
+(table-by-table, with line citations), re-ran all five check suites
+green (an isolated e2e rerun after a CPU-contention failure of the
+scroll-FPS gate — not a commit regression), and raised: P1 the
+round-1 P3-3 fix was claimed in this record but the backup files were
+NEVER actually re-saved (cmp still differed for two files — a claim
+without an act, rule 11); P3 the bulk ask's `dialogText` reader
+lacked the doubly-hidden guard; P3 RecoveryScreen's `alertRow`
+guarded the dt's span but not the dd's. All taken in the final
+amend: the guards added (dialogText, alertRow's dd — the shared
+readers' blanket claim in the fix paragraph is now fully true), and
+the four mutation backups re-saved from the FINAL committed tree with
+`cmp` equality verified for all four after this amend — the record's
+refresh claim now describes an act that happened. Third round not
+demanded — the house two-round cycle is complete (deepseek-v4.1-flash,
+hy4-flash).
+
 ### D-493 — T-550: S6's fault arm reaches the real-IPC smoke — the D-099 mechanics cannot arm a store transaction from outside the process, so the refusal is staged by the environment (a seeded SQLite trigger), the real rollback and the real E_VALIDATION region alert are observed live, and the recovery re-send applies the whole set — 2026-12-04
 
 **Problem:** the real-IPC smoke form (D-472/D-475) had closed every S6

@@ -355,6 +355,25 @@ const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.join
  * digits.
  */
 const dirtyCountText = computed(() => n(sync.dirtyCount))
+
+/**
+ * The progress line's single-sourced string (D-492): the parity pair
+ * (the visually-hidden name span + the aria-hidden visible twin) binds
+ * ONE computed — the twins cannot drift.
+ */
+const progressText = computed(() =>
+  sync.progress === null
+    ? null
+    : t('sync.progress', { done: n(sync.progress.done), total: n(sync.progress.total) }),
+)
+
+/**
+ * The last-sync stamp line's single-sourced string (D-492): exactly
+ * what the block shows — the label, a space, the store's display form.
+ */
+const stampLine = computed(() =>
+  sync.lastSuccessAtLabel === null ? null : `${t('sync.lastSyncLabel')} ${sync.lastSuccessAtLabel}`,
+)
 </script>
 
 <template>
@@ -384,14 +403,19 @@ const dirtyCountText = computed(() => n(sync.dirtyCount))
     <!-- Run progress (MAIN-030): shown while a run ticks; the "k of N"
          text waits for progress facts (the sync store's production
          subscription — the facade seam exists since T-417/D-373), the
-         spinner alone covers the optimistic start. The mid-run Cancel
-         control (T-552, §9.4 phase 2 step 3) rides beside it, live
-         exactly while a run holds the flag. -->
+         spinner alone covers the optimistic start. The "k of N" line
+         takes the parity pair (D-492): the aria-live region's
+         announcement carries nothing on the WebKitGTK bridge without a
+         visually-hidden name span (D-485 fact 3); the twin is
+         aria-hidden so a healthy engine reads it once. The mid-run
+         Cancel control (T-552, §9.4 phase 2 step 3) rides beside it,
+         live exactly while a run holds the flag. -->
     <span class="sync-progress" aria-live="polite" :hidden="!sync.isRunning">
       <span class="sync-spinner" aria-hidden="true"></span>
-      <span v-if="sync.progress !== null">{{
-        t('sync.progress', { done: n(sync.progress.done), total: n(sync.progress.total) })
-      }}</span>
+      <span v-if="progressText !== null">
+        <span class="visually-hidden">{{ progressText }}</span>
+        <span aria-hidden="true">{{ progressText }}</span>
+      </span>
     </span>
     <button
       v-if="sync.isRunning"
@@ -405,11 +429,20 @@ const dirtyCountText = computed(() => n(sync.dirtyCount))
     </button>
 
     <!-- The last-sync slot (MAIN-027, reading 1): the partial note
-         replaces the stamp until the next success moves the time in. -->
-    <span v-if="showPartialNote" class="sync-last">{{ t('sync.lastAttemptPartial') }}</span>
+         replaces the stamp until the next success moves the time in.
+         Both arms take the parity pair (D-492) — bare footer status
+         text is empty on the bridge; the stamp's hidden span binds the
+         composed line (label + space + display form, the `stampLine`
+         computed), the visible label span and the `<strong>` are
+         aria-hidden twins. -->
+    <span v-if="showPartialNote" class="sync-last">
+      <span class="visually-hidden">{{ t('sync.lastAttemptPartial') }}</span>
+      <span aria-hidden="true">{{ t('sync.lastAttemptPartial') }}</span>
+    </span>
     <span v-else-if="showStamp" class="sync-last">
-      {{ t('sync.lastSyncLabel') }}
-      <strong>{{ sync.lastSuccessAtLabel }}</strong>
+      <span class="visually-hidden">{{ stampLine }}</span>
+      <span aria-hidden="true">{{ t('sync.lastSyncLabel') }}</span>
+      <strong aria-hidden="true">{{ sync.lastSuccessAtLabel }}</strong>
     </span>
 
     <span class="spacer"></span>
@@ -445,11 +478,24 @@ const dirtyCountText = computed(() => n(sync.dirtyCount))
        open; stacked over any window through BaseModal's registry. -->
   <ConfirmDialog v-if="emptyConfirm.open" :dialog="emptyConfirm">
     <template #message>
+      <!-- The ask's message and the wiped projects' names take the
+           parity pair (D-492): a bare slot paragraph is as empty on
+           the bridge as the renderer's own (D-485 fact 3), and the
+           names are NFR-021's informed-consent content — the list rows
+           carry their own pairs. -->
       <p>
-        {{ t('sync.emptyConfirmMessage', { count: n(awaitingIds.length) }, awaitingIds.length) }}
+        <span class="visually-hidden">{{
+          t('sync.emptyConfirmMessage', { count: n(awaitingIds.length) }, awaitingIds.length)
+        }}</span>
+        <span aria-hidden="true">{{
+          t('sync.emptyConfirmMessage', { count: n(awaitingIds.length) }, awaitingIds.length)
+        }}</span>
       </p>
       <ul class="sync-empty-list">
-        <li v-for="row in awaitingRows" :key="row.id">{{ row.name }}</li>
+        <li v-for="row in awaitingRows" :key="row.id">
+          <span class="visually-hidden">{{ row.name }}</span>
+          <span aria-hidden="true">{{ row.name }}</span>
+        </li>
       </ul>
     </template>
   </ConfirmDialog>

@@ -309,7 +309,7 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     // UI-011's "why": the code is visible text.
     expect(alert.text()).toContain('E_VALIDATION')
     // The context line names the operation (the muted lead-in).
-    expect(alert.get('.context').text()).toBe('A matrix action')
+    expect(alert.get('.context .visually-hidden').text()).toBe('A matrix action')
   })
 
   it('the library read refusal renders (the startup-load surface) and the next successful read clears it', async () => {
@@ -322,7 +322,7 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     const alert = wrapper.find('.app-error')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('E_DB_LOCKED')
-    expect(alert.get('.context').text()).toBe('Loading the library')
+    expect(alert.get('.context .visually-hidden').text()).toBe('Loading the library')
     // The reset: the store's own successful load clears the flags and
     // the display follows (the warm start's retry, the write-path
     // reload — the same observable).
@@ -341,7 +341,7 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     const alert = wrapper.find('.app-error')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('E_DB_LOCKED')
-    expect(alert.get('.context').text()).toBe('Loading the projects')
+    expect(alert.get('.context .visually-hidden').text()).toBe('Loading the projects')
     // The reset: a successful projects read — the sync store's
     // post-run refresh IS one (D-402's completed arm) — clears it.
     await projects.load()
@@ -361,7 +361,7 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('E_VALIDATION')
     expect(alert.text()).not.toContain('E_DB_LOCKED')
-    expect(alert.get('.context').text()).toBe('A matrix action')
+    expect(alert.get('.context .visually-hidden').text()).toBe('A matrix action')
   })
 
   it('the library read outranks the projects read (D-439 reading 7)', async () => {
@@ -396,7 +396,9 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     const store = useLibraryStore()
     store.writeError = mockAppError('E_VALIDATION', 'errors.validation')
     await nextTick()
-    expect(wrapper.find('.app-error').get('.context').text()).toBe('A matrix action')
+    expect(wrapper.find('.app-error').get('.context .visually-hidden').text()).toBe(
+      'A matrix action',
+    )
 
     // The bounds-fixture drop: Branch (depths 1–4) INTO Target (depth
     // 3) — the ALG-062 alignment would start it at level 5 and push
@@ -409,8 +411,10 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     // title is the dedicated bounds copy (D-440: the composed key
     // resolves through the catalog, not the generic validation text).
     expect(alert.find('.context').exists()).toBe(false)
-    expect(alert.find('.title').text()).toBe(
-      '⚠ The move was refused: a heading in the branch would leave heading levels 2 to 6.',
+    // The parity name span (D-492): the catalog line itself — the
+    // ⚠ icon is presentational, never part of the name.
+    expect(alert.get('.title .visually-hidden').text()).toBe(
+      'The move was refused: a heading in the branch would leave heading levels 2 to 6.',
     )
     expect(alert.text()).toContain('E_VALIDATION')
 
@@ -418,7 +422,9 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     // D-398 posture); this one plans silent (self-drop — no send), so
     // the region fact resurfaces (the accepted D-360 residual).
     await dropRow(wrapper, 'Branch', 'Branch')
-    expect(wrapper.find('.app-error').get('.context').text()).toBe('A matrix action')
+    expect(wrapper.find('.app-error').get('.context .visually-hidden').text()).toBe(
+      'A matrix action',
+    )
   })
 
   it('a served row’s restore refusal surfaces end to end — the click records, the alert shows (the hide/restore pin)', async () => {
@@ -560,6 +566,6 @@ describe("the matrix family's error region (T-434, D-439)", () => {
     const alert = wrapper.find('.app-error')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('E_VALIDATION')
-    expect(alert.get('.context').text()).toBe('A matrix action')
+    expect(alert.get('.context .visually-hidden').text()).toBe('A matrix action')
   })
 })

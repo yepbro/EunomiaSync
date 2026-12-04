@@ -976,7 +976,7 @@ describe("App — the matrix region's error fact (T-434, D-439)", () => {
     const alert = shell.get('main.matrix-wrap .app-error')
     expect(alert.find('[role="alert"]').exists()).toBe(true)
     expect(alert.text()).toContain('E_VALIDATION')
-    expect(alert.get('.context').text()).toBe('A matrix action')
+    expect(alert.get('.context .visually-hidden').text()).toBe('A matrix action')
     // The fact's lifecycle owns the display: clearing it (the next
     // attempt's start — the actions layer's act) unmounts the alert.
     store.writeError = null
@@ -999,7 +999,7 @@ describe("App — the matrix region's error fact (T-434, D-439)", () => {
     await flushPromises()
     const alert = shell.get('main.matrix-wrap .app-error')
     expect(alert.text()).toContain('E_DB_LOCKED')
-    expect(alert.get('.context').text()).toBe('Loading the library')
+    expect(alert.get('.context .visually-hidden').text()).toBe('Loading the library')
   })
 })
 
@@ -1982,10 +1982,12 @@ describe('App — the other §10 startup refusals (T-220)', () => {
       // §10 action row's update-the-app advice (the E_DB_TOO_NEW
       // group's catalog line).
       const alert = shell.find('.app-error')
-      expect(alert.find('.title').text()).toBe(
-        '⚠ The database uses schema 7, but this app supports only 6',
+      // The parity name span (D-492): the catalog line itself — the
+      // ⚠ icon is presentational, never part of the name.
+      expect(alert.get('.title .visually-hidden').text()).toBe(
+        'The database uses schema 7, but this app supports only 6',
       )
-      const values = alert.findAll('.facts dd').map((dd) => dd.text())
+      const values = alert.findAll('.facts dd').map((dd) => dd.get('.visually-hidden').text())
       expect(values[values.length - 1]).toBe('Update the app to a newer version.')
     } finally {
       ipc.commands.projectsList = real
@@ -2004,10 +2006,10 @@ describe('App — the other §10 startup refusals (T-220)', () => {
       // UPD-004's sentence and the "pointing to the copy" fact: the
       // override action row interpolates backup_path verbatim.
       const alert = shell.find('.app-error')
-      expect(alert.find('.title').text()).toBe(
-        '⚠ A database migration failed and was rolled back; the app did not change the database',
+      expect(alert.get('.title .visually-hidden').text()).toBe(
+        'A database migration failed and was rolled back; the app did not change the database',
       )
-      const values = alert.findAll('.facts dd').map((dd) => dd.text())
+      const values = alert.findAll('.facts dd').map((dd) => dd.get('.visually-hidden').text())
       expect(values[values.length - 1]).toBe(
         `Install the previous app version, or update to a fixed release. The pre-migration copy of the database is at ${migrationEnvelope.params.backup_path}.`,
       )

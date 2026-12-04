@@ -242,10 +242,18 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<UnsyncedChange
     <form method="dialog">
       <h2 :id="titleId">{{ t('sync.pendingTitle') }}</h2>
 
-      <!-- The mock-up's #ss-pending-list block: the subtitle, the live list, the hint. -->
-      <p class="modal-text">{{ t('sync.pendingSubtitle') }}</p>
+      <!-- The mock-up's #ss-pending-list block: the subtitle, the live list, the hint.
+           Both prose lines take the parity pair (D-492): bare paragraphs
+           expose empty on the WebKitGTK bridge (D-485 fact 3). -->
+      <p class="modal-text">
+        <span class="visually-hidden">{{ t('sync.pendingSubtitle') }}</span>
+        <span aria-hidden="true">{{ t('sync.pendingSubtitle') }}</span>
+      </p>
       <UnsyncedChangesList v-if="showList" :rows="pendingRows" />
-      <p class="ps-hint">{{ t('sync.pendingHint') }}</p>
+      <p class="ps-hint">
+        <span class="visually-hidden">{{ t('sync.pendingHint') }}</span>
+        <span aria-hidden="true">{{ t('sync.pendingHint') }}</span>
+      </p>
 
       <div class="modal-actions">
         <button value="close" class="btn btn-ghost">{{ t('sync.close') }}</button>

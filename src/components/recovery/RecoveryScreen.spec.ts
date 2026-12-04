@@ -73,12 +73,26 @@ const findButton = (wrapper: VueWrapper, label: string) =>
   wrapper.findAll('button').find((button) => button.text() === label)
 
 /** The rendered text of the alert's labeled fact row (a dt/dd pair),
- * scoped to the rendered AppErrorAlert (the UI-011 row oracle). */
+ * scoped to the rendered AppErrorAlert (the UI-011 row oracle), read
+ * through the row's parity pairs (D-492): the dt matches by its
+ * visually-hidden name span, the value reads from the dd's own. */
 function alertRow(scope: VueWrapper | DOMWrapper<Element>, label: string): string {
   const dts = scope.findAll('dt')
-  const index = dts.findIndex((dt) => dt.text() === label)
+  const index = dts.findIndex((dt) => {
+    const span = dt.get('.visually-hidden')
+    // The name span must stay visible to AT (review r1 P2-2): a
+    // doubly-hidden span would silence the row while reads still pass.
+    expect(span.attributes('aria-hidden')).toBeUndefined()
+    return span.text() === label
+  })
   if (index === -1) throw new Error(`no row labeled "${label}"`)
-  return scope.findAll('dd')[index]?.text() ?? ''
+  const dd = scope.findAll('dd')[index]
+  if (dd === undefined) return ''
+  // The dd's own span under the same guard (review r2): the value must
+  // stay visible to AT exactly like its label.
+  const span = dd.get('.visually-hidden')
+  expect(span.attributes('aria-hidden')).toBeUndefined()
+  return span.text()
 }
 
 /** The open confirmation dialog, when one is open. */
@@ -312,7 +326,9 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
     expect(wrapper.emitted('recovered')).toBeUndefined()
     const region = wrapper.find('.recovery-region .app-error')
     expect(region.exists()).toBe(true)
-    expect(region.find('.title').text()).toContain('A field or value failed validation')
+    expect(region.find('.title .visually-hidden').text()).toContain(
+      'A field or value failed validation',
+    )
     expect(region.text()).toContain('E_VALIDATION')
     // The recovery-surface override (T-438/D-395): the same envelope
     // on a form surface says "Fix the invalid field…" — here the alert
@@ -627,7 +643,9 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
         'the envelope renders',
       )
       const region = wrapper.find('.recovery-copies .app-error')
-      expect(region.find('.title').text()).toContain('There is no space left on the volume')
+      expect(region.find('.title .visually-hidden').text()).toContain(
+        'There is no space left on the volume',
+      )
       expect(region.text()).toContain('E_DISK_FULL')
       // The recovery override does not blanket the screen (T-438/D-395):
       // under the same recoveryMode prop a doable §10 action keeps its

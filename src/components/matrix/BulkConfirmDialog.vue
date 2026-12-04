@@ -56,7 +56,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<BulkConfirmRes
     <BaseModal :open="props.dialog.open" :labelled-by="titleId" @close="onClose">
       <form method="dialog">
         <h2 :id="titleId">{{ t('matrix.bulkConfirm.title') }}</h2>
-        <p class="modal-text">{{ line }}</p>
+        <p class="modal-text">
+          <!-- The ask's parity pair (D-492, the `<time>`-fact shape):
+               the composed question is the block's AT name — a bare
+               paragraph exposes empty on the WebKitGTK bridge (D-485
+               fact 3) — and the visible twin is aria-hidden so a
+               healthy engine reads it once. -->
+          <span class="visually-hidden">{{ line }}</span>
+          <span aria-hidden="true">{{ line }}</span>
+        </p>
         <div class="modal-actions">
           <button value="cancel" class="btn btn-ghost">{{ t('matrix.bulkConfirm.cancel') }}</button>
           <button value="continue" class="btn btn-primary">

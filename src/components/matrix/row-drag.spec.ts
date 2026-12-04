@@ -849,8 +849,10 @@ describe('the grid wires the drag (T-198)', () => {
     // the dedicated per-class copy through the composed envelope's
     // key (D-440), the params only inside the collapsed envelope.
     expect(alert.text()).toContain('E_VALIDATION')
-    expect(alert.find('.title').text()).toBe(
-      '⚠ The move was refused: a heading in the branch would leave heading levels 2 to 6.',
+    // The parity name span (D-492): the catalog line itself — the
+    // ⚠ icon is presentational, never part of the name.
+    expect(alert.get('.title .visually-hidden').text()).toBe(
+      'The move was refused: a heading in the branch would leave heading levels 2 to 6.',
     )
   })
 
@@ -1012,7 +1014,9 @@ describe('the grid wires the drag (T-198)', () => {
     // bounds family), so the rendered title is the GENERIC
     // validation copy — the bounds family's arms answer their own
     // dedicated keys on the wire since D-451.
-    expect(wrapper.find('.app-error .title').text()).toBe('⚠ A field or value failed validation')
+    expect(wrapper.get('.app-error .title .visually-hidden').text()).toBe(
+      'A field or value failed validation',
+    )
     // The next drop attempt clears or replaces the refusal — a valid
     // plan (and its mock resolution) leaves no alert standing.
     rowMove.mockResolvedValueOnce({ ok: true })

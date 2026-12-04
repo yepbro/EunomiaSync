@@ -171,7 +171,14 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ConfirmResult>
     <form method="dialog">
       <h2 :id="titleId">{{ payload.title }}</h2>
       <p v-if="payload.message !== undefined && slots.message === undefined" class="modal-text">
-        {{ payload.message }}
+        <!-- The message's parity pair (D-492, the `<time>`-fact
+             shape): the visually-hidden span carries the full text —
+             the bridge's name for this block — and the visible twin is
+             aria-hidden so a healthy engine reads the line exactly
+             once. A bare paragraph here exposes empty on WebKitGTK
+             (D-485 fact 3). -->
+        <span class="visually-hidden">{{ payload.message }}</span>
+        <span aria-hidden="true">{{ payload.message }}</span>
       </p>
       <div v-else-if="slots.message !== undefined" class="modal-text">
         <slot name="message" />

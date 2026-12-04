@@ -75,8 +75,18 @@ describe('ConfirmDialog plain mode (the explanation + two buttons)', () => {
     const { wrapper } = mountConfirm(PLAIN)
     expect(wrapper.find('h2').text()).toBe('Clear the column?')
     const line = wrapper.find('.modal-text')
-    expect(line.text()).toBe('The assignments in this column return to the main variant.')
     expect(line.element.tagName).toBe('P')
+    // The parity pair (D-492): the visually-hidden span carries the
+    // full message — the bridge's name for this block (a bare <p>
+    // exposes empty on WebKitGTK, D-485 fact 3) — and the visible twin
+    // is aria-hidden carrying the same string, so a healthy engine
+    // reads the line exactly once.
+    expect(line.get('.visually-hidden').text()).toBe(
+      'The assignments in this column return to the main variant.',
+    )
+    expect(line.get('span[aria-hidden="true"]').text()).toBe(
+      'The assignments in this column return to the main variant.',
+    )
   })
 
   it('a danger tone confirm carries btn-danger, enabled, labeled by the payload', () => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
+import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AppErrorAlert from './AppErrorAlert.vue'
 import {
@@ -62,12 +62,43 @@ function mountAlert(error: AppErrorWire, contextKey?: string, recoveryMode?: boo
   })
 }
 
-/** The rendered text of the labeled row `<dt>Label</dt><dd>value</dd>`. */
+/**
+ * The rendered text of the labeled row `<dt>Label</dt><dd>value</dd>`,
+ * read through the parity pairs (D-492): the dt matches by its
+ * visually-hidden name span, the value reads from the dd's own.
+ */
 function rowValue(wrapper: VueWrapper, label: string): string {
   const dts = wrapper.findAll('dt')
-  const index = dts.findIndex((dt) => dt.text() === label)
+  const index = dts.findIndex((dt) => atText(dt) === label)
   if (index === -1) throw new Error(`no row labeled "${label}"`)
-  return wrapper.findAll('dd')[index].text()
+  return atText(wrapper.findAll('dd')[index])
+}
+
+/**
+ * The block's AT-read string — its visually-hidden name span's content
+ * (the D-492 parity pair: the bridge names the block from this span).
+ * The span must stay visible to AT: a doubly-hidden span (aria-hidden
+ * on it too) would silence the block entirely while every text read
+ * still passes — guarded here so every atText-based pin covers it
+ * (review r1 P2-2).
+ */
+function atText(block: DOMWrapper<Element>): string {
+  const span = block.get('.visually-hidden')
+  expect(span.attributes('aria-hidden')).toBeUndefined()
+  return span.text()
+}
+
+/**
+ * The block's visible presentation — its aria-hidden spans' texts
+ * joined (the title's presentational icon rides its own aria-hidden
+ * span beside the twin).
+ */
+function seenText(block: DOMWrapper<Element>): string {
+  return block
+    .findAll('span[aria-hidden="true"]')
+    .map((span) => span.text())
+    .join(' ')
+    .trim()
 }
 
 describe('AppErrorAlert', () => {
@@ -92,7 +123,13 @@ describe('AppErrorAlert', () => {
     })
 
     it('renders the "what happened" title from the message key', () => {
-      expect(wrapper.find('.title').text()).toBe('⚠ Writing the target file failed')
+      // The parity pair (D-492): the AT-read name span carries the
+      // plain title (the icon is presentational, not part of the
+      // name), the visible twin composes icon + text — exactly what a
+      // sighted user reads.
+      const titleBlock = wrapper.find('.title')
+      expect(atText(titleBlock)).toBe('Writing the target file failed')
+      expect(seenText(titleBlock)).toBe('⚠ Writing the target file failed')
     })
 
     it('renders the "where" row from the path and project params', () => {
@@ -108,6 +145,27 @@ describe('AppErrorAlert', () => {
       expect(rowValue(wrapper, 'What to do')).toBe(
         'Run the sync again; if the file stays damaged, restore it from the backup in the data directory.',
       )
+    })
+
+    it('each facts row is a parity pair naming its label and value (D-492)', () => {
+      // The alert region announces through these rows; bare dt/dd text
+      // exposes empty on the WebKitGTK bridge (D-485 fact 3). Both the
+      // label and the value carry the visually-hidden name span; the
+      // visible twins are aria-hidden carrying the same strings, so a
+      // healthy engine reads each once. A mutant stripping a span (or
+      // un-hiding a twin) goes red here.
+      const rows = wrapper
+        .findAll('dt')
+        .map((dt, index) => ({ dt, dd: wrapper.findAll('dd')[index] }))
+      const where = rows.find((row) => atText(row.dt) === 'Where')
+      if (where === undefined) throw new Error('no "Where" row rendered')
+      expect(atText(where.dd)).toBe('web — /srv/web/AGENTS.md')
+      expect(seenText(where.dt)).toBe('Where')
+      expect(seenText(where.dd)).toBe('web — /srv/web/AGENTS.md')
+      const why = rows.find((row) => atText(row.dt) === 'Why')
+      if (why === undefined) throw new Error('no "Why" row rendered')
+      expect(atText(why.dd)).toBe('E_WRITE_FAILED — OS error 13 (PermissionDenied)')
+      expect(seenText(why.dd)).toBe('E_WRITE_FAILED — OS error 13 (PermissionDenied)')
     })
 
     it('keeps the raw OS message out of the visible rows (envelope only)', () => {
@@ -142,8 +200,8 @@ describe('AppErrorAlert', () => {
         details: null,
       }
       const wrapper = mountAlert(error)
-      expect(wrapper.find('.title').text()).toBe(
-        '⚠ The database uses schema 2, but this app supports only 1',
+      expect(atText(wrapper.find('.title'))).toBe(
+        'The database uses schema 2, but this app supports only 1',
       )
     })
 
@@ -155,7 +213,7 @@ describe('AppErrorAlert', () => {
         details: null,
       }
       const wrapper = mountAlert(error)
-      expect(wrapper.find('.title').text()).toBe('⚠ The database is damaged (row 3 missing data)')
+      expect(atText(wrapper.find('.title'))).toBe('The database is damaged (row 3 missing data)')
     })
   })
 
@@ -175,8 +233,8 @@ describe('AppErrorAlert', () => {
 
     it('renders the UPD-004 title', () => {
       const wrapper = mountAlert(migrationFailed)
-      expect(wrapper.find('.title').text()).toBe(
-        '⚠ A database migration failed and was rolled back; the app did not change the database',
+      expect(atText(wrapper.find('.title'))).toBe(
+        'A database migration failed and was rolled back; the app did not change the database',
       )
     })
 
@@ -244,7 +302,7 @@ describe('AppErrorAlert', () => {
         message_key: 'errors.validation.name_too_long',
       }
       const wrapper = mountAlert(error)
-      expect(wrapper.find('.title').text()).toBe('⚠ Something went wrong')
+      expect(atText(wrapper.find('.title'))).toBe('Something went wrong')
       expect(rowValue(wrapper, 'Where')).toBe('web — /srv/web/AGENTS.md')
       expect(rowValue(wrapper, 'Why')).toBe('E_VALIDATION — OS error 13 (PermissionDenied)')
       // The family key rides its code's §10 action group.
@@ -338,7 +396,10 @@ describe('AppErrorAlert', () => {
   describe('operation context', () => {
     it('renders the context line for a known key', () => {
       const wrapper = mountAlert(writeFailed, 'app.title')
-      expect(wrapper.find('.context').text()).toBe('EunomiaSync')
+      expect(atText(wrapper.find('.context'))).toBe('EunomiaSync')
+      // The parity twin (review r1 P2-2): the visible twin read
+      // selects on the aria-hidden attribute.
+      expect(wrapper.get('.context span[aria-hidden="true"]').text()).toBe('EunomiaSync')
     })
 
     it('renders nothing for an unknown key', () => {
@@ -662,7 +723,7 @@ describe('the detailed backup error (T-204, BKP-005/009/S10/UI-011, D-363)', () 
     })
 
     it('answers WHAT happened from the message key', () => {
-      expect(wrapper.find('.title').text()).toBe('⚠ A backup could not be created or verified')
+      expect(atText(wrapper.find('.title'))).toBe('A backup could not be created or verified')
     })
 
     it('answers WHERE with the project name AND the source file path', () => {
@@ -683,7 +744,11 @@ describe('the detailed backup error (T-204, BKP-005/009/S10/UI-011, D-363)', () 
       const cause = rowValue(wrapper, 'Cause')
       expect(cause).toContain(BACKUP_FOLDER)
       expect(cause).toContain('cannot write the backup copy')
-      expect(wrapper.find('[role="alert"]').find('dd.cause').text()).toBe(BACKUP_OS_MESSAGE)
+      expect(atText(wrapper.find('[role="alert"]').find('dd.cause'))).toBe(BACKUP_OS_MESSAGE)
+      // The parity twin (review r1 P2-2).
+      expect(wrapper.get('[role="alert"] dd.cause span[aria-hidden="true"]').text()).toBe(
+        BACKUP_OS_MESSAGE,
+      )
     })
 
     it('answers WHAT TO DO with the §10 recommendation', () => {
@@ -698,7 +763,11 @@ describe('the detailed backup error (T-204, BKP-005/009/S10/UI-011, D-363)', () 
       const alert = wrapper.find('[role="alert"]')
       const line = alert.find('.no-changes')
       expect(line.exists()).toBe(true)
-      expect(line.text()).toBe(
+      expect(atText(line)).toBe(
+        'No project file was changed — the run stopped before the write step.',
+      )
+      // The parity twin (review r1 P2-2).
+      expect(line.get('span[aria-hidden="true"]').text()).toBe(
         'No project file was changed — the run stopped before the write step.',
       )
       expect(alert.text()).toContain('No project file was changed')
@@ -730,7 +799,7 @@ describe('the detailed backup error (T-204, BKP-005/009/S10/UI-011, D-363)', () 
       ...writeFailed,
       details: { os_code: 13, os_kind: 'CopyFailed', os_message: BACKUP_OS_MESSAGE },
     })
-    expect(wrapper.findAll('dt').some((dt) => dt.text() === 'Cause')).toBe(false)
+    expect(wrapper.findAll('dt').some((dt) => atText(dt) === 'Cause')).toBe(false)
     expect(wrapper.find('.no-changes').exists()).toBe(false)
   })
 
@@ -742,8 +811,8 @@ describe('the detailed backup error (T-204, BKP-005/009/S10/UI-011, D-363)', () 
       ...backupFailed,
       details: { os_code: 13, os_kind: 'CopyFailed', os_message: null },
     })
-    expect(wrapper.findAll('dt').some((dt) => dt.text() === 'Cause')).toBe(false)
-    expect(wrapper.find('.no-changes').text()).toBe(
+    expect(wrapper.findAll('dt').some((dt) => atText(dt) === 'Cause')).toBe(false)
+    expect(atText(wrapper.find('.no-changes'))).toBe(
       'No project file was changed — the run stopped before the write step.',
     )
   })

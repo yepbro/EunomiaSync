@@ -151,7 +151,7 @@ describe('MatrixFrame: the shell region (T-169 slimming)', () => {
     const alert = region.find('.app-error')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('E_VALIDATION')
-    expect(alert.get('.context').text()).toBe('A matrix action')
+    expect(alert.get('.context .visually-hidden').text()).toBe('A matrix action')
     // At rest (no fact) the region carries no alert — the optional
     // prop's default keeps every existing mount shape valid.
     const bare = mountFrame({

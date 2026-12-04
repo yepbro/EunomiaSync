@@ -194,33 +194,70 @@ const { state: copyState, copy: copyEnvelope } = useCopyFeedback(2500)
          live region nested in another live region re-announces
          unpredictably. -->
     <div role="alert" class="message">
-      <p v-if="context" class="context">{{ context }}</p>
+      <!-- Every line below takes the parity pair (D-492, the
+           `<time>`-fact shape): bare block text exposes empty nodes on
+           the WebKitGTK bridge (D-485 fact 3), so this role=alert
+           region would announce an empty shell — the visually-hidden
+           span carries each block's full text as its name, the visible
+           twin is aria-hidden so a healthy engine reads it once. -->
+      <p v-if="context" class="context">
+        <span class="visually-hidden">{{ context }}</span>
+        <span aria-hidden="true">{{ context }}</span>
+      </p>
       <p class="title">
         <span class="icon" aria-hidden="true">⚠</span>
-        {{ title }}
+        <span class="visually-hidden">{{ title }}</span>
+        <span aria-hidden="true">{{ title }}</span>
       </p>
       <dl class="facts">
         <template v-if="whereText !== null">
-          <dt>{{ t('errors.where.label') }}</dt>
-          <dd>{{ whereText }}</dd>
+          <dt>
+            <span class="visually-hidden">{{ t('errors.where.label') }}</span>
+            <span aria-hidden="true">{{ t('errors.where.label') }}</span>
+          </dt>
+          <dd>
+            <span class="visually-hidden">{{ whereText }}</span>
+            <span aria-hidden="true">{{ whereText }}</span>
+          </dd>
         </template>
-        <dt>{{ t('errors.why.label') }}</dt>
+        <dt>
+          <span class="visually-hidden">{{ t('errors.why.label') }}</span>
+          <span aria-hidden="true">{{ t('errors.why.label') }}</span>
+        </dt>
         <dd>
-          <code>{{ whyText }}</code>
+          <span class="visually-hidden">{{ whyText }}</span>
+          <span aria-hidden="true"
+            ><code>{{ whyText }}</code></span
+          >
         </dd>
         <!-- The composed BKP-005 line of a backup failure (the backups
              folder path and the cause, D-363): verbatim, its own row. -->
         <template v-if="causeText !== null">
-          <dt>{{ t('errors.cause.label') }}</dt>
-          <dd class="cause">{{ causeText }}</dd>
+          <dt>
+            <span class="visually-hidden">{{ t('errors.cause.label') }}</span>
+            <span aria-hidden="true">{{ t('errors.cause.label') }}</span>
+          </dt>
+          <dd class="cause">
+            <span class="visually-hidden">{{ causeText }}</span>
+            <span aria-hidden="true">{{ causeText }}</span>
+          </dd>
         </template>
-        <dt>{{ t('errors.actions.label') }}</dt>
-        <dd>{{ actionText }}</dd>
+        <dt>
+          <span class="visually-hidden">{{ t('errors.actions.label') }}</span>
+          <span aria-hidden="true">{{ t('errors.actions.label') }}</span>
+        </dt>
+        <dd>
+          <span class="visually-hidden">{{ actionText }}</span>
+          <span aria-hidden="true">{{ actionText }}</span>
+        </dd>
       </dl>
       <!-- The no-write reassurance (BKP-005/S10, D-363): stated, not
            implied — inside the alert region so it announces with the
            message. -->
-      <p v-if="noChangesKey !== null" class="no-changes">{{ t(noChangesKey) }}</p>
+      <p v-if="noChangesKey !== null" class="no-changes">
+        <span class="visually-hidden">{{ t(noChangesKey) }}</span>
+        <span aria-hidden="true">{{ t(noChangesKey) }}</span>
+      </p>
     </div>
     <details class="envelope-details">
       <summary>{{ t('errors.details.summary') }}</summary>
