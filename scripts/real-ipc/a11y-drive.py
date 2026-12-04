@@ -195,24 +195,20 @@ def set_text_of(obj, text):
 
 
 def text_of(obj):
-    """The entry's text through the Atspi.Text interface. The end offset
-    must be the EXPLICIT character count: get_text(0, -1) hangs the
-    WebKitGTK bridge (the run's recorded lesson)."""
-    iface = None
-    for getter in ("get_text_iface", "get_text"):
-        try:
-            iface = getattr(obj, getter)()
-            if iface is not None and hasattr(iface, "get_text"):
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    if iface is None or not hasattr(iface, "get_text"):
-        return ""
-    try:
-        count = iface.get_character_count()
-        return iface.get_text(0, count) or ""
-    except Exception:  # noqa: BLE001
-        return ""
+    """The entry's text through the Atspi.Text interface. Two forms
+    matter, both pinned by the T-567 live probe (and the first by the
+    run's recorded lesson): the end offset must be the EXPLICIT
+    character count — get_text(0, -1) hangs the WebKitGTK bridge — and
+    on at-spi2 2.60's binding the content getter must be called UNBOUND
+    through the interface class: obj.get_text(start, end) binds to the
+    new API's no-argument interface getter (returns Atspi.Text, never
+    content), so the naive call TypeErrors into this function's old
+    silent empty read. The flattened get_character_count() is the
+    count's working form. A refused read RAISES (the shell caller
+    answers its own nonzero rc) — an empty content and a broken read
+    must never be indistinguishable (the T-567 r1 P3-4 lesson)."""
+    count = obj.get_character_count()
+    return Atspi.Text.get_text(obj, 0, count) or ""
 
 
 def dump(obj, depth=0, max_depth=40):
@@ -341,7 +337,14 @@ def run(argv):
         if not found:
             print("NO MATCH")
             return 1
-        print(text_of(found[0]))
+        try:
+            print(text_of(found[0]))
+        except Exception as error:  # noqa: BLE001
+            # rc 4 = the Text iface refused (distinct from NO MATCH):
+            # the shell field_value wrapper treats any nonzero rc as a
+            # failed read and never compares a verdict line as a value.
+            print(f"TEXT READ FAILED: {error}", file=sys.stderr)
+            return 4
         return 0
     if cmd == "focus":
         for _ in range(ATTEMPTS):

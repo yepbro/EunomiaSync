@@ -133,14 +133,38 @@ set_text() {
   grep -q -- "-> True" <<<"$out"
 }
 
-# fill_field <fragment> <text> <old-length> — replace a text entry's
-# whole content WITHOUT any modifier key and WITHOUT the Text read (the
-# WebKitGTK bridge hangs on Text::get_text here): a11y focus, Home
-# (caret to the start), the new text, then Delete over the old length
-# (the staged value's known length). set_text (the EditableText SetValue)
-# is tried first — the bridge refuses it on this box, the fallback is
-# the working path.
-fill_field() {
+# field_value <fragment> — the entry's current text content (the Text
+# iface's explicit-count read — D-472 lesson 3's working form; the
+# naive get_text(0, -1) hangs the bridge, this one does not), the
+# comparison-grade read for the fill verification below. The call is
+# bounded by timeout(1): a hung bridge reads as a failed read
+# (rc 124), never as a hung scenario. NO MATCH (rc 1) and the
+# driver's own TEXT READ FAILED line (rc 4 — the Text iface refused)
+# are FAILED reads — the caller never compares a driver verdict line
+# as a value, and an empty content (rc 0) stays distinguishable from
+# a broken read. No transient retry here: the `text` subcommand
+# absorbs its own bus hiccups inside one process (find_with_retry)
+# and only ever answers 0/1/4 — the outer fill loop re-drives a
+# hiccup via its next attempt.
+field_value() { # fragment -> content on stdout; nonzero on a failed read
+  local out rc=0
+  out=$(timeout 10 python3 "$A11Y_DRIVE" text "$1" 2>/dev/null) && rc=0 || rc=$?
+  printf '%s\n' "$out"
+  return "$rc"
+}
+
+# fill_field_once <fragment> <text> <length> — ONE fill attempt, the
+# original T-538 path: a11y focus, Home (caret to the start), the new
+# text, then Delete over the given length. set_text (the EditableText
+# SetValue) is tried first — the bridge refuses it on this box, the
+# fallback is the working path. The length-delete is exact over ANY
+# current content: the inserted text lands before it and the Deletes
+# remove exactly <length> characters after the insertion point. The
+# xte steps' failures are gated explicitly (the wrapper calls this in
+# a || list, where errexit is suspended — an unchecked xte would
+# return 0 past a dead keyboard; the gates keep the old set -e
+# behavior: a failed keystroke fails the attempt).
+fill_field_once() {
   local fragment=$1 text=$2 oldlen=${3:-0} out i
   if out=$(a11y set_text "$fragment" "$text"); then
     echo "  [a11y] $out"
@@ -157,13 +181,65 @@ fill_field() {
   fi
   echo "  [a11y] $out"
   sleep 0.3
-  xte "key Home"
+  xte "key Home" || {
+    echo "FAIL: the Home keypress on [$fragment] failed (xte)" >&2
+    return 1
+  }
   sleep 0.15
-  xte "str $text"
+  xte "str $text" || {
+    echo "FAIL: the typing on [$fragment] failed (xte)" >&2
+    return 1
+  }
   sleep 0.2
-  for ((i = 0; i < oldlen; i++)); do xte "key Delete"; done
+  for ((i = 0; i < oldlen; i++)); do
+    xte "key Delete" || {
+      echo "FAIL: a Delete keypress on [$fragment] failed (xte)" >&2
+      return 1
+    }
+  done
   sleep 0.2
   echo "  [a11y] filled [$fragment] (Home+type+Delete x$oldlen)"
+}
+
+# fill_field <fragment> <text> <old-length> — replace a text entry's
+# whole content and PROVE what landed (T-567): after the fill the
+# field's value is read back (field_value — the machine oracle) and
+# compared against the typed string. A mismatch — the xte flake class
+# (a doubled keystroke, the D-475/D-490 recorded doubled dot) — is
+# repaired by re-filling over the CURRENT content's own read-back
+# length (the length-delete is exact over any content, so one re-fill
+# lands the typed string exactly), bounded to three attempts; then the
+# honest FAIL names its class: a read succeeded at least once — the
+# value never verified, got and want named; no read ever succeeded —
+# the last rc. The callers' contract is unchanged: the signature, the
+# set_text-first order and the keyboard fallback are the original
+# path — the verification only turns a silent misfill into a named
+# failure at its own step.
+fill_field() {
+  local fragment=$1 text=$2 oldlen=${3:-0}
+  local attempt got rc=0 len_for_delete=$oldlen read_ok=0
+  for ((attempt = 1; attempt <= 3; attempt++)); do
+    fill_field_once "$fragment" "$text" "$len_for_delete" || return 1
+    rc=0
+    got=$(field_value "$fragment") || rc=$?
+    if ((rc == 0)); then
+      read_ok=1
+      if [[ "$got" == "$text" ]]; then
+        echo "  [a11y] verified [$fragment]: the read-back matches (attempt $attempt)"
+        return 0
+      fi
+      echo "  [a11y] read-back mismatch on [$fragment] (attempt $attempt): got [$got] want [$text]; re-filling over length ${#got}"
+      len_for_delete=${#got}
+    else
+      echo "  [a11y] the read-back read failed on [$fragment] (attempt $attempt, rc $rc); re-filling, the read is re-tried"
+    fi
+  done
+  if ((read_ok == 1)); then
+    echo "FAIL: fill_field [$fragment]: the typed value did not verify in 3 attempts: got [$got] want [$text]" >&2
+  else
+    echo "FAIL: fill_field [$fragment]: the read-back read never succeeded in 3 attempts (last rc $rc)" >&2
+  fi
+  return 1
 }
 
 # text_of <fragment> — the accessible's current text content (Text iface)

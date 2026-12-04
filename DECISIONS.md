@@ -79592,6 +79592,260 @@ The review phase ends here: two rounds on two different models,
 both APPROVE, every finding taken or explicitly declined with its
 reason on the record.
 
+### D-498 — T-567: fill_field verifies the typed value by read-back — the a11y Text read (D-472 lesson 3's explicit-count form) is the machine oracle, a mismatch re-fills over the read-back length (bounded retries), and the honest FAIL names got and want — 2026-12-04
+
+**Problem:** xte's typing inside `fill_field` occasionally prints an
+extra character (the doubled dot — 1 of 5 T-554 runs; D-490's own
+mutation walk died on one; the class recorded since D-475), so a
+scenario reddened at the NEXT machine assert (a DB read-back far from
+the cause) and the failure read as the scenario's own. The driver
+primitive never verified what landed: the keyboard path typed and
+returned 0 unconditionally.
+
+**Sources:** D-475 (:75489-75729 — the scenarios, the WebKitGTK
+lessons, the flake class's first record), D-490 (:78514-78755 — the
+doubled-dot sighting inside the mutation walk), D-472 (:75069-75265 —
+lesson 3: the Text read's working end-offset form), D-494 (:79291-79429 —
+the zone discipline), `scripts/real-ipc/drivers.sh` (pre-change
+:136-172 — the unverified fill and the unused display read),
+`scripts/real-ipc/a11y-drive.py` (pre-change :197-215 — the old
+text_of dance; post-change :197-211 — the unbound content read),
+at-spi2-core 2.60.4 / pygobject gi 3.56.2 (the binding's introspection,
+the dpkg receipts), and `scripts/real-ipc/smoke-s9.sh` (the
+compatibility run's scenario).
+
+**Readings (rule 1 — the card's fork, decided at the sources before
+any driver byte):**
+
+1. **Reading (i) — the a11y read-back of the field's value — TAKEN,
+   with the platform fact the first walk forced (rule 2).** The Text
+   read through the driver's `text` subcommand is the machine oracle
+   the criterion asks for, BUT the naive call form does not answer on
+   this box: the first (mutated-oracle) walk's every read-back came
+   back EMPTY (rc 0, an empty line), and the probes (throwaway
+   launcher runs over target/real-ipc-smoke/t567-probe{,-read}.py,
+   gitignored; not committed) pinned why — at-spi2-core 2.60.4
+   (dpkg; gi 3.56.2) reshaped the API: `Accessible.get_text()` is now
+   the no-argument INTERFACE getter (returns Atspi.Text, never
+   content), so a11y-drive.py's old `obj.get_text(0, count)` dance
+   TypeErrors into its silent empty read; the flattened
+   `get_character_count()` is live-correct (the probe read 33 — the
+   typed 17 plus the staged 16), and the content answers to the
+   UNBOUND interface call `Atspi.Text.get_text(obj, 0, count)`
+   (probe round 2: both the object and the iface as self returned the
+   exact content; `get_text_at_offset(0, LINE_START).content` agrees).
+   D-472 lesson 3 stands (the end offset must be the explicit count —
+   `get_text(0, -1)` hangs the bridge over DBus); the PYTHON call form
+   is what changed with the binding. The fix is a11y-drive.py's
+   text_of (:197-211 — the unbound call, the probe's receipt in its
+   docstring; a refused read RAISES and the `text` subcommand answers
+   the named rc 4, so an empty content and a broken read stay
+   distinguishable — the round-1 P3-4 form); the drivers' a11y
+   subcommands live in
+   that file, and it is neither a scenario nor the launcher (T-551's
+   coordination zone untouched). Each read is bounded by
+   timeout(1) in the drivers' field_value wrapper — a hung bridge
+   reads as a failed read (rc 124), never as a hung scenario (no
+   transient retry there: the `text` subcommand absorbs its own bus
+   hiccups inside one process and only answers 0/1/4 — the round-2
+   P3-4 form). The retry on a
+   mismatch re-fills over the CURRENT content's own read-back length:
+   Home+type inserts before the content and the length-delete removes
+   exactly that many characters after the inserted text, so ONE
+   re-fill lands the typed string exactly over ANY current content (a
+   doubled dot, a leftover suffix, empty). Three attempts, then the
+   honest FAIL naming got and want.
+2. **Reading (ii) — the per-character cross-check against an xte log —
+   refused.** xte emits no receipt of what the X server received, so a
+   per-character ledger would record what was SENT; its only landed
+   side (a character count on the field) is reading (i) again — as a
+   substitute (ii) is strictly weaker (it cannot see the landing at
+   all), and it multiplies the latency the criterion minimizes. The
+   criterion (machine oracle; minimal latency) lands on (i) alone.
+
+**The form:** `drivers.sh` splits the old one-shot body into
+`fill_field_once` (the original T-538 path: the set_text-first
+attempt, the a11y focus, Home, the typed text, Delete over the given
+length — the keyboard steps' failures now gated explicitly, since the
+wrapper calls the once inside a `||` list where errexit is suspended
+and an unchecked xte would return 0 past a dead keyboard) and the new
+`fill_field` wrapper that keeps the callers' contract — the same
+signature `(fragment, text, old-length)`, the same set_text-first
+order and keyboard fallback — and after every attempt reads the
+field's value back (`field_value`, the bounded `text` read — the
+timeout-capped subprocess) and compares it against the typed string.
+A mismatch
+re-fills over the read-back length (three attempts, each mismatch
+naming got/want and the length it re-fills over); after the budget
+the FAIL names its class by the round-1 P2-1 form: a read succeeded
+at least once (the read_ok flag) — the value never verified, got and
+want named; no read ever succeeded — the last rc. The
+set_text-landed branch would be verified the same way (it cannot
+occur on this box — the bridge refuses SetValue on web inputs,
+D-472 lesson 3; the Run section notes it as unobserved, kept for
+the primitive's portability). `a11y-drive.py`'s
+text_of is the binding fix above (raise-on-refused, the named rc 4 in
+the `text` subcommand); nothing else in the drivers or the scenarios
+moved.
+
+**Mutation (rule 4):** the verification's reference corrupted —
+`[[ "$got" == "${text}." ]]` — walked twice. The FIRST walk (12:31,
+t567-mutation-run.log) predates the read fix: its three attempts read
+`got []` (the empty pre-fix readings — the platform fact reading (i)
+records) and reddened at step 1's fill_field with the named FAIL,
+exit 1; that red does not isolate the corrupted reference (the
+round-1 P2-2 finding — recorded, not hidden). The SECOND walk is the
+proof, over the final bytes: the fixed read returned the TRUE landed
+value every attempt ("got [Sync probe text edited.] ... re-filling
+over length 23" — the real-length repair path, exercised with 23,
+not 0), the corrupted reference mismatched it, and the scenario
+reddened exactly at step 1's fill_field ("FAIL: fill_field [Variant
+text]: the typed value did not verify in 3 attempts", exit 1 —
+t567-mutation2-run.log; the mutated bytes pinned by
+t567-mutation2.diff and t567-drivers-mutated2.sha256, the unmutated
+by t567-drivers-pre-mutation2.sha256; the printed want stays the
+true $text because the corruption lives in the comparison alone —
+the mismatch on a correct value IS the demonstration). The bytes
+restored byte-identical (sha256 71f01aaf…0f30b both sides). Honesty
+note: these prove the MECHANISM (verify → bounded retry → the named
+red at its own step, never an always-green oracle — the corrupted
+reference cannot pass); the REAL flake's frequency stays unmeasured
+(the card's out-of-scope line) — but the round-2 final walk below
+HAPPENED to hit one, twice, and the mechanism repaired it live.
+
+**Run (2026-12-04):** smoke-s9 through the launcher — PASS, exit 0
+(the launcher's real exit code) over the first commit's bytes
+(t567-final-run.log), the round-1-amended bytes
+(t567-final2-run.log), and the round-2-amended bytes
+(t567-final3-run.log): the first two walks verified both fill_field
+calls on the FIRST attempt ("[a11y] verified [Variant text]: the
+read-back matches (attempt 1)", twice each), every assert green in
+sequence. The round-2 walk is the task's own proof against the REAL
+flake class: the Solo-probe fill's first attempt read the DOUBLED
+DOT ("got [Solo probe text edited..]", 24 chars — the xte
+double-print the card names), the re-fill over the read-back length
+24 healed it but its own typing flaked again (a doubled "d" — "got
+[Solo probe text edited.d.]", 25), and the third attempt verified
+the exact value — the scenario went GREEN on a flake that
+pre-T-567 would have reddened the DB assert after the Save (the
+exact mis-attribution this task exists to close), with the DB
+cross-check reading the repaired text. Backward compatibility: the
+scenario's bytes are untouched by this
+task; the primitive answers its old contract plus the verification
+(two added "[a11y] verified" lines per fill, ~1 s each). The
+input-type fields (s3b's "Instruction name"/"Variant name" —
+`<input type=text>`, not the probed textarea class) read the same
+way: the probe walk (t567-probe3-run.log) read all three editor
+fields through the fixed subcommand — rc 0 with the exact prefilled
+content each ("Sync probe", "Main", "Sync probe text."). The
+failed-read rc path is exercised directly (the drivers' field_value
+against a nonexistent fragment — the receipt kept at
+target/real-ipc-smoke/t567-fieldvalue-failedread.log:
+`field_value rc=1 out=[NO MATCH]`); the
+set_text-landed branch stays unobserved on this box (the bridge
+refuses SetValue on web inputs — D-472 lesson 3; the branch exists
+for the primitive's portability, noted as such). The port-isolation
+fallback fired as designed (1429 busy → 1430). Artifacts under
+target/real-ipc-smoke/ (gitignored).
+
+**Checks (exit codes):** `pnpm lint` 0, `pnpm format:check` 0,
+`bash -n` on drivers.sh 0, `py_compile` on a11y-drive.py 0 — over the
+first commit's bytes and again over each review-amended state
+(rounds 1 and 2). The
+shell/python sources are outside prettier's globs; no `.ts`/`.vue` was
+touched, so the suites are NOT run in this task and that is stated,
+not implied (the T-538/D-472 precedent): no vitest, no playwright. No
+Rust was touched, so `cargo test --doc --workspace` is not required
+(the D-195 rule gates it on Rust diffs). Diff scope: DECISIONS.md,
+scripts/real-ipc/{drivers.sh,a11y-drive.py} — no scenario, no
+launcher (T-551's zone), no docs (fill_field's mechanics are not
+doc-claimed anywhere; README/manual-smoke name no fill_field).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t567-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+2×P2, 5×P3. The reviewer verified the zone discipline (exactly the
+three files, no T-551 files), the once-body's behavioral identity to
+the old fill_field, the final run's real receipts (the PASS sentinel
+against the launcher's RUN_STATUS gate), the sha256 restore match,
+the platform facts against the probe logs, and the retry argument's
+exactness; dispositions, all TAKEN in the amended commit (the
+scenario re-run green over the fixed bytes):
+
+- _P2-1 TAKEN_ — the final FAIL branch keyed on the LAST attempt's
+  rc, so a walk that read twice and lost the read only on attempt 3
+  would have said "the read never succeeded" — a lying reason class.
+  The branch now keys on a read_ok flag: any successful read → the
+  got/want summary; only a walk with no successful read at all says
+  "never succeeded (last rc)".
+- _P2-2 TAKEN_ — the first mutation walk predates the read fix (its
+  empty `got` readings reddened the unmutated code identically), so
+  that red did not isolate the corrupted reference, and the real
+  length repair had only been exercised with length 0. The mutation
+  was re-walked over the fixed bytes (the second walk above — the
+  real `got`, the length-23 re-fills, the diff/sha256 artifacts);
+  the record states both walks and what each proves.
+- _P3-1 TAKEN_ — `fill_field_once … || return 1` suspends errexit
+  inside the once, so an unchecked failing xte would have returned 0
+  past a dead keyboard (fail-closed only via the read-back, but the
+  old set -e behavior was silently weakened). The three xte steps
+  now carry explicit named gates.
+- _P3-2 TAKEN_ — only the textarea class had been read back live;
+  s3b's `<input type=text>` fields were unproven. The probe walk
+  read all three editor fields through the fixed subcommand (rc 0,
+  exact prefilled content) — the receipt above.
+- _P3-3 TAKEN_ — the read-failed branch had no recorded exercise
+  (and the set_text-landed branch cannot occur on this box). The
+  field_value rc receipt (`rc=1 out=[NO MATCH]` against a
+  nonexistent fragment, kept at
+  target/real-ipc-smoke/t567-fieldvalue-failedread.log) is
+  recorded; the set_text-landed branch is
+  noted as unobservable on this bridge, kept for the primitive's
+  portability.
+- _P3-4 TAKEN_ — text_of's blanket except collapsed every read
+  failure into an rc-0 empty value (the exact first-walk failure
+  shape, indistinguishable from an empty field). A refused read now
+  RAISES; the `text` subcommand answers the named stderr line and
+  rc 4; field_value's comment names the classes (NO MATCH rc 1, TEXT
+  READ FAILED rc 4, timeout rc 124 — all FAILED reads, never
+  values).
+- _P3-5 TAKEN_ — the D-record's post-change text_of citation had
+  drifted from the function's real span; the record now pins the
+  amended bytes' span :197-211 at every occurrence (the round-1
+  interim counted the blanket-except line the P3-4 raise form
+  removed).
+
+Review round 2 (opencode-go/hy4-flash, 2026-12-04; report
+`.opencode/reviews/t567-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+0×P2, 4×P3. The reviewer re-verified every round-1 disposition
+against the amended bytes (the read_ok reachability simulated, the
+xte gates as the once-body's only delta, the rc-4 plumbing end to
+end, the mutation artifacts' sha256 chain reconstructed, the zone
+discipline, the green receipts against the launcher's RUN_STATUS
+gate) and found no behavior defect; all four findings are
+record/evidence-traceability, TAKEN in the amended commit:
+
+- _P3-1 TAKEN_ — the round-1 P3-5 "correction" was itself stale: the
+  P3-4 raise form removed the line it counted, so the amended
+  function ends at :211 — the record had three mutually inconsistent
+  spans. All occurrences now pin :197-211.
+- _P3-2 TAKEN_ — the form section's "the set_text-landed branch is
+  verified the same way" read as a claim of observed verification
+  against the Run section's unobserved note; reworded to the
+  hypothetical.
+- _P3-3 TAKEN_ — the failed-read receipt lived only in a shell
+  transcript outside the kept artifacts; the direct field_value call
+  was re-run into
+  target/real-ipc-smoke/t567-fieldvalue-failedread.log and the
+  record names it.
+- _P3-4 TAKEN_ — field_value's inner transient-retry loop was a dead
+  branch (the `text` subcommand absorbs its own transient hiccups
+  and only answers 0/1/4 — rc 3 unreachable); the loop is removed,
+  the comment states the no-retry rationale, and the record's
+  "transient-retried" wording is re-trued.
+
+The review phase ends here: two rounds on two different models, both
+ACCEPT WITH FIXES, every finding taken, none rejected.
+
 ### D-501 — T-570: `.gitignore`'s `.opencode/` rule is replaced by the slash-free `.opencode` so the orchestrator's worktree symlink stops appearing as `?? .opencode` — closes the t563-r1 finding-4 follow-up — 2026-12-04
 
 **Problem:** t563-r1 finding 4 (`opencode-go/deepseek-v4.1-flash`,
