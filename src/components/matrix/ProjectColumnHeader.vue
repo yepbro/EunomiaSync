@@ -58,7 +58,12 @@
 // of the raw instant (day-month-time, MAIN-028's example shape), and a
 // never-synced one renders the fixed "no
 // sync yet" note (no fabricated date). The dirty dot carries the fixed
-// unsynced-changes tooltip. The "⋮" is pinned to the cell's right edge
+// unsynced-changes tooltip, and SINCE T-542/D-478 its dirty verdict is
+// LIVE in the served world: `liveStatus` overlays the sync store's
+// `state://dirty` folds (joined by the served id — one DirtyState cache
+// behind the pill, the dialog and the dots) onto the read-derived
+// status, ok↔dirty only; the seed world overlays nothing. The "⋮" is
+// pinned to the cell's right edge
 // by css (UI-023) — the same spot in every column regardless of the
 // label width.
 // THE D-09 UNAVAILABLE PAIR (T-177, D-360): the Locate…/Archive
@@ -112,6 +117,7 @@ import { injectMatrixActions } from '../../stores/matrix/actions'
 import { matrixUiKey } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
+import { useSyncStore } from '../../stores/sync/store'
 import { useDialog } from '../ui/useDialog'
 import { formatDayMonthTime } from '../../date'
 import { isProjectColor } from '../../lib/project-colors'
@@ -206,6 +212,11 @@ const startEdit = (): void => {
 // bare mounts — the DEV showcases and the floating specs — run without
 // an active Pinia, and an unfed header reads the seed prop only.
 const projectsStore = props.projectId === undefined ? undefined : useProjectsStore()
+// The dirty set's owner (T-542/D-478): the same conditional adoption —
+// the dot joins THIS store's live set by the served id (one DirtyState
+// cache behind the pill, the dialog and the dots; the D-478 reading ii
+// declined a second, projects-side fold).
+const syncStore = props.projectId === undefined ? undefined : useSyncStore()
 
 /**
  * One header's display facts: what the template renders, whichever
@@ -262,6 +273,51 @@ const view = computed<HeaderView>(() => {
     status: col.status,
     stamp: col.syncedAt,
   }
+})
+
+/**
+ * The status the header renders (T-542/D-478): `view`'s status with
+ * the dirty axis overlaid by the sync store's LIVE verdict — the dot
+ * follows the `state://dirty` folds between reads, the way the pill
+ * already does. The verdict itself: `dirtyIds.has(id)` while the
+ * store's newest settled load is trustworthy — the pill's own count
+ * boundary (`loaded && !loadFailed && !joinFailed`, SyncPanel's
+ * showCounter: a failed read of EITHER family returns before the set
+ * is re-derived, leaving it empty on a cold start and stale on a warm
+ * one — the round-1 P2); otherwise (before the first load, or under a
+ * failed read) the read-derived flag UNIONed with the set. The union's
+ * two arms answer the two failed-era facts: the flags arm carries the
+ * freshest READ's verdict (a set that never derived must not hide it —
+ * the round-1 P2), the set arm carries the FOLDS, which keep landing
+ * while the reads fail (the subscription is app-lifetime — a live
+ * dirty verdict must light the dot in a stood-down era; the header
+ * battery's live-fold pin reddens under a flag-alone fallback). Where
+ * a folded verdict and a NEWER read contradict (a lost event's
+ * residue — the at-least-once transport), the dot keeps the folded
+ * claim: the read-settles-it letter (bindings.ts's `dirty` doc,
+ * dirty_recalc.rs's record) is the pill's abstention rule, and the
+ * dot — unable to abstain — picks the least-wrong claim (over-report,
+ * self-healing at the next good read, the dialog's own untrusted-world
+ * posture). The overlay moves ONLY the dirty axis of MAIN-028's
+ * precedence: `ok` and `dirty` flip live, while unavailable/deleted/
+ * external keep outranking a live dirty verdict (D-348 reading 3's
+ * independence — a dirty event never promotes a column the read shows
+ * external). The seed world (no served column — bare mounts and the
+ * D-324 lookup-miss posture) overlays nothing: the seed prop's status
+ * stands.
+ */
+const liveStatus = computed<ProjectStatus>(() => {
+  const status = view.value.status
+  const id = props.projectId
+  const col = servedColumn.value
+  if (id === undefined || col === undefined || syncStore === undefined) return status
+  const dirty =
+    syncStore.loaded && !syncStore.loadFailed && !syncStore.joinFailed
+      ? syncStore.dirtyIds.has(id)
+      : col.dirty || syncStore.dirtyIds.has(id)
+  if (status === 'ok') return dirty ? 'dirty' : 'ok'
+  if (status === 'dirty') return dirty ? 'dirty' : 'ok'
+  return status
 })
 
 /**
@@ -499,7 +555,7 @@ const headerTitle = computed(() => {
   const stamp = view.value.stamp
   if (stamp === null) {
     const note = t('matrix.header.stampNever')
-    switch (view.value.status) {
+    switch (liveStatus.value) {
       case 'ok':
       case 'dirty':
         return t('matrix.header.titleNeverSynced', { project: name })
@@ -510,12 +566,12 @@ const headerTitle = computed(() => {
       case 'deleted':
         return t('matrix.header.titleDeletedNoFile', { project: name, stamp: note })
       default: {
-        const exhaustive: never = view.value.status
+        const exhaustive: never = liveStatus.value
         throw new Error(`unknown project status: ${String(exhaustive)}`)
       }
     }
   }
-  switch (view.value.status) {
+  switch (liveStatus.value) {
     case 'ok':
     case 'dirty':
       return t('matrix.header.titleOk', { project: name, stamp })
@@ -538,18 +594,18 @@ const headerTitle = computed(() => {
           })
         : t('matrix.header.titleDeletedNoFile', { project: name, stamp })
     default: {
-      const exhaustive: never = view.value.status
+      const exhaustive: never = liveStatus.value
       throw new Error(`unknown project status: ${String(exhaustive)}`)
     }
   }
 })
 
 /** The sub-line: a clean column shows the short last-sync stamp. */
-const isOk = computed(() => view.value.status === 'ok')
+const isOk = computed(() => liveStatus.value === 'ok')
 
 /** The sub-line text per status (MAIN-028: icon + visible short text). */
 const statusText = computed(() => {
-  switch (view.value.status) {
+  switch (liveStatus.value) {
     case 'dirty':
       return t('matrix.header.subDirty')
     case 'external':
@@ -561,7 +617,7 @@ const statusText = computed(() => {
     case 'ok':
       return cleanSubLine.value
     default: {
-      const exhaustive: never = view.value.status
+      const exhaustive: never = liveStatus.value
       throw new Error(`unknown project status: ${String(exhaustive)}`)
     }
   }
@@ -771,14 +827,17 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
     </span>
     <span v-if="isOk" class="proj-sub">{{ statusText }}</span>
     <!-- Dirty: the dot with its fixed unsynced-changes tooltip (DB-021,
-         D-338 reading 4), then the text (the mock-up's st-dirty line). -->
-    <span v-else-if="view.status === 'dirty'" class="proj-sub st-dirty">
+         D-338 reading 4), then the text (the mock-up's st-dirty line).
+         SINCE T-542/D-478 the marking follows the sync store's live
+         dirty folds between reads (the served world's liveStatus); the
+         seed world keeps the read-derived status. -->
+    <span v-else-if="liveStatus === 'dirty'" class="proj-sub st-dirty">
       <span class="dot" aria-hidden="true" :title="t('matrix.header.dirtyHint')"></span>
       {{ statusText }}
     </span>
     <!-- External / deleted: the warning triangle (the mock-up's
          st-warn line). -->
-    <span v-else-if="hasWarningIcon(view.status)" class="proj-sub st-warn">
+    <span v-else-if="hasWarningIcon(liveStatus)" class="proj-sub st-warn">
       <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
         <path
           d="M8 2.6 14.4 13.4H1.6Z"
@@ -811,7 +870,7 @@ const gridStyle = computed<CSSProperties | undefined>(() => {
          visible texts are D-09's own words; the accessible names carry
          the project (multiple columns must not share a bare
          "Locate…"). -->
-    <span v-if="view.status === 'unavailable'" class="proj-actions">
+    <span v-if="liveStatus === 'unavailable'" class="proj-actions">
       <button
         type="button"
         class="proj-action-btn"

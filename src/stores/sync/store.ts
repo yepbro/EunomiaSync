@@ -60,11 +60,14 @@
 // projects store kept, and the refusal stays recorded on that store;
 // SINCE T-434/D-439 the envelope renders in the matrix region's alert
 // (the projects store's read arm), while THIS store's `joinFailed`
-// stays the derived boolean for the pill and the summary caption. The projects
-// store's own dirty flags
-// are NOT event-driven (T-153's fold owns availability alone): they
-// reconcile through its reads, and wiring the dirty events into the
-// columns is the matrix card's recorded follow-up.
+// stays the derived boolean for the pill and the summary caption. The
+// projects store's own dirty flags stay read-reconciled (T-153's fold
+// owns availability alone; they are THIS store's join input) — SINCE
+// T-542/D-478 the matrix's dirty dot follows the verdicts live by
+// joining THIS store's set against the served column id (the D-478
+// reading ii: one DirtyState cache behind the pill, the dialog and the
+// dots — the wire's stated agreement), never through a second,
+// projects-side fold.
 //
 // Load posture (the T-153 machinery, two sources wide): the load reads
 // `sync_status` + `sync_last_result` (and the projects store when cold)
@@ -237,6 +240,13 @@ export const useSyncStore = defineStore('sync', () => {
    * The dirty project ids (DB-021), folded from the `state://dirty`
    * diffs over the read-backed initialization. Replaced wholesale on
    * every fold (a new Set — the reads and the computed rows stay pure).
+   * SINCE T-542/D-478 this set is the matrix column dots' carrier too:
+   * the header joins it by the served column id, so the pill, the
+   * dialog and the dots read ONE DirtyState cache (the wire's stated
+   * agreement) — the dot consults the pill's own trust boundary
+   * (`loaded && !loadFailed && !joinFailed`): a load that returned
+   * before re-deriving this set leaves it unknown-claimed, and the
+   * dot falls back to the read-derived flags beside it.
    */
   const dirtyIds = ref<ReadonlySet<string>>(new Set())
   /** A load() call has settled (successfully or not). */
@@ -811,6 +821,7 @@ export const useSyncStore = defineStore('sync', () => {
     loadError,
     loadFailed,
     joinFailed,
+    dirtyIds,
     dirtyCount,
     dirtyRows,
     load,

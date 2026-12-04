@@ -75996,6 +75996,232 @@ this amend:
   pins (shadow both keys, literal integrity, escape) and all three
   mutations, and records both review rounds.
 
+### D-478 — T-542: the matrix column dots go live through the sync store's dirty set — the header joins the served id against the D-470 cache, no second fold is built, and the columns' read-derived flags stay the pre-load fallback — 2026-12-04
+
+Problem: the counter pill and the "Unsynced changes" dialog follow the
+dirty verdicts between reads (T-533/D-470's delta fold), but the
+matrix column headers' dirty dot (ProjectColumnHeader.vue's
+`view.status === 'dirty'` arm) renders from the projects store's
+read-derived `ProjectColumn.status` alone — after an edit the dot
+waits for the next read while the pill already counts. The sync store
+header's recorded line ("the projects store's own dirty flags are NOT
+event-driven... wiring the dirty events into the columns is the matrix
+card's recorded follow-up" — D-281's cross-store reading, restated by
+D-470's routed observation and manual-smoke's S9 pending bullet) named
+this card.
+
+The readings (rule 1's fork, resolved BEFORE the code):
+
+1. **Reading (i) — the projects store subscribes to `state://dirty`
+   and folds the verdicts into its `ProjectColumn` flags — DECLINED**
+   on the task's criterion: unity of the fact carrier. The event's
+   fold already lives in ONE store (the sync store's `dirtyIds`,
+   D-470's ruled delta accumulator); a second fold in the projects
+   store would put the same verdict cache under two owners with two
+   buffering/generation machines — the exact shape D-281's first
+   reading warned against ("A separate dirty store would split the
+   pill's number from the rows' set across two owners of the same
+   cache") — and the wire's own agreement sentence
+   (src/bindings.ts:5201-5205: `dirty_projects` is "aggregated from
+   the same [DirtyState] verdicts `projects_list`'s column serves, so
+   the pill, the column dots and the `state://dirty` event agree") is
+   satisfied BY CONSTRUCTION only when the pill and the dots read one
+   cache. Reading (i) would also flip recorded postures in three
+   places at once (this record's source line, `applyProjectFileChange`'s
+   "the dirty flag is DB-021's, a different service's truth — the fold
+   never writes it", the sync store header) and duplicate the shell's
+   subscription. The projects store stays an availability- and
+   file-changed-driven store.
+2. **Reading (ii) — the header joins the sync store's live set by the
+   served column id — RULED.** The dot reads exactly the cache the
+   pill reads: the read-derived initialization (the read is the truth —
+   src/bindings.ts:762-768 names `projects_list`'s `dirty` the same
+   managed `DirtyState` cache the diff is taken against, and the
+   consumer "treats this read as the truth") refined by the D-470
+   folds. No new subscription, no second fold, no shell wiring change:
+   the T-455/T-533 wiring stays the ONLY `state://dirty` listener, and
+   rule 7's whole-window guard is already held by its unmount block
+   (App.vue's wiring trio + the stop handles) — reading (ii) adds no
+   listener, so no new guard is due.
+
+The hand-off rule (reading ii's cold-start half): before the sync
+store's FIRST settled load the set is empty while the columns' flags
+already carry the probe read's verdict — rendering the set alone would
+blink every dirty dot off at startup and lose the fact whenever a read
+fails. So the header's live verdict reads `dirtyIds.has(id)` while the
+store's newest settled load is trustworthy — the pill's own count
+boundary, `loaded && !loadFailed && !joinFailed` (SyncPanel's
+showCounter): a failed read of EITHER family returns before the set is
+re-derived, leaving it empty on a cold start and stale on a warm one
+(the round-1 P2 fixed the original two-flag boundary, which omitted
+`!loadFailed` and so trusted a never-derived set on the
+failed-sync-read path); otherwise — before the first load, or under a
+failed read — the read-derived column flag UNIONed with the set. The
+union's arms answer the two failed-era facts: the flags arm carries
+the freshest READ's verdict (a set that never derived must not hide
+it), the set arm carries the FOLDS, which keep landing while the reads
+fail (the subscription is app-lifetime — a live dirty verdict lights
+the dot in a stood-down era; the round-2 review's flag-alone sketch
+would hide exactly that, and the header battery's live-fold pin
+reddens under it). Where a folded verdict and a NEWER read contradict
+(a lost event's residue under the at-least-once transport), the dot
+keeps the folded claim — the read-settles-it letter (bindings.ts's
+`dirty` doc; dirty_recalc.rs's record: "projects_list's read is what
+settles it") is the pill's abstention rule, and the dot, unable to
+abstain, picks the least-wrong claim: over-report, self-healing at
+the next good read, consistent with the dialog's own untrusted-world
+posture (the dialog renders the set's rows whenever open). The
+residual corner is recorded, not solved: distinguishing a live fold
+from a lost event's residue would need cross-store read-era tracking
+— a follow-up card if the owner wants the corner closed. The overlay
+moves ONLY the dirty axis of
+MAIN-028's precedence: ok↔dirty flips live; unavailable/deleted/
+external keep outranking a live dirty verdict (D-348 reading 3's
+independence sentence, MAIN-028's one-visible-state rule), so a dirty
+event never promotes a column the read shows external. The seed world
+(bare mounts, the D-324 lookup-miss posture) overlays nothing.
+
+Surface (all additive): the sync store exposes its already-existing
+`dirtyIds` ref (the doc names the dot as the second consumer); the
+header adopts the sync store conditionally on the served id (the
+projects-store adoption's exact posture — bare mounts run without an
+active Pinia) and gains a `liveStatus` computed — the ONE status fact
+the template's sub-line branches, the unavailable pair, `isOk`,
+`statusText` and `headerTitle` read (one status source; the ok and
+dirty tooltip sentences are identical, so the live flip is
+behavior-neutral there by the catalog's own shape).
+
+Tests (the falsifiable pins; the shell ones extend the T-455 wiring
+describe's T-533 dirty block):
+
+- **Shell pin 1 (the discriminator + the S9 letter):** set S stages ONE
+  dirty id (the read-derived world), the emission names a DIFFERENT id;
+  after the emission the named column's header shows the dirty dot AND
+  the UNNAMED staged column's dot still stands (a wholesale replacement
+  of the set drops the unnamed id — count 1 ≠ 2 — and reddens), the
+  pill's badge reads '2' (one cache behind pill and dots), and the read
+  commands are spy-frozen across the emission (no re-read fires — the
+  "between reads... live, without a re-read" letter).
+- **Shell pin 2 (two deliveries — the listener lives the whole
+  window):** a clean column's dot appears on the first emission and
+  CLEARS on the second (the after-sync story: the dot must clear live,
+  not at the next read), the badge follows to '0'. A one-shot listener
+  that dies with its first delivery leaves the stale dot standing and
+  reddens here.
+- **Component pin 1 (the overlay's own teeth, both directions):** a
+  served DIRTY row (the read-derived flag) with the sync store LOADED —
+  a clearing emission flips the header off the dirty marking (the set
+  outranks the flag once loaded; without the overlay the flag keeps the
+  dot forever) and a re-dirtying emission brings it back; the read
+  commands stay spy-frozen.
+- **Component pin 2 (the precedence holds over a live verdict):** a
+  served EXTERNAL row plus a dirty emission for its id — the header
+  keeps the warning marking, no dot (a live dirty id never promotes an
+  external column; MAIN-028's precedence through the overlay).
+- **Component pin 3 (the failed-sync-read arm, round-1 P2):** a served
+  DIRTY row, the sync read refusing — the set stays never-derived
+  while `loaded` flips true, and the dot renders from the read-derived
+  flag (the boundary trusting the set alone reddens here).
+- **Component pin 4 (the stood-down-join arm, round-1 P3):** warm
+  columns, the projects read failing during the sync load —
+  `joinFailed` stands the join down, the set is never re-derived, and
+  the dot renders from the flag (a boundary dropping `!joinFailed`
+  reddens here).
+- **Component pin 5 (the live fold in a stood-down era, round-2 P2):**
+  a CLEAN-flagged warm column, the join stood down, a dirty emission —
+  the dot lights from the fold (the reads fail, the subscription does
+  not); the flag-alone fallback the round-2 review sketched reddens
+  here.
+- The existing served-world pins stay green untouched: the dirty-row
+  pin doubles as the pre-load hand-off pin (the sync store is not
+  loaded in that harness — the read-derived flag renders), and the
+  lookup-miss pin doubles as the seed-prop fallback pin (the D-324
+  stale-id posture — a missing column overlays nothing).
+
+Mutations (each verified to redden, then restored byte-identical):
+M1 — the shell's `watchDirty` wiring line dropped (the T-533 shape):
+the new shell pins redden beside T-533's own; M2 — the listener dies
+after its first delivery: shell pin 2 reddens while shell pin 1 stays
+green (its one delivery completes its fold); M3 — the fold replaced by
+the rejected wholesale assignment (the set := the named dirty ids):
+shell pin 1's discriminator reddens alone (the unnamed staged dot
+drops; pin 2's named-id round trip survives a wholesale fold); M4 —
+the header overlay dropped (reading ii's own "wiring" undo): component
+pin 1 and both shell pins redden (the precedence pin stays green under
+M4 — its own falsifier is M5, the precedence guard dropped so a live
+dirty verdict promotes any column, under which the precedence pin
+reddens alone); M4/M5 ran after the round-1 review landed the two
+failure pins; M6 — `!loadFailed` dropped from the trust triple: the
+failed-sync-read pin reddens alone; M7 — `!joinFailed` dropped: the
+stood-down-join pin reddens alone; M8 (the round-2 P2's implied fix,
+the flag-alone fallback): the live-fold pin reddens — the mutation
+that would hide a live dirty verdict in a stood-down era.
+
+Smoke (rule 11): the sync store header's "are NOT event-driven"
+sentence is re-trued (the grep oracle: the sentence is gone from
+src/stores/sync/store.ts); manual-smoke's S9 entry gains the columns
+in its Landed sentence and drops the pending bullet — the original
+bullet's card is closed here. Rust untouched: no cargo doc-test run is
+due (the md/TS-only diff carries none).
+
+Review round 1. opencode-go/deepseek-v4.1-flash, REJECT — 0×P0/P1,
+1×P2, 3×P3 (report .opencode/reviews/t542-r1.md; the reviewer re-ran
+the checks — exit 0 each, the full suite green). Dispositions (all
+TAKEN, amended):
+
+- _P2 TAKEN_ — the trust boundary `loaded && !joinFailed` omitted
+  `!loadFailed`: on a failed SYNC read the load returns before the set
+  is re-derived, so the boundary trusted a never-derived (cold) or
+  stale (warm) set — a fresh-read-dirty column would render clean
+  while the pill hides (the pill's showCounter carries all three
+  flags). The boundary is now the pill's exact triple
+  (`loaded && !loadFailed && !joinFailed`), the hand-off rule's
+  paragraph and the computed's doc re-stated, and component pin 3
+  added (the failed-sync-read world: the flag renders).
+- _P3-1 TAKEN_ — the untrusted arms had no pins: component pin 3
+  covers the failed sync read and component pin 4 the stood-down join
+  (the projects read failing during the sync load; a boundary dropping
+  `!joinFailed` reddens there).
+- _P3-2 TAKEN_ — the mutation paragraph now states M4's exact
+  reddenings (component pin 1 + both shell pins; the precedence pin's
+  falsifier is its own M5) and the lookup-miss pin is named the
+  seed-prop fallback pin (the D-324 posture), not a "seed-world
+  inertness" pin.
+- _P3-3 TAKEN_ — the component pins' bus listeners stop in a
+  describe-scoped afterEach (the store's idempotent
+  `stopDirtyWatching`), so a failed assertion leaks no live listener
+  into the file's later pins; the in-test happy-path stops dropped.
+
+Review round 2. opencode-go/hy4-flash, REJECT — 0×P0/P1, 1×P2, 2×P3
+(report .opencode/reviews/t542-r2.md; the reviewer re-ran the checks —
+exit 0 each, 2882 tests green). Dispositions:
+
+- _P2 PARTLY TAKEN, the residue deliberately kept and pinned_ — the
+  finding: the untrusted arm's union consults a set a failed load
+  never re-derived, so a NEWER read saying clean can still render a
+  dirty dot, contradicting the read-settles-it letter
+  (bindings.ts:766-768; dirty_recalc.rs:378-384) and the record's own
+  "never fabricate" sentence. TAKEN: the overclaiming sentence is
+  gone from the computed's doc and this record, replaced by the
+  accurate two-arm statement. KEPT (with the rationale now in the
+  record): the union arm itself — the flag-alone fallback the finding
+  sketches would hide a LIVE dirty fold during a failed-read era (the
+  subscription keeps folding while the reads fail; the store doc's
+  own failed-read replay posture), the common designed case, while
+  the contradicts-a-newer-read case needs a LOST event on top of a
+  failed era — a rarer corner, over-reporting not under-reporting,
+  self-healing at the next good read, and consistent with the dialog
+  (which renders the set's rows whenever open, trusted boundary or
+  not). Component pin 5 pins the live-fold behavior and reddens under
+  the flag-alone mutation (M8); the residual lost-event corner is
+  recorded above with its would-be solution (cross-store read-era
+  tracking) as a follow-up card for the owner.
+- _P3-1 TAKEN_ — the store's `dirtyIds` doc (and the commit body)
+  named the pre-fix two-flag boundary; both now state the pill's
+  triple.
+- _P3-2 TAKEN_ — the mutation paragraph records M6/M7 (the round-1
+  boundary probes) and M8 (the round-2 flag-alone probe).
+
 ### D-480 — T-548: the TEST-ONLY list pin's declaration reading turns comment-aware — readTestOnlyModules reuses the inlaid stripBlockComments, closing D-477's out-of-scope candidate — 2026-12-04
 
 **The card.** D-477's out-of-scope note (the readTestOnlyModules

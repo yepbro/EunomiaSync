@@ -2431,6 +2431,113 @@ describe('the events wiring (T-455: the facade reaches the stores)', () => {
     expect(sync.dirtyCount).toBe(0)
     expect(shell.get('.sync-counter .badge').text()).toBe('0')
   })
+
+  /** The served column's header cell in the mounted shell, by name. */
+  const columnHeader = (shell: Awaited<ReturnType<typeof mountApp>>, name: string) => {
+    const header = shell
+      .findAll('.grid-head [role="columnheader"]')
+      .find((node) => node.text().includes(name))
+    if (header === undefined) throw new Error(`the shell renders no column named "${name}"`)
+    return header
+  }
+
+  it("a state://dirty emission flips the served column's dot through the same wiring — the unnamed staged dot stands, no re-read fires (T-542, D-478)", async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    // The read-backed world stages ONE dirty verdict (D-470's staging
+    // idiom) — and stages the dot arm's world: the pristine S world's
+    // two active rows are the §5.7 picks (deleted/external), whose
+    // markings outrank dirty, so the tests clean both rows' verdicts —
+    // the staged row renders the dirty marking, the target renders ok.
+    // The emission below names a DIFFERENT column than the staged one;
+    // the unnamed id's dot standing after the emission is the delta
+    // ruling's discriminator carried to the DOT: a wholesale
+    // replacement of the set leaves only the named column dotted and
+    // reddens here (the D-478 M3).
+    const rows = mockState().projects.filter((row) => row.state === 'active')
+    const staged = rows[0]!
+    const targetRow = rows[1]!
+    if (staged === undefined || targetRow === undefined) {
+      throw new Error('the fixture holds fewer than two active columns')
+    }
+    for (const row of [staged, targetRow]) {
+      row.available = true
+      row.unavailableReason = null
+      row.externalChanged = false
+      row.fileDeleted = false
+    }
+    staged.dirty = true
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const sync = useSyncStore()
+    const projects = useProjectsStore()
+    await Promise.all([sync.load(), projects.load()])
+    const stagedHeader = columnHeader(shell, staged.name)
+    const target = projects.byId.get(targetRow.id)
+    if (target === undefined || target.status !== 'ok') {
+      throw new Error('the staged world holds no ok column')
+    }
+    const targetHeader = columnHeader(shell, target.name)
+    // The before-slice: the staged column shows the dot, the named one
+    // does not, the pill at its count — one cache behind both.
+    expect(stagedHeader.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(targetHeader.find('.proj-sub.st-dirty .dot').exists()).toBe(false)
+    expect(shell.get('.sync-counter .badge').text()).toBe('1')
+    // The read freeze across the emission: the dot must move WITHOUT a
+    // re-read (the S9 "between reads" letter — the pin's point).
+    const statusSpy = vi.spyOn(ipc.commands, 'syncStatus')
+    const lastResultSpy = vi.spyOn(ipc.commands, 'syncLastResult')
+    const listSpy = vi.spyOn(ipc.commands, 'projectsList')
+    mockEvents.stateDirty.emit({ changes: [{ project_id: target.id, dirty: true }] })
+    await flushPromises()
+    // The after-slice: the named column dotted, the unnamed staged dot
+    // STILL standing (the delta accumulator), the pill at 2 — the pill
+    // and the dots read one cache. No read command ran.
+    expect(targetHeader.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(stagedHeader.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(shell.get('.sync-counter .badge').text()).toBe('2')
+    expect(statusSpy).not.toHaveBeenCalled()
+    expect(lastResultSpy).not.toHaveBeenCalled()
+    expect(listSpy).not.toHaveBeenCalled()
+  })
+
+  it('the dot lives the whole subscription window — the second emission clears it live (T-542, D-478)', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    // The dot arm's world, staged (the pristine S world's active rows
+    // are the §5.7 picks — their markings outrank dirty): one active
+    // row cleaned to ok.
+    const row = mockState().projects.find((candidate) => candidate.state === 'active')!
+    row.available = true
+    row.unavailableReason = null
+    row.externalChanged = false
+    row.fileDeleted = false
+    row.dirty = false
+    const shell = await mountApp({ attach: true, pinia })
+    attached.push(shell)
+    const sync = useSyncStore()
+    const projects = useProjectsStore()
+    await Promise.all([sync.load(), projects.load()])
+    const target = projects.byId.get(row.id)
+    if (target === undefined || target.status !== 'ok') {
+      throw new Error('the staged world holds no ok column')
+    }
+    const header = columnHeader(shell, target.name)
+    expect(header.find('.proj-sub.st-dirty .dot').exists()).toBe(false)
+    // The FIRST emission lights the dot; the SECOND clears it — two
+    // deliveries through the same listener (rule 7's whole window).
+    // A subscription that dies with its first delivery (the M2 shape)
+    // leaves the stale dot standing and reddens here; the badge — the
+    // same cache's count — follows both ways.
+    mockEvents.stateDirty.emit({ changes: [{ project_id: target.id, dirty: true }] })
+    await flushPromises()
+    expect(header.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(shell.get('.sync-counter .badge').text()).toBe('1')
+    mockEvents.stateDirty.emit({ changes: [{ project_id: target.id, dirty: false }] })
+    await flushPromises()
+    expect(header.find('.proj-sub.st-dirty .dot').exists()).toBe(false)
+    expect(shell.get('.sync-counter .badge').text()).toBe('0')
+  })
 })
 
 // The scan window's live progress (T-417, D-373): the shell wires the

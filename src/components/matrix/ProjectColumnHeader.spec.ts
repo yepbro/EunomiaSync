@@ -37,6 +37,8 @@ import { matrixUiKey, useMatrixUi, type MatrixUi } from '../../stores/matrix/ui'
 import { useLibraryStore } from '../../stores/library/store'
 import { useProjectsStore } from '../../stores/projects/store'
 import { useSyncStore } from '../../stores/sync/store'
+import { mockEvents } from '../../ipc/mock/events'
+import { rejectWith } from '../../ipc/mock/errors'
 import { mockState, resetMockState, type MockAssignmentRow } from '../../ipc/mock/state'
 import type { MockLibraryRow, MockProjectRow } from '../../ipc/mock/state'
 import type { FixtureProfile } from '../../ipc/fixtures/generator'
@@ -1369,6 +1371,14 @@ describe('the "⋮" anatomy (UI-023, the source-pinned layout facts)', () => {
 })
 
 describe('the served column facts (T-176, D-338): the header renders the store', () => {
+  // The T-542/D-478 pins wire the store's dirty seam to the module
+  // bus; the stop is idempotent, so this runs after EVERY test of the
+  // describe — a failed assertion must not leak a live listener into
+  // the file's later pins (the round-1 P3-3).
+  afterEach(() => {
+    useSyncStore().stopDirtyWatching()
+  })
+
   it("the tooltip names the served project and the store's Intl stamp — never the prop's demo string", async () => {
     const world = await stageProject((row) => {
       row.lastSyncedAt = SYNCED_AT
@@ -1380,6 +1390,11 @@ describe('the served column facts (T-176, D-338): the header renders the store',
   })
 
   it("the served facts win over the seed prop: a dirty store row renders unsynced with the store's label", async () => {
+    // This pin doubles as the T-542/D-478 hand-off pin: the harness
+    // never loads the sync store, so the dot renders from the
+    // read-derived flag — the pre-first-load half of the header's
+    // live-verdict rule (the set alone would blink the dot off until
+    // the sync store's first load).
     const world = await stageProject((row) => {
       row.dirty = true
       row.lastSyncedAt = SYNCED_AT
@@ -1390,6 +1405,137 @@ describe('the served column facts (T-176, D-338): the header renders the store',
     expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
     expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
     expect(wrapper.get('.proj-label').text()).toBe(world.label)
+  })
+
+  it('a live fold outranks the read-derived flag — a clearing emission clears the dot and a re-dirtying one restores it, no read (T-542, D-478)', async () => {
+    const world = await stageProject((row) => {
+      row.dirty = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    // The shell's own wiring shape, local: the real bus accessor feeds
+    // the store's seam (the D-478 reading ii adds no listener of its
+    // own — this IS the listener), subscribed BEFORE the load (the
+    // D-348 reading-5 order). Stopped explicitly: the bus is a module
+    // singleton and this spec's afterEach does not count listeners.
+    const sync = useSyncStore()
+    sync.watchDirty({ onDirtyChange: mockEvents.stateDirty.on })
+    await sync.load()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    // The before-slice: the read-derived flag and the joined set agree
+    // — the dot stands.
+    expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    // The read freeze across the emissions: the overlay must move the
+    // marking WITHOUT a re-read (the S9 "between reads" letter).
+    const statusSpy = vi.spyOn(ipc.commands, 'syncStatus')
+    const lastResultSpy = vi.spyOn(ipc.commands, 'syncLastResult')
+    const listSpy = vi.spyOn(ipc.commands, 'projectsList')
+    // The clearing emission: the set drops the id, and the OVERLAY —
+    // not the flag, which still reads dirty from the read — clears the
+    // marking (the overlay's own teeth: without it the flag keeps the
+    // dot until the next read).
+    mockEvents.stateDirty.emit({ changes: [{ project_id: world.id, dirty: false }] })
+    await flushPromises()
+    expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(false)
+    expect(subLine(wrapper)).toBe(formatDayMonthTime(SYNCED_AT))
+    // The re-dirtying emission: the marking returns live.
+    mockEvents.stateDirty.emit({ changes: [{ project_id: world.id, dirty: true }] })
+    await flushPromises()
+    expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
+    expect(statusSpy).not.toHaveBeenCalled()
+    expect(lastResultSpy).not.toHaveBeenCalled()
+    expect(listSpy).not.toHaveBeenCalled()
+  })
+
+  it('a live dirty id does not promote an external served column — the marking hides below the precedence (T-542, D-478)', async () => {
+    const world = await stageProject((row) => {
+      row.externalChanged = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    const sync = useSyncStore()
+    sync.watchDirty({ onDirtyChange: mockEvents.stateDirty.on })
+    await sync.load()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
+    // A dirty verdict folding in for this id must NOT promote the
+    // column to the dirty marking: unavailable/deleted/external
+    // outrank dirty in MAIN-028's precedence, live verdict or not
+    // (D-348 reading 3's independence sentence through the overlay).
+    mockEvents.stateDirty.emit({ changes: [{ project_id: world.id, dirty: true }] })
+    await flushPromises()
+    expect(wrapper.find('.proj-sub.st-warn svg').exists()).toBe(true)
+    expect(wrapper.find('.proj-sub.st-dirty').exists()).toBe(false)
+  })
+
+  it('a failed sync read leaves the dot with the read-derived flag — the set is unknown-claimed (T-542, D-478, round-1 P2)', async () => {
+    const world = await stageProject((row) => {
+      row.dirty = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    // The sync read refuses: the sync load returns BEFORE re-deriving
+    // the set — the set stays empty while `loaded` flips true (the
+    // load's finally). Trusting the set alone in this world would hide
+    // a dirty column the fresh read marks (the round-1 P2's cold
+    // world); the pill hides its count in exactly this world
+    // (showCounter's triple) — the dot falls back to the read-derived
+    // flag instead.
+    vi.spyOn(ipc.commands, 'syncStatus').mockImplementation(() =>
+      rejectWith('E_DB_LOCKED', 'errors.db_locked'),
+    )
+    const sync = useSyncStore()
+    sync.watchDirty({ onDirtyChange: mockEvents.stateDirty.on })
+    await sync.load()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
+  })
+
+  it('a stood-down join leaves the dot with the read-derived flag — the warm columns are the truth the set never re-derived (T-542, D-478, round-1 P3)', async () => {
+    const world = await stageProject((row) => {
+      row.dirty = true
+      row.lastSyncedAt = SYNCED_AT
+    })
+    // The projects read fails during the SYNC load: the warm list
+    // stays (the projects store's own failure posture), the join
+    // stands down (`joinFailed`) and the set is never re-derived — a
+    // boundary dropping `!joinFailed` from the triple would trust the
+    // empty set and hide the dot (the pin reddens under exactly that
+    // mutation; the round-1 P3's falsifier).
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(() =>
+      rejectWith('E_DB_LOCKED', 'errors.db_locked'),
+    )
+    const sync = useSyncStore()
+    sync.watchDirty({ onDirtyChange: mockEvents.stateDirty.on })
+    await sync.load()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
+  })
+
+  it('a live dirty fold renders during a stood-down join — the folds keep working while the reads fail (T-542, D-478, round-2 P2)', async () => {
+    const world = await stageProject((row) => {
+      row.lastSyncedAt = SYNCED_AT
+    })
+    // The stood-down world again, but the column's read-derived flag
+    // is CLEAN: the folds are the only dirty fact on the table. The
+    // subscription is app-lifetime and independent of the reads, so
+    // the emission folds into the set while `joinFailed` stands — and
+    // the dot must follow it (the task's live-update letter does not
+    // pause because a read failed). This pin is the falsifier of the
+    // flag-alone fallback the round-2 review's P2 sketched: under it
+    // the flag stays clean and the dot never lights.
+    vi.spyOn(ipc.commands, 'projectsList').mockImplementation(() =>
+      rejectWith('E_DB_LOCKED', 'errors.db_locked'),
+    )
+    const sync = useSyncStore()
+    sync.watchDirty({ onDirtyChange: mockEvents.stateDirty.on })
+    await sync.load()
+    const { wrapper } = mountHeader(BulkHarness, world.id)
+    expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(false)
+    mockEvents.stateDirty.emit({ changes: [{ project_id: world.id, dirty: true }] })
+    await flushPromises()
+    expect(wrapper.find('.proj-sub.st-dirty .dot').exists()).toBe(true)
+    expect(subLine(wrapper)).toBe(headerText('matrix.header.subDirty'))
   })
 
   it('a clean served column shows the Intl short date-time form of the raw instant (MAIN-028, T-404)', async () => {

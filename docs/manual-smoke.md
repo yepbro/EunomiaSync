@@ -1970,7 +1970,12 @@ panel's one entry). The dirty-recalc backend — DB-022,
 `state://dirty` — and its shell wiring (T-533/D-470: the sync store's
 production subscription through the events facade, the T-455 pattern)
 are landed, so between reads the dialog follows the world the way the
-pill does — live, without a re-read.
+pill does — live, without a re-read. SINCE T-542/D-478 the column
+headers' dirty dots read the same live set (joined by the served
+column id — one DirtyState cache behind pill, dialog and dots), so the
+MAIN-028 marking follows the pill between reads too — live, without a
+re-read, in both directions (an edit lights the dot, a sync clears
+it).
 Real-IPC pass (2026-12-04, D-475): the halves are observed in the
 desktop app (the scripted session, `scripts/real-ipc/smoke-s9.sh`;
 four sync runs). The pill read all three MAIN-026 forms at their
@@ -1990,11 +1995,10 @@ assignment-free filler left the pill at its zero form. The DB-023
 cross-check held: the settings' base-file change dirtied r2 alone
 (the pill's singular form), the following sync wrote
 `CLAUDE.md`, and the old `AGENTS.md` stayed with its pre-run bytes.
-Still pending: the column headers' LIVE "unsynced changes" update
-after an edit — the columns' dirty flags ride the projects read alone
-(D-470's recorded matrix-side follow-up; the startup frame of the
-never-synced prepare world showed the state, the post-edit frames
-show the stale clean stamp while the pill already counts).
+Still pending: none — the column headers' LIVE "unsynced changes"
+update after an edit landed with T-542/D-478 (the dots join the sync
+store's live dirty set; the D-470 recorded matrix-side follow-up is
+closed).
 
 **Prepare.** Two projects, one instruction assigned to both; one sync
 done — the pill is empty, the dialog's empty state is "Everything is
