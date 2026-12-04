@@ -549,9 +549,14 @@ ruling (the follow behavior approved — 2026-11-29; a resize
 re-clamps while the trigger stays visible), and the unit suite's
 limits — the specs stub the trigger rects and the viewport,
 so a real pointer, a real scroll gesture and real focus movement stay
-manual. The close's focus return rides the D-329 modal idiom (T-457,
+manual. The tooltip's keyboard leg follows D-467 (T-521): the row's
+name-cell command cluster — the edit pencil, the hide/restore eye,
+the Move up / Move down pair — is excluded from the trigger, and a
+move's settle focus return to a command button arms nothing (the
+unit pins dispatch that bubbling focusin; the real focus path stays
+manual). The close's focus return rides the D-329 modal idiom (T-457,
 one owner mechanism: the popover and the menu return to their
-triggers, the steal guard, the tooltip excluded — step 8's focus
+triggers, the steal guard, the tooltip excluded — step 10's focus
 halves stay manual where the platform decides them). T-405 adds the
 keyboard-scrollable container (WCAG 2.1.1 / the axe
 scrollable-region-focusable rule — D-356): step 4's tab-and-arrows
@@ -564,6 +569,10 @@ its main-variant id and the popover fetches its own text
 (T-444/D-403, T-355), so stage a long variant text in the seed or
 data for this run. The DOM half — the full 2999-character text present
 and the clamp css — is pinned by the component battery meanwhile.)
+For the tooltip's keyboard leg use a row with instruction text and both
+move directions enabled: an empty instruction silences the request
+before any trigger runs, and a boundary move direction is disabled (not
+a Tab stop) — the unit pin enables both so each button is really walked.
 
 **Do.**
 
@@ -594,22 +603,39 @@ and the clamp css — is pinned by the component battery meanwhile.)
    reach (T-187/D-393). While a tooltip stands, scroll the matrix or
    resize the window: the tooltip closes at once — the tooltip's
    policy is close, not the popover's follow.
-7. Open the column menu, then click another cell's eye: the menu
+7. Tab into an instruction row's name-cell command cluster — the
+   edit pencil, the hide/restore eye, then the Move up / Move down
+   pair — and hold past the 400 ms delay at each stop: no tooltip
+   opens. The name cell's focusin excludes EVERY command button, so
+   a first Tab entry and a walk between the buttons arm nothing
+   (MAIN-006, D-467 — the pins dispatch the bubbling focusin a real
+   Tab produces; the real focus path stays manual). Hovering a
+   button arms nothing either: the tooltip's only hover trigger
+   is the name text's own mouseenter.
+8. Press a row's Move up / Move down and let the committed move
+   settle — the focus returns to the pressed button at the row's
+   new position (or its opposite when that direction turned
+   disabled there): hold past the 400 ms delay and no tooltip
+   opens. The settle's own `.focus()` fires a bubbling focusin on
+   that command button, which the cluster exception filters, so
+   repeated nudges never re-open the tooltip over the reorder
+   flow (T-521/D-467; the grid pin proves the focus return happened).
+9. Open the column menu, then click another cell's eye: the menu
    closes, the popover opens — exactly one floating layer is ever
    visible.
-8. Open any layer and press Escape; then open one and click outside
-   it (and on another layer's trigger): each closes, the trigger's
-   aria-expanded reads false, and the keyboard focus returns to the
-   layer's own trigger (the eye/the "⋮" — the focus return, T-457).
-   A dismissal click onto ANOTHER control leaves that control
-   focused (the return never steals an existing focus); a click on
-   the grid's blank space keeps the grid's own focus (the region is
-   focusable — the return fires only when the click takes none).
-   The one platform fact a real pointer answers: whether a
-   mousedown focuses a button on this OS, which decides the
-   H2-replacement arm's return.
-9. Open the column menu twice on two different columns: each fresh
-   open puts keyboard focus on the new menu's first item.
+10. Open any layer and press Escape; then open one and click outside
+    it (and on another layer's trigger): each closes, the trigger's
+    aria-expanded reads false, and the keyboard focus returns to the
+    layer's own trigger (the eye/the "⋮" — the focus return, T-457).
+    A dismissal click onto ANOTHER control leaves that control
+    focused (the return never steals an existing focus); a click on
+    the grid's blank space keeps the grid's own focus (the region is
+    focusable — the return fires only when the click takes none).
+    The one platform fact a real pointer answers: whether a
+    mousedown focuses a button on this OS, which decides the
+    H2-replacement arm's return.
+11. Open the column menu twice on two different columns: each fresh
+    open puts keyboard focus on the new menu's first item.
 
 **Pass.** Every step behaves as stated — the layer is never left
 stranded at a stale position (MAIN-032's clamp), at most one layer is
