@@ -146,6 +146,18 @@ scripts/real-ipc-session.sh scripts/real-ipc/smoke-s10-coldstart.sh
   `live/` scripts' headers with their D-references (D-479/D-485). The
   Xvfb scenarios above stay the default smoke form; the live form is
   the engine check for tasks that need the real compositor.
+- **Focus-verdict pin** (`python3 scripts/real-ipc/a11y-focus-pin.py`,
+  DECISIONS.md D-507): the bus-free regression pin of the a11y focus
+  verdict's failure classes (D-503/T-573) — a stub harness that drives
+  the real `a11y-drive.py` `focus` command in a child process with only
+  `matches` stubbed (no bridge, no app, no bus; python3-gi is the only
+  prerequisite) and asserts BOTH the exit code and the reason line of
+  all three arms: seen-then-flap answers rc 3 with the seen-reason,
+  budget-ends-on-transient answers rc 3 with the budget-ended reason,
+  clean-empty answers rc 1 NO MATCH. Run it after any `a11y-drive.py`
+  refactor: exit 0 means all three arms are pinned (~13 s); a class
+  merge or a reason swap reddens exactly the arms whose contract
+  broke.
 
 ## Localization
 

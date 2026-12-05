@@ -81669,3 +81669,217 @@ pins and the CreateInstruction/HeadingDialog error readers lacked the
 doubly-hidden guard round 1's claim had promised (fixed: guards
 added). Both taken in the final amend; the house two-round cycle is
 complete (deepseek-v4.1-flash, hy4-flash).
+
+### D-507 — T-576: the focus-verdict discrimination gains a durable stub pin — a bus-free three-arm harness drives the real a11y-drive focus command in a child process and pins BOTH the exit code and the reason line of every class — 2026-12-05
+
+**Problem:** the focus verdict's class discrimination (D-503/T-573:
+seen-then-flap and budget-ends-on-transient answer rc 3 with two
+named reasons, the honest NO MATCH stays rc 1) had no durable
+regression test: the seven focus-step scenarios cannot reach the
+rc-3 arms on a healthy bridge, and every T-573 proof receipt (the
+stub harness, the probe logs, the sha256 chain) lived under
+gitignored target/ and died with that worktree. A future driver
+refactor could re-merge the classes with the committed suite staying
+green — the precedent is D-499's P3-4: until T-573 the documented
+rc-3 arm was dead code. This task (the D-503 follow-up candidate,
+accepted by the owner 2026-12-05 as a permanent pin) closes that
+gap.
+
+**Sources:** D-503 (DECISIONS.md:80687-80977 — the discrimination's
+record; its Mechanics and Mutation sections are this harness's
+rebuild spec), D-499 (:80166-80380 — the dead-arm precedent), D-505
+(:81216-81484 — the importlib load-patch analogy the live family
+landed), `scripts/real-ipc/a11y-drive.py` (the focus branch,
+UNTOUCHED — the pin fixes the current contract; no commit since
+43271e6 touched the file, blob sha256 d59d3177076653dd67012e3581f5
+4d0af2cb93956999aac273e9f18848d34866), `scripts/real-ipc/drivers.sh`
+(the a11y wrapper: rc 3 re-runs the call on up to three fresh
+processes — the consumption surface the pin verifies), the receipts
+`target/real-ipc-smoke/t576-harness-{head,mutation-merged,mutation-
+swap,restored}.log`, `t576-sha256-{pre,post}.txt`,
+`t576-sha256-swap-{pre,post}.txt`, the pre copy `t576-pre/a11y-drive.py`
+and the throwaway mutations `t576-mutate-{merged,swap}.py` (all
+gitignored with target/, none committed).
+
+**Readings (rule 1; the card's two forks, resolved before code):**
+
+1. **Runner form — a standalone python3 script with a README recipe,
+   TAKEN; check-chain/CI wiring refused.** The run cost is one
+   `python3 scripts/real-ipc/a11y-focus-pin.py` call (~13 s, three
+   child processes of real settle() budget) needing no bridge, no app
+   and no build — cheap enough that a manual recipe is sufficient.
+   The CI matrix is out of this task's scope by the card, and the
+   check chain lives in package.json (T-574's zone) — wiring the pin
+   there would change what CI runs without an owner ruling. The
+   T-561 live family is the standing analogy: standalone scripts with
+   a selftest, run by hand, documented in the README's Real-IPC
+   section — the pin follows that form (in scripts/real-ipc/, NOT
+   inside scripts/real-ipc/live/, per the card's no-gluing rule).
+2. **Stub form — a child PROCESS verified by real rc and stdout,
+   TAKEN; the in-process import form refused.** The verified contract
+   is the wrapper's consumption surface: drivers.sh's a11y() runs
+   `python3 a11y-drive.py focus <frag>`, reads the real exit status
+   and greps the real stdout. The subprocess form checks exactly that
+   (the child loads the base, stubs `matches`, fakes argv and calls
+   the real main(); the process boundary is the pin's oracle). An
+   import form calling run() in-process would pin run()'s Python
+   surface and could stay green through a drift in main()'s argv
+   dispatch or return value that reddens every scenario (the base's
+   own `__main__` exit line is the one layer the child does not
+   execute — its break is loud in every scenario, unlike the silent
+   class merge this pin exists to catch, so no source-text guard was
+   added for it: the coupling would redden on benign reformatting
+   while protecting no silent path). Both forms share
+   the same patch seam (`module.matches` resolved by name) and the
+   same behavioral inertness guard (below), so the subprocess form
+   costs nothing in fragility while verifying one layer more.
+
+**Mechanics:** `scripts/real-ipc/a11y-focus-pin.py` re-executes itself
+(`--child <arm>`) per arm: the child loads the base driver via
+importlib (the D-505 a11y-drive-live.py form), replaces ONLY
+`matches` with the arm's scripted walk (the flap raises the BASE
+module's Transient — the exact class the focus loop's except clause
+counts; a foreign class would escape to main's generic handler), fakes
+`sys.argv = [a11y-drive.py, focus, <fragment>]` and calls the base
+`main()`. The parent asserts per arm BOTH the child's real exit code
+AND its stdout line (line-anchored membership, the FOCUS_OUT grep
+form), plus forbidden substrings: each rc 3 arm must NOT carry the
+sibling arm's reason or NO MATCH (the D-503 r1 P2-3 lesson — pinning
+rc alone would miss a reason swap between the two rc 3 arms), and the
+clean arm must NOT say TRANSIENT PERSISTED. The arms: 1)
+seen-then-flap — matches returns a node whose grab_focus raises
+Transient on every attempt, so each sighting's press flaps → rc 3 +
+the seen-reason; 2) budget-ends-on-transient — matches itself raises
+on every attempt → rc 3 + the budget-ended reason; 3) clean-empty —
+matches returns [] on every attempt → rc 1 + NO MATCH. The expected
+lines are pinned as LITERALS, deliberately not built from the
+module's ATTEMPTS, so a budget drift reddens the pin instead of
+riding along with it (rule 4's independent oracle). The stub cannot
+go silently inert: the three arms demand mutually exclusive walk
+behaviors (a sighting that flaps on press, a walk that flaps
+outright, a walk that is cleanly empty), and no real desktop
+satisfies more than one of them — a focus branch that stopped
+resolving `matches` by name leaves the pin red. The banner prints
+the base driver's sha256, tying each receipt to the exact driver
+bytes.
+
+**Mutation (rule 4; red on two mutations, byte-identical
+restorations, all receipts under target/real-ipc-smoke/):**
+
+- **M1 — the classes merged back** (`t576-mutate-merged.py`: the
+  focus body replaced with the pre-T-573 shape — the loop's
+  Transient catch stops counting, the exhausted budget prints NO
+  MATCH unconditionally; the mutated driver still py_compiles): the
+  harness FAILs on exactly the two arms whose class was re-merged —
+  arm 1 answers rc 1 (want 3) with the seen-reason missing and NO
+  MATCH present, arm 2 answers rc 1 (want 3) with the budget-reason
+  missing, arm 3 PASS — 1/3, exit 1
+  (`t576-harness-mutation-merged.log`). Restored byte-identically:
+  `t576-sha256-{pre,post}.txt` equal (d59d3177076653dd67012e3581f54d
+  0af2cb93956999aac273e9f18848d34866) and `git diff --exit-code`
+  clean against HEAD.
+- **M2 — the two rc 3 reason strings swapped** (`t576-mutate-swap.py`:
+  the seen-reason and budget-reason bodies exchanged, the rc values
+  and counters untouched — the D-503 r1 P2-3 shape): BOTH rc 3 arms
+  FAIL on line identity while their rc stays 3 — a pin that checked
+  only the exit code would have stayed green here — 1/3, exit 1
+  (`t576-harness-mutation-swap.log`). Restored byte-identically
+  (`t576-sha256-swap-{pre,post}.txt` equal; git diff clean).
+
+**Runs (2026-12-05, all synchronous, bus-free):** HEAD green 3/3
+exit 0 (`t576-harness-head.log`); M1 red 1/3 exit 1; M2 red 1/3 exit
+1; the restored bytes green again 3/3 exit 0
+(`t576-harness-restored.log`); the final green over the exact
+committed harness bytes 3/3 exit 0 (`t576-harness-final.log`). One
+arm costs ~4 s of real settle() budget; the whole pin ~13 s. Every
+cited receipt was re-captured after the round-1 amend (the r2 P3-1
+hygiene note), so all five logs were produced by the committed
+harness bytes — banner, arms and the driver's sha256 included.
+
+**Checks (exit codes):** `python3 -m py_compile
+scripts/real-ipc/a11y-focus-pin.py` 0, the pin itself on HEAD 0
+(3/3), `pnpm lint` 0, `pnpm format:check` 0. The CODE diff is a new
+`.py` file plus README.md and this `.md` record — no `.ts`/`.vue`
+touched, so the suites are NOT run in this task and that is stated,
+not implied (the T-538/T-573 precedent): no vitest, no playwright; no
+Rust touched, so no cargo run is due.
+
+**Scope:** the commit is 3 files — the new
+`scripts/real-ipc/a11y-focus-pin.py`, the root README's Real-IPC
+smoke runs section (the pin's run-recipe line, rule 11), and this
+entry. The driver itself, the live family `scripts/real-ipc/live/**`,
+the launcher, the wave's scenarios, src/ and the Rust crates are
+untouched (the card's frozen zones; the parallel T-571's zone
+unaffected — this entry is the only shared-file edit, strictly
+append-only).
+
+**Follow-up candidate (the r1 test audit's residual, for the owner):**
+the pin covers the three exhaustion verdicts (rc 3 with the
+seen-reason, rc 3 with the budget-ended reason, rc 1 NO MATCH); the
+focus SUCCESS paths (rc 0 grabbed, rc 2 found-but-press-refused) are
+unpinned — a refactor that broke them would redden the scenarios'
+loud steps, not this pin. The orchestrator files the card.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05; report
+`target/review/r1-report.md`, gitignored): APPROVE WITH FIXES —
+0×P0, 0×P1, 0×P2, 3×P3. The reviewer independently re-ran the pin
+(3/3 PASS, exit 0, 12.5 s), reproduced both red receipts from the
+mutation scripts (recomputing the mutated sha256 hashes against the
+current base — the M1/M2 digests in the harness logs), verified
+M1's replacement body is byte-identical to the focus loop at
+43271e6^ (the true pre-T-573 shape), checked the frozen zones (the
+commit is 3 files, none of them), re-checked the receipt chain (both
+sha pairs equal the current driver) and passed all four mandatory
+test-audit checks. Dispositions, all TAKEN in the amended commit:
+
+- _P3-1 TAKEN_ — D-507's Sources inherited D-503's D-499 range
+  (:79849-80063) verbatim, but the line numbers have drifted since
+  D-503's writing: D-499 now spans :80166-80380 (D-500 starts at
+  :80381). The citation is corrected in this entry; D-503's own copy
+  stays untouched (a landed record of a merged task, and this task's
+  edit discipline for the shared file is append-only).
+- _P3-2 TAKEN_ — the parent's main() hashed BASE_DRIVER before any
+  existence check, so a missing base produced a raw FileNotFoundError
+  traceback where the child answers a clean message; the parent now
+  guards is_file() first and fails with "PIN FAIL: the base driver
+  is missing" (rc 2).
+- _P3-3 TAKEN (the reword; the source-text guard REFUSED)_ — reading
+  2's "a CLI-layer break (an argv or exit-mapping drift)" overstated
+  the exercised surface: the child calls the real main() and the PIN's
+  own sys.exit maps the return, so the base's `__main__` exit line is
+  the one layer the child does not execute. Reading 2 and the harness
+  docstring now name the precise surface (main()'s argv dispatch and
+  return value) and record why no D-505-style source guard was added:
+  an entry-line break is loud in every scenario (the driver would
+  exit 0 with no output), while a source-text guard's coupling would
+  redden on benign reformatting and protect no silent path.
+
+Review round 2 (opencode-go/hy4-flash, 2026-12-05; report
+`target/review/r2-report.md`, gitignored): APPROVE — 0×P0, 0×P1,
+0×P2, 1×P3. The reviewer independently re-ran the pin on HEAD (3/3
+PASS, exit 0), re-verified both mutations (M1 byte-identical to the
+focus body at 43271e6^; M2 a pure reason-body swap), the sha256
+chain, the inertness argument (a real bus-less walk either raises a
+non-Transient — all arms red — or returns [] — only the clean arm
+green, so the 3/3 pin stays red), the round-1 fixes as landed (the
+D-499 range against the committed file, the parent's is_file guard,
+the reworded precision claims in reading 2 and the docstring), the
+D-503/D-505 citation ranges, and the frozen zones; all four
+mandatory test-audit checks PASS. One finding, TAKEN in the amended
+commit:
+
+- _P3-1 TAKEN_ — receipt hygiene: the four cited cycle logs carried
+  the pre-amendment banner (`T-576; D-503`) and had been produced by
+  the pre-round-1-fix harness, while only the uncited final log
+  showed the committed banner (the substantive content of every
+  cited log was already correct — arms, rc values, reason lines, the
+  driver's sha256). All five receipts were re-captured with the
+  committed harness bytes (the full chain re-run: HEAD green, M1
+  red, M2 red, restored green, final green — the exits and arm
+  shapes unchanged, both restorations re-verified
+  sha256-pre==post with a clean git diff), and the Runs section now
+  cites the final receipt and records the re-capture.
+
+The review phase ends here: two rounds on two different models —
+round 1 APPROVE WITH FIXES (every finding taken), round 2 APPROVE
+(every finding taken).
