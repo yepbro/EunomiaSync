@@ -1155,9 +1155,14 @@ per-cell sends are live. S1/S2's grid-visible halves and
 the column-header pencil's settings read surface closed with the
 column feed (T-511). The editor's row pencil and S3a's heading/drag
 flows are live on the served rows (T-444/D-403, T-198/D-398). The
-other pending halves their entries name: the §9.4 confirm arm and
-S10's cold-start summary line (both need a second launch the
-one-session real-IPC smoke form cannot stage). The mid-run Cancel
+other pending halves their entries name are closed by the two-launch
+form (T-551/D-495): §9.4's confirm arm is walked (S7 below — the
+ask, the confirmed exit, the next-startup `interrupted` marking) and
+the mid-run Cancel control's check is walked (the T-552/D-488
+surface — S7's own walked line); S10's cold-start read is walked at
+its machine oracle and the panel's cold facts, while the summary
+WINDOW's own no-write line still has no cold-start opener in the
+real app (the D-409 gate; S10's entry names it). The mid-run Cancel
 control and the per-column run marking (S7) landed with T-552/D-488 —
 the panel's
 progress region carries the Cancel button while a run holds the flag,
@@ -1956,12 +1961,25 @@ recorded honestly: the §9.4 mid-run window needs a run long enough
 to close into, so (a)'s hand-written pre-run file is a generated
 ~400 MB of ASCII lines instead of the prepare's "any line of text"
 (the checklist's own "or a large project" road); only run 1 walked
-the large file. Still pending (as a check to WALK, not a surface to
-land): the §9.4 CONFIRM arm (its exit needs a
-second launch the one-session smoke form cannot stage — the same
-class as the D-472 deviations) and the Cancel-control walk above (the
-control is landed; the Activity-window bracket observation wants the
-next real-IPC session).
+the large file. Two-launch pass (2026-12-04, D-495; the scripted
+session `scripts/real-ipc/smoke-s7-confirm.sh` over the launcher's
+two-launch session): the §9.4 CONFIRM arm is walked — the ask fired
+on a real mid-run close with both arms, CONFIRM ("Finish the write
+and exit") was pressed, the app EXITED ON ITS OWN (the launcher
+recorded its exit code 0), the run row was left `running` with every
+project `not_started` (the close lands in the run's phase-2 window —
+no write in flight, the exit is instant, the corpse is
+deterministic; the exit-after-the-write ORDERING itself is pinned by
+the ipc battery's parked-seam test, D-219's DoD — a close landing
+inside phase 3 was tried first and found flaky, the per-write
+progress events churn the a11y bridge hard enough to delay the
+confirm click's own processing past the finish), and the NEXT
+startup's crash-recovery sweep marked the run `interrupted` (the
+row, the `sync.run_interrupted` journal entry, the log line, the
+per-project rows/stamps exactly as the exit left them); the
+run-again recovery then completed with every project written and the
+summary window at its finish. The Cancel-control walk in the same
+session's first launch is recorded below (its own paragraph).
 Filler-free re-run (2026-12-04, D-494): the scenario passed over its
 T-541 filler-free world on the launcher's real exit 0 (the k-of-N
 region read "[0 of 4]" live mid-run, the §9.4 cancel arm fired on the
@@ -1970,9 +1988,9 @@ before its first frame read (the T-554 local form, D-490's reading
 4).
 
 The manual check the Cancel control makes exercisable
-(T-337/D-234; the control landed with T-552/D-488 — the check is
-EXERCISABLE now, not yet walked on the live desktop; the walk below
-is the line the next real-IPC session picks up): cancel a run
+(T-337/D-234; the control landed with T-552/D-488 — WALKED on the
+live desktop 2026-12-04, the two-launch session's first launch,
+D-495): cancel a run
 mid-flight (before the backups) and open the Activity window — the
 run's bracket shows the `sync.run_started`
 entry (info, ok) closed by the `sync.run_cancelled` entry (info,
@@ -1980,7 +1998,30 @@ skipped), the same window a backup failure closes with its
 `sync.run_aborted` entry (S10 below); the run's summary answers
 `aborted` with no target file changed, the progress region closes
 without opening the summary window, and the columns' in-run markings
-clear with the flag. The backend half is covered by the automated
+clear with the flag. Walked (D-495, `scripts/real-ipc/smoke-s7-confirm.sh`,
+launch 1, step 1): the click landed before the backups (the world's
+big bodies hold phase 0's build for tens of seconds — the cancel
+point's one consultation sits after phase 1), the journal bracket is
+exactly the check's pair (`sync.run_started` info/ok closed by
+`sync.run_cancelled` info/skipped, both cross-checked in the
+database), the Activity window showed the bracket (the OCR read of
+its rows: "Sync run started … ok" over "Sync run cancelled …
+skipped"), the run row answers `aborted` with every project
+`not_started`, no backup, and the hand-written files' bytes unmoved,
+and NO summary
+window opened (the D-409 gate — a real negative tree check); the
+columns' sub-lines carried the "modified externally" marking over
+the in-run marking while the run held the flag — D-488's own
+precedence walked live (a hard state is never demoted by a run fact;
+the walk's world carries pre-written files precisely so the
+precedence shows) — and no "syncing" text remained after the stop
+(the OCR of the live frame and the after-stop frame — the bridge
+names the role="img" marking not at
+all, D-475 lesson 7's class). The three-state answer is observed on
+its machine oracle as the `cancelled` arm (D-488): a `tooLate`
+answer would have let the run finish — the row would read a finish
+verdict and redden the aborted-row assert — and `nothingToCancel`
+would have left no live run to stop. The backend half is covered by the automated
 battery (the real-command cancel test in `ipc_tests.rs` pins the
 entry's shape; the panel, store and shell batteries pin the control's
 send, latch and state consumption).
@@ -2272,10 +2313,14 @@ beside the run-level `E_*` code chip and the §10 what-to-do hint. The
 phase-2 abort semantics are landed backend and pinned by the run-level
 T-F1 test in `sync_pipeline_tests.rs` over the injected copy seam,
 T-127; the mechanics below are real-OS — an actually refused folder,
-the production retrier, the log line. The cold-start arm of the
-summary's no-write line (the `sync_last_result` read after a restart)
-stays pending: the one-session real-IPC smoke form cannot stage a
-second launch.
+the production retrier, the log line. The cold-start READ (the
+`sync_last_result` answer after a restart) is walked by the
+two-launch form (T-551/D-495, the pass paragraph below); the summary
+WINDOW's own no-write line has no cold-start opener in the real app —
+the window opens only on a §9.4 phase-4 finish (the D-409 gate; an
+aborted run never opens it), and the DEV gallery's screen stages a
+run over the real backend rather than a clean cold open — that half
+stays open on an opener (a follow-up for the owner).
 
 Real-IPC pass (2026-12-04, D-475): the mechanics are observed in the
 desktop app (the scripted session, `scripts/real-ipc/smoke-s10.sh`;
@@ -2298,10 +2343,28 @@ the Why row with the code and "OS error 13", the visible Cause row
 naming the failed copy, the backups folder and the OS refusal, the
 What-to-do recommendation, and the "No project file was changed" line.
 After `chmod u+w` and a re-sync: all three `written`, exactly one new
-copy per project in the BKP-001 name shape. Still pending: the
-summary window's no-write line on a COLD start (the entry's bullet
-below names it; a second launch the one-session smoke form cannot
-stage — the same class as S7's §9.4 confirm arm).
+copy per project in the BKP-001 name shape. Two-launch cold-start
+pass (2026-12-04, D-495; the scripted session
+`scripts/real-ipc/smoke-s10-coldstart.sh` over the launcher's
+two-launch session): the first launch left the world the cold start
+reads (the blocked-backup abort's rows), the launcher ended it by
+its kill, and the COLD second launch answered exactly the aborted
+attempt — the newest TERMINAL run row (the very row the
+`sync_last_result` command serves: the `last_attempt` query's own
+ordering, `WHERE status != 'running' ORDER BY started_at DESC, id
+DESC`) is the `aborted`/`E_BACKUP_FAILED` row with its per-project
+`not_started` rows unmoved and the sweep's zero-case holding (the
+terminal row is never re-marked); the panel's cold facts rendered
+(the stamp slot kept the prepare sync's success time — an abort
+moves MAIN-027 never; the pill counted the three still-dirty
+projects); the three files' bytes and stamps survived the restart
+byte for byte; and the recovery re-sync over the restored rights
+completed with the summary window at its finish and the files
+finally carrying the edited text. Still pending (the window's own
+line, not the read): the summary window's no-write line on a COLD
+start has no opener in the real app (the D-409 gate; the Landed note
+above names it) — the half needs an opener decision, not a second
+launch (the second launch itself is staged and walked).
 Filler-free re-run (2026-12-04, D-494): the scenario passed over its
 T-541 filler-free world on the launcher's real exit 0 (the abort, the
 alert's BKP-005 fields, the sweep and the re-sync green in sequence)
@@ -2340,16 +2403,17 @@ second of three).
   folder path and the explanation of the cause on the visible Cause
   row, the recommendation on the What-to-do row (UI-011's four
   questions), and the explicit "No project file was changed" line
-  (BKP-005's "no forced write"; S10's success line). The summary
-  window's same line (the `E_BACKUP_FAILED` code with the no-write
-  fact beside it) shows on a COLD start — the aborted row arrives
-  through the `sync_last_result` read; a warm session keeps the
-  previous run (a refusal touches no state), and the post-run
-  opening is landed but gated (T-462/D-409): an aborted run never
-  opens the window by the same ruling, so the cold start is the only
-  observation road — this half stays pending on it (the DEV gallery
-  can stage the window meanwhile; the one-session real-IPC form
-  cannot stage a second launch).
+  (BKP-005's "no forced write"; S10's success line). On a COLD start
+  the aborted row arrives through the `sync_last_result` read —
+  walked 2026-12-04 by the two-launch form (D-495: the newest
+  terminal row the command answers is the aborted one, the panel's
+  cold facts render, the world carries); the summary window's SAME
+  line (the code with the no-write fact beside it) has NO cold-start
+  opener in the real app — the post-run opening is landed but gated
+  (T-462/D-409): an aborted run never opens the window, and nothing
+  else opens it either (the DEV gallery's screen stages a run, not a
+  clean cold open) — that half needs an opener decision (a follow-up
+  for the owner), not a second launch.
 - Project 1's subfolder holds exactly what it held before the run: the
   copy this run created was deleted (the copies of the run are
   discarded and removed, §9.4 phase 2 step 2), and copies predating

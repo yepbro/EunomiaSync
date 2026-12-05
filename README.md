@@ -80,6 +80,11 @@ scripts/real-ipc-session.sh scripts/real-ipc/smoke-s5.sh     # S5's halves
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s7.sh     # S7's full run
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s9.sh     # S9's halves
 scripts/real-ipc-session.sh scripts/real-ipc/smoke-s10.sh    # S10's backup failure
+# The two-launch sessions (T-551/D-495 — the first launch leaves the
+# world, the second reads it cold: §9.4's confirm arm and the
+# mid-run Cancel walk / S10's cold-start read):
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s7-confirm.sh
+scripts/real-ipc-session.sh scripts/real-ipc/smoke-s10-coldstart.sh
 ```
 
 - **Port rule**: the session builds the dev binary against a DEDICATED
@@ -111,7 +116,16 @@ scripts/real-ipc-session.sh scripts/real-ipc/smoke-s10.sh    # S10's backup fail
   through the store's own migrations (crates/eunomia-store/migrations/)
   plus INSERT rows, then walk the checklist steps; a scenario's exit
   status is its verdict. New scenarios follow the same `stage`/`run`
-  contract (the launcher's header documents it).
+  contract (the launcher's header documents it). A scenario whose
+  branches need a restart declares a multi-launch session in its
+  `stage` hook (a positive integer in `<scratch>/launches`): the
+  session relaunches the app that many times inside the one
+  Vite/Xvfb/D-Bus world, each launch re-runs the readiness gates and
+  calls the run hook with `SMOKE_LAUNCH` in the environment, and the
+  session fails if any launch's run failed — `smoke-s7-confirm.sh`
+  and `smoke-s10-coldstart.sh` are the two-launch walkers (§9.4's
+  confirm arm with the mid-run Cancel walk, and S10's cold-start
+  read; DECISIONS.md D-495).
 
 ## Localization
 

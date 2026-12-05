@@ -79428,6 +79428,323 @@ and the checks re-run. The one finding, TAKEN in the amended commit:
 The review phase ends here: two rounds on two different models, both
 ACCEPT WITH FIXES, every finding taken.
 
+### D-495 — T-551: the real-IPC smoke form gains the SECOND LAUNCH — the launcher's two-launch session walks §9.4's confirm arm (the ask, the confirmed exit, the interrupted marking at the next startup), the mid-run Cancel control's check, and S10's cold-start read, while the summary window's own no-write line stays honestly open on a cold-start opener — 2026-12-04
+
+**Problem:** two halves the manual checklist had named pending since
+D-475's wave, both blocked on a second application launch the
+one-session real-IPC form could not stage: §9.4's CONFIRM arm (the
+exit — manual-smoke's S7 entry: "its exit needs a second launch the
+one-session smoke form cannot stage") and S10's cold-start line (the
+`sync_last_result` read after a restart). Beside them stood the
+folded obligation from T-552's triage (2026-12-04): the mid-run
+Cancel control's check was "EXERCISABLE now, not yet walked" — the
+click, the Activity-window bracket, the three-state answer consumed
+on the machine oracle.
+
+**Sources:** D-472 (DECISIONS.md:75061-75252 — the launcher contract,
+the drivers, the WebKitGTK lessons), D-475 (:75489-75729 — the wave,
+the S7/S10 worlds, the pending halves), D-488 (:78053-78232 — the
+Cancel control and the in-run marking's precedence), D-409
+(:66536-66638 — the summary window's finish gate), D-217 (:27542-
+27675 — the `sync_last_result`/`sync_status` reads, `last_attempt`'s
+query), D-493 (:78837-79006 — the newest scenario form), D-494
+(:79074-79212 — the focus step's local form), the pipeline's own
+sources (`src-tauri/src/commands.rs:1549-1724` — the cancel token
+published BEFORE phase 0, the build inside phase 0's transaction,
+"Step 4 — the cancel check point" between phases 1 and 2;
+`src-tauri/src/sync_close.rs` — the confirmed exit's wait-and-exit;
+`src-tauri/src/lib.rs:1408-1413` — the startup sweep;
+`crates/eunomia-store/src/sync_runs.rs:1188-1192` — `last_attempt`),
+the §6.9 cap (`crates/eunomia-store/migrations/0001_init.sql:113` —
+`CHECK (length(content) <= 262144)`), and the scenario runs recorded
+below.
+
+**Readings (rule 1 — the card's named fork, decided at the sources
+before any scenario byte):**
+
+1. **Reading (i) — the launcher's two-launch session, CHOSEN.** The
+   session launcher (scripts/real-ipc-session.sh) gains a
+   multi-launch mode: a scenario's `stage` hook declares the count by
+   writing a positive integer to `<scratch>/launches`, the inner
+   script loops that many launches — each re-runs the readiness gates
+   (the window, the non-blank frame, the F5 re-arm), calls the run
+   hook with `SMOKE_LAUNCH` (1-based) in the environment, and ends by
+   the app's own exit (the code recorded in `<logs>/app-exit-<n>.txt`)
+   or by the launcher's kill — and the session's exit status is
+   nonzero if ANY launch's run failed. The invocation stays the
+   wave's one command; the count is the scenario's own fact (the
+   thing that knows its branches need a restart), and each run hook
+   asserts the declaration itself so a stage that forgot it cannot
+   pass green over one launch. WHY over reading (ii) (two sequential
+   launcher calls with the world carried between them): the carry-over
+   honesty is the SAME — nothing in-memory persists across the
+   launches either way, the disk state (the database, the repos) is
+   the whole of what survives, exactly as a real restart's — while
+   the one-session form keeps ONE build, ONE Vite/Xvfb/D-Bus
+   environment (no per-call port/display re-resolution), gives the
+   verdict one exit receipt, and the ТЗ's own shape ("stage:
+   migrations+seed; run: two launches; the verdict over both") is
+   this form. Reading (ii)'s only advantage — a fuller teardown
+   between the launches — buys nothing the app can observe: the app
+   process is what carries state, and it fully dies in both forms.
+2. **The confirm walk's timing (the world's load-bearing size).** The
+   cancel point's ONE consultation sits between phases 1 and 2
+   (commands.rs "Step 4"), and phase 0's build runs INSIDE its write
+   transaction (the run row only commits at the build's end — the
+   dev runs measured ~25 s per run over the 16-project world). The
+   world therefore gives EVERY project a ~52 MB body: 200 shared
+   instructions × one 256 KB ASCII block (the §6.9 cap is 262144
+   characters per variant — the migrations' own CHECK, verified live
+   when a first 300 MB single-variant draft was refused by it;
+   seeded through the sqlite3 CLI's readfile()+CAST, the typeof
+   checked back as 'text'), plus a ~300 MB hand-written target file
+   each. The build window is the Cancel click's
+   window (the click goes out immediately after the Run press — the
+   button mounts at the store's optimistic flip, and every a11y wait
+   between the two presses eats the window). The confirmed close
+   lands right AFTER the phase-0 commit, in the run's PHASE-2
+   window (the ~300 MB existing files are copied and hashed there
+   for seconds, with no write in flight yet): the exit is INSTANT
+   there — the gate is free — and the corpse row is DETERMINISTIC.
+   A close landing inside phase 3 was walked FIRST and found flaky,
+   recorded below (the dev runs): the per-write progress events
+   churn the WebKitGTK a11y bridge hard enough that the confirm
+   click's own processing can be delayed past the run's finish —
+   the row then reads a finish verdict and the corpse assert
+   reddens over a healthy walk. The phase-2 landing removes the
+   dependence entirely; the exit-after-the-write ORDERING ("only
+   after the current project's file and its row are written") stays
+   ipc-pinned (the parked-seam battery, D-219's DoD).
+3. **The S10 cold-start walk's honest scope.** The cold-start READ is
+   observable at its machine oracle (the newest TERMINAL run row —
+   the exact row the command answers, `last_attempt`'s own query) and
+   at the panel's cold render (the stamp slot keeps the prepare
+   sync's success time — an abort moves MAIN-027 never; the pill
+   counts the still-dirty projects). The summary WINDOW's own
+   no-write line is NOT: the window opens only on a §9.4 phase-4
+   finish (the D-409 gate; an aborted run never opens it), no other
+   production opener exists, and the DEV gallery's sync-summary
+   screen stages a RUN over the real backend (not a clean cold open —
+   and its staged run would supersede the very row being read). The
+   half is therefore recorded as open on an OPENER (a follow-up for
+   the owner), not on a second launch — the second launch itself is
+   staged and walked.
+
+**The form:** `scripts/real-ipc-session.sh` (the contract extension
+above — the single-launch default keeps every existing scenario's
+behavior; the launch loop, the per-launch logs `app-<n>.log`, the
+app-exit records, the combined verdict); `scripts/real-ipc/
+smoke-s7-confirm.sh` (8 projects × the 200-block body plus a
+~300 MB hand-written file each — the files give phase 2 its
+seconds-long copy window, the deterministic landing zone of the
+confirmed close after the phase-0 commit; their presence trips the
+columns' "modified externally" marking, which outranks the in-run
+marking by D-488's own precedence — the Cancel walk observes THAT
+marking, the precedence rule walked live, while the in-run marking's
+own render stays D-488's component-level pin) — launch 1 walks the Cancel control (the click before the
+backups, the journal bracket, the Activity window's bracket, the
+aborted row, no summary window, the in-run markings rendering and
+leaving) and the §9.4 confirm arm (the ask on the real WM close,
+both arms, "Finish the write and exit", the app's own exit code 0,
+the corpse row), launch 2 walks the next-
+startup recovery (the interrupted marking, the journal entry, the
+log line, the rows/stamps exactly as the exit left them, the cold
+pill) and the run-again recovery; `scripts/real-ipc/smoke-s10-
+coldstart.sh` (the smoke-s10 world) — launch 1 re-stages the abort
+minimally (the D-475 walk owns the alert's full BKP-005 set), launch
+2 is the cold start (the `last_attempt` machine oracle, the sweep's
+zero-case, the panel's cold facts, the byte-for-byte carry-over, the
+recovery re-sync).
+
+**Runs (2026-12-04; one synchronous launcher call per walk, `free -h`
+before each — 13-15 GB available; the dev binary built once with
+CARGO_BUILD_JOBS=2): both scenarios PASS, exit 0 — the launcher's
+real exit code over the final bytes.** s7-confirm: the cancel click
+latched before the consultation (the row `aborted`, the bracket
+`sync.run_started` info/ok closed by `sync.run_cancelled`
+info/skipped, every project `not_started`, no backup, the
+hand-written files' bytes unmoved, no summary window, the columns'
+"modified externally" marking riding over the run — D-488's
+precedence walked live — and no "syncing" text left after the stop);
+the confirm arm: the
+ask on the WM close, the confirm pressed, the app exited on its own
+(code 0, the launcher's record), the run row left `running` with
+every project `not_started` (the phase-2 landing: the exit is
+instant, the corpse deterministic); the next startup: the row
+`interrupted`, the `sync.run_interrupted` entry, the "were marked
+interrupted" log line, the rows/stamps/files unmoved; the recovery
+re-run: `success`, every project `written`, the summary window at
+the finish, the pill's zero form.
+s10-coldstart: the cold start answered the aborted row (the
+`last_attempt` query's own row, `aborted|E_BACKUP_FAILED`, the
+per-project `not_started` rows, the sweep's zero-case), the panel's
+cold facts (the stamp slot kept the prepare sync's success time; the
+pill counted the three still-dirty projects), the files' bytes and
+stamps survived the restart byte for byte, and the recovery
+completed with the summary window at its finish.
+
+**The falsifiability (rule 4):** the central assert inverted (the
+launch-2 "the corpse run row is marked interrupted" expecting
+`running` instead of `interrupted`) reddened the scenario at exactly
+that assert over the FINAL bytes (got `interrupted|`, want
+`running|` — launch 1 fully green in that run: the cancel bracket
+and the confirmed exit both walked); the bytes restored
+byte-for-byte, the final run green over them (and the mutation was
+re-proven after the phase-2 redesign — an earlier proof over the
+superseded phase-3 world had reddened the same assert with the same
+got/want pair).
+
+**Deviations, recorded honestly:** the confirm walk's first form
+landed the close inside phase 3 (a written prefix, the exit after
+the in-flight unit) and was REPLACED after two consecutive dev runs
+read the row `success` with all projects written: the per-write
+progress events churn the WebKitGTK a11y bridge hard enough that the
+confirm click's own DOM processing was delayed past the run's finish
+(the click's a11y press returns True long before the handler runs) —
+the phase-2 landing (the big hand-written files) removed the
+dependence and the exit-after-the-write ordering stays ipc-pinned
+(D-219's DoD); the in-run marking's own render is demoted by the
+"modified externally" marking over this world (D-488's precedence —
+the walk observes the precedence instead, the marking's render stays
+D-488's component-level pin); the markings and the Activity bracket
+are read from the frames by OCR, not the a11y tree — the bridge
+names the role="img" marking span and the table rows not at all (the
+D-475 lesson 7 class) — and the OCR's word segmentation merges the
+entries' two-word actions (the asserts work on space-normalized
+fragments, the s6-fault idiom); the big-tree a11y finds cost seconds
+(the walk is D-Bus-bound), which set the wait budgets (the summary
+window's post-run wait needed 150 s, and under a loaded machine the
+recovery run's phases needed the 900 s terminal budget); the world
+generator's first draft carried an O(n²) loop (a `sum` over the
+growing batch inside the while condition) that stalled the 300 MB
+file at ~50 MB for an hour — replaced by the incremental counter;
+the summary window's cold-start line is not observed (the
+opener gap, reading 3); the first dev drafts of the world (a single
+300 MB variant, then 1000 blocks) were refused by the §6.9 CHECK and
+by the webview's load over a 1000-row matrix respectively — the
+landed 200-block × 8-project shape is the third draft (a fourth,
+the phase-3 close landing, was replaced by the phase-2 landing after
+the a11y-churn flake), sized by the schema's own cap.
+
+**Docs (rule 11):** manual-smoke's §4 pending summary drops the
+"both need a second launch" sentence — the two-launch form is named
+(T-551/D-495) with the walked halves and the one opener gap; S7's
+entry's "Still pending" clause is replaced by the two-launch pass
+paragraph (the confirm arm: the ask, the confirm, the app's own exit
+code 0, the corpse row with every project `not_started`, the
+next-startup interrupted marking, the recovery), and the Cancel-control
+paragraph's "EXERCISABLE now, not yet walked" is replaced by the
+walked record (the click, the bracket in the journal and the
+Activity window, the aborted outcome, the markings); S10's entry
+gains the two-launch cold-start pass paragraph (the machine-oracle
+read, the panel's cold facts, the carry-over, the recovery) and its
+Landed/bullet lines re-true the window's no-write line to the opener
+gap (the D-409 gate; a follow-up for the owner). README's real-IPC
+registry gains the two scenarios and the multi-launch contract.
+The grep falsifiability: "§9.4 confirm arm"/"cold-start summary
+line" leave the pending summary (they appear only in the walked
+contexts), and "one-session" leaves the file.
+
+**Checks (exit codes):** `pnpm lint` 0, `pnpm format:check` 0,
+`bash -n` on scripts/real-ipc-session.sh and the two scenarios 0.
+The diff touches `.sh` and `.md` only — no `.ts`/`.vue`, so the
+suites are NOT run in this task and that is stated, not implied (the
+T-538/D-472 precedent): no vitest, no playwright; no Rust was
+touched, so no cargo run is due (the D-195 rule gates it on Rust
+diffs). Diff scope: README.md, docs/manual-smoke.md, DECISIONS.md,
+scripts/real-ipc-session.sh, scripts/real-ipc/{smoke-s7-confirm.sh,
+smoke-s10-coldstart.sh}. The session artifacts (the frames, the tree
+dumps, the ~1 GB scratch worlds) live under
+`target/real-ipc-smoke/` — gitignored with `target/`.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-04; report
+`.opencode/reviews/t551-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+4×P2, 7×P3.** The reviewer verified the carry-over honesty (the
+stage once, the per-launch XDG_DATA_HOME, the app's full death), the
+real-exit-code verdicts, the cancel-point reading against the Rust
+sources (the consultation between phases 1 and 2, the token
+published before phase 0, the build inside phase 0's transaction),
+the journal spellings, `last_attempt`'s mirror, the backward
+compatibility, and the pending phrases' departure. Dispositions —
+ten TAKEN in the amended commit (both scenarios re-run green over
+the fixed bytes — PASS, exit 0 each; the s7-confirm re-runs then
+found the phase-3 flake and drove the redesign recorded in the
+deviations paragraph, re-proven green over the final bytes):
+
+- _P2-1 TAKEN_ — the ask's cancel-arm assert was a whole-tree
+  substring check that the panel's live "Cancel the running sync"
+  control would satisfy; it is now the exact dump line
+  `button: 'Cancel'` (its own button, distinct from the panel's).
+- _P2-2 TAKEN, THEN SUPERSEDED_ — the fix first landed as the
+  phase-3 poll (the owner of the first §9.5 temp file must be in the
+  written prefix, and no torn temp file may remain); the re-runs
+  then found the phase-3 landing itself flaky (the a11y churn, the
+  deviations paragraph) and the walk moved to the deterministic
+  phase-2 landing, where the claim is honestly RE-SCOPED: the
+  exit-after-the-write ordering stays ipc-pinned and the walk's own
+  halves are the ask, the instant exit, the corpse row and the
+  interrupted marking.
+- _P2-3 TAKEN, THEN SUPERSEDED_ — the per-project recovery verdicts
+  were first asserted against the re-derived corpse split; the
+  phase-2 landing makes the corpse uniformly `not_started`, so the
+  recovery asserts every project `written` (per project, not a sum).
+  _P3-5's fix moved with it (the liveness positive is the
+  persisting "modified externally" band)._
+- _P2-4 TAKEN_ — the cold stamp's VALUE is asserted: the first
+  launch freezes the newest success run's `finished_at` (MAIN-027's
+  derived member, what the slot renders) and the cold start's re-read
+  must equal it.
+- _P3-5 TAKEN_ — the markings-cleared assert gained its liveness
+  positive (the band still reads the columns' sub-lines — a dead
+  crop cannot pass vacuously; the positive moved with the phase-2
+  redesign to the persisting "modified externally" band, per the
+  P2-3 disposition's supersession note).
+- _P3-6 TAKEN_ — the stage comments re-trued to the landed world
+  (eight projects, 200 blocks, ~52 MB bodies + the ~300 MB
+  hand-written files).
+- _P3-7 TAKEN_ — the launcher clears a stale `<scratch>/launches`
+  before the stage hook (a scenario that stops declaring cannot
+  inherit the previous count).
+- _P3-8 TAKEN_ — a natural app exit with a nonzero code now fails
+  the session (named on stderr; the crash's record is kept beside
+  the verdict) — no scenario verdict reads green over a crash.
+- _P3-9 DECLINED WITH EVIDENCE_ — the app-log pick is an EXACT path
+  (`ls …/eunomiasync.$(date).log`), not a glob: the rotation parts
+  (`….<date>.N.log`) do not match the pattern at all, so no part can
+  be picked — the `head -n 1` is a no-op over a single exact path.
+- _P3-10 TAKEN_ — the walked record names the three-state answer's
+  observed arm (`cancelled`) and why the other two arms cannot
+  satisfy the machine oracle (a `tooLate` run would finish — the row
+  would read a finish verdict; `nothingToCancel` would leave no live
+  run).
+- _P3-11 TAKEN_ — the opener-gap follow-up is recorded with its
+  board shape: the executor reports it in the final report and the
+  main session files the INBOX card (AGENTS.local's follow-up rule —
+  the card is not the executor's to create).
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-05; report
+`.opencode/reviews/t551-r2.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+1×P2, 2×P3.** The reviewer re-verified all ten round-1 TAKEN fixes in
+the bytes (and the DECLINED P3-9's evidence — the exact-path log
+pick), the one-stage/disk-only restart, the real exit-code verdicts,
+the cancel-point and cold-read oracles against the store's own
+sources, the phase-2 redesign's honest record, the retruths' honesty
+("one-session"/"EXERCISABLE"/"not yet walked" absent from the
+manual; the S7 pass paragraph explicitly keeps the write-ordering
+ipc-pinned, not walked), the backward compatibility, and the test
+audit (each assert pins a concrete value; the absence checks paired
+with liveness positives; the mutation reddened the intended assert).
+The three findings — all record-only staleness left in D-495 itself
+by the phase-2/8-project redesign, "no assertion, no verdict and no
+behavior" affected, no session re-run due — TAKEN in the amended
+commit: the Docs paragraph's "the corpse row with the written
+prefix" re-trued to "every project `not_started`"; the deviations'
+"16-project shape" re-trued to the landed 8-project one; the P3-5
+disposition's liveness positive re-trued to the persisting
+"modified externally" band (the P2-3 supersession note). The review
+phase ends here: two rounds on two different models, both ACCEPT
+WITH FIXES, every finding taken (P3-9 declined with evidence).
+
 ### D-496 — T-564: the owner confirms the benchmark's 2D-uniform pair law — D-487's overrulable benchmark-shape flag closes as ruled-confirmed, the per-row sr-only summary candidate is declined, and the chip window's a11y trade-off stays recorded in D-487 unchanged — 2026-12-04
 
 **The card.** D-487 (T-557) changed the fixture generator's
