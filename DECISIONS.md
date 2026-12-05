@@ -82256,3 +82256,75 @@ amended commit:
 The review phase ends here: one round on
 opencode-go/deepseek-v4.1-flash (the flash discipline — the second
 round waived), APPROVE WITH FIXES, every finding taken.
+
+### D-511 — T-579: MarkdownWarnings' standing field-label span takes the landed parity pair — the D-509 residual's named label closes; the rest of D-506/D-509's residual honestly remains — 2026-12-05
+
+**Problem:** D-509's residual line named `MarkdownWarnings.vue`'s own
+"Warnings (do not block saving)" field-label span as still bare in the
+convicted class — on the WebKitGTK a11y bridge the bare span is an
+empty node (D-485 fact 3), so AT never hears the clarification that
+the warnings do not block saving (the live region announces only the
+count, D-259). Owner ruling 2026-12-05: take it as a flash task — one
+surface by the landed pattern, the label text carries user meaning.
+
+**The form is the landed D-492/D-506/D-509 pair, unchanged.** The
+label's content moves into a visually-hidden name span; the visible
+twin is aria-hidden so a healthy engine reads it once (the hint's
+direct `t()` form — a single simple key, no composed line to
+single-source). The count live region keeps the D-259 house split
+untouched; the T-577 li/hint pairs stay byte-identical.
+
+**The pin (rule 4):** one new test in the existing
+`MarkdownWarnings.spec.ts`, the file's landed pin form — the atName
+guard (the name span carries no `aria-hidden`), the shipped en literal
+("Warnings (do not block saving)") on the name span, and the twin
+assertion (the visible twin is aria-hidden with the same string); the
+review round added the container guard (the label span itself carries
+no `aria-hidden` — a hidden label would silence the pair while both
+span reads still pass). Mutation-verified (backup under the gitignored
+`target/t579-mutations/`, every restoration `cmp`-verified
+byte-identical): M1 stripping the name span reds the pin alone;
+M2 adding `aria-hidden` to it reds the atName guard; M3 removing the
+twin's `aria-hidden` reds the twin assertion; M4 hiding the container
+reds the container guard. No consumer spec reads
+the label's text (grep over `*.spec.ts`), so no T-577-style zone
+deviation arose.
+
+**Checks (exit codes; the diff touches .vue + .ts):** `pnpm lint` — 0;
+`pnpm format:check` — 0; `pnpm typecheck` — 0; `pnpm test` — 0, 2955
+passed (114 files) on the re-run; the first full run red one
+pre-existing load flake (`ActivityDialog.spec.ts` superseded-pager
+test, a 5 s timeout under suite parallelism — green in isolation and
+on the full re-run, no assertion failure; not this task's surface).
+`e2e/` untouched.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05; report
+`target/review/r1-report.md`): APPROVE — 0×P0, 0×P1, 0×P2, 3×P3.**
+The reviewer re-ran the touched spec, the four consumer spec files
+that mount the block, the typecheck and lint, verified the pair shape
+equal to the landed pattern (li/hint pairs and the count live region
+byte-untouched), the locale literal, D-511's numbering and
+append-only honesty, and the mutation backup's cmp-identity. All
+three P3s processed in the amended commit: P3-1 the pin did not guard
+the `.field-label` container against its own hide — TAKEN (the
+container guard assertion added; mutation M4 reds it); P3-2 the
+twin's visual exposure is unguarded across the whole landed pattern
+(the reviewer's own framing: shared with the T-577 pins, an idea for
+the pattern, not this commit's defect) — REJECTED here as a
+pattern-level follow-up for the orchestrator's board (fixing it only
+in this pin would split the file's pin quality in two); P3-3 the
+header comments called the label "list text" and "the block once" —
+TAKEN (reworded: each name "reads each once"). The flash single-round
+discipline applies (the second round is waived).
+
+**Rule 11 — the honest residual:** the field label was the one
+surface D-509 called out by name as still bare in this component — it
+is CLOSED here; still open, unchanged and awaiting an owner decision:
+every bare th/td/p/span outside T-571's families (the settings
+dialog's other sections, the projects dialogs' tables and prose,
+matrix/shell/help/about/recovery/startup surfaces); the interactive
+elements' inner text (buttons, labels, selects, summaries — names
+compose from contents, D-492's no-fix rule); VariantTextField's
+already-fully-hidden live region (no pair needed). The WebKitGTK
+engine escalation and the count live region stay out of scope (the
+region works, D-259).

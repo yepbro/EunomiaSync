@@ -1,8 +1,9 @@
-// The markdown-warnings list's parity pins (T-577, the D-506
-// residual): each warning li and the clean-text hint name themselves
-// through the visually-hidden span (the WebKitGTK bridge exposes bare
-// block text as empty nodes — D-485 fact 3), and every visible twin
-// is aria-hidden so a healthy engine reads the block once. The count
+// The markdown-warnings list's parity pins (T-577 the warning li
+// texts and the clean-text hint — the D-506 residual; T-579 the
+// field label — the D-509 residual): each names itself through the
+// visually-hidden span (the WebKitGTK bridge exposes bare block text
+// as empty nodes — D-485 fact 3), and every visible twin is
+// aria-hidden so a healthy engine reads each once. The count
 // live region is the D-259 house split, untouched here — its
 // behavior stays pinned by MarkdownPreview.spec.ts.
 import { afterEach, describe, expect, it } from 'vitest'
@@ -67,5 +68,23 @@ describe('MarkdownWarnings parity pairs (D-506, T-577)', () => {
     expect(hint.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
     expect(hint.get('.visually-hidden').text()).toBe('No Markdown warnings.')
     expect(hint.get('span[aria-hidden="true"]').text()).toBe('No Markdown warnings.')
+  })
+})
+
+describe('the field-label parity pair (D-509, T-579)', () => {
+  it('the field label names itself through the pair', () => {
+    const wrapper = mountWarnings([{ kind: 'unclosed_code_fence', line: 3 }])
+    const label = wrapper.get('.field-label')
+    // The container must not carry its own hide — a hidden label
+    // would silence the pair while both span reads still pass
+    // (review r1 P3-1).
+    expect(label.attributes('aria-hidden')).toBeUndefined()
+    // The name span must stay visible to AT — a doubly-hidden span
+    // would silence the label while the text reads still pass.
+    expect(label.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
+    expect(label.get('.visually-hidden').text()).toBe('Warnings (do not block saving)')
+    // The visible twin is aria-hidden with the same string —
+    // un-hiding it reds here.
+    expect(label.get('span[aria-hidden="true"]').text()).toBe('Warnings (do not block saving)')
   })
 })

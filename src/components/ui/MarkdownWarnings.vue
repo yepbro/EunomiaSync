@@ -26,15 +26,16 @@
 // re-announce per keystroke that shaped D-259's static-message
 // reading does not arise; the visible list carries no live role.
 //
-// The visible list text carries the D-492 parity pair (T-577,
-// closing the D-506 residual): the WebKitGTK a11y bridge exposes
-// bare block text as empty nodes (D-485 fact 3), so each warning li
-// and the clean-text hint name themselves through a visually-hidden
-// span whose visible twin is aria-hidden — a healthy engine reads
-// the block once. The composed li line single-sources through
-// warningText() so the twins cannot drift. The count live region
-// keeps its D-259 form untouched: fully hidden already, it takes no
-// pair.
+// The block's visible text — the field label, each warning li's
+// line and the clean-text hint — carries the D-492 parity pair
+// (T-577 the li texts and the hint, T-579 the label — the D-509
+// residual): the WebKitGTK a11y bridge exposes bare block text as
+// empty nodes (D-485 fact 3), so each names itself through a
+// visually-hidden span whose visible twin is aria-hidden — a
+// healthy engine reads each once. The composed li line single-sources
+// through warningText() so the twins cannot drift. The count live
+// region keeps its D-259 form untouched: fully hidden already, it
+// takes no pair.
 import { useI18n } from 'vue-i18n'
 import { ipc } from '../../ipc'
 import type { CatalogKey } from '../../i18n'
@@ -66,10 +67,14 @@ const warningText = (warning: WarningItem): string =>
 
 <template>
   <div class="ie-warnings">
-    <span class="field-label">{{ t('library.editor.warningsLabel') }}</span>
-    <!-- The li/hint parity pairs (D-492, T-577): the visually-hidden
-         span carries the block's full text, the visible twin is
-         aria-hidden so a healthy engine reads it once. -->
+    <span class="field-label">
+      <span class="visually-hidden">{{ t('library.editor.warningsLabel') }}</span>
+      <span aria-hidden="true">{{ t('library.editor.warningsLabel') }}</span>
+    </span>
+    <!-- The label/li/hint parity pairs (D-492, T-577/T-579): the
+         visually-hidden span carries the block's full text, the
+         visible twin is aria-hidden so a healthy engine reads it
+         once. -->
     <ul class="ie-warnings-list" :hidden="warnings.length === 0">
       <li v-for="(warning, index) in warnings" :key="`${warning.kind}:${warning.line}:${index}`">
         <span class="visually-hidden">{{ warningText(warning) }}</span>
