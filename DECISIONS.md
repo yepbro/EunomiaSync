@@ -82328,3 +82328,150 @@ compose from contents, D-492's no-fix rule); VariantTextField's
 already-fully-hidden live region (no pair needed). The WebKitGTK
 engine escalation and the count live region stay out of scope (the
 region works, D-259).
+
+### D-512 — CI 47527477056: minimatch GHSA-3924-r96c-gp9w (proto-key cache poisoning, low) reddens the pnpm audit gate — a lockfile-only refresh to 11.0.10, the pushed batch itself blameless — 2026-12-05
+
+**Context.** The `lint` job of CI run 47527477056 (the push
+332851b..548edd0, the ten task commits of the window — T-551, T-561,
+T-571, T-572, T-573, T-574, T-575, T-576, T-577, T-578) failed at its
+FIRST gate step, `pnpm audit` — so every later lint step (the four
+license steps, cargo fmt/clippy, ESLint, Prettier, TypeScript,
+actionlint) was skipped, while all other jobs (deny, e2e, the 5-leg
+test matrix, build, package, the test roll-up) stayed green. Fixed
+in the emergency CI-fix lane (a service commit on its own branch,
+outside the task window); the merge into main is the orchestrator's
+step after this review, not this commit's.
+
+**The advisory.** GHSA-3924-r96c-gp9w (CVE-2026-141514), minimatch
+"Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher
+Cache", severity low (CVSS 3.7), published 2026-11-30, reviewed in
+the GitHub Advisory Database 2026-12-04. Vulnerable >=11.0.6
+<=11.0.9, patched 11.0.10. The tree resolved the single version
+11.0.9; the audit reported 48 dependency paths, every one dev-side
+(the seven roots are the devDependencies typescript-eslint (29
+paths), eslint-plugin-vue (9), @eslint/js, eslint,
+eslint-config-prettier, @vue/test-utils, vue-eslint-parser (2 each);
+the five direct consumers of the resolution are
+@eslint/config-array@0.23.6,
+@typescript-eslint/typescript-estree@8.73.0, editorconfig@3.0.2 (via
+the existing `editorconfig>minimatch: ^11.0.1` floor), eslint@10.15.0,
+glob@14.0.6).
+
+**Attribution — an external event, not a batch regression.** The
+batch's ten commits touched no dependency at all: `git diff
+332851b..548edd0 -- pnpm-lock.yaml` is empty, and the only manifest
+touches in the range are T-574's `lint:workflows` script swap in
+package.json and a comment reword in pnpm-workspace.yaml — no
+dependency block, no override. `git show 332851b:pnpm-lock.yaml`
+already carries `minimatch@11.0.9` (both the `packages:` and the
+`snapshots:` entry): the vulnerable resolution predates the batch,
+and the advisory against it — published 2026-11-30, in the GitHub
+Advisory Database 2026-12-04, the day before the push — reached the
+audit's data path only between the two runs: the previous run on
+this same tree (47438343805, push 332851b) had still audited green
+at 2026-12-04T22:28Z. This run was simply the first audit to read
+the new entry.
+
+**The fix — lockfile-level only, the pre-authorized CI-fix class of
+rule 9.** `pnpm update minimatch` (pnpm's default unlimited depth);
+no manifest change — `package.json` and `pnpm-workspace.yaml` stay
+byte-identical. The lockfile diff is exactly one package, 8 changed
+lines: `minimatch@11.0.9` -> `minimatch@11.0.10` — the `packages:`
+entry (new resolution/integrity) and the six `snapshots:` edges that
+referenced 11.0.9 (config-array, typescript-estree, editorconfig,
+eslint, glob, and minimatch's own snapshot; minimatch's own deps
+`@isaacs/nonrecursive-glob-match` 1.1.0 and `brace-expansion` 5.0.13
+are unchanged). Every consumer's effective range admits 11.0.10 —
+editorconfig's own manifest still declares `~10.2.4`, so on that one
+edge it is the pre-existing `editorconfig>minimatch: ^11.0.1` floor
+that admits the 11.x line — so the whole tree keeps the single
+patched resolution. The same rule-9 CI-fix class as the cross-spawn
+refresh (D-378), by a cheaper mechanism: D-378 needed a new
+version-scoped override floor because its consumers' ranges could
+not reach the patch, while here every effective range already
+admits it — no override added, no new version pair, no audit
+ignore. All 48 audit paths close with the one bump; `pnpm
+audit` after it reports no other advisory (the post-update tree
+surfaces nothing new).
+
+**Verification receipts (synchronous, real exit codes, worktree
+root):** `pnpm audit` before — 1 vulnerability (the finding above),
+exit 1; after — "No known vulnerabilities found", exit 0. Check
+chain: `pnpm run lint` 0, `pnpm run format:check` 0, `pnpm run
+typecheck` 0, `pnpm run test` 0 (114 files, 2954 tests). The CI lint
+job's license steps run locally exactly as ci.yml defines them:
+`node --test .github/scripts/licenses/check.test.mjs` 0;
+`pnpm licenses list --json > f && node .github/scripts/licenses/check.mjs f`
+0 — "every package is inside the allow-list" (minimatch's ISC is an
+existing entry, unchanged); `node --test
+.github/scripts/licenses/generate.test.mjs` 0; the resource
+regeneration check (`cargo metadata --format-version 1 --locked` +
+`pnpm licenses list --prod --json` + `generate.mjs --check`) 0 — the
+committed src/components/about/dependency-licenses.json still
+matches (629 rows; minimatch is dev-side, absent from the prod
+inventory, so the resource bytes do not move). cargo fmt/clippy and
+actionlint were not run locally: the diff touches no Rust source and
+no workflow file, so their CI steps re-prove them on the re-run
+(cargo fmt itself also passed inside the pre-commit hook of this
+very commit).
+
+**Service commit:** `build: bump the transitive minimatch past
+GHSA-3924-r96c-gp9w (CI 47527477056)` on branch
+cifix-47527477056 — no `(T-NNN)` trailer (a service commit, not a
+task). Review: one round on opencode-go/deepseek-v4.1-flash, the
+CI-fix single-round discipline (the second round waived), run
+synchronously after the commit existed; its findings and their
+dispositions are recorded below.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05;
+report `target/review/r1-report.md`, gitignored): APPROVE WITH
+FIXES — 0×P0, 0×P1, 0×P2, 7×P3.** The reviewer independently
+reproduced the whole verification chain: a parent-tree
+reconstruction (`git show 548edd0:{package.json,pnpm-workspace.yaml,
+pnpm-lock.yaml}` into a scratch dir, `pnpm audit` exit 1 with the
+same 48-path advisory), the post-fix audit 0, the full check chain,
+all four license steps, the frozen-zone `cmp` checks against the
+parent's manifests, the 11.0.10 registry integrity (matches
+`npm view minimatch@11.0.10 dist.integrity`), a
+`pnpm install --frozen-lockfile`, and `pnpm why minimatch` (one
+resolution, no 11.0.9 edge left). Dispositions, all six record nits
+TAKEN in the amended commit:
+
+- _P3-1 TAKEN_ — the entry called the batch "the ten T-571…T-578
+  task commits"; the ten actually carry T-551, T-561, T-571, T-572,
+  T-573, T-574, T-575, T-576, T-577, T-578 (`git log --format=%s
+332851b..548edd0`) — reworded.
+- _P3-2 TAKEN_ — the root list omitted `@vue/test-utils` (2 of the
+  48 paths; it is also the chain that reaches editorconfig) — added.
+- _P3-3 TAKEN_ — "every consumer's declared range admits 11.0.10"
+  was wrong for editorconfig, whose own manifest declares
+  `~10.2.4`; only the pre-existing floor admits 11.x there —
+  reworded to the effective-range form.
+- _P3-4 TAKEN_ — "landed in the database four days before the
+  push" mixed the advisory's publication date (2026-11-30) with the
+  GitHub Advisory Database entry (2026-12-04, the day before the
+  push) — reworded, with the previous run's green audit
+  (47438343805, 2026-12-04T22:28Z) added as the bracketing fact.
+- _P3-5 TAKEN_ — "the same shape as the cross-spawn refresh
+  (D-378)" overstated the mechanism sameness: D-378 added a
+  version-scoped override floor, this fix added none — reworded to
+  the same rule-9 class, cheaper mechanism.
+- _P3-6 TAKEN_ — "merged by the orchestrator" was premature (the
+  merge happens after the review; at review time main had already
+  advanced to T-579's commit 70d08a5, so the orchestrator's merge
+  also reconciles the two concurrently appended DECISIONS.md
+  entries, D-511 before this D-512) — reworded to the future form.
+- _P3-7 NOTED_ — a pre-existing test flake, no defect of this
+  commit: the reviewer's first full `pnpm run test` run failed once
+  on `src/components/activity/ActivityDialog.spec.ts` ("a
+  superseded pager leaves the button working…", 5496 ms against the
+  5000 ms timeout), green on the single-file rerun and the full
+  rerun (114 files, 2954 tests); the diff under review contains no
+  test or source change. Reported to the orchestrator as a
+  follow-up-card candidate (de-flake or raise the timeout) — the
+  card is the tracking unit, per the follow-up rule.
+
+The review phase ends here: one round on
+opencode-go/deepseek-v4.1-flash (the CI-fix single-round
+discipline — the second round waived), APPROVE WITH FIXES, six
+findings taken, one noted.
