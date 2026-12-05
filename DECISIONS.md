@@ -80683,3 +80683,295 @@ the semantics coverage, the seam, the D-number provenance and the
 no-test-change audit all independently re-verified over the amended
 bytes. The review phase ends here: two rounds on two different
 models, both APPROVE.
+
+### D-503 — T-573: the a11y focus verdict discriminates the failure classes — a persistent transient answers rc 3 with a named reason (the scenarios' documented tolerated arm lives verbatim), the honest NO MATCH stays rc 1 — 2026-12-04
+
+**Problem:** the `focus` subcommand's retry loop caught `Transient`
+internally and its exhausted budget printed NO MATCH unconditionally
+(a11y-drive.py pre-change :349-361): a bridge that stayed transient
+through the whole budget answered rc 1 — indistinguishable from "the
+label never appeared". The scenarios' lesson-8 focus steps document
+the opposite contract (D-490's verdict semantics, merged into s3b,
+s4-s6, s5, s7, s9, s10 and s6-fault): "a bridge still transient
+after the a11y wrapper's retries" answers rc 3 and is tolerated —
+but rc 3 never fired for the focus call (it is main's top-level
+transient exit, the constant at :31 with the handler at :274-276,
+unreachable past the loop's own catch), so the documented tolerated
+arm was dead code and the D-490 form was partially fiction. The gap
+was recorded by T-568's round-1 review (D-499, finding P3-4) as a
+follow-up candidate; this task is its closure.
+
+**Sources:** D-499 (DECISIONS.md:79849-80063 — the P3-4 gap record,
+the focus command's own verdicts 0/2/1), D-490 (:78514-78755 — the
+step's local form and verdict semantics), D-494 (:79291-79430 — the
+same semantics in s5/s7/s10), D-472 (:75069-75265 — the wrapper's
+transient-retry contract), `scripts/real-ipc/a11y-drive.py` (the
+pre-change focus loop :349-361; post-change :349-395),
+`scripts/real-ipc/drivers.sh:26-37` (the a11y wrapper: rc 3 makes it
+re-run the call on up to three fresh processes — two retries — then
+the last rc propagates),
+`scripts/real-ipc/smoke-s3b.sh:94-110` (the step's branch table: rc
+2 and rc 3 tolerated, NO MATCH and other errors fail loudly), the
+run logs `target/real-ipc-smoke/t573-probe-run{,2,3}.log`,
+`t573-mutation-s3b-flap.log`, `t573-rerun-s3b.log`, the sha256
+receipts `t573-sha256-{pre,post}.txt`, the throwaway probes
+`t573-probe-harness.py`, `t573-probe-live.py`, `t573-probe.sh` and
+the pre-change copy `t573-pre/a11y-drive.py` (all gitignored with
+`target/`, none committed).
+
+**Readings (rule 1; the card's fork):**
+
+1. **Reading (i) — rc 3 for the persistent-transient class — TAKEN.**
+   The criterion is the documented D-490 form itself: every focus
+   step's branch table keys the tolerated arm on exactly rc 3, and
+   the shell-level wrapper already treats 3 as try-again (the
+   three-process retry). Answering rc 3 from the focus loop makes
+   the merged scenario bytes true without touching one scenario —
+   the arm's wiring (branch on FOCUS_RC == 3, the named tolerated
+   line, the walk continues) was already reviewed and merged in
+   seven scripts; only the driver's answer was missing. rc 3 also
+   stays the driver's existing exit vocabulary for "the bus hiccup
+   survived the retries" (main's top-level handler answers it for
+   the commands whose transients escape the loops — e.g. `dump`).
+2. **Reading (ii) — a new exit code for a separate class — refused.**
+   A fifth code (say 5, "persistent-transient, distinct from the
+   top-level transient") would leave all seven documented tolerated
+   arms dead (each scenario branch keys on 3) and would require
+   editing the merged scenario bytes — out of this task's scope by
+   the card and a form break by the D-490/D-494 record. It would
+   also fork the vocabulary: two codes meaning "the bridge flapped
+   past the retries" with no reader distinguishing them.
+3. **The discrimination's line (the honest-NO MATCH criterion).**
+   The loop tracks two facts per budget: `seen` (a walk returned
+   the label) and the per-attempt transient outcome. At budget end:
+   a sighting that never pressed (`seen > 0` — every sighting
+   attempt's press raised) is persistent-transient, rc 3, reason
+   "the label was seen {seen}x but the press kept hitting the
+   bridge flap (transient attempts: {transients})"; no sighting
+   with the LAST attempt a transient (the budget ended unsettled —
+   the final walk never completed) is persistent-transient, rc 3,
+   reason "the budget ended on a transient ({transients}/{ATTEMPTS}
+   attempts hit the flap; the final walk never completed)"; no
+   sighting with the last evidence a completed clean walk is the
+   genuine NO MATCH, rc 1 — absence is claimed only when the
+   budget's final walk actually looked and the name was not there.
+   Both rc 3 reason lines are printed to stdout (the scenarios echo
+   FOCUS_OUT) and carry no "NO MATCH" text — the steps' else-branch
+   greps FOCUS_OUT for that string to pick the loud-failure
+   message, so a tolerated answer must not say it.
+4. **Scope — the focus command only.** The other retry loops
+   (`press_one`, `click_at`, `set_text`, `combo_select`, `check`)
+   keep their semantics: their callers treat any nonzero as failure
+   and no documented rc-3 arm exists for them; widening the
+   discrimination would change calls nobody documented. The
+   non-step focus callers: `fill_field_once` (drivers.sh:177 — any
+   nonzero fails the fill attempt's explicit gate, exactly as
+   before) and s5's direct keyboard-path focus (smoke-s5.sh:268 —
+   `assert_contains` on the "-> True" success line, no rc read).
+   No caller keys on the specific rc of a failed focus; on the
+   transient class the wrapper now re-runs the call (up to three
+   processes) where it previously propagated rc 1 immediately — a
+   formerly immediate abort can now recover (the intended rc-3
+   contract) or fail later; that is the documented semantics, not
+   a silent change.
+
+**Mechanics:** the focus branch (a11y-drive.py:349-395) counts
+`seen` and `transients` and remembers `last_transient` per attempt;
+the verdicts are 0 (grabbed) and 2 (found, press refused) unchanged,
+then at exhaustion: `seen > 0` → rc 3 with the seen-reason;
+`seen == 0 and last_transient` → rc 3 with the budget-ended reason;
+otherwise rc 1 NO MATCH. The `TRANSIENT` constant (:31) is the
+returned value — the same 3 main's handler answers, so the
+wrapper's and the scenarios' documented 3-semantics have one source.
+
+**Mutation (rule 4; the discrimination proven red on the old code,
+green on the new, both arms, byte-identical restorations):**
+
+- **The stub harness** (`t573-probe-harness.py`, gitignored): the
+  focus command driven with `matches` stubbed, three arms —
+  seen-then-flap, budget-ends-on-transient, clean-empty — each arm
+  asserting BOTH the exit code and the reason line (the r1 P2-3
+  fix: the first draft asserted the rc only, so a swapped reason
+  between the two rc 3 arms would have passed undetected; the
+  `expect_line` is now captured from run()'s stdout and asserted).
+  Old code (the pre-change copy `t573-pre/a11y-drive.py`,
+  byte-identical to HEAD^ — sha256 103f28b6f992c23f3215e960ba223e8625c5ba3b21977bfee85d510369b7da0b):
+  arms 1-2 answered NO MATCH rc 1 with both reason lines missing —
+  the harness FAILs there (the red receipt
+  `t573-harness-pre.log`, exit 1; the conflation reproduced), arm 3
+  PASS. New code: arm 1 rc 3 with the seen-reason, arm 2 rc 3 with
+  the budget-ended reason, arm 3 rc 1 — PASS 3/3 (the green
+  receipt `t573-harness-new.log`, exit 0).
+- **The live-tree probe session** (`t573-probe.sh` through the
+  launcher, the T-567 t567-probe precedent — gitignored, not a
+  registered scenario; the world is s3b's stage body verbatim):
+  arm A — the unmodified focus on the real grid label answered
+  rc 2 ("grab_focus -> False", the unchanged normal arm); arm B —
+  the focus on a typo'd label ("...by projecT", the D-499 mutation's
+  exact shape) answered rc 1 NO MATCH with no TRANSIENT text (the
+  honest absence, the app up, clean walks); arm C — the harness
+  wrapping the real node so the press flaps every attempt (the
+  name IS present — the real walk found it) answered rc 3 with the
+  seen-reason. Probe PASS, launcher exit 0. Two harness defects on
+  the way, both recorded: the first flap fired INSIDE matches()
+  (before the sighting is counted) and correctly landed on the
+  never-settled reason instead of the seen-reason — the class
+  boundary working, the probe's arm mis-aimed; the second died on
+  a missing `__init__` in the wrapper class. The fixed
+  wrapper-on-press form is the faithful class shape and is what
+  run 3 proved. The stub harness's own runs against the pre copy
+  were first made WITHOUT keeping a receipt (the interactive
+  observation only) — the saved `t573-harness-{pre,new}.log`
+  receipts above are the record now.
+- **The end-to-end scenario mutation:** the driver's focus branch
+  mutated to raise the transient on the press for the grid label
+  only (after `seen += 1`, before `grab_focus` — fill_field's focus
+  calls name other fragments and stay untouched), and s3b walked
+  end-to-end: the focus step printed the documented tolerated line
+  verbatim — "the focus step's bridge stayed transient (rc 3,
+  tolerated; the paint shows in the frames below)"
+  (smoke-s3b.sh:102, dead until this change) — and the scenario
+  ran through all ten steps to PASS, launcher exit 0
+  (t573-mutation-s3b-flap.log). The driver was then restored
+  byte-identical (sha256 51ac110254e31346379b9ebfa047dcf9f4dfae3c4aa91a72826c5cc16bf12da9,
+  `t573-sha256-{pre,post}.txt` equal) and s3b walked again over the
+  restored bytes: PASS, launcher exit 0, rc 2 again
+  (t573-rerun-s3b.log) — the committed bytes re-proved.
+
+**Runs (2026-12-04; one synchronous launcher call per walk, free -h
+before each — 16-17 GB available across the calls; the probe's
+first walk cold-built this worktree's fresh target, the later walks
+recompiled the app crate for the port only):** the probe PASS exit
+0 (t573-probe-run3.log), the mutated s3b PASS exit 0
+(t573-mutation-s3b-flap.log), the restored s3b PASS exit 0
+(t573-rerun-s3b.log), the stub harness red on the pre copy and
+green 3/3 on HEAD (t573-harness-{pre,new}.log). The two earlier
+probe calls (run, run2) are the harness-defect walks recorded
+above (run 1 mis-aimed arm C at the walk-flap class, run 2 died on
+the wrapper's missing `__init__`) — defect receipts, not the
+old-vs-new discrimination record; that record is the harness
+pair.
+
+**Checks (exit codes):** `python3 -m py_compile
+scripts/real-ipc/a11y-drive.py` 0, `pnpm lint` 0, `pnpm
+format:check` 0. The CODE diff is a `.py` file (plus this `.md`
+record) — no `.ts`/`.vue`, so the suites are NOT run in this task
+and that is stated, not implied (the T-538/D-472 precedent): no
+vitest, no playwright; no Rust touched, so no cargo run is due (the
+D-195 rule gates it on Rust diffs; the launcher's own cargo stages
+are the scenario proof, not a check-chain item). The r1-amended
+bytes change only the driver's reason strings and comments — no
+COMMITTED scenario/driver caller greps the reason text (verified by
+grep over `scripts/`: no match outside a11y-drive.py); the throwaway
+probe does grep two substrings (t573-probe.sh:77 — "TRANSIENT
+PERSISTED" and "the label was seen"), both preserved verbatim in the
+amended strings, so the scenario and probe receipts above stay
+valid over the amended bytes.
+
+**Scope:** the CODE diff is `scripts/real-ipc/a11y-drive.py`
+(+35/-1); this entry is the record (the commit is 2 files — the
+driver plus DECISIONS.md). Scenarios, drivers.sh and the
+launcher are untouched (the card's out-of-scope list; the parallel
+T-551's scenario zone and T-574's package.json/CI zone unaffected).
+The six other focus-step scenarios (s4-s6, s5, s7, s9, s10, s6-fault)
+gain the live rc-3 arm with zero edits — their merged bytes document
+exactly this answer.
+
+**Follow-up candidate (the r1 P3-4 note, for the owner):** the
+discrimination has no durable regression test — the seven scenarios
+cannot reach the rc-3 branches on a healthy bridge, and every
+receipt lives under gitignored `target/`. A future driver refactor
+could re-deaden the arm with the committed suite staying green.
+Forced by this card's one-file scope; the orchestrator files the
+card.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05; report
+`.opencode/reviews/t573-r1.md`): ACCEPT WITH FIXES — 0×P0, 0×P1,
+3×P2, 4×P3 (the last a note). The reviewer independently verified
+the scope (the commit is 2 files), the honest discrimination at both
+boundaries (`seen > 0` → rc 3 — "never appeared" would be a lie;
+final-walk-transient → rc 3; clean-final-empty → rc 1), the
+scenario arm's revival with zero scenario edits (all six other
+focus-step scripts' rc-3 arms grepped), the sha256 chain (pre =
+post = the actual HEAD file; the pre copy identical to HEAD^), the
+probe receipts (run1/run2 defects, run3 PASS), the mutation walk
+(the smoke-s3b.sh:102 line verbatim, PASS) and the rc-2 rerun, and
+that no caller keys on a failed focus's specific rc. Dispositions,
+all TAKEN in the amended commit (the code delta is reason strings
+and comments only):
+
+- _P2-1 TAKEN_ — the entry's Scope/Checks misstated the commit's
+  own diff ("1 file, +35/-1", "touches only a .py") — the commit is
+  2 files, +197/-1, this entry being 162 of the lines. Both passages
+  now state the code diff (a11y-drive.py +35/-1) and name this
+  entry as the record (the D-502 honest form).
+- _P2-2 TAKEN_ — the focus-caller inventory missed s5's direct
+  keyboard-path focus (smoke-s5.sh:268, the "-> True" assert on a
+  successful focus, no rc read) and overstated "no behavior change":
+  on the transient class the wrapper now re-runs the call (up to
+  three processes) where it previously propagated rc 1 immediately.
+  Reading 4 names both callers and states the precise form (the
+  gates still fail on any nonzero; no caller keys on the specific
+  rc; the retry is the intended rc-3 contract).
+- _P2-3 TAKEN_ — the stub harness asserted the exit code only (the
+  `expect_line` parameter was never checked — a swapped reason
+  between the two rc 3 arms would pass undetected), and the
+  pre-change "red" runs had no saved receipt while the Runs section
+  misattributed the defect walks as "the red half". The harness now
+  captures run()'s stdout and asserts the reason line; both runs
+  are receipted (`t573-harness-pre.log` — arms 1-2 FAIL with the
+  lines MISSING, arm 3 PASS; `t573-harness-new.log` — 3/3 PASS with
+  the exact strings); the interactive-only first observation is
+  named; the Runs section's attribution is fixed (the harness pair
+  is the old-vs-new record, the defect walks are defect receipts).
+- _P3-1 TAKEN_ — "retries it three times" was off by one
+  (drivers.sh's loop is three executions: the initial and two
+  retries); the comment and the Sources now read "runs the call on
+  up to three fresh processes — two retries — then propagates".
+- _P3-2 TAKEN_ — the budget-ended reason string was factually wrong
+  in the reachable T<8 case ("the bridge never settled ... no clean
+  walk" beside "1/8 transient attempts" — seven walks were clean)
+  and the seen-reason's counter had a singular/plural bug
+  ("1 transient attempts"). The strings now read "the budget ended
+  on a transient ({T}/{8} attempts hit the flap; the final walk
+  never completed)" and "(transient attempts: {T})"; the entry's
+  quotes match the code exactly.
+- _P3-3 TAKEN_ — the D-499 citation range :79849-80109 overshot
+  into D-500 (which starts at :80064); corrected to :79849-80063.
+- _P3-4 NOTED_ — no durable regression test for the discrimination
+  (the scenarios cannot reach rc 3 on a healthy bridge; the receipts
+  are gitignored): recorded as the follow-up candidate above, a
+  card for the owner, forced by this card's one-file scope.
+
+Review round 2 (opencode-go/hy4-flash, 2026-12-05; report
+`.opencode/reviews/t573-r2.md`): APPROVE — 0×P0, 0×P1, 0×P2, 1×P3.
+(The report's transcript carries an intermediate draft repeating
+round 1's finding list; the round's own audit is the final message
+— its verification table and verdict are what this record cites.)
+The reviewer re-verified all seven round-1 dispositions against the
+amended tree, each genuinely TAKEN (the CODE-diff passages at
+:80540/:80554-80556; both non-step callers grepped — drivers.sh:177
+and smoke-s5.sh:268 — with the precise behavior-change statement;
+the harness's stdout capture at t573-probe-harness.py:42-56 with
+both receipts and the corrected Runs attribution; the count fix
+against drivers.sh:28; the reason strings factual for both T=8 and
+T=1; the citation range exact against the D-499/D-500 headings; the
+follow-up recorded), verified the compatibility claim directly
+(the diff vs the round-1 bytes is one comment line and the two
+reason strings — nothing else; s3b's tolerated arm keys on rc
+only), and re-audited fresh: the discrimination's boundary flows
+(an exit with seen>0 implies every sighting's press raised;
+last_transient reset per attempt), the seven untouched rc-3 arms,
+the sha256 chain (pre = post = HEAD; the pre copy = HEAD^), and the
+probe/mutation/rerun receipts. One finding, TAKEN in the amended
+commit:
+
+- _P3 TAKEN_ — the Checks parenthetical's "no caller greps the
+  reason text" was absolute while the throwaway t573-probe.sh:77
+  does grep two reason substrings (the next clause acknowledged
+  it); reworded to name the COMMITTED scenario/driver callers as
+  the grep-free set and the throwaway probe's greps explicitly,
+  with the preserved substrings named.
+
+The review phase ends here: two rounds on two different models —
+round 1 ACCEPT WITH FIXES (every finding taken), round 2 APPROVE.

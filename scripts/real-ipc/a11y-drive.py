@@ -347,16 +347,51 @@ def run(argv):
             return 4
         return 0
     if cmd == "focus":
+        # The exhausted budget answers TWO distinct failure classes
+        # (T-573; the D-499 r1 P3-4 gap). A genuine NO MATCH — clean
+        # walks completed and the label is absent at budget end —
+        # stays rc 1. A bridge that never settled — the transient
+        # persisted through the retries (every walk hit the flap, or
+        # the last evidence at budget end is a transient), or the
+        # label was seen and the press kept hitting the flap — answers
+        # rc 3 (TRANSIENT): the exit the scenarios' lesson-8 focus
+        # steps document as the tolerated arm (the shell-level a11y
+        # wrapper runs the call on up to three fresh processes — two
+        # retries — then propagates). Before,
+        # both classes printed NO MATCH — a flapping bridge read as
+        # "the label never appeared", and the documented rc-3 arm was
+        # dead for this call (rc 3 fired only from main's top-level
+        # transient handler, which the focus loop's catch prevents).
+        seen = 0
+        transients = 0
+        last_transient = False
         for _ in range(ATTEMPTS):
+            last_transient = False
             try:
                 found = matches(argv[2])
                 if found:
+                    seen += 1
                     ok = found[0].grab_focus()
                     print(f"grab_focus -> {ok}")
                     return 0 if ok else 2
             except Transient:
-                pass
+                transients += 1
+                last_transient = True
             settle()
+        if seen:
+            print(
+                f"TRANSIENT PERSISTED: the label was seen {seen}x but"
+                f" the press kept hitting the bridge flap"
+                f" (transient attempts: {transients})"
+            )
+            return TRANSIENT
+        if last_transient:
+            print(
+                f"TRANSIENT PERSISTED: the budget ended on a transient"
+                f" ({transients}/{ATTEMPTS} attempts hit the flap; the"
+                f" final walk never completed)"
+            )
+            return TRANSIENT
         print("NO MATCH")
         return 1
     if cmd == "combo":
