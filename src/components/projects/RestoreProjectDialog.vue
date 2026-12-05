@@ -53,7 +53,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<RestoreProject
   <BaseModal :open="props.dialog.open" :labelled-by="titleId" @close="onClose">
     <form method="dialog">
       <h2 :id="titleId">{{ t('projects.restore.title') }}</h2>
-      <p class="modal-text">{{ line }}</p>
+      <p class="modal-text">
+        <!-- The message's parity pair (D-492, the `<time>`-fact
+             shape; T-577): bare block text exposes empty nodes on the
+             WebKitGTK bridge (D-485 fact 3) — the visually-hidden
+             span carries the full text, the visible twin is
+             aria-hidden so a healthy engine reads it once. -->
+        <span class="visually-hidden">{{ line }}</span>
+        <span aria-hidden="true">{{ line }}</span>
+      </p>
       <div class="modal-actions">
         <button value="cancel" class="btn btn-ghost">{{ t('projects.restore.cancel') }}</button>
         <button value="restore" class="btn btn-primary">

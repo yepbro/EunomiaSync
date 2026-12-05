@@ -180,7 +180,11 @@ describe('InstructionEditorDialog — the Preview tab acceptance (T-190)', () =>
     await openPreview(wrapper)
     const warnings = wrapper.get('.ie-warnings-list')
     expect(warnings.attributes('hidden')).toBeUndefined()
-    expect(warnings.get('li').text()).toBe('Unclosed code block starting at line 3')
+    // The li's text reads through its parity name span (T-577 — the
+    // textContent carries the pair twice).
+    expect(warnings.get('li').get('.visually-hidden').text()).toBe(
+      'Unclosed code block starting at line 3',
+    )
     expect(wrapper.get('.ie-preview').text()).toContain('Before.')
 
     const save = saveButton(wrapper)
@@ -196,7 +200,11 @@ describe('InstructionEditorDialog — the Preview tab acceptance (T-190)', () =>
     await wrapper.findAll('[role="tab"]')[1]?.trigger('click')
     await flushPromises()
     expect(wrapper.get('.ie-warnings-list').attributes('hidden')).toBeDefined()
-    expect(wrapper.get('.ie-warnings .ps-hint').text()).toBe('No Markdown warnings.')
+    // The hint's text reads through its parity name span (T-577 —
+    // the textContent carries the pair twice).
+    expect(wrapper.get('.ie-warnings .ps-hint .visually-hidden').text()).toBe(
+      'No Markdown warnings.',
+    )
     const save = saveButton(wrapper)
     expect(save).toBeDefined()
     expect(save?.disabled).toBe(false)

@@ -52,8 +52,11 @@ const previewPanel = (wrapper: VueWrapper) => wrapper.findAll('[role="tabpanel"]
 const previewBody = (wrapper: VueWrapper) => previewPanel(wrapper)?.get('.ie-preview')
 const warningsList = (wrapper: VueWrapper) => previewPanel(wrapper)?.get('.ie-warnings-list')
 const noWarningsHint = (wrapper: VueWrapper) => previewPanel(wrapper)?.get('.ie-warnings .ps-hint')
+// The live region is the only visually-hidden <p> in the block — the
+// T-577 parity name spans are spans, and the span selector would
+// shadow the region with the first li's name span.
 const liveRegion = (wrapper: VueWrapper) =>
-  previewPanel(wrapper)?.get('.ie-warnings .visually-hidden')
+  previewPanel(wrapper)?.get('.ie-warnings p.visually-hidden')
 
 describe('EditorTextTabs — the Preview panel', () => {
   it('renders nothing before the first open', () => {
@@ -64,7 +67,7 @@ describe('EditorTextTabs — the Preview panel', () => {
     expect(previewBody(wrapper)?.text()).toBe('')
     expect(previewBody(wrapper)?.findAll('*')).toHaveLength(0)
     expect(warningsList(wrapper)?.attributes('hidden')).toBeDefined()
-    expect(noWarningsHint(wrapper)?.text()).toBe('No Markdown warnings.')
+    expect(noWarningsHint(wrapper)?.get('.visually-hidden').text()).toBe('No Markdown warnings.')
   })
 
   it("renders the paragraphs of the tab's text through markdown_preview", async () => {
@@ -88,7 +91,11 @@ describe('EditorTextTabs — the Preview panel', () => {
     await openPreview(wrapper)
     expect(previewBody(wrapper)?.get('pre code').text()).toBe('let x = 1')
     expect(warningsList(wrapper)?.attributes('hidden')).toBeUndefined()
-    expect(warningsList(wrapper)?.get('li').text()).toBe('Unclosed code block starting at line 3')
+    // The li's text reads through its parity name span (T-577 — the
+    // textContent carries the pair twice).
+    expect(warningsList(wrapper)?.get('li').get('.visually-hidden').text()).toBe(
+      'Unclosed code block starting at line 3',
+    )
     expect(noWarningsHint(wrapper)?.attributes('hidden')).toBeDefined()
     expect(liveRegion(wrapper)?.text()).toBe('1 Markdown warning')
   })
@@ -108,7 +115,7 @@ describe('EditorTextTabs — the Preview panel', () => {
     const wrapper = mountTabs('Just a paragraph.')
     await openPreview(wrapper)
     expect(warningsList(wrapper)?.attributes('hidden')).toBeDefined()
-    expect(noWarningsHint(wrapper)?.text()).toBe('No Markdown warnings.')
+    expect(noWarningsHint(wrapper)?.get('.visually-hidden').text()).toBe('No Markdown warnings.')
     expect(liveRegion(wrapper)?.text()).toBe('')
   })
 

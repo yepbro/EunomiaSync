@@ -81883,3 +81883,92 @@ commit:
 The review phase ends here: two rounds on two different models —
 round 1 APPROVE WITH FIXES (every finding taken), round 2 APPROVE
 (every finding taken).
+
+### D-509 — T-577: the D-506 residual's three named surfaces take the landed parity pair — MarkdownWarnings' warning `li`s and clean-text hint, and the BaseModal-direct message paragraphs of RemoveExclusionDialog and RestoreProjectDialog; 4 template pairs across 4 block kinds (6 pinned instances), each pinned in a new spec and mutation-verified; the rest of D-506's residual honestly remains — 2026-12-05
+
+**Problem:** D-506's "out of the sweep" list named exactly three
+surfaces still bare in the convicted class — `MarkdownWarnings.vue`'s
+warning `li`s and its "No Markdown warnings." hint (the a11y bridge of
+WebKitGTK exposes bare block text as empty nodes, D-485 fact 3), and
+the two sibling projects dialogs' bare `<p class="modal-text">` message
+paragraphs (the same NFR-021 confirm class as T-571's five
+BaseModal-direct confirms, review r1 P3-2). T-577 closes those three;
+nothing else from the residual list moved.
+
+**The form is the landed D-492/D-506 pair, unchanged.** A
+visually-hidden span carries the block's full text as its name; the
+visible twin is aria-hidden so a healthy engine reads the block once.
+Composed lines single-source their string: the two dialogs render
+their existing `line` computeds into both twins; MarkdownWarnings' li
+line renders through the new `warningText()` helper (the template's
+per-item i18n call extracted — the twins cannot drift). The count live
+region keeps the D-259 house split untouched (fully hidden already —
+it takes no pair, per the no-doubling rule); nothing outside the three
+surfaces changed.
+
+**The zone deviation (rule 10, the forced touch):** the pairing doubles
+the textContent of the hint and the li's, and three consumer specs
+read those strings — `EditorTextTabs.spec.ts` (:67/:91/:111 pre-edit),
+`MarkdownPreview.spec.ts` (:124/:135/:136/:142) and
+`InstructionEditorDialog.spec.ts` (:183/:199) — outside this task's
+three-component zone. The D-506 precedent (MatrixTreeRows.spec.ts, the
+same class) applies: the reads re-trued to the span-scoped form — the
+same strings, the new shape — and nothing loosened; the two
+`liveRegion` helpers additionally narrow to `p.visually-hidden` (the
+new name spans are spans, and the bare class selector would shadow
+the region with the first li's name span). No touched file overlaps
+the parallel tasks' zones (T-575 shell/sync/ipc/docs, T-576 scripts).
+
+**The pins (rule 4) — three new spec files** (none of the three
+components had a spec): `MarkdownWarnings.spec.ts` (a li pin with the
+atName guard + the twin assertion, a two-li source-order pin, the
+hint pin), `RemoveExclusionDialog.spec.ts` and
+`RestoreProjectDialog.spec.ts` (the HideInstructionDialog mold:
+atName guard, the name span's text as the shipped en literal, the
+twin assertion). Mutation-verified (backups under the
+gitignored `target/t577-mutations/`, every restoration `cmp`-verified
+byte-identical against them): M1 stripping RemoveExclusionDialog's
+name span reds
+its pin; M2 RestoreProjectDialog's likewise; M3 stripping a li name
+span reds both li pins (the hint pin stays green); M4 stripping the
+hint name span reds the hint pin alone; M5 adding `aria-hidden` to
+RemoveExclusionDialog's name span reds the atName guard (the D-506 r1
+P3-1 lesson); M6 removing the twin's `aria-hidden` reds the twin
+assertion.
+
+**Checks (exit codes; the diff touches .ts/.vue):** `pnpm lint` — 0;
+`pnpm format:check` — 0 (after `prettier --write` on
+EditorTextTabs.spec.ts); `pnpm typecheck` — 0; `pnpm test` — 0, 2948
+passed (114 files; the three new specs add 5 tests). `e2e/` untouched.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05; report
+`target/review/r1-report.md`): APPROVE — 0×P0, 0×P1, 0×P2, 3×P3.**
+The reviewer re-ran all four suites green (2948 passed), verified the
+T-571 landed pairs untouched, the live region byte-untouched, every
+pin's falsifiability and the mutation backups byte-identical. All
+three P3s are DECISIONS.md wording, taken in the amended commit: P3-1
+the mutation sentence claimed "run logs" that were never files (the
+backups alone carry the proof — reworded); P3-2 the residual's
+"th/td/p" wording hid the bare static `.field-label` span this task's
+own component still renders (generalized to th/td/p/span with the
+label named — its AT-criticality is an owner call, follow-up);
+P3-3 the heading's "6 name spans" mixed a pinned-instance count with
+D-506's template-count convention (now "4 template pairs across 4
+block kinds (6 pinned instances)"). The flash single-round discipline
+applies (the second round is waived).
+
+**Rule 11 — the honest residual after this task:** D-506's "out of the
+sweep" list, re-trued — the three named surfaces are CLOSED here;
+still open, unchanged and awaiting an owner decision: every bare
+th/td/p/span outside T-571's families (the settings dialog's other
+sections, the projects dialogs' tables and prose, matrix/shell/help/
+about/recovery/startup surfaces; MarkdownWarnings' own standing
+field-label span — "Warnings (do not block saving)" — is likewise
+still bare: the card scoped this task to the li texts and the hint,
+so the label's own AT-criticality call waits for the owner); the
+interactive elements' inner text
+(buttons, labels, selects, summaries — names compose from contents,
+D-492's no-fix rule); VariantTextField's already-fully-hidden live
+region (no pair needed). The WebKitGTK engine escalation and the
+MarkdownWarnings count live region were and stay out of scope (the
+region works, D-259).

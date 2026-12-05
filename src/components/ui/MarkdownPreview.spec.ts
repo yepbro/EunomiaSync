@@ -55,7 +55,10 @@ afterEach(() => {
 const body = (wrapper: VueWrapper) => wrapper.get('.ie-preview')
 const warningsList = (wrapper: VueWrapper) => wrapper.get('.ie-warnings-list')
 const noWarningsHint = (wrapper: VueWrapper) => wrapper.get('.ie-warnings .ps-hint')
-const liveRegion = (wrapper: VueWrapper) => wrapper.get('.ie-warnings .visually-hidden')
+// The live region is the only visually-hidden <p> in the block — the
+// T-577 parity name spans are spans, and the span selector would
+// shadow the region with the first li's name span.
+const liveRegion = (wrapper: VueWrapper) => wrapper.get('.ie-warnings p.visually-hidden')
 
 describe('MarkdownPreview — the render surface (SEC-005)', () => {
   it('renders the sanitized HTML verbatim through v-html', () => {
@@ -121,7 +124,11 @@ describe('MarkdownPreview — the warnings (D-15, non-blocking)', () => {
     expect(body(wrapper).get('p').text()).toBe('Before.')
     expect(warningsList(wrapper).attributes('hidden')).toBeUndefined()
     expect(warningsList(wrapper).findAll('li')).toHaveLength(1)
-    expect(warningsList(wrapper).get('li').text()).toBe('Unclosed code block starting at line 3')
+    // The li's text reads through its parity name span (T-577 — the
+    // textContent carries the pair twice).
+    expect(warningsList(wrapper).get('li').get('.visually-hidden').text()).toBe(
+      'Unclosed code block starting at line 3',
+    )
     expect(noWarningsHint(wrapper).attributes('hidden')).toBeDefined()
   })
 
@@ -132,14 +139,16 @@ describe('MarkdownPreview — the warnings (D-15, non-blocking)', () => {
     ])
     const items = warningsList(wrapper).findAll('li')
     expect(items).toHaveLength(2)
-    expect(items[0]?.text()).toBe('Unclosed code block starting at line 2')
-    expect(items[1]?.text()).toBe('Unclosed code block starting at line 9')
+    expect(items[0]?.get('.visually-hidden').text()).toBe('Unclosed code block starting at line 2')
+    expect(items[1]?.get('.visually-hidden').text()).toBe('Unclosed code block starting at line 9')
     expect(liveRegion(wrapper).text()).toBe('2 Markdown warnings')
   })
 
   it('shows the mock-up hint on clean text and keeps the region silent', () => {
     const wrapper = mountPreview('<p>Clean.</p>')
-    expect(noWarningsHint(wrapper).text()).toBe('No Markdown warnings.')
+    // The hint's text reads through its parity name span (T-577 —
+    // the textContent carries the pair twice).
+    expect(noWarningsHint(wrapper).get('.visually-hidden').text()).toBe('No Markdown warnings.')
     expect(noWarningsHint(wrapper).attributes('hidden')).toBeUndefined()
     expect(warningsList(wrapper).attributes('hidden')).toBeDefined()
     expect(warningsList(wrapper).text()).toBe('')
