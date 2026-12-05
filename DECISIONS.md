@@ -80302,3 +80302,67 @@ against the ephemeral /tmp path, the status snapshot time-anchored to
 the pre-commit moment. Second round NOT run — the single-round
 discipline is the explicit owner ruling in the T-570 brief, which
 overrides the house two-round cycle.
+
+### D-502 — T-572: the dead `text_of` display helper leaves drivers.sh — 0 callers over scenarios and launcher on the pre-change HEAD, its read semantics overlapped by field_value since T-567, and the smoke-s9 walk over the post-removal bytes PASSes on the launcher's real exit code — 2026-12-04
+
+**Problem:** `drivers.sh` carried a display helper `text_of`
+(pre-change :245-248 — the comment plus the two-line function
+`a11y text "$1" | head -n 1`) that no scenario, the launcher or a
+fellow driver called: the grep over the pre-change HEAD (332851b,
+the worktree's start commit) shows the shell-side occurrence set as
+exactly the definition pair `drivers.sh:245` (comment) and `:246`
+(function) with ZERO call sites across `scripts/` `*.sh` (the six
+registered scenarios, the s6-fault arm, the launcher
+`real-ipc-session.sh`). Its read semantics are covered by the live
+`field_value` (:136-154, T-567/D-498 — the comparison-grade Text
+read, timeout-bounded, rc-qualified), which `fill_field` exercises
+on every fill; the helper was a head-truncated display form with no
+consumer, i.e. dead weight the next reader must rule out by hand.
+D-498's executor note flagged it; the T-572 card ordered its
+removal.
+
+**Sources:** `scripts/real-ipc/drivers.sh` (pre-change :136-154 —
+field_value; :245-248 — the dead helper; post-change :243-245 — the
+seam where the five lines left), the pre-change grep (332851b: 1
+definition, 0 calls over `scripts/**/*.sh`), and the run log
+`target/real-ipc-smoke/t572-run.log` (gitignored with `target/`).
+
+**The oracle (the card's grep form, both sides pinned):** before —
+exactly 1 definition, 0 calls (above); after — `grep -rn text_of
+--include='*.sh' scripts/` answers NOTHING (rc 1), i.e. 0
+occurrences over drivers.sh, the scenarios and the launcher. The
+REMAINING `text_of` matches outside the shell are not this helper
+and are untouched by design: `a11y-drive.py` carries the LIVE Python
+helpers behind the two subcommands — the read `text_of` (:197, the
+call at :341 — the very call `field_value` drives; D-498's binding
+fix) and its `set_text_of` sibling (:187, the call at :327 — the
+write the `set_text` subcommand drives); the card's out-of-scope
+line names the file. The two unrelated Rust test helpers of the same
+name live in `src-tauri/src/sync_kill_tests.rs:956` and
+`src-tauri/src/sync_pipeline_tests.rs:791` (a different language and
+zone).
+
+**Run (2026-12-04):** `bash -n drivers.sh` rc 0; smoke-s9 through
+the launcher — ONE synchronous call, `CARGO_BUILD_JOBS=2`,
+`free -h` before (20 Gi available), the cold build of this fresh
+worktree's target included — PASS, exit 0 (the launcher's real
+exit code, echoed from `$?` in the same call), 45 `ok:` steps,
+0 FAIL lines; the trailing "A connection to the bus can't be made"
+line is post-teardown noise printed after the PASS verdict (no
+project script carries the string; the launcher's own exit is 0).
+Checks: `pnpm lint` rc 0, `pnpm format:check` rc 0. The unit/E2E
+suites are NOT run — no `.ts`/`.vue` file is touched (the T-538
+precedent); the diff is `drivers.sh` (-5 lines) plus this entry.
+
+**Review (2026-12-04):** round 1 (opencode-go/deepseek-v4.1-flash,
+report `.opencode/reviews/t572-r1.md`): APPROVE — 0×P0/P1/P2, 1×P3.
+The P3 (the entry's `a11y-drive.py:187/197/327/341` lumped the
+`set_text_of` write helper under the "LIVE Python read" label) is
+TAKEN — the passage above now names the read `text_of` (:197/:341)
+and its `set_text_of` sibling (:187/:327) separately; the amended
+commit carries the reword. Round 2 (opencode-go/hy4-flash, report
+`.opencode/reviews/t572-r2.md`): APPROVE, no findings — the oracle,
+the semantics coverage, the seam, the D-number provenance and the
+no-test-change audit all independently re-verified over the amended
+bytes. The review phase ends here: two rounds on two different
+models, both APPROVE.

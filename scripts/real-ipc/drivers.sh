@@ -242,11 +242,6 @@ fill_field() {
   return 1
 }
 
-# text_of <fragment> — the accessible's current text content (Text iface)
-text_of() {
-  a11y text "$1" | head -n 1
-}
-
 a11y_dump() { # -> the whole application tree (the step's DOM evidence)
   a11y dump
 }
