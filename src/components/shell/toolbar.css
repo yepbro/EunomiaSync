@@ -55,7 +55,17 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: 5px 9px;
-  min-block-size: 28px;
+  /* Equal row heights, deterministic in every engine (the owner's live
+     UI report: the filter select rendered visibly taller than the
+     search input — WebKitGTK, the Tauri window's engine, inflates the
+     native select's intrinsic height, and even Chromium gives it 32px
+     against the input's 30.84px because an authored line-height is
+     ignored on selects; measured on the demo, 2026-12-05). A pinned
+     border-box height removes the divergence: 31px = the 13px/1.45
+     line (18.85px) + 2×5px padding + 2×1px border, rounded up so the
+     line never clips; the native dropdown arrow still renders,
+     vertically centered. Replaces the former 28px floor. */
+  block-size: 31px;
 }
 
 .toolbar input[type='search'] {
@@ -70,6 +80,16 @@
 
 .toolbar select {
   max-inline-size: 180px;
+  /* WebKitGTK (the Tauri window's engine) anchors the select's text to
+     the top block padding and lets the intrinsic line overflow the
+     pinned 31px border box — the value clipped at the bottom (the
+     owner's live report; reproduced in Playwright's webkit,
+     2026-12-05). Zero block padding plus a line spanning the content
+     box (31px − 2×1px border = 29px) re-centers the text; engines that
+     ignore an authored line-height on selects (Chromium — measured)
+     center natively and are unaffected by it. */
+  padding-block: 0;
+  line-height: 29px;
 }
 
 /* Toolbar buttons keep their labels on one line (the two add buttons)
