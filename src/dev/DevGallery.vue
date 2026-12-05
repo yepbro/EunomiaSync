@@ -125,7 +125,15 @@ onBeforeUnmount(() => {
    see the script header); tokens come from theme.css / base.css. */
 .dev-gallery {
   position: fixed;
-  bottom: 12px;
+  /* Cleared above the syncbar (the owner's live report, 2026-12-05): at
+     bottom: 12px the launcher sat ON the Run sync button — both occupy
+     the viewport's bottom-left corner. The syncbar is one fixed row of
+     ~51px (2×10px padding + a ~31px control + 1px border), so 64px =
+     that row plus a 13px gap. The open screen panel keeps growing
+     upward from here over the scroll area — the overlay posture is the
+     gallery's own; the transient error strip above the footer can sit
+     under the launcher (dev-only tooling, accepted). */
+  bottom: 64px;
   left: 12px;
   z-index: 50;
   font-size: 13px;
