@@ -1,15 +1,17 @@
-"""The bus-free regression pin of the focus verdict's classes (T-576).
+"""The bus-free regression pin of the focus verdict's classes (T-576/T-578).
 
-The `focus` command's exhausted budget answers THREE distinct classes
-(D-503/T-573, the focus branch of a11y-drive.py): a sighting whose
-press kept flapping is rc 3 with the seen-reason, a budget that ended
-mid-flap is rc 3 with the budget-ended reason, and a clean walk that
-never saw the label is the honest rc 1 NO MATCH. The seven smoke
-scenarios cannot reach the rc-3 arms on a healthy bridge, and every
-T-573 proof receipt lived under gitignored target/ — this pin is the
+The `focus` command answers FIVE distinct verdict classes: a sighting
+whose press kept flapping is rc 3 with the seen-reason, a budget that
+ended mid-flap is rc 3 with the budget-ended reason, a clean walk that
+never saw the label is the honest rc 1 NO MATCH, a sighting whose press
+succeeds is rc 0 grabbed, and a sighting whose press is refused is rc 2
+(D-503/T-573, the focus branch of a11y-drive.py; the rc 0/rc 2 success
+shoulders landed by T-578). The seven smoke scenarios cannot reach the
+rc-3 arms on a healthy bridge and tolerate rc 2, and every T-573 proof
+receipt lived under gitignored target/ — this pin is the
 discrimination's durable regression test: a driver refactor that
-re-merges the classes (the D-499 dead-arm precedent) stays red here
-while every scenario stays green.
+re-merges or swaps the classes (the D-499 dead-arm precedent) stays red
+here while every scenario stays green.
 
 Form (the T-576 readings; DECISIONS.md D-507): the harness drives
 the REAL a11y-drive.py `focus` command in a child process — this file
@@ -25,15 +27,18 @@ is the one layer the child does not execute — its break is loud in
 every scenario, unlike the silent class merge this pin exists to
 catch).
 
-The stub cannot go silently inert: the three arms demand mutually
-exclusive walk behaviors (a sighting that flaps on press, a walk that
-flaps outright, a walk that is cleanly empty), and no real desktop
-satisfies more than one of them — an inert `matches` patch leaves the
-pin red in every case. No bridge, no app, no bus is needed — only
+The stub cannot go silently inert: the five arms demand mutually
+exclusive walk+press behaviors (a sighting that flaps on press, a walk
+that flaps outright, a walk that is cleanly empty, a sighting whose
+press succeeds, a sighting whose press is refused), and no single walk
+satisfies more than one of them — in the documented bus-free run the
+real walk either raises a non-Transient exception (every arm red) or
+completes empty (only clean-empty green), so an inert `matches` patch
+leaves the pin red overall. No bridge, no app, no bus is needed — only
 python3-gi (the base driver's own import; a documented smoke
 prerequisite).
 
-Run: python3 scripts/real-ipc/a11y-focus-pin.py — exit 0 is 3/3 arms.
+Run: python3 scripts/real-ipc/a11y-focus-pin.py — exit 0 is 5/5 arms.
 """
 
 import hashlib
@@ -78,6 +83,23 @@ ARMS = (
         ("the label was seen", "NO MATCH"),
     ),
     ("clean-empty", 1, "NO MATCH", ("TRANSIENT PERSISTED",)),
+    # The success shoulders (T-578): a found sighting answers by its
+    # press outcome — grabbed is rc 0, refused is rc 2. Each pins the
+    # grab_focus line too, so a swap between the two arms (or a silent
+    # rc remap) reddens on BOTH halves; a successful or refused press
+    # must never claim an exhausted budget or NO MATCH.
+    (
+        "grab-succeeds",
+        0,
+        "grab_focus -> True",
+        ("grab_focus -> False", "NO MATCH", "TRANSIENT PERSISTED"),
+    ),
+    (
+        "press-refused",
+        2,
+        "grab_focus -> False",
+        ("grab_focus -> True", "NO MATCH", "TRANSIENT PERSISTED"),
+    ),
 )
 
 # The synthetic focus target: matches() is stubbed, so the fragment is
@@ -130,6 +152,32 @@ def install_stub(module, arm):
 
         def matches(fragment):
             return []
+
+    elif arm == "grab-succeeds":
+
+        class GrabNode:
+            """A sighting whose press succeeds."""
+
+            def grab_focus(self):
+                return True
+
+        node = GrabNode()
+
+        def matches(fragment):
+            return [node]
+
+    elif arm == "press-refused":
+
+        class RefusedNode:
+            """A sighting whose press is refused."""
+
+            def grab_focus(self):
+                return False
+
+        node = RefusedNode()
+
+        def matches(fragment):
+            return [node]
 
     else:
         return False
@@ -199,7 +247,7 @@ def main():
         )
         return 2
     digest = hashlib.sha256(BASE_DRIVER.read_bytes()).hexdigest()
-    print(f"a11y focus-verdict pin (T-576; D-503/D-507) - base: {BASE_DRIVER}")
+    print(f"a11y focus-verdict pin (T-576/T-578; D-503/D-507) - base: {BASE_DRIVER}")
     print(f"base sha256: {digest}")
     passed = sum(1 for arm in ARMS if run_arm(arm))
     print(f"{passed}/{len(ARMS)} arms PASS")

@@ -82116,3 +82116,143 @@ finding was rejected; the two-round house cycle is complete.
 
 **Follow-ups:** none new — the DEV-gallery staging note (D-495) and
 the WebKitGTK engine escalations stay on their recorded cards.
+
+### D-510 — T-578: the focus-verdict pin grows the success shoulders — grab-succeeds answers rc 0 grabbed and press-refused answers rc 2 with the refused press, both pinned on the exit code AND the grab_focus line — closing D-507's unpinned-residual follow-up — 2026-12-05
+
+**Problem:** D-507's committed pin covered only the three exhaustion
+verdicts; the focus SUCCESS paths (rc 0 grabbed, rc 2 found-but-press-
+refused — D-507's own follow-up candidate, accepted by the owner
+2026-12-05 as this flash task) stayed unpinned. The scenarios tolerate
+rc 2/rc 3 and cannot require rc 0/rc 2, so the silent shapes stayed
+green in the committed suite — the D-499 dead-arm precedent exactly:
+grabbed answering rc 3, or found-refused answering rc 0, would redden
+nothing anywhere.
+
+**Sources:** D-507 (DECISIONS.md:81673-81885 — this extension's FORM
+spec: its Readings, Mechanics, Mutation and receipt sections are the
+shape this entry follows; referenced, not duplicated), D-503
+(:80687-80977 — the discrimination's record and the r1 P2-3
+forbidden-sibling lesson), `scripts/real-ipc/a11y-drive.py` (the focus
+branch :349-396, UNTOUCHED — the pin fixes the current contract: a
+found sighting prints `grab_focus -> {ok}` (:375) and answers
+rc 0 if ok else 2 (:376)), `scripts/real-ipc/drivers.sh` (the wrapper's
+rc-3 retry — unchanged consumption surface), the receipts
+`target/real-ipc-smoke/t578-harness-{head,mutation-swap,mutation-grab3,
+restored}.log`, `t578-sha256-{swap,grab3}-{pre,post}.txt` (all
+gitignored with target/, none committed).
+
+**Reading (rule 1; the card's one fork, resolved before code):** the
+walk+press behavior scripted INSIDE the `matches` stub (the landed arm
+form — the stub's node carries the scripted `grab_focus`), TAKEN; a
+separate stub for the grab call refused. The criterion is seam area:
+`module.matches` stays the ONLY name the harness patches across all
+five arms, and `install_stub`'s five branches keep the mutual
+exclusivity readable at a glance. A separate grab seam (patching the
+grab resolution on a wrapper, or stubbing Atspi's Action interface)
+would add a second patched surface the inertness argument has to
+cover, for no contract gain: the focus branch resolves
+`found[0].grab_focus()` on the object `matches()` returned, so
+scripting the node IS scripting the press. The stub's inertness stays
+closed behaviorally, in the landed D-507 form (no AST/source guard
+added — a real bus-less walk either raises a non-Transient exception
+(every arm red) or completes empty (only clean-empty green); an inert
+`matches` patch leaves the pin red overall).
+
+**Mechanics:** two arms appended to ARMS (the landed three keep their
+positions): 4) grab-succeeds — matches returns a node whose
+grab_focus returns True → the first sighting's press succeeds →
+rc 0 + `grab_focus -> True`; 5) press-refused — matches returns a node
+whose grab_focus returns False → rc 2 + `grab_focus -> False`. Both
+pin the rc AND the stdout line (line-anchored membership, the landed
+form), each with the sibling's grab line, NO MATCH and TRANSIENT
+PERSISTED forbidden — the D-503 r1 P2-3 symmetry extended to the
+success arms (a swap between the two, or a silent rc remap, reddens
+on BOTH halves; a found sighting must never claim an exhausted budget
+or NO MATCH). Both new arms return on the FIRST attempt, so the
+five-arm pin still costs ~13 s. The banner cites T-576/T-578; the
+docstring names all five classes and the five-arm inertness wording.
+
+**Mutation (rule 4; two DRIVER mutations, the harness bytes unchanged,
+byte-identical restorations, receipts under target/real-ipc-smoke/):**
+
+- **M1 — the success arms swapped** (the focus branch's press return
+  became `return 2 if ok else 0` — grabbed answers rc 2, refused
+  answers rc 0): grab-succeeds FAILs rc 2 (want 0) and press-refused
+  FAILs rc 0 (want 2), each still printing its OWN grab line — red on
+  exactly the two new arms, the three landed arms green — 3/5, exit 1
+  (`t578-harness-mutation-swap.log`). Restored byte-identically
+  (`t578-sha256-swap-{pre,post}.txt` equal,
+  d59d3177076653dd67012e3581f54d0af2cb93956999aac273e9f18848d34866;
+  `git diff --exit-code` clean). Process note: the first mutation
+  attempt anchored on `return 0 if ok else 2` alone and the replace
+  script's uniqueness assert REFUSED it — that byte string occurs
+  twice in the driver (set_text's verdict at :329 shares it); the
+  mutation was re-anchored on the grab_focus context (:374-376). The
+  assert doing its job is the rule-4 discipline working: an ambiguous
+  anchor could have mutated the wrong branch.
+- **M2 — grabbed answers rc 3** (the press return became
+  `return TRANSIENT if ok else 2`): only grab-succeeds FAILs (rc 3,
+  want 0), press-refused stays green — the per-arm discrimination —
+  4/5, exit 1 (`t578-harness-mutation-grab3.log`). Restored
+  byte-identically (`t578-sha256-grab3-{pre,post}.txt` equal;
+  git diff clean). Both mutated drivers py_compiled.
+
+**Runs (2026-12-05, all synchronous, bus-free):** HEAD green 5/5
+exit 0 (`t578-harness-head.log`); M1 red 3/5 exit 1; M2 red 4/5 exit
+1; the restored bytes green again 5/5 exit 0
+(`t578-harness-restored.log`). Every receipt's banner carries the
+driver's sha256, tying it to the exact driver bytes. All five cycle
+receipts were re-captured with the final (post-round-1-amend) harness
+bytes — the P3-1 reword changed them — so every cited log was produced
+by the committed bytes (the D-507 r2 receipt-hygiene rule).
+
+**Checks (exit codes):** `python3 -m py_compile
+scripts/real-ipc/a11y-focus-pin.py` 0, the pin itself on HEAD 0 (5/5),
+`pnpm lint` 0, `pnpm format:check` 0. The diff is `.py` + README.md +
+this record — no `.ts`/`.vue` touched, so the suites are NOT run and
+that is stated, not implied (the T-538/T-576 precedent); no Rust
+touched, so no cargo run is due.
+
+**Scope:** the commit is 3 files —
+`scripts/real-ipc/a11y-focus-pin.py` (two arms, the install_stub
+branches, the docstring and banner), the root README's Real-IPC
+Focus-verdict pin line (five arms, rule 11), and this entry. The
+driver itself (beyond the restored proof mutations), the live family,
+the launcher, the wave's scenarios, src/ and the Rust crates are
+untouched (the parallel T-575/T-577 zones unaffected — this entry is
+the only shared-file edit, strictly append-only).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05; report
+`target/review/r1-report.md`, gitignored): APPROVE WITH FIXES — 0×P0,
+0×P1, 0×P2, 2×P3. The reviewer independently re-ran the pin on HEAD
+(5/5 PASS, exit 0, 13.2 s), reproduced both recorded mutations on a
+scratch copy (the mutated digests match the receipts' banners:
+f82649e2…51041, 66d3d0a1…7c555), added two extra probes of its own (a
+stdout-line swap reddens both new arms through the missing-line and
+forbidden checks; a refused-only rc remap reddens only press-refused),
+ran the inert-stub probe (only `module.matches = matches` removed →
+1/5 PASS, exit 1 — the pin cannot go green with an inert patch),
+verified the mutation anchors against the driver (the bare
+`return 0 if ok else 2` occurs twice — :329 set_text and :376 focus;
+the grab_focus context :374-376 is unique), the landed arms
+byte-for-byte unchanged, the seam, the sha256 chain, the scenarios'
+rc-0/rc-2/rc-3 tolerance premise, the README line, the D-citation
+ranges, the frozen zones, and re-ran the check chain; all four
+mandatory test-audit checks PASS. Dispositions, both TAKEN in the
+amended commit:
+
+- _P3-1 TAKEN_ — the inertness rationale overstated the guarantee
+  (the docstring's "the real walk cannot complete at all" and this
+  entry's "an inert patch red in every arm"): the project's own D-507
+  r2 wording is the accurate two-outcome form, and the reviewer's
+  inert-stub probe showed the bus-less real walk completing EMPTY —
+  clean-empty stays green (1/5), the pin stays red overall but not in
+  every arm. Both loci reworded to that form (the harness docstring
+  and the Reading section).
+- _P3-2 TAKEN_ — the focus-branch citation in Sources stopped one
+  line short: the branch is :349-396 (its final `return 1` at :396),
+  not :349-395; corrected.
+
+The review phase ends here: one round on
+opencode-go/deepseek-v4.1-flash (the flash discipline — the second
+round waived), APPROVE WITH FIXES, every finding taken.
