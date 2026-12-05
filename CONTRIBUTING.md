@@ -93,7 +93,7 @@ cargo test --workspace       # run Rust tests
 pnpm run lint                # lint frontend code (ESLint)
 pnpm run format:check        # check frontend formatting (Prettier)
 pnpm run typecheck           # TypeScript type checking
-pnpm run lint:workflows      # lint GitHub Actions workflows (actionlint; first run downloads the binary)
+pnpm run lint:workflows      # lint GitHub Actions workflows (actionlint; the release archive is fetched once and sha256-checked against the pinned checksums)
 pnpm run test                # run frontend unit tests (Vitest)
 pnpm run e2e                 # run browser end-to-end tests (Playwright)
 ```

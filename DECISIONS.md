@@ -80975,3 +80975,240 @@ commit:
 
 The review phase ends here: two rounds on two different models —
 round 1 ACCEPT WITH FIXES (every finding taken), round 2 APPROVE.
+
+### D-504 — T-574: the actionlint binary lands through a sha256-pinned delivery — lint:workflows downloads the release archive, checks it against a repo-pinned copy of the upstream checksums file, and feeds the stock wrapper through ACTIONLINT_BIN — closing the D-500 P3-3 honest gap — 2026-12-04
+
+**Problem:** D-500 recorded the honest gap on the record: the
+github-actionlint wrapper downloads the official rhysd/actionlint
+release archive WITHOUT verifying its sha256 — integrity rested on TLS
+plus GitHub's immutable release assets, and upstream's checksums file
+was never fetched. Both T-569 review rounds flagged it (r1 P3-3: "the
+wrapper executes the downloaded binary without sha256/attestation
+verification"; r2 re-confirmed no checksum fetch anywhere), with the
+follow-up card calling for "a checksum-verifying delivery or an
+upstream PR". The owner ruling (the T-574 card): close the gap by
+verification at delivery — the checksum fixed in the repo, the pin
+reproducible in CI and locally.
+
+**Sources:** the wrapper's packed sources re-read at the tag
+(`dist/lib/download.js` — `getBinaryPath` returns ACTIONLINT_BIN
+verbatim when the file exists, else downloads to its own cache;
+`dist/lib/platform.js` — the asset naming; `dist/bin/actionlint.js` —
+the exit forwarding); the upstream v1.7.12 release, downloaded over
+TLS (`actionlint_1.7.12_checksums.txt`, whole-file sha256
+`433028cf0ba3c42163ea1a668dedce30fcdbe84fe912b1a5e288c006eab8a4f5`;
+the linux_amd64 archive checked against its entry — `8aca8db9…`; the
+archive layout verified: the binary at the archive root beside
+LICENSE.txt/README/docs/man, and the same root layout in the windows
+.zip via python's zipfile listing); the house script conventions
+(`.github/scripts/licenses/*.mjs` — comment headers, the InputError
+exit-2 refusal class, entry-point detection, zero-dependency
+`node --test` suites).
+
+**The readings (rule 1, before any edit):**
+
+- (i) **Checksum-pinned delivery through ACTIONLINT_BIN — TAKEN.** A
+  repo script owns delivery: it downloads the release archive for the
+  wrapper's exactly-pinned version, verifies the archive's sha256
+  against a repo-pinned checksums file, extracts the binary, and runs
+  the STOCK wrapper with ACTIONLINT_BIN pointing at the verified
+  binary — the wrapper's own supported escape hatch carries the pin,
+  so no fork and node_modules untouched. One code path serves CI and
+  local identically: the pin IS the lint:workflows script, not CI
+  wiring, which makes the "reproducible in CI and locally" criterion
+  structural rather than procedural.
+- (ii) **Patching the wrapper (pnpm patchedDependencies) — REJECTED.**
+  A patch is a fork of the dependency: every version bump rebases it,
+  and the installed tree diverges from the registry artifact D-500
+  chose the wrapper for being. The ACTIONLINT_BIN seam exists
+  precisely for pre-delivered binaries, so the patch duplicates a
+  supported mechanism while adding fork-maintenance cost — the house
+  discipline (minimal diff, no forks of dependencies) disposes of it.
+
+**Mechanics:** four files under `.github/scripts/actionlint/` plus one
+script rewiring and one byte-stability rule:
+
+- `checksums.txt` — a byte-identical copy of the upstream release
+  asset (1130 bytes, 11 entries). `diff` against the release URL
+  audits the pin; the sha256sum shape stays `sha256sum -c`-compatible
+  for a hand audit of any copy.
+- `ensure.mjs` — the delivery module. The version comes from
+  package.json's devDependencies pin (an exact `x.y.z` only — with a
+  range, "which archive is pinned?" has no answer). The platform
+  asset map covers linux/darwin/win32 on x64/arm64 — deliberately
+  narrower than the wrapper's map; freebsd, 386 and 32-bit arm are
+  named refusals, never a silent fallback to the unverified path (the
+  last because upstream's 32-bit arm asset is actually named armv6 —
+  the wrapper's own map is broken there). The archive is downloaded
+  only when absent (global fetch, 120 s abort, named HTTP failures)
+  and its delivered bytes are verified BEFORE the rename into the
+  cache — a wrong-body 200 refuses and leaves nothing behind, so a
+  bad download cannot poison the cache (the r1 P2-1 pathology). The
+  CACHED archive is verified on every run — a cached archive never
+  skips the check, and a mismatch names the cache path to remove —
+  and the binary re-extracted from the just-verified archive each
+  time, so the executed bytes always derive from an archive whose
+  sha256 matched the repo pin. Extraction is the system tar into a
+  fresh temp dir (upstream root layout verified for both archive
+  formats); the install is chmod 755 plus an atomic same-filesystem
+  rename into
+  `~/.cache/eunomia-sync/actionlint/<version>/actionlint`
+  (XDG_CACHE_HOME respected — the house "on disk, never /tmp" rule).
+  Exit codes: 0 ready (path on stdout), 1 a sha256 mismatch or an
+  unexpected failure, 2 a refusal.
+- `lint.mjs` — the lint:workflows entry: ensure the binary (unless a
+  pre-set ACTIONLINT_BIN exists — the D-500 escape for pre-delivered
+  binaries, preserved verbatim and trusted as delivered, which is the
+  escape's point), then spawn the STOCK wrapper's JS entry (resolved
+  through the wrapper's own package.json `bin`, so a package layout
+  change cannot silently break the spawn) with ACTIONLINT_BIN set.
+  Arguments are forwarded untouched (a bare invocation keeps
+  actionlint's auto-discovery of .github/workflows — D-500's reading
+  (iii)), and the exit code is forwarded exactly the way the wrapper
+  itself forwards actionlint's: `code ?? 0`, a signal death as
+  128+signum — actionlint's own codes pass through verbatim (its
+  bad-option 2 is indistinguishable from a delivery-refusal 2 at that
+  seam; the stderr message names which).
+- `ensure.test.mjs` — 13 `node --test` unit tests, zero dependencies,
+  no network (an injected fetch serves fixture bytes; a fetch that
+  runs is a failure). Oracles are the fixture bytes and hashes
+  computed in the tests, never the delivery's own logic: the real
+  file pinned by its whole-file sha256; the parse shape and refusals
+  (a CRLF checkout tolerated — .gitattributes additionally pins
+  checksums.txt `-text`, so an autocrlf checkout cannot break the
+  byte-identity claim); the exact-pin requirement; the platform map
+  pinned to upstream naming (every supported combo's asset exists in
+  the real file); the delivery test (installed bytes equal the
+  fixture binary's, executable mode after install — the exec-bit
+  oracle gated off on win32 — and a TAMPERED installed binary
+  re-derived from the verified archive on the next run, the
+  assertion a cache-if-exists short-circuit dies on); the
+  tampered-pin surface (asset and both hashes in the message, the
+  archive already cached); the unpinned version, the corrupt
+  archive, the layout drift, the fetch-then-cache behavior, failed
+  AND wrong-body-200 downloads (refused before the cache, which
+  stays empty), and the unsupported platform.
+- `package.json` — `lint:workflows` is
+  `node .github/scripts/actionlint/lint.mjs`. `ci.yml` — the lint job gains
+  "Workflow lint — delivery unit tests" (node --test, mirroring the
+  licenses checker's step) before the unchanged "Workflow lint
+  (actionlint)" step, whose comment is re-trued to the pinned
+  delivery. `.gitattributes` (new) pins checksums.txt `-text` so EOL
+  conversion cannot break the byte-identity claim. CONTRIBUTING's
+  checklist line and pnpm-workspace.yaml's floors comment are
+  re-trued: the wrapper's extractor is off the lint:workflows path
+  entirely and runs only on a direct wrapper invocation outside it,
+  while the floors keep guarding the tree the audit gate reads.
+
+**Honest remainders:** the pin covers the `lint:workflows` entry — a
+DIRECT wrapper invocation (`pnpm exec github-actionlint`) still
+downloads unverified, the wrapper being out of scope, which is also
+why the pnpm-workspace floors stay; the pre-set ACTIONLINT_BIN escape
+stays unverified by design (it is the documented way to run a
+pre-delivered or custom-built binary); the win32 .zip branch of the
+delivery — and the win32 leg of the unit suite — are unexercised on
+this repo's infra (CI lints on ubuntu, dev machines are linux; the
+zip branch mirrors the tar.gz branch through bsdtar's format
+auto-detection, and the suite's exec-bit oracle is gated off there);
+upstream's artifact attestations remain unused — verifying them would
+add a sigstore dependency (an owner decision, rule 9), and the
+checksums file already pins the same bytes.
+
+**Checks (exit codes, amended tree after the r1 fixes):** `node
+--test .github/scripts/actionlint/ensure.test.mjs` 0 (13/13, the
+strengthened delivery and download tests included);
+`lint:workflows` 0 — the real delivery: archive downloaded (2353908
+bytes), sha256 matched `8aca8db9…`, binary installed and reported
+`actionlint 1.7.12 … for linux/amd64`, actionlint clean over
+ci.yml + ci-rerun.yml; `lint` 0; `format:check` 0; `typecheck` 0;
+`test` 0 (105 files, 2928 tests — the D-500 numbers, the suites
+untouched). CI claim: the first post-push run proves the new
+"Workflow lint — delivery unit tests" step and the pinned delivery on
+a cold ephemeral runner.
+
+**Mutation (rule 4):** (A) the pinned linux_amd64 entry's first hex
+char flipped (8→9) → `lint:workflows` exit 1 with the named failure
+`actionlint: sha256 mismatch for actionlint_1.7.12_linux_amd64.tar.gz:
+pinned 9aca…, got 8aca…` — while the archive was ALREADY in the cache,
+proving the every-run verification is the real gate; the unit suite
+reddened the same mutation (the whole-file sha256 pin; 12/13, the
+byte-verbatim test failed). Restored byte-identical (cp + sha256
+equality — the D-500 lesson, never `git checkout`), green again. (B) a
+tab-indented junk line appended to ci.yml → exit 1 with actionlint's
+`[syntax-check]` at ci.yml:545 through the full new chain (lint.mjs →
+wrapper → actionlint) — the new glue forwards the exit code the
+wrapper's own contract demands; restored byte-identical, green.
+Falsifiability probes on the suite itself: the sha256 comparison
+disabled → the tampered-pin test reds; the chmod disabled → the
+executable-mode oracle reds; both restored byte-identically, 13/13
+again.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05; report
+`.opencode/reviews/t574-r1.md`): CHANGES REQUESTED — 0×P0, 0×P1,
+2×P2, 4×P3. The reviewer independently re-downloaded the upstream
+checksums file and `diff`-verified the pin byte-identical, reproduced
+mutation A on an isolated copy with the real cache present (exit 1,
+the named message, no re-download), proved the exit plumbing through
+scratch invocations (actionlint's own exit 3 forwarded verbatim; an
+escape binary's exit 7 forwarded — the escape wins), confirmed the
+no-network test discipline and the eslint/prettier state of the new
+files, and verified the D-number provenance against task-id-mcp
+(`peek` 505, nothing consumed). Findings, all taken:
+
+- _P2-1 TAKEN_ — a corrupt (HTTP 200, wrong body) download entered
+  the cache BEFORE verification: fail-closed but sticky — every later
+  run skipped the download and failed on the same mismatch, and the
+  message did not name the path to remove (the reviewer reproduced
+  the poisoned cache with their own probe). Fixed: the delivered
+  bytes are hashed against the pin BEFORE the rename into the cache;
+  a cached-archive mismatch now names the cache path; a new
+  wrong-body-200 test case proves the refusal leaves the cache
+  empty, and the reviewer's probe re-run on the fix answers
+  `VerificationError` with an empty cache.
+- _P2-2 TAKEN_ — the suite could not catch a cache-if-exists
+  short-circuit: the reviewer injected exactly that mutant (the
+  wrapper's own policy) into a copy and 13/13 stayed green — the
+  exact first-download-only regression this task exists to prevent.
+  Fixed: the delivery test tampers the installed binary between runs
+  and asserts the next run re-derives it from the just-verified
+  archive; the reviewer's mutant, re-injected into a copy of the
+  fixed tree, now dies on that test (12/13).
+- _P3-1 TAKEN_ — exit-code docs trued: lint.mjs's header states
+  actionlint's own codes forward verbatim and its bad-option 2
+  collides with the delivery-refusal 2 (the stderr message names
+  which); ensure.mjs's exit-1 row now covers unexpected failures too.
+- _P3-2 TAKEN_ — the pnpm-workspace floors comment no longer speaks
+  of "unpinned escape invocations" (the ACTIONLINT_BIN escape is
+  exactly where the wrapper's extractor does NOT run): the extractor
+  is off the lint:workflows path entirely and runs only on a direct
+  wrapper invocation outside it — the unverified path.
+- _P3-3 TAKEN_ — `.gitattributes` (new) pins checksums.txt `-text`
+  so an autocrlf checkout cannot break the byte-identity claim; the
+  exec-bit oracle is gated off on win32; the test header states the
+  suite is POSIX-proven with the win32 leg unexercised.
+- _P3-4 TAKEN_ — the honest remainders now say it outright: a direct
+  wrapper invocation (`pnpm exec github-actionlint`) still downloads
+  unverified — out of scope, and exactly why the floors stay.
+
+Review round 2 (opencode-go/hy4-flash, 2026-12-05; report
+`.opencode/reviews/t574-r2.md`): APPROVE — 0 findings. The reviewer
+verified the ten-file scope and the clean worktree; `cmp`-verified
+the pin byte-identical to the upstream download (whole-file sha256,
+both archive hashes, root layouts); confirmed the wrapper un-forked
+(`dist/lib/download.js` ACTIONLINT_BIN semantics, `dist/bin/
+actionlint.js` exit forwarding) and the single CI-and-local delivery
+path; re-ran both r1 P2 probes on isolated copies (wrong-body-200 →
+VerificationError with an empty cache; the cache-if-exists mutant →
+exactly the delivery test red, 12/13); reproduced mutation A (exit 1,
+the named message, the cached archive's mtime unchanged — no
+re-download) and the green restore; confirmed the 13/13 suite with
+independent oracles and no network, the lint/format gates, every r1
+disposition in D-504 matching the code, and the task-id counters
+(d=504, t=574). One stale-comment pair the round's own grep surfaced
+but its verdict did not name — "no .gitattributes forces LF" in
+ensure.mjs/ensure.test.mjs, untrue since the P3-3 fix added
+.gitattributes — was trued by the executor in the same amend: the
+CRLF tolerance is now documented as covering a hand-edited copy,
+with .gitattributes keeping checkouts byte-stable. The review phase
+ends here: two rounds on two different models — round 1 CHANGES
+REQUESTED (all six findings taken), round 2 APPROVE.

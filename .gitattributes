@@ -1,0 +1,6 @@
+# The actionlint checksum pin (.github/scripts/actionlint/checksums.txt)
+# is a byte-identical copy of the upstream release checksums file: EOL
+# translation would break the byte-identity claim — the whole-file sha256
+# pinned in ensure.test.mjs — on any autocrlf checkout. `-text` disables
+# EOL conversion for that one path on every platform (T-574, D-504).
+/.github/scripts/actionlint/checksums.txt -text

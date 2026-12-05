@@ -43,8 +43,13 @@
 # tar 7.5.22+ (symlink containment, PEND/UNPEND imbalance, and kin;
 # most patched in >=8.0.0, GHSA-7c32-79xj-j3jp only in >=8.0.2 —
 # the floor takes the strictest bound) — all with the single audit
-# path .>github-actionlint>{...}, all dev-side: the extractor runs
-# once per machine against the pinned upstream release asset. Both
+# path .>github-actionlint>{...}, all dev-side: the extractor ran once
+# per machine against the pinned upstream release asset (D-500's flow);
+# since T-574's checksum-pinned delivery (D-504) feeds the wrapper
+# ACTIONLINT_BIN in lint:workflows, the wrapper's extractor is off that
+# path entirely — it now runs only on a direct wrapper invocation
+# outside lint:workflows, the unverified path, while the floors keep
+# guarding the tree the audit gate reads. Both
 # APIs the wrapper uses (tar's extract({file, cwd}); adm-zip's
 # entries/extractAllTo) are unchanged across the bumps — re-proven
 # by the lint:workflows green run and the mutation reds after the
