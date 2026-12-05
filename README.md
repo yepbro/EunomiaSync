@@ -109,8 +109,9 @@ scripts/real-ipc-session.sh scripts/real-ipc/smoke-s10-coldstart.sh
   (`scripts/real-ipc/wm-close.py`).
 - **Prerequisites**: Xvfb, x11-utils (xwininfo/xdpyinfo),
   xautomation (xte), ffmpeg, sqlite3, dbus (dbus-run-session, gdbus),
-  tesseract and python3-gi with the Atspi bindings — the launcher's
-  preflight names anything missing.
+  tesseract and python3-gi with the Atspi bindings — plus python3-pil
+  for the live-desktop form's frame reads; the launchers' preflights
+  name anything missing.
 - **Scenarios**: `smoke-s3b.sh`, `smoke-s4-s6.sh`, `smoke-s5.sh`,
   `smoke-s7.sh`, `smoke-s9.sh` and `smoke-s10.sh` seed their world
   through the store's own migrations (crates/eunomia-store/migrations/)
@@ -126,6 +127,25 @@ scripts/real-ipc-session.sh scripts/real-ipc/smoke-s10-coldstart.sh
   and `smoke-s10-coldstart.sh` are the two-launch walkers (§9.4's
   confirm arm with the mid-run Cancel walk, and S10's cold-start
   read; DECISIONS.md D-495).
+- **Live-desktop form** (`scripts/real-ipc/live/live-session.sh <label>`,
+  DECISIONS.md D-505): the live-desktop sibling of the launcher above —
+  the same app, the same dedicated-port dev build, private D-Bus
+  session and isolated `XDG_DATA_HOME`, but launched against the
+  machine's REAL Wayland session (the login session's XWayland `:0`
+  plus its auth file, `GDK_BACKEND=x11`) instead of Xvfb: the engine
+  the release runs, composited by mutter. One synchronous call builds,
+  stages a minimal seeded world and walks the minimal live smoke —
+  launched app's own window up (pid-tied), the grid entering the a11y
+  tree, the lesson-8 focus step, a NON-BLANK window frame with its
+  body region gated (the toolbar-only shape fails), the tree dump,
+  the static-text walk and the seeded-row probe — failing on the
+  first broken step; the evidence lands under
+  `target/live-smoke/<label>/`. The live-only
+  protocol (window-scoped XGetImage frames, the subtree-size
+  application-node pick, no synthetic keys) is recorded in the
+  `live/` scripts' headers with their D-references (D-479/D-485). The
+  Xvfb scenarios above stay the default smoke form; the live form is
+  the engine check for tasks that need the real compositor.
 
 ## Localization
 

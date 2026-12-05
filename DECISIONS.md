@@ -81212,3 +81212,273 @@ CRLF tolerance is now documented as covering a hand-edited copy,
 with .gitattributes keeping checkouts byte-stable. The review phase
 ends here: two rounds on two different models — round 1 CHANGES
 REQUESTED (all six findings taken), round 2 APPROVE.
+
+### D-505 — T-561: the live-desktop smoke drivers leave the task-local scratches — a committed scripts/real-ipc/live/ family beside the frozen Xvfb launcher, one minimal live run as the proof, and the D-485 app_root risk closed by selection — 2026-12-05
+
+**Problem:** the live-desktop protocol (XGetImage off the app window —
+XWayland's root reads black and the portal re-asks permission with a
+modal over the window; keyboard scroll — the XTest wheel never arrives
+through XWayland; a private D-Bus session and an isolated
+XDG_DATA_HOME) was canonicalized across D-479/D-485, but the robust
+drivers those walks used stayed task-local under gitignored scratch
+(a11y-drive-live.py, textwalk.py, xgetimage.py, the run scripts) —
+every live task rebuilt them from scratch. One protocol fact needs a
+correction note: D-479 reading 4's wheel sentence records the first
+walk's form; the later finding (the wheel is inert, the keyboard
+drove the grid — a11y focus then PageDown/Arrow keys) survived only
+in the task-local script; the live-walk header records it now.
+
+**Readings (rule 1, before any code):**
+
+1. **The form: a separate `scripts/real-ipc/live/` family, no gluing
+   with the Xvfb launcher or drivers.sh.** The live desktop is a
+   different environment, not just another display: the display is
+   the owner's real Wayland session (the login session owns XWayland
+   and its auth file — a launcher can neither create nor own it,
+   unlike Xvfb); the frame evidence must be window-scoped XGetImage
+   (D-479 reading 4), so the launcher's ffmpeg-root-grab readiness
+   gates do not apply; up to two application nodes can ride the a11y
+   bus (D-485). `scripts/real-ipc-session.sh` is the frozen T-538
+   contract and `drivers.sh` the library the wave's scenarios ride —
+   gluing live behavior in would mean either changing the frozen
+   contract or dead branches in the shared zone (rule 10). A separate
+   family keeps both untouched; what IS stable is reused by
+   source/import, not copied: seed.sh (staging — no DISPLAY
+   involved) is sourced by the outer, and the base a11y driver is
+   loaded as a module (below).
+2. **The robust app_root: live-only, not in the shared a11y-drive.py.**
+   The risk it guards (two eunomia-sync nodes, the dead one possibly
+   first) is a live-bus phenomenon (D-485's lesson); under the Xvfb
+   launcher the first-match walk has answered correctly in every
+   recorded run of two waves — a dead-first node there would have
+   read NO MATCH on every find, a contradiction with the green runs.
+   The selection also costs a full extra subtree walk per app_root()
+   call, real bus traffic on the flappy Xvfb bridge (D-472's lesson),
+   and the shared driver is the parallel-window zone. The live family
+   carries its own selection; the Xvfb driver stays first-match.
+
+**The committed form (six files, ported from the T-541/T-549
+task-local scratches, session-agnostic — label-driven, no task
+hardcodes):**
+
+- `live/a11y-drive-live.py` — the base `scripts/real-ipc/a11y-drive.py`
+  LOADED via importlib with exactly ONE symbol replaced: `app_root`
+  picks the application node whose subtree carries the most nodes
+  (D-485's robust form). Every subcommand, exit code and fix the Xvfb
+  driver gains (the T-567 unbound Text read, the T-573 focus rc-3
+  semantics) is inherited — no 450-line copy to drift. The module
+  shape is asserted at load TWO ways (the r1 P2-3 lesson): the needed
+  symbols must exist, AND the base's app_root callers (matches,
+  matches_exact, run — every resolution site) must still resolve
+  app_root as a module global BY NAME (pinned through their bytecode's
+  co_names), so a base refactor that would leave the patch inert
+  fails loudly. The subtree walk itself propagates TRANSIENT bus
+  errors (the base module's Transient) instead of counting a flapped
+  node as zero (the r1 P2-4 lesson — the T-573 rc split stays intact:
+  a flap reads TRANSIENT, never a ranked-down NO MATCH). A
+  `selftest` subcommand pins the selection bus-free (fake nodes: the
+  largest eunomia-sync subtree wins in either order; a transient in
+  the ranking raises).
+- `live/textwalk.py` — the static-text walk (D-475 lesson 7's evidence
+  recorder; D-485 fact 3's tool), app/desktop modes, app mode walking
+  every eunomia-sync root so a second (stub) node would stay visible
+  in the evidence. The Text read pairs two lessons: the T-567 unbound
+  content form, and an interfaces gate BEFORE get_character_count —
+  the ungated flattened call on non-Text nodes makes the bridge log
+  impl_get_CharacterCount CRITICALs into the app's own log (observed
+  in this task's first live run: 4 lines; the gate took them to 0
+  with the text reads staying alive — verified by re-run).
+- `live/xgetimage.py` — the window-scoped ctypes-Xlib XGetImage frame
+  grab (D-479 reading 4's protocol; the T-541/T-549 proven
+  implementation). The XImage struct fields are named after the
+  installed header's true layout (the r1 P3-1 review: the slot an
+  earlier revision mislabeled "visual" is int bits_per_pixel —
+  /usr/include/X11/Xlib.h), and a non-32bpp image refuses loudly
+  instead of writing a corrupt PNG.
+- `live/frame_check.py` — the non-blank oracle: >=16 distinct bytes at
+  64x64 gray (the Xvfb launcher's FRAME_BLANK_BYTES heuristic,
+  D-466/D-472), pinning D-479's "the frame differs from the black
+  root read" and naming D-485's flat-grab class on failure. With
+  `--body-from <y>` the region below the chrome band is gated by the
+  same rule as its own crop — the D-475 lesson-8 shape (chrome
+  painted, grid body never) fails instead of passing (the r1 P2-2
+  review; calibration: a rendered frame read 91 full / 81 body, a
+  toolbar-only synthetic 36 full / ~1 body). `--self-test` pins the
+  oracle in memory: uniform fails, patterned passes, toolbar-only
+  body fails.
+- `live/live-session.sh <label>` — the outer: the preflight (tools
+  incl. xprop, Atspi, PIL, libX11 findable, the live display
+  reachable), the 6-GB memory gate, a dedicated port (default 1529;
+  1429/1420 stay with the Xvfb form and the mock servers), the dev
+  build, the minimal world staged through the committed seed.sh,
+  Vite, then `timeout 900 dbus-run-session` running the walk; a trap
+  stops Vite and whatever the pidfile names; the artifacts land under
+  `target/live-smoke/<label>/` (gitignored with target/).
+- `live/live-walk.sh` — the inner walk, inside the private D-Bus
+  session: resolves the session's a11y bus over org.a11y.Bus, launches
+  the app with the isolated XDG_DATA_HOME on the live display, waits
+  for THE LAUNCHED APP'S OWN window (title candidates filtered by
+  _NET_WM_PID against the app pid — a title-only pick would accept
+  the owner's other EunomiaSync window, the r1 P2-1 review), polls
+  the tree to readiness (pure polling — no F5 re-arm: synthetic keys
+  blanked the webview, D-485), runs the lesson-8 focus step (the s3b
+  tolerance semantics: rc 2/3 tolerated, NO MATCH fails), grabs the
+  frame and gates it non-blank WHOLE-WINDOW AND BODY, records the
+  dump, the textwalk and the seeded-row probe, tears the app down
+  (removing the pidfile once the exit is verified; the died-at-launch
+  branch removes it too — the r1 P3-2 review). Every gate reads the
+  real exit code (no set -e; each step's status is checked by hand).
+
+NOT ported: `close-probe.sh` (a one-off diagnostic whose finding is
+already recorded in D-485) and the T-549 scenario walks themselves
+(the wave's scenario territory); the task's stage hook folded into
+the outer's stage step.
+
+**The proof run (the final form, after both review rounds' fixes,
+2026-12-05):** `scripts/real-ipc/live/live-session.sh minimal` —
+exit 0. The pid-tied pick mapped the LAUNCHED app's own window (id
+0x2000003, 1280x800, at 345,175 — each run's WM placement differs
+from the pre-review run's 1330x887, and the pick finds our window
+every time), the grid entered the tree, the lesson-8 focus step
+answered `grab_focus -> False` (rc 2, the bridge's recorded behavior,
+tolerated — the paint is the outcome), the frame read 67 distinct
+bytes whole-window and 53 in the body region below the chrome band
+(both gates green — D-479's pin and the lesson-8 body gate), the dump
+held 64 lines, the textwalk 64 nodes with 13 carrying text content,
+and the seeded row's aria label was FOUND
+('Edit instruction: Live probe'). Artifacts under
+`target/live-smoke/minimal/`: frame.png (31,499 bytes), tree.txt,
+textwalk.txt, session.log; the app's own log stayed empty (0 bytes).
+The session log's own noise: the private D-Bus session activates the
+portal stack (harmless warnings) and one teardown "A connection to
+the bus can't be made" after the pass — the bus dies with the
+session. Falsifiability, shown twice: frame_check.py's --self-test
+answers red on uniform and on a toolbar-only body; and the walk's
+first development run failed honestly (xgetimage.py invoked
+directly — committed python files here are 644, invoked through
+python3) before the fix landed. The two selftests also redden under
+directed mutations, each run and reverted: a first-match app_root
+(selection mutation), a swallowed transient in the ranking (the
+pre-fix P2-4 shape), and a zeroed MIN_DISTINCT floor.
+
+**The app_root risk closure (D-485's two-node lesson):** closed by
+selection, not by denial — the committed live driver picks the
+largest-subtree node, correct under BOTH shapes (one node: it wins;
+two: the live one wins), and the selection is pinned bus-free by the
+selftest in either registration order. This proof session's own
+evidence: the app-mode textwalk saw ONE application node (it records
+every eunomia-sync root, so a second node would be visible), so the
+two-node shape did not reproduce in this minimal session — the
+selection stays the defensive form either way, and the Xvfb driver
+keeps first-match (reading 2).
+
+**A port finding (recorded for the open D-485 escalation, no change
+to it):** with the T-567 unbound read, the live bus's static-text
+walk reads 13 nodes carrying text content where the T-549 task-local
+walk read 0 everywhere — part of D-485 fact 3's "zero Atspi.Text
+content" was the dead-read form, not the bus. The plain-text exposure
+gap itself stands (the Chromium contrast and the bare-block-text
+evidence are unchanged); the escalation's evidence pack gains this
+correction. Reported to the orchestrator as a follow-up for the
+open card.
+
+**Rule 11:** the root README's "Real-IPC smoke runs" section gains
+the live form (the entry point, the isolation story, the live-only
+protocol pointer, the pid-tied window and the body-gated frame) and
+the prerequisites line gains python3-pil. `docs/manual-smoke.md` is
+NOT touched: the live run is not declared a standard manual-smoke
+form — the Xvfb scenarios stay the default smoke form; the live form
+is the on-demand engine check.
+
+**Checks (exit codes):** `pnpm lint` 0, `pnpm format:check` 0,
+`python3 -m py_compile` on the four new .py files 0, `bash -n` on the
+two shell scripts 0, `a11y-drive-live.py selftest` 0,
+`frame_check.py --self-test` 0. The .ts/.vue suites are NOT run —
+the diff touches no .ts/.vue (the T-538 precedent); the pre-commit
+hook's own fast gates (cargo fmt --check, lint, format:check,
+typecheck) run with the commit. No Rust is touched, so the doc-test
+rule does not apply.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05; report
+`target/review/r1-report.md`): ACCEPT WITH FIXES — 0×P0, 0×P1, 4×P2,
+6×P3.** The reviewer verified the eight-path scope (the frozen
+launcher and shared drivers byte-identical, no .ts/.vue), reproduced
+every number in this entry against the artifacts, AST-audited the
+three app_root resolution sites in the base driver, verified the
+seed SQL against the final migration, and mutation-tested the oracle
+set (uniform/toolbar-only/striped frames; a fabricated base that
+would leave the patch inert). All ten findings taken in the amended
+commit:
+
+- _P2-1 TAKEN_ — the window pick was title-only and would accept any
+  EunomiaSync window on the live display (the owner's own instance
+  included); the pick now filters candidates by _NET_WM_PID against
+  the launched pid, and xprop joined the preflight.
+- _P2-2 TAKEN_ — the >=16-byte whole-window gate passed the
+  lesson-8 toolbar-only shape (the reviewer's synthetic read 36);
+  frame_check gained `--body-from <y>` and the walk gates the body
+  region below the chrome band (rendered 81 vs toolbar-only ~1, the
+  reviewer's calibration).
+- _P2-3 TAKEN_ — the loader asserted only symbol presence (a
+  fabricated base routing matches through a private helper loaded
+  fine and left the patch inert — the reviewer demonstrated it); the
+  co_names guard now pins the base's app_root call sites by name.
+- _P2-4 TAKEN_ — deep_count swallowed transients (a flap could rank
+  the dead stub first and read NO MATCH where T-573 demands rc 3);
+  the ranking now raises the base's Transient, and the selftest pins
+  it.
+- _P3-1 TAKEN_ — the XImage struct's "visual" slot is really
+  bits_per_pixel (verified at /usr/include/X11/Xlib.h); the fields
+  are named truthfully and a non-32bpp image refuses loudly.
+- _P3-2 TAKEN_ — the died-at-launch branch removes the pidfile, and
+  the trap comment's "a stale pidfile only names a dead pid" claim
+  narrowed to the truth (a leftover names a pid that was the app
+  moments earlier; recycling is a theoretical residue, not a
+  guarantee).
+- _P3-3 TAKEN_ — the preflight covers libX11 (ctypes find_library)
+  and, via P2-1, xprop.
+- _P3-4 TAKEN_ — "TWO nodes ride the live bus" re-worded to "up to
+  two" everywhere (this task's own session saw one), and the
+  selection gained the bus-free selftest the reviewer asked for.
+- _P3-5 TAKEN_ — frame_check gained `--self-test` (in memory: uniform
+  fails, patterned passes, toolbar-only body fails).
+- _P3-6 TAKEN_ — the unused loop counters renamed to `_`.
+
+The r1-fixed form re-ran the full live proof (exit 0; the proof
+paragraph above cites the post-round-2 re-run — the final form).
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-05; report
+`target/review/r2-report.md`): ACCEPT — 0xP0, 0xP1, 0xP2, 3xP3.** The
+reviewer verified the worktree clean and the one-commit branch,
+confirmed all 455 pre-existing files under the frozen zones
+byte-identical, verified ALL TEN round-1 fixes landed completely
+(site by site), re-ran every gate (py_compile, bash -n, both
+selftests, pnpm lint, pnpm format:check, the frame reads against the
+committed artifact), and reproduced the three recorded mutations.
+The three P3 hardening ideas, all taken in the same amend:
+
+- _P3-1 TAKEN_ — ROOT_CALLERS was an allow-list of the base's three
+  app_root resolvers, not an exhaustive pin (a future fourth helper
+  would pass every guard and run first-match silently); load_base
+  now AST-walks the base source and fails on ANY app_root resolver
+  outside the known set. Falsified with a fabricated base carrying a
+  fourth resolver: load_base refuses loudly.
+- _P3-2 TAKEN_ — the selftest's transient arm used the FAKE module's
+  is_transient, proving propagation given a classification but not
+  that the loaded base still classifies the live flap phrase ("The
+  application no longer exists") as transient; the selftest now pins
+  the loaded base's classifier both ways (the flap phrase True, a
+  hard error False). Falsified with a fabricated base that dropped
+  the phrase: the selftest reddens.
+- _P3-3 TAKEN_ — the oracle's floor literal was unpinned (only its
+  nonzero-ness was); frame_check's --self-test now asserts
+  MIN_DISTINCT == 16, the frozen launcher's FRAME_BLANK_BYTES
+  (D-466/D-472). Falsified by drifting it to 4: the selftest
+  reddens.
+
+The three fixes touch only the selftests and the load-time guard
+(the walk's runtime path beyond the loader is unchanged), and the
+final form re-ran the full live proof (exit 0 — the numbers in the
+proof paragraph above are that run's). The review phase ends here:
+two rounds on two different models (deepseek-v4.1-flash,
+hy4-flash).
