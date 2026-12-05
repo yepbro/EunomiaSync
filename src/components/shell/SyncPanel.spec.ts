@@ -1404,6 +1404,174 @@ describe('SyncPanel: the run summary window (T-462, MAIN-024)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// 2c. The last-run summary opener (T-575, MAIN-024/031, OUT-009): the
+// summary window's second open path beside the finish gate. The pins
+// ride the REAL mock IPC — a stored attempt is seeded the only honest
+// way (the mock's one-run memory, exactly what `sync_last_result`
+// serves), never a store hand-install.
+// ---------------------------------------------------------------------------
+
+describe('SyncPanel: the last-run summary opener (T-575, MAIN-024/031, OUT-009)', () => {
+  it('the affordance exists with its accessible name once a last terminal run is served', async () => {
+    // The run happened in another generation (the app restarted into a
+    // world whose database holds a terminal row): the seeded memory is
+    // what `sync_last_result` answers, the panel's mount load folds it.
+    mockState().lastSyncRun = {
+      summary: wireSummaryFor({ run_id: 'r-stored', verdict: 'success' }),
+      errorCode: null,
+    }
+    const wrapper = await mountPanel()
+
+    const opener = wrapper.find('.sync-summary-open')
+    expect(opener.exists()).toBe(true)
+    // The accessible name is the visible label: a real button, no
+    // name override, no disable — the name announces the window it
+    // opens (the label reuses the window's own title key).
+    expect(opener.attributes('type')).toBe('button')
+    expect(opener.attributes('aria-label')).toBeUndefined()
+    expect(opener.attributes('disabled')).toBeUndefined()
+    expect(opener.text()).toBe(i18n.global.t('sync.summaryTitle'))
+  })
+
+  it('clicking the opener opens the window over the served attempt (mock IPC)', async () => {
+    const stored = wireSummaryFor({
+      run_id: 'r-stored',
+      verdict: 'partial',
+      projects_skipped: 2,
+    })
+    mockState().lastSyncRun = { summary: stored, errorCode: null }
+    const wrapper = await mountPanel()
+    expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+
+    await wrapper.find('.sync-summary-open').trigger('click')
+    await flushPromises()
+
+    // The window is open and renders THE served attempt — the badge is
+    // the stored verdict's own §6.2 word (the window's own battery pins
+    // the badge, chips and table this read feeds).
+    expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+    expect(wrapper.find('.ss-run-badge').text()).toBe(stored.verdict)
+  })
+
+  it('the recovery story: an aborted run opened nothing, the opener opens its row', async () => {
+    stageWritable()
+    // The cancel latch lands inside the live window (the store.spec
+    // aborted idiom): the run answers aborted — a stop that never
+    // reached the finish, so the gate opens nothing (the battery's own
+    // pin above) — yet the row IS terminal.
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = async (confirmEmpty: boolean | null) => {
+      const runPromise = real(confirmEmpty)
+      await ipc.commands.syncCancel()
+      return runPromise
+    }
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+
+      // The opener now exists — the aborted attempt is the last
+      // terminal run — and opens the window on ITS verdict: the honest
+      // aborted word (D-357 reading 2 — a stopped attempt opened cold
+      // must not mislabel itself).
+      await wrapper.find('.sync-summary-open').trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+      expect(wrapper.find('.ss-run-badge').text()).toBe('aborted')
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
+  it('noRuns keeps the affordance absent (reading 3), before and after the load settles', async () => {
+    // Before the load settles: nothing claims (the honest-absence
+    // posture, D-339 reading 3).
+    const wrapper = mount(SyncPanel, {
+      attachTo: document.body,
+      global: { plugins: [createPinia(), i18n] },
+    })
+    mounted.push(wrapper)
+    expect(wrapper.find('.sync-summary-open').exists()).toBe(false)
+    await flushPromises()
+    // The settled fresh world holds no terminal run: the affordance
+    // stays absent — no dead control, and no window to open.
+    expect(wrapper.find('.sync-summary-open').exists()).toBe(false)
+    expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+  })
+
+  it('a failed read hides the affordance while the store keeps the last good summary', async () => {
+    // The load-bearing case for the `!loadFailed` clause: the world
+    // HAS a served attempt first (the opener stands), then a LATER
+    // read fails — the store keeps the last good `lastRun` by design
+    // (other consumers load the same store), so a pin that only
+    // mounted a fresh world (lastRun already null) would pass with the
+    // clause deleted from the gate.
+    mockState().lastSyncRun = {
+      summary: wireSummaryFor({ run_id: 'r-stored', verdict: 'success' }),
+      errorCode: null,
+    }
+    const wrapper = await mountPanel()
+    expect(wrapper.find('.sync-summary-open').exists()).toBe(true)
+
+    const real = ipc.commands.syncLastResult
+    ipc.commands.syncLastResult = () =>
+      Promise.reject(mockAppError('E_DB_LOCKED', 'errors.db_locked'))
+    try {
+      const store = useSyncStore()
+      await store.load()
+      expect(wrapper.find('.sync-panel-error .app-error').exists()).toBe(true)
+      expect(wrapper.find('.sync-summary-open').exists()).toBe(false)
+    } finally {
+      ipc.commands.syncLastResult = real
+    }
+  })
+
+  it('the opener works mid-run and shows the last TERMINAL attempt, not the live one', async () => {
+    stageWritable()
+    // A previous attempt stands in the memory; a new run is held live.
+    mockState().lastSyncRun = {
+      summary: wireSummaryFor({ run_id: 'r-prev', verdict: 'partial' }),
+      errorCode: null,
+    }
+    let release!: (outcome: SyncRunOutcomeWire) => void
+    const held = new Promise<SyncRunOutcomeWire>((resolve) => {
+      release = resolve
+    })
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = () => held
+    try {
+      const wrapper = await mountPanel()
+      await runButtonOf(wrapper).trigger('click')
+      // Mid-run (the optimistic start, the Run button resting): the
+      // opener has no guard — the pill's own mid-run precedent.
+      await wrapper.find('.sync-summary-open').trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+      // The window serves the previous attempt: the live run has not
+      // concluded, so the newest TERMINAL attempt is the stored one.
+      expect(wrapper.find('.ss-run-badge').text()).toBe('partial')
+
+      // Release the run the honest way: a real `sync_run` writes the
+      // mock's one-run memory (the post-run columns read re-serves it),
+      // so the held stub records the answer before releasing — the
+      // existing stacking pin's idiom.
+      const live = wireSummaryFor({ run_id: 'r-live', verdict: 'success' })
+      mockState().lastSyncRun = { summary: live, errorCode: null }
+      release({ outcome: 'completed', summary: live })
+      await flushPromises()
+      // The finish's own act lands on the ALREADY open window (show()
+      // on an open dialog is a void-payload reset, no remount) — the
+      // content reads the store's newest fact, the new answer.
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+      expect(wrapper.find('.ss-run-badge').text()).toBe('success')
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
 // 3. The pinned layout (MAIN-025, source pins — the readFileSync
 // pattern: the stylesheet IS the artifact the webview renders; the
 // dynamic proof is §15's E2E row).

@@ -81972,3 +81972,147 @@ D-492's no-fix rule); VariantTextField's already-fully-hidden live
 region (no pair needed). The WebKitGTK engine escalation and the
 MarkdownWarnings count live region were and stay out of scope (the
 region works, D-259).
+
+### D-508 — T-575: the sync panel gains the last-run summary opener — the summary window's second open path (the D-409 finish gate untouched), its fact gate is the served `sync_last_result` fold, and a noRuns world hides the button — 2026-12-05
+
+**Problem:** the summary window was a finish-gate-only surface: §9.4
+phase 4 opens it on a `success`/`partial`/`failed` verdict
+(SUMMARY_VERDICTS, SyncPanel.vue), so an `aborted`/`interrupted`
+attempt's summary was unreachable — the D-409 door never opens for
+them. The miss was unrecoverable: `sync_last_result` (OUT-009/
+MAIN-031) answers the last terminal attempt honestly even after a
+restart, but no production affordance consumed it (the window reads
+the store's `lastRun`; the store is empty cold; the DEV gallery's
+screen stages a RUN over the real backend — not a clean opening,
+D-495 reading 3). Follow-up of T-551, owner ruling 2026-12-05: take
+the opener as a [Фронтенд] task, a feature beyond the current spec
+(rule 11 true-up included).
+
+**Readings (rule 1, before code; the forks the card named):**
+
+1. **The affordance lives on the sync panel — a ghost text button
+   beside the last-attempt slot (after the stamp/partial note, before
+   the spacer).** The summary is a sync-domain fact and MAIN-024's
+   panel is where the sync facts live; the counter pill is the exact
+   precedent (a click affordance on the panel opening a stored-facts
+   dialog). A menu is no alternative — the shell has no menubar (the
+   only menus are the matrix column menus); a §11.3 shortcut would
+   spend the scarce reserved table on a rarely used opener sitting
+   next to Run sync's Ctrl+Shift+Enter and cost a useShortcuts wiring
+   outside this task's zone. a11y (NFR-021): a real `<button>` with
+   visible text carries its accessible name natively — the landed
+   button pattern (Run sync, Cancel, the pill); the D-492 parity pairs
+   are for bare footer STATUS text, not buttons. The label reuses the
+   window's own title key (`sync.summaryTitle`, "Sync summary"), so
+   the button's name announces the window it opens — no catalog
+   change, the zone stays clean. No collision with Run sync: a
+   separate control; the resting state (`aria-disabled` + guard) is
+   untouched; opening the read-only historical window mid-run is the
+   pill's own precedent (the spec's unconditional sentence).
+2. **The data is `sync_last_result` only — through the store's load
+   over the facade, no second data path.** Cold start: the store is
+   empty after a restart; the store's load reads `sync_status` +
+   `sync_last_result` (`ipc.commands.syncLastResult()`) and
+   `installLastResult` folds the answer — the panel's own mount load
+   is a cold start's production reader (the opener requires a served
+   fact, so the window never mounts cold; the window's own cold-only
+   load, D-357 reading 9, remains the gallery/test path) — honest
+   after a restart. Warm session: `lastRun` is
+   the newest terminal run's truth either way (the run's own
+   `sync_run` answer or the load's install), so a forced re-read at
+   open time would add nothing. The facade wrapper and the mock twin
+   already existed (contract.ts's `IpcCommands = typeof commands`;
+   mock/commands.ts `syncLastResult` — every bindings command is
+   mock-covered) — the card's "extend src/ipc if missing" premise
+   resolved to NOT missing: src/ipc is untouched.
+3. **noRuns hides the affordance** (gate: `sync.loaded &&
+!sync.loadFailed && sync.lastRun !== null`). The gate IS the
+   command's answer: `noRuns` folds to `lastRun === null`, so the
+   button exists exactly while a last terminal run is a served fact —
+   the panel's honest-absence posture (D-339 reading 3; the stamp and
+   the pill hide the same way). Hidden beats disabled: a fresh-install
+   noRuns is indefinite, not a temporary rest like the Run-sync
+   `aria-disabled` state whose lift the run's own answer defines — a
+   permanently dead control is noise. The window's own honest
+   "No sync has run yet." note stays unchanged as the store-level
+   defense. `joinFailed` deliberately does not gate: the summary rows
+   join the columns with their own honest fallback (the window's
+   landed posture), so a stood-down dirty join says nothing about
+   this fact.
+
+**Structure:** SyncPanel.vue only — the `showSummaryOpener` computed
+(the fact gate above), `openLastSummary()` (one line:
+`summaryDialog.show(undefined)` — the SAME dialog state the finish
+gate shows, so a finish landing while the window is open re-points
+the one live instance at the new answer), and the template button
+(`btn btn-ghost sync-summary-open`). The finish gate's
+SUMMARY_VERDICTS act is untouched — the opener adds a second path,
+never weakens the first (an aborted run still auto-opens nothing).
+
+**Spec true-up (rule 11):** MAIN-024's row gains the button in the
+panel's left-to-right fact list and the on-demand sentence (the last
+TERMINAL attempt — the §9.4-faithful word, an aborted/interrupted run
+never "finishes" — read back through `sync_last_result`, truthful
+after a restart, the badge showing the attempt's own verdict —
+including the aborted/interrupted the automatic open never shows;
+absent until a run has reached a terminal verdict);
+OUT-009/MAIN-031's row gains the same on-demand clause; §7.10's
+`sync_last_result` note names the opener as the command's production
+consumer and the panel's mount load as a cold start's reader.
+
+**Pins (SyncPanel.spec.ts, the opener describe; all over the REAL
+mock IPC — a stored attempt is seeded the only honest way, the mock's
+one-run memory, never a store hand-install):** (1) presence + the
+accessible name once a terminal run is served (type/label/disable
+attrs pinned, the label text the catalog's own); (2) click → the
+window over the served attempt (the badge the stored verdict's own
+word); (3) the recovery story — an aborted run auto-opens nothing
+(the gate's pin), the opener then exists and opens ITS row with the
+honest aborted badge; (4) noRuns absence, before and after the load
+settles; (5) a failed LATER read hides the affordance while the store
+keeps the last good summary — a served attempt first, then the
+re-load refused (a fresh-world-only pin would pass with the
+`!loadFailed` clause deleted, `lastRun` already null there; round-1
+P2-2); (6)
+mid-run the opener opens the last TERMINAL attempt (not the live
+run), and the finish landing under the open window re-points it at
+the new answer (show()-on-open is a void reset, no remount).
+
+**Mutations (rule 4):** (1) the button removed from the template →
+pins 1/2/3/6 red (noRuns absence stays green — it guards the gate,
+not the button) → restored byte-identical; (2) the gate dropped
+(`computed(() => true)`) → pins 4/5 red → restored byte-identical;
+(3) the click unwired → pins 2/3/6 red → restored byte-identical;
+(4) only the `!loadFailed` clause dropped → pin 5 red (round-1 P2-2's
+mutant, the fresh world alone could not redden it) → restored
+byte-identical.
+
+**Checks:** pnpm lint / format:check / typecheck — exit 0 each; the
+full `pnpm test` ran green (2949/2949, 111 files) on the author's
+runs of the final code shape, and the zone battery
+(SyncPanel.spec.ts, 49/49) is green — with the recorded caveat that
+the pre-existing, load-sensitive ActivityDialog timeout
+(spec.ts:1113; untouched by this commit, passes in isolation)
+reproduced on review hardware in both rounds (round-1 P3-2, round-2
+P3; an environment flake, not a regression — e2e not in the chain per
+the card).
+
+**Review rounds:** round 1 `opencode-go/deepseek-v4.1-flash` (exit 0,
+REQUEST_CHANGES): P0 none, P1 none; P2-1 the spec's "last finished
+attempt" contradicted §9.4's finish vocabulary (fixed: "last terminal
+attempt" in MAIN-024, OUT-009/MAIN-031 and this record); P2-2 the
+failed-read pin could not falsify the `!loadFailed` clause (fixed:
+pin 5 re-staged, mutant (4) verified); P3-1 the cold-start read was
+attributed to the window's own mount (fixed: the panel's mount load
+named as the production reader — spec note, this record, the
+component comments); P3-2 the reviewer's full-suite flake (noted in
+Checks); P3-3 this paragraph pre-named round 2 (fixed by that
+round's rewrite). Round 2 `opencode-go/hy4-flash` (exit 0, APPROVE):
+P0/P1/P2 none; one P3 (high) — the Checks headline's unqualified
+green claim went stale once the ActivityDialog flake reproduced on
+round-2 hardware (fixed: the qualification above; the caveat's
+substance was already correct, the headline now matches it). No
+finding was rejected; the two-round house cycle is complete.
+
+**Follow-ups:** none new — the DEV-gallery staging note (D-495) and
+the WebKitGTK engine escalations stay on their recorded cards.

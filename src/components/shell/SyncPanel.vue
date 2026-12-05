@@ -79,6 +79,15 @@
 //   The window is
 //   self-contained — the void payload (D-357 reading 1) reads the
 //   store's lastRun, which the completed arm just installed.
+// - The summary opener (T-575, MAIN-024/031, OUT-009): the window's
+//   second open path — a ghost button beside the last-attempt slot,
+//   visible exactly while a last terminal run is a served fact (the
+//   settled `sync_last_result` fold; a noRuns world hides it), opening
+//   the same summaryDialog with no guard (the pill's mid-run
+//   precedent). The finish gate above stays untouched; the data path
+//   is the store's own load (`sync_last_result` through the facade —
+//   the panel's mount load is a cold start's reader, so the served
+//   attempt is honest after a restart).
 //
 // The facts render only once the store's load has settled, and a
 // failed read hides them behind the panel's error surface (D-339
@@ -169,6 +178,22 @@ const SUMMARY_VERDICTS: ReadonlySet<SyncVerdict> = new Set<SyncVerdict>([
   'partial',
   'failed',
 ])
+
+/**
+ * The summary opener's click (T-575, MAIN-024/031, OUT-009): the
+ * window's second open path beside the finish gate above — the gate
+ * stays untouched (a finished run still opens the window on its own).
+ * No guard: opening the historical, read-only window mid-run is the
+ * pill's own precedent (the spec's unconditional sentence), and the
+ * data path is unchanged — the self-contained void payload reads the
+ * store's `lastRun`, the fold of `sync_last_result` through the
+ * facade (the store's load reads `sync_last_result`; the panel's
+ * mount load is a cold start's reader — the window mounts only behind
+ * a served fact), so the served attempt is honest after a restart.
+ */
+function openLastSummary(): void {
+  summaryDialog.show(undefined)
+}
 
 /**
  * The D-25 empty-build confirmation window (T-202): this panel is the
@@ -348,6 +373,24 @@ const showStamp = computed(
 const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.joinFailed)
 
 /**
+ * The summary opener's fact gate (T-575, reading 3): the button exists
+ * exactly while a last terminal run is a SERVED fact — the settled
+ * load's `sync_last_result` fold (or a live session's own run answer,
+ * the same newest-terminal-run fact). A noRuns world (a fresh database)
+ * or a failed read hides it: a control with nothing to open is noise,
+ * and the panel's honest-absence posture (D-339 reading 3) keeps
+ * unserved facts unpainted — the same gate shape as the stamp and the
+ * pill. Hidden, not disabled: a fresh-install noRuns is indefinite,
+ * not a temporary rest like the Run-sync `aria-disabled` state (whose
+ * lift the run's own answer defines); the window's own honest
+ * "No sync has run yet." note stays for a store-level defense.
+ * `joinFailed` deliberately does not gate here: the summary rows join
+ * the columns with their own honest fallback (the window's landed
+ * posture), so a stood-down dirty join says nothing about this fact.
+ */
+const showSummaryOpener = computed(() => sync.loaded && !sync.loadFailed && sync.lastRun !== null)
+
+/**
  * The badge's number (T-437, the T-181 chip idiom — the Show hidden
  * chip's round-1 P3-1 fix): the store's count through the locale's
  * `n()`, composed once — the badge and the words (whose `{count}`
@@ -444,6 +487,22 @@ const stampLine = computed(() =>
       <span aria-hidden="true">{{ t('sync.lastSyncLabel') }}</span>
       <strong aria-hidden="true">{{ sync.lastSuccessAtLabel }}</strong>
     </span>
+
+    <!-- The last-run summary opener (T-575, MAIN-024/031, OUT-009):
+         the summary window's second open path beside the finish gate's
+         own act (the gate stays untouched). A plain text button whose
+         visible label is its accessible name (the landed button
+         pattern — the D-492 parity pairs are for bare footer status
+         text, not buttons); the label reuses the window's own title
+         key, so the name announces the window it opens. -->
+    <button
+      v-if="showSummaryOpener"
+      type="button"
+      class="btn btn-ghost sync-summary-open"
+      @click="openLastSummary"
+    >
+      {{ t('sync.summaryTitle') }}
+    </button>
 
     <span class="spacer"></span>
 
