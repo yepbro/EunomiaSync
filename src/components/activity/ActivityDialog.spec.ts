@@ -30,7 +30,7 @@
 // implementation (the D-272 discipline: the original is captured
 // BEFORE the spy; one-shot replacements fall back to it).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import ActivityDialog from './ActivityDialog.vue'
@@ -360,8 +360,20 @@ describe('ActivityDialog — the mount fetch and the wire facts (T-213)', () => 
     // "nothing matches" sentence is hidden.
     expect(wrapper.find('.act-state').isVisible()).toBe(true)
     expect(wrapper.find('.hist-empty').isVisible()).toBe(false)
+    // The loading line's parity pair (D-492/T-571): the live
+    // region's text rides the visually-hidden name span — the
+    // announcement carries it on the bridge; the visible twin is
+    // aria-hidden.
+    expect(wrapper.get('.act-state .visually-hidden').text()).toBe('Loading the journal…')
+    expect(wrapper.get('.act-state span[aria-hidden="true"]').text()).toBe('Loading the journal…')
     await settleUntil(() => wrapper.find('.act-state').isVisible() === false)
     expect(wrapper.find('.hist-empty').isVisible()).toBe(true)
+    expect(wrapper.get('.hist-empty .visually-hidden').text()).toBe(
+      'Nothing matches the current filters.',
+    )
+    expect(wrapper.get('.hist-empty span[aria-hidden="true"]').text()).toBe(
+      'Nothing matches the current filters.',
+    )
   })
 
   it('interpolates the LOG-006 hint from the settings store once loaded', async () => {
@@ -371,6 +383,23 @@ describe('ActivityDialog — the mount fetch and the wire facts (T-213)', () => 
     await settleUntil(() => wrapper.find('.act-limits').exists())
     expect(wrapper.find('.act-limits').text()).toContain('10,000')
     expect(wrapper.find('.act-limits').text()).toContain('180')
+    // The subtitle's and the hint's parity pairs (D-492/T-571): the
+    // name spans carry the full lines; the visible twins are
+    // aria-hidden.
+    const subtitle = wrapper.get('p.act-subtitle')
+    expect(subtitle.get('.visually-hidden').text()).toBe(
+      'User-visible actions; diagnostic entries go only to the file log.',
+    )
+    expect(subtitle.get('span[aria-hidden="true"]').text()).toBe(
+      'User-visible actions; diagnostic entries go only to the file log.',
+    )
+    const limits = wrapper.get('p.act-limits')
+    expect(limits.get('.visually-hidden').text()).toBe(
+      'Limits: 10,000 entries or 180 days, cleaned at startup and once a day.',
+    )
+    expect(limits.get('span[aria-hidden="true"]').text()).toBe(
+      'Limits: 10,000 entries or 180 days, cleaned at startup and once a day.',
+    )
   })
 })
 
@@ -649,6 +678,12 @@ describe('ActivityDialog — the honest body states', () => {
     await settleUntil(() => rowsRendered(wrapper) === 0)
     expect(wrapper.find('.hist-empty').isVisible()).toBe(true)
     expect(wrapper.find('.act-state').isVisible()).toBe(false)
+    expect(wrapper.get('.hist-empty .visually-hidden').text()).toBe(
+      'Nothing matches the current filters.',
+    )
+    expect(wrapper.get('.hist-empty span[aria-hidden="true"]').text()).toBe(
+      'Nothing matches the current filters.',
+    )
   })
 
   it('a non-empty filtered result keeps the table and hides the empty claim', async () => {
@@ -1143,6 +1178,14 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     await settleUntil(() => rowsRendered(wrapper) === 500)
     expect(wrapper.find('.act-more').exists()).toBe(true)
     expect(wrapper.find('.act-truncated').text()).toContain('500')
+    // The notice's parity pair (D-492/T-571): the live region's text
+    // rides the name span; the twin is aria-hidden.
+    expect(wrapper.get('.act-truncated .visually-hidden').text()).toBe(
+      'Showing the newest 500 of 501 matching entries.',
+    )
+    expect(wrapper.get('.act-truncated span[aria-hidden="true"]').text()).toBe(
+      'Showing the newest 500 of 501 matching entries.',
+    )
     await wrapper.find('.act-more').trigger('click')
     await settleUntil(() => rowsRendered(wrapper) === 501)
     expect(wrapper.find('.act-more').exists()).toBe(false)
@@ -1150,6 +1193,9 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     expect(final.exists()).toBe(true)
     expect(final.text()).toContain('All 501 matching entries shown.')
     expect(final.text()).not.toContain('newest')
+    // The terminal sentence lands on both arms of the pair.
+    expect(final.get('.visually-hidden').text()).toBe('All 501 matching entries shown.')
+    expect(final.get('span[aria-hidden="true"]').text()).toBe('All 501 matching entries shown.')
   })
 
   it('a refused pager renders the §7.10 envelope and the retry still stands', async () => {
@@ -1303,5 +1349,67 @@ describe('AppToolbar — the Activity entry (UI-001, the D-302 reading 1 wiring)
     // The other icon button (Settings) emits nothing of ours.
     await nextTick()
     expect(wrapper.emitted('add-project')).toBeUndefined()
+  })
+})
+
+describe('ActivityDialog parity pairs (D-492, T-571)', () => {
+  /** The block's AT-read string, guarded against a doubly-hidden name
+   * span (the D-492 r1 P2-2 lesson; review r1 P3-1). */
+  const atName = (block: DOMWrapper<Element> | Omit<DOMWrapper<Element>, 'exists'>): string => {
+    const span = block.get('.visually-hidden')
+    expect(span.attributes('aria-hidden')).toBeUndefined()
+    return span.text()
+  }
+
+  it("the headers and a coded row's cells name themselves through the pairs", async () => {
+    // The walk's convicted th/td class (D-485 fact 3): bare table
+    // text exposes empty on the WebKitGTK bridge. Each header and
+    // cell names itself through the visually-hidden span (the AT-read
+    // string = the block's full visible content, the composed cells
+    // single-sourced in rowViews); the visible twins are aria-hidden.
+    // A mutant stripping a span (or un-hiding a twin) goes red here.
+    const state = mockState()
+    const active = state.projects
+      .filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((candidate) => candidate.id)
+    const archived = state.projects.find((candidate) => candidate.state === 'archived')!.id
+    state.activity = seedJournal(active, archived)
+
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 14)
+
+    const headers = wrapper.findAll('thead th')
+    expect(headers.map((th) => atName(th))).toEqual(['Time', 'Action', 'Project / path', 'Result'])
+    expect(headers.map((th) => th.get('span[aria-hidden="true"]').text())).toEqual([
+      'Time',
+      'Action',
+      'Project / path',
+      'Result',
+    ])
+
+    // The seed's coded error row (the default sync.project_result
+    // action with an E_FILE_LOCKED failure code on the second active
+    // project): the composed action and object cells against the
+    // world's own facts and the shipped en copy.
+    const beta = mockState()
+      .projects.filter((candidate) => candidate.state === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder)[1]!
+    const coded = wrapper.findAll('tbody tr').find((row) => row.find('.act-code').exists())!
+    expect(atName(coded.get('.act-action'))).toBe('Sync Project sync E_FILE_LOCKED')
+    expect(coded.get('.act-type[aria-hidden="true"]').text()).toBe('Sync')
+    expect(
+      coded.get('.act-action > span[aria-hidden="true"]:not(.act-type):not(.act-code)').text(),
+    ).toBe('Project sync')
+    expect(coded.get('.act-code[aria-hidden="true"]').text()).toBe('E_FILE_LOCKED')
+    expect(atName(coded.get('.act-object'))).toBe(`${beta.name} /repos/beta/AGENTS.md`)
+    expect(coded.get('.act-object > span[aria-hidden="true"]').text()).toBe(beta.name)
+    expect(coded.get('.act-path[aria-hidden="true"]').text()).toBe('/repos/beta/AGENTS.md')
+    expect(atName(coded.get('.hist-op-cell'))).toBe('error')
+    expect(coded.get('.act-res[aria-hidden="true"]').text()).toBe('error')
+    // The time cell names itself with the very string it shows.
+    expect(coded.get('.hist-when span[aria-hidden="true"]').text()).toBe(
+      atName(coded.get('.hist-when')),
+    )
   })
 })

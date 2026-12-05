@@ -2354,7 +2354,15 @@ describe('InstructionEditorDialog — the custom mode pair (T-357, MAIN-034)', (
       'Write the custom instruction text…',
     )
     await modeRadios(wrapper)[1]!.setValue(true)
-    expect(wrapper.get('.ie-mode-base').text()).toBe(`Appended after: ${row.title} — ${main.name}`)
+    // The mode-base line reads through its parity name span (the
+    // textContent carries the pair twice — D-492/T-571); the visible
+    // twin carries the same composed sentence aria-hidden.
+    expect(wrapper.get('.ie-mode-base .visually-hidden').text()).toBe(
+      `Appended after: ${row.title} — ${main.name}`,
+    )
+    expect(wrapper.get('.ie-mode-base span[aria-hidden="true"]').text()).toBe(
+      `Appended after: ${row.title} — ${main.name}`,
+    )
     expect(wrapper.get('textarea').attributes('placeholder')).toBe(
       'Write the text to append to the library variant…',
     )
@@ -2440,6 +2448,14 @@ describe('InstructionEditorDialog — the custom mode pair (T-357, MAIN-034)', (
     expect(wireSpy).not.toHaveBeenCalled()
     expect(dialog.result).toBeNull()
     expect(wrapper.get('.ie-mode-notice').text()).toContain('stored together with the text')
+    // The mode-notice's parity pair (D-492/T-571): the name span
+    // carries the full line, the visible twin is aria-hidden.
+    expect(wrapper.get('.ie-mode-notice .visually-hidden').text()).toBe(
+      'The mode is stored together with the text — type the text, then save.',
+    )
+    expect(wrapper.get('.ie-mode-notice span[aria-hidden="true"]').text()).toBe(
+      'The mode is stored together with the text — type the text, then save.',
+    )
     // A mode move clears the hint too (round-2 review P3-2) — the
     // stale hint must not outlive its arm.
     await modeRadios(wrapper)[0]!.setValue(true)
@@ -2599,11 +2615,24 @@ describe('InstructionEditorDialog — the custom mode pair (T-357, MAIN-034)', (
       projectName: 'quotameter',
     })
     expect((modeRadios(wrapper)[1]!.element as HTMLInputElement).checked).toBe(true)
-    expect(wrapper.get('.ie-mode-base').text()).toBe(`Appended after: ${row.title} — ${alt.name}`)
+    // The mode-base line reads through its parity name span; the twin
+    // is aria-hidden (D-492/T-571).
+    expect(wrapper.get('.ie-mode-base .visually-hidden').text()).toBe(
+      `Appended after: ${row.title} — ${alt.name}`,
+    )
+    expect(wrapper.get('.ie-mode-base span[aria-hidden="true"]').text()).toBe(
+      `Appended after: ${row.title} — ${alt.name}`,
+    )
     // The supplement is unreadable (D-187) — the field opens empty,
-    // and the stored-text note is the honesty marker (P2-1).
+    // and the stored-text note is the honesty marker (P2-1). The
+    // note's pair carries the same sentence on both arms.
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
-    expect(wrapper.get('.ie-custom-note').text()).toContain('cannot be displayed')
+    expect(wrapper.get('.ie-custom-note .visually-hidden').text()).toBe(
+      'This cell already holds per-project custom text that cannot be displayed here — saving replaces it.',
+    )
+    expect(wrapper.get('.ie-custom-note span[aria-hidden="true"]').text()).toBe(
+      'This cell already holds per-project custom text that cannot be displayed here — saving replaces it.',
+    )
 
     // The swap does NOT fire on an existing cell: the field stays
     // empty through a full mode round-trip — no fabricated copy.

@@ -180,20 +180,34 @@ const resultClass: Record<ActivityResult, string> = {
  * re-render): the label (the mapper's descriptor through
  * activityRowLabel), the code chip, the path line (skipped on
  * exclusion rows — their label already carries the path), the group
- * chip, the localized time and the project name. */
+ * chip, the localized time and the project name. The composed cell
+ * texts (D-492/T-571: the action and object cells name themselves
+ * through visually-hidden spans, D-485 fact 3) are single-sourced here
+ * so a cell's name cannot drift from what the cell shows. */
 const rowViews = computed(() =>
   rows.value.map((entry: ActivityEntry) => {
     const label = activityRowLabel(entry, entityNames.value)
     const details = parseDetails(entry.details)
+    const group = groupOf(entry.action)
+    const groupWord = group !== null ? t(groupKey[group]) : null
+    const labelWord = t(label.key, label.params)
+    const code = details.code
+    const path = label.key === EXCLUSION_REMOVED_KEY ? null : details.path
+    const result = resultOf(entry.result)
+    const project = entry.project_id != null ? projectNameOf(entry.project_id) : null
+    const actionText = [groupWord, labelWord, code].filter((part) => part !== null).join(' ')
+    const objectText = [project ?? '—', ...(path !== null ? [path] : [])].join(' ')
     return {
       entry,
       when: formatDateTime(entry.ts),
       label,
-      code: details.code,
-      path: label.key === EXCLUSION_REMOVED_KEY ? null : details.path,
-      group: groupOf(entry.action),
-      result: resultOf(entry.result),
-      project: entry.project_id != null ? projectNameOf(entry.project_id) : null,
+      code,
+      path,
+      group,
+      result,
+      project,
+      actionText,
+      objectText,
     }
   }),
 )
@@ -216,6 +230,14 @@ const truncated = computed(() => paged.value && total.value > rows.value.length)
  * all-shown sentence), and every non-paged world — small journals,
  * exact fits, failed reads — renders no status line at all. */
 const paged = computed(() => !loading.value && !stale.value && total.value > ACTIVITY_PAGE_LIMIT)
+
+/** The paged session's status line (the parity pair's single source —
+ * the truncation notice and the terminal all-shown sentence). */
+const statusLine = computed(() =>
+  truncated.value
+    ? t('activity.truncated', { shown: n(rowViews.value.length), total: n(total.value) })
+    : t('activity.allShown', { total: n(total.value) }),
+)
 
 /** Any failed read's envelope — the journal read wins (the core). */
 const regionError = computed(() => journalError.value ?? projectsError.value)
@@ -246,7 +268,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
   >
     <form method="dialog">
       <h2 :id="titleId">{{ t('activity.title') }}</h2>
-      <p class="modal-text act-subtitle">{{ t('activity.subtitle') }}</p>
+      <!-- The prose lines' parity pairs (D-492, the `<time>`-fact
+           shape; T-571): the visually-hidden span carries the full
+           text, the visible twin is aria-hidden so a healthy engine
+           reads the line once — bare block text exposes empty nodes on
+           the WebKitGTK bridge (D-485 fact 3). -->
+      <p class="modal-text act-subtitle">
+        <span class="visually-hidden">{{ t('activity.subtitle') }}</span>
+        <span aria-hidden="true">{{ t('activity.subtitle') }}</span>
+      </p>
 
       <div class="act-filters">
         <label class="visually-hidden" :for="dateFilterId">
@@ -293,12 +323,18 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
            values (no fabricated defaults: a failed load leaves the
            hint out and the error region carries the envelope). -->
       <p v-if="settings.values !== null" class="ps-hint act-limits">
-        {{
+        <span class="visually-hidden">{{
           t('activity.limits', {
             entries: n(settings.values.log.maxEntries),
             days: n(settings.values.log.maxDays),
           })
-        }}
+        }}</span>
+        <span aria-hidden="true">{{
+          t('activity.limits', {
+            entries: n(settings.values.log.maxEntries),
+            days: n(settings.values.log.maxDays),
+          })
+        }}</span>
       </p>
 
       <div class="act-body">
@@ -310,32 +346,58 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
           </caption>
           <thead>
             <tr>
-              <th scope="col" class="act-col-when">{{ t('activity.colTime') }}</th>
-              <th scope="col">{{ t('activity.colAction') }}</th>
-              <th scope="col">{{ t('activity.colObject') }}</th>
-              <th scope="col" class="act-col-res">{{ t('activity.colResult') }}</th>
+              <th scope="col" class="act-col-when">
+                <span class="visually-hidden">{{ t('activity.colTime') }}</span>
+                <span aria-hidden="true">{{ t('activity.colTime') }}</span>
+              </th>
+              <th scope="col">
+                <span class="visually-hidden">{{ t('activity.colAction') }}</span>
+                <span aria-hidden="true">{{ t('activity.colAction') }}</span>
+              </th>
+              <th scope="col">
+                <span class="visually-hidden">{{ t('activity.colObject') }}</span>
+                <span aria-hidden="true">{{ t('activity.colObject') }}</span>
+              </th>
+              <th scope="col" class="act-col-res">
+                <span class="visually-hidden">{{ t('activity.colResult') }}</span>
+                <span aria-hidden="true">{{ t('activity.colResult') }}</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in rowViews" :key="row.entry.id">
-              <td class="hist-when">{{ row.when }}</td>
+              <td class="hist-when">
+                <span class="visually-hidden">{{ row.when }}</span>
+                <span aria-hidden="true">{{ row.when }}</span>
+              </td>
               <td class="act-action">
-                <span v-if="row.group !== null" class="chip act-type">
-                  {{ t(groupKey[row.group]) }} </span>{{ t(row.label.key, row.label.params) }}
-                <span v-if="row.code !== null" class="chip act-code">{{ row.code }}</span>
+                <span class="visually-hidden">{{ row.actionText }}</span>
+                <span v-if="row.group !== null" class="chip act-type" aria-hidden="true">
+                  {{ t(groupKey[row.group]) }} </span><span aria-hidden="true">{{
+                  t(row.label.key, row.label.params)
+                }}</span>
+                <span v-if="row.code !== null" class="chip act-code" aria-hidden="true">{{
+                  row.code
+                }}</span>
               </td>
               <td class="act-object">
-                {{ row.project ?? '—' }}
-                <code v-if="row.path !== null" class="act-path">{{ row.path }}</code>
+                <span class="visually-hidden">{{ row.objectText }}</span>
+                <span aria-hidden="true">{{ row.project ?? '—' }}</span>
+                <code v-if="row.path !== null" class="act-path" aria-hidden="true">{{
+                  row.path
+                }}</code>
               </td>
               <td class="hist-op-cell">
-                <span
-                  v-if="row.result !== null"
-                  class="chip hist-op act-res"
-                  :class="resultClass[row.result]"
-                >
-                  {{ t(resultKey[row.result]) }}
-                </span>
+                <template v-if="row.result !== null">
+                  <span class="visually-hidden">{{ t(resultKey[row.result]) }}</span>
+                  <span
+                    class="chip hist-op act-res"
+                    :class="resultClass[row.result]"
+                    aria-hidden="true"
+                  >
+                    {{ t(resultKey[row.result]) }}
+                  </span>
+                </template>
               </td>
             </tr>
           </tbody>
@@ -347,10 +409,12 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
              hidden too; a truncation notice names the served page
              when the filters match more (D-302 reading 7). -->
         <p class="hist-empty" :hidden="loading || journalFailed || rowViews.length > 0">
-          {{ t('activity.empty') }}
+          <span class="visually-hidden">{{ t('activity.empty') }}</span>
+          <span aria-hidden="true">{{ t('activity.empty') }}</span>
         </p>
         <p class="ps-hint act-state" aria-live="polite" :hidden="!loading">
-          {{ t('activity.loading') }}
+          <span class="visually-hidden">{{ t('activity.loading') }}</span>
+          <span aria-hidden="true">{{ t('activity.loading') }}</span>
         </p>
         <!-- The status line of the paged session (T-427, D-376
              reading 4, round-1 P2): mounted for the whole paged
@@ -359,11 +423,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
              to the all-shown sentence instead of removing the
              region. -->
         <p v-if="paged" class="ps-hint act-truncated" aria-live="polite">
-          {{
-            truncated
-              ? t('activity.truncated', { shown: n(rowViews.length), total: n(total) })
-              : t('activity.allShown', { total: n(total) })
-          }}
+          <!-- The status line of the paged session (T-427, D-376
+               reading 4, round-1 P2): mounted for the whole paged
+               domain so the polite live region's TEXT updates on every
+               install — including the terminal one, which switches it
+               to the all-shown sentence instead of removing the
+               region. The parity pair binds the statusLine computed;
+               the live announcement carries the name span's text. -->
+          <span class="visually-hidden">{{ statusLine }}</span>
+          <span aria-hidden="true">{{ statusLine }}</span>
         </p>
         <!-- The pager (T-427, D-376 reading 4): under the notice, the
              same truncation fact; `type="button"` on purpose — a

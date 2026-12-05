@@ -14,8 +14,7 @@
 // spy, and the P1 boundary is the vocabulary of every rendered button
 // (D-303 reading 11 — the LIB-028 surfaces absent, not stubbed).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import HistoryDialog, { type HistoryPayload, type HistoryResult } from './HistoryDialog.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
@@ -178,12 +177,14 @@ describe('HistoryDialog — the list (T-195, LIB-026, D-303 reading 2)', () => {
     const rows = histRows(wrapper)
     // Newest first: the delete (rev 3) on top, then the update, then
     // the create (rev 1) — the rev_no column mirrors the staged facts.
-    expect(rows[0]!.find('.hist-no').text()).toBe('#3')
-    expect(rows[1]!.find('.hist-no').text()).toBe('#2')
-    expect(rows[2]!.find('.hist-no').text()).toBe('#1')
+    // The cells read through their parity name spans (D-492/T-571 —
+    // the cells' textContent carries the pairs twice).
+    expect(rows[0]!.get('.hist-no .visually-hidden').text()).toBe('#3')
+    expect(rows[1]!.get('.hist-no .visually-hidden').text()).toBe('#2')
+    expect(rows[2]!.get('.hist-no .visually-hidden').text()).toBe('#1')
     // UI-020's own literal: the time carries the zone ("always shown
     // with the time zone") — a raw ISO stamp has no GMT offset.
-    expect(rows[0]!.find('.hist-when').text()).toMatch(/GMT[+-]\d{2}:\d{2}$/)
+    expect(rows[0]!.get('.hist-when .visually-hidden').text()).toMatch(/GMT[+-]\d{2}:\d{2}$/)
     // The ops render through the closed vocabulary's labels.
     expect(rows[0]!.find('.hist-op').text()).toBe('delete')
     expect(rows[1]!.find('.hist-op').text()).toBe('update')
@@ -209,7 +210,7 @@ describe('HistoryDialog — the list (T-195, LIB-026, D-303 reading 2)', () => {
 
     const row = histRows(wrapper)[0]!
     expect(row.find('.hist-op').text()).toBe('update')
-    expect(row.find('.hist-entity').text()).toBe('Instruction')
+    expect(row.get('.hist-entity .visually-hidden').text()).toBe('Instruction')
     // The title carries the CURRENT name (the payload's fact).
     expect(panelDialog(wrapper)!.querySelector('h2')?.textContent).toContain('Renamed instruction')
   })
@@ -222,6 +223,9 @@ describe('HistoryDialog — the list (T-195, LIB-026, D-303 reading 2)', () => {
     expect(histRows(wrapper).length).toBe(0)
     expect(wrapper.get('.hist-empty').attributes('hidden')).toBeUndefined()
     expect(wrapper.get('.hist-table').attributes('hidden')).toBeDefined()
+    // The empty sentence's parity pair (D-492/T-571).
+    expect(wrapper.get('.hist-empty .visually-hidden').text()).toBe('No versions yet.')
+    expect(wrapper.get('.hist-empty span[aria-hidden="true"]').text()).toBe('No versions yet.')
   })
 })
 
@@ -306,7 +310,9 @@ describe('HistoryDialog — the version view (D-303 reading 4)', () => {
 
     const body = rowByEntity(wrapper, 'Versioned')!.find('.hist-snap-body')
     expect(body.text()).toContain('Versioned')
-    expect(body.find('.hist-snap-text').text()).toBe('The versioned body.')
+    // The pre reads through its parity name span (the textContent
+    // carries the pair twice — D-492/T-571).
+    expect(body.get('.hist-snap-text .visually-hidden').text()).toBe('The versioned body.')
   })
 
   it("an instruction row's disclosure shows the §9.8 name + state", async () => {
@@ -325,6 +331,18 @@ describe('HistoryDialog — the version view (D-303 reading 4)', () => {
     const body = histRows(wrapper)[0]!.find('.hist-snap-body')
     expect(body.text()).toContain('Renamed instruction')
     expect(body.text()).toContain('active')
+    // The instruction snapshot's key/value pairs too (D-492/T-571 —
+    // review r1 P2-2): both arms of the Name row and the State row.
+    const rows = body.findAll('.hist-snap-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.get('.hist-snap-key .visually-hidden').text()).toBe('Name')
+    expect(rows[0]!.get('.hist-snap-key span[aria-hidden="true"]').text()).toBe('Name')
+    expect(rows[0]!.findAll('.visually-hidden')[1]!.text()).toBe('Renamed instruction')
+    expect(rows[0]!.findAll('span[aria-hidden="true"]')[1]!.text()).toBe('Renamed instruction')
+    expect(rows[1]!.get('.hist-snap-key .visually-hidden').text()).toBe('State')
+    expect(rows[1]!.get('.hist-snap-key span[aria-hidden="true"]').text()).toBe('State')
+    expect(rows[1]!.findAll('.visually-hidden')[1]!.text()).toBe('active')
+    expect(rows[1]!.findAll('span[aria-hidden="true"]')[1]!.text()).toBe('active')
   })
 
   it('the snapshot caches per revision — every click after the first fetches nothing', async () => {
@@ -591,3 +609,91 @@ function treeInstructionRow(
   if (row === undefined || row.kind !== 'instruction') throw new Error('row left the tree')
   return row
 }
+
+describe('HistoryDialog parity pairs (D-492, T-571)', () => {
+  /** The block's AT-read string, guarded against a doubly-hidden name
+   * span (the D-492 r1 P2-2 lesson; review r1 P3-1). */
+  const atName = (block: DOMWrapper<Element> | Omit<DOMWrapper<Element>, 'exists'>): string => {
+    const span = block.get('.visually-hidden')
+    expect(span.attributes('aria-hidden')).toBeUndefined()
+    return span.text()
+  }
+
+  it('the subtitle, headers, cells and the snapshot body name themselves through the pairs', async () => {
+    // The walk's convicted th/td class (D-485 fact 3): bare table
+    // text exposes empty on the WebKitGTK bridge. Each header and
+    // cell names itself through the visually-hidden span; the visible
+    // twins are aria-hidden (a healthy engine reads each block once),
+    // the Restore button stays interactive — never wrapped. The
+    // composed entity name single-sources through displayRows'
+    // entityText. A mutant stripping a span (or un-hiding a twin)
+    // goes red here.
+    const instruction = await worldInstruction()
+    await ipc.commands.instructionUpdate(instruction.id, 'Renamed instruction')
+    await stageDeletedVariant(instruction, 'Scratch', 'The versioned body.')
+    const { wrapper } = await openPanel()
+    await settleUntil(() => histRows(wrapper).length === 4)
+
+    const subtitle = wrapper.get('p.hist-subtitle')
+    expect(atName(subtitle)).toBe(
+      'A version is created only on a real change; up to 200 versions per entity, the oldest beyond that are deleted.',
+    )
+    expect(subtitle.get('span[aria-hidden="true"]').text()).toBe(
+      'A version is created only on a real change; up to 200 versions per entity, the oldest beyond that are deleted.',
+    )
+
+    const headers = wrapper.findAll('thead th')
+    expect(headers.map((th) => atName(th))).toEqual([
+      '#',
+      'When',
+      'Operation',
+      'Entity',
+      'Snapshot',
+    ])
+    expect(headers.map((th) => th.get('span[aria-hidden="true"]').text())).toEqual([
+      '#',
+      'When',
+      'Operation',
+      'Entity',
+      'Snapshot',
+    ])
+
+    const rows = histRows(wrapper)
+    const deleteRow = rows[0]!
+    // The delete row: the composed entity pair names the variant (the
+    // name it died with), the op chip is the twin.
+    expect(atName(deleteRow.get('.hist-entity'))).toBe('Scratch')
+    expect(deleteRow.get('.hist-entity > span[aria-hidden="true"]').text()).toBe('Scratch')
+    expect(atName(deleteRow.get('.hist-op-cell'))).toBe('delete')
+    expect(deleteRow.get('.hist-op[aria-hidden="true"]').text()).toBe('delete')
+    expect(deleteRow.get('.hist-no span[aria-hidden="true"]').text()).toBe(
+      atName(deleteRow.get('.hist-no')),
+    )
+    expect(deleteRow.get('.hist-when span[aria-hidden="true"]').text()).toBe(
+      atName(deleteRow.get('.hist-when')),
+    )
+    // The Restore button is a control, not part of the cell's name —
+    // it stays interactive (never aria-hidden).
+    expect(deleteRow.get('.hist-restore-btn').attributes('aria-hidden')).toBeUndefined()
+
+    // The instruction row: the composed entity pair names the word.
+    const instructionRow = rows[rows.length - 1]!
+    expect(atName(instructionRow.get('.hist-entity'))).toBe('Instruction')
+    expect(instructionRow.get('.hist-entity > span[aria-hidden="true"]').text()).toBe('Instruction')
+
+    // The snapshot body (the version view's content surface): the
+    // key/value pairs and the variant text's pre carry the pairs.
+    await deleteRow.find('.hist-snap summary').trigger('click')
+    await settleUntil(() => deleteRow.find('.hist-snap-text').exists())
+    const snapText = deleteRow.get('.hist-snap-text')
+    expect(atName(snapText)).toBe('The versioned body.')
+    expect(snapText.get('span[aria-hidden="true"]').text()).toBe('The versioned body.')
+    const snapRow = deleteRow.findAll('.hist-snap-row')[0]!
+    expect(atName(snapRow.get('.hist-snap-key'))).toBe('Name')
+    expect(snapRow.get('.hist-snap-key span[aria-hidden="true"]').text()).toBe('Name')
+    // The value's pair names the snapshot fact (the variant name the
+    // entity died with).
+    expect(atName(snapRow.findAll('span')[3]!)).toBe('Scratch')
+    expect(snapRow.findAll('span[aria-hidden="true"]')[1]!.text()).toBe('Scratch')
+  })
+})

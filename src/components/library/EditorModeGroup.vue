@@ -90,9 +90,11 @@ function onExtendChange(): void {
     </div>
     <!-- The supplemented pair (MAIN-034): extend mode only — the
          spec's own visibility rule (the paragraph is hidden in
-         replace mode, not merely empty). -->
+         replace mode, not merely empty). The line's parity pair
+         (D-492, T-571) binds the same composed t() call. -->
     <p v-if="modelValue === 'extend'" class="ie-mode-base">
-      {{ t('library.editor.modeBase', { base: baseLabel }) }}
+      <span class="visually-hidden">{{ t('library.editor.modeBase', { base: baseLabel }) }}</span>
+      <span aria-hidden="true">{{ t('library.editor.modeBase', { base: baseLabel }) }}</span>
     </p>
   </div>
 </template>

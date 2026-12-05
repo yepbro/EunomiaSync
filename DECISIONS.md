@@ -81482,3 +81482,190 @@ final form re-ran the full live proof (exit 0 — the numbers in the
 proof paragraph above are that run's). The review phase ends here:
 two rounds on two different models (deepseek-v4.1-flash,
 hy4-flash).
+
+### D-506 — T-571: the parity sweep closes D-492's "still blind" list — the summary window's prose and its table, the Activity/History tables, the Backups tab, and the editor/library bare paragraphs take the landed `<time>`-fact pair (a visually-hidden span carrying the block's full text, the visible twin aria-hidden) on 74 name spans across 66 blocks, each pinned in its component's own spec and mutation-verified — 2026-12-05
+
+**Problem:** T-562's sweep (D-492) left an honest residual: the summary
+window's prose and result-table cells (a fifth family), the other
+dialogs' table cells (ActivityDialog, HistoryDialog,
+SettingsBackupsTab — captions existed, cells bare), VariantDeleteDialog's
+bare message paragraph, and every bare `<p>` across the editor and
+library surfaces. On the a11y bridge of WebKitGTK all of them expose
+EMPTY nodes (D-485 fact 3: bare block text carries `name=''` and zero
+Atspi.Text content; static text exists ONLY where the app rendered
+visually-hidden spans) — an AT user hears nothing of them. The triage
+folded the residual into T-571 with the owner's criterion:
+AT-criticality (messages/tables/statuses), not a total sweep.
+
+**Readings (rule 1, before code; the forks the card named):**
+
+1. **The name form is the landed D-492 pair, unchanged.** The
+   `<time>`-fact shape (a visually-hidden span carrying the block's
+   full text as its name, the visible twin aria-hidden inside the same
+   block) is the OBSERVED-working form on this engine (D-485 fact 3);
+   an aria-label on non-interactive blocks is advisory in ARIA practice
+   and unproven here. The twin is load-bearing: without it a healthy
+   engine reads the block twice (D-492's Chromium contrast). Composed
+   lines single-source their string through computeds/helpers so the
+   twins cannot drift: SyncSummaryDialog's `subtitleLine`/`runNoteLine`
+   /`countLines`, ActivityDialog's `actionText`/`objectText` (in
+   rowViews) and `statusLine`, HistoryDialog's `entityText` (in
+   displayRows), SettingsBackupsTab's `noticeLine` (joining the landed
+   `saveDoneLine`), SyncSummaryTable's `fileText`/`reasonText`
+   helpers. Twins never wrap interactive elements: HistoryDialog's
+   entity cell names itself through the composed span while the
+   Restore button stays unwrapped (a pinned fact), and the snap
+   disclosure's `<summary>` (name from contents) takes no pair.
+2. **Table names = the full cell text, not summary rows; the caption
+   stays.** NFR-021's parity rule: what an AT user hears equals what a
+   sighted user reads — the reason cell's name carries reason + E_*
+   code + §10 hint joined with single spaces, the action cell carries
+   group + label + code, the object cell project + path. The captions
+   (SyncSummaryTable: "Sync results: project, target file, status and
+   reason") name the TABLE's columns; the cells now carry their
+   content — the landed UnsyncedChangesList coexistence, both kept.
+3. **The criterion pulled two span-class surfaces IN.** The summary
+   window's four counter chips (composed label+count — the run's
+   counted cells, OUT-009/MAIN-024 statuses; D-492's syncbar precedent
+   covers bare span statuses) and HistoryDialog's snapshot body (the
+   version view's key/value rows and the variant text `<pre>` — the
+   content a user explicitly requested; inside a table cell of the
+   named family). Everything else outside the card's families stayed
+   out (see the residual list below).
+4. **The error paragraphs take the pair for the describedby target's
+   sake.** The editor/library `ps-error` lines are their inputs'
+   `aria-describedby` targets (EditorFields, HeadingDialog,
+   CreateInstructionDialog, VariantTextField) — a blank description
+   node blanks the field's announced error, the vue-a11y trap of
+   errors shown only as red text.
+
+**The inventory (74 name spans across 66 blocks — grep-verified against
+D-492's residual line cites; every surface bare static text in the
+convicted class; review r1 P2-5 corrected the first draft's 61-block
+tally, which had missed the snapshot body's five spans and
+under-counted the Activity and Settings rows):**
+SyncSummaryDialog.vue — the subtitle (:182, composed verdict word +
+note), the run-note (:191, composed code + hint + details), the
+no-write line (:202), the empty note (:229), the four counter chips
+(:206–223); SyncSummaryTable.vue — the four `th` headers, the project
+cell, the file cell (both the `<code>` arm and the em-dash arm), the
+status chip cell, the composed reason cell; ActivityDialog.vue — the
+subtitle, the LOG-006 limits line, the four `th`, the when/action/
+object/result cells, the empty sentence, the loading line (polite live
+region), the truncation line (polite live region); HistoryDialog.vue —
+the subtitle, the five `th`, the no/when/op/entity cells, the empty
+sentence, the snapshot body's key/value rows and the `<pre>`;
+SettingsBackupsTab.vue — the four text `th` (the save header keeps its
+pre-existing hidden-only label, no twin), the when/file/size/run
+cells, the empty sentence, the loading line, the truncation line, the
+save-done confirmation (polite live region), the standing hint;
+VariantDeleteDialog.vue — the message paragraph (the folded residual,
+the composed question + count pair like BulkConfirmDialog's);
+HeadingDeleteDialog/HideInstructionDialog/RestoreVariantDialog/
+UnsavedChangesDialog — the message paragraphs (NFR-021 confirm copy,
+the BaseModal-direct class of D-492's BulkConfirm/VariantDelete
+finding); EditorFields.vue — both field-error paragraphs;
+HeadingDialog.vue — the field-error paragraph and the standing hint;
+CreateInstructionDialog.vue — the field-error paragraph;
+InstructionEditorDialog.vue — the custom-cell note and the mode
+notice; EditorModeGroup.vue — the extend-mode base line;
+VariantTextField.vue — the over-limit paragraph, the marker-error
+paragraph, the character-count line (its `aria-describedby` id rides
+the NAME span itself — review r1 P2-6: the bridge reads static text
+only from visually-hidden spans (D-485 fact 3), so the textarea's
+description must target the named span, not the pruned twin).
+
+**Out of the sweep (rule 11 — the honest residual after the grep):**
+MarkdownWarnings.vue's bare warning `li`s and its "No Markdown
+warnings." hint (src/components/ui/ — outside this task's
+sync/projects/library/settings zone; follow-up candidate); the same
+BaseModal-direct NFR-021 message class in two sibling projects dialogs
+the card's families do not name — RemoveExclusionDialog.vue:57 and
+RestoreProjectDialog.vue:56 (review r1 P3-2: both reachable — the
+exclusion remove flow, the Add-project restore offer — follow-up
+candidates); every bare
+th/td/p outside the card's families (the settings dialog's other
+sections, the projects dialogs' tables and prose, matrix/shell/help/
+about/recovery/startup surfaces); interactive elements' inner text
+(buttons, labels, selects, summaries — names compose from contents,
+D-492's no-fix rule); VariantTextField's already-fully-hidden live
+region (no doubling risk, no pair). NO live-desktop walk was run (the
+card keeps it out of scope); the shipped shape is the literal
+`<time>`-fact shape whose live exposure D-485 recorded — the engine
+reading stays attributed to that observation and is not claimed as
+re-verified here.
+
+**The pins (rule 4) and the consumer re-trues:** every surface carries
+a unit pin in its component's own spec asserting the AT-read string
+(the visually-hidden span's text = the block's full visible content)
+and the visible twin's aria-hidden — including the loading line, the
+Size cell and the snapshot State row the first draft had left with
+name-span-only or absent pins (review r1 P2-1/P2-2/P2-4); the
+family pin tests read name spans through an `atName` guard that fails
+on a doubly-hidden name span (the D-492 r1 P2-2 lesson, review r1
+P3-1), and the SettingsBackupsTab cell reader has no td.text()
+fallback (a stripped span reddens, review r1 P2-3). The new six spec
+files cover the surfaces whose components had no spec (the five
+BaseModal-direct confirms + EditorFields). Existing textContent-based
+assertions the doubled DOM would break re-trued to the span-scoped
+reads — the same string, the new shape — in the touched components'
+specs AND one consumer spec outside the zone (MatrixTreeRows.spec.ts
+reads the HeadingDeleteDialog message — the T-562 doubling class; the
+file is otherwise untouched). No assertion loosened. Mutation-verified
+(rule 4; backups and logs under the gitignored
+`target/t571-mutations/`, every restoration `cmp`-verified
+byte-identical): M1 stripping SyncSummaryTable's project name span,
+M2 SyncSummaryDialog's subtitle span, M3 ActivityDialog's action
+span, M4 HistoryDialog's entity span, M5 SettingsBackupsTab's file
+span, M6 VariantDeleteDialog's message span, M7 EditorFields' name
+error span — each reds its family's pin; M8 un-hiding
+SyncSummaryTable's project twin reds the twin assertion; M9 (the
+round-2 guard's own proof) adding `aria-hidden` to a name span reds
+the atName guard. (Process
+note: one intermediate `git checkout --` on EditorFields.vue during
+the battery reverted that file's own task edits and was immediately
+re-applied by hand; the M7 mutation then ran against the restored
+tree and the full check chain re-ran green after it — the recorded
+M7 result is the post-restoration run's.)
+
+**Checks (exit codes; the diff touches .ts/.vue):** `pnpm lint` — 0;
+`pnpm format:check` — 0 (after `prettier --write` on the touched
+files); `pnpm typecheck` — 0 (two `get(...).exists()` typings corrected
+to `find(...).exists()` — the D-492 non-narrowing lesson); `pnpm test`
+— 0, 2943 passed (111 files; the sweep's in-place and consumer
+failures were all the textContent doubling class, re-trued, none
+loosened). `e2e/` untouched (`matrix-grid.spec.ts` intact); no e2e
+observer reads any swept surface (grep over `e2e/` — the smoke spec
+touches none of the summary/activity/history/backup texts).
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-05; report
+`.opencode/reviews/t571-r1-full.md`): REQUEST_CHANGES — 0×P0, 6×P2, 2×P3.**
+The reviewer re-ran all four check suites green and verified the
+T-562 components untouched and the eight mutations' logs and backups.
+All findings taken into the amended commit: P2-1 the loading line's
+pair was unpinned (pin added); P2-2 the snapshot State row's pairs
+were unpinned (both arms of Name and State asserted); P2-3 the Size
+cell was not falsifiably pinned — the td.text() fallback masked a
+stripped span (the fallback removed: the save cell is class-gated);
+P2-4 six name pins did not select the twin (twin assertions added at
+the no-write line, the empty note, the empty/truncation/save-done
+reads and the CreateInstruction error helper); P2-5 the inventory
+tally said 61 while the diff adds 74 name spans (D-506 and the commit
+message corrected — the first draft counted blocks and had
+under-counted the snapshot body); P2-6 the char-count describedby id
+sat on the pruned twin (the id moved onto the NAME span); P3-1 the
+new pins lacked the doubly-hidden guard (the atName reader in the
+family pin tests + explicit attribute guards in the new message
+specs); P3-2 the sibling confirms RemoveExclusionDialog.vue and
+RestoreProjectDialog.vue named explicitly in the residual list.
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-05; report
+`.opencode/reviews/t571-r2-full.md`): APPROVE — 0×P0, 0×P1, 0×P2, 2×P3.**
+The reviewer verified the round-1 fixes in the amended commit and
+raised: P3 the D-506 heading still carried the stale "61 surfaces"
+tally (the body had been corrected, the heading not — fixed: the
+heading now reads "74 name spans across 66 blocks"); P3 EditorFields'
+pins and the CreateInstruction/HeadingDialog error readers lacked the
+doubly-hidden guard round 1's claim had promised (fixed: guards
+added). Both taken in the final amend; the house two-round cycle is
+complete (deepseek-v4.1-flash, hy4-flash).

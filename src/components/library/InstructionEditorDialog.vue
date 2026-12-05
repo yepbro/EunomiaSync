@@ -1167,13 +1167,21 @@ const onClose = (raw: string): void => {
                'variant', D-268) — but it is a FRESH cell, and the
                line would lie on the most common "+" flow. -->
           <p v-if="payload.mode === 'custom' && !freshCustomCell" class="ie-custom-note">
-            {{ t('library.editor.storedTextHidden') }}
+            <!-- The notice's parity pair (D-492, T-571): bare block
+                 text exposes empty nodes on the WebKitGTK bridge
+                 (D-485 fact 3) — the visually-hidden span carries the
+                 full text, the visible twin is aria-hidden. -->
+            <span class="visually-hidden">{{ t('library.editor.storedTextHidden') }}</span>
+            <span aria-hidden="true">{{ t('library.editor.storedTextHidden') }}</span>
           </p>
 
           <!-- The mode-only save's hint (round-1 review P2-2): the
                radio flipped with no text — the save refused to close
                as a success; the line names the fix. -->
-          <p v-if="modeHint" class="ie-mode-notice">{{ t('library.editor.modeNeedsText') }}</p>
+          <p v-if="modeHint" class="ie-mode-notice">
+            <span class="visually-hidden">{{ t('library.editor.modeNeedsText') }}</span>
+            <span aria-hidden="true">{{ t('library.editor.modeNeedsText') }}</span>
+          </p>
 
           <EditorTextTabs
             ref="textTabs"

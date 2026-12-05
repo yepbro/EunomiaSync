@@ -215,7 +215,11 @@ const OP_LABEL_KEYS: Record<RevisionOp, string> = {
 /** The rows with their display facts, computed once (the template
  * consumes plain fields; the raw-text rule keeps computed strings in
  * script). The When cell formats through src/date — UI-020's zone
- * bearing Intl form, never a hand-rolled stamp. */
+ * bearing Intl form, never a hand-rolled stamp. The composed
+ * `entityText` is the entity cell's parity name (D-492/T-571: the
+ * cell names itself through a visually-hidden span — D-485 fact 3 —
+ * so the name cannot drift from what the cell shows; the Restore
+ * button is a control, not part of the name). */
 const displayRows = computed(() =>
   rows.value.map((rev) => ({
     rev,
@@ -229,6 +233,15 @@ const displayRows = computed(() =>
       rev.entityName ??
       entityNames.value.get(rev.entityId) ??
       t('library.history.entityDeletedVariant'),
+    entityText:
+      rev.entityType === 'instruction'
+        ? t('library.history.entityInstruction')
+        : [
+            rev.entityName ??
+              entityNames.value.get(rev.entityId) ??
+              t('library.history.entityDeletedVariant'),
+            ...(rev.restored ? [t('library.history.restoredChip')] : []),
+          ].join(' '),
     snapshot: snapshots.value.get(rev.id) ?? null,
     canRestore: rev.op === 'delete' && rev.entityType === 'variant' && rev.entityDeleted,
   })),
@@ -355,7 +368,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<HistoryResult>
             : t('library.history.titleFallback')
         }}
       </h2>
-      <p class="modal-text hist-subtitle">{{ t('library.history.subtitle') }}</p>
+      <!-- The prose lines' parity pairs (D-492, the `<time>`-fact
+           shape; T-571): bare block text exposes empty nodes on the
+           WebKitGTK bridge (D-485 fact 3) — the visually-hidden span
+           carries each block's full text, the visible twin is
+           aria-hidden so a healthy engine reads it once. -->
+      <p class="modal-text hist-subtitle">
+        <span class="visually-hidden">{{ t('library.history.subtitle') }}</span>
+        <span aria-hidden="true">{{ t('library.history.subtitle') }}</span>
+      </p>
 
       <div class="hist-body">
         <table class="hist-table" :hidden="!listLoaded || !hasRevisions">
@@ -366,31 +387,56 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<HistoryResult>
           </caption>
           <thead>
             <tr>
-              <th scope="col" class="hist-col-no">{{ t('library.history.colNo') }}</th>
-              <th scope="col" class="hist-col-when">{{ t('library.history.colWhen') }}</th>
-              <th scope="col" class="hist-col-op">{{ t('library.history.colOp') }}</th>
-              <th scope="col" class="hist-col-entity">{{ t('library.history.colEntity') }}</th>
-              <th scope="col" class="hist-col-snap">{{ t('library.history.colSnap') }}</th>
+              <th scope="col" class="hist-col-no">
+                <span class="visually-hidden">{{ t('library.history.colNo') }}</span>
+                <span aria-hidden="true">{{ t('library.history.colNo') }}</span>
+              </th>
+              <th scope="col" class="hist-col-when">
+                <span class="visually-hidden">{{ t('library.history.colWhen') }}</span>
+                <span aria-hidden="true">{{ t('library.history.colWhen') }}</span>
+              </th>
+              <th scope="col" class="hist-col-op">
+                <span class="visually-hidden">{{ t('library.history.colOp') }}</span>
+                <span aria-hidden="true">{{ t('library.history.colOp') }}</span>
+              </th>
+              <th scope="col" class="hist-col-entity">
+                <span class="visually-hidden">{{ t('library.history.colEntity') }}</span>
+                <span aria-hidden="true">{{ t('library.history.colEntity') }}</span>
+              </th>
+              <th scope="col" class="hist-col-snap">
+                <span class="visually-hidden">{{ t('library.history.colSnap') }}</span>
+                <span aria-hidden="true">{{ t('library.history.colSnap') }}</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in displayRows" :key="row.rev.id" tabindex="-1">
-              <td class="hist-no">{{ row.no }}</td>
-              <td class="hist-when">{{ row.when }}</td>
+              <td class="hist-no">
+                <span class="visually-hidden">{{ row.no }}</span>
+                <span aria-hidden="true">{{ row.no }}</span>
+              </td>
+              <td class="hist-when">
+                <span class="visually-hidden">{{ row.when }}</span>
+                <span aria-hidden="true">{{ row.when }}</span>
+              </td>
               <td class="hist-op-cell">
-                <span class="chip hist-op" :class="row.opClass">{{ row.opLabel }}</span>
+                <span class="visually-hidden">{{ row.opLabel }}</span>
+                <span class="chip hist-op" :class="row.opClass" aria-hidden="true">{{
+                  row.opLabel
+                }}</span>
               </td>
               <td class="hist-entity">
+                <span class="visually-hidden">{{ row.entityText }}</span>
                 <template v-if="row.rev.entityType === 'instruction'">
-                  {{ t('library.history.entityInstruction') }}
+                  <span aria-hidden="true">{{ t('library.history.entityInstruction') }}</span>
                 </template>
                 <template v-else>
-                  {{ row.entity }}
+                  <span aria-hidden="true">{{ row.entity }}</span>
                   <!-- The demo attaches the chip in the variant branch
                        only (app.js ~2492): LIB-027 restores variants.
                        The chip is the derived `restored` fact — this
                        deletion was undone (a later restore row). -->
-                  <span v-if="row.rev.restored" class="chip hist-restored">
+                  <span v-if="row.rev.restored" class="chip hist-restored" aria-hidden="true">
                     {{ t('library.history.restoredChip') }}
                   </span>
                 </template>
@@ -415,14 +461,29 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<HistoryResult>
                   <div class="hist-snap-body">
                     <template v-if="row.snapshot">
                       <div class="hist-snap-row">
-                        <span class="hist-snap-key">{{ t('library.history.snapName') }}</span>
-                        <span>{{ row.snapshot.name }}</span>
+                        <span class="hist-snap-key">
+                          <span class="visually-hidden">{{ t('library.history.snapName') }}</span>
+                          <span aria-hidden="true">{{ t('library.history.snapName') }}</span>
+                        </span>
+                        <span>
+                          <span class="visually-hidden">{{ row.snapshot.name }}</span>
+                          <span aria-hidden="true">{{ row.snapshot.name }}</span>
+                        </span>
                       </div>
                       <div v-if="row.snapshot.kind === 'instruction'" class="hist-snap-row">
-                        <span class="hist-snap-key">{{ t('library.history.snapState') }}</span>
-                        <span>{{ row.snapshot.state }}</span>
+                        <span class="hist-snap-key">
+                          <span class="visually-hidden">{{ t('library.history.snapState') }}</span>
+                          <span aria-hidden="true">{{ t('library.history.snapState') }}</span>
+                        </span>
+                        <span>
+                          <span class="visually-hidden">{{ row.snapshot.state }}</span>
+                          <span aria-hidden="true">{{ row.snapshot.state }}</span>
+                        </span>
                       </div>
-                      <pre v-else class="hist-snap-text">{{ row.snapshot.text }}</pre>
+                      <pre
+                        v-else
+                        class="hist-snap-text"
+                      ><span class="visually-hidden">{{ row.snapshot.text }}</span><span aria-hidden="true">{{ row.snapshot.text }}</span></pre>
                     </template>
                   </div>
                 </details>
@@ -431,7 +492,8 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<HistoryResult>
           </tbody>
         </table>
         <p class="hist-empty" :hidden="!listLoaded || hasRevisions">
-          {{ t('library.history.empty') }}
+          <span class="visually-hidden">{{ t('library.history.empty') }}</span>
+          <span aria-hidden="true">{{ t('library.history.empty') }}</span>
         </p>
       </div>
 

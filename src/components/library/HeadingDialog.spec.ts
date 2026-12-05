@@ -166,6 +166,15 @@ const nameInput = (wrapper: VueWrapper) => wrapper.find('input[type="text"]')
 
 /** The visible field error paragraph beside the name input. */
 const nameErrorParagraph = (wrapper: VueWrapper) => wrapper.find('input[type="text"] + p.ps-error')
+// The paragraph reads through its parity name span (D-492/T-571 —
+// the textContent carries the pair twice), and the span must stay
+// visible to AT: a doubly-hidden name span would silence the field's
+// describedby target while the reads still pass (review r2 P3-2).
+const nameErrorText = (wrapper: VueWrapper) => {
+  const span = nameErrorParagraph(wrapper).get('.visually-hidden')
+  expect(span.attributes('aria-hidden')).toBeUndefined()
+  return span.text()
+}
 
 /** The Save / Cancel buttons (the text is the catalog copy). */
 const buttonByText = (wrapper: VueWrapper, text: string) =>
@@ -252,8 +261,10 @@ describe('HeadingDialog — the §6.9 save-time name gate (D-341 reading 7)', ()
       await flushPromises()
 
       // The inline field error (the demo's single message), the
-      // window stands, the wire untouched.
-      expect(nameErrorParagraph(wrapper).text()).toBe(
+      // window stands, the wire untouched. The visible twin carries
+      // the same message aria-hidden (D-492/T-571).
+      expect(nameErrorText(wrapper)).toBe('Name is required — 1–200 characters, one line.')
+      expect(nameErrorParagraph(wrapper).get('span[aria-hidden="true"]').text()).toBe(
         'Name is required — 1–200 characters, one line.',
       )
       expect(nameInput(wrapper).attributes('aria-invalid')).toBe('true')
@@ -596,5 +607,21 @@ describe('HeadingDialog — the rename arm sends heading_update over the REAL mo
     const name = nameInput(wrapper).element as HTMLInputElement
     expect(name.readOnly).toBe(false)
     expect(name.getAttribute('aria-disabled')).toBeNull()
+  })
+})
+
+describe('HeadingDialog parity pairs (D-492, T-571)', () => {
+  it('the standing hint names itself through the pair', async () => {
+    // Bare block text exposes empty on the WebKitGTK bridge (D-485
+    // fact 3): the hint line names itself through the visually-hidden
+    // span; the visible twin is aria-hidden so a healthy engine reads
+    // it once. A mutant stripping the span (or un-hiding the twin)
+    // goes red here.
+    const { wrapper } = await openHeading({ mode: 'add', level: 2, parentId: null })
+    const hint = wrapper.get('p.ps-hint')
+    // The name span must stay visible to AT (review r1 P3-1).
+    expect(hint.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
+    expect(hint.get('.visually-hidden').text()).toBe('Name: 1–200 characters, one line.')
+    expect(hint.get('span[aria-hidden="true"]').text()).toBe('Name: 1–200 characters, one line.')
   })
 })

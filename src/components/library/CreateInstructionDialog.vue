@@ -435,7 +435,14 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<CreateInstruct
           :aria-disabled="saving || undefined"
         />
         <p v-if="nameError !== null" :id="nameErrorId" class="ps-error">
-          {{ t(nameError.key, nameError.params) }}
+          <!-- The error line's parity pair (D-492, T-571): the
+               visually-hidden span carries the message — bare block
+               text exposes empty nodes on the WebKitGTK bridge
+               (D-485 fact 3), which would blank the field's
+               aria-describedby target — the visible twin is
+               aria-hidden. -->
+          <span class="visually-hidden">{{ t(nameError.key, nameError.params) }}</span>
+          <span aria-hidden="true">{{ t(nameError.key, nameError.params) }}</span>
         </p>
       </div>
 

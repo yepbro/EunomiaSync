@@ -93,7 +93,14 @@ defineExpose({ focusVariantName })
         @input="onInstructionNameInput"
       />
       <p v-if="nameError !== null" :id="nameErrorId" class="ps-error">
-        {{ t(nameError.key, nameError.params) }}
+        <!-- The error line's parity pair (D-492, T-571): the
+             visually-hidden span carries the message — bare block
+             text exposes empty nodes on the WebKitGTK bridge
+             (D-485 fact 3), which would blank the field's
+             aria-describedby target — the visible twin is
+             aria-hidden. -->
+        <span class="visually-hidden">{{ t(nameError.key, nameError.params) }}</span>
+        <span aria-hidden="true">{{ t(nameError.key, nameError.params) }}</span>
       </p>
     </div>
     <div class="ie-field">
@@ -115,7 +122,8 @@ defineExpose({ focusVariantName })
         @input="onVariantNameInput"
       />
       <p v-if="variantNameError !== null" :id="variantNameErrorId" class="ps-error">
-        {{ t(variantNameError.key, variantNameError.params) }}
+        <span class="visually-hidden">{{ t(variantNameError.key, variantNameError.params) }}</span>
+        <span aria-hidden="true">{{ t(variantNameError.key, variantNameError.params) }}</span>
       </p>
     </div>
   </div>

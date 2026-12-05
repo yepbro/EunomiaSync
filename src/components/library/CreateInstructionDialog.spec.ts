@@ -160,6 +160,15 @@ const saveButton = (wrapper: VueWrapper) => buttonByText(wrapper, 'Save')
 
 /** The visible field error paragraph beside the name input. */
 const nameErrorParagraph = (wrapper: VueWrapper) => wrapper.find('input[type="text"] + p.ps-error')
+// The paragraph reads through its parity name span (D-492/T-571 —
+// the textContent carries the pair twice), and the span must stay
+// visible to AT: a doubly-hidden name span would silence the field's
+// describedby target while the reads still pass (review r2 P3-2).
+const nameErrorText = (wrapper: VueWrapper) => {
+  const span = nameErrorParagraph(wrapper).get('.visually-hidden')
+  expect(span.attributes('aria-hidden')).toBeUndefined()
+  return span.text()
+}
 
 /**
  * Settles the macrotask queue, bounded by the named predicate: the
@@ -358,7 +367,12 @@ describe('CreateInstructionDialog — the §6.9 field errors (the card AC arms)'
     // instructions).
     await nameInput(wrapper).setValue('alpha')
     expect(nameInput(wrapper).attributes('aria-invalid')).toBe('true')
-    expect(nameErrorParagraph(wrapper).text()).toBe(
+    expect(nameErrorText(wrapper)).toBe(
+      'A visible instruction already carries this name (case-insensitive).',
+    )
+    // The visible twin carries the same message aria-hidden
+    // (D-492/T-571; review r1 P2-4).
+    expect(nameErrorParagraph(wrapper).get('span[aria-hidden="true"]').text()).toBe(
       'A visible instruction already carries this name (case-insensitive).',
     )
     // The HIDDEN twin is not a collision partner — the field clears.
@@ -385,7 +399,11 @@ describe('CreateInstructionDialog — the §6.9 field errors (the card AC arms)'
     // stored. The field copy is the §6.9 RULE text (the envelope's
     // `reason` prose never renders, NFR-006; the editor's landed
     // mapping shape — D-296 reading 3).
-    expect(nameErrorParagraph(wrapper).text()).toBe(
+    expect(nameErrorText(wrapper)).toBe(
+      'The instruction name needs 1–200 characters, one line, and must be unique among the visible instructions (case-insensitive).',
+    )
+    // The twin too (review r1 P2-4).
+    expect(nameErrorParagraph(wrapper).get('span[aria-hidden="true"]').text()).toBe(
       'The instruction name needs 1–200 characters, one line, and must be unique among the visible instructions (case-insensitive).',
     )
     expect(wrapper.find('.modal-error').exists()).toBe(false)

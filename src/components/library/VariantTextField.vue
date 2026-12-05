@@ -114,15 +114,27 @@ const error = computed(() => props.error ?? null)
     @input="onInput"
   ></textarea>
   <p :id="overLimitId" class="ps-error" :hidden="!overLimit">
-    {{ overLimit ? t('library.editor.overLimit') : '' }}
+    <!-- The error lines' parity pairs (D-492, T-571): the
+         visually-hidden spans carry the messages — bare block text
+         exposes empty nodes on the WebKitGTK bridge (D-485 fact 3),
+         which would blank the textarea's aria-describedby targets —
+         the visible twins are aria-hidden. -->
+    <span class="visually-hidden">{{ overLimit ? t('library.editor.overLimit') : '' }}</span>
+    <span aria-hidden="true">{{ overLimit ? t('library.editor.overLimit') : '' }}</span>
   </p>
   <p class="visually-hidden" aria-live="polite">
     {{ overLimit ? t('library.editor.overLimit') : '' }}
   </p>
   <p :id="markerErrorId" class="ps-error" :hidden="error === null">
-    {{ error !== null ? t(error.key, error.params) : '' }}
+    <span class="visually-hidden">{{ error !== null ? t(error.key, error.params) : '' }}</span>
+    <span aria-hidden="true">{{ error !== null ? t(error.key, error.params) : '' }}</span>
   </p>
   <p class="ie-meta">
-    <span :id="charCountId">{{ charCount }}</span>
+    <!-- The describedby target IS the parity name span (D-492/T-571,
+         review r1 P2-6): the bridge reads static text only from
+         visually-hidden spans (D-485 fact 3), so the textarea's
+         description rides the named span, not the pruned twin. -->
+    <span :id="charCountId" class="visually-hidden">{{ charCount }}</span>
+    <span aria-hidden="true">{{ charCount }}</span>
   </p>
 </template>

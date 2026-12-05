@@ -10,7 +10,7 @@
 // vocabulary.
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
+import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import SyncSummaryTable from './SyncSummaryTable.vue'
 import { ERROR_ACTION_GROUPS } from '../app-error-actions'
 import { i18n } from '../../i18n'
@@ -47,7 +47,9 @@ function mountTable(rows: readonly SyncSummaryRow[]): VueWrapper {
   })
 }
 
-/** The rendered rows' (project, file, status, reason) in render order. */
+/** The rendered rows' (project, file, status, reason) in render order,
+ * read through the cells' parity pairs (D-492/T-571): the AT-read name
+ * spans, not the doubled textContent. */
 function renderedRows(wrapper: VueWrapper): {
   project: string
   file: string
@@ -55,10 +57,10 @@ function renderedRows(wrapper: VueWrapper): {
   reason: string
 }[] {
   return wrapper.findAll('tbody tr').map((row) => ({
-    project: row.find('.ss-proj').text(),
-    file: row.find('.ss-file').text(),
+    project: row.get('.ss-proj .visually-hidden').text(),
+    file: row.get('.ss-file .visually-hidden').text(),
     status: row.find('.ss-st').text(),
-    reason: row.find('.ss-reason').text(),
+    reason: row.get('.ss-reason .visually-hidden').text(),
   }))
 }
 
@@ -119,6 +121,80 @@ describe('SyncSummaryTable rows (OUT-009: each project exactly one status)', () 
   })
 })
 
+/**
+ * The block's AT-read string — its visually-hidden name span's
+ * content. The span must stay visible to AT: a doubly-hidden span
+ * (aria-hidden ON the name span) would silence the block while every
+ * text read still passes — guarded here (the D-492 r1 P2-2 lesson;
+ * review r1 P3-1).
+ */
+function atName(block: DOMWrapper<Element> | Omit<DOMWrapper<Element>, 'exists'>): string {
+  const span = block.get('.visually-hidden')
+  expect(span.attributes('aria-hidden')).toBeUndefined()
+  return span.text()
+}
+
+describe('SyncSummaryTable parity pairs (D-492, T-571)', () => {
+  it('the headers, the caption and every cell name themselves through the pairs', () => {
+    // The walk's convicted th/td class (D-485 fact 3): bare table
+    // text exposes empty on the WebKitGTK bridge. Each header and
+    // cell names itself through the visually-hidden span (the AT-read
+    // string = the block's full visible content); the visible twin is
+    // aria-hidden so a healthy engine reads it once. A mutant
+    // stripping a span (or un-hiding a twin, or doubly-hiding a name
+    // span) goes red here. The composed reason cell single-sources
+    // its string through the reasonText helper — asserted against
+    // independent literals.
+    const rows = [
+      uncoded('id-w', 'frontend', 'written', null, '/repos/w/AGENTS.md'),
+      coded('id-s', 'gone', 'skipped', 'E_PROJECT_UNAVAILABLE', 'the refusal line', null),
+    ]
+    const wrapper = mountTable(rows)
+    const headers = wrapper.findAll('thead th')
+    expect(headers.map((th) => atName(th))).toEqual(['Project', 'Target file', 'Status', 'Reason'])
+    expect(headers.map((th) => th.get('span[aria-hidden="true"]').text())).toEqual([
+      'Project',
+      'Target file',
+      'Status',
+      'Reason',
+    ])
+    // The caption stays the table's own name (reading iii: the caption
+    // names the table's columns; the cells now carry their content).
+    expect(wrapper.get('caption.visually-hidden').text()).toBe(
+      'Sync results: project, target file, status and reason',
+    )
+    const written = wrapper.get('tbody tr')
+    expect(atName(written.get('.ss-proj'))).toBe('frontend')
+    expect(written.get('.ss-proj span[aria-hidden="true"]').text()).toBe('frontend')
+    expect(atName(written.get('.ss-file'))).toBe('/repos/w/AGENTS.md')
+    expect(written.get('.ss-file span[aria-hidden="true"] code').text()).toBe('/repos/w/AGENTS.md')
+    expect(atName(written.get('.ss-st-cell'))).toBe('written')
+    expect(written.get('.ss-st[aria-hidden="true"]').text()).toBe('written')
+    expect(atName(written.get('.ss-reason'))).toBe('—')
+    expect(written.get('.ss-reason .ss-none[aria-hidden="true"]').text()).toBe('—')
+    const skipped = wrapper.findAll('tbody tr')[1]!
+    expect(atName(skipped.get('.ss-proj'))).toBe('gone')
+    // The absent file's honest em-dash on both arms of the pair.
+    expect(atName(skipped.get('.ss-file'))).toBe('—')
+    expect(skipped.get('.ss-file .ss-none[aria-hidden="true"]').text()).toBe('—')
+    expect(atName(skipped.get('.ss-st-cell'))).toBe('skipped')
+    expect(skipped.get('.ss-st[aria-hidden="true"]').text()).toBe('skipped')
+    // The composed reason cell: refusal line + E_* code + §10 hint,
+    // joined with single spaces on the name span; the visible spans
+    // carry the same parts aria-hidden.
+    expect(atName(skipped.get('.ss-reason'))).toBe(
+      'the refusal line E_PROJECT_UNAVAILABLE Locate the moved folder, or archive the project.',
+    )
+    expect(skipped.get('.ss-reason-text[aria-hidden="true"]').text()).toBe('the refusal line')
+    expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-code').text()).toBe(
+      'E_PROJECT_UNAVAILABLE',
+    )
+    expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-hint').text()).toBe(
+      'Locate the moved folder, or archive the project.',
+    )
+  })
+})
+
 describe('SyncSummaryTable coded rows (UI-011: the code and the what-to-do)', () => {
   it('a skipped/failed row carries its E_* code and the §10 action hint', () => {
     const rows = [
@@ -153,7 +229,10 @@ describe('SyncSummaryTable absent facts (no fabricated copy)', () => {
   it('a null target path and a null reason render the em-dash, never text', () => {
     const wrapper = mountTable([uncoded('id-n', 'stopped', 'not_started', null, null)])
     const row = wrapper.find('tbody tr')!
-    expect(row.find('.ss-file').text()).toBe('—')
+    // The em-dash reads through the file cell's parity name span (the
+    // cell's textContent carries the pair twice — D-492/T-571).
+    expect(row.get('.ss-file .visually-hidden').text()).toBe('—')
+    expect(row.get('.ss-file .ss-none[aria-hidden="true"]').text()).toBe('—')
     expect(row.find('.ss-reason .ss-none').exists()).toBe(true)
     expect(row.find('.ss-reason .ss-reason-text').exists()).toBe(false)
   })

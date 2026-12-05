@@ -57,9 +57,13 @@ afterEach(() => {
   for (const field of mounted.splice(0)) field.unmount()
 })
 
-const counterText = (field: VueWrapper): string => field.get('.ie-meta span').text()
+// The counter and the warning read through the parity name spans
+// (D-492/T-571 — the blocks' textContent carries each pair twice).
+const counterText = (field: VueWrapper): string =>
+  field.get('.ie-meta span[aria-hidden="true"]').text()
 
-const warningText = (field: VueWrapper): string => field.findAll('p.ps-error')[0]?.text() ?? ''
+const warningText = (field: VueWrapper): string =>
+  field.findAll('p.ps-error')[0]?.get('.visually-hidden').text() ?? ''
 
 const liveRegionText = (field: VueWrapper): string => field.get('p.visually-hidden').text()
 
@@ -179,7 +183,11 @@ describe('VariantTextField — the field', () => {
     const paragraphs = field.findAll('p.ps-error')
     expect(paragraphs).toHaveLength(2)
     const ids = [paragraphs[0]?.attributes('id'), paragraphs[1]?.attributes('id')]
-    const counterId = field.get('.ie-meta span').attributes('id')
+    // The describedby target IS the parity name span (review r1 P2-6):
+    // the bridge reads static text only from visually-hidden spans
+    // (D-485 fact 3), so the description rides the named span, not the
+    // pruned twin.
+    const counterId = field.get('.ie-meta .visually-hidden').attributes('id')
     expect(new Set(ids).has(counterId)).toBe(false)
     expect([...ids, counterId].sort()).toEqual([...described].sort())
 
@@ -198,5 +206,43 @@ describe('VariantTextField — the field', () => {
     expect(region.text()).toBe('')
     const visuallyHiddenBlock = baseCss.slice(baseCss.indexOf('.visually-hidden'))
     expect(visuallyHiddenBlock).toContain('position: absolute')
+  })
+})
+
+describe('VariantTextField parity pairs (D-492, T-571)', () => {
+  it('the warning, the marker error and the counter name themselves through the pairs', () => {
+    // Bare block text exposes empty on the WebKitGTK bridge (D-485
+    // fact 3) — the error paragraphs are the textarea's
+    // aria-describedby targets, so a blank one blanks the field's
+    // description. The visually-hidden spans carry the texts; the
+    // visible twins are aria-hidden. A mutant stripping a span (or
+    // un-hiding a twin) goes red here.
+    const field = mount(VariantTextField, {
+      global: { plugins: [i18n] },
+      props: {
+        text: 'x'.repeat(262_145),
+        placeholder: 'p',
+        error: { key: 'library.editor.errTextReserved', params: { line: '2' } },
+      },
+    })
+    mounted.push(field)
+    const over = field.findAll('p.ps-error')[0]!
+    // Doubly-hidden guards (review r1 P3-1): a name span carrying
+    // aria-hidden would silence the block while the reads pass.
+    expect(over.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
+    expect(over.get('.visually-hidden').text()).toBe(OVER_LIMIT_MESSAGE)
+    expect(over.get('span[aria-hidden="true"]').text()).toBe(OVER_LIMIT_MESSAGE)
+    const marker = field.findAll('p.ps-error')[1]!
+    expect(marker.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
+    expect(marker.get('.visually-hidden').text()).toBe(
+      'The text contains a reserved marker line (2) — remove it to save.',
+    )
+    expect(marker.get('span[aria-hidden="true"]').text()).toBe(
+      'The text contains a reserved marker line (2) — remove it to save.',
+    )
+    const counter = field.get('.ie-meta')
+    expect(counter.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
+    expect(counter.get('.visually-hidden').text()).toBe('262,145 / 262,144')
+    expect(counter.get('span[aria-hidden="true"]').text()).toBe('262,145 / 262,144')
   })
 })

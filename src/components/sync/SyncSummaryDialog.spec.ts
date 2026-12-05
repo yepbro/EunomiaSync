@@ -33,7 +33,7 @@
 //    none (the line would lie there).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
+import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import SyncSummaryDialog from './SyncSummaryDialog.vue'
 import { useDialog, type Dialog } from '../ui/useDialog'
@@ -180,12 +180,25 @@ async function mountDialog(
   return wrapper
 }
 
-/** The rendered rows' (project, status word) pairs, in render order. */
+/** The rendered rows' (project, status word) pairs, in render order,
+ * read through the project cell's parity name span (D-492/T-571 — the
+ * cell's textContent carries the pair twice). */
 function renderedRows(wrapper: VueWrapper): { project: string; status: string }[] {
   return wrapper.findAll('tbody tr').map((row) => ({
-    project: row.find('.ss-proj').text(),
+    project: row.get('.ss-proj .visually-hidden').text(),
     status: row.find('.ss-st').text(),
   }))
+}
+
+/** The block's AT-read string — its visually-hidden name span's
+ * content. The span must stay visible to AT: a doubly-hidden span
+ * (aria-hidden ON the name span) would silence the block while every
+ * text read still passes — guarded here (the D-492 r1 P2-2 lesson;
+ * review r1 P3-1). */
+function atName(block: DOMWrapper<Element> | Omit<DOMWrapper<Element>, 'exists'>): string {
+  const span = block.get('.visually-hidden')
+  expect(span.attributes('aria-hidden')).toBeUndefined()
+  return span.text()
 }
 
 /** The four counter chips' numbers, in DOM order (written…failed). */
@@ -376,7 +389,7 @@ describe('SyncSummaryDialog coded rows (UI-011)', () => {
     const world = activeRows()
     const skipRow = wrapper.findAll('tbody tr')[2]!
     const failRow = wrapper.findAll('tbody tr')[3]!
-    expect(skipRow.find('.ss-proj').text()).toBe(world[2]!.name)
+    expect(skipRow.get('.ss-proj .visually-hidden').text()).toBe(world[2]!.name)
     expect(skipRow.find('.ss-code').text()).toBe('E_PROJECT_UNAVAILABLE')
     expect(skipRow.find('.ss-hint').text()).not.toBe('')
     expect(failRow.find('.ss-code').text()).toBe('E_WRITE_FAILED')
@@ -437,7 +450,9 @@ describe('SyncSummaryDialog reads (reading 9)', () => {
     await store.load()
     const wrapper = await mountDialog(pinia, { load: false })
 
-    expect(wrapper.find('.hist-empty').text()).toBe('No sync has run yet.')
+    expect(wrapper.get('.hist-empty .visually-hidden').text()).toBe('No sync has run yet.')
+    // The twin too (review r1 P2-4): un-hiding it reds here.
+    expect(wrapper.get('.hist-empty span[aria-hidden="true"]').text()).toBe('No sync has run yet.')
     expect(wrapper.find('tbody tr').exists()).toBe(false)
     expect(wrapper.find('.modal-error').exists()).toBe(false)
   })
@@ -539,6 +554,20 @@ describe('SyncSummaryDialog reads (reading 9)', () => {
         i18n.global.t(`errors.actions.${ERROR_ACTION_GROUPS.E_BACKUP_FAILED}`),
       )
       expect(note.find('.ss-details').text()).toBe('cancelled by the user before the backups')
+      // The composed line's parity pair (D-492/T-571): the name span
+      // carries code + hint + details joined; the visible members are
+      // aria-hidden twins.
+      expect(atName(note)).toBe(
+        [
+          'E_BACKUP_FAILED',
+          i18n.global.t(`errors.actions.${ERROR_ACTION_GROUPS.E_BACKUP_FAILED}`),
+          'cancelled by the user before the backups',
+        ].join(' '),
+      )
+      expect(note.find('.ss-code-row[aria-hidden="true"]').exists()).toBe(true)
+      expect(note.get('.ss-details[aria-hidden="true"]').text()).toBe(
+        'cancelled by the user before the backups',
+      )
     } finally {
       ipc.commands.syncLastResult = real
     }
@@ -599,8 +628,16 @@ describe('SyncSummaryDialog backup no-write line (T-204, BKP-005/S10, D-363)', (
       await useSyncStore(pinia).load()
       const wrapper = await mountDialog(pinia, { load: false })
 
-      // BKP-005/S10's fact, stated: no project file was changed.
-      expect(wrapper.find('.ss-no-changes').text()).toBe(i18n.global.t('errors.noChanges.backup'))
+      // BKP-005/S10's fact, stated: no project file was changed. The
+      // line reads through its parity name span (the doubled
+      // textContent would carry the pair twice — D-492/T-571); the
+      // twin is aria-hidden with the same string (review r1 P2-4).
+      expect(wrapper.get('.ss-no-changes .visually-hidden').text()).toBe(
+        i18n.global.t('errors.noChanges.backup'),
+      )
+      expect(wrapper.get('.ss-no-changes span[aria-hidden="true"]').text()).toBe(
+        i18n.global.t('errors.noChanges.backup'),
+      )
     } finally {
       ipc.commands.syncLastResult = real
     }
@@ -639,5 +676,51 @@ describe('SyncSummaryDialog backup no-write line (T-204, BKP-005/S10, D-363)', (
     } finally {
       ipc.commands.syncLastResult = real
     }
+  })
+})
+
+describe('SyncSummaryDialog parity pairs (D-492, T-571)', () => {
+  it('the subtitle line and the counter chips name themselves through the pairs', async () => {
+    // The walk's convicted prose/status class (D-485 fact 3): bare
+    // block text exposes empty on the WebKitGTK bridge. The composed
+    // subtitle (the verdict word and its explanation) single-sources
+    // its string through the subtitleLine computed; each counter chip
+    // names itself through its own composed pair. The twins are
+    // aria-hidden — a healthy engine reads each block once.
+    stageWritable()
+    const { pinia, store } = createStore()
+    await store.load()
+    await store.run()
+    const wrapper = await mountDialog(pinia, { load: false })
+
+    const subtitle = wrapper.get('p.ss-subtitle')
+    const note = i18n.global.t('sync.outcomeNote.success')
+    expect(atName(subtitle)).toBe(`success ${note}`)
+    expect(subtitle.get('.ss-run-badge[aria-hidden="true"]').text()).toBe('success')
+    expect(subtitle.get('span[aria-hidden="true"]:not(.ss-run-badge)').text()).toBe(note)
+
+    const chips = wrapper.findAll('.ss-count')
+    // The world's three active rows all write (stageWritable); the
+    // tallies are the run's counted cells.
+    expect(chips.map((chip) => atName(chip))).toEqual([
+      'Written 3',
+      'Unchanged 0',
+      'Skipped 0',
+      'Failed 0',
+    ])
+    expect(
+      chips.map((chip) => chip.get('span[aria-hidden="true"]:not(.visually-hidden)').text()),
+    ).toEqual(['Written', 'Unchanged', 'Skipped', 'Failed'])
+    for (const chip of chips) {
+      expect(chip.find('strong[aria-hidden="true"]').exists()).toBe(true)
+    }
+    // The chips' numbers equal the run cells (the existing battery's
+    // oracle, re-read through the aria-hidden strongs).
+    expect(renderedCounts(wrapper)).toEqual([
+      wrapper.findAll('tbody tr').filter((row) => row.find('.ss-st--written').exists()).length,
+      wrapper.findAll('tbody tr').filter((row) => row.find('.ss-st--unchanged').exists()).length,
+      wrapper.findAll('tbody tr').filter((row) => row.find('.ss-st--skipped').exists()).length,
+      wrapper.findAll('tbody tr').filter((row) => row.find('.ss-st--failed').exists()).length,
+    ])
   })
 })

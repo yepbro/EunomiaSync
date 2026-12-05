@@ -56,6 +56,28 @@ const statusClass: Record<SyncProjectOutcome, string> = {
   failed: 'ss-st--failed',
   not_started: 'ss-st--not-started',
 }
+
+// The parity pairs (D-492, the `<time>`-fact shape; T-571's sweep): the
+// WebKitGTK a11y bridge exposes bare th/td text as empty nodes (D-485
+// fact 3), so every header and cell names itself through a
+// visually-hidden span carrying its full text while the visible twin is
+// aria-hidden (a healthy engine reads the block once). Composed lines
+// single-source their string through the helpers below so the twins
+// cannot drift.
+
+/** The cell's honest absence mark (no fabricated copy — OUT-009). */
+const NONE = '—'
+
+/** The file cell's full text: the target file, or the absence mark. */
+const fileText = (row: SyncSummaryRow): string => (row.targetFile !== null ? row.targetFile : NONE)
+
+/** The reason cell's full text (the composed cell: the reason or the
+ * absence mark, plus the coded row's E_* code and its §10 hint). */
+const reasonText = (row: SyncSummaryRow): string => {
+  const reason = row.reason !== null ? row.reason : NONE
+  if (!hasCode(row)) return reason
+  return `${reason} ${row.code} ${t(errorActionKey(row.code, ''))}`
+}
 </script>
 
 <template>
@@ -68,30 +90,52 @@ const statusClass: Record<SyncProjectOutcome, string> = {
       </caption>
       <thead>
         <tr>
-          <th scope="col" class="ss-col-proj">{{ t('sync.colProject') }}</th>
-          <th scope="col">{{ t('sync.colTargetFile') }}</th>
-          <th scope="col" class="ss-col-status">{{ t('sync.colStatus') }}</th>
-          <th scope="col">{{ t('sync.colReason') }}</th>
+          <th scope="col" class="ss-col-proj">
+            <span class="visually-hidden">{{ t('sync.colProject') }}</span>
+            <span aria-hidden="true">{{ t('sync.colProject') }}</span>
+          </th>
+          <th scope="col">
+            <span class="visually-hidden">{{ t('sync.colTargetFile') }}</span>
+            <span aria-hidden="true">{{ t('sync.colTargetFile') }}</span>
+          </th>
+          <th scope="col" class="ss-col-status">
+            <span class="visually-hidden">{{ t('sync.colStatus') }}</span>
+            <span aria-hidden="true">{{ t('sync.colStatus') }}</span>
+          </th>
+          <th scope="col">
+            <span class="visually-hidden">{{ t('sync.colReason') }}</span>
+            <span aria-hidden="true">{{ t('sync.colReason') }}</span>
+          </th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in props.rows" :key="row.projectId">
-          <td class="ss-proj">{{ row.project }}</td>
+          <td class="ss-proj">
+            <span class="visually-hidden">{{ row.project }}</span>
+            <span aria-hidden="true">{{ row.project }}</span>
+          </td>
           <td class="ss-file">
-            <code v-if="row.targetFile !== null">{{ row.targetFile }}</code>
-            <span v-else class="ss-none">—</span>
+            <span class="visually-hidden">{{ fileText(row) }}</span>
+            <span v-if="row.targetFile !== null" aria-hidden="true"
+              ><code>{{ row.targetFile }}</code></span
+            >
+            <span v-else class="ss-none" aria-hidden="true">{{ NONE }}</span>
           </td>
           <td class="ss-st-cell">
-            <span class="chip ss-st" :class="statusClass[row.status]">
+            <span class="visually-hidden">{{ t(statusKey[row.status]) }}</span>
+            <span class="chip ss-st" :class="statusClass[row.status]" aria-hidden="true">
               {{ t(statusKey[row.status]) }}
             </span>
           </td>
           <td class="ss-reason">
-            <span v-if="row.reason !== null" class="ss-reason-text">{{ row.reason }}</span>
-            <span v-else class="ss-none">—</span>
+            <span class="visually-hidden">{{ reasonText(row) }}</span>
+            <span v-if="row.reason !== null" class="ss-reason-text" aria-hidden="true">{{
+              row.reason
+            }}</span>
+            <span v-else class="ss-none" aria-hidden="true">{{ NONE }}</span>
             <!-- Skip and failure rows carry their E_* code and the
                  §10 what-to-do hint (UI-011). -->
-            <span v-if="hasCode(row)" class="ss-code-row">
+            <span v-if="hasCode(row)" class="ss-code-row" aria-hidden="true">
               <span class="chip ss-code">{{ row.code }}</span>
               <span class="ss-hint">{{ t(errorActionKey(row.code, '')) }}</span>
             </span>

@@ -1852,9 +1852,11 @@ describe("the row's delete flow asks, then sends (T-196, UI-010, over the REAL m
     await nextTick()
 
     // The window stands (the row-owned dialog, mounted v-if): the
-    // title and the exact UI-010 line.
+    // title and the exact UI-010 line, read through the message's
+    // parity name span (the textContent carries the pair twice —
+    // D-492/T-571).
     expect(wrapper.find('h2').text()).toBe('Delete section')
-    expect(wrapper.find('.modal-text').text()).toBe(
+    expect(wrapper.get('.modal-text .visually-hidden').text()).toBe(
       "The section's instructions stay in place and become part of the previous section.",
     )
     // UI-010's arms: Delete (the danger tone) and Cancel.

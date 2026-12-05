@@ -246,6 +246,17 @@ const saveDoneLine = computed(() =>
   saveDone.value === null ? '' : t('projects.settings.saveDone', { path: saveDone.value }),
 )
 
+/** The paged session's status line (the parity pair's single source —
+ * the truncation notice or the terminal all-shown sentence). */
+const noticeLine = computed(() =>
+  truncated.value
+    ? t('projects.settings.backupsTruncated', {
+        shown: n(rows.value.length),
+        total: n(total.value),
+      })
+    : t('projects.settings.backupsAllShown', { total: n(total.value) }),
+)
+
 /**
  * Exports one row's copy through the id-addressed command (BKP-012):
  * the OS save dialog opens from Rust (SEC-001), the button sends only
@@ -282,10 +293,28 @@ async function saveCopy(row: BackupRowView): Promise<void> {
     </caption>
     <thead>
       <tr>
-        <th scope="col">{{ t('projects.settings.colWhen') }}</th>
-        <th scope="col">{{ t('projects.settings.colFile') }}</th>
-        <th scope="col">{{ t('projects.settings.colSize') }}</th>
-        <th scope="col">{{ t('projects.settings.colRun') }}</th>
+        <th scope="col">
+          <!-- The header/cell parity pairs (D-492, the
+               `<time>`-fact shape; T-571): bare th/td text exposes
+               empty nodes on the WebKitGTK bridge (D-485 fact 3) —
+               the visually-hidden span carries the full text, the
+               visible twin is aria-hidden so a healthy engine reads
+               it once. -->
+          <span class="visually-hidden">{{ t('projects.settings.colWhen') }}</span>
+          <span aria-hidden="true">{{ t('projects.settings.colWhen') }}</span>
+        </th>
+        <th scope="col">
+          <span class="visually-hidden">{{ t('projects.settings.colFile') }}</span>
+          <span aria-hidden="true">{{ t('projects.settings.colFile') }}</span>
+        </th>
+        <th scope="col">
+          <span class="visually-hidden">{{ t('projects.settings.colSize') }}</span>
+          <span aria-hidden="true">{{ t('projects.settings.colSize') }}</span>
+        </th>
+        <th scope="col">
+          <span class="visually-hidden">{{ t('projects.settings.colRun') }}</span>
+          <span aria-hidden="true">{{ t('projects.settings.colRun') }}</span>
+        </th>
         <th scope="col" class="ps-backup-save">
           <span class="visually-hidden">{{ t('projects.settings.colSave') }}</span>
         </th>
@@ -293,13 +322,25 @@ async function saveCopy(row: BackupRowView): Promise<void> {
     </thead>
     <tbody>
       <tr v-for="row in rows" :key="row.id">
-        <td>{{ row.when }}</td>
-        <td class="ps-backup-file">{{ row.file }}</td>
-        <td>{{ row.size }}</td>
+        <td>
+          <span class="visually-hidden">{{ row.when }}</span>
+          <span aria-hidden="true">{{ row.when }}</span>
+        </td>
+        <td class="ps-backup-file">
+          <span class="visually-hidden">{{ row.file }}</span>
+          <span aria-hidden="true">{{ row.file }}</span>
+        </td>
+        <td>
+          <span class="visually-hidden">{{ row.size }}</span>
+          <span aria-hidden="true">{{ row.size }}</span>
+        </td>
         <!-- The swept-run honest cell (D-193: None is the truth, not
              an error); the run renders as the run's own id (D-193
              ruling 1 — no derived ordinal). -->
-        <td>{{ row.run ?? '—' }}</td>
+        <td>
+          <span class="visually-hidden">{{ row.run ?? '—' }}</span>
+          <span aria-hidden="true">{{ row.run ?? '—' }}</span>
+        </td>
         <td class="ps-backup-save">
           <!-- One guarded region (D-313 reading 1): while any export
                is in flight every save button rests — announced, not
@@ -330,22 +371,22 @@ async function saveCopy(row: BackupRowView): Promise<void> {
        the served rows when the history is longer, and the pager button
        under it rides the same fact (the D-376 adoption). -->
   <p class="ps-hint ps-backups-empty" :hidden="!empty">
-    {{ t('projects.settings.backupsEmpty') }}
+    <span class="visually-hidden">{{ t('projects.settings.backupsEmpty') }}</span>
+    <span aria-hidden="true">{{ t('projects.settings.backupsEmpty') }}</span>
   </p>
   <p class="ps-hint ps-backups-loading" aria-live="polite" :hidden="!loading">
-    {{ t('projects.settings.backupsLoading') }}
+    <span class="visually-hidden">{{ t('projects.settings.backupsLoading') }}</span>
+    <span aria-hidden="true">{{ t('projects.settings.backupsLoading') }}</span>
   </p>
   <p v-if="pagedSession" class="ps-hint ps-backups-truncated" aria-live="polite">
     <!-- The status line of the paged session (T-479, the D-376 form
          verbatim): mounted for the whole paged domain so the polite
          live region's TEXT updates on every install — including the
          terminal one, which switches it to the all-shown sentence
-         instead of removing the region. -->
-    {{
-      truncated
-        ? t('projects.settings.backupsTruncated', { shown: n(rows.length), total: n(total) })
-        : t('projects.settings.backupsAllShown', { total: n(total) })
-    }}
+         instead of removing the region. The parity pair binds the
+         noticeLine computed. -->
+    <span class="visually-hidden">{{ noticeLine }}</span>
+    <span aria-hidden="true">{{ noticeLine }}</span>
   </p>
   <!-- The Load-more pager (T-458, the D-376 adoption reading 4): under
        the notice, riding the SAME truncation fact; resting (the
@@ -376,7 +417,13 @@ async function saveCopy(row: BackupRowView): Promise<void> {
        (a failed read leaves no rows to click). -->
   <AppErrorAlert v-if="saveError !== null" :error="saveError" />
   <div class="ps-backups-saved" aria-live="polite">
-    <p v-if="saveDoneLine !== ''" class="ps-hint">{{ saveDoneLine }}</p>
+    <p v-if="saveDoneLine !== ''" class="ps-hint">
+      <span class="visually-hidden">{{ saveDoneLine }}</span>
+      <span aria-hidden="true">{{ saveDoneLine }}</span>
+    </p>
   </div>
-  <p class="ps-hint">{{ t('projects.settings.backupsHint') }}</p>
+  <p class="ps-hint">
+    <span class="visually-hidden">{{ t('projects.settings.backupsHint') }}</span>
+    <span aria-hidden="true">{{ t('projects.settings.backupsHint') }}</span>
+  </p>
 </template>

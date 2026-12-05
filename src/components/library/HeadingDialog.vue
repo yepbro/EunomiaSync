@@ -263,10 +263,20 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<HeadingResult>
             :aria-disabled="saving || undefined"
           />
           <p v-if="nameError !== null" :id="nameErrorId" class="ps-error">
-            {{ t(nameError) }}
+            <!-- The error line's parity pair (D-492, T-571): the
+                 visually-hidden span carries the message — bare block
+                 text exposes empty nodes on the WebKitGTK bridge
+                 (D-485 fact 3), which would blank the field's
+                 aria-describedby target — the visible twin is
+                 aria-hidden. -->
+            <span class="visually-hidden">{{ t(nameError) }}</span>
+            <span aria-hidden="true">{{ t(nameError) }}</span>
           </p>
         </div>
-        <p class="ps-hint">{{ t('library.heading.hint') }}</p>
+        <p class="ps-hint">
+          <span class="visually-hidden">{{ t('library.heading.hint') }}</span>
+          <span aria-hidden="true">{{ t('library.heading.hint') }}</span>
+        </p>
         <div class="modal-actions">
           <!-- Both action buttons rest while a save is in flight (rule
                7's one guarded region) — the announced rest (T-507/D-447,

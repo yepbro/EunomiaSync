@@ -161,6 +161,44 @@ const error = computed(() =>
   sync.loaded && run.value === null && sync.loadFailed ? sync.loadError : null,
 )
 
+// The parity pairs (D-492, the `<time>`-fact shape; T-571's sweep): the
+// WebKitGTK a11y bridge exposes bare block text as empty nodes (D-485
+// fact 3), so each prose line and counter chip names itself through a
+// visually-hidden span carrying its full text while the visible twins
+// are aria-hidden. Composed lines single-source their string through
+// the computeds below so the twins cannot drift.
+
+/** The subtitle line's full text: the verdict word and its explanation. */
+const subtitleLine = computed(() =>
+  run.value === null
+    ? ''
+    : `${t(outcomeKey[run.value.verdict])} ${t(outcomeNoteKey[run.value.verdict])}`,
+)
+
+/** The run-note line's full text: the coded row's E_* code and its §10
+ * hint, plus the §9.4 details line — the members the paragraph shows. */
+const runNoteLine = computed(() => {
+  if (run.value === null) return ''
+  const parts: string[] = []
+  if (runCode.value !== null) {
+    parts.push(runCode.value, t(errorActionKey(runCode.value, '')))
+  }
+  if (run.value.details !== null) parts.push(run.value.details)
+  return parts.join(' ')
+})
+
+/** The four counter chips' full texts (the label and the count — the
+ * run's counted cells, MAIN-024). */
+const countLines = computed(() => {
+  const counts = run.value?.counts
+  return {
+    written: `${t('sync.countWritten')} ${counts?.written ?? 0}`,
+    unchanged: `${t('sync.countUnchanged')} ${counts?.unchanged ?? 0}`,
+    skipped: `${t('sync.countSkipped')} ${counts?.skipped ?? 0}`,
+    failed: `${t('sync.countFailed')} ${counts?.failed ?? 0}`,
+  }
+})
+
 /** The close event's raw result mapped onto the typed union. */
 const onClose = (raw: string): void => props.dialog.hide(toResult<SyncSummaryResult>(raw))
 </script>
@@ -179,46 +217,59 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<SyncSummaryRes
 
       <!-- The last attempt: outcome badge + counters + the table. -->
       <div v-if="run !== null" class="ss-result">
+        <!-- The subtitle's parity pair (D-492, T-571): the
+             visually-hidden span carries the composed line, the badge
+             chip and the note span are its aria-hidden twins. -->
         <p class="modal-text ss-subtitle">
-          <span class="chip ss-run-badge" :class="outcomeClass[run.verdict]">
+          <span class="visually-hidden">{{ subtitleLine }}</span>
+          <span class="chip ss-run-badge" :class="outcomeClass[run.verdict]" aria-hidden="true">
             {{ t(outcomeKey[run.verdict]) }}
           </span>
-          <span>{{ t(outcomeNoteKey[run.verdict]) }}</span>
+          <span aria-hidden="true">{{ t(outcomeNoteKey[run.verdict]) }}</span>
         </p>
         <!-- The run-level §10 code + what-to-do hint (UI-011) and the
              §9.4 details line: the cold-start read's own members
-             (round-1 P2-3). -->
+             (round-1 P2-3). The line's parity pair binds the composed
+             runNoteLine; the visible spans are aria-hidden twins. -->
         <p v-if="runCode !== null || run.details !== null" class="modal-text ss-run-note">
-          <span v-if="runCode !== null" class="ss-code-row">
+          <span class="visually-hidden">{{ runNoteLine }}</span>
+          <span v-if="runCode !== null" class="ss-code-row" aria-hidden="true">
             <span class="chip ss-code">{{ runCode }}</span>
             <span class="ss-hint">{{ t(errorActionKey(runCode, '')) }}</span>
           </span>
-          <span v-if="run.details !== null" class="ss-details">{{ run.details }}</span>
+          <span v-if="run.details !== null" class="ss-details" aria-hidden="true">{{
+            run.details
+          }}</span>
         </p>
         <!-- The no-write reassurance (T-204, BKP-005/S10, D-363): the
              cold row cannot carry the full BKP-005 envelope (the
              backend's class-only discipline), but the code alone
              guarantees nothing was written — stated, not implied. -->
         <p v-if="noChangesKey !== null" class="modal-text ss-no-changes">
-          {{ t(noChangesKey) }}
+          <span class="visually-hidden">{{ t(noChangesKey) }}</span>
+          <span aria-hidden="true">{{ t(noChangesKey) }}</span>
         </p>
 
         <div class="ss-counters" role="group" :aria-label="t('sync.countersLabel')">
           <span class="chip ss-count ss-count--written">
-            {{ t('sync.countWritten') }}
-            <strong>{{ run.counts.written }}</strong>
+            <span class="visually-hidden">{{ countLines.written }}</span>
+            <span aria-hidden="true">{{ t('sync.countWritten') }}</span>
+            <strong aria-hidden="true">{{ run.counts.written }}</strong>
           </span>
           <span class="chip ss-count ss-count--unchanged">
-            {{ t('sync.countUnchanged') }}
-            <strong>{{ run.counts.unchanged }}</strong>
+            <span class="visually-hidden">{{ countLines.unchanged }}</span>
+            <span aria-hidden="true">{{ t('sync.countUnchanged') }}</span>
+            <strong aria-hidden="true">{{ run.counts.unchanged }}</strong>
           </span>
           <span class="chip ss-count ss-count--skipped">
-            {{ t('sync.countSkipped') }}
-            <strong>{{ run.counts.skipped }}</strong>
+            <span class="visually-hidden">{{ countLines.skipped }}</span>
+            <span aria-hidden="true">{{ t('sync.countSkipped') }}</span>
+            <strong aria-hidden="true">{{ run.counts.skipped }}</strong>
           </span>
           <span class="chip ss-count ss-count--failed">
-            {{ t('sync.countFailed') }}
-            <strong>{{ run.counts.failed }}</strong>
+            <span class="visually-hidden">{{ countLines.failed }}</span>
+            <span aria-hidden="true">{{ t('sync.countFailed') }}</span>
+            <strong aria-hidden="true">{{ run.counts.failed }}</strong>
           </span>
         </div>
 
@@ -226,7 +277,10 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<SyncSummaryRes
       </div>
 
       <!-- The honest pre-first-run arm (reading 9). -->
-      <p v-else-if="showEmpty" class="modal-text hist-empty">{{ t('sync.summaryEmpty') }}</p>
+      <p v-else-if="showEmpty" class="modal-text hist-empty">
+        <span class="visually-hidden">{{ t('sync.summaryEmpty') }}</span>
+        <span aria-hidden="true">{{ t('sync.summaryEmpty') }}</span>
+      </p>
 
       <div class="modal-actions">
         <button value="close" class="btn btn-ghost">{{ t('sync.close') }}</button>

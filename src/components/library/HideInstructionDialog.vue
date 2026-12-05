@@ -35,7 +35,15 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<HideInstructio
   <BaseModal :open="props.dialog.open" :labelled-by="titleId" @close="onClose">
     <form method="dialog">
       <h2 :id="titleId">{{ t('library.hide.title') }}</h2>
-      <p class="modal-text">{{ t('library.hide.text') }}</p>
+      <p class="modal-text">
+        <!-- The message's parity pair (D-492, the `<time>`-fact
+             shape; T-571): bare block text exposes empty nodes on the
+             WebKitGTK bridge (D-485 fact 3) — the visually-hidden
+             span carries the full text, the visible twin is
+             aria-hidden so a healthy engine reads it once. -->
+        <span class="visually-hidden">{{ t('library.hide.text') }}</span>
+        <span aria-hidden="true">{{ t('library.hide.text') }}</span>
+      </p>
       <div class="modal-actions">
         <button value="cancel" class="btn btn-ghost">{{ t('library.hide.cancel') }}</button>
         <button value="hide" class="btn btn-primary">{{ t('library.hide.hide') }}</button>

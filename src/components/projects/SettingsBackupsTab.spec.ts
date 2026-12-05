@@ -16,7 +16,7 @@
 // TZ through the runtime env and restore the host's value — Node
 // re-reads process.env.TZ per Date operation on POSIX.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import SettingsBackupsTab from './SettingsBackupsTab.vue'
 import { i18n } from '../../i18n'
 import { ipc } from '../../ipc'
@@ -92,7 +92,15 @@ async function settleUntil(predicate: () => boolean): Promise<void> {
 }
 
 const bodyCells = (wrapper: VueWrapper): string[][] =>
-  wrapper.findAll('tbody tr').map((tr) => tr.findAll('td').map((td) => td.text()))
+  wrapper.findAll('tbody tr').map((tr) =>
+    tr.findAll('td').map((td) => {
+      // The text cells read through their parity name spans
+      // (D-492/T-571) — WITHOUT a td.text() fallback: a stripped span
+      // must redden here, not silently fall back (review r1 P2-3).
+      // The save cell holds the button only and has no span.
+      return td.classes().includes('ps-backup-save') ? td.text() : td.get('.visually-hidden').text()
+    }),
+  )
 
 // The host's zone, captured before the file's pin overwrites it (the
 // restore must give back what the host had). The app's tsconfig
@@ -132,8 +140,10 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
 
     // The header: the four BKP-004 columns + the visually-hidden save
-    // action label.
-    const headers = wrapper.findAll('thead th').map((th) => th.text())
+    // action label. Each header reads through its parity name span
+    // (D-492/T-571); the save header's span was already its only
+    // content.
+    const headers = wrapper.findAll('thead th').map((th) => th.get('.visually-hidden').text())
     expect(headers).toEqual([
       'Date and time',
       'File',
@@ -200,6 +210,15 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     expect(wrapper.find('.ps-backups-loading').isVisible()).toBe(true)
     expect(wrapper.find('.ps-backups-empty').isVisible()).toBe(false)
     expect(wrapper.findAll('tbody tr')).toHaveLength(0)
+    // The loading line's parity pair (D-492/T-571; review r1 P2-1):
+    // the live region's text rides the visually-hidden name span, the
+    // visible twin is aria-hidden.
+    expect(wrapper.get('.ps-backups-loading .visually-hidden').text()).toBe(
+      'Loading the backup list…',
+    )
+    expect(wrapper.get('.ps-backups-loading span[aria-hidden="true"]').text()).toBe(
+      'Loading the backup list…',
+    )
     releaseFetch?.()
     await settleUntil(() => wrapper.find('.ps-backups-loading').isVisible() === false)
     expect(wrapper.findAll('tbody tr')).toHaveLength(4)
@@ -215,7 +234,11 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     await settleUntil(() => wrapper.find('.ps-backups-empty').isVisible())
     expect(wrapper.find('.ps-backups-loading').isVisible()).toBe(false)
     expect(wrapper.findAll('tbody tr')).toHaveLength(0)
-    expect(wrapper.find('.ps-backups-empty').text()).toBe(
+    expect(wrapper.get('.ps-backups-empty .visually-hidden').text()).toBe(
+      'No backup copies yet — they appear here after syncs.',
+    )
+    // The twin too (review r1 P2-4): un-hiding it reds here.
+    expect(wrapper.get('.ps-backups-empty span[aria-hidden="true"]').text()).toBe(
       'No backup copies yet — they appear here after syncs.',
     )
   })
@@ -270,7 +293,11 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
 
     const notice = wrapper.find('.ps-backups-truncated')
     expect(notice.isVisible()).toBe(true)
-    expect(notice.text()).toBe('Showing the newest 50 of 51 copies.')
+    // The notice reads through its parity name span (D-492/T-571).
+    expect(notice.get('.visually-hidden').text()).toBe('Showing the newest 50 of 51 copies.')
+    expect(notice.get('span[aria-hidden="true"]').text()).toBe(
+      'Showing the newest 50 of 51 copies.',
+    )
     // The same truncation fact now carries the pager (T-458, the
     // D-376 adoption): the button stands under the notice, enabled.
     const more = wrapper.find('.ps-backups-more')
@@ -407,7 +434,15 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
 
     await wrapper.find('tbody button').trigger('click')
     await settleUntil(() => wrapper.find('.ps-backups-saved').text() !== '')
-    expect(wrapper.find('.ps-backups-saved').text()).toBe(`Backup saved to ${expected}`)
+    // The confirmation reads through its parity name span (the
+    // wrapper's textContent carries the pair twice — D-492/T-571).
+    expect(wrapper.get('.ps-backups-saved .visually-hidden').text()).toBe(
+      `Backup saved to ${expected}`,
+    )
+    // The twin too (review r1 P2-4).
+    expect(wrapper.get('.ps-backups-saved span[aria-hidden="true"]').text()).toBe(
+      `Backup saved to ${expected}`,
+    )
     expect(wrapper.find('.app-error').exists()).toBe(false)
   })
 
@@ -564,7 +599,7 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
 
     const notice = wrapper.find('.ps-backups-truncated')
-    expect(notice.text()).toBe('Showing the newest 50 of 110 copies.')
+    expect(notice.get('.visually-hidden').text()).toBe('Showing the newest 50 of 110 copies.')
     await wrapper.find('.ps-backups-more').trigger('click')
     await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
 
@@ -587,7 +622,7 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     // The notice is the announcement: the shown half moved (the
     // polite live region's text), the total half stays.
     const updated = wrapper.find('.ps-backups-truncated')
-    expect(updated.text()).toBe('Showing the newest 100 of 110 copies.')
+    expect(updated.get('.visually-hidden').text()).toBe('Showing the newest 100 of 110 copies.')
     // More remains: the button stands, enabled again.
     expect(wrapper.find('.ps-backups-more').exists()).toBe(true)
     expect(wrapper.find('.ps-backups-more').attributes('disabled')).toBeUndefined()
@@ -620,14 +655,20 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     await settleUntil(() => wrapper.findAll('tbody tr').length === 50)
     await wrapper.find('.ps-backups-more').trigger('click')
     await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
-    expect(wrapper.find('.ps-backups-truncated').text()).toBe(
+    expect(wrapper.find('.ps-backups-truncated').get('.visually-hidden').text()).toBe(
       'Showing the newest 100 of 110 copies.',
     )
     expect(wrapper.find('.ps-backups-more').exists()).toBe(true)
     await wrapper.find('.ps-backups-more').trigger('click')
     await settleUntil(() => wrapper.findAll('tbody tr').length === 110)
     expect(wrapper.find('.ps-backups-more').exists()).toBe(false)
-    expect(wrapper.find('.ps-backups-truncated').text()).toBe('All 110 copies shown.')
+    expect(wrapper.find('.ps-backups-truncated').get('.visually-hidden').text()).toBe(
+      'All 110 copies shown.',
+    )
+    // The twin too (review r1 P2-4).
+    expect(wrapper.find('.ps-backups-truncated').get('span[aria-hidden="true"]').text()).toBe(
+      'All 110 copies shown.',
+    )
     // The full history is served, in the wire's order, to the last
     // seeded row.
     const runs = runCells(wrapper)
@@ -661,7 +702,7 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     // reading 4's posture: the refusal never stales the view here —
     // the counts are the last good install's).
     expect(wrapper.findAll('tbody tr')).toHaveLength(50)
-    expect(wrapper.find('.ps-backups-truncated').text()).toBe(
+    expect(wrapper.find('.ps-backups-truncated').get('.visually-hidden').text()).toBe(
       'Showing the newest 50 of 110 copies.',
     )
     expect(wrapper.find('.ps-backups-more').exists()).toBe(true)
@@ -672,7 +713,7 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     await wrapper.find('.ps-backups-more').trigger('click')
     await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
     expect(wrapper.find('.app-error').exists()).toBe(false)
-    expect(wrapper.find('.ps-backups-truncated').text()).toBe(
+    expect(wrapper.find('.ps-backups-truncated').get('.visually-hidden').text()).toBe(
       'Showing the newest 100 of 110 copies.',
     )
   })
@@ -701,7 +742,7 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     // The retry stands and succeeds.
     await wrapper.find('.ps-backups-more').trigger('click')
     await settleUntil(() => wrapper.findAll('tbody tr').length === 100)
-    expect(wrapper.find('.ps-backups-truncated').text()).toBe(
+    expect(wrapper.find('.ps-backups-truncated').get('.visually-hidden').text()).toBe(
       'Showing the newest 100 of 110 copies.',
     )
   })
@@ -778,4 +819,63 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
   // the D-376 form verbatim (one counter, `supersede` clearing both
   // flags, gen-guarded installs) and the mount-on-demand posture is
   // the spec's own: a reopen creates fresh refs and a fresh counter.
+})
+
+describe('SettingsBackupsTab parity pairs (D-492, T-571)', () => {
+  /** The block's AT-read string, guarded against a doubly-hidden name
+   * span (the D-492 r1 P2-2 lesson; review r1 P3-1). */
+  const atName = (block: DOMWrapper<Element> | Omit<DOMWrapper<Element>, 'exists'>): string => {
+    const span = block.get('.visually-hidden')
+    expect(span.attributes('aria-hidden')).toBeUndefined()
+    return span.text()
+  }
+
+  it('the headers, the cells, the loading line and the standing hint name themselves through the pairs', async () => {
+    // The walk's convicted th/td class (D-485 fact 3): bare table
+    // text exposes empty on the WebKitGTK bridge. Each header and
+    // text cell names itself through the visually-hidden span; the
+    // visible twins are aria-hidden. The save header keeps its
+    // pre-existing hidden label and carries NO twin (BKP-012's
+    // action column has no visible text to double). The interactive
+    // save button stays unwrapped — it names itself through its
+    // aria-label.
+    const project = firstActiveRow()
+    const wrapper = mountTab(project.id)
+    await settleUntil(() => wrapper.findAll('tbody tr').length === 4)
+
+    const headers = wrapper.findAll('thead th')
+    expect(headers.map((th) => th.get('.visually-hidden').text())).toEqual([
+      'Date and time',
+      'File',
+      'Size',
+      'Sync run',
+      'Save backup to a file',
+    ])
+    for (const index of [0, 1, 2, 3]) {
+      expect(headers[index]!.get('span[aria-hidden="true"]').text()).toBe(atName(headers[index]!))
+    }
+    // The save header has no visible twin (its label is the only
+    // content, already visually-hidden).
+    expect(headers[4]!.findAll('span[aria-hidden="true"]')).toHaveLength(0)
+
+    const row = wrapper.get('tbody tr')
+    const cells = row.findAll('td')
+    expect(atName(cells[0]!)).toBe(cells[0]!.get('span[aria-hidden="true"]').text())
+    expect(atName(cells[1]!)).toBe(cells[1]!.get('span[aria-hidden="true"]').text())
+    // The Size cell's falsifiable pin too (review r1 P2-3).
+    expect(atName(cells[2]!)).toBe(cells[2]!.get('span[aria-hidden="true"]').text())
+    expect(cells[3]!.get('span[aria-hidden="true"]').text()).toBe(`${project.id}-run-3`)
+    expect(atName(cells[3]!)).toBe(`${project.id}-run-3`)
+    // The save cell's button stays interactive (never wrapped).
+    expect(cells[4]!.get('button').attributes('aria-hidden')).toBeUndefined()
+
+    // The standing hint (the tab's last word) names itself too.
+    const hint = wrapper.get('p.ps-hint:last-of-type')
+    expect(atName(hint)).toBe(
+      'Up to 10 backups are kept per file by default; restoring from a backup is a later stage.',
+    )
+    expect(hint.get('span[aria-hidden="true"]').text()).toBe(
+      'Up to 10 backups are kept per file by default; restoring from a backup is a later stage.',
+    )
+  })
 })
