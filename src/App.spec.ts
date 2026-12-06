@@ -1086,7 +1086,7 @@ describe('App — the Help window opens from F1 and the toolbar (T-214)', () => 
     attached.push(shell)
     const help = shell
       .findAll('header.toolbar button')
-      .find((button) => button.attributes('aria-label') === 'Help')
+      .find((button) => button.attributes('aria-label') === 'Help (?)')
     expect(help, 'the toolbar Help button must exist').toBeDefined()
     await help!.trigger('click')
     await openAndSettled(shell)

@@ -6,6 +6,16 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:1420',
   },
+  // One worker at a time (T-222): the scroll-performance spec measures
+  // LIVE frames per second, and a concurrent worker's browser steals
+  // the same CPU — measured on the dev machine, the spec sat at the
+  // floor and dipped under it (48.8 fps) exactly when the suite grew
+  // past ~70 concurrent scans, while isolated runs held 52–60 fps with
+  // the same code. Serializing removes the contention noise from the
+  // measurement (no assertion is weakened); the suite's wall time
+  // grows by a couple of minutes and CI's single e2e job is unchanged
+  // in shape.
+  workers: 1,
   // Three worlds, three servers (CI 46822674092, D-413): the smoke specs
   // ride set S's facts, the matrix-grid geometry spec rides set
   // M's — since T-444/D-403 the grid's rows are the SERVED tree, and

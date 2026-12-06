@@ -82780,6 +82780,222 @@ findings processed:
   the battery covers both refusal paths plus the repo's own two-line
   comment shape.
 
+### D-515 — T-222: the automated WCAG 2.1 AA gate lands — @axe-core/playwright sweeps the main window, matrix, editor, sync panel and dialogs (light and dark), NFR-019's 24px clause rides a separate target-size sweep, and the scan's findings fixed the tinted chips below AA (three strong inks), the matrix select under the tap-target floor, a grid TDZ bug and the dev showcases' bare cell roles — 2026-12-06
+
+**Card:** T-222 — "[Фронтенд] Проверить доступность основных сценариев"
+(the card names axe and mandates the WCAG 2.1 AA target, which is the
+owner ruling authorizing the devDependency per project rule 9:
+`@axe-core/playwright@^4.14.1`, bundling axe-core 4.14.1).
+
+**Problem:** NFR-019/020/022, UI-021 and §12.4 set WCAG 2.1 AA as the
+target for the main scenarios, with three explicitly checkable
+clauses — the matrix's grid roles, text contrast ≥ 4.5:1, tap targets
+≥ 24 px — and nothing in the repo measured any of them against the
+running app (the unit suite pins the token palette and the ARIA
+structure, not the rendered truth).
+
+**Decision (the readings, all direct from the card and spec):**
+
+1. **Scope = the spec's own rule set.** The sweeps run the
+   `wcag2a`/`wcag2aa`/`wcag21a`/`wcag21aa` tags — exactly WCAG 2.1
+   AA, the acceptance criterion — and NOT the wider `best-practice`
+   tag (not part of the criterion; adopting it is a separate owner
+   question). NFR-019's 24 px clause lives outside that tag set: axe's
+   `target-size` rule is `enabled: false` by default (verified in the
+   shipped axe-core 4.14.1 source, `axe.js`: `id: 'target-size' …
+enabled: false, tags: ['cat.sensory-and-visual-cues', 'wcag22aa',
+'wcag258'], minSize 24, with `target-offset` as the spacing
+   alternative), so it runs as a dedicated second sweep. Every sweep
+   runs in BOTH themes (UI-021 pins contrast per theme; emulateMedia
+   drives the real theme bridge).
+2. **Surfaces = the card's list.** The shell at rest, its matrix grid,
+   the editor dialog opened through the toolbar's own button
+   (`e2e/a11y-main.spec.ts`), and 22 gallery screens — the matrix
+   state boards (§11.2's eight cell states, the five column
+   statuses), the empty states, the floating layers, the bulk
+   dialogs, the editor's three states, the library dialogs, the sync
+   dialogs and the shared confirm renderer — each in light, dark and
+   target-size sweeps (`e2e/a11y-screens.spec.ts`). The projects
+   family's dialogs (scan/settings/archive/…) are NOT in the card's
+   surface list and stay out of the sweep; extending it is follow-up
+   material.
+3. **Dev chrome is excluded, dev surfaces are scanned.** The gallery
+   launcher is removed before every scan (the smoke spec's pattern);
+   the screen surfaces themselves — including the DEV-only showcase
+   boards — ARE scanned, because they are where the eight §11.2 cell
+   states exist side by side.
+4. **The manual screen-reader half goes to the checklist, not a
+   pseudo-test** (rule 11): `docs/manual-smoke.md` item 18 carries the
+   concrete passes (window, matrix, editor, sync, a confirmation
+   dialog) with the §11.2 labels as the pass criteria and the D-485
+   WebKitGTK defect classes as the Linux attribution context.
+
+**Findings fixed (all found by the sweeps, all falsifiably pinned —
+each fix verified by mutation: break the code, the sweep reddens):**
+
+- **The tinted status chips sat below AA on their own tints** (light
+  theme): `--danger` #d52222 on its 10% tint = 4.39:1, `--warning`
+  #af5109 on its 12% tint = 4.43:1, and the `.hist-op--revert`
+  focus-ring chip = 4.49:1 by the same arithmetic (the axe scan caught
+  the sync summary and history surfaces; the rest is the same idiom).
+  Fix: three new TEXT inks — `--warning-strong` #a34708,
+  `--danger-strong` #aa1a1a, `--focus-ring-strong` #1f4ed2 (light) —
+  equal to the dark base tokens in dark (dark already cleared, so the
+  dark rendering is unchanged); the chips' backgrounds and borders
+  stay on the base tokens. The values avoid the project palette's
+  byte-values (the first-cut #b91c1c/#1d4ed8 collided with
+  `--proj-red`/`--proj-blue` — the palette-independence guard
+  reddened; D-29's rule holds). Added per theme.css's own protocol:
+  all three blocks, @theme inline mappings, inventory + pair pins in
+  theme.spec.ts, plus a tint mirror (the AppErrorAlert mirror's
+  shape, T-483) that reads each chip rule's declared ink and tint
+  percentage from the shipped stylesheets and recomputes the WCAG
+  ratio. Swapped into the thirteen chip rules: sync-summary (badges,
+  counters, per-row statuses), history ops, activity results, scan
+  reasons.
+- **The matrix cell's variant select defeated the 24 px floor:**
+  `.variant-select` carried `min-block-size: 18px`, whose class
+  specificity overrides main.css's global NFR-022 floor on `select`
+  — the axe target-size sweep flagged exactly this one target. Fix:
+  the override is deleted (the global floor governs; the select still
+  centers inside MAIN-010's 28 px row).
+- **A real TDZ bug the empty world exposed:** `MatrixGrid`'s
+  `watch(emptyKind, …)` evaluates the getter during setup, and the
+  search arm reads `visibleInstructionCount`, which was declared ~300
+  lines below — a mid-search mount threw a TDZ ReferenceError
+  ("Cannot access 'visibleInstructionCount' before initialization";
+  the matrix-empty showcase mounts such a world, and the shell only
+  ever survived because `searching` is false at rest and the `&&`
+  short-circuits). Fix: the computed is hoisted above `emptyKind`
+  with the reason in a comment.
+- **The dev showcases' bare cell roles:** the matrix-cells and
+  matrix-headers boards rendered `role=gridcell`/`role=columnheader`
+  elements outside a `role=row` inside a `role=grid` (axe's
+  aria-required-parent, critical). Fix: the boards restate the
+  production grid's row structure (grid → row → the real cells; the
+  cell-state board's labels are `role=rowheader`).
+- **The Help button's label-in-name mismatch** (axe incomplete —
+  2.5.3's shape, not a hard violation, fixed anyway): the visible "?"
+  was not contained in the accessible name. Fix: `helpLabel` is
+  "Help (?)" (both words speak); the two unit pins that keyed the old
+  name follow the behavior change.
+
+**Also in this change:** `playwright.config.ts` pins `workers: 1` —
+the scroll-performance spec measures live fps and, once the suite
+grew past ~70 concurrent scans, its parallel-worker siblings stole
+enough CPU to dip it under the §12.2 floor on this dev machine
+(48.8 fps under full parallelism vs 52–60.6 isolated, same code;
+isolated-isolated: base 60.6, this change 59.7 — the code change
+costs nothing measurable). Serializing removes the contention noise
+from the measurement; no assertion is weakened.
+
+**Verification:** all five checks green at the final state — lint,
+format:check, typecheck, vitest (2999), the full Playwright suite
+(79 tests: 8 pre-existing + 71 a11y sweeps, the scroll-perf spec
+60.5 fps). The a11y sweeps verified by mutation: the 18 px select
+override reddens the target-size sweeps (main + the grid-mounting
+screens); removing the showcase's `role="row"` reddens the
+matrix-cells sweeps (aria-required-children); reverting a chip's ink
+reddens the sync-summary color-contrast sweep AND the theme.spec
+tint mirror; reverting the changed cell's suffix ink to the base
+muted token reddens the tinted-states mirror (all six tint arms).
+(The Help-button item's guard is the unit relation pin below, not
+one of these mutations.)
+
+#### Round 1 (opencode-go/deepseek-v4.1-flash, APPROVE WITH FIXES) — the fixes
+
+- **P1-1, the changed cell's suffix below AA on the changed tint** (a
+  real finding axe could not see: the §11.2 suffix rides --ink-muted
+  on the --cell-changed tint = 3.63:1 in light; the sweeps missed it
+  for three verified reasons — no runnable sweep renders the state at
+  rest, the cell-state board never matched the production selector
+  and so painted the state WITHOUT its tint (4.54:1, a pair
+  production never shows), and axe parked the node in `incomplete`).
+  Fix: a fourth strong ink, `--ink-muted-strong` (#4a5a72 light, the
+  dark base in dark — 4.98:1 on the changed tint, 5.74–5.94 on the
+  row-selected/row-drop tints, 6.23+ on the pinned surfaces), swapped
+  into the suffix; the board restates the production changed tint so
+  it scans the real pair; the same class on the selected/drag rows
+  (the reviewer's arithmetic: --ink-muted on --row-selected 4.33 and
+  --row-drop 4.19) lifted by one tinted-row rule (.caret/.fact-date/
+  .chip/.proj-chip/.name-empty under row-selected/drop-target); the
+  pair pinned by a new theme.spec mirror reading the base.css tint
+  literals (the tints stay decorative values, outside the token
+  system, per theme.css's doctrine) and the rules' declared inks.
+- **P2-1, the `incomplete` bucket is now triaged by an allowlist**
+  (e2e/a11y.ts): every axe-undecidable node must match a documented
+  entry (rule + target + the reason a human decision went the way it
+  did) — anything new fails the run. The triage surfaced three
+  genuine ARIA defects axe had parked there, all fixed:
+  `aria-prohibited-attr` on the column menu's div (aria-label with no
+  role → role="group", the house idiom) and on the editor's variant
+  list (same fix); the production empty state's rowless rowgroup is
+  the allowlisted UI-012 design fact. Also allowlisted with reasons:
+  the changed-suffix/row-label background-attribution incompletes
+  (the pairs are pinned by the theme.spec mirrors instead), the
+  target-size spacing-arm incompletes on the virtualized cells and
+  the cell's "+" icon (the >= 24px literal is met — the rule itself
+  passes the real select/checkbox since the fix; the class predates
+  it: the base code produced the same incompletes plus the 18px
+  select), and the Help button's label-in-name item (axe reports a
+  one-character visible label as permanently undecidable; the
+  relation is unit-pinned instead, see P2-2).
+- **P2-2, the Help change is now guarded by a falsifiable unit
+  assertion** (AppToolbar.spec.ts): the accessible name must CONTAIN
+  the visible label — the 2.5.3 contract, red on the pre-T-222
+  shape. The mutation claim above is scoped to the three mutations
+  actually run; this item's guard is the unit pin.
+- **P2-3 + P3-3, the screen gate is the scan subject, not the frame**:
+  every screen names the content whose visibility proves it mounted
+  (the store-driven dialogs their data rows — sync summary's run
+  badge, unsynced changes' table rows, history's ops; the boards
+  their cells; the per-project custom editor its field label — the
+  MAIN-007 shape has no variant list), and uncaught page errors fail
+  the sweep (a thrown showcase staging cannot green-scan an empty
+  wrapper). The duplicated helpers moved to e2e/a11y.ts; the `kind`
+  metadata labels the gate's shape in the failure message (the gate
+  itself is the explicit per-screen `content` selector).
+- **P3-1, the main-window modal test retitled** to the
+  create-instruction dialog (what the toolbar button opens — LIB-002;
+  the editor's own states are the gallery screens) and the header
+  comment corrected (the geometry-only target-size sweep is light by
+  design; the editor's dark contrast rides the screens).
+- **P3-2, the manual checklist's two false expectations corrected**:
+  the screen-reader walk names the real accessible names ("Search by
+  instruction name", "Project filter") and routes the editor arm
+  through the instruction row's edit command ("Edit instruction:
+  <name>") — the create dialog has no variant list.
+- **P3-4's note recorded here**: NFR-019's 24 px clause is enforced
+  literally; the 2.5.8 spacing alternative axe also encodes stays
+  undecidable on the virtualized cells and the cell's "+" icon and is
+  allowlisted with that reason — a decision, not an oversight.
+
+#### Round 2 (opencode-go/hy4-flash, APPROVE WITH FIXES) — the fixes
+
+- **P2-1, the create dialog's dark arm**: the modal-open sweep on the
+  main surface was light-only, and its header cited the gallery
+  editor states as the dark coverage — but the CREATE dialog is not
+  one of them (it renders unique `.ps-*` field markup no other screen
+  covers). Fixed: the same open dialog now sweeps dark right after
+  the light pass, and the header states the real scope.
+- **P2-2, the allowlist match sets are now pinned to the chains the
+  green run actually produces**: the matching gained an `exact` arm
+  (axe reports the minimal unique selector, so the showcase titles'
+  chain is the bare "h2" — matched exactly, not by a substring that
+  would excuse any future bare-h2 incomplete), the empty state's
+  entry matches the grid BODY's chain fragment
+  (`.grid-body[role="rowgroup"]` — a rowless rowgroup anywhere else
+  fails), and the target-size entry names the production cell's chain
+  shape (`.c-cell[aria-colindex`) instead of any gridcell. Verified
+  by re-running: the swept screens stay green with the narrowed
+  sets.
+- **P3-1, the mutation record now names the fourth mutation** (the
+  changed-suffix ink revert → the tinted-states mirror reddens, six
+  arms) — run and recorded.
+- **P3-2, the record's `kind` claim corrected**: the metadata labels
+  the gate in the failure message; the gate itself is the explicit
+  per-screen `content` selector.
+
 ### D-516 — T-236: one release-gate checklist; manual-smoke stays the executable home — 2026-12-06
 
 **Problem.** Spec §15.5 conditions a release on a manual scenario

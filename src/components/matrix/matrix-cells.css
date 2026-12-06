@@ -90,7 +90,11 @@ input[type='checkbox']:disabled {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: 0 3px;
-  min-block-size: 18px;
+  /* No min-block-size override: main.css's NFR-022 floor (24px on every
+     select) governs, and the taller select still centers inside the
+     28px row (MAIN-010's floor). The old 18px override DEFEATED that
+     floor and failed the axe target-size scan (T-222, NFR-019's 24px
+     tap-target clause). */
   max-inline-size: 64px;
   cursor: pointer;
 }
@@ -110,13 +114,16 @@ input[type='checkbox']:disabled {
   border-style: dashed;
 }
 
-/* Changed cell's visible "(changed)" suffix (§11.2): the muted-text
-   idiom of .chip/.hidden-chip — color is not the only signal */
+/* Changed cell's visible "(changed)" suffix (§11.2): the shape idiom of
+   .chip/.hidden-chip — color is not the only signal. The ink is the
+   strong muted ink, NOT the base --ink-muted: the suffix sits on the
+   cell's changed tint (--cell-changed), where the base ink fails AA
+   (3.63:1 in light, T-222's round-1 review; the tint mirror pins it). */
 .cell-changed-mark {
   flex: none;
   font-size: 10px;
   line-height: 1;
-  color: var(--ink-muted);
+  color: var(--ink-muted-strong);
   margin-inline-start: 2px;
 }
 

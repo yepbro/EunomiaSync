@@ -99,9 +99,14 @@ const states: readonly {
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.cellStates') }}</h2>
-    <div class="cell-states-grid">
-      <div v-for="state in states" :key="state.labelKey" class="cell-states-row">
-        <span class="showcase-label">{{ t(state.labelKey) }}</span>
+    <!-- The ARIA grid wrapper (T-222): the cells carry role=gridcell,
+         and a gridcell must sit inside a row inside a grid (axe's
+         aria-required-parent) — the demo table restates the production
+         grid's row structure so the cells' real roles hold here too.
+         The label is the row's header. -->
+    <div class="cell-states-grid" role="grid" :aria-label="t('dev.showcase.cellStates')">
+      <div v-for="state in states" :key="state.labelKey" class="cell-states-row" role="row">
+        <span class="showcase-label" role="rowheader">{{ t(state.labelKey) }}</span>
         <MatrixCell :row="state.row" :project="state.project" :assignment="state.assignment" />
       </div>
     </div>
@@ -159,5 +164,15 @@ const states: readonly {
   align-items: center;
   text-align: start;
   padding: 3px 10px;
+}
+
+/* The changed state's production tint (matrix-states.css's
+   `.grid-body .matrix-row .c-cell.cell-changed`): the board's rows are
+   not .grid-body/.matrix-row, so the production selector never fires
+   here and the changed cell rendered on the bare page background — a
+   pair production never shows (round-1 P1-1). Restated so the board
+   scans the REAL pair: the suffix's strong ink on the changed tint. */
+.cell-states-row > .c-cell.cell-changed {
+  background-color: var(--cell-changed);
 }
 </style>

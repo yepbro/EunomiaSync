@@ -423,3 +423,26 @@ describe('AppToolbar: the Settings button (T-435)', () => {
     expect(wrapper.emitted('open-settings')![0]).toEqual([])
   })
 })
+
+// The Help button's label-in-name relation (T-222 round-1 P2-2, WCAG
+// 2.5.3): the visible label is a single character ("?"), which axe
+// reports as permanently UNDECIDABLE (the e2e allowlist entry names
+// this exact limitation) — so the relation is pinned HERE instead:
+// the accessible name must CONTAIN the visible text, the 2.5.3
+// contract, so a speech-input user can say either word. Falsifiable:
+// an aria-label that drops the "?" (the pre-T-222 shape) reddens.
+describe('AppToolbar: the Help button labels in its name (T-222, WCAG 2.5.3)', () => {
+  it('the accessible name contains the visible label', () => {
+    const wrapper = mountToolbar([project('alpha')])
+    const help = wrapper
+      .findAll('button')
+      .find((button) => button.attributes('aria-label')?.includes('Help'))
+    expect(help, 'the toolbar Help button must exist').toBeDefined()
+    const visible = help!.text().trim()
+    expect(visible, 'the button shows a visible label').not.toBe('')
+    expect(
+      help!.attributes('aria-label'),
+      `the accessible name must contain the visible label "${visible}"`,
+    ).toContain(visible)
+  })
+})

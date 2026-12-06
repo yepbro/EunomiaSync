@@ -367,7 +367,7 @@ describe('the toolbar Help entry (UI-001, T-214)', () => {
     mounted.push(wrapper)
     const help = wrapper
       .findAll('header.toolbar button')
-      .find((button) => button.attributes('aria-label') === 'Help')
+      .find((button) => button.attributes('aria-label') === 'Help (?)')
     expect(help, 'the toolbar Help button must exist').toBeDefined()
     await help!.trigger('click')
     expect(wrapper.emitted('open-help')).toHaveLength(1)

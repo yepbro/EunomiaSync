@@ -998,6 +998,17 @@ watch(
  * grid renders rows.
  */
 type EmptyKind = 'projects' | 'instructions' | 'search'
+
+/** The instruction rows among the visible ones (the search state's count).
+ *  Declared BEFORE `emptyKind`: the `watch(emptyKind, …)` below evaluates
+ *  the getter during setup, and the search arm reads this computed — a
+ *  declaration below the watch threw a TDZ ReferenceError in any world
+ *  that mounts mid-search with rows (the matrix-empty showcase; T-222's
+ *  a11y-screens run surfaced it). */
+const visibleInstructionCount = computed(
+  () => visibleRows.value.filter((row) => row.kind === 'instruction').length,
+)
+
 const emptyKind = computed<EmptyKind | null>(() => {
   if (props.projects.length === 0) return 'projects'
   if (!hasInstructions.value) return 'instructions'
@@ -1310,11 +1321,6 @@ const addSectionAsk = useDialog<HeadingPayload, HeadingResult>()
 function onAddSectionClick(): void {
   addSectionAsk.show({ mode: 'add', level: 2, parentId: null })
 }
-
-/** The instruction rows among the visible ones (the search state's count). */
-const visibleInstructionCount = computed(
-  () => visibleRows.value.filter((row) => row.kind === 'instruction').length,
-)
 
 /**
  * The persistent live region's text: the active state's message,

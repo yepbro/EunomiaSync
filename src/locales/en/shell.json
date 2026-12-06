@@ -28,7 +28,7 @@
       "newInstructionTitle": "New instruction (Ctrl+N)",
       "help": "?",
       "helpTitle": "Help (F1)",
-      "helpLabel": "Help"
+      "helpLabel": "Help (?)"
     },
     "matrix": {
       "regionLabel": "Assignment matrix",

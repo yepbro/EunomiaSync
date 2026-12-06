@@ -30,8 +30,15 @@ const byStatus = computed(() => {
 <template>
   <section class="showcase">
     <h2 class="showcase-title">{{ t('dev.showcase.headerStates') }}</h2>
-    <div class="header-states-row">
-      <ProjectColumnHeader v-for="project in byStatus" :key="project.name" :project="project" />
+    <!-- The ARIA grid wrapper (T-222): the headers carry
+         role=columnheader, and a columnheader must sit inside a row
+         inside a grid (axe's aria-required-parent) — the demo strip
+         restates the production header row's structure so the headers'
+         real roles hold here too. -->
+    <div class="header-states-grid" role="grid" :aria-label="t('dev.showcase.headerStates')">
+      <div class="header-states-row" role="row">
+        <ProjectColumnHeader v-for="project in byStatus" :key="project.name" :project="project" />
+      </div>
     </div>
   </section>
 </template>
@@ -57,11 +64,17 @@ const byStatus = computed(() => {
   margin: 0 0 8px;
 }
 
+/* The grid wrapper carries the strip's paint; the role=row line below
+   it keeps the flex layout the headers lay out by (the restated
+   production facts, unchanged). */
+.header-states-grid {
+  background: var(--surface-2);
+  border-block-end: 1px solid var(--line);
+}
+
 .header-states-row {
   display: flex;
   align-items: stretch;
-  background: var(--surface-2);
-  border-block-end: 1px solid var(--line);
 }
 
 .header-states-row > .c-proj {

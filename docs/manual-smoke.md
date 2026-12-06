@@ -1124,6 +1124,76 @@ the scratch state is not wanted; uninstall the Windows NSIS build with
 `%LOCALAPPDATA%\pro.yepbro.eunomiasync\` survives (REL-003). The
 clean-system machine itself is the throwaway.
 
+## 18. The screen-reader passes over the main scenarios (desktop OS; screen reader required)
+
+Source: spec NFR-019/020/022 (§12.4 — "the target is WCAG 2.1 AA for
+the main scenarios"), §11.2 (the matrix cell states' screen-reader
+labels), §11.3 (the keyboard), UI-021; card T-222. The automated half
+of T-222 — axe sweeps over the main window, matrix, editor, sync
+panel and dialogs in Playwright (`e2e/a11y-main.spec.ts`,
+`e2e/a11y-screens.spec.ts`) — proves the rule-based WCAG checks only;
+axe-class tools catch roughly a third of WCAG issues (the vue-a11y
+skill's testing note), and what a real screen reader announces cannot
+be automated at all. This entry is that manual half: walking the main
+scenarios by ear, the way NFR-019's "target" is meant.
+
+**Prepare.** A screen reader running against the dev or release app:
+on Linux, Orca over the WebKitGTK AT-SPI bridge; on Windows, NVDA
+(or Narrator) over the Chromium WebView; on macOS, VoiceOver. The
+mock-backed dev server (`VITE_IPC_MOCK=1 pnpm dev`, fixture set `s`)
+or a release build both work — the surfaces are the same. A library
+with at least one instruction and a project column with an assigned
+cell. Note the standing platform context (D-485): the WebKitGTK
+bridge prunes the tree under `aria-modal` dialogs and has known
+unexposed-text gaps — judge Linux findings against D-485's recorded
+defect classes before treating them as app bugs.
+
+**Do.**
+
+1. **The main window at rest.** Focus lands in the window and arrow /
+   Tab reaches the toolbar (search, filter, the right cluster), the
+   matrix and the sync panel. The window's name is "EunomiaSync"; the
+   toolbar controls announce their accessible names ("Search by
+   instruction name", "Project filter" — its option reads "All
+   projects", the right cluster's buttons their labels); the sync
+   counter announces the zero-dirty form.
+2. **The matrix (§11.2/11.3).** Arrow through a few cells: each
+   announces "instruction — project: state" (an assigned main cell
+   says "Assigned, main variant"; a not-assigned one "Not assigned";
+   a changed cell appends "changed") — never color alone. Space
+   toggles an assignment and the new state is announced; Enter opens
+   the variant picker and Escape returns to the cell. Heading rows
+   announce as headers and are skipped by the arrows.
+3. **The editor.** Open the create dialog first ("+ New instruction"):
+   the name field and the text tabs announce their labels; the dialog
+   has NO variant list (LIB-002 keeps it out of the create shape).
+   Close and open the EDITOR with its variant list — the instruction
+   row's edit command in the matrix's Instruction column ("Edit
+   instruction: <name>"): the name field, the variant list (each row
+   announces its variant name and its controls) and the text tabs
+   announce their labels; the save/cancel buttons announce. Edit the
+   text and close (Escape): the unsaved-changes dialog announces its
+   question and both buttons, focus lands inside it, and both answers
+   return focus to the editor (Save) or the matrix (Discard).
+4. **The sync panel and its dialogs.** Press Run sync: the button
+   announces its pressed/resting state, the progress live region
+   announces the run's ticks ("k of N") without stealing focus; the
+   summary dialog (when present) announces the run verdict, the
+   counter chips and the per-project rows as a table.
+5. **A confirmation dialog (UI-010/NFR-021).** Trigger any confirmed
+   action (e.g. hide an instruction): the dialog announces its title,
+   the explanation of what will happen, and both buttons; focus starts
+   inside; Escape/Cancel returns focus to the trigger.
+
+**Pass.** Every main-scenario control is named by the screen reader,
+state changes are announced without focus theft, and every dialog
+announces its content with focus inside it — the §11.2 labels verbatim
+where the spec names them. A control that is visible but silent, or a
+dialog whose content is missing from the tree (visible on screen),
+is a finding: on Linux, first check it against D-485's recorded
+WebKitGTK defect classes (the OCR/escalation trail) — a NEW class is
+app-side and gets its own follow-up.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

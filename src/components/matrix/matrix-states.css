@@ -42,6 +42,24 @@
   background-color: var(--row-selected);
 }
 
+/* The muted inks inside the tinted rows: --ink-muted sits below AA on
+   the row-selected and row-drop tints (4.33 / 4.19 in light, T-222's
+   round-1 review) — the tinted states lift the row's muted text and
+   chips to the strong muted ink. The decorative tints themselves (the
+   dashed empty-mark, borders) are non-text and stay on the base ink. */
+.grid-body .matrix-row.row-selected .caret,
+.grid-body .matrix-row.row-selected .fact-date,
+.grid-body .matrix-row.row-selected .chip,
+.grid-body .matrix-row.row-selected .proj-chip,
+.grid-body .matrix-row.row-selected .name-empty,
+.grid-body .matrix-row.drop-target .caret,
+.grid-body .matrix-row.drop-target .fact-date,
+.grid-body .matrix-row.drop-target .chip,
+.grid-body .matrix-row.drop-target .proj-chip,
+.grid-body .matrix-row.drop-target .name-empty {
+  color: var(--ink-muted-strong);
+}
+
 /* Assignment differs from the last synced state: the whole cell gets a
    gray shade darker than the base cell background; survives hover and
    selection (--cell-changed lives in base.css) */

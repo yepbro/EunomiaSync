@@ -166,13 +166,16 @@ label.scan-row:hover {
 }
 
 .scan-reason--warn {
-  color: var(--warning);
+  /* The strong ink (theme.css): the base token sits below AA on the
+     chip's own tint (T-222). */
+  color: var(--warning-strong);
   background: color-mix(in srgb, var(--warning) 12%, var(--surface));
   border-color: color-mix(in srgb, var(--warning) 40%, var(--border));
 }
 
 .scan-reason--bad {
-  color: var(--danger);
+  /* The strong ink (see .scan-reason--warn): AA on the 10% tint. */
+  color: var(--danger-strong);
   background: color-mix(in srgb, var(--danger) 10%, var(--surface));
   border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
 }

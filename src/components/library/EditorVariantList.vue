@@ -148,7 +148,7 @@ defineExpose({ focusRow })
 <template>
   <aside class="ie-variants" :aria-label="t('library.editor.variantsLabel')">
     <span :id="listLabelId" class="field-label">{{ t('library.editor.variantsLabel') }}</span>
-    <div ref="listEl" class="ie-variant-list" :aria-labelledby="listLabelId">
+    <div ref="listEl" class="ie-variant-list" role="group" :aria-labelledby="listLabelId">
       <div v-for="row in variants" :key="row.id" class="ie-variant-row">
         <!-- The row select (T-507/D-447): the in-flight rest is the
              announced state, never a native disable — the select kept

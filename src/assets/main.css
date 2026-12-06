@@ -138,13 +138,17 @@
   --color-surface-2: var(--surface-2);
   --color-ink: var(--ink);
   --color-ink-muted: var(--ink-muted);
+  --color-ink-muted-strong: var(--ink-muted-strong);
   --color-accent: var(--accent);
   --color-accent-strong: var(--accent-strong);
   --color-accent-soft: var(--accent-soft);
   --color-on-accent: var(--on-accent);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
+  --color-warning-strong: var(--warning-strong);
+  --color-danger-strong: var(--danger-strong);
   --color-focus-ring: var(--focus-ring);
+  --color-focus-ring-strong: var(--focus-ring-strong);
   --color-line: var(--line);
 
   /* The project palette (T-146, DB-040): one mapping per member, so

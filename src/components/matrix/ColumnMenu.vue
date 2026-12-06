@@ -106,6 +106,7 @@ onMounted(() => {
     ref="box"
     class="column-menu"
     data-floating-box
+    role="group"
     :aria-label="t('matrix.menu.label')"
     :style="positionStyle"
   >

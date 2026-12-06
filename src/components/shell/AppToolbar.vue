@@ -323,6 +323,9 @@ const hiddenCountText = computed(() =>
          per the §11.1 sketch (…[Activity] [Settings] [?]); the other
          entry point is F1 (§11.3) — both bind to the shell's window
          owner in App.vue -->
+    <!-- The accessible name contains the visible "?" (WCAG 2.5.3
+         label-in-name; axe's label-content-name-mismatch): a
+         speech-input user can say either word. -->
     <button
       type="button"
       class="btn btn-ghost"

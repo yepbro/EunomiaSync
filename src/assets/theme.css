@@ -26,6 +26,15 @@
  * text and links; accent-strong — primary-button background;
  * accent-soft — soft accent-tinted background; on-accent — text on
  * accent-strong; warning / danger — cautionary / destructive accents;
+ * warning-strong / danger-strong / focus-ring-strong / ink-muted-strong
+ * — the TEXT inks of tinted and shaded surfaces: the status chips'
+ * backgrounds mix the BASE token at 10–12% over the surface, and the
+ * matrix's tinted row states (row-selected, row-drop, cell-changed)
+ * are plain tinted backgrounds — both drag the base ink below AA as
+ * text (measured 4.39–4.49:1 for the chips and 3.63:1 for the changed
+ * cell's suffix in light, T-222 and its round-1 review) — the strong
+ * inks clear AA on those backgrounds while the tinted look (the
+ * backgrounds and borders) stays on the base tokens;
  * focus-ring — the :focus-visible outline; line — borders of
  * interactive controls. Values start from the approved mock-up
  * (docs/prototype/styles.css) adjusted so every pinned pair clears its
@@ -38,8 +47,11 @@
  * properties in the styles of the components that draw them, outside
  * the contrast test.
  *
- * Pairs the contrast test pins (both themes): ink, ink-muted, accent,
+ * Pairs the contrast test pins (both themes): ink, ink-muted,
+ * ink-muted-strong, accent,
  * warning and danger as text on page, surface and surface-2 >= 4.5:1;
+ * the strong chip inks as text on page, surface and surface-2 and on
+ * their own base-token tints (T-222) >= 4.5:1;
  * on-accent on accent-strong and accent-strong on accent-soft
  * >= 4.5:1; focus-ring and line (UI boundaries) on page and surface
  * >= 3:1; accent-strong on surface (the primary button's fill against
@@ -54,9 +66,14 @@
   --page: #eef2f7;
   --surface: #ffffff;
   --surface-2: #f8fafc;
-  /* ink: primary text; ink-muted: secondary text (4.55:1 on page) */
+  /* ink: primary text; ink-muted: secondary text (4.55:1 on page);
+     ink-muted-strong: the muted text ink on the matrix's tinted row
+     states (row-selected/row-drop/cell-changed) and any tinted or
+     shaded background — the base muted ink sits below AA there
+     (3.63–4.33:1 in light, T-222's round-1 review) */
   --ink: #0f172a;
   --ink-muted: #606f85;
+  --ink-muted-strong: #4a5a72;
   /* accent: links and accent text; accent-strong: primary-button
      background; accent-soft: soft accent-tinted background;
      on-accent: text on accent-strong (5.48:1) */
@@ -64,12 +81,20 @@
   --accent-strong: #047857;
   --accent-soft: #d1fae5;
   --on-accent: #ffffff;
-  /* warning / danger: cautionary / destructive accents */
+  /* warning / danger: cautionary / destructive accents;
+     *-strong: the tinted chips' TEXT inks (the chips' backgrounds mix
+     the base tokens, which sit below AA as text on their own tints —
+     T-222's axe finding, 4.39–4.49:1; the strong inks clear it while
+     the dark values stay the base tokens' — dark already cleared) */
   --warning: #af5109;
   --danger: #d52222;
-  /* focus-ring: :focus-visible outline; line: border of interactive
-     controls (3:1 on page, WCAG 1.4.11) */
+  --warning-strong: #a34708;
+  --danger-strong: #aa1a1a;
+  /* focus-ring: :focus-visible outline (3:1 on page, WCAG 1.4.11);
+     focus-ring-strong: the revert chip's TEXT ink (the same tint
+     arithmetic as the warning/danger pair, T-222) */
   --focus-ring: #2563eb;
+  --focus-ring-strong: #1f4ed2;
   --line: #708cad;
 }
 
@@ -80,13 +105,17 @@
   --surface-2: #1d2a45;
   --ink: #e2e8f0;
   --ink-muted: #94a3b8;
+  --ink-muted-strong: #94a3b8;
   --accent: #10b981;
   --accent-strong: #34d399;
   --accent-soft: #064e3b;
   --on-accent: #052e22;
   --warning: #f59e0b;
   --danger: #f87171;
+  --warning-strong: #f59e0b;
+  --danger-strong: #f87171;
   --focus-ring: #60a5fa;
+  --focus-ring-strong: #60a5fa;
   --line: #7f93b5;
 }
 
@@ -105,13 +134,17 @@
     --surface-2: #1d2a45;
     --ink: #e2e8f0;
     --ink-muted: #94a3b8;
+    --ink-muted-strong: #94a3b8;
     --accent: #10b981;
     --accent-strong: #34d399;
     --accent-soft: #064e3b;
     --on-accent: #052e22;
     --warning: #f59e0b;
     --danger: #f87171;
+    --warning-strong: #f59e0b;
+    --danger-strong: #f87171;
     --focus-ring: #60a5fa;
+    --focus-ring-strong: #60a5fa;
     --line: #7f93b5;
   }
 }

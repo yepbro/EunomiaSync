@@ -104,19 +104,23 @@
 }
 
 .hist-op--hide {
-  color: var(--warning);
+  /* The tinted chips' text rides the strong ink (theme.css): the base
+     token sits below AA on the chip's own 12% tint (T-222). */
+  color: var(--warning-strong);
   background: color-mix(in srgb, var(--warning) 12%, var(--surface));
   border-color: color-mix(in srgb, var(--warning) 40%, var(--border));
 }
 
 .hist-op--delete {
-  color: var(--danger);
+  /* The strong ink (see .hist-op--hide): AA on the 10% tint (T-222). */
+  color: var(--danger-strong);
   background: color-mix(in srgb, var(--danger) 10%, var(--surface));
   border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
 }
 
 .hist-op--revert {
-  color: var(--focus-ring);
+  /* The strong ink (see .hist-op--hide): AA on the 10% tint (T-222). */
+  color: var(--focus-ring-strong);
   background: color-mix(in srgb, var(--focus-ring) 10%, var(--surface));
   border-color: color-mix(in srgb, var(--focus-ring) 40%, var(--border));
 }

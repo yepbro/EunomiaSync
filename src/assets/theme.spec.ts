@@ -151,15 +151,19 @@ describe('theme.css palette structure', () => {
       'accent-soft',
       'accent-strong',
       'danger',
+      'danger-strong',
       'focus-ring',
+      'focus-ring-strong',
       'ink',
       'ink-muted',
+      'ink-muted-strong',
       'line',
       'on-accent',
       'page',
       'surface',
       'surface-2',
       'warning',
+      'warning-strong',
     ])
   })
 
@@ -201,6 +205,11 @@ const TEXT_PAIRS: Array<[fg: string, bg: string]> = [
   ['ink-muted', 'page'],
   ['ink-muted', 'surface'],
   ['ink-muted', 'surface-2'],
+  // The muted text ink on the matrix's tinted row states (T-222's
+  // round-1 review): as a foreground it carries the standard pairs too.
+  ['ink-muted-strong', 'page'],
+  ['ink-muted-strong', 'surface'],
+  ['ink-muted-strong', 'surface-2'],
   ['accent', 'page'],
   ['accent', 'surface'],
   ['accent', 'surface-2'],
@@ -214,6 +223,20 @@ const TEXT_PAIRS: Array<[fg: string, bg: string]> = [
   ['danger', 'page'],
   ['danger', 'surface'],
   ['danger', 'surface-2'],
+  // The tinted chips' TEXT inks (T-222): as foregrounds they carry the
+  // standard pairs too (they are small bold text on panels and chips).
+  ['warning-strong', 'page'],
+  ['warning-strong', 'surface'],
+  ['warning-strong', 'surface-2'],
+  ['danger-strong', 'page'],
+  ['danger-strong', 'surface'],
+  ['danger-strong', 'surface-2'],
+  // focus-ring-strong is both a text ink (the revert chip) and a UI
+  // accent: the text pairs are the binding ones (4.5:1), so it lists
+  // here rather than among the 3:1 boundaries.
+  ['focus-ring-strong', 'page'],
+  ['focus-ring-strong', 'surface'],
+  ['focus-ring-strong', 'surface-2'],
 ]
 
 /** Non-text pairs (focus indicator, UI boundaries): required >= 3:1 (WCAG 1.4.11). */
@@ -325,6 +348,184 @@ describe('AppErrorAlert surfaces keep AA contrast against the theme ink', () => 
       )
     },
   )
+})
+
+// ---------------------------------------------------------------------------
+// Tinted status chips keep AA on their own tints (T-222, UI-021)
+// ---------------------------------------------------------------------------
+//
+// The chip family (sync summary badges and counters, the per-row
+// statuses, the history ops, the activity results, the scan reasons)
+// paints its background as `color-mix(in srgb, var(--base) N%,
+// var(--surface))` and its TEXT as a `--*-strong` token (T-222's axe
+// finding: the base token on its own tint sat at 4.39–4.49:1 in light
+// — below AA). This mirror recomputes each chip's real pair the way
+// the AppErrorAlert mirror above does: the tint percentage is READ
+// from the shipped component stylesheet (a retune flows in
+// automatically; a missing pattern throws instead of skipping), and
+// the colors come from the parsed theme tokens. Falsifiable against
+// the WCAG formula: reverting a chip's text to its base token reddens
+// here (light: 4.39–4.49 < 4.5) before the next e2e axe run would.
+
+// Route through readSource (a bare identifier in new URL): a template
+// literal as the new URL first argument would trigger vite's
+// asset-import-meta-url rewrite (a non-recursive glob lookup that
+// answers undefined for the nested path — the ENOENT this shape once
+// produced under vitest).
+const readComponentCss = (name: string): string => readSource(`../components/${name}`)
+
+/** The chip rules the tint mirror covers: the stylesheet relative to
+ *  src/components, the rule's class selector, and the BASE token the
+ *  chip tints its background with. The strong text token is derived
+ *  from the base (`<base>-strong`). */
+const CHIP_TINT_RULES: Array<{ css: string; selector: string; base: string }> = [
+  { css: 'sync/sync-summary.css', selector: '.ss-run-badge--partial', base: 'warning' },
+  { css: 'sync/sync-summary.css', selector: '.ss-run-badge--failed', base: 'danger' },
+  { css: 'sync/sync-summary.css', selector: '.ss-count--skipped', base: 'warning' },
+  { css: 'sync/sync-summary.css', selector: '.ss-count--failed', base: 'danger' },
+  { css: 'sync/sync-summary.css', selector: '.ss-st--skipped', base: 'warning' },
+  { css: 'sync/sync-summary.css', selector: '.ss-st--failed', base: 'danger' },
+  { css: 'library/history.css', selector: '.hist-op--hide', base: 'warning' },
+  { css: 'library/history.css', selector: '.hist-op--delete', base: 'danger' },
+  { css: 'library/history.css', selector: '.hist-op--revert', base: 'focus-ring' },
+  { css: 'activity/activity.css', selector: '.act-res--skipped', base: 'warning' },
+  { css: 'activity/activity.css', selector: '.act-res--error', base: 'danger' },
+  { css: 'projects/scan.css', selector: '.scan-reason--warn', base: 'warning' },
+  { css: 'projects/scan.css', selector: '.scan-reason--bad', base: 'danger' },
+]
+
+describe('tinted status chips keep AA on their own tints (T-222)', () => {
+  /** `color-mix(in srgb, a pct%, b)` for two opaque colors: per-channel
+   * sRGB byte interpolation (gamma-encoded — CSS's srgb mixing space),
+   * rounded to nearest. Same arithmetic as the AppErrorAlert mirror. */
+  function mixSrgb(a: string, pct: number, b: string): string {
+    const pa = [1, 3, 5].map((i) => Number.parseInt(a.slice(i, i + 2), 16))
+    const pb = [1, 3, 5].map((i) => Number.parseInt(b.slice(i, i + 2), 16))
+    const mixed = pa.map((channelA, index) => {
+      const value = Math.round((channelA * pct + pb[index]! * (100 - pct)) / 100)
+      return Math.min(255, Math.max(0, value))
+    })
+    return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`
+  }
+
+  /** The chip's declared TEXT ink and tint percentage, read from the
+   *  shipped stylesheet: `color: var(--base-strong)` and the
+   *  `color-mix` percentage (`var(--base) N%`). Strict on both: a rule
+   *  that lost its color-mix, or whose text reverted to the base token
+   *  (the T-222 defect itself), fails loudly instead of testing a stale
+   *  number. The body is the first block after the selector — comma
+   *  selector lists (one body shared by two selectors) match the same
+   *  way. */
+  function chipRule(css: string, selector: string, base: string): { ink: string; pct: number } {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const rule = stripComments(css).match(new RegExp(`${escaped}[^{}]*\\{([^}]*)\\}`))
+    if (rule === null) throw new Error(`chip rule not found in stylesheet: ${selector}`)
+    const color = rule[1]!.match(/color:\s*var\(--([\w-]+)\)/)
+    if (color === null) throw new Error(`chip rule ${selector} declares no color token`)
+    const mix = rule[1]!.match(new RegExp(`var\\(--${base}\\)\\s+(\\d+)%`))
+    if (mix === null) {
+      throw new Error(`chip rule ${selector} mixes no var(--${base}) percentage`)
+    }
+    return { ink: color[1]!, pct: Number(mix[1]) }
+  }
+
+  const chipCases = CHIP_TINT_RULES.flatMap(({ css, selector, base }) =>
+    (['light', 'dark'] as const).map((theme) => ({
+      theme,
+      css,
+      selector,
+      base,
+    })),
+  )
+
+  it.each(chipCases)(
+    '$theme $selector text holds 4.5:1 on its own tint',
+    ({ theme, css, selector, base }) => {
+      const tokens = theme === 'light' ? lightTokens : darkTokens
+      const surface = token(tokens, 'surface')
+      const { ink, pct } = chipRule(readComponentCss(css), selector, base)
+      // The rule must declare the strong ink (the base token on its own
+      // tint is the T-222 defect this mirror exists to keep dead).
+      expect(ink, `${selector} must text with --${base}-strong, declares --${ink}`).toBe(
+        `${base}-strong`,
+      )
+      const tint = mixSrgb(token(tokens, base), pct, surface)
+      const ratio = contrast(token(tokens, ink), tint)
+      expect(
+        ratio,
+        `${theme}: ${selector} text on its tint was ${ratio.toFixed(2)}:1`,
+      ).toBeGreaterThanOrEqual(4.5)
+    },
+  )
+})
+
+// ---------------------------------------------------------------------------
+// The matrix's tinted row states keep AA for their muted texts (T-222
+// round-1 P1-1)
+// ---------------------------------------------------------------------------
+//
+// The changed cell's "(changed)" suffix and the muted row texts on the
+// selected/drag-tinted rows ride --ink-muted-strong (see theme.css):
+// the base --ink-muted sat below AA on those tints in light (3.63 on
+// --cell-changed, 4.33 on --row-selected, 4.19 on --row-drop). The
+// TINTS are decorative values (base.css, deliberately outside the
+// token system — theme.css's own doctrine), so this mirror reads their
+// literals from base.css per theme block and the declared inks from
+// the shipped component stylesheets — the AppErrorAlert/chip mirror
+// shape again. Red on either arm: reverting a rule's ink to the base
+// token, or a tint retune that drags the pair under AA.
+
+const baseCss = readSource('../styles/base.css')
+const matrixCellsCss = readComponentCss('matrix/matrix-cells.css')
+const matrixStatesCss = readComponentCss('matrix/matrix-states.css')
+
+/** The tints the matrix paints under its text: `--tint: #rrggbb` per
+ *  theme block, read from base.css (the decorative tints' home). */
+function tintToken(block: string, name: string): string {
+  const match = extractBlock(stripComments(baseCss), block).match(
+    new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`),
+  )
+  if (match === null) throw new Error(`no ${name} tint in the ${block} block of base.css`)
+  return match[1]!.toLowerCase()
+}
+
+/** The single `color: var(--token)` a rule declares, read strictly. */
+function declaredInk(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const rule = stripComments(css).match(new RegExp(`${escaped}[^{}]*\\{([^}]*)\\}`))
+  if (rule === null) throw new Error(`rule not found: ${selector}`)
+  const color = rule[1]!.match(/color:\s*var\(--([\w-]+)\)/)
+  if (color === null) throw new Error(`rule ${selector} declares no color token`)
+  return color[1]!
+}
+
+describe('muted texts keep AA on the matrix tinted states (T-222 round 1)', () => {
+  const TINTS = ['cell-changed', 'row-selected', 'row-drop'] as const
+
+  const inkCases = (['light', 'dark'] as const).flatMap((theme) =>
+    TINTS.map((tint) => ({
+      theme,
+      tint,
+      block: theme === 'light' ? ':root' : "[data-theme='dark']",
+    })),
+  )
+
+  it.each(inkCases)('$theme the muted ink holds 4.5:1 on --$tint', ({ theme, tint, block }) => {
+    // The suffix's rule must declare the strong muted ink (the base
+    // token on the changed tint is the reviewed defect, 3.63:1).
+    const ink = declaredInk(matrixCellsCss, '.cell-changed-mark')
+    expect(ink, '.cell-changed-mark must text with --ink-muted-strong').toBe('ink-muted-strong')
+    // The lift rule for the selected/drag states must declare it too.
+    const liftInk = declaredInk(matrixStatesCss, '.grid-body .matrix-row.row-selected .caret')
+    expect(liftInk, 'the tinted-row lift rule must use --ink-muted-strong').toBe('ink-muted-strong')
+    const tokens = theme === 'light' ? lightTokens : darkTokens
+    const background = tintToken(block, tint)
+    const ratio = contrast(token(tokens, ink), background)
+    expect(
+      ratio,
+      `${theme}: --${ink} on --${tint} was ${ratio.toFixed(2)}:1`,
+    ).toBeGreaterThanOrEqual(4.5)
+  })
 })
 
 // ---------------------------------------------------------------------------
