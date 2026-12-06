@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 512 512" role="img" aria-labelledby="eunomiasync-icon-16-light-title">
+  <title id="eunomiasync-icon-16-light-title">EunomiaSync app icon, 16 px simplified: page with a dog-ear, navy on a white tile</title>
+  <!--
+    EunomiaSync app icon, simplified for 16 x 16 px: the page without the letter.
+    At 16 px the cut-out S turns into a blob, so only the silhouette of the page is left:
+    page 9 x 12 px with a 3 px dog-ear, 1 px corner chamfers; every edge on a whole pixel (1 px = 32 viewBox units).
+    The tile corners are pixel-fitted too (radius 3.5 px).
+    Colours: tile white, page navy #02214B (contrast 15.9:1).
+  -->
+  <path id="eunomiasync-icon-16-light-bg" fill="#FFFFFF" d="M64 0h384v32h-384ZM32 32h448v32h-448ZM0 64h512v384h-512ZM32 448h448v32h-448ZM64 480h384v32h-384Z"/>
+  <path id="eunomiasync-icon-16-light-mark" fill="#02214B" d="M128 64h160v32h-160ZM96 96h224v32h-224ZM96 128h256v32h-256ZM96 160h288v256h-288ZM128 416h224v32h-224Z"/>
+</svg>

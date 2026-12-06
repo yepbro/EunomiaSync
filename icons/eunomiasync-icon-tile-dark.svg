@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="eunomiasync-icon-tile-dark-title">
+  <title id="eunomiasync-icon-tile-dark-title">EunomiaSync app icon: page with a cut-out S, gold on a navy tile</title>
+  <!--
+    EunomiaSync app icon "File with S".
+    Page 252 x 336 px (3:4, 65.6 % of the tile height), corner radius 28, dog-ear 64 px (25.4 % of the page width);
+    the S is cut out of the page as negative space (one path, even-odd fill, the cut is transparent).
+    Letterform: Montserrat "S" (wordmark weight, wght 675), thickened by offsetting the outline: the stroke of the
+    letter is 44 px in the arms and 51 px in the stems, 22-26 % of the S height; S is 196 px high (58.3 % of the page height).
+    Colours: navy #02214B, gold #C99139. Outlines only (no text, no fonts).
+    Dark tile: navy background, gold page, the S shows the navy through.
+  -->
+  <rect id="eunomiasync-icon-tile-dark-bg" width="512" height="512" rx="115" ry="115" fill="#02214B"/>
+  <path id="eunomiasync-icon-tile-dark-mark" fill="#C99139" fill-rule="evenodd" d="M313.86 88Q318 88 320.93 90.93L379.07 149.07Q382 152 382 156.14L382 396C382 411.46 369.46 424 354 424L158 424C142.54 424 130 411.46 130 396L130 116C130 100.54 142.54 88 158 88L313.86 88ZM298.89 345.95Q317.08 337.69 326.29 323.72Q335.53 309.68 335.53 293Q335.53 277.16 328.86 266.41Q322.34 255.92 311.78 249.59Q301.94 243.7 290.12 240.09Q278.84 236.65 267.52 234.15Q256.68 231.76 247.76 229.21Q239.91 226.96 235.32 223.43Q232.38 221.17 232.38 217.33Q232.38 213.71 234.52 210.82Q236.79 207.76 242.61 205.61Q249.19 203.17 260.25 203.17Q271.1 203.17 282.7 206.3Q294.29 209.42 305.59 216.02Q308.06 217.46 310.83 216.73Q313.59 216.01 315.04 213.53Q315.28 213.12 315.46 212.68L327.62 183.08Q328.57 180.75 327.8 178.35Q327.03 175.95 324.9 174.61Q311.78 166.37 294.66 162.15Q277.8 158 260.58 158Q234.23 158 216.53 166.01Q198.36 174.23 189.24 188.23Q180.1 202.25 180.1 219.17Q180.1 235.25 186.76 246.04Q193.27 256.56 203.8 262.97Q213.65 268.96 225.51 272.65Q236.86 276.19 248.17 278.65Q258.92 280.99 267.78 283.65Q275.67 286.01 280.28 289.6Q283.24 291.9 283.24 295.85Q283.24 299.15 281.14 301.76Q278.8 304.68 273.02 306.61Q266.38 308.83 254.88 308.83Q240.03 308.83 225.52 303.93Q210.95 299.02 200.73 291.5Q198.43 289.8 195.6 290.23Q192.77 290.66 191.07 292.97Q190.64 293.56 190.33 294.23L177.09 323.74Q176.11 325.92 176.69 328.24Q177.26 330.56 179.15 332.03Q191.85 341.91 212.42 348Q232.71 354 254.71 354Q281.15 354 298.89 345.95Z"/>
+</svg>

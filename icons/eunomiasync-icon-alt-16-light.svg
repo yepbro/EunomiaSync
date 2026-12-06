@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 512 512" role="img" aria-labelledby="eunomiasync-icon-alt-16-light-title">
+  <title id="eunomiasync-icon-alt-16-light-title">EunomiaSync app icon, 16 px alternative: bold S, navy on a white tile</title>
+  <!--
+    EunomiaSync app icon, alternative for 16 x 16 px: the S alone.
+    Pixel S 8 x 10 px with 3 px stems, drawn row by row in 1 px bands (1 px = 32 viewBox units);
+    the page is dropped entirely, so the brand letter survives at 16 px. Use it if the letter matters more than the file silhouette.
+    Colours: tile white, S navy #02214B (contrast 15.9:1).
+  -->
+  <path id="eunomiasync-icon-alt-16-light-bg" fill="#FFFFFF" d="M64 0h384v32h-384ZM32 32h448v32h-448ZM0 64h512v384h-512ZM32 448h448v32h-448ZM64 480h384v32h-384Z"/>
+  <path id="eunomiasync-icon-alt-16-light-mark" fill="#02214B" d="M192 96h160v32h-160ZM128 128h256v32h-256ZM128 160h96v32h-96ZM288 160h96v32h-96ZM128 192h96v32h-96ZM128 224h224v32h-224ZM160 256h224v32h-224ZM288 288h96v32h-96ZM128 320h96v32h-96ZM288 320h96v32h-96ZM128 352h256v32h-256ZM160 384h160v32h-160Z"/>
+</svg>
