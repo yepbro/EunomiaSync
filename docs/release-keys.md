@@ -118,11 +118,14 @@ variables → Actions, or `gh secret set`):
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — the key's password, as its
   own secret.
 
-The workflow that consumes them is the release workflow (card T-234) —
-this document deliberately does not create or modify it. The boundary:
-T-229 owns the key material, its documentation, and the config pubkey;
-T-234 owns the release workflow that reads the secrets, builds, signs,
-and publishes `latest.json` to GitHub Releases (D-27, REL-004).
+The workflow that consumes them is `.github/workflows/release.yml`
+(T-234): it passes them to `tauri build` as environment variables (never
+on a command line — the pnpm wrapper echoes those), enabling
+`bundle.createUpdaterArtifacts` only for its own release builds through a
+`--config` override. The boundary: T-229 owns the key material, its
+documentation, and the config pubkey; T-234's workflow owns the release
+pipeline that reads the secrets, builds, signs, and publishes
+`latest.json` to GitHub Releases (D-27, REL-004).
 
 ## Rotating the key
 
@@ -187,12 +190,17 @@ user.
 
 ## Policy flags adjacent to the key
 
-`requireSignedVersion` (the updater's anti-downgrade-pairing
-hardening) and `allowDowngrades` remain at their plugin defaults; both
-are release-policy decisions that D-023 assigned to the signing
-workflow cards — flipping them belongs to T-234's release workflow,
-not to this key-material card. The Rust config pins
-(`src-tauri/src/config_tests.rs`, D-229) hold both at their defaults.
+`requireSignedVersion` (the updater's anti-downgrade-pairing hardening)
+and `allowDowngrades` remain at their plugin defaults. D-023 assigned
+the decision to the signing-workflow cards, and T-234's ruling
+(DECISIONS.md D-514) keeps the defaults: flipping them means editing
+`src-tauri/tauri.conf.json`'s `plugins.updater` zone together with the
+D-229 config pins in `src-tauri/src/config_tests.rs` that hold both at
+their defaults — a Rust-side change outside that CI-side card, and
+follow-up material rather than a release blocker (the workflow's own
+tag == version check already stops version/manifest pairing drift at
+the source, and the current CLI embeds the version in every signature,
+so the hardening stays one flip away when its card lands).
 
 ## The repository guard
 

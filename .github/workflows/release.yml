@@ -1,0 +1,279 @@
+name: Release
+
+# The tag-triggered release pipeline (T-234, spec §14 REL-001/REL-002,
+# D-27, D-484): builds the shipped artifacts on the three OSes, signs the
+# UPDATE artifacts with the production minisign key, assembles latest.json
+# for the updater, and opens a GitHub Release DRAFT carrying the artifacts,
+# the manifest and the CHANGELOG.md notes.
+#
+# What is verified locally (before this file landed) and what is not —
+# rule 11, docs must not lie:
+#   - verified locally: the workflow passes actionlint (lint:workflows),
+#     and the three .github/scripts/release/*.mjs scripts — version
+#     agreement, CHANGELOG.md notes extraction, latest.json assembly —
+#     carry unit tests that run in CI's lint job;
+#   - NOT exercised locally (no release build ran here): the actual
+#     three-OS `tauri build` with the signing secrets, the artifact rename,
+#     the draft creation. Those are proven by the FIRST REAL TAG RUN in CI
+#     after the owner sets the two repository secrets — that run is to be
+#     recorded by the manual release checklist (the pending T-236
+#     checklist card; no such checklist entry exists yet).
+#
+# The `workflow_dispatch` trigger (no inputs) is the dry run: it exercises
+# everything except the draft-creation step and leaves latest.json as a
+# workflow artifact for inspection. Precondition: the tree must be
+# release-ready — the gate step checks the changelog's released section,
+# so a dispatch run on a tree without one (today's, with only
+# [Unreleased]) reddens at the gate in seconds, the same verdict a tag
+# push would give.
+#
+# The signing env (TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+# is set by the owner as repository secrets — see docs/release-keys.md
+# ("CI wiring"); this workflow only reads them. They never appear on a
+# command line: the Tauri CLI takes them from the environment, and the pnpm
+# wrapper echoes resolved command lines (the D-484 generation incident).
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: everything below reads the repository; only the draft
+# release job needs contents: write (it creates/edits the GitHub Release).
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      # A red leg must not cancel the others — same posture as ci.yml's
+      # matrices: which OS's release build broke is the signal.
+      fail-fast: false
+      matrix:
+        # The shipped-format legs (spec §14): Linux on the pinned
+        # ubuntu-24.04 floor (a deb/AppImage built against the floor's
+        # glibc installs across 24.04→26.04 — the D-486 reading), macOS on
+        # both architectures (macos-15 is arm64, macos-15-intel is x64),
+        # and Windows for the NSIS installer this workflow adds (T-232's
+        # package job deliberately left the Windows row to this card).
+        os: [ubuntu-24.04, windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Tauri system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential curl wget file
+      - name: Version agreement and changelog gate
+        # Fails the leg in seconds — before a long build — when the three
+        # manifests disagree, the tag is not v<version> (REL-002/D-513), or
+        # CHANGELOG.md has no grammatical released section for that version
+        # (the round-1 review P3-8: without the notes half, a not-ready
+        # changelog only reddened after the whole matrix had built). On a
+        # workflow_dispatch run github.ref is a branch, so RELEASE_TAG is
+        # empty and only the manifest agreement and notes extraction run.
+        # bash on every leg (Windows' default pwsh would interpolate
+        # "$RELEASE_TAG" as an undefined PowerShell variable — an empty
+        # argument — and silently drop the tag half of the check there).
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node .github/scripts/release/version.mjs "$RELEASE_TAG"
+          version="$(node .github/scripts/release/version.mjs)"
+          node .github/scripts/release/notes.mjs CHANGELOG.md "$version"
+      - name: Build and sign update artifacts
+        # The config override (JSON merged over tauri.conf.json by the CLI,
+        # tauri-cli 2.12.5 helpers/config.rs — json_patch merge, so the
+        # targets array is REPLACED wholesale) turns on
+        # bundle.createUpdaterArtifacts and adds the Windows NSIS target
+        # the base config's targets list does not carry (D-486 left the
+        # Windows row to this card; the base list stays the CI package
+        # job's truth and its vitest pin untouched). With the flag set the
+        # CLI's sign_updaters step signs every updater-enabled bundle with
+        # TAURI_SIGNING_PRIVATE_KEY (tauri-cli bundle.rs).
+        # `app` is listed beside `dmg` for macOS on purpose
+        # (tauri-bundler settings.rs package_types(): the configured list
+        # is filtered against the host's native types — on macOS
+        # [MacOsBundle, Dmg] — with no implicit app): bundle.rs creates
+        # the .app.tar.gz updater archive only when the configured
+        # package types contain MacOsBundle, so a targets list without
+        # "app" would build the dmg and its embedded .app but NO updater
+        # archive (a warning, not an error) and the rename step below
+        # would find nothing to rename (the round-2 review P0).
+        # The flag is a release-workflow-only override on purpose: the
+        # package job's legs have no signing secret, and D-486's pin keeps
+        # the base config's flag unset.
+        # The same pnpm-without-`--` flag form as ci.yml's jobs (D-018).
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm run tauri build --config .github/scripts/release/updater.config.json
+      - name: Rename the macOS updater archive per architecture
+        # Both macOS legs write bundle/macos/EunomiaSync.app.tar.gz — the
+        # same plain name (the bundler names the archive after the .app,
+        # no arch). Release asset names must be unique, so each leg renames
+        # its archive to <Product>_<version>_<aarch64|x64>.app.tar.gz
+        # (and its .sig) before upload; the manifest script then keys
+        # darwin-aarch64 / darwin-x86_64 off exactly these names. The
+        # .app directory itself is NOT renamed and NOT uploaded (the
+        # "app" target keeps it alive beside the archive — the bundler's
+        # .app cleanup only runs when the target list lacks it — but the
+        # upload globs below select only the archive and its signature;
+        # the .app ships inside the dmg).
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64) arch=aarch64 ;;
+            x86_64) arch=x64 ;;
+            *) echo "release: unexpected macOS runner arch '$(uname -m)'" >&2; exit 1 ;;
+          esac
+          version="$(node .github/scripts/release/version.mjs)"
+          macos_dir="target/release/bundle/macos"
+          shopt -s nullglob
+          archives=("$macos_dir"/*.app.tar.gz)
+          if [ "${#archives[@]}" -ne 1 ]; then
+            echo "release: expected exactly one .app.tar.gz in $macos_dir, found ${#archives[@]}" >&2
+            exit 1
+          fi
+          archive="${archives[0]}"
+          signature="${archive}.sig"
+          if [ ! -f "$signature" ]; then
+            echo "release: missing updater signature $signature" >&2
+            exit 1
+          fi
+          product="$(basename "$archive" .app.tar.gz)"
+          renamed="$macos_dir/${product}_${version}_${arch}.app.tar.gz"
+          mv "$archive" "$renamed"
+          mv "$signature" "${renamed}.sig"
+          echo "release: renamed $archive -> $renamed (+ .sig)"
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-build-${{ matrix.os }}
+          # The workspace-root target dir (the Cargo workspace root is the
+          # repo root). Globs that do not apply on a leg match nothing;
+          # every leg uploads at least one file, or the step fails. The
+          # macOS globs select only the renamed updater archive and its
+          # signature — never the .app directory the "app" target leaves
+          # beside them (the manifest script would refuse its files as
+          # unknown artifacts).
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.exe.sig
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/macos/*.app.tar.gz
+            target/release/bundle/macos/*.app.tar.gz.sig
+            target/release/bundle/deb/*.deb
+            target/release/bundle/deb/*.deb.sig
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.sig
+          if-no-files-found: error
+
+  release:
+    name: release (draft)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # gh release create/upload/edit on the draft. Nothing else in this
+      # workflow writes.
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Download built artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: release-build-*
+          merge-multiple: true
+          path: release-artifacts
+      - name: Assemble latest.json and the release notes
+        # Validates the whole artifact tree (every file in a known slot,
+        # every slot filled exactly once, every signature a base64 line)
+        # and writes latest.json from the updater plugin's schema — see
+        # the script header for the platform-key choices. The version
+        # comes from the manifest agreement gate, so the tag == v<version>
+        # invariant makes the manifest's download URLs point at this
+        # release's assets.
+        run: |
+          set -euo pipefail
+          version="$(node .github/scripts/release/version.mjs)"
+          node .github/scripts/release/manifest.mjs \
+            --repo "${GITHUB_REPOSITORY}" \
+            --version "$version" \
+            --changelog CHANGELOG.md \
+            --artifacts release-artifacts \
+            --notes-out "$RUNNER_TEMP/release-notes.txt" \
+            --out latest.json
+      - name: Create the draft GitHub Release
+        # Only a real tag push publishes: the tag exists at the pushed
+        # ref, the draft carries every artifact + latest.json, and the
+        # notes are the CHANGELOG.md section (REL-002). A re-run after a
+        # partial failure finds the existing DRAFT and re-uploads with
+        # --clobber instead of failing; a PUBLISHED release is never
+        # touched — over it is an owner decision.
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="$(node .github/scripts/release/version.mjs)"
+          notes="$RUNNER_TEMP/release-notes.txt"
+          mapfile -t assets < <(find release-artifacts -type f)
+          if gh release view "$tag" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            draft="$(gh release view "$tag" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq .isDraft)"
+            if [ "$draft" != "true" ]; then
+              echo "release: a PUBLISHED release already exists for $tag — refusing to touch it" >&2
+              exit 1
+            fi
+            echo "release: draft for $tag already exists — re-uploading assets and notes"
+            gh release upload "$tag" --repo "${GITHUB_REPOSITORY}" --clobber "${assets[@]}" latest.json
+            gh release edit "$tag" --repo "${GITHUB_REPOSITORY}" --draft \
+              --title "EunomiaSync $version" --notes-file "$notes"
+          else
+            gh release create "$tag" --repo "${GITHUB_REPOSITORY}" --draft \
+              --title "EunomiaSync $version" --notes-file "$notes" \
+              "${assets[@]}" latest.json
+          fi
+      - name: Keep latest.json as a workflow artifact (manual dry run)
+        # On a workflow_dispatch run (no tag) no release is created: the
+        # pipeline's output stays inspectable as an artifact instead.
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: latest-json
+          path: latest.json
+      - name: Report the skipped draft (manual dry run)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: >
+          echo "release: manual run without a tag — the release-draft step was
+          skipped; the built artifacts and latest.json are workflow artifacts
+          only. Push a vX.Y.Z tag (matching the declared version) to create
+          the draft release."

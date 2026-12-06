@@ -82504,3 +82504,278 @@ rule), 4 P3 (heading position, workspace-manifest wording, future-work phrasing,
 About-window surface). All seven were verified against the files and taken in
 the amended commit. Checks: `pnpm format:check` exit 0; test suites not run for
 the Markdown-only diff.
+
+### D-514 — T-234: the release workflow — tag-checked three-OS builds, signed update artifacts, and the CHANGELOG-sourced latest.json draft — 2026-12-06
+
+Source: card T-234 (REL-001, REL-002, §14, D-27; the seams D-484 and
+D-486 had left open). Deliverable: a tag-triggered pipeline that builds
+the shipped artifacts on the three OSes, signs the UPDATE artifacts
+with the production minisign key, and opens a GitHub Release draft
+carrying the artifacts, a valid `latest.json`, and the notes from
+`CHANGELOG.md`.
+
+**The readings (rule 1, before any edit).**
+
+- (i) **The tag**: `vX.Y.Z`, trigger `push: tags: ['v*']`. The trigger
+  excludes the script-owned `last` daily-report marker; the gate step
+  (before the build, on every leg) checks the three version declaration
+  sites agree (root `Cargo.toml` `[workspace.package]`, `package.json`,
+  `src-tauri/tauri.conf.json` — CONTRIBUTING.md's invariant) and that
+  the tag is exactly `v` + that version, with strict SemVer core (no
+  pre-release suffixes: D-513's grammar has no home for them). This is
+  load-bearing for the updater, not ceremony: the CLI's signer embeds
+  the app version in every signature's trusted comment and the plugin
+  compares it with the manifest's `version` field
+  (`verify_signed_version`), and the manifest's download URLs embed the
+  tag — a drifted tag would ship artifacts no app accepts.
+- (ii) **Windows NSIS and the macOS `app` target via a `--config`
+  override, not the base config**: the release build passes
+  `.github/scripts/release/updater.config.json`
+  (`{"bundle":{"createUpdaterArtifacts":true,"targets":["dmg","app","deb","appimage","nsis"]}}`)
+  to `tauri build`. Three facts drive the shape: `createUpdaterArtifacts`
+  can never go into the base config (D-486's pin keeps it unset so the
+  package legs — which hold no signing secret — never demand
+  TAURI_SIGNING_PRIVATE_KEY); adding `nsis` to the base
+  `bundle.targets` would require re-truing `src/packaging-pins.spec.ts`
+  ("exactly the three §14 formats") — a file in the parallel T-222
+  executor's declared zone (`src/`); and `app` must be listed for the
+  macOS updater archive at all (the round-2 review P0, verified from
+  tauri-bundler sources: `Settings::package_types()` filters the
+  configured list against the host's native types — on macOS
+  `[MacOsBundle, Dmg]` — with no implicit `app`, and `bundle.rs`
+  creates the `.app.tar.gz` updater archive only when the configured
+  package types contain `MacOsBundle`; a `dmg`-only list builds the dmg
+  and its embedded .app but NO updater archive — a warning, not an
+  error — and the rename step would find nothing). Since a
+  release-only override already exists for the signing flag, it
+  carries the Windows and macOS targets too: one place states the
+  release format set, the base config stays the CI package job's
+  truth, and the frozen zone stays untouched. The merge semantics were
+  verified against tauri-cli 2.12.5 sources (`helpers/config.rs`:
+  `json_patch::merge` — RFC 7396, so the targets ARRAY is replaced
+  wholesale, and the merged config then passes the CLI's bundled
+  schema validation); the CLI requires a `plugins.updater` section
+  with a pubkey when the flag is set (`interface/rust.rs`
+  `get_bundle_settings`) — present since D-229.
+- (iii) **The matrix**: `ubuntu-24.04` (the support floor — the deb
+  must be built against the floor's glibc, D-486's reading), `macos-15`
+  (arm64) + `macos-15-intel` (x64), `windows-latest` (the NSIS leg
+  T-232's package matrix deliberately deferred to this card).
+  `fail-fast: false` — which OS broke is the signal.
+- (iv) **latest.json's platform keys** (verified against the installed
+  tauri-plugin-updater 2.14.1 sources, Cargo.lock): the updater looks
+  up `{os}-{arch}-{installer}` first, then `{os}-{arch}`
+  (`get_urls`, `updater_os`/`updater_arch`/`installer_for_bundle_type`),
+  and the installer comes from the binary-patched bundle type
+  (`tauri-utils` `platform.rs` `bundle_type` — the bundler patches
+  DEB/RPM/APP/MSI/NSS markers, macOS stays unpatched and resolves as
+  `darwin-{arch}-app`). Emitted keys: `windows-x86_64` (the fallback an
+  NSIS install resolves — one Windows artifact), `darwin-aarch64` and
+  `darwin-x86_64` (macOS fallback keys), and — the one place
+  qualification is REQUIRED — `linux-x86_64-deb` plus
+  `linux-x86_64-appimage`: a deb-installed app runs `install_deb` on
+  the downloaded bytes and an AppImage-installed one runs
+  `install_appimage` (`install_inner`), so a single plain
+  `linux-x86_64` entry would feed deb bytes to an AppImage install;
+  each Linux install type gets its own entry pointing at its own
+  artifact.
+- (v) **The notes and pub_date**: `notes` is exactly CONTRIBUTING.md's
+  contract (bullets, leading `- ` removed, joined by single newlines) —
+  also the GitHub Release draft's body, one source for both surfaces;
+  `pub_date` is the released section's `YYYY-MM-DD` as RFC 3339
+  midnight UTC (the plugin parses `pub_date` with `OffsetDateTime`
+  Rfc3339 — a bare date is not RFC 3339, and an impossible calendar
+  date would break the updater at check time, so the script refuses
+  both).
+- (vi) **The draft is create-or-clobber, never overwrite**: a re-run
+  after a partial failure finds the existing DRAFT and re-uploads with
+  `--clobber` + edits notes; a PUBLISHED release for the tag is
+  refused loudly (over it is an owner decision). Partial releases are
+  prevented structurally: the draft job needs the build matrix, which
+  with `fail-fast: false` only rolls up to `success` when every leg
+  succeeded.
+- (vii) **The dispatch dry run**: `workflow_dispatch` (no inputs) runs
+  everything except the draft-creation step — build, sign, notes,
+  `latest.json` assembly — leaving `latest.json` as a workflow
+  artifact; on dispatch runs the tag check degrades to the
+  manifest-agreement check (`github.ref` is a branch there). The full
+  path is exercised by a real tag, the declared proof boundary.
+
+**The macOS rename.** Both macOS legs write
+`bundle/macos/EunomiaSync.app.tar.gz` — the same plain name (the
+bundler archives the `.app` and names the archive after it,
+`updater_bundle.rs`), and release asset names must be unique. Each leg
+renames its archive (+ `.sig`) to
+`<Product>_<version>_<aarch64|x64>.app.tar.gz` before upload, keyed by
+`uname -m` (fail-loud on any other arch, exactly-one-archive checked);
+the manifest script then slots those names into
+`darwin-aarch64`/`darwin-x86_64`. The `.app` directory itself is
+neither renamed nor uploaded: with `app` in the override's targets the
+bundler's .app cleanup ("Clean up .app if only building dmg or
+updater") does not run, so the directory stays beside the archive —
+the upload globs select only `*.app.tar.gz` and `*.app.tar.gz.sig`,
+and the manifest script would refuse the .app's files as unknown
+artifacts anyway. The `.app` ships inside the dmg (D-486's packaging
+story, unchanged).
+
+**The scripts (`.github/scripts/release/`, the node --test family of
+D-184/D-500; unit-tested in CI's lint job like the licenses and
+actionlint suites).** `version.mjs` (agreement + tag check; strict
+SemVer core incl. the no-leading-zero rule — the updater's semver
+crate rejects `01.0.0`, and the first test draft caught the pattern
+allowing it), `notes.mjs` (the CHANGELOG grammar consumer: strict
+`## [X.Y.Z] - YYYY-MM-DD` headings, the six change types, single-line
+bullets; blank lines/HTML comments/link definitions are not content; a
+wrapped or prose line inside a released section is REFUSED, not
+silently dropped — silently dropping it would publish incomplete
+notes; a released section with zero bullets is an error: the version
+was bumped but nothing recorded), `manifest.mjs` (validates the whole
+artifact tree — every file in a known slot, every slot filled exactly
+once, every `.sig` a single base64 line — then emits the manifest),
+and `updater.config.json` (the (ii) override). Exit codes follow the
+D-184 posture: 1 = a judgment failure (tag/section/entries), 2 = a
+refusal to judge.
+
+**The mutations (each verified red, restored, then green).** M1 the
+`darwin-x64` platform key (the updater's arch string is `x86_64`,
+`updater_arch`) — the manifest test's hand-derived oracle caught the
+script's typo; M2 a leading-zero version accepted by `\d+` — the
+version test caught the pattern; M3 an unknown runner label in
+release.yml — actionlint reddens and names the file (proving the new
+workflow is actually inside the lint gate, not silently skipped); M4
+missing/duplicated/stray artifacts, empty and non-base64 signatures,
+malformed changelog headings, pre-release spellings — the
+notes/manifest test batteries; M5 the `--config` targets array: the
+RFC 7396 replacement semantics were verified from source rather than
+mutated (a wrong guess here has no local oracle — the honest
+mitigation is the citation and the first-tag run).
+
+**The checks (all exit-code gated).** `pnpm lint:workflows`,
+`node --test` for all three release script test files (31 tests),
+`pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test` — all
+exit 0 on the task tree (`pnpm test`'s first two runs hit the
+pre-existing, load-sensitive ActivityDialog pager timeout — two
+DIFFERENT tests of that one spec, the file green in isolation and the
+third full run green 2955/2955, the documented flake class of
+D-421/D-508's records; the commit touches nothing under `src/`). No
+`.rs` file changed; `tauri.conf.json` is untouched (the override rides
+`--config`, so even the D-229/D-486 config pins' inputs are
+byte-identical). No Rust cargo run was needed for this diff.
+
+**Stated limits (rule 11).** No release build ran locally: the three-OS
+matrix, the signing with the real secrets, the artifact rename, and
+the draft creation are proven only by the FIRST REAL TAG RUN in CI,
+which needs the two repository secrets set by the owner (T-229's
+handoff, `docs/release-keys.md` "CI wiring"). That run — plus the
+install-side manual smoke (AppImage run, deb install, unsigned dmg
+context-menu open, NSIS install, and an actual update from an older
+installed version) — is follow-up material for the manual release
+checklist (docs/manual-smoke.md / the T-236 checklist card), recorded
+in the task report. The workflow file and CONTRIBUTING.md state the
+same boundary. The `requireSignedVersion`/`allowDowngrades` decision
+D-023 assigned here is ruled "stay at plugin defaults" — flipping them
+is a `tauri.conf.json` + D-229 pin (Rust) change outside this CI-side
+card; see docs/release-keys.md "Policy flags adjacent to the key".
+
+Follow-ups: the owner's actions (set the two GitHub secrets, then push
+the first `vX.Y.Z` tag after a released CHANGELOG section exists); the
+first-tag CI run as the manual release checklist's material (T-236);
+a `requireSignedVersion` flip card (config + pin edit, Rust zone).
+
+Round-1 review addendum (D-514, same task; report
+`/tmp/opencode/review-t-234/r1-report.md`, deepseek-v4.1-flash — VERDICT:
+APPROVE WITH FIXES, 0×P0, 1×P1, 1×P2, 6×P3; the schema/permissions/secrets/
+artifact-name and falsifiability audits all re-verified clean, 12
+independently re-derived mutations each reddening a test) — the findings
+processed:
+
+- **P1 (the tests pinned the repo's current version/changelog snapshot —
+  `'0.1.0'` literals, a `line === 14` Cargo pin, "no released sections
+  exist yet"; the documented release-preparation change itself would
+  redden CI) TAKEN** — the real-manifest tests now DERIVE their expected
+  version from the real `package.json` (the three-sites invariant as the
+  oracle, future-proof under any bump); the Cargo parse asserts
+  cross-site equality instead of a line number; the real-changelog
+  missing-section test probes the next-patch version (derivable, cannot
+  have a released section while the manifests declare the current one);
+  the disagreement fixtures derive their drift value too (a fixed
+  `'0.2.0'` literal silently stopped disagreeing once the simulation
+  bumped the repo to 0.2.0 — the simulation itself caught it).
+  Verified by re-staging the reviewer's reproduction: manifests bumped
+  to 0.2.0 + a released `## [0.2.0]` section (the first-release
+  simulation, multi-line comment included) → all three suites green;
+  the real files restored byte-identical afterwards.
+- **P2 (multi-line HTML comments were refused although the header
+  promised they are not content — and the shipped CHANGELOG.md comment
+  rides into the released section on the first release, exiting 2 at
+  line 12: reproduced by the reviewer on the real changelog) TAKEN** —
+  the parser now carries an `inComment` state from `<!--` to the line
+  containing `-->` (a `## ` heading still ends the section, so an
+  unterminated comment cannot swallow the document); the battery gained
+  the repo's own two-line comment shape and a single-line comment case.
+- P3 (the workflow header claimed a checklist "records" the first tag
+  run — nothing does; T-236 is pending) TAKEN — future tense, "to be
+  recorded by the pending T-236 card".
+- P3 (a dead `needle` oracle in the disagreement test — the assertion
+  could not distinguish WHICH site drifted) TAKEN — the assertion now
+  requires `<site>: <value>` for each injected drift.
+- P3 (unguarded output writes exited 1 with a bare stack trace,
+  violating both scripts' documented exit codes — reproduced) TAKEN —
+  notes.mjs's `--out` and manifest.mjs's `--out`/`--notes-out` are
+  wrapped, reporting `release: cannot write …` and exiting 2; both CLIs
+  gained the unwritable-path test.
+- P3 (the advertised dispatch dry run reds on today's tree — no
+  released changelog section exists yet) TAKEN as documentation — the
+  workflow header and CONTRIBUTING.md now state the precondition (the
+  dry run needs the release-ready tree; otherwise it reddens at the
+  gate in seconds, the same verdict a tag push would give).
+- P3 (D-514 said "first step" where the gate is the first build-gating
+  step, eighth overall) TAKEN — wording fixed above.
+- P3 (the changelog gate ran only in the release job — after ~1 h of
+  matrix builds) TAKEN — the build legs' gate step now also extracts
+  the notes for the manifest version, reddening a not-ready changelog
+  in seconds (which also gives the dispatch precondition its cheap
+  failure point).
+
+Round-2 review addendum (D-514, same task; report
+`/tmp/opencode/review-t-234/r2-report.md`, hy4-flash — VERDICT:
+REQUEST_CHANGES: 1×P0, 3×P3; the round-1 fixes were re-audited and
+confirmed sound, the derived oracles verified non-tautological) — the
+findings processed:
+
+- **P0 (the override's targets list had `dmg` but not `app` —
+  tauri-bundler `Settings::package_types()` filters the configured list
+  against the host's native types, so on macOS `[Dmg]` alone remains;
+  `bundle.rs` creates the `.app.tar.gz` updater archive only when the
+  configured types contain `MacOsBundle`, so both macOS legs would have
+  built the dmg but NO updater archive (a warning, not an error) and
+  the rename step would have found nothing to rename — the release job
+  unreachable) TAKEN** — `app` added to the override's targets. The
+  reviewer's predicted second-order effect was handled with it: with
+  `app` configured the bundler's .app cleanup no longer runs, so the
+  macOS upload globs were narrowed from `bundle/macos/*` to
+  `*.app.tar.gz` + `*.app.tar.gz.sig` (the kept `.app` directory is
+  never uploaded; the manifest script would refuse its files), and the
+  workflow comments + this record's macOS-rename paragraph were trued.
+  The P0 was re-verified against the sources before accepting
+  (`settings.rs` `package_types()` and `bundle.rs`'s updater condition
+  at tauri-cli-v2.12.5) — the executor's own research had missed it
+  because D-486's "the .app half arrives through the dmg target" (true
+  for the BUNDLES list) was over-read as "the app target is implicit"
+  (false for the configured package_types the updater gate reads).
+- P3 (the test count was stated as 30; the suites hold 31) TAKEN —
+  fixed here and in the commit message.
+- P3 (ARCHITECTURE.md's dispatch sentence lacked the release-ready
+  precondition) TAKEN — the clause added.
+- P3 (the parser accepted comment syntax the documented grammar never
+  mentioned, and one test's comment claimed an "unterminated comment
+  ends at the section boundary" behavior its terminated-comment fixture
+  never exercised) TAKEN — CONTRIBUTING.md's grammar gained the
+  comment bullet (line-start `<!-- ... -->`, single- or multi-line;
+  an open comment fails loudly); the parser now REFUSES an
+  unterminated comment (one post-loop check covers both the section
+  boundary and end of input — silently skipping would swallow the
+  entries after the unclosed `<!--`; the mutation battery showed a
+  second throw at the boundary was redundant and it was removed), and
+  the battery covers both refusal paths plus the repo's own two-line
+  comment shape.

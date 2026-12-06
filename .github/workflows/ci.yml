@@ -98,6 +98,16 @@ jobs:
         run: node --test .github/scripts/actionlint/ensure.test.mjs
       - name: Workflow lint (actionlint)
         run: pnpm run lint:workflows
+      # The release pipeline scripts (T-234): the version agreement gate,
+      # CHANGELOG.md notes extraction, and latest.json assembly — the
+      # same node --test family as the licenses/actionlint script tests
+      # above; the release workflow itself is linted by the actionlint
+      # step just run.
+      - name: Release scripts — unit tests
+        run: >-
+          node --test .github/scripts/release/version.test.mjs
+          .github/scripts/release/notes.test.mjs
+          .github/scripts/release/manifest.test.mjs
 
   test-matrix:
     name: test-matrix (${{ matrix.os }})

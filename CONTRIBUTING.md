@@ -177,25 +177,59 @@ version section and starts a fresh, empty `Unreleased`. The format is
 - Each entry is one `- ` bullet on a single line of plain text, with no backticks,
   links or other inline markup. It describes a user-visible change; it does not
   carry a task number or a commit hash.
+- HTML comments (`<!-- ... -->`, single- or multi-line, opened at a line's
+  beginning) are editor notes, not content: the release workflow's notes
+  extraction skips them, and a comment left open inside a section makes it fail
+  loudly instead of silently swallowing the entries that follow.
 - Link definitions at the bottom of the file connect each released heading to the
   GitHub comparison with the previous release
   (`https://github.com/yepbro/EunomiaSync/compare/<previous tag>...<tag>`). A
   `[Unreleased]` definition, when present, compares from the latest release tag to
-  `HEAD`; the first release links to its tag instead of a comparison. Use the actual
-  release tag name chosen by the release workflow; the script-owned `last` tag is a
-  daily-report marker, not a release. A link label matches its heading label exactly.
+  `HEAD`; the first release links to its tag instead of a comparison. Tags are
+  `vX.Y.Z` (the release workflow's trigger and check); the script-owned `last` tag
+  is a daily-report marker, not a release. A link label matches its heading label
+  exactly.
 - A released section is never rewritten. Corrections go into `Unreleased` and ride
   the next patch release.
 
 ### How release notes are consumed
 
-The release workflow (T-234, pending) will take the bullets under the released
-version's section as the change list and publish their texts, with the leading `- `
-removed and joined by single newlines, as the `notes` field of `latest.json`. The app
-already reads that field and shows each line as escaped plain text in the About
-window's update card (REL-002's update dialog, UPD-002). That workflow parses
-headings and bullets mechanically, so prose outside the sections is not release notes,
-and it depends on this grammar staying stable.
+The release workflow (`.github/workflows/release.yml`, T-234) takes the bullets
+under the released version's section as the change list and publishes their
+texts, with the leading `- ` removed and joined by single newlines, as the
+`notes` field of `latest.json`. The app already reads that field and shows each
+line as escaped plain text in the About window's update card (REL-002's update
+dialog, UPD-002). The same text is the GitHub Release draft's body. The
+workflow parses headings and bullets mechanically, so prose outside the
+sections is not release notes, and it depends on this grammar staying stable.
+
+### Making a release
+
+The release workflow runs on a pushed `vX.Y.Z` tag (the tag must match the
+version declared in the three manifests exactly — the workflow checks before
+building). The owner's procedure:
+
+1. Bump the version in the root `Cargo.toml` (`[workspace.package]`),
+   `package.json`, and `src-tauri/tauri.conf.json` together, in the change that
+   turns `## [Unreleased]` into the released section (see above).
+2. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow
+   builds the shipped artifacts on Linux (deb, AppImage), macOS (dmg for both
+   architectures) and Windows (NSIS), signs the update artifacts, and opens a
+   GitHub Release **draft** with the artifacts, `latest.json`, and the notes.
+3. Review the draft (artifacts, notes, `latest.json`) and publish it. The
+   updater's stable endpoint serves `latest.json` from the latest
+   non-prerelease release.
+
+Two repository secrets must be set by the owner for the signing step (see
+`docs/release-keys.md` — "CI wiring"): `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+A `workflow_dispatch` run (no tag) exercises the pipeline without creating a
+release: it builds, signs, and leaves the artifacts and the assembled
+`latest.json` as workflow artifacts for inspection — on a release-ready tree
+(the released changelog section present; the gate step reddens in seconds
+otherwise, exactly as a tag push would). What each run proves and what only a
+real tag run proves is documented in the workflow file itself.
 
 ## Review Process
 

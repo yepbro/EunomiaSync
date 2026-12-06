@@ -1480,7 +1480,9 @@ GitHub Actions workflow (`.github/workflows/ci.yml`) runs seventeen jobs
 (DECISIONS.md D-060, D-074, D-168, D-486):
 
 - **lint** — `cargo fmt --check`, `cargo clippy -D warnings`, ESLint,
-  Prettier, TypeScript.
+  Prettier, TypeScript, the workflow lint (actionlint) and the unit
+  tests of the scripts this job itself runs (licenses, actionlint
+  delivery, release pipeline — node --test).
 - **test-matrix** — `cargo test --workspace` on five OS legs
   (`ubuntu-latest`, `ubuntu-24.04`, `windows-latest`, `macos-15`,
   `macos-15-intel`), `fail-fast: false`; the frontend unit tests
@@ -1509,10 +1511,26 @@ GitHub Actions workflow (`.github/workflows/ci.yml`) runs seventeen jobs
   `tauri.conf.json` `bundle.targets`; the artifacts upload as CI
   artifacts (`if-no-files-found: error`). Installers are unsigned
   (spec §14 P1): the job configures no signing identity or secret,
-  and the update-artifact signing seam stays with the release
-  workflow (T-234, D-484). Installing the artifacts on clean systems
-  is the manual smoke in `docs/manual-smoke.md` §17 (spec §15.1's
-  manual-smoke home).
+  and the update-artifact signing seam belongs to the release
+  workflow (`.github/workflows/release.yml`, T-234, D-484). Installing
+  the artifacts on clean systems is the manual smoke in
+  `docs/manual-smoke.md` §17 (spec §15.1's manual-smoke home).
+
+A second workflow, `.github/workflows/release.yml` (T-234, D-514), is
+the tag-triggered release pipeline: on a pushed `vX.Y.Z` tag (checked
+against the three version manifests and the changelog's released section
+before any build) it builds the shipped artifacts on `ubuntu-24.04`,
+`macos-15`, `macos-15-intel` and `windows-latest` (the NSIS installer
+the package matrix does not build), signs the update artifacts with the
+production minisign key (repository secrets — `docs/release-keys.md`),
+assembles `latest.json` (the updater's manifest, from the CHANGELOG.md
+notes per its documented grammar), and opens a GitHub Release **draft**
+with the artifacts and the manifest. A `workflow_dispatch` run without a
+tag exercises the pipeline and leaves `latest.json` as a workflow
+artifact — on a release-ready tree (a released changelog section
+present; the gate fails in seconds otherwise). What the workflow proves
+locally (actionlint + the scripts' unit tests) versus what only a real
+tag run in CI proves is documented in the workflow file.
 
 ## Platform notes
 
