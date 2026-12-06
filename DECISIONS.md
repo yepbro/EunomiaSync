@@ -82475,3 +82475,32 @@ The review phase ends here: one round on
 opencode-go/deepseek-v4.1-flash (the CI-fix single-round
 discipline — the second round waived), APPROVE WITH FIXES, six
 findings taken, one noted.
+
+### D-513 — T-233: CHANGELOG.md uses Keep a Changelog with an empty Unreleased section, and SemVer rules live in CONTRIBUTING.md — 2026-12-06
+
+**Problem.** REL-002 requires SemVer versioning and release notes from
+`CHANGELOG.md`; section 15.5 requires the changelog to be current at release.
+No changelog existed, and the future release workflow (T-234) needs a grammar
+it can parse mechanically. The repository has no release tags — the only tag is
+`last`, a script-owned moving marker for the daily report — and all version
+declarations read `0.1.0`, so there is no history to transcribe.
+
+**Solution.** `CHANGELOG.md` follows Keep a Changelog 1.1.0: one `## [Unreleased]`
+section with no entries, spec reference links, and no invented released versions.
+`CONTRIBUTING.md` documents the SemVer bump rules, the three version declaration
+sites (`[workspace.package]` in the root `Cargo.toml`, `package.json`,
+`src-tauri/tauri.conf.json`), the heading/bullet/link grammar, and the notes
+contract: T-234 strips each leading `- ` and joins the bullet texts with newlines
+into `latest.json`'s `notes`, which the About window's update card renders as
+escaped plain text (no Markdown pipeline); bullets therefore carry no inline
+markup. Pre-release suffixes were deliberately left out of the rules — declaring
+them legal while the heading grammar admits only `X.Y.Z` would make the
+"three manifests agree" invariant unsatisfiable.
+
+**Review.** One round on opencode-go/deepseek-v4.1-flash (Markdown-only
+discipline, second round waived): APPROVE WITH FIXES — 1 P1 (notes transformation
+undefined), 2 P2 (pre-release contradiction, unsatisfiable `[Unreleased]` link
+rule), 4 P3 (heading position, workspace-manifest wording, future-work phrasing,
+About-window surface). All seven were verified against the files and taken in
+the amended commit. Checks: `pnpm format:check` exit 0; test suites not run for
+the Markdown-only diff.

@@ -140,6 +140,63 @@ We follow [Conventional Commits](https://www.conventionalcommits.org/):
 
 Common types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`.
 
+## Versioning and release notes
+
+EunomiaSync uses [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
+(spec REL-002). The version is `MAJOR.MINOR.PATCH` and is declared in three files
+that must always agree: the `[workspace.package]` version in the root `Cargo.toml`,
+inherited by every workspace member, `package.json`, and `src-tauri/tauri.conf.json`.
+Bump all three in the change that adds the changelog release heading.
+
+### When to bump
+
+- **MAJOR** — an incompatible change: a user-visible behavior or data format that
+  requires users to act, or the removal of a documented feature.
+- **MINOR** — a new backward-compatible feature or a substantial enhancement.
+- **PATCH** — a backward-compatible bug fix, or a documentation correction that
+  ships with a build.
+
+The stable update channel carries final `MAJOR.MINOR.PATCH` versions. While the major
+version is `0`, MINOR is used for features and PATCH for fixes, as SemVer permits.
+
+### Maintaining `CHANGELOG.md`
+
+`CHANGELOG.md` is the single source of release notes. Contributors add entries under
+`## [Unreleased]` as their changes land; a release replaces that heading with a
+version section and starts a fresh, empty `Unreleased`. The format is
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) with these rules:
+
+- `## [Unreleased]` is present immediately below the file's title and introduction
+  at all times.
+- A released section is `## [X.Y.Z] - YYYY-MM-DD`, with a zero-padded ISO date and
+  a version label identical to the one in the three manifests. Sections are in
+  descending version order, below `Unreleased`.
+- Change types use exactly these headings, in this order; omit a type with no
+  entries: `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`,
+  `### Security`.
+- Each entry is one `- ` bullet on a single line of plain text, with no backticks,
+  links or other inline markup. It describes a user-visible change; it does not
+  carry a task number or a commit hash.
+- Link definitions at the bottom of the file connect each released heading to the
+  GitHub comparison with the previous release
+  (`https://github.com/yepbro/EunomiaSync/compare/<previous tag>...<tag>`). A
+  `[Unreleased]` definition, when present, compares from the latest release tag to
+  `HEAD`; the first release links to its tag instead of a comparison. Use the actual
+  release tag name chosen by the release workflow; the script-owned `last` tag is a
+  daily-report marker, not a release. A link label matches its heading label exactly.
+- A released section is never rewritten. Corrections go into `Unreleased` and ride
+  the next patch release.
+
+### How release notes are consumed
+
+The release workflow (T-234, pending) will take the bullets under the released
+version's section as the change list and publish their texts, with the leading `- `
+removed and joined by single newlines, as the `notes` field of `latest.json`. The app
+already reads that field and shows each line as escaped plain text in the About
+window's update card (REL-002's update dialog, UPD-002). That workflow parses
+headings and bullets mechanically, so prose outside the sections is not release notes,
+and it depends on this grammar staying stable.
+
 ## Review Process
 
 - Maintainers will review your pull request and may request changes or provide feedback.
