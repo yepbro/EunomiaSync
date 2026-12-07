@@ -84228,88 +84228,6 @@ had missed. Dispositions, all TAKEN in the amended commit:
   the gap closes when that task merges. No counter action (the
   numbers come from task-id-mcp next_id on demand).
 
-### D-526 — T-586: the parity pins' twins gain the hide-by-class arm — class-list assertions beside every T-582 visibility guard in the six pin files, closing the D-522 boundary — 2026-12-07
-
-**Card:** T-586 — the D-522 follow-up (the visually-hidden CLASS arm
-was "honestly outside the unit guard's reach" there); the owner's
-triage ruling — a classes() assertion beside each guard, both DOM-name
-arms of the class-based hide (visually-hidden AND hidden), per-file,
-no shared helper (the T-582 uniformity). Flash discipline.
-
-**The form:** every parity-pair twin guard in the six pin files
-(ActivityDialog, HistoryDialog, SyncSummaryTable, SyncSummaryDialog,
-SettingsBackupsTab, MarkdownWarnings) gained adjacent
-`expect(<the same twin expression>.classes()).not.toContain('visually-hidden')`
-and `.not.toContain('hidden')` — 66 sites: 65 carry both arms; the
-SyncSummaryDialog chip twins carry the hidden arm only, because their
-guard selector is `span[aria-hidden="true"]:not(.visually-hidden)` —
-a classed twin cannot match, so the visually-hidden absence is
-selector-guaranteed there and the guard's own get() throws under the
-mutation (review r1 P3-1; the tautological arm dropped, a comment
-records the guarantee). 131 assertions (per file: ActivityDialog 15,
-HistoryDialog 16, SyncSummaryTable 11, SyncSummaryDialog 8,
-SettingsBackupsTab 11, MarkdownWarnings 5 sites), each beside its
-isVisible() guard on the same element the twin text assertion reads;
-one comment sentence per file records the new arm and its
-justification.
-
-**Form falsifiability (verified, rules 2 and 4):** the first form
-written — `toEqual(expect.not.arrayContaining(['visually-hidden',
-'hidden']))` — CANNOT FAIL in vitest 4.1.12: the asymmetric matcher is
-a superset check (`ArrayContaining` = `!sample.every(...)`; probe:
-`expect(['visually-hidden']).toEqual(expect.not.arrayContaining([...]))`
-PASSES). The per-file mutation battery caught it; the landed form is
-plain `not.toContain` — exact-element on arrays (SameValueZero;
-probe: a present name reds, clean lists pass,
-`['visually-hidden']` does not trigger the `'hidden'` arm, and
-`['hidden-chip']` does not trigger either). `classes()` verified on
-the installed @vue/test-utils 2.6.0
-(dist/vue-test-utils.esm-bundler.mjs:5130 —
-`Array.from(element.classList)`).
-
-**Mutations (one per component; visually-hidden added to every twin
-element the file's guards read):** each reddened exactly its own
-file's tests — at the new class assertions, or in SyncSummaryDialog at
-the chip guard's selector throw; every restore verified byte-identical
-(backups under the gitignored target/t586-mutations/). MarkdownWarnings
-4 failed; SyncSummaryTable 2 failed | 6 passed; the other four exited 1
-with failures at the new lines.
-
-**The hidden arm's justification (review r1 P3-2):** `.hidden` has no
-rule in the app's own stylesheets (grep: only `.hidden-chip`,
-unrelated); the name is pinned as the defensive sibling DOM hide name
-(Tailwind v4 is a dependency — a built stylesheet could serve the
-utility). The comments were reworded from "both hide through CSS" to
-"visually-hidden hides through CSS the unit environment never loads,
-and hidden is pinned as the sibling DOM hide name".
-
-**Checks (exit codes; the diff touches .ts only):** `pnpm lint` — 0;
-`pnpm format:check` — 0; `pnpm typecheck` — 0; the vitest full suite —
-3013/3013 green (114 files) at `--testTimeout=20000`. The
-ActivityDialog Load-more pager tests carry the D-511/D-522-recorded
-5 s load flake: on a busy machine full runs dropped 1–4 pager tests to
-`Test timed out in 5000ms` — timeouts, never assertion failures —
-while the file stays green in isolation (41/41) and one default-timeout
-full run was green earlier the same day. e2e not run —
-unit-specs-only diff.
-
-**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-07;
-APPROVE WITH FIXES — 0×P0, 0×P1, 1×P2, 3×P3):** the reviewer
-re-verified first-hand: 66/66 guard coverage by a paren-balancing
-parser with receiver-expression matching, the API sources, the
-falsifiability probes (both forms), and that the diff's only deletions
-are the six extended comment sentences — no test weakened or narrowed;
-it re-ran lint/format/typecheck (all 0) and the suite (the flake
-above). P2-1 the D-522 boundary claims went stale and no entry
-recorded the closure — TAKEN (this entry, folded into the amended
-commit). P3-1 the chip-site visually-hidden arm tautological — TAKEN
-(the arm dropped with the selector comment; the commit message
-corrected to "131 assertions"). P3-2 the comments' justification
-overstatement — TAKEN (reworded per the paragraph above). P3-3 the
-pager flake — NOTED (recorded here; a per-file timeout raise for the
-pager tests is a possible follow-up, reported to the orchestrator).
-The flash single-round discipline applies (the second round waived).
-
 ### D-525 — T-585: the sync panel's summary opener serves a refused run's committed terminal row — the run entry's refusal arm re-folds `sync_last_result` through the store's load — 2026-12-07
 
 Sources: card T-585 (the D-520 reading-1 escalation; the owner ruling
@@ -84410,3 +84328,85 @@ amended commit):**
   pin", but the additive S10 e2e assertion falsifies the arm too (the
   mount load ran before the stub wrote the memory): the entry and the
   commit message reworded to the two-oracle form.
+
+### D-526 — T-586: the parity pins' twins gain the hide-by-class arm — class-list assertions beside every T-582 visibility guard in the six pin files, closing the D-522 boundary — 2026-12-07
+
+**Card:** T-586 — the D-522 follow-up (the visually-hidden CLASS arm
+was "honestly outside the unit guard's reach" there); the owner's
+triage ruling — a classes() assertion beside each guard, both DOM-name
+arms of the class-based hide (visually-hidden AND hidden), per-file,
+no shared helper (the T-582 uniformity). Flash discipline.
+
+**The form:** every parity-pair twin guard in the six pin files
+(ActivityDialog, HistoryDialog, SyncSummaryTable, SyncSummaryDialog,
+SettingsBackupsTab, MarkdownWarnings) gained adjacent
+`expect(<the same twin expression>.classes()).not.toContain('visually-hidden')`
+and `.not.toContain('hidden')` — 66 sites: 65 carry both arms; the
+SyncSummaryDialog chip twins carry the hidden arm only, because their
+guard selector is `span[aria-hidden="true"]:not(.visually-hidden)` —
+a classed twin cannot match, so the visually-hidden absence is
+selector-guaranteed there and the guard's own get() throws under the
+mutation (review r1 P3-1; the tautological arm dropped, a comment
+records the guarantee). 131 assertions (per file: ActivityDialog 15,
+HistoryDialog 16, SyncSummaryTable 11, SyncSummaryDialog 8,
+SettingsBackupsTab 11, MarkdownWarnings 5 sites), each beside its
+isVisible() guard on the same element the twin text assertion reads;
+one comment sentence per file records the new arm and its
+justification.
+
+**Form falsifiability (verified, rules 2 and 4):** the first form
+written — `toEqual(expect.not.arrayContaining(['visually-hidden',
+'hidden']))` — CANNOT FAIL in vitest 4.1.12: the asymmetric matcher is
+a superset check (`ArrayContaining` = `!sample.every(...)`; probe:
+`expect(['visually-hidden']).toEqual(expect.not.arrayContaining([...]))`
+PASSES). The per-file mutation battery caught it; the landed form is
+plain `not.toContain` — exact-element on arrays (SameValueZero;
+probe: a present name reds, clean lists pass,
+`['visually-hidden']` does not trigger the `'hidden'` arm, and
+`['hidden-chip']` does not trigger either). `classes()` verified on
+the installed @vue/test-utils 2.6.0
+(dist/vue-test-utils.esm-bundler.mjs:5130 —
+`Array.from(element.classList)`).
+
+**Mutations (one per component; visually-hidden added to every twin
+element the file's guards read):** each reddened exactly its own
+file's tests — at the new class assertions, or in SyncSummaryDialog at
+the chip guard's selector throw; every restore verified byte-identical
+(backups under the gitignored target/t586-mutations/). MarkdownWarnings
+4 failed; SyncSummaryTable 2 failed | 6 passed; the other four exited 1
+with failures at the new lines.
+
+**The hidden arm's justification (review r1 P3-2):** `.hidden` has no
+rule in the app's own stylesheets (grep: only `.hidden-chip`,
+unrelated); the name is pinned as the defensive sibling DOM hide name
+(Tailwind v4 is a dependency — a built stylesheet could serve the
+utility). The comments were reworded from "both hide through CSS" to
+"visually-hidden hides through CSS the unit environment never loads,
+and hidden is pinned as the sibling DOM hide name".
+
+**Checks (exit codes; the diff touches .ts only):** `pnpm lint` — 0;
+`pnpm format:check` — 0; `pnpm typecheck` — 0; the vitest full suite —
+3013/3013 green (114 files) at `--testTimeout=20000`. The
+ActivityDialog Load-more pager tests carry the D-511/D-522-recorded
+5 s load flake: on a busy machine full runs dropped 1–4 pager tests to
+`Test timed out in 5000ms` — timeouts, never assertion failures —
+while the file stays green in isolation (41/41) and one default-timeout
+full run was green earlier the same day. e2e not run —
+unit-specs-only diff.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-07;
+APPROVE WITH FIXES — 0×P0, 0×P1, 1×P2, 3×P3):** the reviewer
+re-verified first-hand: 66/66 guard coverage by a paren-balancing
+parser with receiver-expression matching, the API sources, the
+falsifiability probes (both forms), and that the diff's only deletions
+are the six extended comment sentences — no test weakened or narrowed;
+it re-ran lint/format/typecheck (all 0) and the suite (the flake
+above). P2-1 the D-522 boundary claims went stale and no entry
+recorded the closure — TAKEN (this entry, folded into the amended
+commit). P3-1 the chip-site visually-hidden arm tautological — TAKEN
+(the arm dropped with the selector comment; the commit message
+corrected to "131 assertions"). P3-2 the comments' justification
+overstatement — TAKEN (reworded per the paragraph above). P3-3 the
+pager flake — NOTED (recorded here; a per-file timeout raise for the
+pager tests is a possible follow-up, reported to the orchestrator).
+The flash single-round discipline applies (the second round waived).
