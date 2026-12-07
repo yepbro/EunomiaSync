@@ -83676,3 +83676,88 @@ commit).** The round-2 fixes:
 - P3-2: the skip stub's finish uses the §9.4 counted rule (all good
   `success`, none `failed`, between `partial`) instead of the
   two-party formula that answered `success` on an all-skipped world.
+
+### D-522 — T-582: the parity pins' twins gain the visual-exposure guard — isVisible() beside every parity-pair twin assertion in the six pin files; the visually-hidden class arm is honestly outside the unit guard's reach — 2026-12-07
+
+**Problem:** D-511's review r1 P3-2 (deferred there as pattern-level):
+the landed parity-pair pins guard the name span (the atName guard) and
+the twin's aria-hidden (the twin assertion) but not the twin's VISUAL
+exposure — a hidden or visually-hidden twin leaves every pin green
+while the pair's visible half is blank. Owner ruling 2026-12-06
+(triage): take as a flash task, guards per file, no shared helper.
+
+**The form:** every parity-pair twin assertion in the six pin files
+(ActivityDialog, HistoryDialog, SyncSummaryTable, SyncSummaryDialog,
+SettingsBackupsTab, MarkdownWarnings) gained an adjacent
+`expect(<wrapper>.get(<twinSelector>).isVisible()).toBe(true)` — 66
+assertions (ActivityDialog 15, HistoryDialog 16, SyncSummaryTable 11,
+SyncSummaryDialog 8, SettingsBackupsTab 11, MarkdownWarnings 5; loops
+and maps guard each element via `every(...)` or in-loop checks). The
+asserted element is the one the twin text assertion reads (review r1
+P3-3: the .ss-file guard sits on the inner `code`, not the enclosing
+span). The HistoryDialog `.hist-restored` chip — the aria-hidden
+visible half of the composed entity name's "Restored" part — was the
+sweep's one miss (review r1 P2-1): its guard sits at the restore-flow
+text read.
+
+**Semantics (verified, rule 2):** @vue/test-utils 2.6.0 isVisible()
+(dist/vue-test-utils.esm-bundler.mjs, isElementVisible): computed
+display !== none, visibility !== hidden/collapse, opacity !== 0, no
+`hidden` attribute, not inside a closed details, recursively up the
+ancestor chain.
+
+**Mutations (M5 = hide the twin, extending D-511's M-conventions):**
+the hidden-attribute arm reddens exactly the mutated file's guards
+(one component per run; backups and restorations under the gitignored
+target/t582-mutations/, every restoration cmp-verified
+byte-identical): MarkdownWarnings li twin → 2 tests red at the guards;
+SyncSummaryTable .ss-proj → the parity test's .ss-proj guard;
+HistoryDialog .hist-empty → the empty-state test; HistoryDialog
+.hist-restored chip → the restore-flow test (the review fix);
+SyncSummaryDialog .hist-empty → the noRuns test; SettingsBackupsTab
+.ps-backups-empty → the empty test; ActivityDialog .act-state → the
+loading test. Every failure sits at the new isVisible assertion; the
+text reads still pass.
+
+**The honest boundary (rule 11):** the visually-hidden CLASS arm stays
+green — proven, not assumed (the class applied to a MarkdownWarnings
+twin; the file exited 0). The unit environment is happy-dom with
+vitest's default CSS stubbing (vite.config.ts's test block; no
+stylesheet loads), and the class (src/styles/base.css:108 — not
+theme.css, correcting the task brief's pointer) hides via
+clip-path/1px sizing, not display — isVisible() cannot observe it in
+this environment even in principle. What the unit guard covers: the
+DOM-expressible hides (the hidden attribute, inline
+display:none/visibility/opacity — v-show and the like, closed
+details, hidden ancestors). The class arm belongs to the
+browser-visual surface; a manual-smoke line and/or a complementary
+`classes()` assertion is an owner decision (follow-up reported to the
+orchestrator, not taken here).
+
+**Checks (exit codes; the diff touches .ts only):** `pnpm lint` — 0;
+`pnpm format:check` — 0 (one hand-wrapped guard re-wrapped by
+prettier); `pnpm typecheck` — 0; `pnpm test` — 0, 3012 passed (114
+files) on the full re-run; the first full run red 2 pre-existing
+load-flake TIMEOUTS in ActivityDialog's pager tests (the D-511-recorded
+shape: green in isolation and on the full re-run, no assertion
+failure). e2e not run — unit-specs-only diff.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-07; report
+target/review/t582-r1-report.md, prompt alongside): APPROVE WITH FIXES — 0×P0,
+0×P1, 2×P2, 4×P3.** The reviewer re-ran the 6 specs and the full suite
+(both exit 0), probed happy-dom's hidden/display observability, and
+verified the guard count and that the diff's only deletions are two
+comment re-wraps. P2-1 the .hist-restored chip unguarded — TAKEN (the
+guard plus its mutation); P2-2 no DECISIONS entry — TAKEN (this entry,
+folded into the amended commit); P3-1 the class-arm boundary unrecorded
+— TAKEN (this entry's boundary paragraph; the manual-smoke line is out
+of this task's zone — follow-up to the orchestrator); P3-2 the
+comments' "every twin assertion" overstatement — TAKEN (the wording
+narrowed to "every parity-pair twin assertion" in the five comments
+and the commit message; the unguarded reads are functional business
+reads of twin elements, not parity pins); P3-3 the .ss-file guard on
+the span rather than the asserted code — TAKEN (the guard moved onto
+the code element; the ancestor recursion still reds a span-level
+hide); P3-4 SyncSummaryTable lacked the origin comment — TAKEN (the
+comment added). The flash single-round discipline applies (the second
+round waived).

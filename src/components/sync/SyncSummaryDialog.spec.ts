@@ -451,7 +451,13 @@ describe('SyncSummaryDialog reads (reading 9)', () => {
     const wrapper = await mountDialog(pinia, { load: false })
 
     expect(wrapper.get('.hist-empty .visually-hidden').text()).toBe('No sync has run yet.')
-    // The twin too (review r1 P2-4): un-hiding it reds here.
+    // The twin too (review r1 P2-4): un-hiding it reds here. The twin
+    // must stay VISIBLY rendered as well — hiding it (the hidden
+    // attribute, an inline display:none, a hidden ancestor) leaves the
+    // pair's visible half blank while the text read still passes (D-511
+    // review r1 P3-2). Every parity-pair twin assertion in this file carries
+    // the isVisible check beside it.
+    expect(wrapper.get('.hist-empty span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(wrapper.get('.hist-empty span[aria-hidden="true"]').text()).toBe('No sync has run yet.')
     expect(wrapper.find('tbody tr').exists()).toBe(false)
     expect(wrapper.find('.modal-error').exists()).toBe(false)
@@ -565,6 +571,8 @@ describe('SyncSummaryDialog reads (reading 9)', () => {
         ].join(' '),
       )
       expect(note.find('.ss-code-row[aria-hidden="true"]').exists()).toBe(true)
+      expect(note.get('.ss-code-row[aria-hidden="true"]').isVisible()).toBe(true)
+      expect(note.get('.ss-details[aria-hidden="true"]').isVisible()).toBe(true)
       expect(note.get('.ss-details[aria-hidden="true"]').text()).toBe(
         'cancelled by the user before the backups',
       )
@@ -635,6 +643,7 @@ describe('SyncSummaryDialog backup no-write line (T-204, BKP-005/S10, D-363)', (
       expect(wrapper.get('.ss-no-changes .visually-hidden').text()).toBe(
         i18n.global.t('errors.noChanges.backup'),
       )
+      expect(wrapper.get('.ss-no-changes span[aria-hidden="true"]').isVisible()).toBe(true)
       expect(wrapper.get('.ss-no-changes span[aria-hidden="true"]').text()).toBe(
         i18n.global.t('errors.noChanges.backup'),
       )
@@ -696,7 +705,9 @@ describe('SyncSummaryDialog parity pairs (D-492, T-571)', () => {
     const subtitle = wrapper.get('p.ss-subtitle')
     const note = i18n.global.t('sync.outcomeNote.success')
     expect(atName(subtitle)).toBe(`success ${note}`)
+    expect(subtitle.get('.ss-run-badge[aria-hidden="true"]').isVisible()).toBe(true)
     expect(subtitle.get('.ss-run-badge[aria-hidden="true"]').text()).toBe('success')
+    expect(subtitle.get('span[aria-hidden="true"]:not(.ss-run-badge)').isVisible()).toBe(true)
     expect(subtitle.get('span[aria-hidden="true"]:not(.ss-run-badge)').text()).toBe(note)
 
     const chips = wrapper.findAll('.ss-count')
@@ -709,10 +720,14 @@ describe('SyncSummaryDialog parity pairs (D-492, T-571)', () => {
       'Failed 0',
     ])
     expect(
+      chips.every((chip) => chip.get('span[aria-hidden="true"]:not(.visually-hidden)').isVisible()),
+    ).toBe(true)
+    expect(
       chips.map((chip) => chip.get('span[aria-hidden="true"]:not(.visually-hidden)').text()),
     ).toEqual(['Written', 'Unchanged', 'Skipped', 'Failed'])
     for (const chip of chips) {
       expect(chip.find('strong[aria-hidden="true"]').exists()).toBe(true)
+      expect(chip.get('strong[aria-hidden="true"]').isVisible()).toBe(true)
     }
     // The chips' numbers equal the run cells (the existing battery's
     // oracle, re-read through the aria-hidden strongs).

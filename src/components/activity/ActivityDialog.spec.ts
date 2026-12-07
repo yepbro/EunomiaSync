@@ -365,12 +365,19 @@ describe('ActivityDialog — the mount fetch and the wire facts (T-213)', () => 
     // announcement carries it on the bridge; the visible twin is
     // aria-hidden.
     expect(wrapper.get('.act-state .visually-hidden').text()).toBe('Loading the journal…')
+    // The twin must stay VISIBLY rendered too — hiding it (the hidden
+    // attribute, an inline display:none, a hidden ancestor) leaves the
+    // pair's visible half blank while the text read still passes (D-511
+    // review r1 P3-2). Every parity-pair twin assertion in this file
+    // carries the isVisible check beside it.
+    expect(wrapper.get('.act-state span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(wrapper.get('.act-state span[aria-hidden="true"]').text()).toBe('Loading the journal…')
     await settleUntil(() => wrapper.find('.act-state').isVisible() === false)
     expect(wrapper.find('.hist-empty').isVisible()).toBe(true)
     expect(wrapper.get('.hist-empty .visually-hidden').text()).toBe(
       'Nothing matches the current filters.',
     )
+    expect(wrapper.get('.hist-empty span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(wrapper.get('.hist-empty span[aria-hidden="true"]').text()).toBe(
       'Nothing matches the current filters.',
     )
@@ -390,6 +397,7 @@ describe('ActivityDialog — the mount fetch and the wire facts (T-213)', () => 
     expect(subtitle.get('.visually-hidden').text()).toBe(
       'User-visible actions; diagnostic entries go only to the file log.',
     )
+    expect(subtitle.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(subtitle.get('span[aria-hidden="true"]').text()).toBe(
       'User-visible actions; diagnostic entries go only to the file log.',
     )
@@ -397,6 +405,7 @@ describe('ActivityDialog — the mount fetch and the wire facts (T-213)', () => 
     expect(limits.get('.visually-hidden').text()).toBe(
       'Limits: 10,000 entries or 180 days, cleaned at startup and once a day.',
     )
+    expect(limits.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(limits.get('span[aria-hidden="true"]').text()).toBe(
       'Limits: 10,000 entries or 180 days, cleaned at startup and once a day.',
     )
@@ -681,6 +690,7 @@ describe('ActivityDialog — the honest body states', () => {
     expect(wrapper.get('.hist-empty .visually-hidden').text()).toBe(
       'Nothing matches the current filters.',
     )
+    expect(wrapper.get('.hist-empty span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(wrapper.get('.hist-empty span[aria-hidden="true"]').text()).toBe(
       'Nothing matches the current filters.',
     )
@@ -1183,6 +1193,7 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     expect(wrapper.get('.act-truncated .visually-hidden').text()).toBe(
       'Showing the newest 500 of 501 matching entries.',
     )
+    expect(wrapper.get('.act-truncated span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(wrapper.get('.act-truncated span[aria-hidden="true"]').text()).toBe(
       'Showing the newest 500 of 501 matching entries.',
     )
@@ -1195,6 +1206,7 @@ describe('ActivityDialog — the Load-more pager (T-427, D-376)', () => {
     expect(final.text()).not.toContain('newest')
     // The terminal sentence lands on both arms of the pair.
     expect(final.get('.visually-hidden').text()).toBe('All 501 matching entries shown.')
+    expect(final.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(final.get('span[aria-hidden="true"]').text()).toBe('All 501 matching entries shown.')
   })
 
@@ -1381,6 +1393,7 @@ describe('ActivityDialog parity pairs (D-492, T-571)', () => {
 
     const headers = wrapper.findAll('thead th')
     expect(headers.map((th) => atName(th))).toEqual(['Time', 'Action', 'Project / path', 'Result'])
+    expect(headers.every((th) => th.get('span[aria-hidden="true"]').isVisible())).toBe(true)
     expect(headers.map((th) => th.get('span[aria-hidden="true"]').text())).toEqual([
       'Time',
       'Action',
@@ -1397,17 +1410,26 @@ describe('ActivityDialog parity pairs (D-492, T-571)', () => {
       .sort((a, b) => a.sortOrder - b.sortOrder)[1]!
     const coded = wrapper.findAll('tbody tr').find((row) => row.find('.act-code').exists())!
     expect(atName(coded.get('.act-action'))).toBe('Sync Project sync E_FILE_LOCKED')
+    expect(coded.get('.act-type[aria-hidden="true"]').isVisible()).toBe(true)
     expect(coded.get('.act-type[aria-hidden="true"]').text()).toBe('Sync')
+    expect(
+      coded.get('.act-action > span[aria-hidden="true"]:not(.act-type):not(.act-code)').isVisible(),
+    ).toBe(true)
     expect(
       coded.get('.act-action > span[aria-hidden="true"]:not(.act-type):not(.act-code)').text(),
     ).toBe('Project sync')
+    expect(coded.get('.act-code[aria-hidden="true"]').isVisible()).toBe(true)
     expect(coded.get('.act-code[aria-hidden="true"]').text()).toBe('E_FILE_LOCKED')
     expect(atName(coded.get('.act-object'))).toBe(`${beta.name} /repos/beta/AGENTS.md`)
+    expect(coded.get('.act-object > span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(coded.get('.act-object > span[aria-hidden="true"]').text()).toBe(beta.name)
+    expect(coded.get('.act-path[aria-hidden="true"]').isVisible()).toBe(true)
     expect(coded.get('.act-path[aria-hidden="true"]').text()).toBe('/repos/beta/AGENTS.md')
     expect(atName(coded.get('.hist-op-cell'))).toBe('error')
+    expect(coded.get('.act-res[aria-hidden="true"]').isVisible()).toBe(true)
     expect(coded.get('.act-res[aria-hidden="true"]').text()).toBe('error')
     // The time cell names itself with the very string it shows.
+    expect(coded.get('.hist-when span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(coded.get('.hist-when span[aria-hidden="true"]').text()).toBe(
       atName(coded.get('.hist-when')),
     )

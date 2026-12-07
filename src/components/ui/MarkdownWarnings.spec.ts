@@ -39,7 +39,13 @@ describe('MarkdownWarnings parity pairs (D-506, T-577)', () => {
     expect(item.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
     expect(item.get('.visually-hidden').text()).toBe('Unclosed code block starting at line 3')
     // The visible twin is aria-hidden with the same string —
-    // un-hiding it reds here.
+    // un-hiding it reds here. The twin must stay VISIBLY rendered
+    // too: hiding it (the hidden attribute, an inline display:none,
+    // a hidden ancestor) leaves the pair's visible half blank while
+    // the text read still passes — the twin-exposure guard (D-511
+    // review r1 P3-2). Every parity-pair twin assertion in this file
+    // carries the isVisible check beside it.
+    expect(item.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(item.get('span[aria-hidden="true"]').text()).toBe(
       'Unclosed code block starting at line 3',
     )
@@ -54,9 +60,11 @@ describe('MarkdownWarnings parity pairs (D-506, T-577)', () => {
     expect(items).toHaveLength(2)
     expect(items[0]!.get('.visually-hidden').text()).toBe('Unclosed code block starting at line 2')
     expect(items[1]!.get('.visually-hidden').text()).toBe('Unclosed code block starting at line 9')
+    expect(items[0]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(items[0]!.get('span[aria-hidden="true"]').text()).toBe(
       'Unclosed code block starting at line 2',
     )
+    expect(items[1]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(items[1]!.get('span[aria-hidden="true"]').text()).toBe(
       'Unclosed code block starting at line 9',
     )
@@ -67,6 +75,7 @@ describe('MarkdownWarnings parity pairs (D-506, T-577)', () => {
     const hint = wrapper.get('.ps-hint')
     expect(hint.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
     expect(hint.get('.visually-hidden').text()).toBe('No Markdown warnings.')
+    expect(hint.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(hint.get('span[aria-hidden="true"]').text()).toBe('No Markdown warnings.')
   })
 })
@@ -85,6 +94,7 @@ describe('the field-label parity pair (D-509, T-579)', () => {
     expect(label.get('.visually-hidden').text()).toBe('Warnings (do not block saving)')
     // The visible twin is aria-hidden with the same string —
     // un-hiding it reds here.
+    expect(label.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(label.get('span[aria-hidden="true"]').text()).toBe('Warnings (do not block saving)')
   })
 })

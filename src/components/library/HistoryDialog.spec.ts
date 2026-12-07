@@ -224,7 +224,13 @@ describe('HistoryDialog — the list (T-195, LIB-026, D-303 reading 2)', () => {
     expect(wrapper.get('.hist-empty').attributes('hidden')).toBeUndefined()
     expect(wrapper.get('.hist-table').attributes('hidden')).toBeDefined()
     // The empty sentence's parity pair (D-492/T-571).
+    // The twin must stay VISIBLY rendered too — hiding it (the hidden
+    // attribute, an inline display:none, a hidden ancestor) leaves the
+    // pair's visible half blank while the text read still passes (D-511
+    // review r1 P3-2). Every parity-pair twin assertion in this file carries
+    // the isVisible check beside it.
     expect(wrapper.get('.hist-empty .visually-hidden').text()).toBe('No versions yet.')
+    expect(wrapper.get('.hist-empty span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(wrapper.get('.hist-empty span[aria-hidden="true"]').text()).toBe('No versions yet.')
   })
 })
@@ -336,12 +342,16 @@ describe('HistoryDialog — the version view (D-303 reading 4)', () => {
     const rows = body.findAll('.hist-snap-row')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.get('.hist-snap-key .visually-hidden').text()).toBe('Name')
+    expect(rows[0]!.get('.hist-snap-key span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(rows[0]!.get('.hist-snap-key span[aria-hidden="true"]').text()).toBe('Name')
     expect(rows[0]!.findAll('.visually-hidden')[1]!.text()).toBe('Renamed instruction')
+    expect(rows[0]!.findAll('span[aria-hidden="true"]')[1]!.isVisible()).toBe(true)
     expect(rows[0]!.findAll('span[aria-hidden="true"]')[1]!.text()).toBe('Renamed instruction')
     expect(rows[1]!.get('.hist-snap-key .visually-hidden').text()).toBe('State')
+    expect(rows[1]!.get('.hist-snap-key span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(rows[1]!.get('.hist-snap-key span[aria-hidden="true"]').text()).toBe('State')
     expect(rows[1]!.findAll('.visually-hidden')[1]!.text()).toBe('active')
+    expect(rows[1]!.findAll('span[aria-hidden="true"]')[1]!.isVisible()).toBe(true)
     expect(rows[1]!.findAll('span[aria-hidden="true"]')[1]!.text()).toBe('active')
   })
 
@@ -406,6 +416,7 @@ describe('HistoryDialog — the restore flow (LIB-027, D-303 readings 5–8)', (
     expect(histRows(wrapper)[0]!.find('.hist-op').text()).toBe('restore')
     const deleteRow = histRows(wrapper).find((row) => row.find('.hist-op').text() === 'delete')!
     expect(deleteRow.find('.hist-restored').exists()).toBe(true)
+    expect(deleteRow.get('.hist-restored').isVisible()).toBe(true)
     expect(deleteRow.find('.hist-restored').text()).toBe('Restored')
     expect(deleteRow.find('.hist-restore-btn').exists()).toBe(false)
     // Focus never dropped to `<body>` (the T-194 discipline, round-1
@@ -638,6 +649,7 @@ describe('HistoryDialog parity pairs (D-492, T-571)', () => {
     expect(atName(subtitle)).toBe(
       'A version is created only on a real change; up to 200 versions per entity, the oldest beyond that are deleted.',
     )
+    expect(subtitle.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(subtitle.get('span[aria-hidden="true"]').text()).toBe(
       'A version is created only on a real change; up to 200 versions per entity, the oldest beyond that are deleted.',
     )
@@ -650,6 +662,7 @@ describe('HistoryDialog parity pairs (D-492, T-571)', () => {
       'Entity',
       'Snapshot',
     ])
+    expect(headers.every((th) => th.get('span[aria-hidden="true"]').isVisible())).toBe(true)
     expect(headers.map((th) => th.get('span[aria-hidden="true"]').text())).toEqual([
       '#',
       'When',
@@ -663,12 +676,16 @@ describe('HistoryDialog parity pairs (D-492, T-571)', () => {
     // The delete row: the composed entity pair names the variant (the
     // name it died with), the op chip is the twin.
     expect(atName(deleteRow.get('.hist-entity'))).toBe('Scratch')
+    expect(deleteRow.get('.hist-entity > span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(deleteRow.get('.hist-entity > span[aria-hidden="true"]').text()).toBe('Scratch')
     expect(atName(deleteRow.get('.hist-op-cell'))).toBe('delete')
+    expect(deleteRow.get('.hist-op[aria-hidden="true"]').isVisible()).toBe(true)
     expect(deleteRow.get('.hist-op[aria-hidden="true"]').text()).toBe('delete')
+    expect(deleteRow.get('.hist-no span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(deleteRow.get('.hist-no span[aria-hidden="true"]').text()).toBe(
       atName(deleteRow.get('.hist-no')),
     )
+    expect(deleteRow.get('.hist-when span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(deleteRow.get('.hist-when span[aria-hidden="true"]').text()).toBe(
       atName(deleteRow.get('.hist-when')),
     )
@@ -679,6 +696,7 @@ describe('HistoryDialog parity pairs (D-492, T-571)', () => {
     // The instruction row: the composed entity pair names the word.
     const instructionRow = rows[rows.length - 1]!
     expect(atName(instructionRow.get('.hist-entity'))).toBe('Instruction')
+    expect(instructionRow.get('.hist-entity > span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(instructionRow.get('.hist-entity > span[aria-hidden="true"]').text()).toBe('Instruction')
 
     // The snapshot body (the version view's content surface): the
@@ -687,13 +705,16 @@ describe('HistoryDialog parity pairs (D-492, T-571)', () => {
     await settleUntil(() => deleteRow.find('.hist-snap-text').exists())
     const snapText = deleteRow.get('.hist-snap-text')
     expect(atName(snapText)).toBe('The versioned body.')
+    expect(snapText.get('span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(snapText.get('span[aria-hidden="true"]').text()).toBe('The versioned body.')
     const snapRow = deleteRow.findAll('.hist-snap-row')[0]!
     expect(atName(snapRow.get('.hist-snap-key'))).toBe('Name')
+    expect(snapRow.get('.hist-snap-key span[aria-hidden="true"]').isVisible()).toBe(true)
     expect(snapRow.get('.hist-snap-key span[aria-hidden="true"]').text()).toBe('Name')
     // The value's pair names the snapshot fact (the variant name the
     // entity died with).
     expect(atName(snapRow.findAll('span')[3]!)).toBe('Scratch')
+    expect(snapRow.findAll('span[aria-hidden="true"]')[1]!.isVisible()).toBe(true)
     expect(snapRow.findAll('span[aria-hidden="true"]')[1]!.text()).toBe('Scratch')
   })
 })
