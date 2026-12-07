@@ -82779,3 +82779,75 @@ findings processed:
   second throw at the boundary was redundant and it was removed), and
   the battery covers both refusal paths plus the repo's own two-line
   comment shape.
+
+### D-516 — T-236: one release-gate checklist; manual-smoke stays the executable home — 2026-12-06
+
+**Problem.** Spec §15.5 conditions a release on a manual scenario
+checklist on each OS plus the manual smoke checks, current Help,
+`CHANGELOG.md` and dependency license list. D-514's handoff added the
+first real tag run, install-side smoke and a real update from an older
+version — none of it proven locally. `docs/manual-smoke.md` is already
+the in-repo home of both the smoke items (1–17) and, since T-315, the
+full Prepare/Do/Pass-when scenario runs; copying those procedures into a
+second document would create a second source that drifts (project rule
+11).
+
+**The readings (rule 1, before any edit).**
+
+- One new `docs/release-checklist.md` is the owner's RELEASE GATE and
+  evidence index: the §15.5 conditions, one §8 acceptance line per
+  scenario per OS, the §15.3 platform checks, and the D-514 handoff.
+  The executable procedures and their detailed pass criteria stay in
+  `docs/manual-smoke.md`; the new file points to its item numbers and
+  its "Scenario runs S1–S7, S9, S10" section instead of restating them.
+  This keeps the two roles distinct without losing §15.5's "walk both"
+  requirement.
+- "On each OS" is read through D-26's floors: Windows 10 22H2+ (x64,
+  arm64), macOS 12.3+ (arm64, x64, with D-207's `<dialog>` rationale),
+  Ubuntu 24.04+ (x64, arm64 if possible). Each OS section has its own
+  leg line; an unavailable leg must be recorded, not silently skipped.
+  The release workflow's actual runners (release.yml's four matrix legs)
+  are stated separately — they are not a claim that arm64 Windows is
+  built in CI.
+- Rule 11: the first-tag, artifact-rename, draft, install and update
+  items are written as PENDING because no release tag exists yet (the
+  only tag is the script-owned `last`, D-513). The sign-off records who
+  ran what and when; an empty box is an open gate.
+- Wiring: one pointer in CONTRIBUTING.md's "Making a release" and one
+  in `docs/release-keys.md`'s "CI wiring" — where the owner actually
+  looks before tagging — without duplicating either procedure.
+- The `release.yml` header comment still calls this checklist "pending"
+  ("no such checklist entry exists yet"). Fixing that comment would
+  put a non-Markdown file in this diff and lapse the md-only discipline;
+  left as a follow-up for the orchestrator's board, not an edit here.
+
+**Review addendum (D-516, same task; report
+`/tmp/opencode/review-t-236/report.md`, deepseek-v4.1-flash — VERDICT:
+APPROVE WITH FIXES, 0×P0, 2×P1, 1×P2, 6×P3).** The fixes taken into
+the amended commit:
+
+- P1: the real-update item is sequenced after publishing (a draft is not
+  served by the stable feed), and for the first release the older build
+  is a locally built pre-tag build — no older release exists; removed
+  the "record real-update on the draft" instruction.
+- P1: the §12.2 box names all eight rows and their evidence — five
+  `cargo bench -p eunomia-load` targets (D-135: CI never runs them),
+  `e2e/matrix-scroll-perf.spec.ts` (D-487's concentration caveat), and
+  `docs/manual-smoke.md` item 7 for the whole-app startup/memory verdict.
+- P2: added the missing Windows NSIS leg to `docs/manual-smoke.md` item
+  17 (per-user install, no elevation, possible SmartScreen warning per
+  §14/D-27, data directory under §5.5, REL-003 uninstall) instead of
+  citing a procedure that did not cover Windows.
+- P3: the per-OS boxes are one per OS with per-leg results in the
+  evidence (not one per architecture leg); the Windows long-path item
+  follows the smoke file's S7 >260-character sync-twice check rather
+  than inventing scan/add steps; the Linux rights item cites SEC-007's
+  0700/0600 modes and NFR-023's root warning; the signing secrets box
+  moved into the pre-tag gate; SmartScreen is attributed to §14, not
+  D-27 alone; this addendum records the completed review round.
+
+**Checks.** `pnpm format:check` exit 0 after the fixes; test suites not
+run for a Markdown-only diff (owner ruling 2026-11-22); one review round
+on the first available model, findings amended into the single task
+commit. The known staleness of `release.yml`'s "pending T-236" header
+comment is left as a follow-up (non-Markdown file, md-only discipline).

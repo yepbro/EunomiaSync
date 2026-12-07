@@ -1055,7 +1055,10 @@ machine cannot reproduce. This entry is the install half.
 Ubuntu 24.04 or newer without `libwebkit2gtk-4.1-0` installed (a VM
 or container fresh enough that `dpkg -l libwebkit2gtk-4.1-0` reports
 not-installed), macOS 12.3 or newer matching the artifact's
-architecture (arm64 dmg on Apple Silicon, x64 dmg on Intel).
+architecture (arm64 dmg on Apple Silicon, x64 dmg on Intel). The Windows
+NSIS leg uses the `.exe` from the release workflow's
+`release-build-windows-latest` artifact (T-234 deferred that format to
+the release workflow, D-514) on Windows 10 22H2 or newer (D-26).
 
 **Do.**
 
@@ -1075,6 +1078,9 @@ architecture (arm64 dmg on Apple Silicon, x64 dmg on Intel).
 3. macOS: mount the dmg, drag the `.app` to `/Applications`, eject
    the dmg. Open the app BY HAND through the context menu (right
    click → Open, then confirm in the dialog).
+4. Windows: run the NSIS installer as an ordinary user (no elevation),
+   leaving the installer's "Remove user data" checkbox off (REL-003),
+   then launch the installed app.
 
 **Pass when.**
 
@@ -1097,6 +1103,10 @@ architecture (arm64 dmg on Apple Silicon, x64 dmg on Intel).
   through the context menu") and the app opens after the explicit
   confirm — on a system older than 12.3 the Finder refuses instead
   (the package declares the NFR-001 floor, D-207).
+- Step 4 installs per-user without admin rights or an elevation prompt
+  (§14's Windows row), and the app runs after the install: a SmartScreen
+  warning is possible because the installer is unsigned (D-27, §14).
+  The data directory is `%LOCALAPPDATA%\pro.yepbro.eunomiasync\` (§5.5).
 - Every leg: the app runs unprivileged and writes its data directory
   under the spec §5.5 identifier (`pro.yepbro.eunomiasync`);
   SEC-012/NFR-011 speak of the app, not of apt itself — only the
@@ -1109,8 +1119,10 @@ REL-003: the data directory survives an uninstall — check
 `~/.local/share/pro.yepbro.eunomiasync/` is still there after the
 remove); delete the AppImage file; drag the `.app` to the Trash and
 remove `~/Library/Application Support/pro.yepbro.eunomiasync/` if
-the scratch state is not wanted. The clean-system machine itself is
-the throwaway.
+the scratch state is not wanted; uninstall the Windows NSIS build with
+"Remove user data" left off and confirm
+`%LOCALAPPDATA%\pro.yepbro.eunomiasync\` survives (REL-003). The
+clean-system machine itself is the throwaway.
 
 ## Scenario runs S1–S7, S9, S10
 

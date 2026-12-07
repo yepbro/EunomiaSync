@@ -205,6 +205,11 @@ sections is not release notes, and it depends on this grammar staying stable.
 
 ### Making a release
 
+Before any release, including 1.0.0, the owner walks
+`docs/release-checklist.md` — the gate for the spec's §15.5 conditions,
+the per-OS manual runs and the first-tag/install evidence. Record results
+there; the steps below are the procedure that checklist verifies.
+
 The release workflow runs on a pushed `vX.Y.Z` tag (the tag must match the
 version declared in the three manifests exactly — the workflow checks before
 building). The owner's procedure:

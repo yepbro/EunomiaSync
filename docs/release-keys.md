@@ -127,6 +127,10 @@ documentation, and the config pubkey; T-234's workflow owns the release
 pipeline that reads the secrets, builds, signs, and publishes
 `latest.json` to GitHub Releases (D-27, REL-004).
 
+`docs/release-checklist.md` is where the owner records that both secrets
+are set and that the first real tag run signed with them; this document
+stays the home of the key material and the rotation procedure.
+
 ## Rotating the key
 
 Rotate when the private key or its password is suspected compromised

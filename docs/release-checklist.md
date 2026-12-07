@@ -1,0 +1,319 @@
+# Release Verification Checklist
+
+The owner's verification gate for a release, including 1.0.0. Spec §15.5
+conditions a release on the checks below; spec §15.1 explains why the
+scenario half stays manual — e2e drives a browser against a mocked IPC
+backend, not the real shell. Run the §15.5 gate before the release tag;
+the build, draft and installer items close on the tag run and on the draft
+before it is published. The real-update item closes only AFTER publishing
+— the stable feed serves `latest.json` from the latest non-prerelease
+release (CONTRIBUTING.md, "Making a release").
+
+## How to use this file
+
+- This document is the release gate and the index of its evidence. It
+  states what is checked, by whom and when; it does not repeat the
+  executable procedures. `docs/manual-smoke.md` is the in-repo home of the
+  manual smoke items (its items 1–17) and of the full Prepare/Do/Pass-when
+  scenario runs (its "Scenario runs S1–S7, S9, S10" section). A release run
+  walks both files, exactly as §15.5 requires.
+- Mark a box only with a recorded result: the OS and architecture leg, the
+  build or run link, and the date. Leave it empty otherwise; "not run" and
+  "failed" both block the gate. An unsupported-by-hardware leg must be
+  recorded as such, never silently skipped (§15.5 says "on each OS").
+- As of 2026-12-06 no release tag exists — the only tag is the script-owned
+  `last` daily-report marker (D-513). The first-tag and installed-side
+  items below are therefore pending, not passes; they exist because the
+  release machinery has never run with real secrets (D-514's stated
+  limit, also in `.github/workflows/release.yml`).
+- Source anchors used below: spec §8 (scenario acceptance), §15.1 (test
+  levels and the manual/e2e split), §15.3 (platform checks), §15.5
+  (release conditions), D-26 (OS floors), and the landed artifacts
+  `CONTRIBUTING.md` (D-513's versioning contract), `CHANGELOG.md`,
+  `docs/release-keys.md` (D-229's key procedure), and
+  `.github/workflows/release.yml` (D-514).
+
+## Before the tag — the §15.5 gate
+
+- [ ] **Owner: signing secrets set** (docs/release-keys.md, "CI wiring").
+      Expected: both `TAURI_SIGNING_PRIVATE_KEY` and
+      `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set as repository secrets,
+      key and password backed up together, and the public key id in the
+      config still matches `docs/release-keys.md`. The first tag run needs
+      the real secrets (D-514), so this is checked before pushing it.
+- [ ] **All P0 tests pass on the three OSes** (§15.5, §15.1, REL-001 in
+      §14). Expected: the CI matrix green on Windows, macOS (arm64 and
+      x64) and Ubuntu 24.04+. Record the run links; a cancelled matrix leg
+      is not a green one.
+- [ ] **The §12.2 metrics are confirmed on set L** (§15.5, §12.2).
+      Expected: all eight rows on the reference machine (4 cores, 16 GB
+      RAM, SSD) — startup ≤ 2 s, assignment-toggle p95 ≤ 50 ms, one-project
+      build ≤ 20 ms, dirty recalculation ≤ 500 ms, matrix scrolling ≥ 50
+      fps with ≤ 3000 DOM nodes, 100-project sync ≤ 10 s, 100k-folder scan
+      ≤ 30 s with UI response ≤ 100 ms, and memory (RSS) ≤ 400 MB.
+      Evidence: `cargo bench -p eunomia-load` for the five bench targets
+      (toggle, build, dirty, sync, scan — D-135 records that CI never runs
+      them), `e2e/matrix-scroll-perf.spec.ts` for the matrix row (D-487's
+      concentration caveat stays on record), and `docs/manual-smoke.md`
+      item 7 for the whole-app startup/memory verdict. Record each number;
+      an unmeasured row is unconfirmed, not a pass.
+- [ ] **No known data-loss or partial-write defect is open** (§15.5).
+      Expected: the open-defect list checked on the release date, with no
+      defect in either class; record the date of that check.
+- [ ] **Manual smoke checks pass** (§15.5). Expected: every item of
+      `docs/manual-smoke.md` applicable to the OS legs run and passing.
+      This gate uses that file's checks; do not re-run them from this one.
+- [ ] **Help is up to date** (§15.5, §7.8 HLP-001…005). Expected: the
+      minimum article set is present in `src/components/help/articles/`,
+      the FAQ articles are updated with the app (HLP-005), and the shipped
+      build's Help window opens, searches and shows them.
+- [ ] **`CHANGELOG.md` is current** (§15.5, D-513, CONTRIBUTING.md's
+      "Maintaining `CHANGELOG.md`"). Expected: a released
+      `## [X.Y.Z] - YYYY-MM-DD` section matching the version in the three
+      manifests, a fresh empty `## [Unreleased]` above it, and one-line
+      bullets in the six allowed change types. The workflow's notes
+      extraction is the mechanical check of that grammar (D-514).
+- [ ] **The dependency license list is current** (§15.5, REL-004 in §14).
+      Expected: `src/components/about/dependency-licenses.json` byte-matches
+      the CI regeneration (`generate.mjs --check`, T-235/D-481) and the
+      npm license allow-list check is green; the shipped About window
+      shows the collapsible list (manual-smoke item 8, step 8).
+
+## Per-OS manual scenario runs (spec §8, §15.1, §15.5)
+
+Each box is one scenario for the OS section: a checked box means every
+leg listed for that OS passed, with each leg's result recorded in the
+evidence; the separate "Legs" box records which legs were actually run.
+Run the full procedure in `docs/manual-smoke.md` → "Scenario runs S1–S7,
+S9, S10" (that section also carries S3's S3a/S3b refinements). The expected
+result below is only §8's
+acceptance essence — the spec is the source of the criteria, the smoke
+file is the source of the steps. S8 and S11 are P1 and post-1.0 (§15.1's
+e2e row, §16), so §15.5 does not gate on them.
+
+### Windows — D-26: 10 22H2+, x64 and arm64
+
+- [ ] **Legs.** Run the nine scenarios on each available supported leg
+      (x64, arm64); record the Windows build and architecture per leg.
+- [ ] **S1 — Adding a project by hand.** Expected: repo, duplicate and
+      archived checks pass and the new project is visible as a matrix
+      column (§8 S1).
+- [ ] **S2 — Scan.** Expected: no duplicates; skipped items are marked
+      with reasons (§8 S2).
+- [ ] **S3 — Creating an instruction and assigning it.** Expected: the
+      assignment is in the DB immediately, files are unchanged, and the
+      project becomes dirty (§8 S3; the smoke file's S3a/S3b entries walk
+      the heading and history refinements).
+- [ ] **S4 — Choosing a variant.** Expected: other projects are not
+      affected (§8 S4).
+- [ ] **S5 — Global edit and edit for a project.** Expected: a project
+      edit leaves the shared variant unchanged and the built file uses the
+      custom text (§8 S5).
+- [ ] **S6 — Bulk assignment.** Expected: one transaction; an already
+      assigned row is not duplicated and a different variant is not
+      replaced — with an "already assigned" warning (§8 S6).
+- [ ] **S7 — Sync.** Expected: each project has one status and times are
+      updated per OUT-020; a backup error stops all writes and a single
+      write error marks only that project (§8 S7).
+- [ ] **S9 — Unsynced-changes warning.** Expected: the panel appears
+      150 ms after an edit with a count matching the dirty projects and
+      disappears after a sync (§8 S9).
+- [ ] **S10 — Backup failure.** Expected: writing does not start, the
+      error is detailed, created copies are discarded, the log has a
+      cancel entry, and no project file changes (§8 S10).
+
+### macOS — D-26: 12.3+, arm64 and x64
+
+- [ ] **Legs.** Run the nine scenarios on each available supported leg
+      (arm64, x64); record the macOS version and architecture per leg. The
+      12.3 floor is D-207's ruling (NFR-001's native `<dialog>` support).
+- [ ] **S1 — Adding a project by hand.** Expected: the new project is
+      visible as a matrix column after the checks (§8 S1).
+- [ ] **S2 — Scan.** Expected: no duplicates; skipped items are marked
+      with reasons (§8 S2).
+- [ ] **S3 — Creating an instruction and assigning it.** Expected: the
+      assignment is in the DB immediately, files are unchanged, the
+      project becomes dirty (§8 S3; smoke S3a/S3b for the refinements).
+- [ ] **S4 — Choosing a variant.** Expected: other projects are not
+      affected (§8 S4).
+- [ ] **S5 — Global edit and edit for a project.** Expected: the shared
+      variant is unchanged by a project edit; the built file uses the
+      custom text (§8 S5).
+- [ ] **S6 — Bulk assignment.** Expected: one transaction, no duplicate
+      assignment, no variant replacement and an "already assigned" warning
+      (§8 S6).
+- [ ] **S7 — Sync.** Expected: one status per project, times updated per
+      OUT-020; a backup error stops all writes, a single write error marks
+      only that project (§8 S7).
+- [ ] **S9 — Unsynced-changes warning.** Expected: appears 150 ms after
+      an edit, count matches the dirty projects, disappears after sync
+      (§8 S9).
+- [ ] **S10 — Backup failure.** Expected: no write, detailed error,
+      created copies discarded, cancel entry in the log, no project file
+      changed (§8 S10).
+
+### Ubuntu — D-26: 24.04+, x64 (arm64 if possible)
+
+- [ ] **Legs.** Run the nine scenarios on x64, and on arm64 if a machine
+      is available; record the Ubuntu version and architecture per leg,
+      and the reason for any unrun arm64 leg.
+- [ ] **S1 — Adding a project by hand.** Expected: the new project is
+      visible as a matrix column after the checks (§8 S1).
+- [ ] **S2 — Scan.** Expected: no duplicates; skipped items are marked
+      with reasons (§8 S2).
+- [ ] **S3 — Creating an instruction and assigning it.** Expected: the
+      assignment is in the DB immediately, files are unchanged, the
+      project becomes dirty (§8 S3; smoke S3a/S3b for the refinements).
+- [ ] **S4 — Choosing a variant.** Expected: other projects are not
+      affected (§8 S4).
+- [ ] **S5 — Global edit and edit for a project.** Expected: the shared
+      variant is unchanged by a project edit; the built file uses the
+      custom text (§8 S5).
+- [ ] **S6 — Bulk assignment.** Expected: one transaction, no duplicate
+      assignment, no variant replacement and an "already assigned" warning
+      (§8 S6).
+- [ ] **S7 — Sync.** Expected: one status per project, times updated per
+      OUT-020; a backup error stops all writes, a single write error marks
+      only that project (§8 S7).
+- [ ] **S9 — Unsynced-changes warning.** Expected: appears 150 ms after
+      an edit, count matches the dirty projects, disappears after sync
+      (§8 S9).
+- [ ] **S10 — Backup failure.** Expected: no write, detailed error,
+      created copies discarded, cancel entry in the log, no project file
+      changed (§8 S10).
+
+## Platform-specific checks (spec §15.3)
+
+Pass means the named platform condition is handled on that OS without a
+data-loss or partial-write defect (§15.5); record the observation and the
+OS/leg. Where `docs/manual-smoke.md` gives the detailed criteria, follow
+that item instead of inventing a new one.
+
+**Windows**
+
+- [ ] Case-insensitive NTFS — projects and target files resolve by name
+      regardless of case (§15.3; the smoke file's S1/S2 duplicate checks
+      exercise the same shape).
+- [ ] Long paths — follow the smoke file's S7 "Windows anchored write over
+      a long project" check: a target path over 260 characters, sync
+      twice, both runs written (§15.3; T-400/D-364).
+- [ ] Junctions — a junction inside a scanned root is handled without a
+      duplicate or a lost repository (§15.3).
+- [ ] Locked files — a real held-open target inside a real run follows
+      `docs/manual-smoke.md` item 6 (§15.3; §15.2 T-F8).
+- [ ] CRLF in repositories — the scheme-B content outside the managed
+      block keeps its line breaks (§15.3; D-22).
+- [ ] Write rights in protected folders — an unwritable target is refused
+      with `E_NO_WRITE_ACCESS` and only that project is marked (§15.3;
+      §15.2 T-F5).
+
+**macOS**
+
+- [ ] Case-insensitive APFS — name resolution and duplicate detection
+      behave as on a case-sensitive volume (§15.3).
+- [ ] NFD names — a folder or project name in decomposed form is handled
+      without a duplicate or a lost target (§15.3).
+- [ ] Permission prompts for Desktop, Documents and external volumes
+      during a scan — the prompt is answered or the denial is reported
+      with a reason, and the scan continues (§15.3).
+- [ ] Symlinks — a symlinked repository or target is handled without a
+      duplicate or a lost write (§15.3).
+
+**Linux**
+
+- [ ] Rights and owners — the backups folder is `0700` and the DB file
+      `0600`, and files made by an unprivileged run stay owned by that
+      user; a root launch's warning is smoke item 11 (§15.3; SEC-007,
+      NFR-023).
+- [ ] Symlinks — a symlinked target or repository is handled without a
+      duplicate or a lost write (§15.3).
+- [ ] XDG folders — the data directory follows the spec §5.5 identifier
+      under the XDG data home (§15.3).
+- [ ] Wayland and X11 smoke — the app opens and the matrix responds under
+      both session types available on the machine (§15.3).
+- [ ] Running the AppImage — follow `docs/manual-smoke.md` item 17,
+      including the extract-and-run escape where FUSE is absent (§15.3).
+
+## Release pipeline — first tag run and installed-side smoke (D-514)
+
+These items are the T-234 handoff. Locally, only `actionlint`, the release
+script unit tests and the format/lint/typecheck/frontend suites were run:
+no release build, no signing with the real secrets, no artifact rename and
+no draft creation have been exercised (D-514, the workflow header). Every
+build, rename, draft, install and update item below stays empty until the
+real run proves it; the owner checks and the optional rehearsal are
+pre-tag work.
+
+- [ ] **Optional pre-tag dispatch rehearsal** (CONTRIBUTING.md,
+      "Making a release"; release.yml). Run only on a release-ready tree;
+      expected: build, sign and assembled `latest.json` are available as
+      workflow artifacts, with NO draft created. A dispatch run does not
+      prove the draft step or the tag check.
+- [ ] **First real `vX.Y.Z` tag run — three-OS build with real secrets**
+      (release.yml, D-514). Expected: all four matrix legs green —
+      Ubuntu 24.04 (deb, AppImage), macOS arm64 and x64 (dmg + updater
+      archive), Windows (NSIS) — with signed update artifacts and no
+      missing signature.
+- [ ] **macOS artifact rename** (release.yml, D-514). Expected: each macOS
+      leg renames its `.app.tar.gz` and `.sig` to
+      `<Product>_<version>_<aarch64|x64>.app.tar.gz` (+ `.sig`), exactly
+      one archive per leg, and both named pairs reach the draft.
+- [ ] **Release draft creation** (release.yml, D-514). Expected: one
+      GitHub Release draft for the tag carrying every artifact and
+      `latest.json`, with the notes taken from the released `CHANGELOG.md`
+      section; a re-run re-uploads into the DRAFT, never over a published
+      release.
+- [ ] **`latest.json` validity** (release.yml, D-514). Expected: the
+      manifest fills the `windows-x86_64`, `darwin-aarch64`,
+      `darwin-x86_64`, `linux-x86_64-deb` and `linux-x86_64-appimage`
+      slots, each with the matching signed artifact, an RFC 3339
+      `pub_date` and the CHANGELOG notes; the file is inspectable in the
+      draft before publishing.
+- [ ] **Install-side smoke per platform** (D-514; detailed steps in
+      `docs/manual-smoke.md` item 17; spec §14). Expected: the AppImage
+      runs, the deb installs through apt with the webkit2gtk-4.1
+      dependency resolved, the unsigned dmg opens after the explicit
+      context-menu confirm, and the Windows NSIS installer completes
+      per-user without admin rights (a SmartScreen warning is possible —
+      §14's Windows row, D-27's unsigned-installer fact). Record the OS
+      versions and the artifacts used.
+- [ ] **An actual update from an older installed version** (D-514; spec
+      §7.9 UPD-001/002/003, REL-002). Close this box AFTER the release is
+      published: a draft is not served by the stable feed. Install the
+      previous published version, or — for the first release, which has no
+      older published version — a locally built pre-tag build carrying the
+      previous (lower) version, then
+      expect: the shipped stable feed offers the new version, the signed
+      artifact verifies and installs only after confirmation, About shows
+      "Installed — restart to apply", and after the restart the running
+      version and the shown change list come from `latest.json`. The
+      fixture-backed half is `docs/manual-smoke.md` item 8; this item uses
+      the published release.
+
+## Owner procedure and sign-off
+
+The procedure itself is `CONTRIBUTING.md` → "Making a release"; this is
+its checklist form, linked from there and from `docs/release-keys.md`.
+
+- [ ] Bump the root `Cargo.toml` `[workspace.package]` version,
+      `package.json` and `src-tauri/tauri.conf.json` together, in the
+      change turning `## [Unreleased]` into the released section
+      (CONTRIBUTING.md, D-513).
+- [ ] Verify every "before the tag" box above (including the signing
+      secrets; the dispatch rehearsal is optional), then push `vX.Y.Z` —
+      the tag must equal the declared version exactly
+      (CONTRIBUTING.md, D-514).
+- [ ] Review the draft: artifacts, notes, `latest.json`, then publish it
+      (CONTRIBUTING.md). Record the first-tag and install-side results on
+      the draft; record the real-update result after publishing.
+- [ ] Record the sign-off below with links to the evidence; an empty box
+      is an open gate, not a pass.
+
+| Field                        | Value |
+| ---------------------------- | ----- |
+| Version / tag                |       |
+| Date of the §15.5 gate       |       |
+| OS and architecture legs run |       |
+| CI run links                 |       |
+| Draft / release link         |       |
+| Owner sign-off               |       |
