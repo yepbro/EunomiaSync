@@ -83557,3 +83557,122 @@ re-checked clean) — the findings processed:
   exhaustive while the BRANCH rehearsal dispatch also consumes the two
   signing secrets) TAKEN — the branch rehearsal added to the
   enumeration.
+
+### D-520 — T-226: the sync e2e scenarios S7/S9/S10 plus the DoD 8 and DoD 19 arms — the mock-row staging posture and the two facade stubs for the arms the mock's `syncRun` documents as not modelled, in the producer's own literals — 2026-12-07
+
+Sources: card T-226 (spec §8 S7/S9/S10, §15.1's E2E row, §15.4's DoD
+rows 8, 9, 10, 19); the T-224 precedent D-517 (the facade-seam posture
+this task extends); the mock's own recorded limits
+(src/ipc/mock/commands.ts's `syncRun` docs — "NOT modelled: … phase 2's
+backups, and the build itself", "the error abort's `sync.run_aborted`
+entry … the stand-in has no `Err` path after its phase 0");
+src-tauri/src/sync_phase2.rs (`backup_failed_envelope`'s format string,
+`error_kind`'s variant spellings, the `sync.run_aborted` `Details::Failure`
+journal, `reset_projects_not_started`'s non-skipped clause); D-138's P3-4
+ruling (every post-phase-0 `Err` gets a terminal run row); D-363 (the
+backup-failure display, the envelope battery's producer-transcription
+test posture); src/stores/projects/mappers.ts (`toColumnStatus`
+precedence: unavailable > deleted > external > dirty > ok).
+
+Problem: the served set S mock world cannot produce this task's
+scenarios by itself — the dirty verdict behind an edit is the
+recalculation service's build-hash answer (the mock's rows carry the
+flag as the test-driven fact, no build exists), the scheme-B preflight
+skip needs file content the mock does not build, and the backup failure
+is a typed `Err` the mock's run stand-in never answers. The specs must
+still drive the REAL UI chain end to end (the store folds, the panel,
+the windows, the matrix markings) without laundering staging into the
+assertions.
+
+Solution: `e2e/sync-panel-seam.ts` (new file, five specs consuming it)
+— two seam kinds, both following D-517's recorded posture:
+
+- _Mock-row staging (the mock's own §5.7 posture)._ `stageMockRow`
+  merges a patch into one row (`dirty`, `writeFails`,
+  `targetMatchesBuild`, `scheme`, `externalChanged`, `fileDeleted`);
+  `fireDirtyRecalc` fires the commit seam's debounced pass
+  (`runMockDirtyRecalc` — the same pass every committed mock mutation
+  arms), so the staged flag reaches the pill through the REAL
+  `state://dirty` fold; `stageUnavailable` goes through the mock's
+  availability twin (`applyMockAvailability`), which applies the probe
+  verdict AND emits the real `state://project-availability` event the
+  projects store folds. The 150 ms debounce floor stays the Rust seam's
+  own number (the mock's debounce is a macrotask, recorded in
+  state.ts's docs); the e2e pins the behavior chain, not the delay.
+- _Facade stubs in the producer's own literals._ `stubSyncRunSkip`
+  answers the pipeline's verdict fold for a T-F4 world (the staged row
+  `skipped` with its `E_*` code and class-only message, every other
+  active row `written`, the counted `partial`, the one-run memory
+  `sync_last_result` reads back). `stubSyncRunBackupFailure` stands in
+  for the real S10 rejection with `backup_failed_envelope`'s exact
+  shape: `os_kind: 'CopyFailed'` (`error_kind()`'s variant spelling —
+  an io::ErrorKind name like `StorageFull` is never emitted under this
+  code; the errno-28 pin is sync_phase2_tests.rs's), the composed cause
+  line with the project name, source path, backups folder
+  `<data>/backups/<id>__<slug>`, the `BackupError::CopyFailed` Display
+  and the producer's recommendation suffix; the journal entry carries
+  the `Details::Failure` JSON (code, failing source path, os_code —
+  round 2 corrected the first draft's "copy path"); the run row's
+  `details` stay class-only ("project <uuid>: <BackupError Display>",
+  SEC-008). Round 1 (P2-1/P2-2) corrected the stub's first draft, which
+  had transcribed an `io::ErrorKind` spelling and a paraphrased cause
+  line; the literals now match the producer source and the
+  AppErrorAlert.spec.ts transcription.
+
+Recorded readings taken before the code (rule 1):
+
+1. **The S10 summary-opener question is NOT pinned either way, and no
+   fix rides this task.** After a real backup failure the run row is
+   terminal (`aborted`, D-138 P3-4), and MAIN-024's sentence ("until a
+   run has reached a terminal verdict, the button is absent") reads
+   naturally as requiring the panel's summary opener to serve it;
+   the landed store re-reads `sync_last_result` on the
+   `needsConfirmation` arm (D-352) but NOT on a refusal arm, so the
+   opener stays absent until some later load. Two defensible readings
+   (the alert is the Err arm's designed surface — D-363 reading 4 kept
+   the store untouched — versus the opener sentence's own absence
+   condition). The specs assert neither absence nor presence; the
+   question is reported to the orchestrator for an owner ruling.
+2. **S10's "the created copies are discarded" is outside the e2e's
+   reach on purpose.** The mock models no backups (its documented
+   limit; no mock command writes `backup_records`), so there are no
+   copies to create or discard; the discard semantics are T-F1's
+   integration pin. The spec header records the boundary; the e2e
+   proves the UI half (the detailed error, the untouched files, the
+   log entry).
+3. **The dirty verdict behind an edit is staged, the event chain is
+   real.** S9's edit is a real `assignment_set` send; the verdict flag
+   is staged and published through the commit seam's pass, because the
+   mock cannot derive a build-hash verdict. The pill, the dialog rows
+   and their target-file reads, and the run's cleaning are all real.
+
+Tests: the five new spec files (13 tests — S7 main + 3 alts, S9 main +
+the partial-count arm, S10 main + log + retry, DoD 8's two halves, DoD
+19's Locate and Archive); mutation-verified (seven mutations, each red
+on its own oracle: the summary auto-open, the run-refusal alert, the
+dim class, the mock's OUT-020 stamping, the Locate button, the
+OUT-020 keep stamping of skipped/failed rows, and the announced
+`aria-disabled` value). Checks: lint, format, typecheck, Vitest
+(3012), `pnpm e2e` (103) all green. Review: two rounds — round 1 on
+`opencode-go/deepseek-v4.1-flash` (0×P0, 0×P1, 4×P2, 8×P3 — the
+producer-literal fixes, the strengthened keep/value oracles, the
+deaded-code removal, the quote corrections, this entry), round 2 on
+`opencode-go/hy4-flash`.
+
+**Review addendum (D-520, round 2 on `opencode-go/hy4-flash` —
+VERDICT: no P0/P1/P2, 2×P3; report
+`/tmp/opencode/review-t-226/r2-report.md`; round 1 on
+`opencode-go/deepseek-v4.1-flash` had 0×P0, 0×P1, 4×P2, 8×P3, report
+`/tmp/opencode/review-t-226/r1-report.md`; all taken into the amended
+commit).** The round-2 fixes:
+
+- P3-1: the synthesized `sync.run_aborted` journal entry's `Details::Failure`
+  path is the FAILING SOURCE path (`failed.source` — the resolved target
+  file), not the backup copy path; the producer source and its
+  integration oracle (sync_phase2_tests.rs's three-key JSON pin) are the
+  record. The S10 log test additionally pins the entry's code chip
+  (`act-code` = `E_BACKUP_FAILED`), making the journal JSON's code key a
+  UI-observable instead of a cosmetic field.
+- P3-2: the skip stub's finish uses the §9.4 counted rule (all good
+  `success`, none `failed`, between `partial`) instead of the
+  two-party formula that answered `success` on an all-skipped world.
