@@ -84227,3 +84227,104 @@ had missed. Dispositions, all TAKEN in the amended commit:
   unmerged t-584 worktree's entry (T-584, 2026-12-07), not reused;
   the gap closes when that task merges. No counter action (the
   numbers come from task-id-mcp next_id on demand).
+
+### D-525 — T-585: the sync panel's summary opener serves a refused run's committed terminal row — the run entry's refusal arm re-folds `sync_last_result` through the store's load — 2026-12-07
+
+Sources: card T-585 (the D-520 reading-1 escalation; the owner ruling
+quoted on the card: MAIN-024 closes the fork by reading); docs/spec.md's
+MAIN-024 row (~499, the on-demand sentence: the button "serves the last
+terminal attempt … including the aborted and interrupted ones the
+automatic open never shows; until a run has reached a terminal verdict,
+the button is absent"); D-520 reading 1 (the recorded fork this entry
+closes); D-138's P3-4 ruling (every post-phase-0 `Err` commits the
+terminal run row); src-tauri/src/commands.rs (`stop_run_if_running`'s
+abort transaction; `sync_last_result` serving any terminal row — the
+backend needed no change, as the card's pre-check stated); the store's
+verified fold map (src/stores/sync/store.ts: the completed arm installs
+`lastRun` from the run answer directly; the needsConfirmation arm
+refreshes through `sync_last_result` — D-352; the refusal arm folded
+nothing); e2e/sync-panel-seam.ts's `stubSyncRunBackupFailure` (the
+served S10 world already writes the aborted row into the mock's one-run
+memory, so the e2e assertion needed no stub change).
+
+Problem: after an S10 backup failure the run row IS terminal
+(`aborted`), but the frontend's fold of `sync_last_result` never
+refreshed on a refusal — the store's refusal answer carries no summary
+to fold (D-138's Err shape) and its undo arm touches only the live
+state — so the "Sync summary" button (gated on `lastRun !== null`,
+SyncPanel.vue) stayed absent until a restart re-read the row. The
+card's premise located the gap at the panel's needsConfirmation arm
+(:281); the verified fold map above narrows it: every completed verdict
+— the cancel latch's `aborted` included — already folds directly
+(pinned by the T-575 battery's recovery-story test), and the unfolded
+case is exactly the refusal arm. The card's outcome bar ("the fold
+updates on any final verdict") is met by the refusal arm alone; the
+completed verdicts needed nothing.
+
+Reading (rule 1, taken before the code): the fork was closed before
+this task started — the owner took D-520's escalation as T-585 with
+MAIN-024's sentence as the ruling (the button serves the newest
+terminal run INCLUDING the aborted ones, the moment the verdict
+exists). The S10 e2e pins were audited for conflict before the code:
+e2e/s10-backup-failure.spec.ts pins the absence of the AUTO-OPEN
+(`dialog[open]` count 0 after the refusal) and says nothing about the
+button — no conflict; the new arm adds no auto-open (the finish gate
+stays untouched), and the additive assertion sits AFTER the
+no-auto-open pin, pairing the sentence's two halves.
+
+Solution: the panel's `run()` gains the refusal arm (SyncPanel.vue,
+modeled on the :281-shaped outcome arms): on `{ ok: false }` whose
+error is not `E_SYNC_RUNNING`, fire-and-forget `sync.load()` — the
+store's one read seam re-reads `sync_last_result` and installs through
+the generation-gated `installLastResult` (the same path the mount load
+and the D-352 refresh use; no store change, no new API). `E_SYNC_RUNNING`
+is the exclusion, not a special case: that refusal concluded nothing —
+another run holds the flag, no row moved, and the live run's own answer
+stays the authority. A refusal that committed no row (a phase-0 stop)
+re-serves the standing newest terminal run — an idempotent no-op
+install. The completed arm keeps its own store-side post-run read
+(T-452/D-402): the arms are disjoint, no read doubles. A store-side
+refusal-arm refresh would be the structural twin of the D-352 shape
+(fold family-owned) — recorded as a possible follow-up; the card's
+zone (SyncPanel.vue + its spec, the parallel-window file independence)
+prescribes this panel shape for now.
+
+Tests: the unit pin (SyncPanel.spec.ts, the T-575 battery, beside the
+cancel-latch recovery story): the fresh world stages the S10 answer —
+`syncRun` commits the aborted row into the one-run memory (the mock's
+documented state seam, the producer's own commit order: the abort
+lands before the rejection crosses) then rejects with the typed
+`E_BACKUP_FAILED` envelope — and asserts the refusal presents, nothing
+auto-opens, the opener APPEARS, and the window opens on THIS run (the
+`aborted` badge; the fresh world's only terminal run is the attempt
+that just aborted). The e2e additive assertion (s10-backup-failure.spec.ts
+main test): the opener is visible after the refusal, opens the summary
+with the `aborted` badge, and closes clean before the untouched-facts
+pins resume. Mutation: removing the arm reddens the unit pin (the
+opener-existence assertion fails; verified by mutation, then restored)
+— and the additive S10 e2e assertion with it: the e2e world's mount
+load ran before `stubSyncRunBackupFailure` wrote the memory, so
+without the arm nothing re-reads the committed row and the opener
+never appears (review-t-585 P3-1 — the first draft's "exactly the
+unit pin" understated the coverage). The needsConfirmation behavior is
+unchanged — the D-25 battery's pins stand untouched.
+
+Checks: lint, format:check, typecheck, Vitest (3014 tests), `pnpm e2e`
+— green. Review: one round (flash discipline, the brief's model chain)
+— appended below after the round.
+
+**Review addendum (T-585, one round on `opencode-go/deepseek-v4.1-flash`
+— VERDICT: 0×P0, 0×P1, 1×P2, 1×P3; report
+`/tmp/opencode/review-t-585/report.md`; both findings taken into the
+amended commit):**
+
+- _P2-1 TAKEN_ — the module header's "The panel keeps its mount load
+  only." was false after the arm landed (rule 11): reworded to name
+  both of the panel's own loads (the mount read and the refusal arm's
+  re-read) with the completed path's post-run read staying
+  family-owned; the `openLastSummary` data-path comment gained the
+  same reader mention.
+- _P3-1 TAKEN_ — the mutation record said "reddens exactly the unit
+  pin", but the additive S10 e2e assertion falsifies the arm too (the
+  mount load ran before the stub wrote the memory): the entry and the
+  commit message reworded to the two-oracle form.

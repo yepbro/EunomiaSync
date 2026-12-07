@@ -87,7 +87,14 @@
 //   precedent). The finish gate above stays untouched; the data path
 //   is the store's own load (`sync_last_result` through the facade —
 //   the panel's mount load is a cold start's reader, so the served
-//   attempt is honest after a restart).
+//   attempt is honest after a restart). SINCE T-585 the fold is kept
+//   current across the live session for every terminal verdict: the
+//   run entry's refusal arm re-reads when the refusal concluded the
+//   attempt (the S10 backup-failure shape — the committed `aborted`
+//   row), so the button serves the newest terminal run the moment it
+//   exists, not at the next restart (MAIN-024's on-demand sentence:
+//   "until a run has reached a terminal verdict, the button is
+//   absent" — after the verdict it is present).
 //
 // The facts render only once the store's load has settled, and a
 // failed read hides them behind the panel's error surface (D-339
@@ -103,7 +110,10 @@
 // family-owned). The store's newest generation installs its own facts
 // (a superseded read is skipped); the columns' install itself is the
 // projects store's own ungated one — the D-402 W3 follow-up. The
-// panel keeps its mount load only.
+// panel's own loads are the mount read and — since T-585 — the run
+// entry's refusal arm's re-read; the completed path's post-run read
+// stays family-owned (review-t-585 P2-1: the old "mount load only"
+// claim died with the refusal arm).
 //
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -188,7 +198,8 @@ const SUMMARY_VERDICTS: ReadonlySet<SyncVerdict> = new Set<SyncVerdict>([
  * data path is unchanged — the self-contained void payload reads the
  * store's `lastRun`, the fold of `sync_last_result` through the
  * facade (the store's load reads `sync_last_result`; the panel's
- * mount load is a cold start's reader — the window mounts only behind
+ * mount load is a cold start's reader and the run entry's refusal arm
+ * re-reads since T-585 — the window mounts only behind
  * a served fact), so the served attempt is honest after a restart.
  */
 function openLastSummary(): void {
@@ -275,9 +286,30 @@ async function run(confirmEmpty?: boolean | null): Promise<RunOutcome> {
   // and the alert must not outlive it (round-1 P3-5). A refusal
   // replaces whatever stood (the more recent fact wins).
   runError.value = outcome.ok ? null : outcome.error
-  // No post-run reload here: the completed arm of the store's run()
-  // fires the columns read itself (T-452/D-402) — a second one from
-  // the panel would only double the reads.
+  // No post-run reload on the completed path here: the completed arm
+  // of the store's run() fires the columns read itself (T-452/D-402) —
+  // a second one from the panel would only double the reads. The
+  // refusal path below is the complement, not a doubling.
+  // The refusal arm's fold (T-585, MAIN-024's on-demand sentence): a
+  // refusal that concluded THIS attempt leaves a terminal run row in
+  // the database — D-138's P3-4 ruling (every post-phase-0 `Err`
+  // commits the row, `aborted` with the error's §10 code) — and
+  // `sync_last_result` serves it, so the summary opener must serve it
+  // too: the newest terminal run is a served fact the moment the
+  // answer lands, not at the next restart. The store's refusal answer
+  // carries no summary to fold directly (D-138's Err shape) and the
+  // load is the store's one read seam, so the re-fold rides THIS
+  // panel's load — the same generation-gated install the mount load
+  // and the D-352 refresh use; a world where the refusal committed no
+  // row (a phase-0 stop) re-serves the standing newest terminal run —
+  // an idempotent no-op install. `E_SYNC_RUNNING` is the exclusion,
+  // not a special case: that refusal concluded nothing — another run
+  // holds the flag, no row moved, and the live run's own answer stays
+  // the authority. Fire-and-forget (D-435): the refusal's presentation
+  // is the alert above; the button's arrival is the read's own act.
+  if (!outcome.ok && outcome.error?.code !== 'E_SYNC_RUNNING') {
+    fireAndForget(sync.load())
+  }
   if (outcome.ok && outcome.kind === 'needsConfirmation') {
     awaitingIds.value = outcome.projectIds
     emptyConfirm.show({
@@ -376,7 +408,9 @@ const showCounter = computed(() => sync.loaded && !sync.loadFailed && !sync.join
  * The summary opener's fact gate (T-575, reading 3): the button exists
  * exactly while a last terminal run is a SERVED fact — the settled
  * load's `sync_last_result` fold (or a live session's own run answer,
- * the same newest-terminal-run fact). A noRuns world (a fresh database)
+ * or — since T-585 — the refusal arm's re-read when the refusal
+ * concluded the attempt: the same newest-terminal-run fact, kept
+ * current without a restart). A noRuns world (a fresh database)
  * or a failed read hides it: a control with nothing to open is noise,
  * and the panel's honest-absence posture (D-339 reading 3) keeps
  * unserved facts unpainted — the same gate shape as the stamp and the

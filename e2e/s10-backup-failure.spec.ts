@@ -131,6 +131,24 @@ test('a backup failure shows the detailed error and changes no project file (S10
   // stamp slot appeared, the fixture stamps and the pill are exactly
   // where they were.
   await expect(page.locator('dialog[open]')).toHaveCount(0)
+
+  // The on-demand path is the refusal's own second act (T-585,
+  // MAIN-024's on-demand sentence — the run row the abort committed is
+  // terminal, so the "Sync summary" button serves it without a
+  // restart): the opener appears beside the untouched facts and opens
+  // the window on THIS run — the badge renders the attempt's own
+  // `aborted` word (D-357 reading 2). The auto-open absence above is
+  // the same sentence's other half: the button's presence adds no
+  // window of its own.
+  const summaryOpener = page.locator('footer.syncbar').getByRole('button', { name: 'Sync summary' })
+  await expect(summaryOpener).toBeVisible()
+  await summaryOpener.click()
+  const abortedSummary = page.getByRole('dialog', { name: 'Sync summary' })
+  await expect(abortedSummary).toBeVisible()
+  await expect(abortedSummary.locator('.ss-run-badge')).toHaveText('aborted')
+  await abortedSummary.getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+
   await expect(page.locator('.sync-last')).toHaveCount(0)
   const engineAfter =
     (await page

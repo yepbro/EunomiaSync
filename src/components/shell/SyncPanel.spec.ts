@@ -1484,6 +1484,55 @@ describe('SyncPanel: the last-run summary opener (T-575, MAIN-024/031, OUT-009)'
     }
   })
 
+  it('a backup-failure refusal folds the committed aborted row: the opener appears and serves it (S10, MAIN-024)', async () => {
+    // The S10 shape (the spec §8 scenario this pin closes — D-520
+    // reading 1's fork, resolved by MAIN-024's on-demand sentence):
+    // `sync_run` REJECTS with the typed `E_BACKUP_FAILED` envelope
+    // while the attempt's own row lands terminal in the database
+    // (D-138's P3-4 ruling — the abort commits before the answer
+    // crosses), so `sync_last_result` now serves the `aborted` row.
+    // The staging writes the one-run memory the honest way — the
+    // mock's documented state seam, inside the stubbed answer, the
+    // producer's own commit order — never a store hand-install.
+    const real = ipc.commands.syncRun
+    ipc.commands.syncRun = async () => {
+      mockState().lastSyncRun = {
+        summary: wireSummaryFor({ run_id: 'r-aborted', verdict: 'aborted' }),
+        errorCode: 'E_BACKUP_FAILED',
+      }
+      throw mockAppError('E_BACKUP_FAILED', 'errors.backup_failed')
+    }
+    try {
+      const wrapper = await mountPanel()
+      // The fresh world: no terminal run served yet, no opener.
+      expect(wrapper.find('.sync-summary-open').exists()).toBe(false)
+
+      await runButtonOf(wrapper).trigger('click')
+      await flushPromises()
+
+      // The refusal presents (the Err arm's designed surface, D-363
+      // reading 4) and opens nothing on its own — an aborted run never
+      // reached the §9.4 finish (the gate's own reading, S10's
+      // no-auto-open pin).
+      expect(wrapper.find('.sync-panel-error .app-error').exists()).toBe(true)
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(false)
+
+      // The refusal arm's fold landed (T-585): the committed aborted
+      // row is the served fact, the opener exists — MAIN-024's
+      // on-demand sentence, "including the aborted and interrupted
+      // ones the automatic open never shows" — and opens the window
+      // on THIS run's verdict (the fresh world's only terminal run is
+      // the attempt that just aborted).
+      expect(wrapper.find('.sync-summary-open').exists()).toBe(true)
+      await wrapper.find('.sync-summary-open').trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(SyncSummaryDialog).exists()).toBe(true)
+      expect(wrapper.find('.ss-run-badge').text()).toBe('aborted')
+    } finally {
+      ipc.commands.syncRun = real
+    }
+  })
+
   it('noRuns keeps the affordance absent (reading 3), before and after the load settles', async () => {
     // Before the load settles: nothing claims (the honest-absence
     // posture, D-339 reading 3).
