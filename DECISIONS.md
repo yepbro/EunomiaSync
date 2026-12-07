@@ -83224,3 +83224,88 @@ amended commit:
   noAccess/submodule rendering in ScanDialog.spec.ts, the non-UTF-8
   mapping in scan-mappers.spec.ts (the non-UTF-8 hint is catalog copy
   only).
+
+### D-518 — T-225: the S3–S6 e2e scenarios land — one spec file per scenario plus a shared helper, the served-world readings for the three success facts the mock cannot show directly, and the real-Chrome checkbox bug the driving exposed (the assign toggle's visible truth stayed the click's ghost; fixed with the cell's settle re-true, checkbox edition) — 2026-12-06
+
+**The scenario files.** `e2e/s3-create-instruction.spec.ts`,
+`e2e/s4-choose-variant.spec.ts`, `e2e/s5-edit-variants.spec.ts`,
+`e2e/s6-assign-to-projects.spec.ts`, shared helpers in
+`e2e/s3-s6-helpers.ts`. One file per scenario (the task brief's naming
+fork: the brief allowed "one file per scenario pair" too — one per
+scenario won because each spec's header carries that scenario's own
+readings and the review audits per-scenario coverage), and the helper's
+name carries the task span (`s3-s6-`) so the parallel T-224 executor's
+S1/S2 files can never collide with it (frozen-zone rule 10: no edits to
+its files, and no name either would ever want).
+
+**The served-world readings (the mock's stand-in limits, stated where
+the spec's words cannot be asserted literally):**
+
+1. S3's "the project became dirty": the dirty verdict is the backend
+   recalculation service's derivation over the stored build hash
+   (DB-020/DB-021). The mock has no hashes and no assignment or
+   library command flips the flag (the seeded rows carry it, the sync
+   stand-in clears it — the recalc twin's documented posture: the
+   flip's derivation input is absent, so a served world cannot SHOW
+   the flip). The e2e pins the
+   observable store-level immediacy instead (the cell's state label,
+   the select, the LIB-001 project-label chip all fold right after the
+   send) and pins the file half as the sync panel's rest (no stamp, no
+   progress region, the run button never armed). The dirty flag itself
+   stays with §15.1's Rust-side integration level, where the hash
+   pipeline is real.
+2. S6's "one transaction": the e2e pins the single confirmed act
+   landing every pair together (one store fold serves all 14 cells of
+   the plan, read from the cells). The one-wire-call SHAPE stays
+   pinned at the unit level (the mock battery over `assignments_bulk`),
+   not re-asserted from the browser.
+3. S6's "confirm" is the ≥10 arm's shared confirmation (UI-010): set
+   S's seven-row × two-project plan is 14 affected pairs, past the
+   `BULK_CONFIRM_THRESHOLD` — the main flow drives the dialog; the
+   direct-send arm (count < 10) is the alt tests' path.
+
+**The real bug the driving exposed (fixed in the same change, pinned by
+the scenarios that caught it).** After a live assign-toggle, the
+checkbox's VISIBLE truth (the `checked` property — what the rendered
+checkmark and the `:checked` selector follow) stayed the click's ghost
+in real Chrome against the mock-backed world: the browser flips the
+checkedness BEFORE the event dispatches and reverts a canceled click's
+flip AFTER the dispatch's microtask checkpoint, so the revert
+overwrote the `:checked` patch the store fold had just landed —
+un-assigning rendered a ticked box, assigning an unticked one (both
+arms wrong, measured by the T-225 probe: `prop`/`css` stayed at the
+pre-click value through every checkpoint). The mock's writes resolve
+inside the dispatch's microtask window, which is exactly what puts the
+fold's patch under the revert; with a slower backend the same
+mechanism applies whenever a fold lands inside that window, but the
+probe demonstrated the mock world and the sentence's claim stops
+there. happy-dom's unit battery cannot see the revert, which is
+why the landed live-loop pins were green while the served world lied.
+The fix is the cell's own landed settle shape, checkbox edition:
+after the write settles (nextTick first, then one macrotask — the
+house settle idiom, landing past the event's default-action tail) the
+live checkedness re-trues from the derived `CellState`, exactly like
+the T-174 select's settle re-true one row above. A wire refusal never
+rejects (the store's WriteOutcome), so the re-true also repairs the
+refusal arm; a rejection (a mapper/contract bug) stays loud on the
+fire-and-forget seam and skips it — the select's posture. Pinned by
+`toBeChecked()` in the S3 main and S5 custom flows (mutation-checked:
+removing the re-true turns both red); the unit battery stays green
+unchanged (3012 tests).
+
+**Notable assertion facts the specs pin for the next reader:** the
+cell's variant select offers the synthetic main option (value `""` —
+the wire's null selector, D-318's sentinel) BESIDE the served row's own
+options, the main variant row included — set S with one added variant
+shows three options; `hasText` matching in row lookups is
+case-insensitive, so case-pins (the S3 duplicate draft) use regex
+anchors. Mutation verification ran five breaks — one per spec file
+plus the fix itself — each turning its targeted spec red and only
+those, then restored (recorded in the task report).
+
+**Checks.** `pnpm lint` exit 0; `pnpm format:check` exit 0;
+`pnpm typecheck` exit 0; `pnpm test` exit 0 (3012);
+`pnpm e2e` exit 0 (89 — the 79 pre-existing plus the ten new S3–S6
+tests), run under the port-1420 discipline (the shared dev-server port
+checked before every run; one mid-run contention with the parallel
+T-224 executor's run was survived by re-running when the port freed).

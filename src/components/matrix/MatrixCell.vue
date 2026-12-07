@@ -333,6 +333,10 @@ const bareHost = provided === undefined
 /** The eye element — the trigger the owner's state names when open. */
 const eye = useTemplateRef<Element>('eye')
 
+/** The assign checkbox — the settle re-true's element (the live
+ *  checkedness follows the served fold, never the click's ghost). */
+const assignBox = useTemplateRef<HTMLInputElement>('assignBox')
+
 /** True while THIS cell's eye is the open layer's trigger. */
 const popoverOpen = computed(
   () =>
@@ -420,6 +424,32 @@ const toggleAssignment = (): void => {
   fireAndForget(
     write.finally(() => {
       toggleInFlight.value = false
+    }),
+  )
+  // THE SETTLE RE-TRUE (the select's landed settle shape — the same
+  // round-1 P2-1 lesson, checkbox edition): a checkbox click toggles
+  // its checkedness BEFORE the event dispatches, and a canceled click
+  // is REVERTED by the browser's canceled-activation handling —
+  // measured in real Chrome (the T-225 probe): that revert lands AFTER
+  // the dispatch's microtask checkpoint, so it overwrites everything
+  // the fold patches into the property meanwhile, and the visible
+  // truth — the `checked` property, what the rendered checkmark and
+  // the `:checked` selector follow — ends up the click's ghost, both
+  // arms. The re-true therefore rides a MACROTASK (the house settle
+  // idiom: the event's default-action tail is done before the first
+  // timer), after the fold's re-render (nextTick first), re-truing the
+  // live checkedness from the derived state. A rejection (a mapper or
+  // contract bug) stays loud on the fire-and-forget seam and skips the
+  // re-true — the select's posture. happy-dom's unit battery cannot
+  // see the revert; the e2e scenarios (T-225) pin the real-browser
+  // fact.
+  fireAndForget(
+    write.then(async () => {
+      await nextTick()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const box = assignBox.value
+      if (box === null || !box.isConnected) return
+      box.checked = cell.value.kind !== 'none'
     }),
   )
 }
@@ -721,6 +751,7 @@ const cellTabindex = computed<number | undefined>(() => {
   >
     <span class="cell-assign">
       <input
+        ref="assignBox"
         type="checkbox"
         class="assign"
         :checked="cell.kind !== 'none'"
