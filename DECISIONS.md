@@ -83896,6 +83896,188 @@ hide); P3-4 SyncSummaryTable lacked the origin comment — TAKEN (the
 comment added). The flash single-round discipline applies (the second
 round waived).
 
+### D-523 — T-584: the axe sweep extends to the projects family — 12 more gallery screens (the scan window, the project settings on all three schemes, the app settings, the file preview, the archived and excluded windows, the archive/restore/remove-exclusion confirmations and the add-project flow at its entry) in light, dark and target-size, with zero violations found and one new incomplete class triaged into the allowlist — 2026-12-07
+
+**Card:** T-584 — "[Фронтенд] Расширить axe-свип на диалоги семейства
+проектов" (the T-222/D-515 follow-up; the owner's triage ruling —
+take as [Фронтенд], two review rounds).
+
+**Decision (the readings, all direct from the card):**
+
+1. **The unit is the gallery screen, the pattern is T-222's.** The
+   sweep's table grows by the card's list: `projects-scan`,
+   `projects-settings-a/b/c`, `settings`, `projects-preview`,
+   `projects-archived`, `projects-excluded`, `projects-archive`,
+   `projects-restore`, `projects-add`, `projects-remove-exclusion` —
+   12 `#screen=<id>` entries ×3 sweeps (light, dark, target-size),
+   36 new tests, 149 in the suite. The card's "~13 showcases" counts
+   files: `SettingsSchemeShowcase.vue` has no gallery id of its own —
+   it renders THROUGH the three scheme screens, so sweeping A/B/C
+   sweeps it. Each screen gates on its scan subject, in three shapes:
+   the store-driven dialogs their first data row (`.scan-row`,
+   `.ps-field`, `.ps-section`, `.fp-path`, `.ar-list .scan-row`,
+   `.field-label`), the plain confirmations the open dialog itself
+   (`projects-restore`, `projects-remove-exclusion` — the
+   `library-restore` shape), and `projects-add` its flow-entry button
+   (`.showcase button` — the mock world exposes no dialog arm beyond
+   it, see reading 2; the gate proves the showcase mounted, and the
+   rest of the page is dev chrome). Uncaught page errors fail on
+   every screen. No new showcases, no S-scenario edits, no re-sweep
+   of the covered 22 — the card's own exclusions.
+2. **Flow screens open through a user act, stated in the table.** The
+   screen entries gain an optional `open` step that runs after the
+   launcher removal: `projects-scan` clicks the showcase's run button
+   (the gallery plays the UI-012 entry; the mock walk settles in
+   microtasks and the result rows are the gate). `projects-add` rests
+   at its flow-entry button: the mock's `dialogPickFolder` always
+   answers a fresh path, so the add flow's dialog arms (repo-root
+   offer, duplicate notice, archived-restore offer) never open in the
+   gallery — they are the shared ConfirmDialog/RestoreProjectDialog
+   shapes swept through `ui-confirm`, `projects-archive` and
+   `projects-restore`. Documented in the spec header, not hacked
+   around.
+3. **The findings triage: zero violations, one incomplete class.**
+   The 12 screens produced NO WCAG 2.1 AA violation and NO new
+   target-size finding — the T-222 fix protocol (the strong inks on
+   the chips, the 24px floor) already covers everything the family
+   renders; the suspected `--warning`-as-text spots (`.ps-warning`,
+   `.add-warning`, `.showcase-warning`) sit on non-tinted surfaces
+   whose pairs theme.spec.ts already pins ≥ 4.5:1. The one new
+   finding is an axe INCOMPLETE, not a violation: on
+   `projects-settings-a`, the color-contrast walker answered
+   `elmPartiallyObscured` for the base-file name label. The MEASURED
+   mechanism (review round 1's probes, reproduced at the sweep's
+   1280×720): the field sits BELOW the visible fold of the scrollable
+   `.ps-body` (scrollTop 0, scrollHeight 782 vs clientHeight 463), so
+   axe's background-attribution hit test at the label's rect returns
+   an ancestor instead of the label — the "partially obscured"
+   wording is the miss of a clipped node, NOT a select overlap (the
+   select's top is 5 px clear of the label's box — the first-cut
+   "grazes the select" reading in an earlier draft of this entry was
+   wrong and the review corrected it). The sibling labels above the
+   fold compute fine, and this label computes fine once scrolled into
+   view (≈5.1:1 light, ≈6.2:1 dark): the pair itself is chromatically
+   determined and pinned by theme.spec.ts's existing ink-muted pairs
+   (both themes). Per the D-515 protocol the node goes to the
+   allowlist, not to a code change — with the scope made honest: the
+   `label[for="v-0-` chain fragment alone would cover EVERY
+   useId-keyed label in the app (including the visually-hidden ones
+   of other dialogs, whose pairs this reason never decided), so the
+   decision is pinned on the node's class: a new `htmlMatches` arm in
+   the allowlist mechanism (a chain fragment AND a required fragment
+   of the node's serialized HTML — here `label[for="v-0-` +
+   `class="field-label"`; the containment test runs on the whole node
+   snippet, content included). The pair's reach is the idiom's real,
+   APP-WIDE reach (round 2's P3): the same useId-keyed .field-label
+   idiom exists in ConfirmDialog's name ask, HelpDialog, the editor's
+   fields, the create/heading dialogs and the scheme/general tabs —
+   all reachable from swept screens, all riding the SAME theme-pinned
+   ink-muted/surface pair, which is why one decided class covers
+   them; the below-fold clip is the case that PRODUCED the decision,
+   not a property of every matched node. The first cut applied the
+   class gate
+   per-ENTRY and reddened `projects-add`'s pre-existing
+   `h2`/`.showcase-hint` triage (the entry is per-rule, so the gate
+   leaked onto the other matches); corrected to the per-match arm
+   within the round. Failures axe CAN determine still surface as
+   violations; the risk class is a chromatically-failing node axe
+   parks in incomplete — which is exactly why the matched nodes must
+   carry the pinned class. The entry is tuned to the default scroll
+   position: another position can surface different untriaged chains
+   (probed at the bottom scroll: `label[for="v-0-5"]`,
+   `label[for="v-0-8"]`, .ps-hint nodes), and those are triaged on
+   their own, never excused by this entry.
+4. **No production code changed.** The whole CODE diff is the sweep's
+   two files: the 12 entries + the `open` step in
+   e2e/a11y-screens.spec.ts, and the additive allowlist fragment in
+   e2e/a11y.ts. The card's fix clause ("найденные нарушения чинить")
+   had nothing to fix — the finding was a tool undecidable (rule 3's
+   class), and the brief's rule stands: axe-undecidable classes are
+   documented, the app is not hacked for the walker's geometry
+   heuristic.
+
+**Falsifiability (three mutation runs, rule 4):**
+
+- Removing the color-contrast entry's `htmlMatches` pair outright
+  reddens `projects-settings-a` light AND dark (UNTRIAGED NODE —
+  `label[for="v-0-13"]`, the green run's actual chain; the chain
+  fragment lives only inside the pair in the final mechanism — the
+  first cut had it in `matches` and the same removal was verified
+  there too); restoring the pair greens.
+- Skipping the scan screen's run click reddens all three of its
+  sweeps on the gate ("must mount its scan subject" —
+  `dialog[open] .scan-row` never becomes visible); restoring the
+  click greens.
+- Replacing the `htmlMatches` pair's html fragment with an absurd one
+  reddens `projects-settings-a` light AND dark — a chain-matching
+  node without the pinned class stays untriaged, so the class gate is
+  load-bearing, not decoration.
+
+**Checks (exit codes):** `pnpm lint` — 0; `pnpm format:check` — 0
+(prettier re-wrapped the a11y.ts reason string once, re-checked);
+`pnpm typecheck` — 0; `pnpm test` — 0, 3012 passed (114 files);
+`pnpm e2e` — 0, 149 passed (4.5 m, full suite incl. the 36 new and
+the scroll-perf world). Port discipline held: every e2e start waited
+for the 142x ports to go free (the T-583 executor's runs owned them
+twice during the task).
+
+**Known residual, recorded (review round 1 P3-3):** the settings
+dialogs' Backups panel is never rendered in any sweep — the tab is
+`hidden` until raised, and all four settings screens (the project
+settings A/B/C and the app settings) scan the default General panel,
+which the card's "settings" reading covers (the window's default
+state, the sweep family's standing convention). The panel's own arms
+keep their unit coverage (SettingsBackupsTab.spec.ts); a raised-tab
+sweep would need an `open`-step tab click and is follow-up material,
+not this card's silence.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-07; report
+/tmp/opencode/review-t-584/r1-report.md, prompt alongside): APPROVE
+WITH FIXES — 0×P0, 0×P1, 1×P2, 3×P3.** The reviewer re-ran the 36
+sweep tests plus lint/format/typecheck and the theme mirrors (all
+exit 0) and probed the live gallery on its own throwaway server.
+P2-1 the allowlist's stated cause was measurably wrong (a 5 px gap,
+not a select overlap — the real mechanism is the label sitting below
+the scrollable fold, the hit test returning an ancestor) AND the
+id-shape fragment was broader than the pair justifying it — TAKEN in
+full: the cause rewritten to the measured mechanism here and in the
+a11y.ts comment, and the allowlist mechanism gained the htmlMatches
+arm (chain + node-class pair) so only the decided .field-label idiom
+is excused (with its own mutation). P3-1 the header counted the
+projects-family
+confirmations as four — TAKEN (three confirmations and the add
+flow's entry). P3-2 the gate sentence omitted the two non-data-row
+shapes — TAKEN (the three-shape listing in reading 1). P3-3 the
+Backups panel's unscanned state was an implicit omission — TAKEN
+(the recorded residual above).
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-07; report
+/tmp/opencode/review-t-584/r2-report.md, prompt alongside): APPROVE
+WITH FIXES — 0×P0, 0×P1, 0×P2, 5×P3.** All record-precision
+findings, all TAKEN: P3-1 formatViolations' inline comment named two
+triage arms while the code evaluates three (the comment now names
+all three); P3-2 this entry's "both pins" vs three listed mutations
+(the count fixed; the first mutation's wording also rewritten to the
+final mechanism — the chain fragment lives only inside the
+htmlMatches pair now, and the pair-removal form was re-run to keep
+the claim literally executable); P3-3 "the whole diff is the sweep's
+two files" overclaimed (now "the whole CODE diff"); P3-4 the
+htmlMatches pair's stated scope was narrower than its reach — the
+useId-keyed .field-label idiom is app-wide (ConfirmDialog, HelpDialog,
+the editor/create/heading fields, the scheme tabs), every instance on
+the same theme-pinned pair, and the containment test runs on the
+whole serialized node, not just the opening tag (the comment, the
+reason string and reading 3 now say so); P3-5 the first mutation
+claim was not literally executable against the final mechanism
+(fixed with P3-2, re-run). The verdict stands at APPROVE WITH FIXES
+with nothing above P3 — the review phase is complete (no third
+round).
+
+**Follow-up:** none taken — the load-flake class of
+`matrix-scroll-perf` was pre-recorded (the brief's context), and no
+new follow-up surfaced: the sweep found no violation to defer and no
+platform class beyond the triaged incomplete.
+
 ### D-524 — CI 47822982839: serde_json RUSTSEC-2026-0649/0650 (RawValue-from-Map validation skip; Value stack overflow) redden the cargo audit gate — a lockfile-only refresh to 1.0.157, the pushed batch itself blameless — 2026-12-07
 
 **Context.** The `deny` job of CI run 47822982839 (the push

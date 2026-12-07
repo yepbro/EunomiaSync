@@ -9,15 +9,27 @@ export const WCAG_21_AA_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] as c
 
 /**
  * The triaged `incomplete` bucket (axe's "needs a human decision"
- * list), as a rule-id → { matches, reason } allowlist. Every node axe
- * reports under an incomplete rule must match its entry's `matches`
- * substring against the node's target chain — a NEW incomplete (a new
- * rule, or a new node) fails the run, exactly like a violation would.
+ * list), as a rule-id → { matches, exact, htmlMatches, reason }
+ * allowlist. Every node axe reports under an incomplete rule must
+ * match its entry's `matches` substring against the node's target
+ * chain, or the whole chain equal to an `exact` entry, or an
+ * `htmlMatches` pair — a chain fragment AND a required fragment of
+ * the node's serialized HTML (content included: the containment test
+ * runs on axe's whole node snippet, not the opening tag alone), for
+ * decisions that key on the node's class (the chain alone can name
+ * only the id/element shape).
+ * A NEW incomplete (a new rule, a new node, or a node matching none
+ * of the three arms) fails the run, exactly like a violation would.
  * Entries carry the reason a human decision went the documented way.
  */
 export const INCOMPLETE_ALLOWLIST: Record<
   string,
-  { matches?: string[]; exact?: string[]; reason: string }
+  {
+    matches?: string[]
+    exact?: string[]
+    htmlMatches?: Array<{ chain: string; html: string }>
+    reason: string
+  }
 > = {
   // The §11.2 changed cell's suffix and the cell-state board's row
   // labels: axe cannot always resolve the effective background behind
@@ -35,11 +47,39 @@ export const INCOMPLETE_ALLOWLIST: Record<
   // reports the minimal unique selector, hence the bare "h2" exact
   // entry, and a broader fragment would excuse defects this reason
   // never decided.
+  //
+  // The htmlMatches pair (T-584) is the useId-keyed .field-label
+  // idiom — app-wide (the settings dialogs' Name/Label/Description/
+  // Base-file fields, the scheme blocks, ConfirmDialog's name ask,
+  // the editor/create/heading fields), not just the settings family:
+  // every instance rides the SAME theme-pinned pair (--ink-muted on
+  // the dialog's --surface), so one decided class covers them; the
+  // id-prefix chain alone would have covered the visually-hidden
+  // useId labels too, whose pairs this reason never decided — hence
+  // the class pin on the node's serialized HTML. The verdict's
+  // measured mechanism (round-1 P2-1, probed at the sweep's 1280×720)
+  // is the case that PRODUCED the decision, not a property of every
+  // matched node: on projects-settings-a the base-file field sits
+  // BELOW the visible fold of the scrollable .ps-body (scrollTop 0,
+  // scrollHeight 782 vs clientHeight 463), so axe's
+  // background-attribution hit test at the label's rect returns an
+  // ancestor instead of the label — its "partially obscured" wording
+  // for the miss (the select below is
+  // 5 px clear of the label's box; there is no overlap). The sibling
+  // labels above the fold compute fine, and this label computes fine
+  // once scrolled into view: the pair itself is chromatically
+  // determined and pinned by theme.spec.ts (ink-muted on surface,
+  // both themes; ≈5.1:1 light, 6.2:1 dark). The entry is tuned to the
+  // default scroll position — another scroll position can surface
+  // different untriaged chains (probed: the bottom scroll yields
+  // label[for="v-0-5"], label[for="v-0-8"], .ps-hint nodes), which
+  // are then triaged on their own, never excused by this entry.
   'color-contrast': {
     matches: ['.showcase-label', '.cell-changed-mark', '.showcase-hint'],
     exact: ['h2'],
+    htmlMatches: [{ chain: 'label[for="v-0-', html: 'class="field-label"' }],
     reason:
-      'background attribution (tinted cells / dev showcase chrome); the real pairs are pinned by the theme.spec.ts tint mirrors',
+      'background attribution (tinted cells / dev showcase chrome) and the useId-keyed .field-label idiom — every instance rides the theme.spec.ts-pinned ink-muted/surface pair; the below-fold clip on projects-settings-a is the case that produced the decision; only .field-label-classed nodes are excused',
   },
   // NFR-019's literal clause (>= 24px) is met by every flagged target —
   // the cell box is 150x28 and the 24px select/checkbox are the rule's
@@ -100,10 +140,11 @@ export function formatViolations(
     )
   }
   // The incomplete bucket: every node must sit in the triaged
-  // allowlist above (rule id AND a target match — a `matches` fragment
-  // inside the chain, or the whole chain equal to an `exact` entry) —
-  // anything else is a finding axe wants a human on, and nobody has
-  // decided it.
+  // allowlist above (rule id AND one of the three arms — a `matches`
+  // fragment inside the chain, the whole chain equal to an `exact`
+  // entry, or an `htmlMatches` pair's chain AND node-html fragments
+  // both present) — anything else is a finding axe wants a human on,
+  // and nobody has decided it.
   const untriaged = results.incomplete.flatMap((incomplete) => {
     const entry = INCOMPLETE_ALLOWLIST[incomplete.id]
     if (entry === undefined) {
@@ -116,7 +157,15 @@ export function formatViolations(
         const chain = node.target.join(' ')
         const fragmentHit = entry.matches?.some((match) => chain.includes(match)) ?? false
         const exactHit = entry.exact?.some((whole) => chain === whole) ?? false
-        return !fragmentHit && !exactHit
+        // The htmlMatches arm: the chain fragment AND the required
+        // node-html fragment both present — a decision that keys on
+        // the node's class is enforced on the class, not on the id
+        // shape alone.
+        const htmlMatchHit =
+          entry.htmlMatches?.some(
+            (pair) => chain.includes(pair.chain) && node.html.includes(pair.html),
+          ) ?? false
+        return !fragmentHit && !exactHit && !htmlMatchHit
       })
       .map((node) => `  ${incomplete.id} — UNTRIAGED NODE — ${node.target.join(' ')}`)
   })

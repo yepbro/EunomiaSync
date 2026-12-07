@@ -7,8 +7,9 @@ import { collectPageErrors, expectNoFindings, WCAG_21_AA_TAGS } from './a11y'
 // through `#screen=<id>` (src/dev/screens.ts): the matrix cell and
 // header states (the eight §11.2 states, the five column statuses),
 // the empty states, the floating layers, the instruction editor in its
-// three states, the library dialogs, the sync dialogs and the shared
-// confirm renderer. The main window's own surfaces ride the sibling
+// three states, the library dialogs, the sync dialogs, the projects
+// family's windows and confirmations (T-584) and the shared confirm
+// renderer. The main window's own surfaces ride the sibling
 // a11y-main.spec.ts; the scope (WCAG 2.1 AA tags, the separate
 // target-size sweep for NFR-019's 24px clause, both themes) and the
 // manual screen-reader half are documented there.
@@ -23,6 +24,21 @@ import { collectPageErrors, expectNoFindings, WCAG_21_AA_TAGS } from './a11y'
 // content its scan must see (the store-driven dialogs their data
 // rows, the boards their cells), and uncaught page errors fail the
 // test (the collectPageErrors contract in e2e/a11y.ts).
+//
+// The PROJECTS family rides the same gate law (T-584): the scan
+// window, the project settings on all three schemes, the app
+// settings, the file preview, the archived and excluded windows, the
+// three confirmations and the add-project flow at its entry button.
+// Two screens are FLOW screens whose subject needs a user act first:
+// projects-scan runs its mock walk through the showcase's run button
+// (the gallery plays the UI-012 entry; the mock walk settles in
+// microtasks, the result rows are the gate), and projects-add rests
+// at its flow-entry button — the mock's dialogPickFolder always
+// answers a fresh path, so the add flow's dialog arms (the repo-root
+// offer, the duplicate notice, the archived-restore offer) never open
+// here; they are the shared ConfirmDialog/RestoreProjectDialog
+// shapes, swept through ui-confirm, projects-archive and
+// projects-restore.
 
 type ScreenKind = 'showcase' | 'dialog'
 
@@ -30,11 +46,14 @@ type ScreenKind = 'showcase' | 'dialog'
  *  covers. `content` names the selector whose visibility proves the
  *  screen is really up — for the store-driven dialogs the first data
  *  element (the fixture worlds are populated; the rows are the
- *  scan's subject), for plain dialogs the open dialog itself. */
+ *  scan's subject), for plain dialogs the open dialog itself.
+ *  `open` is the optional user act that brings the subject up (the
+ *  flow screens; the launcher is already gone when it runs). */
 const SCREENS: ReadonlyArray<{
   id: string
   kind: ScreenKind
   content: string
+  open?: (page: Page) => Promise<void>
 }> = [
   // The matrix family: the cell/header state boards (§11.2), the empty
   // states (UI-012), the floating layers (the variant picker is
@@ -68,23 +87,60 @@ const SCREENS: ReadonlyArray<{
   // from the mocked store — gate on the run badge / the table rows.
   { id: 'sync-summary', kind: 'showcase', content: 'dialog[open] .ss-run-badge' },
   { id: 'sync-pending', kind: 'showcase', content: 'dialog[open] table tbody tr' },
+  // The projects family (T-584): the scan window (its mock walk runs
+  // through the showcase's run button, the result rows are the gate),
+  // the project settings on all three schemes (every scheme-
+  // conditional block visible; the General tab's fields are the
+  // gate — the Backups tab is `hidden` until raised, axe scans only
+  // the visible panel), the app settings (the §6.5 sections render
+  // after the store read settles), the file preview (the mock's
+  // preview read answers the active project), the archived and
+  // excluded windows (both live over the fixture world's rows), the
+  // archive confirmation (the ConfirmDialog name-mode's labeled
+  // field), the restore and remove-exclusion confirmations (plain
+  // dialogs), and the add-project flow at its entry button (the
+  // mock's fresh-path pick never opens the flow's dialog arms — the
+  // header note).
+  {
+    id: 'projects-scan',
+    kind: 'showcase',
+    content: 'dialog[open] .scan-row',
+    open: async (page) => {
+      await page.locator('.showcase button').click()
+    },
+  },
+  { id: 'projects-settings-a', kind: 'showcase', content: 'dialog[open] .ps-field' },
+  { id: 'projects-settings-b', kind: 'showcase', content: 'dialog[open] .ps-field' },
+  { id: 'projects-settings-c', kind: 'showcase', content: 'dialog[open] .ps-field' },
+  { id: 'settings', kind: 'showcase', content: 'dialog[open] .ps-section' },
+  { id: 'projects-preview', kind: 'showcase', content: 'dialog[open] .fp-path' },
+  { id: 'projects-archived', kind: 'showcase', content: 'dialog[open] .ar-list .scan-row' },
+  { id: 'projects-excluded', kind: 'showcase', content: 'dialog[open] .ar-list .scan-row' },
+  { id: 'projects-archive', kind: 'showcase', content: 'dialog[open] .field-label' },
+  { id: 'projects-restore', kind: 'showcase', content: 'dialog[open]' },
+  { id: 'projects-add', kind: 'showcase', content: '.showcase button' },
+  { id: 'projects-remove-exclusion', kind: 'showcase', content: 'dialog[open]' },
   // The shared confirmation renderer's two arms (UI-010/NFR-021).
   { id: 'ui-confirm', kind: 'showcase', content: 'dialog[open]' },
   { id: 'ui-confirm-name', kind: 'showcase', content: 'dialog[open]' },
 ]
 
-/** Mounts the screen, drops the dev launcher, and gates on the screen's
- *  own content (see the header). Returns the page-error sink to assert
+/** Mounts the screen, drops the dev launcher, runs the screen's
+ *  opening act (the flow screens), and gates on the screen's own
+ *  content (see the header). Returns the page-error sink to assert
  *  empty at the end of the test. */
 async function mountScreen(
   page: Page,
-  screen: { id: string; kind: ScreenKind; content: string },
+  screen: { id: string; kind: ScreenKind; content: string; open?: (page: Page) => Promise<void> },
 ): Promise<string[]> {
   const pageErrors = collectPageErrors(page)
   await page.goto(`/#screen=${screen.id}`)
   const launcher = page.locator('.dev-gallery > button')
   await launcher.waitFor({ state: 'attached' })
   await launcher.evaluate((element) => element.remove())
+  if (screen.open !== undefined) {
+    await screen.open(page)
+  }
   // The dialogs are NATIVE <dialog> elements (implicit dialog role —
   // they carry no ARIA role attribute to select on), hence the element
   // selector inside the content gates.
