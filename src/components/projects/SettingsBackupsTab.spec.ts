@@ -220,8 +220,18 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     // attribute, an inline display:none, a hidden ancestor) leaves the
     // pair's visible half blank while the text read still passes (D-511
     // review r1 P3-2). Every parity-pair twin assertion in this file
-    // carries the isVisible check beside it.
+    // carries the isVisible check beside it. The hide-by-class arm
+    // rides beside it too (T-586): each twin's class list carries
+    // neither visually-hidden nor hidden — visually-hidden hides
+    // through CSS the unit environment never loads (the D-522
+    // boundary), and hidden is pinned as the sibling DOM hide name.
     expect(wrapper.get('.ps-backups-loading span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(wrapper.get('.ps-backups-loading span[aria-hidden="true"]').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(wrapper.get('.ps-backups-loading span[aria-hidden="true"]').classes()).not.toContain(
+      'hidden',
+    )
     expect(wrapper.get('.ps-backups-loading span[aria-hidden="true"]').text()).toBe(
       'Loading the backup list…',
     )
@@ -245,6 +255,12 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     )
     // The twin too (review r1 P2-4): un-hiding it reds here.
     expect(wrapper.get('.ps-backups-empty span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(wrapper.get('.ps-backups-empty span[aria-hidden="true"]').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(wrapper.get('.ps-backups-empty span[aria-hidden="true"]').classes()).not.toContain(
+      'hidden',
+    )
     expect(wrapper.get('.ps-backups-empty span[aria-hidden="true"]').text()).toBe(
       'No backup copies yet — they appear here after syncs.',
     )
@@ -303,6 +319,8 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     // The notice reads through its parity name span (D-492/T-571).
     expect(notice.get('.visually-hidden').text()).toBe('Showing the newest 50 of 51 copies.')
     expect(notice.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(notice.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(notice.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(notice.get('span[aria-hidden="true"]').text()).toBe(
       'Showing the newest 50 of 51 copies.',
     )
@@ -449,6 +467,12 @@ describe('SettingsBackupsTab — the BKP-004 table over the mock page', () => {
     )
     // The twin too (review r1 P2-4).
     expect(wrapper.get('.ps-backups-saved span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(wrapper.get('.ps-backups-saved span[aria-hidden="true"]').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(wrapper.get('.ps-backups-saved span[aria-hidden="true"]').classes()).not.toContain(
+      'hidden',
+    )
     expect(wrapper.get('.ps-backups-saved span[aria-hidden="true"]').text()).toBe(
       `Backup saved to ${expected}`,
     )
@@ -678,6 +702,12 @@ describe('SettingsBackupsTab — the Load-more pager (T-458, the D-376 adoption)
     expect(wrapper.find('.ps-backups-truncated').get('span[aria-hidden="true"]').isVisible()).toBe(
       true,
     )
+    expect(
+      wrapper.find('.ps-backups-truncated').get('span[aria-hidden="true"]').classes(),
+    ).not.toContain('visually-hidden')
+    expect(
+      wrapper.find('.ps-backups-truncated').get('span[aria-hidden="true"]').classes(),
+    ).not.toContain('hidden')
     expect(wrapper.find('.ps-backups-truncated').get('span[aria-hidden="true"]').text()).toBe(
       'All 110 copies shown.',
     )
@@ -865,6 +895,10 @@ describe('SettingsBackupsTab parity pairs (D-492, T-571)', () => {
     ])
     for (const index of [0, 1, 2, 3]) {
       expect(headers[index]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+      expect(headers[index]!.get('span[aria-hidden="true"]').classes()).not.toContain(
+        'visually-hidden',
+      )
+      expect(headers[index]!.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
       expect(headers[index]!.get('span[aria-hidden="true"]').text()).toBe(atName(headers[index]!))
     }
     // The save header has no visible twin (its label is the only
@@ -874,13 +908,21 @@ describe('SettingsBackupsTab parity pairs (D-492, T-571)', () => {
     const row = wrapper.get('tbody tr')
     const cells = row.findAll('td')
     expect(cells[0]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(cells[0]!.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(cells[0]!.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(atName(cells[0]!)).toBe(cells[0]!.get('span[aria-hidden="true"]').text())
     expect(cells[1]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(cells[1]!.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(cells[1]!.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(atName(cells[1]!)).toBe(cells[1]!.get('span[aria-hidden="true"]').text())
     // The Size cell's falsifiable pin too (review r1 P2-3).
     expect(cells[2]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(cells[2]!.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(cells[2]!.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(atName(cells[2]!)).toBe(cells[2]!.get('span[aria-hidden="true"]').text())
     expect(cells[3]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(cells[3]!.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(cells[3]!.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(cells[3]!.get('span[aria-hidden="true"]').text()).toBe(`${project.id}-run-3`)
     expect(atName(cells[3]!)).toBe(`${project.id}-run-3`)
     // The save cell's button stays interactive (never wrapped).
@@ -892,6 +934,8 @@ describe('SettingsBackupsTab parity pairs (D-492, T-571)', () => {
       'Up to 10 backups are kept per file by default; restoring from a backup is a later stage.',
     )
     expect(hint.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(hint.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(hint.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(hint.get('span[aria-hidden="true"]').text()).toBe(
       'Up to 10 backups are kept per file by default; restoring from a backup is a later stage.',
     )

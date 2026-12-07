@@ -44,8 +44,14 @@ describe('MarkdownWarnings parity pairs (D-506, T-577)', () => {
     // a hidden ancestor) leaves the pair's visible half blank while
     // the text read still passes — the twin-exposure guard (D-511
     // review r1 P3-2). Every parity-pair twin assertion in this file
-    // carries the isVisible check beside it.
+    // carries the isVisible check beside it. The hide-by-class arm
+    // rides beside it too (T-586): the twin's class list carries
+    // neither visually-hidden nor hidden — visually-hidden hides
+    // through CSS the unit environment never loads (the D-522
+    // boundary), and hidden is pinned as the sibling DOM hide name.
     expect(item.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(item.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(item.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(item.get('span[aria-hidden="true"]').text()).toBe(
       'Unclosed code block starting at line 3',
     )
@@ -61,10 +67,14 @@ describe('MarkdownWarnings parity pairs (D-506, T-577)', () => {
     expect(items[0]!.get('.visually-hidden').text()).toBe('Unclosed code block starting at line 2')
     expect(items[1]!.get('.visually-hidden').text()).toBe('Unclosed code block starting at line 9')
     expect(items[0]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(items[0]!.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(items[0]!.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(items[0]!.get('span[aria-hidden="true"]').text()).toBe(
       'Unclosed code block starting at line 2',
     )
     expect(items[1]!.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(items[1]!.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(items[1]!.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(items[1]!.get('span[aria-hidden="true"]').text()).toBe(
       'Unclosed code block starting at line 9',
     )
@@ -76,6 +86,8 @@ describe('MarkdownWarnings parity pairs (D-506, T-577)', () => {
     expect(hint.get('.visually-hidden').attributes('aria-hidden')).toBeUndefined()
     expect(hint.get('.visually-hidden').text()).toBe('No Markdown warnings.')
     expect(hint.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(hint.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(hint.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(hint.get('span[aria-hidden="true"]').text()).toBe('No Markdown warnings.')
   })
 })
@@ -95,6 +107,8 @@ describe('the field-label parity pair (D-509, T-579)', () => {
     // The visible twin is aria-hidden with the same string —
     // un-hiding it reds here.
     expect(label.get('span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(label.get('span[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(label.get('span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(label.get('span[aria-hidden="true"]').text()).toBe('Warnings (do not block saving)')
   })
 })

@@ -156,8 +156,18 @@ describe('SyncSummaryTable parity pairs (D-492, T-571)', () => {
     // attribute, an inline display:none, a hidden ancestor) leaves the
     // pair's visible half blank while the text read still passes (D-511
     // review r1 P3-2). Every parity-pair twin assertion in this file
-    // carries the isVisible check beside it.
+    // carries the isVisible check beside it. The hide-by-class arm
+    // rides beside it too (T-586): each twin's class list carries
+    // neither visually-hidden nor hidden — visually-hidden hides
+    // through CSS the unit environment never loads (the D-522
+    // boundary), and hidden is pinned as the sibling DOM hide name.
     expect(headers.every((th) => th.get('span[aria-hidden="true"]').isVisible())).toBe(true)
+    expect(headers.flatMap((th) => th.get('span[aria-hidden="true"]').classes())).not.toContain(
+      'visually-hidden',
+    )
+    expect(headers.flatMap((th) => th.get('span[aria-hidden="true"]').classes())).not.toContain(
+      'hidden',
+    )
     expect(headers.map((th) => th.get('span[aria-hidden="true"]').text())).toEqual([
       'Project',
       'Target file',
@@ -172,24 +182,44 @@ describe('SyncSummaryTable parity pairs (D-492, T-571)', () => {
     const written = wrapper.get('tbody tr')
     expect(atName(written.get('.ss-proj'))).toBe('frontend')
     expect(written.get('.ss-proj span[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(written.get('.ss-proj span[aria-hidden="true"]').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(written.get('.ss-proj span[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(written.get('.ss-proj span[aria-hidden="true"]').text()).toBe('frontend')
     expect(atName(written.get('.ss-file'))).toBe('/repos/w/AGENTS.md')
     expect(written.get('.ss-file span[aria-hidden="true"] code').isVisible()).toBe(true)
+    expect(written.get('.ss-file span[aria-hidden="true"] code').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(written.get('.ss-file span[aria-hidden="true"] code').classes()).not.toContain('hidden')
     expect(written.get('.ss-file span[aria-hidden="true"] code').text()).toBe('/repos/w/AGENTS.md')
     expect(atName(written.get('.ss-st-cell'))).toBe('written')
     expect(written.get('.ss-st[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(written.get('.ss-st[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(written.get('.ss-st[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(written.get('.ss-st[aria-hidden="true"]').text()).toBe('written')
     expect(atName(written.get('.ss-reason'))).toBe('—')
     expect(written.get('.ss-reason .ss-none[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(written.get('.ss-reason .ss-none[aria-hidden="true"]').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(written.get('.ss-reason .ss-none[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(written.get('.ss-reason .ss-none[aria-hidden="true"]').text()).toBe('—')
     const skipped = wrapper.findAll('tbody tr')[1]!
     expect(atName(skipped.get('.ss-proj'))).toBe('gone')
     // The absent file's honest em-dash on both arms of the pair.
     expect(atName(skipped.get('.ss-file'))).toBe('—')
     expect(skipped.get('.ss-file .ss-none[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(skipped.get('.ss-file .ss-none[aria-hidden="true"]').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(skipped.get('.ss-file .ss-none[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(skipped.get('.ss-file .ss-none[aria-hidden="true"]').text()).toBe('—')
     expect(atName(skipped.get('.ss-st-cell'))).toBe('skipped')
     expect(skipped.get('.ss-st[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(skipped.get('.ss-st[aria-hidden="true"]').classes()).not.toContain('visually-hidden')
+    expect(skipped.get('.ss-st[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(skipped.get('.ss-st[aria-hidden="true"]').text()).toBe('skipped')
     // The composed reason cell: refusal line + E_* code + §10 hint,
     // joined with single spaces on the name span; the visible spans
@@ -198,12 +228,28 @@ describe('SyncSummaryTable parity pairs (D-492, T-571)', () => {
       'the refusal line E_PROJECT_UNAVAILABLE Locate the moved folder, or archive the project.',
     )
     expect(skipped.get('.ss-reason-text[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(skipped.get('.ss-reason-text[aria-hidden="true"]').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(skipped.get('.ss-reason-text[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(skipped.get('.ss-reason-text[aria-hidden="true"]').text()).toBe('the refusal line')
     expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-code').isVisible()).toBe(true)
+    expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-code').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-code').classes()).not.toContain(
+      'hidden',
+    )
     expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-code').text()).toBe(
       'E_PROJECT_UNAVAILABLE',
     )
     expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-hint').isVisible()).toBe(true)
+    expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-hint').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-hint').classes()).not.toContain(
+      'hidden',
+    )
     expect(skipped.get('.ss-code-row[aria-hidden="true"] .ss-hint').text()).toBe(
       'Locate the moved folder, or archive the project.',
     )
@@ -248,6 +294,10 @@ describe('SyncSummaryTable absent facts (no fabricated copy)', () => {
     // cell's textContent carries the pair twice — D-492/T-571).
     expect(row.get('.ss-file .visually-hidden').text()).toBe('—')
     expect(row.get('.ss-file .ss-none[aria-hidden="true"]').isVisible()).toBe(true)
+    expect(row.get('.ss-file .ss-none[aria-hidden="true"]').classes()).not.toContain(
+      'visually-hidden',
+    )
+    expect(row.get('.ss-file .ss-none[aria-hidden="true"]').classes()).not.toContain('hidden')
     expect(row.get('.ss-file .ss-none[aria-hidden="true"]').text()).toBe('—')
     expect(row.find('.ss-reason .ss-none').exists()).toBe(true)
     expect(row.find('.ss-reason .ss-reason-text').exists()).toBe(false)
