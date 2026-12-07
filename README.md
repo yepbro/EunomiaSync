@@ -52,8 +52,9 @@ pnpm e2e                              # Playwright, mock-backed (playwright.conf
   Component tests run under this flag automatically (`test.env` in
   `vite.config.ts`). Unset (production, `tauri dev`), the real commands run.
 - `VITE_IPC_FIXTURES` — which fixture profile the mock store builds: `s`
-  (default), `m` or `l` (spec §12.2 sets). Fixtures are seeded and
-  reproducible: the same profile always yields the same data.
+  (default), `m` or `l` (spec §12.2 sets), `z` (the zero-column world —
+  no active projects, one archived row; the shell's empty state). Fixtures
+  are seeded and reproducible: the same profile always yields the same data.
 - **Adding data**: extend the generator (`src/ipc/fixtures/generator.ts`) —
   profiles are plain objects; `resetMockState(profile)` in tests seeds a
   custom world. A command added to `bindings.ts` must gain a mock in

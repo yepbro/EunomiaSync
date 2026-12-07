@@ -83677,6 +83677,140 @@ commit).** The round-2 fixes:
   `success`, none `failed`, between `partial`) instead of the
   two-party formula that answered `success` on an all-skipped world.
 
+### D-521 — T-583: the S2 e2e suite enters through the shell's real UI-012 empty state over a new zero-column fixture world (set Z, port 1423) — 2026-12-07
+
+Task: T-224's follow-up (D-517 seam 3), accepted as T-583: the S2 scan
+specs rode the DEV showcase (`#screen=projects-scan`) because the
+shell's ONLY "Scan folder" control — the UI-012 empty state's button
+(`src/locales/en/shell.json:42` `emptyProjectsScan`, MatrixGrid.vue's
+`emptyKind === 'projects'` arm, re-emitted through MatrixFrame to
+App.vue's `startScanEntry`) — renders only when the served world has
+ZERO project columns, and no fixture profile served such a world
+(D-413's sets: S 3 projects / 2 active columns, M 50, L 500). The
+showcase's button is a recorded stand-in; the shell's real entry had no
+e2e coverage.
+
+**The new world (set Z):** `FIXTURE_PROFILE_Z` (seed 144; 1 project,
+archived — so ZERO active columns; 0 instructions, 0 assignments,
+0 variants beyond the schema floor; the 2 standard exclusions) served
+by the `webServer` array's fourth entry: port 1423 (the 142x family's
+next), `VITE_IPC_FIXTURES: 'z'`, the same direct-vite spawn shape and
+the same pin discipline as the D-413 entries (an ambient
+`VITE_IPC_FIXTURES` or `TAURI_DEV_HOST` must not move a spec's world —
+the empty-string override, per D-413's merge-proof reading; D-018's
+vite-direct rule). `parseFixtureProfile` maps `'z'`, and the unit
+mapping test gains the pin; the README's knob list gains the value
+(rule 11).
+
+**READINGS (rule 1, taken before the code):**
+
+1. **Zero-COLUMN defines the world, not zero rows.** The gate the task
+   names is the empty state's own condition: `props.projects.length ===
+0` over the store's ACTIVE columns (`projects_list(null)` — active
+   only, projects/store.ts). The world keeps ONE archived row (seeded
+   name `task-board 0`, mock path `/home/dev/src/task-board-0`):
+   invisible to the gate, but it is what keeps the scan's `archived`
+   skip-reason classification covered in the moved tests. The pure
+   `projects: 0` reading was rejected on coverage: the shell
+   structurally cannot re-enter the flow once a column exists
+   (reading 2), so no moved test could ever show that reason again —
+   a silent e2e coverage loss (the review audit's "removed edge cases"
+   class).
+2. **The fork (ТЗ item 3): the showcase keeps exactly ONE surface —
+   the re-entry tail.** The shell's only scan entry gates on zero
+   columns (App.vue binds `scan-folder` from the empty state alone; no
+   toolbar button, no shortcut — `startScan`'s sole caller is
+   `startScanEntry`), so after ANY commit the real entry is gone for
+   the page session. The re-scan → "Already added" → re-commit
+   no-duplicate surface (the second half of the DoD 2 test) is
+   therefore structurally unreachable through the real button; it
+   stays on the showcase (`#screen=projects-scan`, same spec file,
+   same world — the showcase rides set Z too: one app, one Pinia).
+   Everything else moves to the real entry: the empty state's
+   presence, the fresh scan (progress stream, window configuration,
+   classification, settled path), the commit tail on the shell
+   (0 → 1 column — the column lands INTO the empty world), the
+   in-window "Scan again" re-pass, the fresh-pass re-check, the window
+   Cancel, the mid-scan cancel. The "translate entirely" reading was
+   rejected — it deletes the no-duplicate coverage; the status quo
+   (everything on the showcase) is what the task rejects.
+3. **The moved tests drive the shell's OWN flow and region.** The
+   empty state's emit lands in App.vue's `startScanEntry` wrapper (the
+   add/scan region-clearing bound), so the "no error surfaced" pin is
+   the shell's `.add-flow-region` (count 0); the showcase-riding tail
+   keeps its `.showcase-region` pin. The gate's own fact is pinned
+   through the ENTRY itself — the "Scan folder" BUTTON (present after
+   a nothing-commit, `toHaveCount(0)` after a real commit) — not the
+   `.empty-state` class: the class is shared by all three UI-012 arms
+   and set Z serves no library rows, so after a commit the class
+   persists as the no-instructions arm while the entry is gone (the
+   e2e run caught the class-shaped assertion red before the pin moved
+   to the button).
+4. **Mutation oracles (ТЗ item 4):** (a) the moved specs' `baseURL`
+   pointed at a column world (1420, set S) — the empty state never
+   renders there, the entry locator times out, the file reddens;
+   (b) the "Scan folder" button deleted from MatrixGrid.vue's
+   empty-state pair — the entry tests redden. Each verified red on its
+   own pin, then green after the byte-identical restore.
+
+Implementation shape: the spec file pins
+`test.use({ baseURL: 'http://localhost:1423' })` file-level (the
+matrix-grid.spec.ts precedent) and its header states the split plus
+the locally-reused-server caveat (a reused 1423 keeps the world it was
+started with — the smoke spec's recorded posture). The seam helpers
+(`e2e/project-flow-seam.ts`) are unchanged — the pick stands in at the
+facade exactly as D-517 recorded; only the ENTRY locator and the
+world change.
+
+Checks (this worktree, synchronous, exit codes gated; port discipline
+observed — `ss -ltn | grep 142` empty before every e2e run):
+`pnpm lint` exit 0; `pnpm format:check` exit 0 (two files prettier-fixed
+first, DECISIONS.md and this task's spec); `pnpm typecheck` exit 0 (the
+spec's missing `FIXTURE_PROFILE_Z` import caught and fixed);
+`pnpm test` 3013 passed (114 files); `pnpm e2e` 114 passed, 4.6 min —
+the re-pointed S2 file green in the set-Z world (5 tests: the
+entry/classification main, the first-column commit, the showcase
+re-entry tail, the scan-again alt, the mid-scan cancel) and every other
+spec green on its own world (the four servers spawned by the same run).
+
+Mutations (rule 4; each verified red, then green after the
+byte-identical restore): (a) the spec file's `baseURL` pointed at the
+column world (1420, set S) — all 5 tests redden: the empty state never
+renders there (`element(s) not found`), the entry locator dies, the
+zero-column pins fail against the served pair — the "world with
+columns → the entry is not found" oracle of ТЗ item 4(а); (b) the
+"Scan folder" button deleted from MatrixGrid.vue's empty-state pair —
+exactly the 4 entry-driving tests redden (button not found/visible),
+and the showcase re-entry test stays green — its designed posture, it
+never drives that button — the ТЗ item 4(б) oracle, red on exactly its
+own pins. `git diff` clean on `src/**` after both restores.
+
+Review (ONE round, flash discipline; report
+`/tmp/opencode/review-t-583/report.md`): `opencode-go/deepseek-v4.1-flash`
+— VERDICT: APPROVE WITH FIXES, 0×P0, 0×P1, 2×P2, 1×P3 — no code
+defects; three documentation-truth findings. The reviewer re-ran the
+whole chain (lint/format/typecheck exit 0, unit 3013, e2e 114) and an
+ambient-env probe (`VITE_IPC_FIXTURES=m TAURI_DEV_HOST=…` over the S2
+run — 5/5 green, the pinning holds). Dispositions:
+
+- P2 TAKEN — D-521 reading 3 described the gate pin as `.empty-state`
+  count 0/1; the spec (after the e2e run caught the class-shaped
+  assertion red) pins the "Scan folder" BUTTON — the class is shared
+  by the three UI-012 arms and set Z's empty library hands it to the
+  no-instructions arm after a commit. Reading 3 re-truthed in place.
+- P2 TAKEN — the seam helper's header (`e2e/project-flow-seam.ts`)
+  still claimed every scan test rides the showcase; re-truthed to the
+  split posture (the real entry over set Z, one showcase surface),
+  with the `trackedProjectCount` comment's "showcase tests" widened to
+  the scan tests (comment-only; the file's code is unchanged).
+- P3 TAKEN — `src/vite-env.d.ts`'s `VITE_IPC_FIXTURES` doc listed only
+  `s, m, l`; `z` added.
+- The test audit passed all four checks (real coverage preserved —
+  the two relocated pins named; every assertion task-tied; each test
+  falsifiable; no skips/deletions/loosening), and the §8 S2
+  unavailable-folders alt stays unit-suite-owned per D-517 — not a
+  regression.
+
 ### D-522 — T-582: the parity pins' twins gain the visual-exposure guard — isVisible() beside every parity-pair twin assertion in the six pin files; the visually-hidden class arm is honestly outside the unit guard's reach — 2026-12-07
 
 **Problem:** D-511's review r1 P3-2 (deferred there as pattern-level):

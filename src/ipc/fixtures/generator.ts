@@ -93,14 +93,35 @@ export const FIXTURE_PROFILE_L: FixtureProfile = {
 }
 
 /**
- * Maps the `VITE_IPC_FIXTURES` dev knob to a profile: `s`, `m` or `l`
- * (case-insensitive); anything else — unset included — is set S. A dev-only
- * convenience, not a contract: the README documents the values.
+ * Set Z: the zero-COLUMN world (T-583) — no ACTIVE projects, so the
+ * shell's UI-012 empty state (the "Scan folder" entry) renders. The one
+ * row is ARCHIVED on purpose: invisible to the gate, it keeps the scan
+ * flow's `archived` skip-reason classification covered in the e2e specs
+ * that drive the real entry (D-521 reading 1 — a projects: 0 world would
+ * silently drop that coverage). The library is empty: nothing rides this
+ * world but the shell's empty state and the scan flow.
+ */
+export const FIXTURE_PROFILE_Z: FixtureProfile = {
+  seed: 144,
+  projects: 1,
+  instructions: 0,
+  headings: 0,
+  assignments: 0,
+  archivedProjects: 1,
+  variantsPerInstruction: 1,
+  exclusions: 2,
+}
+
+/**
+ * Maps the `VITE_IPC_FIXTURES` dev knob to a profile: `s`, `m`, `l` or
+ * `z` (case-insensitive); anything else — unset included — is set S. A
+ * dev-only convenience, not a contract: the README documents the values.
  */
 export function parseFixtureProfile(raw: string | undefined): FixtureProfile {
   const key = (raw ?? 's').trim().toLowerCase()
   if (key === 'm') return FIXTURE_PROFILE_M
   if (key === 'l') return FIXTURE_PROFILE_L
+  if (key === 'z') return FIXTURE_PROFILE_Z
   return FIXTURE_PROFILE_S
 }
 

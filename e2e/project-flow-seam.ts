@@ -21,14 +21,19 @@
  * in the specs is real: the mock's own `project_add_manual`,
  * `scan_start`/`scan_cancel`/`scan_commit`, the stores, the windows.
  *
- * The scan specs drive the flow through the DEV showcase screen
- * (`#screen=projects-scan`): the shell's ONLY "Scan folder" entry is
- * the UI-012 empty state, which renders only when the served world has
- * no active projects — unreachable over set S — and the showcase's
- * button is its recorded stand-in ("the click plays the empty state's
- * 'Scan folder'", src/dev/showcases/ScanShowcase.vue and dev.json). The
- * showcase runs the SAME `useScanFlow` composable, the same ScanDialog
- * window and the same region contract as App.vue, and its commit tail
+ * The scan specs enter through the shell's REAL UI-012 empty state in
+ * the zero-column world (set Z, playwright.config's fourth server,
+ * port 1423 — T-583/D-521, superseding the showcase stand-in this
+ * header used to record for every test): the empty state's "Scan
+ * folder" button is the shell's ONLY scan control, and it renders only
+ * when the served world has no active project columns. ONE surface
+ * stays on the DEV showcase (`#screen=projects-scan`) riding the SAME
+ * set-Z world: the re-entry tail (re-scan a tracked world → "Already
+ * added", re-commit the re-offered path → no duplicate), because the
+ * shell structurally has no second scan entry — after any commit the
+ * empty state (and with it the only control) is gone. The showcase
+ * runs the SAME `useScanFlow` composable, the same ScanDialog window
+ * and the same region contract as App.vue, and its commit tail
  * refreshes the shell's own projects store (one app, one Pinia), so
  * the S2 success criterion — the matrix column, no duplicates — is
  * asserted on the shell itself.
@@ -224,9 +229,10 @@ export async function armCancelOnFirstProgressTick(page: Page): Promise<void> {
 /**
  * Reads the tracked-projects truth through the app's own command
  * (`projects_list` over the active set) — the mock world's fact the
- * showcase tests use beside the shell's rendered columns (the showcase
- * page IS the shell, so the filter select and the matrix are the
- * rendered truth; this read is the belt for the window-level tests).
+ * scan tests use beside the shell's rendered columns (the showcase
+ * page IS the shell, and the real-entry tests render the same shell,
+ * so the filter select and the matrix are the rendered truth; this
+ * read is the belt for the window-level tests).
  */
 export async function trackedProjectCount(page: Page): Promise<number> {
   return page.evaluate(

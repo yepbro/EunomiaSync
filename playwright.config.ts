@@ -16,15 +16,18 @@ export default defineConfig({
   // grows by a couple of minutes and CI's single e2e job is unchanged
   // in shape.
   workers: 1,
-  // Three worlds, three servers (CI 46822674092, D-413): the smoke specs
-  // ride set S's facts, the matrix-grid geometry spec rides set
-  // M's — since T-444/D-403 the grid's rows are the SERVED tree, and
-  // set S serves 12 visible rows (336 px of content), which the
-  // content-sized grid (flex: 0 1 auto inside the 600 px-floored app
-  // column) fits at every viewport: its scroll premise needs a world
-  // whose content exceeds the window — and the scroll-performance
-  // spec (T-223) rides set L's, §12.2's upper-limit set the
-  // scroll targets name. Every entry spawns vite
+  // Four worlds, four servers (CI 46822674092, D-413; set Z since
+  // T-583/D-521): the smoke specs ride set S's facts, the matrix-grid
+  // geometry spec rides set M's — since T-444/D-403 the grid's rows are
+  // the SERVED tree, and set S serves 12 visible rows (336 px of
+  // content), which the content-sized grid (flex: 0 1 auto inside the
+  // 600 px-floored app column) fits at every viewport: its scroll
+  // premise needs a world whose content exceeds the window — and the
+  // scroll-performance spec (T-223) rides set L's, §12.2's upper-limit
+  // set the scroll targets name. The S2 scan spec (T-583) rides set Z's:
+  // the zero-column world whose shell renders the UI-012 empty state —
+  // the "Scan folder" entry the spec drives for real (D-517's showcase
+  // stand-in superseded, D-521). Every entry spawns vite
   // directly (the D-018 rule below), and all worlds are pinned for
   // the same round-1 P2-1 reason: an ambient VITE_IPC_FIXTURES (the
   // README's `=m`/`=l` dev commands) must not move a spec's world.
@@ -107,6 +110,30 @@ export default defineConfig({
         ...process.env,
         VITE_IPC_MOCK: '1',
         VITE_IPC_FIXTURES: 'l',
+        // The merge-proof unset (see the webServer comment above).
+        TAURI_DEV_HOST: '',
+      },
+    },
+    {
+      // The S2 scan spec's world (T-583, D-521): set Z — the
+      // zero-column world (one ARCHIVED project, no active columns, no
+      // library) whose shell renders the UI-012 empty state, the
+      // shell's ONLY "Scan folder" control. Set S's two active columns
+      // keep that state unreachable (the D-517 seam-3 record), which
+      // is exactly why this world exists: the spec enters through the
+      // REAL empty-state button, and set Z's archived row keeps the
+      // scan's `archived` skip-reason class servable. The same
+      // direct-vite spawn shape as the S/M/L servers (D-018); a
+      // locally REUSED 1423 server keeps the world it was started
+      // with — the same caveat the smoke spec's header documents for
+      // 1420; nothing else starts a server on 1423.
+      command: 'node node_modules/vite/bin/vite.js --port 1423 --strictPort',
+      url: 'http://localhost:1423',
+      reuseExistingServer: !process.env.CI,
+      env: {
+        ...process.env,
+        VITE_IPC_MOCK: '1',
+        VITE_IPC_FIXTURES: 'z',
         // The merge-proof unset (see the webServer comment above).
         TAURI_DEV_HOST: '',
       },

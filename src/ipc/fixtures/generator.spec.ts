@@ -5,6 +5,7 @@ import {
   FIXTURE_PROFILE_L,
   FIXTURE_PROFILE_M,
   FIXTURE_PROFILE_S,
+  FIXTURE_PROFILE_Z,
   generateActivityEntries,
   generateFixtures,
   parseFixtureProfile,
@@ -413,11 +414,28 @@ describe('presets (spec §12.2)', () => {
     })
   })
 
+  it('set Z: the zero-column world — no active projects, the archived row kept (T-583/D-521)', () => {
+    // The world's defining contract is the GATE fact: zero active rows,
+    // so the shell's UI-012 empty state (the "Scan folder" entry) is the
+    // only projects surface a served page shows. The archived row is the
+    // D-521 reading-1 fact: invisible to the gate, it keeps the scan
+    // flow's `archived` skip-reason class servable.
+    const bundle = generateFixtures(FIXTURE_PROFILE_Z)
+    expect(bundle.projects).toHaveLength(1)
+    expect(bundle.projects.every((p) => p.state === 'archived')).toBe(true)
+    expect(bundle.library).toHaveLength(0)
+    expect(bundle.assignments).toHaveLength(0)
+    // The exclusions are the scan-flow's "in exclusions" rows: under the
+    // scanned root, same as every preset.
+    expect(bundle.exclusions).toHaveLength(2)
+  })
+
   it('parseFixtureProfile maps the dev knob onto the presets', () => {
     expect(parseFixtureProfile(undefined)).toBe(FIXTURE_PROFILE_S)
     expect(parseFixtureProfile('s')).toBe(FIXTURE_PROFILE_S)
     expect(parseFixtureProfile('M')).toBe(FIXTURE_PROFILE_M)
     expect(parseFixtureProfile('l')).toBe(FIXTURE_PROFILE_L)
+    expect(parseFixtureProfile('Z')).toBe(FIXTURE_PROFILE_Z)
     expect(parseFixtureProfile('garbage')).toBe(FIXTURE_PROFILE_S)
   })
 })

@@ -13,30 +13,46 @@ declare global {
   }
 }
 
+// The file rides the ZERO-COLUMN world: set Z (playwright.config's
+// fourth server, port 1423, `VITE_IPC_FIXTURES=z` — the D-413 pinning
+// discipline), the only world whose shell renders the UI-012 empty
+// state. A locally REUSED 1423 server keeps the world it was started
+// with — the smoke spec's recorded caveat; restart it rather than
+// reason around it.
+test.use({ baseURL: 'http://localhost:1423' })
+
 // Spec §8 S2 (docs/spec.md ~605) — "Scan" — as the §15.1 E2E row and
 // §15.4's DoD 2 pin it: Playwright against the Vite dev server with a
-// mocked IPC backend (D-007). The entry: the shell's only "Scan
+// mocked IPC backend (D-007). The entry: the shell's ONLY "Scan
 // folder" control is the UI-012 empty state, which renders only when
-// the served world has no active projects — unreachable over set S —
-// so the specs drive the DEV showcase screen (`#screen=projects-scan`)
-// whose button plays that entry with the SAME useScanFlow composable,
-// the same ScanDialog window and the same region contract (the
-// showcase's own recorded posture, ScanShowcase.vue / dev.json). The
-// showcase page IS the shell — one app, one Pinia — so the commit tail
-// (the columns refresh) is asserted on the shell itself: the toolbar
-// filter and the matrix columns are the S2 success criterion.
+// the served world has zero project columns — served by set Z here —
+// so the specs drive the REAL empty-state button into App.vue's own
+// `startScanEntry`: the same `useScanFlow` composable, the same
+// ScanDialog window, the shell's own region (T-583/D-521; the D-517
+// showcase stand-in is superseded for every surface but one). The
+// shell structurally has no SECOND scan entry — its only control
+// gates on zero columns — so the one surface that needs a re-entry
+// after a commit (re-scan the tracked world, re-commit the re-offered
+// path, no duplicate) stays on the DEV showcase
+// (`#screen=projects-scan`) riding the SAME set-Z world: one app, one
+// Pinia, so the commit tail (the columns refresh) is asserted on the
+// shell itself — the toolbar filter and the matrix columns are the S2
+// success criterion.
 //
 // The scanned root is stood in at the facade seam (the native folder
 // dialog cannot run in a browser): `/home/dev/src` — the fixture
-// projects' parent — so one cold-world scan classifies every group:
-// "parser-core 0" and "sync-engine 1" are Already added (active
-// rows), "mobile-app 2" is a Skipped row (archived), the two fixture
-// exclusions under /home/dev/src/excluded are Skipped rows (in
-// exclusions), `<root>/node_modules` is the mock walk's one
-// excluded-name skip, and `<root>/discovered-repo` is the mock's
-// synthetic New row (the mock keeps the New group non-empty on EVERY
-// scan of any root — its documented stand-in; the real walker offers
-// only what it finds). Roots are chosen so no path is classified
+// projects' parent — so one cold-world scan classifies every group the
+// world can serve: set Z's one project is archived ("task-board 0" — a
+// Skipped row, reason archived), the two fixture exclusions under
+// /home/dev/src/excluded are Skipped rows (in exclusions),
+// `<root>/node_modules` is the mock walk's one excluded-name skip, and
+// `<root>/discovered-repo` is the mock's synthetic New row (the mock
+// keeps the New group non-empty on EVERY scan of any root — its
+// documented stand-in; the real walker offers only what it finds).
+// "Already added" is servable only after a commit makes a path
+// tracked, so that classification (and PRJ-002's
+// known-rows-carry-no-checkboxes fact on a REAL known row) is pinned
+// by the re-entry test. Roots are chosen so no path is classified
 // twice: the mock pushes a project row and its exclusion row
 // separately, so an archived project that is ALSO in the exclusions
 // would render doubled — a mock artifact the real walker cannot
@@ -74,14 +90,19 @@ function scanGroups(page: Page) {
   }
 }
 
-test('the scan streams progress and classifies the world into New / Already added / Skipped (S2 main)', async ({
+test('the empty state\'s "Scan folder" opens the shell\'s flow, streams progress and classifies the world (S2 main)', async ({
   page,
 }) => {
-  await page.goto('/#screen=projects-scan')
+  await page.goto('/')
+  // The zero-column world's shell: the UI-012 empty state is the ONLY
+  // scan surface — its message is the gate's visible fact and the
+  // button is the entry under test.
+  await expect(page.locator('.empty-state')).toContainText('No projects yet.')
+  await expect(page.getByRole('button', { name: 'Scan folder' })).toBeVisible()
   await stubPickedFolder(page, '/home/dev/src')
   await recordScanProgress(page)
 
-  await page.getByRole('button', { name: 'Run the scan flow' }).click()
+  await page.getByRole('button', { name: 'Scan folder' }).click()
 
   // The window opens on the picked root with the ACTIVE scan
   // configuration (read fresh from the settings store): the §6.5
@@ -132,18 +153,16 @@ test('the scan streams progress and classifies the world into New / Already adde
   await expect(newRow.locator('.scan-row-path')).toHaveText('/home/dev/src/discovered-repo')
   await expect(newRow.locator('.scan-check')).toBeChecked()
 
-  // Already added: the two tracked fixture projects — no checkboxes
-  // (PRJ-002: known rows are not offers).
-  await expect(knownGroup.locator('h3 .chip')).toHaveText('2')
-  await expect(knownGroup.locator('.scan-row')).toHaveCount(2)
-  await expect(knownGroup).toContainText('parser-core-0')
-  await expect(knownGroup).toContainText('sync-engine-1')
-  await expect(knownGroup.locator('input')).toHaveCount(0)
+  // Already added: the zero-column world has nothing tracked yet —
+  // the group renders empty (chip 0); the with-rows pin lives in the
+  // re-entry test, where a commit has made a path known.
+  await expect(knownGroup.locator('h3 .chip')).toHaveText('0')
 
   // Skipped: every row carries its reason badge and fix hint — the S2
-  // success criterion ("skipped items are marked with reasons").
+  // success criterion ("skipped items are marked with reasons"). Set
+  // Z serves the archived reason through its one archived project.
   await expect(skippedGroup.locator('h3 .chip')).toHaveText('4')
-  const archivedRow = skippedGroup.locator('.scan-row-skip').filter({ hasText: 'mobile-app-2' })
+  const archivedRow = skippedGroup.locator('.scan-row-skip').filter({ hasText: 'task-board-0' })
   await expect(archivedRow.locator('.scan-reason')).toHaveText('archived')
   await expect(archivedRow.locator('.scan-reason-hint')).toContainText(
     'already an archived project',
@@ -161,23 +180,27 @@ test('the scan streams progress and classifies the world into New / Already adde
   }
 
   // Leaving without committing adds nothing (the window's Cancel is
-  // the way out; the columns keep the served pair).
+  // the way out): the world stays zero-column — no columns, one
+  // filter option — and the entry REMAINS (the gate's own fact; the
+  // arm's class is shared with the other UI-012 states, so the pin is
+  // the button, not the class).
   await scanWindow.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.locator('dialog[open]')).toHaveCount(0)
-  await expect(page.locator('.grid-head .c-proj')).toHaveCount(2)
-  await expect(page.locator('select.filter option')).toHaveCount(3)
-  await expect(await trackedProjectCount(page)).toBe(2)
-  await expect(page.locator('.showcase-region')).toHaveCount(0)
+  await expect(page.locator('.grid-head .c-proj')).toHaveCount(0)
+  await expect(page.locator('select.filter option')).toHaveCount(1)
+  await expect(await trackedProjectCount(page)).toBe(0)
+  await expect(page.getByRole('button', { name: 'Scan folder' })).toBeVisible()
+  await expect(page.locator('.add-flow-region')).toHaveCount(0)
 })
 
-test('Add selected lands the column in the shell, and re-committing the same path adds no duplicate (S2 main, DoD 2)', async ({
+test("Add selected lands the world's FIRST column in the shell, and the entry gates away (S2 main, DoD 2)", async ({
   page,
 }) => {
-  await page.goto('/#screen=projects-scan')
+  await page.goto('/')
   await stubPickedFolder(page, '/home/dev/src')
-  await expect(page.locator('.grid-head .c-proj')).toHaveCount(2)
+  await expect(page.locator('.grid-head .c-proj')).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Run the scan flow' }).click()
+  await page.getByRole('button', { name: 'Scan folder' }).click()
   const scanWindow = page.getByRole('dialog', { name: 'Scan — /home/dev/src' })
   await expect(scanWindow.locator('.scan-results')).toBeVisible()
 
@@ -185,45 +208,79 @@ test('Add selected lands the column in the shell, and re-committing the same pat
   await scanWindow.getByRole('button', { name: 'Add selected' }).click()
 
   // Success criterion: the committed project is visible as a matrix
-  // column — appended after the served pair, filter included.
+  // column — the empty world's FIRST one, filter included.
   await expect(page.locator('dialog[open]')).toHaveCount(0)
-  await expect(page.locator('.grid-head .c-proj')).toHaveCount(3)
-  const column = page.locator('.grid-head .c-proj').nth(2)
+  await expect(page.locator('.grid-head .c-proj')).toHaveCount(1)
+  const column = page.locator('.grid-head .c-proj').nth(0)
   await expect(column.locator('.proj-name')).toHaveText('discovered-repo')
   await expect(column.locator('.proj-label')).toHaveText('DISCOV')
-  await expect(page.locator('select.filter option')).toHaveCount(4)
+  await expect(page.locator('select.filter option')).toHaveCount(2)
   await expect(
     page.locator('select.filter option').filter({ hasText: 'discovered-repo' }).first(),
   ).toBeAttached()
 
-  // Scanning again (the S2 alt): the tracked world's truth shows — the
-  // committed repository is in "Already added" now — and the mock's
-  // synthetic New row re-offers the same path. Committing that re-offer
+  // The commit consumed the entry: the world is no longer zero-column,
+  // so the shell's only "Scan folder" control is gone (the D-521
+  // reading-2 fact the fork rests on). The pin is the BUTTON, not the
+  // `.empty-state` class: set Z serves no library rows, so the arm
+  // behind the class hands over to the no-instructions state here.
+  await expect(page.getByRole('button', { name: 'Scan folder' })).toHaveCount(0)
+  await expect(await trackedProjectCount(page)).toBe(1)
+  await expect(page.locator('.add-flow-region')).toHaveCount(0)
+})
+
+test('re-scanning a tracked world answers "Already added" for the committed repo, and re-committing adds no duplicate (S2 main, DoD 2; the showcase re-entry)', async ({
+  page,
+}) => {
+  // The shell has no second scan entry (its only control gates on the
+  // zero-column world — D-521 reading 2), so the re-entry surface
+  // rides the DEV showcase — the recorded stand-in — on the SAME
+  // set-Z world: the commit below adds the column to the shell, the
+  // re-scan classifies it "Already added", and committing the mock's
+  // re-offered New row must not duplicate.
+  await page.goto('/#screen=projects-scan')
+  await stubPickedFolder(page, '/home/dev/src')
+  await expect(page.locator('.grid-head .c-proj')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Run the scan flow' }).click()
+  const scanWindow = page.getByRole('dialog', { name: 'Scan — /home/dev/src' })
+  await expect(scanWindow.locator('.scan-results')).toBeVisible()
+
+  await scanWindow.getByRole('button', { name: 'Add selected' }).click()
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  await expect(page.locator('.grid-head .c-proj')).toHaveCount(1)
+
+  // Re-entry: the tracked world's truth shows — the committed
+  // repository is in "Already added" now, and the mock's synthetic New
+  // row re-offers the same path. PRJ-002 on a REAL known row: no
+  // checkbox (known rows are not offers). Committing that re-offer
   // must not duplicate: the duplicate guard answers already-added and
-  // the columns stay exactly three.
+  // the columns stay exactly one.
   await page.getByRole('button', { name: 'Run the scan flow' }).click()
   const secondRun = page.getByRole('dialog', { name: 'Scan — /home/dev/src' })
   await expect(secondRun.locator('.scan-results')).toBeVisible()
   const { newGroup, knownGroup } = scanGroups(page)
-  await expect(knownGroup.locator('h3 .chip')).toHaveText('3')
+  await expect(knownGroup.locator('h3 .chip')).toHaveText('1')
   await expect(knownGroup).toContainText('discovered-repo')
+  await expect(knownGroup.locator('input')).toHaveCount(0)
   await expect(newGroup.locator('h3 .chip')).toHaveText('1')
 
   await secondRun.getByRole('button', { name: 'Add selected' }).click()
   await expect(page.locator('dialog[open]')).toHaveCount(0)
-  await expect(page.locator('.grid-head .c-proj')).toHaveCount(3)
-  await expect(page.locator('select.filter option')).toHaveCount(4)
-  await expect(await trackedProjectCount(page)).toBe(3)
+  await expect(page.locator('.grid-head .c-proj')).toHaveCount(1)
+  await expect(page.locator('select.filter option')).toHaveCount(2)
+  await expect(await trackedProjectCount(page)).toBe(1)
   await expect(page.locator('.showcase-region')).toHaveCount(0)
 })
 
 test('Scan again re-runs the same root and re-checks the New rows; leaving adds nothing (S2 alt: scanning again)', async ({
   page,
 }) => {
-  await page.goto('/#screen=projects-scan')
+  await page.goto('/')
   await stubPickedFolder(page, '/home/dev/src')
+  await expect(page.getByRole('button', { name: 'Scan folder' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Run the scan flow' }).click()
+  await page.getByRole('button', { name: 'Scan folder' }).click()
   const scanWindow = page.getByRole('dialog', { name: 'Scan — /home/dev/src' })
   await expect(scanWindow.locator('.scan-results')).toBeVisible()
 
@@ -243,13 +300,15 @@ test('Scan again re-runs the same root and re-checks the New rows; leaving adds 
   await expect(newGroup.locator('.scan-row .scan-check')).toBeChecked()
   await expect(scanWindow.getByRole('button', { name: 'Add selected' })).toBeEnabled()
 
-  // Leaving: the window closes, nothing was committed.
+  // Leaving: the window closes, nothing was committed — the world
+  // stays zero-column and the entry remains.
   await scanWindow.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.locator('dialog[open]')).toHaveCount(0)
-  await expect(page.locator('.grid-head .c-proj')).toHaveCount(2)
-  await expect(page.locator('select.filter option')).toHaveCount(3)
-  await expect(await trackedProjectCount(page)).toBe(2)
-  await expect(page.locator('.showcase-region')).toHaveCount(0)
+  await expect(page.locator('.grid-head .c-proj')).toHaveCount(0)
+  await expect(page.locator('select.filter option')).toHaveCount(1)
+  await expect(await trackedProjectCount(page)).toBe(0)
+  await expect(page.getByRole('button', { name: 'Scan folder' })).toBeVisible()
+  await expect(page.locator('.add-flow-region')).toHaveCount(0)
 })
 
 test('closing the window mid-scan cancels the walk: it answers cancelled, adds nothing, shows no error (S2 alt, NFR-015)', async ({
@@ -263,23 +322,26 @@ test('closing the window mid-scan cancels the walk: it answers cancelled, adds n
   // first progress tick latches scan_cancel — the mock walk's
   // documented cancel seam — and the flow's cancelled arm runs for
   // real: the window closes quietly, nothing is published to the
-  // commit's discovered set, and the region stays clean.
-  await page.goto('/#screen=projects-scan')
+  // commit's discovered set, and the shell's region stays clean.
+  await page.goto('/')
   await stubPickedFolder(page, '/home/dev/src')
   await armCancelOnFirstProgressTick(page)
+  await expect(page.getByRole('button', { name: 'Scan folder' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Run the scan flow' }).click()
+  await page.getByRole('button', { name: 'Scan folder' }).click()
 
   // The cancelled arm closed the window: no results view ever settles
   // (a completed walk would leave the window open on the results; a
   // refused start would close it AND surface the region error — the
   // closed-and-clean state is the cancellation's own).
   await expect(page.locator('dialog[open]')).toHaveCount(0)
-  await expect(page.locator('.showcase-region')).toHaveCount(0)
 
-  // Nothing followed the cancellation: the columns keep the served
-  // pair, and the mock world holds no added project.
-  await expect(page.locator('.grid-head .c-proj')).toHaveCount(2)
-  await expect(page.locator('select.filter option')).toHaveCount(3)
-  await expect(await trackedProjectCount(page)).toBe(2)
+  // Nothing followed the cancellation: the world stays zero-column
+  // (no columns, one filter option), the entry remains, and the
+  // shell's own region carried no error.
+  await expect(page.locator('.grid-head .c-proj')).toHaveCount(0)
+  await expect(page.locator('select.filter option')).toHaveCount(1)
+  await expect(await trackedProjectCount(page)).toBe(0)
+  await expect(page.getByRole('button', { name: 'Scan folder' })).toBeVisible()
+  await expect(page.locator('.add-flow-region')).toHaveCount(0)
 })
