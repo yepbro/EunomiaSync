@@ -119,13 +119,17 @@ variables → Actions, or `gh secret set`):
   own secret.
 
 The workflow that consumes them is `.github/workflows/release.yml`
-(T-234): it passes them to `tauri build` as environment variables (never
-on a command line — the pnpm wrapper echoes those), enabling
-`bundle.createUpdaterArtifacts` only for its own release builds through a
-`--config` override. The boundary: T-229 owns the key material, its
-documentation, and the config pubkey; T-234's workflow owns the release
-pipeline that reads the secrets, builds, signs, and publishes
-`latest.json` to GitHub Releases (D-27, REL-004).
+(T-234; staged per platform by T-581): every phase run — the tag push
+(the linux phase), each on-tag dispatch (the windows and macos
+phases), and a branch rehearsal dispatch, which builds and signs the
+chosen phase too — passes them to `tauri build` as environment
+variables (never on a command line — the pnpm wrapper echoes those),
+enabling `bundle.createUpdaterArtifacts` only for its own release
+builds through a `--config` override. The boundary: T-229 owns the key
+material, its documentation, and the config pubkey; the release
+workflow owns the staged pipeline that reads the secrets, builds,
+signs, and publishes `latest.json` to GitHub Releases one platform
+phase at a time (D-27, REL-004, D-519).
 
 `docs/release-checklist.md` is where the owner records that both secrets
 are set and that the first real tag run signed with them; this document

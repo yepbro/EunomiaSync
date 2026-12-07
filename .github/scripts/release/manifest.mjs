@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // latest.json assembly for the updater feed (T-234, spec §14 REL-001,
-// D-27): the manifest the stable endpoint serves
+// D-27; phased by T-581/D-519): the manifest the stable endpoint serves
 // (https://github.com/yepbro/EunomiaSync/releases/latest/download/latest.json,
 // pinned in src-tauri/tauri.conf.json since D-229) and every installed app
 // fetches on its update check.
@@ -12,7 +12,8 @@
 //   the artifact was signed for, and the plugin compares the two
 //   (verify_signed_version) — so this must be exactly the built app's
 //   version, which the caller passes from the version agreement gate.
-// - `notes` / `pub_date` — from CHANGELOG.md via notes.mjs (REL-002).
+// - `notes` / `pub_date` — from CHANGELOG.md via notes.mjs (REL-002); the
+//   same values serve every phase of a staged release.
 // - `platforms` keys — the updater looks up `{os}-{arch}-{installer}` first,
 //   then `{os}-{arch}` (get_urls). The keys emitted here and why:
 //   * `windows-x86_64` — the fallback key an NSIS-installed app resolves
@@ -32,37 +33,55 @@
 //   to the artifact (base64 of the two-line minisign signature — the exact
 //   value the plugin's base64_to_string + Signature::decode chain expects).
 //
-// The artifact tree is validated as a whole: every file must land in
-// exactly one known slot (one NSIS setup + sig, one dmg + updater archive +
-// sig per macOS arch, one deb + sig, one AppImage + sig), each slot must
-// have exactly one file, and every `.sig` must be a non-empty single base64
-// line. A stray or missing file fails the assembly — the release draft then
-// never carries a manifest the updater would reject later.
+// PHASING (T-581, D-519 — the staged-release strategy). The release ships
+// its platforms in the fixed order linux → windows → macos, and this
+// script judges where a run's artifact tree stands in that order:
+// - `--phase <p>` (required) — the platform phase this run ships. The
+//   artifact tree is validated as an ACCUMULATED set: every file must land
+//   in exactly one known slot (the D-234 whole-tree rule, unchanged), the
+//   filled slots must form whole phases of the fixed order (a partial
+//   phase is refused), those phases must be a gap-free PREFIX of the order
+//   (macOS cannot join before Windows has), and the run's own phase must
+//   be present. `platforms` then carries exactly the present phases' keys
+//   — latest.json is valid at every step with only the shipped platforms
+//   (the D-519 incremental-manifest rule). A re-run of an EARLIER phase
+//   over a draft that already carries later ones is the repair path: the
+//   prefix contains it, the new files replace the old (the workflow copies
+//   the phase's artifacts last and uploads with --clobber), and the
+//   manifest is rebuilt over the whole accumulated tree.
+// - `--solo` — the rehearsal mode (the workflow's branch dry run): the
+//   tree must be exactly this phase's own artifact set, nothing else, and
+//   `platforms` carries only this phase's keys. The accumulation half
+//   needs the tag run's draft, which a branch does not have.
 //
 // Exit codes: 0 — latest.json written; 2 — usage error or an input the
-// script refuses to judge (missing/duplicate/stray artifacts, malformed
-// signatures, a bad repo or changelog). There is no exit-1 class: the
-// script judges nothing that could "pass with findings".
+// script refuses to judge (missing/duplicated/stray artifacts, a partial
+// phase, a gap in the fixed order, malformed signatures, a bad repo or
+// changelog). There is no exit-1 class: the script judges nothing that
+// could "pass with findings".
 //
 // Usage, from the repo root:
 //   node .github/scripts/release/manifest.mjs \
-//     --repo yepbro/EunomiaSync --version 0.1.0 \
+//     --repo yepbro/EunomiaSync --version 0.1.0 --phase linux \
 //     --changelog CHANGELOG.md --artifacts <dir> \
-//     --notes-out <notes.txt> --out <latest.json>
+//     --notes-out <notes.txt> --out <latest.json> [--solo]
 // Tests: node --test .github/scripts/release/manifest.test.mjs
 import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ChangelogError, InputError, releaseNotes } from './notes.mjs'
+import { PHASES, PHASE_ORDER, isKnownPhase, phaseOfSlot } from './phases.mjs'
 import { VERSION_PATTERN } from './version.mjs'
 
 export class ManifestInputError extends InputError {}
 
 /**
- * The slots a release artifact tree must fill, each with its file-name
- * pattern. Order is the emission order of the platforms map (Windows,
- * macOS arm64, macOS x64, Linux deb, Linux AppImage — deterministic
- * output; the file names themselves carry the architecture).
+ * The slots a release artifact tree can fill, each with its file-name
+ * pattern. The slot→platform-key binding lives HERE only (phases.mjs
+ * names slots, never keys); the emission order of the platforms map is
+ * the phase order (linux deb, linux AppImage, Windows, macOS arm64,
+ * macOS x64 — deterministic output; the plugin deserializes into a
+ * HashMap, so only determinism matters, not the order itself).
  */
 export const ASSET_SLOTS = [
   { slot: 'windows-setup', key: 'windows-x86_64', pattern: /_x64-setup\.exe$/ },
@@ -78,6 +97,9 @@ export const ASSET_SLOTS = [
   { slot: 'appimage', key: 'linux-x86_64-appimage', pattern: /_amd64\.AppImage$/ },
   { slot: 'appimage-sig', pattern: /_amd64\.AppImage\.sig$/ },
 ]
+
+/** slot name → platform key (undefined for the sig and dmg slots). */
+const SLOT_KEY = new Map(ASSET_SLOTS.map(({ slot, key }) => [slot, key]))
 
 /** Every regular file under `dir`, recursively, as absolute paths. */
 export function walkFiles(dir) {
@@ -104,9 +126,11 @@ export function walkFiles(dir) {
 }
 
 /**
- * Classify the artifact tree into the slots. Returns a Map from slot name
- * to file path. Refuses (ManifestInputError) on: a file no pattern claims,
- * a pattern claiming two files, or an unfilled slot.
+ * Classify the artifact tree into the slots. Returns a Map from slot
+ * name to file path for every slot that is filled (each with exactly
+ * one file — a duplicate reddens). Refuses (ManifestInputError) on a
+ * file no pattern claims. Completeness is NOT judged here: which slots
+ * a phase's run must fill is the phase resolver's job (below).
  */
 export function classifyArtifacts(dir) {
   const files = walkFiles(dir)
@@ -128,21 +152,80 @@ export function classifyArtifacts(dir) {
     }
     bySlot.get(slots[0].slot).push(file)
   }
-  const missing = []
   const duplicated = []
   for (const [slot, paths] of bySlot) {
-    if (paths.length === 0) missing.push(slot)
-    else if (paths.length > 1)
+    if (paths.length > 1)
       duplicated.push(`${slot} (${paths.map((p) => p.split(/[\\/]/).pop()).join(', ')})`)
   }
-  if (missing.length > 0 || duplicated.length > 0) {
-    const report = [
-      ...(missing.length > 0 ? [`missing: ${missing.join(', ')}`] : []),
-      ...(duplicated.length > 0 ? [`duplicated: ${duplicated.join(', ')}`] : []),
-    ].join('; ')
-    throw new ManifestInputError(`the artifact tree is not the full release set — ${report}`)
+  if (duplicated.length > 0) {
+    throw new ManifestInputError(`a platform's artifacts are duplicated — ${duplicated.join('; ')}`)
   }
-  return new Map([...bySlot].map(([slot, [path]]) => [slot, path]))
+  return new Map(
+    [...bySlot].filter(([, paths]) => paths.length === 1).map(([slot, [path]]) => [slot, path]),
+  )
+}
+
+/**
+ * Judge where the filled slots stand in the fixed phase order, for a
+ * run shipping `phase` (solo: the branch rehearsal mode). Returns the
+ * present phases, in order. Refuses (ManifestInputError) on:
+ * - an unknown phase name;
+ * - the run's own phase incomplete (its slots not all filled);
+ * - a filled slot belonging to no complete phase (a partial platform
+ *   set — a phase never ships half);
+ * - solo mode with any other complete phase present;
+ * - a gap in the prefix (a later phase present while an earlier one is
+ *   not — the fixed order enforcement).
+ */
+export function resolvePresentPhases(filledSlots, { phase, solo }) {
+  if (!isKnownPhase(phase)) {
+    throw new ManifestInputError(
+      `unknown phase ${JSON.stringify(phase)} — the fixed order is ${PHASE_ORDER.join(' -> ')}`,
+    )
+  }
+  const missingOwn = PHASES[phase].slots.filter((slot) => !filledSlots.has(slot))
+  if (missingOwn.length > 0) {
+    throw new ManifestInputError(
+      `the ${phase} phase's artifact set is incomplete — missing ${missingOwn.join(', ')}`,
+    )
+  }
+  const present = PHASE_ORDER.filter((name) =>
+    PHASES[name].slots.every((slot) => filledSlots.has(slot)),
+  )
+  const presentSlots = new Set(present.flatMap((name) => PHASES[name].slots))
+  for (const slot of filledSlots.keys()) {
+    if (!presentSlots.has(slot)) {
+      const owner = phaseOfSlot(slot)
+      const ownerMissing = PHASES[owner].slots.filter((s) => !filledSlots.has(s))
+      throw new ManifestInputError(
+        `${slot} is present but the ${owner} phase is incomplete (missing ` +
+          `${ownerMissing.join(', ')}) — a platform's artifact set is all-or-nothing`,
+      )
+    }
+  }
+  if (solo) {
+    // In solo mode the phase's own set stands alone: the own-completeness
+    // check above puts `phase` in `present`, and no other complete phase
+    // may ride along. The prefix rule does not apply — a branch rehearsal
+    // of a later phase has no draft to accumulate the earlier ones from.
+    const extra = present.filter((name) => name !== phase)
+    if (extra.length > 0) {
+      throw new ManifestInputError(
+        `a solo ${phase} run may carry only its own artifacts — the complete ` +
+          `${extra.join(' and ')} phase set is present too`,
+      )
+    }
+    return present
+  }
+  for (const [index, name] of present.entries()) {
+    if (name !== PHASE_ORDER[index]) {
+      throw new ManifestInputError(
+        `the ${name} phase cannot ship before the ${PHASE_ORDER[index]} phase — ` +
+          `the fixed order is ${PHASE_ORDER.join(' -> ')}`,
+      )
+    }
+  }
+  return present
 }
 
 /** A `.sig` file's content: one non-empty base64 line, trimmed. */
@@ -165,10 +248,12 @@ export function readSignature(path) {
 
 /**
  * The complete manifest object (also the exact JSON shape written out).
- * `changelogText` feeds notes/pub_date via notes.mjs; `artifactsDir` is the
- * classified tree. Returns { manifest, notes, pubDate, assetNames }.
+ * `changelogText` feeds notes/pub_date via notes.mjs; `artifactsDir` is
+ * the accumulated tree (the phase's artifacts merged over the draft's);
+ * `phase`/`solo` phase the validation (the header comment). Returns
+ * { manifest, notes, pubDate, assetNames, presentPhases }.
  */
-export function buildManifest({ repo, version, changelogText, artifactsDir }) {
+export function buildManifest({ repo, version, changelogText, artifactsDir, phase, solo }) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
     throw new ManifestInputError(`repo must be owner/name, got ${JSON.stringify(repo)}`)
   }
@@ -192,52 +277,81 @@ export function buildManifest({ repo, version, changelogText, artifactsDir }) {
   }
   const { notes, pubDate } = notesPayload
   const slots = classifyArtifacts(artifactsDir)
+  const presentPhases = resolvePresentPhases(slots, { phase, solo: solo === true })
   const assetNames = [...slots.values()].map((path) => path.split(/[\\/]/).pop()).sort()
   const platforms = {}
-  for (const { slot, key } of ASSET_SLOTS) {
-    if (key === undefined) continue // sig and dmg slots are not platform entries
-    const artifact = slots.get(slot)
-    const signaturePath = slots.get(`${slot}-sig`)
-    if (artifact === undefined || signaturePath === undefined) {
-      // classifyArtifacts fills every declared slot, so this is ASSET_SLOTS
-      // itself being inconsistent — a slot with a key must have an artifact
-      // slot and a `<slot>-sig` twin.
-      throw new ManifestInputError(`slot set is inconsistent around ${slot}`)
-    }
-    const name = artifact.split(/[\\/]/).pop()
-    platforms[key] = {
-      signature: readSignature(signaturePath),
-      url: `https://github.com/${repo}/releases/download/v${version}/${name}`,
+  for (const phaseName of presentPhases) {
+    for (const slot of PHASES[phaseName].slots) {
+      const key = SLOT_KEY.get(slot)
+      if (key === undefined) continue // sig and dmg slots are not platform entries
+      const artifact = slots.get(slot)
+      const signaturePath = slots.get(`${slot}-sig`)
+      if (artifact === undefined || signaturePath === undefined) {
+        // The phase battery pins every key-bearing slot's -sig twin into
+        // the same phase, so this is the model itself being inconsistent.
+        throw new ManifestInputError(`slot set is inconsistent around ${slot}`)
+      }
+      const name = artifact.split(/[\\/]/).pop()
+      platforms[key] = {
+        signature: readSignature(signaturePath),
+        url: `https://github.com/${repo}/releases/download/v${version}/${name}`,
+      }
     }
   }
-  return { manifest: { version, notes, pub_date: pubDate, platforms }, notes, pubDate, assetNames }
+  return {
+    manifest: { version, notes, pub_date: pubDate, platforms },
+    notes,
+    pubDate,
+    assetNames,
+    presentPhases,
+  }
 }
 
 function parseArgs(argv) {
-  const required = ['--repo', '--version', '--changelog', '--artifacts', '--notes-out', '--out']
+  const valued = [
+    '--repo',
+    '--version',
+    '--phase',
+    '--changelog',
+    '--artifacts',
+    '--notes-out',
+    '--out',
+  ]
+  const valueless = ['--solo']
   const values = {}
-  for (let i = 0; i < argv.length; i += 2) {
+  let solo = false
+  for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]
-    const value = argv[i + 1]
-    if (!required.includes(flag) || value === undefined) {
+    if (valueless.includes(flag)) {
+      if (solo) return { error: `${flag} given twice` }
+      solo = true
+      continue
+    }
+    if (!valued.includes(flag)) {
       return { error: `unknown or incomplete flag ${JSON.stringify(flag ?? '')}` }
+    }
+    const value = argv[i + 1]
+    if (value === undefined || valued.includes(value) || valueless.includes(value)) {
+      return { error: `flag ${flag} needs a value` }
     }
     if (Object.prototype.hasOwnProperty.call(values, flag)) {
       return { error: `${flag} given twice` }
     }
     values[flag] = value
+    i += 1
   }
-  const absent = required.filter((flag) => !(flag in values))
+  const absent = valued.filter((flag) => !(flag in values))
   if (absent.length > 0) return { error: `missing ${absent.join(' ')}` }
-  return { values }
+  return { values, solo }
 }
 
 function main(argv) {
-  const { values, error } = parseArgs(argv)
+  const { values, solo, error } = parseArgs(argv)
   if (error !== undefined) {
     console.error(`release: ${error}`)
     console.error(
-      'usage: manifest.mjs --repo <owner/name> --version <X.Y.Z> --changelog <CHANGELOG.md> ' +
+      'usage: manifest.mjs --repo <owner/name> --version <X.Y.Z> ' +
+        '--phase <linux|windows|macos> [--solo] --changelog <CHANGELOG.md> ' +
         '--artifacts <dir> --notes-out <notes.txt> --out <latest.json>',
     )
     return 2
@@ -256,6 +370,8 @@ function main(argv) {
       version: values['--version'],
       changelogText,
       artifactsDir: values['--artifacts'],
+      phase: values['--phase'],
+      solo,
     })
   } catch (buildError) {
     if (!(buildError instanceof InputError)) throw buildError
@@ -265,13 +381,14 @@ function main(argv) {
   try {
     writeFileSync(values['--out'], `${JSON.stringify(built.manifest, null, 2)}\n`)
     writeFileSync(values['--notes-out'], `${built.notes}\n`)
-  } catch (error) {
-    console.error(`release: cannot write the output files: ${error.message}`)
+  } catch (writeError) {
+    console.error(`release: cannot write the output files: ${writeError.message}`)
     return 2
   }
   console.log(
-    `release: latest.json for v${values['--version']} (${Object.keys(built.manifest.platforms).length} ` +
-      `platforms, ${built.assetNames.length} assets, pub_date ${built.pubDate})`,
+    `release: latest.json for v${values['--version']} (${values['--phase']} phase${solo ? ', solo' : ''}; ` +
+      `platforms ${Object.keys(built.manifest.platforms).join(', ')}; ${built.assetNames.length} assets; ` +
+      `pub_date ${built.pubDate})`,
   )
   return 0
 }

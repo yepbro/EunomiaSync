@@ -83309,3 +83309,251 @@ those, then restored (recorded in the task report).
 tests), run under the port-1420 discipline (the shared dev-server port
 checked before every run; one mid-run contention with the parallel
 T-224 executor's run was survived by re-running when the port freed).
+
+### D-519 — T-581: staged per-platform releases in the fixed order Linux → Windows → macOS — one tag, one draft populated phase by phase, a phased latest.json, and the not-yet-shipped platform's channel verified from the plugin sources — 2026-12-07
+
+Source: card T-581 (REL-001, REL-002, §14, §15.5; over T-234/D-514 and
+T-236/D-516; the owner's staged-release ruling of 2026-12-06). The
+owner ships a release's platforms one at a time — Linux first, then
+Windows, macOS last — instead of one full-matrix release run.
+
+**The readings (rule 1, before any edit).**
+
+- (i) **ONE tag `vX.Y.Z`, ONE release, populated in phases** — not a
+  release or tag per platform. D-513's grammar and the D-514 tag gate
+  fix the tag at exactly `v` + the agreed version (a per-platform tag
+  spelling is outside the grammar and would break the three-manifest
+  agreement the gate checks); the updater feed is per-VERSION —
+  `latest.json` carries one top-level `version` and the stable
+  endpoint serves the latest published release's manifest, so
+  per-platform releases would fight over one feed; and the signature's
+  trusted comment embeds the app version, which the plugin compares
+  with the manifest's `version` (`verify_signed_version`) — one
+  version, one release, one manifest is the only shape that invariant
+  survives. The draft is populated per phase through D-514's
+  create-or-clobber semantics (`gh release upload --clobber` adds a
+  phase's files; a PUBLISHED release is still refused loudly).
+- (ii) **A MANUAL per-platform gate**: the tag push runs the first
+  phase (Linux) automatically; every later phase is a
+  `workflow_dispatch` the owner runs ON THE TAG REF
+  (`gh workflow run release.yml --ref vX.Y.Z -f phase=windows`) after
+  that platform's §15.5/T-236 checks pass — not an automatic CI
+  progression. D-516's checklist is the owner's gate (install-side
+  smoke and the per-OS scenario runs are human work CI cannot judge),
+  and D-27's release posture is owner-manual throughout.
+- (iii) **The not-yet-shipped platform's channel is QUIET by design**,
+  with the early-publish alternative documented at its true cost. Both
+  behaviors were verified against the installed
+  tauri-plugin-updater 2.14.1 sources (Cargo.lock), not assumed:
+  `update_from_release` compares versions FIRST and short-circuits
+  (`release.version > self.current_version`; "a release that is not
+  an update is not an error, even if it has no entry for this target",
+  updater.rs:714-720) — so a platform whose feed still announces its
+  own version sees NO update, silently. The missing-key path fires
+  only when the announced version IS greater: `get_urls` then tries
+  `{os}-{arch}-{installer}` and `{os}-{arch}` and fails with
+  `Error::TargetsNotFound` (updater.rs:723, 743-773; the messages at
+  error.rs:45-49) — a FAILED check, not silence. The app maps that to
+  `E_UPDATE_FAILED` with the plugin's Display as the collapsed raw
+  diagnostic (`src-tauri/src/updater.rs` `updater_error_to_app_error`,
+  :478-487) and the About card shows the failure in its error region
+  (UPD-001/UPD-002, §10). Chosen reading: while the staged release is
+  a DRAFT the stable feed still serves the previous published release
+  (`releases/latest/download/latest.json` — a draft is not served by
+  it, the D-516-recorded fact), so not-yet-shipped platforms quietly
+  keep their version; the owner publishes after the final phase. An
+  early publish (before all platforms shipped) is a one-way door: every
+  older not-yet-shipped install's check fails, and the remaining
+  phases cannot join the published release (the workflow never touches
+  one) — those installs keep failing until the next version, unless
+  the owner reverts the release to a draft
+  (`gh release edit vX.Y.Z --draft`), lands the missing phases, and
+  publishes again. An owner decision with that documented consequence
+  and recovery, not the default. (The first draft of this consequence
+  said "until its phase lands" — the round-1 review's P1 caught that
+  the phase cannot land on a published release.)
+
+**The implementation.**
+
+- `phases.mjs` (new, `.github/scripts/release/`): the phase model's
+  single source — `PHASE_ORDER`, each phase's runner legs (D-514's
+  matrix, split per phase; macOS's two arches are ONE phase) and its
+  ASSET_SLOTS slot names (the module names NO platform keys: the
+  slot→key binding stays in manifest.mjs's `ASSET_SLOTS` alone, so the
+  two tables cannot drift). CLI: `--phase <p> --matrix` prints the
+  phase's runner labels as JSON (the plan job's input; the YAML never
+  restates the mapping). Exit 2 on a usage error or an unknown phase.
+- `manifest.mjs`: the phased validation. `classifyArtifacts` keeps the
+  D-514 per-file judgment (unrecognized/stray/duplicate/ambiguous
+  files refuse) but no longer demands completeness — completeness
+  moved to `resolvePresentPhases`, which judges where the filled slots
+  stand in the fixed order: the run's own phase must be complete
+  (all-or-nothing), a filled slot belonging to no complete phase is a
+  refusal (a half-shipped platform), a solo run (`--solo`, the branch
+  rehearsal) may carry exactly its own phase's set, and an accumulated
+  run requires the present phases to be a gap-free prefix containing
+  the run's phase (macOS cannot join before Windows; Windows cannot
+  create the draft). `buildManifest` emits `platforms` in phase order
+  over exactly the present phases' keys. A re-run of an earlier phase
+  over a draft that already carries later ones is the REPAIR path
+  (green): the workflow copies the phase's artifacts over the draft's
+  and re-uploads with `--clobber`, so the fresh bytes win. The CLI
+  gained `--phase` (required) and `--solo`.
+- `release.yml`: a `plan` job resolves the phase (a tag push is always
+  the linux phase — the push trigger is tags-only; a dispatch names
+  its phase) and the matrix from phases.mjs; the `build` job runs only
+  the phase's legs (every other step unchanged — the same
+  `updater.config.json` override serves every phase because the
+  bundler filters the targets list against the host's native package
+  types, verified in D-514 (ii)); the `release` job accumulates: on a
+  tag run it downloads the draft's assets (everything but
+  `latest.json`, which is always REBUILT from the files, never merged)
+  under the phase's artifacts, validates the union, and uploads the
+  phase's own files + the rebuilt manifest with create-or-clobber.
+  Windows/macOS runs refuse when no draft exists (only the linux phase
+  creates it); a published release is still never touched. A
+  `workflow_dispatch` over a branch is the solo dry run (the phase's
+  own set, no draft access). The stale header comment "the pending
+  T-236 checklist card; no such checklist entry exists yet" is
+  replaced by the real reference to `docs/release-checklist.md` (the
+  folded triage obligation, D-516's own follow-up).
+- Docs: CONTRIBUTING.md's "Making a release" states the staged
+  procedure (push the tag = the linux phase; dispatch the later phases
+  on the tag; publish after the final phase — plus the early-publish
+  consequence); `docs/release-keys.md`'s "CI wiring" names the phase
+  runs as the secret consumers; `docs/release-checklist.md`'s pipeline
+  section is restated per phase (the first tag run is the linux phase;
+  per-phase dispatch items; install-side smoke at each phase; the
+  publish item carries the not-shipped-platform fact); the spec's §14
+  intro line, REL-001, REL-002 and §15.5 carry the staged strategy.
+
+**The tests (manifest.test.mjs — grown from 6 to 15 tests; the suite
+total is 39 with version/notes unchanged).** The phase battery lives
+in manifest.test.mjs on purpose: ci.yml's lint job names that file
+explicitly, so a separate `phases.test.mjs` would never run in CI (a
+new test file would have required an out-of-zone ci.yml edit — the
+honest alternative was keeping the battery inside the named file).
+Oracles: the task card's own phase key sets (linux deb+AppImage →
++windows-x86_64 → +darwin-aarch64/darwin-x86_64), D-514's runner
+labels, the bundler's file names, and the plugin's schema — never a
+derivation from the module's own tables (the solo key-set assertions
+were rewritten to literals for exactly that reason). Boundary cases
+per the card: a platform absent (windows-only and linux+macos trees
+refuse, naming the phase that must ship first), each phase's expected
+key set (accumulated and solo), a platform added twice (two files
+claiming one slot refuse, both named), the phases↔ASSET_SLOTS
+partition cross-check (all 12 slots covered exactly once; every
+key-bearing slot's -sig twin in its phase), and the CLI battery
+(--phase missing, unknown phase, --solo, duplicate flags, the phases
+CLI's matrix and refusals).
+
+**The mutations (each verified red, restored, then green).** M1
+flipped `PHASE_ORDER` — 8 tests red; M2 disabled the gap check — the
+order-enforcement test red; M3 let solo tolerate extra phases — the
+solo-extras test red; M4 dropped the own-phase completeness check —
+the incomplete-set test red; M5 emitted platforms for ALL phases
+regardless of presence — 4 tests red; M6 made `--phase` optional — the
+CLI refusal test red; M7 lied about the linux runners in phases.mjs —
+the matrix test red; M8 tolerated duplicated slots — 2 tests red. Two
+development-time bugs were caught by this battery before it ever went
+green: the phases CLI's argv-length check (the matrix test failed
+'Unexpected end of JSON input') and the solo mode running the prefix
+check (a windows-only solo tree reddened with the linux gap message) —
+live mutation proofs of the suite's falsifiability.
+
+**The checks (all exit-code gated).** `pnpm lint:workflows` exit 0
+(actionlint 1.7.12 over the rewritten workflow — it also caught a real
+bug: the `--solo` array was assembled but never passed to
+manifest.mjs, reported as shellcheck SC2034; and the outputs block
+referencing step ids that did not exist); `node --test` over the three
+release script suites exit 0 (39 tests, the ci.yml lint-job
+invocation); `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
+`pnpm test` exit 0. No `.rs` file, no `src/` or `e2e/` file, no
+`tauri.conf.json` change; the `requireSignedVersion`/`allowDowngrades`
+flags stay at plugin defaults (D-514's D-023 note — a flip is a
+Rust-zone card, out of scope here).
+
+**Stated limits (rule 11).** No release build ran locally, and no
+GitHub API was touched: the per-phase builds with the real secrets,
+the artifact rename, the draft population across dispatches, the
+tag-ref dispatch flow (`gh workflow run --ref vX.Y.Z`), and the
+not-shipped-platform behavior over the real feed are proven only by
+the FIRST STAGED TAG RUN after the owner sets the two repository
+secrets (D-484's handoff). That run — plus the per-phase install-side
+smoke and the real update from an older install — is recorded by
+`docs/release-checklist.md`'s "Release pipeline" section, whose items
+stay empty until then. The workflow header, CONTRIBUTING.md and the
+checklist state the same boundary. The plugin-source citations in this
+record were verified against
+`~/.cargo/registry/src/.../tauri-plugin-updater-2.14.1/src/{updater,error}.rs`
+(the lockfile-resolved version).
+
+Follow-ups: the owner's staged first release (set the secrets, push
+the first tag, dispatch the phases per the checklist); a possible
+future card if the owner wants the not-shipped platform's failed check
+softened into a dedicated "not yet available for your platform"
+surface — that is app-side (src-tauri/src + src/), out of this
+CI-side zone, and the current honest wording documents the plugin's
+raw diagnostic instead.
+
+Round-1 review addendum (D-519, same task; report
+`/tmp/opencode/review-t-581/r1-report.md`, deepseek-v4.1-flash — VERDICT:
+REQUEST_CHANGES, 0×P0, 1×P1, 6×P3; the plugin citations, the schema per
+phase, the least-privilege/secrets audit, the tag-vs-branch gating and
+the mutation reproduction were all re-verified clean) — the findings
+processed:
+
+- **P1 (the early-publish consequence said the not-yet-shipped
+  platform's failed check lasts "until its phase lands" — but a phase
+  CANNOT land on a published release: both the merge and the update
+  steps refuse one unconditionally, so the honest consequence is
+  "until the next version", with reverting the release to a draft as
+  the recovery) TAKEN** — reworded in the workflow header, both
+  published-refusal messages (which now name the recovery:
+  `gh release edit vX.Y.Z --draft`, dispatch the missing phases,
+  publish again), CONTRIBUTING's early-publish paragraph, the
+  checklist's publish item, spec REL-002, and reading (iii) above.
+- P3 (the concurrency comment said an early dispatch is
+  "cancelled-or-refused" — with cancel-in-progress the IN-FLIGHT run is
+  the one cancelled) TAKEN — the comment now says the early dispatch
+  cancels the running phase and then itself refuses or repairs.
+- P3 (the later-phase-needs-the-draft precondition fired only after the
+  full build — a windows dispatch with no linux phase burned ~90 min to
+  learn it) TAKEN — the plan job gained a fail-fast guard step (tag
+  runs: a non-linux phase requires an existing DRAFT, any phase refuses
+  a PUBLISHED release) before the build; the release job's checks
+  remain the authority.
+- P3 (a branch dispatch runs in the contents:write job though it writes
+  nothing) TAKEN as a documented boundary — the permissions comment
+  states the job-level nature of permissions and why the rehearsal is
+  not split into a second job.
+- P3 (test gap: own-phase-incomplete with an earlier complete phase
+  present — the macos-dispatch-produced-nothing case, where
+  own-completeness must beat the gap message) TAKEN — the
+  macos-over-[linux,windows] refusal test added.
+- P3 (the updater-aarch64 signature fixture decoded to
+  "macos-xarm64-signature", an un-decodable-looking oracle) TAKEN — all
+  five fixtures now decode cleanly (macos-arm64-signature et al.).
+- P3 (§15.5's new bullet said every phase is "dispatched", but the
+  linux phase runs on the tag push) TAKEN — the bullet now separates
+  the tag push's precondition from the later phases' dispatches.
+  The reviewer's related note — docs/manual-smoke.md's NSIS-leg pointer
+  still describes the tag-run artifact without the windows-phase
+  qualification — is OUT OF THIS TASK'S ZONE (manual-smoke.md is not
+  in the declared file set); reported to the orchestrator as follow-up
+  material instead of edited here.
+
+Round-2 review addendum (D-519, same task; report
+`/tmp/opencode/review-t-581/r2-report.md`, hy4-flash — VERDICT: APPROVE
+WITH FIXES, 0×P0/P1/P2, 2×P3; all seven round-1 fixes re-verified landed
+with no regressions, the plugin citations and the boundary honesty
+re-checked clean) — the findings processed:
+
+- P3 (the COMMIT MESSAGE still said the early-publish failure lasts
+  "until its phase lands" — the round-1 P1 reword landed in every file
+  but the message body) TAKEN — the message amended with the corrected
+  consequence and the draft-revert recovery.
+- P3 (release-keys.md's "every phase run" enumeration read as
+  exhaustive while the BRANCH rehearsal dispatch also consumes the two
+  signing secrets) TAKEN — the branch rehearsal added to the
+  enumeration.

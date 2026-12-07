@@ -4,10 +4,11 @@ The owner's verification gate for a release, including 1.0.0. Spec §15.5
 conditions a release on the checks below; spec §15.1 explains why the
 scenario half stays manual — e2e drives a browser against a mocked IPC
 backend, not the real shell. Run the §15.5 gate before the release tag;
-the build, draft and installer items close on the tag run and on the draft
-before it is published. The real-update item closes only AFTER publishing
-— the stable feed serves `latest.json` from the latest non-prerelease
-release (CONTRIBUTING.md, "Making a release").
+the build, draft and installer items close on the staged tag runs (one
+per platform phase, in the fixed order Linux → Windows → macOS) and on
+the draft before it is published. The real-update item closes only AFTER
+publishing — the stable feed serves `latest.json` from the latest
+non-prerelease release (CONTRIBUTING.md, "Making a release").
 
 ## How to use this file
 
@@ -22,10 +23,11 @@ release (CONTRIBUTING.md, "Making a release").
   "failed" both block the gate. An unsupported-by-hardware leg must be
   recorded as such, never silently skipped (§15.5 says "on each OS").
 - As of 2026-12-06 no release tag exists — the only tag is the script-owned
-  `last` daily-report marker (D-513). The first-tag and installed-side
+  `last` daily-report marker (D-513). The staged-tag and installed-side
   items below are therefore pending, not passes; they exist because the
   release machinery has never run with real secrets (D-514's stated
-  limit, also in `.github/workflows/release.yml`).
+  limit, trued to the staged strategy by D-519; also stated in
+  `.github/workflows/release.yml`).
 - Source anchors used below: spec §8 (scenario acceptance), §15.1 (test
   levels and the manual/e2e split), §15.3 (platform checks), §15.5
   (release conditions), D-26 (OS floors), and the landed artifacts
@@ -234,49 +236,76 @@ that item instead of inventing a new one.
 - [ ] Running the AppImage — follow `docs/manual-smoke.md` item 17,
       including the extract-and-run escape where FUSE is absent (§15.3).
 
-## Release pipeline — first tag run and installed-side smoke (D-514)
+## Release pipeline — the staged tag runs and installed-side smoke (D-514, D-519)
 
-These items are the T-234 handoff. Locally, only `actionlint`, the release
-script unit tests and the format/lint/typecheck/frontend suites were run:
-no release build, no signing with the real secrets, no artifact rename and
-no draft creation have been exercised (D-514, the workflow header). Every
-build, rename, draft, install and update item below stays empty until the
-real run proves it; the owner checks and the optional rehearsal are
-pre-tag work.
+These items are the T-234/T-581 handoff. The release ships per platform in
+the fixed order Linux → Windows → macOS (D-519, the owner ruling of
+2026-12-06): the tag push runs the linux phase and opens the draft, and the
+owner dispatches each later phase on the tag after that platform's checks
+pass. Locally, only `actionlint`, the release script unit tests and the
+format/lint/typecheck/frontend suites were run: no release build, no signing
+with the real secrets, no artifact rename, no draft population across
+dispatches and no tag-ref dispatch have been exercised (D-514, D-519, the
+workflow header). Every build, rename, draft, install and update item below
+stays empty until the real runs prove them; the owner checks and the
+optional rehearsal are pre-tag work.
 
 - [ ] **Optional pre-tag dispatch rehearsal** (CONTRIBUTING.md,
-      "Making a release"; release.yml). Run only on a release-ready tree;
-      expected: build, sign and assembled `latest.json` are available as
-      workflow artifacts, with NO draft created. A dispatch run does not
-      prove the draft step or the tag check.
-- [ ] **First real `vX.Y.Z` tag run — three-OS build with real secrets**
-      (release.yml, D-514). Expected: all four matrix legs green —
-      Ubuntu 24.04 (deb, AppImage), macOS arm64 and x64 (dmg + updater
-      archive), Windows (NSIS) — with signed update artifacts and no
-      missing signature.
-- [ ] **macOS artifact rename** (release.yml, D-514). Expected: each macOS
-      leg renames its `.app.tar.gz` and `.sig` to
-      `<Product>_<version>_<aarch64|x64>.app.tar.gz` (+ `.sig`), exactly
-      one archive per leg, and both named pairs reach the draft.
-- [ ] **Release draft creation** (release.yml, D-514). Expected: one
-      GitHub Release draft for the tag carrying every artifact and
-      `latest.json`, with the notes taken from the released `CHANGELOG.md`
-      section; a re-run re-uploads into the DRAFT, never over a published
-      release.
-- [ ] **`latest.json` validity** (release.yml, D-514). Expected: the
-      manifest fills the `windows-x86_64`, `darwin-aarch64`,
-      `darwin-x86_64`, `linux-x86_64-deb` and `linux-x86_64-appimage`
-      slots, each with the matching signed artifact, an RFC 3339
+      "Making a release"; release.yml). Run over a branch, with the phase
+      input; the linux phase is the faithful rehearsal of the upcoming tag
+      push. Expected: the phase's build, signing and its solo `latest.json`
+      are available as workflow artifacts, with NO draft created. A
+      rehearsal does not prove the draft step, the tag check, or the
+      accumulation over the draft.
+- [ ] **First real `vX.Y.Z` tag run — the linux phase** (release.yml,
+      D-514, D-519). Expected: the tag push builds the pinned
+      `ubuntu-24.04` leg only — deb and AppImage, with signed update
+      artifacts and no missing signature — and opens the draft carrying
+      them; the draft's `latest.json` holds exactly `linux-x86_64-deb` and
+      `linux-x86_64-appimage`.
+- [ ] **Windows phase dispatch** (release.yml, D-519). Expected:
+      `gh workflow run release.yml --ref vX.Y.Z -f phase=windows` builds
+      the Windows NSIS leg, the draft gains the setup `.exe` and `.sig`,
+      and `latest.json` gains `windows-x86_64` beside the two Linux keys.
+      The run refuses if no draft exists or the Linux artifacts are
+      missing (the fixed order).
+- [ ] **macOS phase dispatch** (release.yml, D-514, D-519). Expected:
+      `gh workflow run release.yml --ref vX.Y.Z -f phase=macos` builds
+      both macOS legs; each renames its `.app.tar.gz` and `.sig` to
+      `<Product>_<version>_<aarch64|x64>.app.tar.gz` (+ `.sig`) — exactly
+      one archive per leg — and the draft gains both dmgs and both renamed
+      updater pairs; `latest.json` now carries all five platform keys.
+- [ ] **`latest.json` validity at every step** (release.yml, D-519).
+      Expected: after each phase, the manifest in the draft carries
+      exactly the shipped platforms' keys (the sets in the three items
+      above), each with the matching signed artifact, an RFC 3339
       `pub_date` and the CHANGELOG notes; the file is inspectable in the
       draft before publishing.
-- [ ] **Install-side smoke per platform** (D-514; detailed steps in
-      `docs/manual-smoke.md` item 17; spec §14). Expected: the AppImage
-      runs, the deb installs through apt with the webkit2gtk-4.1
-      dependency resolved, the unsigned dmg opens after the explicit
-      context-menu confirm, and the Windows NSIS installer completes
-      per-user without admin rights (a SmartScreen warning is possible —
-      §14's Windows row, D-27's unsigned-installer fact). Record the OS
-      versions and the artifacts used.
+- [ ] **Install-side smoke per platform, at its phase** (D-514; detailed
+      steps in `docs/manual-smoke.md` item 17; spec §14). Run each
+      platform's install check when its phase ships, before dispatching
+      the next phase: the AppImage runs and the deb installs through apt
+      with the webkit2gtk-4.1 dependency resolved (linux phase); the
+      Windows NSIS installer completes per-user without admin rights (a
+      SmartScreen warning is possible — §14's Windows row, D-27's
+      unsigned-installer fact) (windows phase); the unsigned dmg opens
+      after the explicit context-menu confirm (macos phase). Record the
+      OS versions and the artifacts used.
+- [ ] **Publish the draft after the final phase** (CONTRIBUTING.md,
+      D-519). While the release is a draft, a platform whose phase has
+      not shipped keeps the previous version — the stable feed still
+      serves the previous release, so its update checks find nothing new.
+      Publishing before every phase has shipped is a one-way door: every
+      older not-yet-shipped install's update check then FAILS with the
+      updater's missing-platform error (verified from the
+      tauri-plugin-updater 2.14.1 sources; the About window shows the
+      failure in its error region), and the remaining phases cannot join
+      the published release — the pipeline never touches one — so those
+      installs keep failing until the next version. To finish such a
+      release anyway: revert it to a draft
+      (`gh release edit vX.Y.Z --draft`), dispatch the missing phases,
+      publish again. If you publish early, record the decision, the
+      observed behavior, and the recovery here.
 - [ ] **An actual update from an older installed version** (D-514; spec
       §7.9 UPD-001/002/003, REL-002). Close this box AFTER the release is
       published: a draft is not served by the stable feed. Install the
@@ -302,10 +331,16 @@ its checklist form, linked from there and from `docs/release-keys.md`.
 - [ ] Verify every "before the tag" box above (including the signing
       secrets; the dispatch rehearsal is optional), then push `vX.Y.Z` —
       the tag must equal the declared version exactly
-      (CONTRIBUTING.md, D-514).
+      (CONTRIBUTING.md, D-514). The push runs the linux phase and opens
+      the draft.
+- [ ] Ship the platforms in the fixed order: after a platform's per-OS
+      boxes and install-side smoke pass, dispatch the next phase on the
+      tag (`gh workflow run release.yml --ref vX.Y.Z -f phase=windows`,
+      then `-f phase=macos`); a re-dispatch of an earlier phase repairs
+      it (CONTRIBUTING.md, D-519).
 - [ ] Review the draft: artifacts, notes, `latest.json`, then publish it
-      (CONTRIBUTING.md). Record the first-tag and install-side results on
-      the draft; record the real-update result after publishing.
+      (CONTRIBUTING.md). Record the staged-run and install-side results
+      on the draft; record the real-update result after publishing.
 - [ ] Record the sign-off below with links to the evidence; an empty box
       is an open gate, not a pass.
 

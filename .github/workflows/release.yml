@@ -1,31 +1,79 @@
 name: Release
 
-# The tag-triggered release pipeline (T-234, spec §14 REL-001/REL-002,
-# D-27, D-484): builds the shipped artifacts on the three OSes, signs the
-# UPDATE artifacts with the production minisign key, assembles latest.json
-# for the updater, and opens a GitHub Release DRAFT carrying the artifacts,
-# the manifest and the CHANGELOG.md notes.
+# The tag-triggered, STAGED release pipeline (T-234; the staging is
+# T-581, D-519; spec §14 REL-001/REL-002, D-27, D-484): the owner ships
+# a release's platforms one at a time, in the FIXED order Linux →
+# Windows → macOS (the owner ruling of 2026-12-06). One vX.Y.Z tag, one
+# GitHub Release DRAFT that gains a platform's artifacts when its phase
+# ships, a latest.json that stays valid at every step with exactly the
+# shipped platforms' keys, and the CHANGELOG.md notes on every draft
+# edit. The update artifacts are signed with the production minisign
+# key.
+#
+# The phase model (D-519's readings):
+# - A tag PUSH runs phase 1, Linux: it builds the linux legs (deb +
+#   AppImage), signs them, and opens the draft carrying them and a
+#   linux-only latest.json.
+# - A workflow_dispatch ON THE TAG REF ships or repairs a phase:
+#   `gh workflow run release.yml --ref vX.Y.Z -f phase=windows` (then
+#   `-f phase=macos`). The phase builds only its own legs, merges the
+#   draft's already-shipped artifacts under them (the accumulation),
+#   validates the tree as a gap-free prefix of the fixed order that
+#   contains the run's phase, rewrites latest.json over the whole
+#   accumulated set, and uploads the phase's files with --clobber —
+#   D-514's create-or-clobber, extended so a phase ADDS to an existing
+#   draft instead of failing over it. A PUBLISHED release is still
+#   never touched. A re-run of an EARLIER phase over a draft that
+#   already carries later ones is the repair path: the fresh files
+#   replace the same-named assets and the manifest is rebuilt. The
+#   dispatch is the manual per-platform gate (D-519 reading ii): the
+#   owner runs it after that platform's release checks pass (the
+#   docs/release-checklist.md per-OS items).
+# - A workflow_dispatch on a BRANCH is the solo dry run (the
+#   rehearsal): it builds the chosen phase's legs, validates the
+#   phase's own artifact set alone (--solo), and leaves latest.json as
+#   a workflow artifact for inspection. No draft is created or read.
+#   A linux-phase branch rehearsal is the faithful rehearsal of the
+#   upcoming tag push; later phases cannot be fully rehearsed on a
+#   branch because their accumulation needs the draft. Precondition
+#   for any dispatch: the tree must be release-ready — the gate step
+#   checks the changelog's released section, so a dispatch run on a
+#   tree without one (today's, with only [Unreleased]) reddens at the
+#   gate in seconds, the same verdict a tag push would give.
+#
+# The not-yet-shipped platform's channel (D-519 reading iii, verified
+# from the installed tauri-plugin-updater 2.14.1 sources): while the
+# staged release is a DRAFT the stable feed
+# (releases/latest/download/latest.json) still serves the previous
+# published release, so a platform whose phase has not shipped quietly
+# keeps its version — the plugin's check short-circuits before the
+# platform lookup when the announced version is not an update
+# (updater.rs update_from_release). If the owner publishes the draft
+# before every phase has shipped, a not-yet-shipped platform on an
+# older version gets a FAILED check (Error::TargetsNotFound in
+# get_urls; the app shows E_UPDATE_FAILED with the plugin's message in
+# the collapsed details) — and the remaining phases can no longer join
+# that release: this workflow never touches a PUBLISHED release
+# (D-514). The default is to publish after the final phase; an early
+# publish is an owner decision whose consequence and recovery
+# (reverting the release to a draft) docs/release-checklist.md states.
 #
 # What is verified locally (before this file landed) and what is not —
 # rule 11, docs must not lie:
 #   - verified locally: the workflow passes actionlint (lint:workflows),
-#     and the three .github/scripts/release/*.mjs scripts — version
-#     agreement, CHANGELOG.md notes extraction, latest.json assembly —
-#     carry unit tests that run in CI's lint job;
+#     and the .github/scripts/release/*.mjs scripts — version
+#     agreement, CHANGELOG.md notes extraction, the phase model, and
+#     the phased latest.json assembly — carry unit tests that run in
+#     CI's lint job (node --test, the manifest suite holding the phase
+#     battery);
 #   - NOT exercised locally (no release build ran here): the actual
-#     three-OS `tauri build` with the signing secrets, the artifact rename,
-#     the draft creation. Those are proven by the FIRST REAL TAG RUN in CI
-#     after the owner sets the two repository secrets — that run is to be
-#     recorded by the manual release checklist (the pending T-236
-#     checklist card; no such checklist entry exists yet).
-#
-# The `workflow_dispatch` trigger (no inputs) is the dry run: it exercises
-# everything except the draft-creation step and leaves latest.json as a
-# workflow artifact for inspection. Precondition: the tree must be
-# release-ready — the gate step checks the changelog's released section,
-# so a dispatch run on a tree without one (today's, with only
-# [Unreleased]) reddens at the gate in seconds, the same verdict a tag
-# push would give.
+#     per-phase `tauri build` with the signing secrets, the artifact
+#     rename, the draft population across dispatches, and the tag-ref
+#     dispatch flow. Those are proven by the FIRST STAGED TAG RUN in CI
+#     after the owner sets the two repository secrets — that run is
+#     recorded by the manual release checklist
+#     (docs/release-checklist.md, "Release pipeline — the staged tag
+#     runs"; D-516).
 #
 # The signing env (TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
 # is set by the owner as repository secrets — see docs/release-keys.md
@@ -37,8 +85,22 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      phase:
+        description: 'The platform phase this run ships (fixed order: linux, then windows, then macos)'
+        type: choice
+        options: [linux, windows, macos]
+        required: true
+        default: linux
 
 concurrency:
+  # One run per ref at a time: phases of one release must not mutate
+  # the draft concurrently (a tag push and a dispatch on the same tag
+  # share the group; with cancel-in-progress the IN-FLIGHT run is the
+  # one cancelled, so an early dispatch cancels the running phase and
+  # then itself refuses — no draft for a later phase — or repairs, for
+  # a linux re-dispatch; never a silent merge). Dispatch the next phase
+  # after the previous run completes.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -48,20 +110,85 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    name: plan (phase)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      phase: ${{ steps.resolve.outputs.phase }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Resolve the phase and its build matrix
+        # The phase->runners mapping lives in the tested phases.mjs, not
+        # in this YAML: one source for the model the manifest
+        # validation and the build matrix share. A tag push always
+        # starts at phase 1 (the push trigger is tags-only, so a push
+        # event here IS the tag push); a dispatch names its phase.
+        id: resolve
+        env:
+          PHASE_INPUT: ${{ inputs.phase }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            phase="linux"
+          else
+            phase="${PHASE_INPUT}"
+          fi
+          matrix="$(node .github/scripts/release/phases.mjs --phase "$phase" --matrix)"
+          echo "phase=$phase" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+      - name: Guard the phase against the release's state (tag runs)
+        # Fail fast, BEFORE the phase's build (up to 90 min): the round-1
+        # review P3-2 — a windows dispatch onto a tag whose linux phase
+        # never ran, or any dispatch onto a PUBLISHED release, must not
+        # burn a full build to learn it. The release job's merge step
+        # remains the authority (it re-checks both conditions); this is
+        # the cheap pre-flight with the same verdicts.
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          phase="${{ steps.resolve.outputs.phase }}"
+          if ! gh release view "$tag" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            if [ "$phase" != "linux" ]; then
+              echo "release: no release exists for $tag — the $phase phase requires the linux phase to have shipped first (the tag push run creates the draft)" >&2
+              exit 1
+            fi
+          else
+            draft="$(gh release view "$tag" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq .isDraft)"
+            if [ "$draft" != "true" ]; then
+              echo "release: a PUBLISHED release already exists for $tag — refusing to touch it (to finish a staged release that was published early, revert it to a draft: gh release edit $tag --draft, dispatch the missing phases, publish again)" >&2
+              exit 1
+            fi
+          fi
+
   build:
     name: build (${{ matrix.os }})
+    needs: plan
     strategy:
       # A red leg must not cancel the others — same posture as ci.yml's
       # matrices: which OS's release build broke is the signal.
       fail-fast: false
       matrix:
-        # The shipped-format legs (spec §14): Linux on the pinned
+        # Only THIS phase's legs (the plan job's output): the staged
+        # strategy builds a platform when its phase ships, not the whole
+        # matrix at once (T-581). The legs themselves are D-514's: the
+        # shipped-format legs (spec §14) — Linux on the pinned
         # ubuntu-24.04 floor (a deb/AppImage built against the floor's
-        # glibc installs across 24.04→26.04 — the D-486 reading), macOS on
-        # both architectures (macos-15 is arm64, macos-15-intel is x64),
-        # and Windows for the NSIS installer this workflow adds (T-232's
-        # package job deliberately left the Windows row to this card).
-        os: [ubuntu-24.04, windows-latest, macos-15, macos-15-intel]
+        # glibc installs across 24.04→26.04 — the D-486 reading), macOS
+        # on both architectures (macos-15 is arm64, macos-15-intel is
+        # x64 — one phase, both arches ship together), and Windows for
+        # the NSIS installer this workflow adds (T-232's package job
+        # deliberately left the Windows row to the release pipeline).
+        os: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -89,10 +216,14 @@ jobs:
         # manifests disagree, the tag is not v<version> (REL-002/D-513), or
         # CHANGELOG.md has no grammatical released section for that version
         # (the round-1 review P3-8: without the notes half, a not-ready
-        # changelog only reddened after the whole matrix had built). On a
-        # workflow_dispatch run github.ref is a branch, so RELEASE_TAG is
-        # empty and only the manifest agreement and notes extraction run.
-        # bash on every leg (Windows' default pwsh would interpolate
+        # changelog only reddened after the whole matrix had built). The
+        # gate is phase-independent and runs on every phase's legs: the
+        # tag == v<version> invariant underwrites every phase's URLs. On a
+        # workflow_dispatch run github.ref is the dispatched ref — a tag
+        # when the owner ships a phase (`--ref vX.Y.Z`, the tag check runs
+        # unchanged), a branch on the rehearsal (RELEASE_TAG is empty and
+        # only the manifest agreement and notes extraction run). bash on
+        # every leg (Windows' default pwsh would interpolate
         # "$RELEASE_TAG" as an undefined PowerShell variable — an empty
         # argument — and silently drop the tag half of the check there).
         env:
@@ -122,6 +253,11 @@ jobs:
         # "app" would build the dmg and its embedded .app but NO updater
         # archive (a warning, not an error) and the rename step below
         # would find nothing to rename (the round-2 review P0).
+        # The ONE override serves every phase: the bundler filters the
+        # targets list against the host's native package types, so the
+        # ubuntu leg builds deb+AppImage, the windows leg NSIS, and the
+        # macOS legs dmg+app — each phase's legs produce exactly the
+        # phase's artifacts from the same config.
         # The flag is a release-workflow-only override on purpose: the
         # package job's legs have no signing secret, and D-486's pin keeps
         # the base config's flag unset.
@@ -193,51 +329,116 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: release (draft)
-    needs: build
+    name: release (draft, ${{ needs.plan.outputs.phase }} phase)
+    needs: [plan, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      # gh release create/upload/edit on the draft. Nothing else in this
-      # workflow writes.
+      # gh release view/download/upload/create/edit on the draft. Nothing
+      # else in this workflow writes. A branch dispatch performs no write
+      # (the gh steps are tag-gated and workflow-artifact uploads need no
+      # contents permission) — the write grant rides the job because
+      # permissions are job-level, not step-level; splitting the rehearsal
+      # into a second read-only job would duplicate the assembly steps.
       contents: write
+    env:
+      PHASE: ${{ needs.plan.outputs.phase }}
     steps:
       - uses: actions/checkout@v7
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Download built artifacts
+      - name: Download the phase's built artifacts
         uses: actions/download-artifact@v7
         with:
           pattern: release-build-*
           merge-multiple: true
-          path: release-artifacts
+          path: phase-artifacts
+      - name: Merge the draft's shipped platforms (tag runs)
+        # The accumulation: on a phase run the draft already carries the
+        # earlier phases' artifacts, and latest.json is REBUILT from the
+        # files — never merged — so everything except latest.json is
+        # downloaded into the union dir the manifest validates. The
+        # copy order below matters: the draft's files land FIRST and
+        # this run's phase files land SECOND (the next step), so a
+        # repair re-run of an earlier phase lets its fresh bytes win.
+        # Windows and macOS phases REQUIRE the draft (their prefix of
+        # the fixed order); only the linux phase may run without one —
+        # it is the phase that creates it.
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if ! gh release view "$tag" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            if [ "${PHASE}" != "linux" ]; then
+              echo "release: no release exists for $tag — the ${PHASE} phase requires the linux phase to have shipped first (the tag push run creates the draft)" >&2
+              exit 1
+            fi
+            echo "release: no draft for $tag yet — the update step below opens it (the linux phase creates the release)"
+            exit 0
+          fi
+          draft="$(gh release view "$tag" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq .isDraft)"
+          if [ "$draft" != "true" ]; then
+            echo "release: a PUBLISHED release already exists for $tag — refusing to touch it (to finish a staged release that was published early, revert it to a draft: gh release edit $tag --draft, dispatch the missing phases, publish again)" >&2
+            exit 1
+          fi
+          mkdir -p release-artifacts
+          gh release download "$tag" --repo "${GITHUB_REPOSITORY}" --dir "$RUNNER_TEMP/draft-assets" --clobber
+          mapfile -t shipped < <(find "$RUNNER_TEMP/draft-assets" -type f ! -name 'latest.json')
+          if [ "${#shipped[@]}" -gt 0 ]; then
+            cp -f "${shipped[@]}" release-artifacts/
+          fi
+          echo "release: merged ${#shipped[@]} shipped artifact file(s) from the $tag draft into this run's tree"
+      - name: Stage this run's phase artifacts
+        # LAST, over the merged draft files (a repair re-run's fresh
+        # bytes win in the union the manifest is built from; the update
+        # step below clobbers the draft's same-named assets to match).
+        # On a branch dry run the union is just the phase's own set.
+        run: |
+          set -euo pipefail
+          mkdir -p release-artifacts
+          find phase-artifacts -type f -exec cp -f {} release-artifacts/ \;
       - name: Assemble latest.json and the release notes
-        # Validates the whole artifact tree (every file in a known slot,
-        # every slot filled exactly once, every signature a base64 line)
-        # and writes latest.json from the updater plugin's schema — see
-        # the script header for the platform-key choices. The version
-        # comes from the manifest agreement gate, so the tag == v<version>
-        # invariant makes the manifest's download URLs point at this
-        # release's assets.
+        # Validates the accumulated tree — every file in a known slot,
+        # every slot of every PRESENT phase filled exactly once, the
+        # present phases a gap-free prefix of the fixed order that
+        # contains this run's phase, every signature a base64 line —
+        # and writes latest.json with exactly the present phases' keys
+        # (the D-519 incremental manifest). A branch run passes --solo:
+        # the rehearsal validates the phase's own set alone, because no
+        # draft exists to accumulate from. The version comes from the
+        # manifest agreement gate, so the tag == v<version> invariant
+        # makes the manifest's download URLs point at this release's
+        # assets.
         run: |
           set -euo pipefail
           version="$(node .github/scripts/release/version.mjs)"
+          solo=()
+          if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
+            solo=(--solo)
+          fi
           node .github/scripts/release/manifest.mjs \
             --repo "${GITHUB_REPOSITORY}" \
             --version "$version" \
+            --phase "${PHASE}" \
+            ${solo[@]+"${solo[@]}"} \
             --changelog CHANGELOG.md \
             --artifacts release-artifacts \
             --notes-out "$RUNNER_TEMP/release-notes.txt" \
             --out latest.json
-      - name: Create the draft GitHub Release
-        # Only a real tag push publishes: the tag exists at the pushed
-        # ref, the draft carries every artifact + latest.json, and the
-        # notes are the CHANGELOG.md section (REL-002). A re-run after a
-        # partial failure finds the existing DRAFT and re-uploads with
-        # --clobber instead of failing; a PUBLISHED release is never
-        # touched — over it is an owner decision.
+      - name: Update the draft GitHub Release
+        # Only a tag-ref run (the tag push or an on-tag dispatch) touches
+        # the release: the draft carries this phase's artifacts plus the
+        # earlier phases' (kept from the previous runs), a rebuilt
+        # latest.json, and the notes (REL-002). Uploading with --clobber
+        # is exactly how a phase ADDS to an existing draft — D-514's
+        # create-or-clobber, extended per D-519 — and a PUBLISHED release
+        # is never touched (over it is an owner decision). Only this
+        # run's phase files are uploaded: the draft's other assets stay
+        # as the previous phases left them.
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -246,25 +447,30 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           version="$(node .github/scripts/release/version.mjs)"
           notes="$RUNNER_TEMP/release-notes.txt"
-          mapfile -t assets < <(find release-artifacts -type f)
+          mapfile -t assets < <(find phase-artifacts -type f)
           if gh release view "$tag" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             draft="$(gh release view "$tag" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq .isDraft)"
             if [ "$draft" != "true" ]; then
-              echo "release: a PUBLISHED release already exists for $tag — refusing to touch it" >&2
+              echo "release: a PUBLISHED release already exists for $tag — refusing to touch it (to finish a staged release that was published early, revert it to a draft: gh release edit $tag --draft, dispatch the missing phases, publish again)" >&2
               exit 1
             fi
-            echo "release: draft for $tag already exists — re-uploading assets and notes"
+            echo "release: draft for $tag already exists — uploading the ${PHASE} phase's assets over it"
             gh release upload "$tag" --repo "${GITHUB_REPOSITORY}" --clobber "${assets[@]}" latest.json
             gh release edit "$tag" --repo "${GITHUB_REPOSITORY}" --draft \
               --title "EunomiaSync $version" --notes-file "$notes"
           else
+            if [ "${PHASE}" != "linux" ]; then
+              echo "release: no release exists for $tag and the ${PHASE} phase cannot create it — the linux phase ships first" >&2
+              exit 1
+            fi
             gh release create "$tag" --repo "${GITHUB_REPOSITORY}" --draft \
               --title "EunomiaSync $version" --notes-file "$notes" \
               "${assets[@]}" latest.json
           fi
       - name: Keep latest.json as a workflow artifact (manual dry run)
-        # On a workflow_dispatch run (no tag) no release is created: the
-        # pipeline's output stays inspectable as an artifact instead.
+        # On a workflow_dispatch run over a branch (no tag) no release is
+        # touched: the phase's output stays inspectable as an artifact
+        # instead.
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v7
         with:
@@ -273,7 +479,8 @@ jobs:
       - name: Report the skipped draft (manual dry run)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: >
-          echo "release: manual run without a tag — the release-draft step was
-          skipped; the built artifacts and latest.json are workflow artifacts
-          only. Push a vX.Y.Z tag (matching the declared version) to create
-          the draft release."
+          echo "release: manual run over a branch — the release-draft step was
+          skipped; the ${PHASE} phase's built artifacts and its solo latest.json
+          are workflow artifacts only. Push a vX.Y.Z tag (matching the declared
+          version) to ship the linux phase and open the draft, then dispatch the
+          later phases on the tag ref."

@@ -199,42 +199,74 @@ under the released version's section as the change list and publishes their
 texts, with the leading `- ` removed and joined by single newlines, as the
 `notes` field of `latest.json`. The app already reads that field and shows each
 line as escaped plain text in the About window's update card (REL-002's update
-dialog, UPD-002). The same text is the GitHub Release draft's body. The
-workflow parses headings and bullets mechanically, so prose outside the
+dialog, UPD-002). The same text is the GitHub Release draft's body. A staged
+release (below) serves the same notes at every phase: each phase's run rebuilds
+`latest.json` over the accumulated platforms with the section's notes unchanged.
+The workflow parses headings and bullets mechanically, so prose outside the
 sections is not release notes, and it depends on this grammar staying stable.
 
 ### Making a release
 
 Before any release, including 1.0.0, the owner walks
 `docs/release-checklist.md` — the gate for the spec's §15.5 conditions,
-the per-OS manual runs and the first-tag/install evidence. Record results
+the per-OS manual runs and the staged-tag/install evidence. Record results
 there; the steps below are the procedure that checklist verifies.
 
-The release workflow runs on a pushed `vX.Y.Z` tag (the tag must match the
-version declared in the three manifests exactly — the workflow checks before
-building). The owner's procedure:
+A release ships per platform, in the fixed order **Linux → Windows → macOS**
+(the owner's staged-release ruling of 2026-12-06, D-519): one `vX.Y.Z` tag, one
+GitHub Release **draft** that gains a platform's artifacts when its phase ships,
+and a `latest.json` that stays valid at every step with exactly the shipped
+platforms' keys. The tag must match the version declared in the three manifests
+exactly — the workflow checks before building. The owner's procedure:
 
 1. Bump the version in the root `Cargo.toml` (`[workspace.package]`),
    `package.json`, and `src-tauri/tauri.conf.json` together, in the change that
    turns `## [Unreleased]` into the released section (see above).
-2. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow
-   builds the shipped artifacts on Linux (deb, AppImage), macOS (dmg for both
-   architectures) and Windows (NSIS), signs the update artifacts, and opens a
-   GitHub Release **draft** with the artifacts, `latest.json`, and the notes.
-3. Review the draft (artifacts, notes, `latest.json`) and publish it. The
+2. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow runs
+   the **linux phase**: it builds the deb and AppImage on the pinned
+   `ubuntu-24.04` leg, signs the update artifacts, and opens the draft carrying
+   them and a `latest.json` with only the two Linux keys
+   (`linux-x86_64-deb`, `linux-x86_64-appimage`).
+3. Ship the next platform after that platform's checks pass (the per-OS items
+   of `docs/release-checklist.md`): dispatch the phase on the tag —
+   `gh workflow run release.yml --ref vX.Y.Z -f phase=windows`, then
+   `-f phase=macos` after the Windows checks. Each dispatch builds only its
+   platform's legs, adds its artifacts to the same draft, and rewrites
+   `latest.json` over the accumulated set (Linux keys, then
+   `+ windows-x86_64`, then `+ darwin-aarch64`/`darwin-x86_64`). A re-dispatch
+   of an earlier phase repairs it — the fresh artifacts replace the same-named
+   ones and the manifest is rebuilt; a later phase cannot ship while an earlier
+   one is missing (the run refuses).
+4. Review the draft (artifacts, notes, `latest.json`) and publish it. The
    updater's stable endpoint serves `latest.json` from the latest
    non-prerelease release.
+
+While the release is a draft, a platform whose phase has not shipped keeps the
+previous version: the stable feed still serves the previous release, so that
+platform's update checks find nothing new. Publishing before every phase has
+shipped is a one-way door with a real cost: a not-yet-shipped platform on an
+older version then gets a failed update check (the updater's manifest has no
+entry for its target), and the remaining phases cannot join the published
+release — the pipeline never touches one — so those installs keep failing until
+the next version. The way to finish such a release anyway is to revert it to a
+draft (`gh release edit vX.Y.Z --draft`), dispatch the missing phases, and
+publish again. The default is to publish after the macOS phase; an early
+publish is an owner decision, recorded on the checklist.
 
 Two repository secrets must be set by the owner for the signing step (see
 `docs/release-keys.md` — "CI wiring"): `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
-A `workflow_dispatch` run (no tag) exercises the pipeline without creating a
-release: it builds, signs, and leaves the artifacts and the assembled
-`latest.json` as workflow artifacts for inspection — on a release-ready tree
-(the released changelog section present; the gate step reddens in seconds
-otherwise, exactly as a tag push would). What each run proves and what only a
-real tag run proves is documented in the workflow file itself.
+A `workflow_dispatch` run over a branch (no tag) exercises one phase's build
+without touching any release: it builds the chosen phase's legs, signs,
+validates the phase's own artifact set alone, and leaves the artifacts and the
+phase's `latest.json` as workflow artifacts for inspection — on a
+release-ready tree (the released changelog section present; the gate step
+reddens in seconds otherwise, exactly as a tag push would). A branch rehearsal
+is most faithful for the linux phase — the later phases' accumulation half
+(merging the draft's shipped artifacts under the phase's own) only runs over
+the tag. What each run proves and what only a real staged tag run proves is
+documented in the workflow file itself.
 
 ## Review Process
 
