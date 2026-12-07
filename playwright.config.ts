@@ -144,5 +144,30 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
     },
+    // The WebKit pin (T-587, D-528): the S5 interaction spec doubles
+    // as the WebKit hit-test pin — cell content overflows its fixed
+    // box (NFR-022 floors + the native select chrome) and a later
+    // sibling's box painted over the spill; WebKit put the "+"
+    // affordance's click center exactly on the neighbor's edge. The
+    // chromium project is untouched; the servers are shared (one
+    // webServer start per run serves both projects).
+    //
+    // LOCAL-ONLY for now: the spread contributes the project off CI —
+    // CI's e2e job installs chromium only (ci.yml `playwright install
+    // --with-deps chromium`) and .github/** is outside this task's
+    // zone, so a committed CI-on webkit project would red on a missing
+    // executable. Recorded cost of bringing it into CI (D-528): the
+    // webkit browser install (~90 MB + system deps) and the S5 spec's
+    // three tests (~1 min on the already-started set-S server) — a
+    // follow-up task owns the workflow edit.
+    ...(process.env.CI
+      ? []
+      : [
+          {
+            name: 'webkit',
+            testMatch: /s5-edit-variants\.spec\.ts/,
+            use: { ...devices['Desktop Safari'] },
+          },
+        ]),
   ],
 })

@@ -844,6 +844,20 @@ describe('MatrixGrid: the grid is measured from base.css (the metric pin)', () =
     expect(/\.grid-body \{[^}]*position: relative/.test(frameCss)).toBe(true)
     expect(/\.grid-headrow \{[^}]*background: var\(--surface-2\)/.test(frameCss)).toBe(true)
     expect(/\.grid-head \.c-check \{[^}]*background: var\(--surface-2\)/.test(frameCss)).toBe(true)
+    // The spill-ownership css premises (T-587, D-528): the rows isolate
+    // their stacking (the lifted content's z cannot leak across rows or
+    // above the header/float layers), and the pinned strip's z stays
+    // above the lifted content's (z-2) so horizontal scroll keeps
+    // covering the sliding cells. happy-dom has no stacking to assert —
+    // pinned at the source, selector-anchored.
+    expect(/\.matrix-row \{[^}]*isolation: isolate/.test(frameCss)).toBe(true)
+    expect(/\.grid-body \.c-check,[^}]*z-index: 10/.test(frameCss)).toBe(true)
+    // The lift lives with the cells (matrix-cells.css): the content's
+    // z-2 stacking context — inside the row's isolated stacking — is
+    // what carries the cell's subtree above the z-auto boxes whose
+    // paint order the spill crosses.
+    const cellsCss = readSource('./matrix-cells.css')
+    expect(/\.grid-body \.matrix-row \.cell-assign \{[^}]*z-index: 2/.test(cellsCss)).toBe(true)
   })
 
   it('the chip-window constants equal the chip css they estimate against (T-557, D-487)', () => {

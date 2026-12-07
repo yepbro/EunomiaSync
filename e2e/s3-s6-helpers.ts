@@ -23,6 +23,7 @@ export const STATE = {
   main: 'Assigned, main variant',
   variant: (name: string): string => `Assigned, variant ${name}`,
   custom: 'Assigned, custom text',
+  extend: 'Assigned, custom text extending a variant',
   empty: 'Assigned, empty variant',
 } as const
 

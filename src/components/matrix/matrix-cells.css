@@ -178,6 +178,29 @@ input[type='checkbox']:disabled {
   background: transparent;
 }
 
+/* The cell's interactive content above a neighbor's spill (T-587,
+   D-528): a cell's content legitimately overflows its fixed 150px box
+   (NFR-022's 24px control floors plus the native select chrome exceed
+   the 130px content width), and a later sibling's box paints — and
+   hit-tests — above that spill (positioned z-auto siblings paint in
+   DOM order). On WebKit the select renders 6px wider, which put the
+   "+" affordance's box center EXACTLY on the next cell's edge
+   (measured 2026-12-07: chromium center x=484, webkit x=490 against
+   the boundary x=490). Lifting the CELL itself would hand the whole
+   spill — up to 68px wide in the custom/extend states — priority over
+   the neighbor's OWN controls (its checkbox); lifting only the
+   content (the z-2 stacking context on .cell-assign covers the whole
+   subtree) puts every cell's interactive content above a previous
+   cell's spill while the neighbor's own content (same z, later in
+   DOM) stays on top of whatever reaches into its zone. The row's
+   isolation (matrix-frame.css) contains the z value; the pinned strip
+   (z-10, above the 2) keeps covering the sliding cells on horizontal
+   scroll. */
+.grid-body .matrix-row .cell-assign {
+  position: relative;
+  z-index: 2;
+}
+
 /* Row drag-and-drop between sections
    (--row-drop lives in base.css with the other decorative tints).
    Selector path re-based onto T-169's grid row element. */

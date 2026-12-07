@@ -112,12 +112,18 @@
    rows: the pinned pair in flow, the project cells absolute in the
    body and margin-placed in the header (their flow position sizes
    the header row — absolute cells contribute no height, the
-   reference's two-line th did). */
+   reference's two-line th did).
+   isolation (T-587, D-528): each row is its own stacking context —
+   the containment guard for the cells' lifted content (matrix-cells.css
+   z-2/z-1): every within-row z value stays inside its row, so
+   cross-row, the header (z-20), the floating layers (z-60) and every
+   later surface keep today's order. */
 .matrix-row {
   position: absolute;
   inset-inline-start: 0;
   display: flex;
   align-items: stretch;
+  isolation: isolate;
 }
 
 /* The body spacer is the absolute rows' containing block — without
@@ -152,7 +158,10 @@
 
 /* First columns: pinned to the left (checkbox + instruction name) —
    sticky within the scroller; every row renders them, so they stay
-   put whatever the column window shows. */
+   put whatever the column window shows. The z-index stays ABOVE the
+   cells' lifted content (matrix-cells.css's .cell-assign z-2 /
+   .cell-icons z-1, T-587/D-528), so horizontal scroll keeps covering
+   the sliding cells. */
 .c-check {
   inset-inline-start: 0;
 }
@@ -170,7 +179,8 @@
 }
 
 /* The header's pinned corners sit above the body's pinned cells
-   (the reference's z-order: thead 20/31/32 over tbody 10) and carry
+   (the reference's z-order: thead 20/31/32 over the body — the body
+   rows compete as whole z-auto units, T-587's isolation) and carry
    the header's own opaque background — the sliding project headers
    must disappear under them, and the sticky cells must cover the
    body cells scrolling beneath (the reference's `thead th`

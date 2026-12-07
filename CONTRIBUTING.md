@@ -98,6 +98,11 @@ pnpm run test                # run frontend unit tests (Vitest)
 pnpm run e2e                 # run browser end-to-end tests (Playwright)
 ```
 
+The e2e run includes a local-only webkit project (the T-587 hit-test pin,
+scoped to `e2e/s5-edit-variants.spec.ts`); it needs the WebKit browser once:
+`pnpm exec playwright install webkit`. CI installs chromium only and runs
+the chromium project (see `playwright.config.ts` and DECISIONS.md D-528).
+
 ### Running Rust tests on Windows
 
 `cargo test --workspace` on Windows currently dies at process start with

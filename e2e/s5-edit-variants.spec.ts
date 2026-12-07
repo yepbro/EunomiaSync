@@ -41,6 +41,15 @@ import {
 // select, the edit/delete icons beside the "+" affordance, the assign
 // checkbox checked and visually enabled while its toggle announces the
 // disarmed arm (the T-357 shape) — all asserted from the cell.
+//
+// This spec doubles as the WebKit hit-test pin (T-587, D-528): the
+// playwright.config.ts webkit project runs it wherever the WebKit
+// browser is installed (local-only until CI installs webkit — a run
+// on a machine WITHOUT the binary FAILS at launch, it does not skip:
+// `pnpm exec playwright install webkit` provides it). The second
+// test's "+"-button click was the interception's exact surface — the
+// cell's overflowing content vs the later sibling's box — and the
+// third test pins the neighbor's checkbox against the spill.
 
 const INSTRUCTION = 'Follow the style guide 2'
 const ORIGINAL_TEXT = 'Follow the style guide.'
@@ -189,4 +198,73 @@ test('S5 main: the per-project custom editor stores its own text and leaves the 
   await expect(syncPreview).not.toContainText('Parser-core only')
   await syncPreview.getByRole('button', { name: 'Close' }).click()
   await expect(syncPreview).toBeHidden()
+})
+
+test('S5 main: the neighbor checkbox stays clickable while a cell is custom or extend', async ({
+  page,
+}) => {
+  // The T-587 regression pin (D-528, review round 1): a cell's content
+  // legitimately overflows its fixed box — in the custom/extend arms the
+  // icon cluster is widest, and the spill zone reaches the NEIGHBORING
+  // cell's own checkbox. The spill-ownership rule (matrix-cells.css's
+  // z-2/z-1 lift) keeps every cell's content above the PREVIOUS cell's
+  // spill while the neighbor's own content (same z, later in DOM) stays
+  // on top in its own zone: the neighbor's checkbox toggles through
+  // both arms, and no editor opens. (The ladder shape the first commit
+  // landed handed the whole spill priority — this pin is red under it,
+  // verified in the round-1 mutation record.)
+  await openSettledShell(page)
+  await assignMain(page, INSTRUCTION, 'parser-core 0', PARSER_CORE)
+  await assignMain(page, INSTRUCTION, 'sync-engine 1', SYNC_ENGINE)
+
+  const cell = cellFor(page, INSTRUCTION, PARSER_CORE)
+  const neighborBox = cellCheckbox(cellFor(page, INSTRUCTION, SYNC_ENGINE))
+
+  // The custom arm: test 2's own proven editor cadence (the asserts
+  // are the flow's settle; a faster cadence trips the editor's
+  // opening race — see the D-528 round-1 record).
+  await cell.locator('button.cell-icon--add').click()
+  const custom = page.locator('dialog[open]').filter({
+    has: page.getByRole('heading', {
+      name: `Custom instruction — ${INSTRUCTION} — parser-core 0`,
+    }),
+  })
+  await expect(custom).toBeVisible()
+  await expect(custom.locator('.ie-variant-list')).toHaveCount(0)
+  const replaceRadio = custom.getByLabel('Fully replaces the library variant')
+  await expect(replaceRadio).toBeChecked()
+  const textField = custom.getByLabel('Variant text (Markdown)')
+  await expect(textField).toHaveValue(`${ORIGINAL_TEXT}\n\nRun the checks before handing over.`)
+  await textField.fill(CUSTOM_TEXT)
+  await custom.getByRole('button', { name: 'Save' }).click()
+  await expect(custom).toBeHidden()
+  await expect(cellCheckbox(cell)).toHaveAccessibleName(
+    `${INSTRUCTION} — parser-core 0: ${STATE.custom}`,
+  )
+
+  // The neighbor's own control: toggles, nothing else opens.
+  await neighborBox.click()
+  await expect(neighborBox).toHaveAccessibleName(`${INSTRUCTION} — sync-engine 1: ${STATE.none}`)
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  await neighborBox.click()
+  await expect(neighborBox).toHaveAccessibleName(`${INSTRUCTION} — sync-engine 1: ${STATE.main}`)
+
+  // The extend arm: the same spill class, the extend-mark chip added.
+  // The stored text cannot be displayed (D-187), so the reopen opens an
+  // empty field; the mode-only switch with an empty field is the save
+  // handler's loud refusal by design (the "type the text, then save"
+  // hint) — the supplement text is typed, then saved.
+  await cell.locator('button.cell-icon--edit').click()
+  await expect(custom).toBeVisible()
+  await custom.getByLabel('Supplements the library variant').check()
+  await custom.getByLabel('Variant text (Markdown)').fill('Appended probe supplement.')
+  await custom.getByRole('button', { name: 'Save' }).click()
+  await expect(custom).toBeHidden()
+  await expect(cell.locator('.extend-mark')).toBeVisible()
+  await expect(cellCheckbox(cell)).toHaveAccessibleName(
+    `${INSTRUCTION} — parser-core 0: ${STATE.extend}`,
+  )
+  await neighborBox.click()
+  await expect(neighborBox).toHaveAccessibleName(`${INSTRUCTION} — sync-engine 1: ${STATE.none}`)
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
 })

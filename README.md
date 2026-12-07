@@ -44,6 +44,9 @@ VITE_IPC_MOCK=1 VITE_IPC_FIXTURES=l pnpm dev   # spec §12.2 set L (500 projects
                                         # 1000 instructions / 100 000 assignments) for scroll work
 pnpm e2e                              # Playwright, mock-backed (playwright.config.ts
                                         # passes the flag to its Vite dev server)
+pnpm exec playwright install webkit   # one-time: the local webkit pin (the
+                                        # playwright.config.ts webkit project) needs the
+                                        # browser; without it that project fails at launch
 ```
 
 - `VITE_IPC_MOCK=1` — every generated command in `src/bindings.ts` is served

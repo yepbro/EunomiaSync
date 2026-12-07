@@ -84651,3 +84651,164 @@ lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test` (114
 files, 3014 tests), `CARGO_BUILD_JOBS=2 cargo bench --no-run -p
 eunomia-load` (all five bench targets), and the round-2-fix mutation
 receipt (M6, the ran-derivation) recorded above.
+
+### D-528 — T-587: the cell's hit-test follows its overflowing content on WebKit; the webkit pin enters the config local-only (2026-12-07)
+
+**The measured mechanism (rule 2 — probed on both engines, 2026-12-07, set S, the
+S5 row "Follow the style guide 2"):** the virtualizer's placement is engine-clean —
+cell 3 renders [340, 490], cell 4 [490, 640] (px, viewport) on chromium AND webkit,
+both 150px wide (`grid-metrics` colX/PROJ_W). The failure is the cell's own
+CONTENT: `.cell-assign` measures 146px on chromium and 152px on webkit against a
+130px content box (150 − 2×10 padding), so it overflows its cell to the right on
+both engines. The composition: 24px checkbox + 6px gap + the select + 6px gap +
+[24 + 4 + 24 + 6 margin] icon cluster — the 24px floors are main.css's NFR-022
+`button/input/select { min-width: 1.5rem }` (an a11y commitment, not shrinkable),
+the select is the engine-dependent member: 52px on chromium, 58px on webkit (the
+native select's chrome is wider). The `.cell-assign` flex item cannot shrink below
+its min-content (`min-width: auto`), so the overflow is structural, not a bug of
+one engine. Playwright clicks the add button's box center: x=484 on chromium —
+inside cell 3; x=490 on webkit — EXACTLY cell 4's left edge. Positioned z-auto
+siblings paint and hit-test in DOM order, so at that pixel `document.elementFromPoint`
+returns `div.c-cell[aria-colindex=4]` (probe stack: the neighbor listed above the
+button's whole subtree), Playwright refuses the click and retries to the 30s
+timeout. The production Linux webview is WebKitGTK — the same engine family — so
+this is a REAL user-facing defect, not a test artifact: on WebKit the "+" glyph's
+right tip is even painted over by the neighbor's opaque background (measured
+glyph [484.75, 495.25] vs the boundary 490); the affordance's center and right
+half were hit-tested to the neighbor — a click at the glyph's visible center
+activates nothing (the button's left 12px, including the glyph's left part,
+stayed clickable — "unreachable" would overstate it).
+
+**Rejected fixes:** (1) make the content fit — impossible without breaking NFR-022
+(shrinking the 24px tap targets) or crushing the native select below legibility
+(its width is engine chrome; forcing 36px would clip "Main"; the mock-up's cell
+look is frozen); (2) `overflow: hidden` on the cell — clipping does not move the
+click point, the center still lands on the neighbor's box; (3) a test-only dodge
+(clicking left of center) — check evasion, the production defect stays; (4)
+`justify-content: safe center` on the cell (halving the spill) — `safe` falls back
+to the current left packing exactly when it overflows, and unsafe centering keeps
+the button center past the boundary once the select reaches its 64px cap
+(W = 174 → center 490 again) — a coincidence, not a fix.
+
+**The fix (minimal, engine-agnostic — no platform fork, rule 3):** the cell's
+interactive CONTENT lifts above the neighboring boxes — `.cell-assign` gets
+`position: relative; z-index: 2` (matrix-cells.css, scoped to the grid's rows),
+with `.matrix-row { isolation: isolate }` (matrix-frame.css) containing the z
+value inside its row; the sticky pinned pair keeps z-10, above the lifted
+content, so horizontal scroll still covers the sliding cells. The z-2 stacking
+context covers the `.cell-assign` subtree (round 2 verified the subtree lift
+needs nothing else — a nested z-1 on `.cell-icons` contributed nothing and was
+withdrawn). Paint order effect: every cell's content paints above the PREVIOUS
+cell's spill, while each neighbor's own content (same z-index, later in DOM
+order) stays on top inside its own zone — the main-state "+" center hit-tests
+to the button on both engines and no cell's spill can hostage the neighbor's
+own controls. An earlier shape this task first landed — a per-cell z LADDER
+(each cell above its later siblings, CELL_Z_BASE − index) — was REVERTED in
+the round-1 review: it handed the whole spill to the spilling cell, and in the
+custom/extend states that spill reaches the neighbor's own checkbox (the
+regression below).
+
+**The spill's per-state ownership (the round-1 P1 correction; the first
+record's "at most ~12px … capped by the select" bound was ARITHMETICALLY WRONG
+and is withdrawn):** the main state's content is 146px on chromium / 152px on
+webkit against the 130px content box; the custom state's cluster (edit + delete
+
+- "+") widens `.cell-assign` to ~186px (reviewer-probed: the add button's box
+  [512, 536] against the neighbor checkbox's [500, 524]) and the extend arm adds
+  the extend-mark chip (~68px spill). The widths are governed by the ICON COUNT in
+  the custom/extend arms, not by the select at all; the select's 64px cap bounds
+  only the main state. In the custom/extend states the cluster's own "+" (the
+  third icon) remains past the neighbor edge — the pre-existing dead zone the
+  layout decision owns (follow-up carded); the lift keeps the neighbor's checkbox
+  alive there, which the first landed shape took away. Recorded residual trade:
+  in the main state the spill zone's hit area (at most ~16px past the cell edge)
+  belongs to the spilling cell's content — that zone is the neighbor's left
+  padding today, dead in the pre-fix world too; no control loses its center.
+
+**Reading 2 (the pin's home — resolved before code, rule 1):** the webkit project
+ENTERS playwright.config.ts, scoped to the S5 interaction spec
+(`testMatch: /s5-edit-variants.spec.ts/`, `devices['Desktop Safari']`), and is
+LOCAL-ONLY for now: the projects array contributes it only off CI
+(`process.env.CI`). Reason: CI's e2e job installs chromium only
+(`playwright install --with-deps chromium`, ci.yml:423) and `.github/**` is the
+parallel task T-237's frozen zone — a committed webkit project without the
+workflow edit would red CI with a missing-executable failure. The chromium
+project and the servers are untouched. The local-run consequence is DOCUMENTED
+(round-1 P2): README and CONTRIBUTING name the one-time
+`pnpm exec playwright install webkit`, and the s5 header states that a machine
+without the binary FAILS at launch (it does not skip). CI cost, honestly
+estimated (recorded for the follow-up): webkit browser install ≈ 90 MB download
+
+- system deps, run cost +3 tests ≈ 1 min on the already-started set-S server
+  (Playwright starts each webServer once per run) → ≈ +2–3 min per e2e job.
+  Follow-ups for the orchestrator: (a) bring the webkit project into CI (a
+  workflow edit — a card in INBOX, this entry is not the tracking unit); (b) the
+  custom/extend state's own "+" dead zone (the layout decision); (c) the
+  per-project editor's opening async window (below).
+
+**Falsifiability (rule 4 — verified by runs, 2026-12-07):**
+M-A "restore the interceptor" — the content lift removed: the webkit S5 file
+exited 1 with BOTH interaction tests red at the interception (the library-edit
+sibling green — its clicks sit far from the boundary), chromium exited 0.
+M-B "the regression the lift replaced" — the round-1 ladder shape re-applied on
+top of the landed fix: the THIRD test (the neighbor checkbox through the
+custom/extend arms) exited 1 on chromium — the exact regression class the pin
+owns — while the main-state test stayed green. M-C "remove the button" — the
+"+" affordance deleted (the first commit's round): webkit exited 1 AND chromium
+exited 1. All mutations reverted byte-identically (backups under the gitignored
+target/t587-mutations/).
+
+**Checks (exit codes; the diff touches .ts/.vue/.css/.md):** `pnpm lint` — 0;
+`pnpm format:check` — 0; `pnpm typecheck` — 0; the vitest full suite — green
+(114 files), modulo the D-511/D-522 ActivityDialog pager flake recorded in
+D-526 (the file passes in isolation at `--testTimeout=20000`; round 2's own
+full run caught it, this task's did not); e2e chromium — 151/151 green (the
+S5 file's third test runs on chromium too); e2e webkit (the pin) — 3/3 green.
+Ports taken per the standing window rule (checked free before every run; no
+process touched).
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-07; APPROVE WITH
+FIXES — 0×P0, 1×P1, 2×P2, 6×P3):** the reviewer re-verified first-hand (checks,
+the D-528 geometry reproduced on both engines, the containment claims, the
+CI-gate listing, the missing-browser failure shape). P1 the ladder took the
+spill's ownership over the neighbor's controls in the custom/extend states
+(live-probed on both engines; the recorded 2px-sliver trade understated it) —
+TAKEN as the shape replacement above; the neighbor pin added. P2-1 the local
+e2e now hard-requires the webkit binary undocumented — TAKEN (README +
+CONTRIBUTING lines, the s5 header wording). P2-2 the ~12px/capped bound wrong —
+TAKEN (withdrawn above, per-state numbers recorded). P3-1 the pin never gates
+CI — NOTED (not check evasion per the reviewer; the CI adoption follow-up
+tracks it). P3-2 the ladder unit test mirrored the constant — MOOT (the ladder
+and its test withdrawn; the replacement source pins use selector-anchored
+literals). P3-3 the `z-index: 1100` source pin unanchored — TAKEN (the
+replacement pins are selector-anchored). P3-4 "unreachable by click"
+overstated — TAKEN (this entry and the commit message say "the center and
+right half"). P3-5 D-528 skips D-527 — TAKEN: D-527 is the parallel T-237
+entry (same day); the sequence gap is the parallel worktree's numbering, not a
+lost or reused number. P3-6 CELL_Z_BASE's positivity invariant — MOOT (the
+constant withdrawn).
+
+**Follow-up (c), recorded honestly:** the per-project editor's opening carries
+an async window in which an immediate programmatic fill+save strands the editor
+open at the stored-cell posture (observed twice with a fast e2e cadence,
+deterministically; the suite's own assert cadence and any human typing are
+slower and unaffected; the root cause was NOT identified — the pinned flow
+avoids it by reusing the suite's proven cadence). Needs its own diagnosis
+before it is called a defect; the follow-up card carries the repro sketch.
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-07; APPROVE WITH FIXES —
+0×P0, 0×P1, 1×P2, 2×P3):** the reviewer re-ran the fast checks, the FULL
+chromium suite (151/151) and both engines' S5 file (6/6), reproduced the
+geometry, and re-proved both mutations LIVE (runtime CSS injection, no repo
+changes): removing the lift re-intercepts webkit's "+" while chromium clicks;
+re-applying the ladder hijacks the neighbor checkbox in the custom state on
+both engines; the landed fix clicks on both. P2 the `.cell-icons` z-1 rule was
+INERT for the cross-cell lift (a nested z inside the `.cell-assign` stacking
+context cannot participate in row-level ordering; the live removal changed
+nothing) while the comment and the source pin claimed it did — TAKEN (the
+rule, its comment clause and the pin assertion withdrawn; the mechanism stated
+as z-2 + isolation). P3-1 the config comment said "the two S5 tests" — TAKEN
+(three). P3-2 the checks paragraph lacked the pager-flake caveat — TAKEN (the
+D-526 echo above). Stated unverified by the reviewer: the button-removal
+mutation (tracked-file mutation, out of a read-only scope — this record's own
+M-C covers it) and the CI-cost numbers (estimates, marked as such).
