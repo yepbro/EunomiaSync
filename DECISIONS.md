@@ -84410,3 +84410,244 @@ overstatement — TAKEN (reworded per the paragraph above). P3-3 the
 pager flake — NOTED (recorded here; a per-file timeout raise for the
 pager tests is a possible follow-up, reported to the orchestrator).
 The flash single-round discipline applies (the second round waived).
+
+### D-527 — T-237: the manual pre-release §12.2 metrics workflow — the five benches, the fps spec, and an honest report artifact on a stated runner class — 2026-12-07
+
+**Problem.** The card asks for a manually dispatched workflow that
+runs the §12.2 measurements on set L and saves a report artifact
+covering all eight rows. Every dependency landed long ago — D-135's
+`benches/eunomia-load` (its own description: "CI runs the crate's
+tests but never the benchmarks"), T-223's
+`e2e/matrix-scroll-perf.spec.ts`, `docs/manual-smoke.md` item 7 — but
+no automation runs them together, and two of the eight rows (startup,
+memory) cannot be measured in a CI runner the spec's way at all (the
+whole-app release-profile verdict is the reference machine's, item 7's
+own split).
+
+**The readings (rule 1, before any edit).**
+
+- **Manual dispatch only.** `workflow_dispatch` with no other
+  triggers: a measurement run happens at the owner's timing (the
+  §15.5 gate, before the tag), never on push or tag — the workflow is
+  a pre-release check, not a build gate.
+- **The evidence split follows the checklist's own** (T-236/D-516):
+  the five budget targets of `cargo bench -p eunomia-load` for the
+  bench rows, `e2e/matrix-scroll-perf.spec.ts` for the matrix row,
+  `docs/manual-smoke.md` item 7 for the startup/memory verdict. The
+  two manual rows appear in the report as
+  unconfirmed-pending-manual-verdict with the item 7 pointer — never
+  fabricated numbers (rule 11; the checklist's "an unmeasured row is
+  unconfirmed, not a pass").
+- **Bench numbers come from criterion's machine-readable output, not
+  console parsing**: `target/criterion/<group>/<function>/new/
+estimates.json`. Verified in the installed criterion 0.8.2 sources:
+  the file is written under `<id>/new/estimates.json`
+  (src/analysis/mod.rs, the `estimates_file` push at ~L175); the id's
+  directory name is `make_filename_safe(group)/
+make_filename_safe(function)` (src/report.rs L133–150); `Estimates`
+  is `{mean, median, median_abs_dev, slope?, std_dev}`, each with
+  `{confidence_interval {lower_bound, upper_bound}, point_estimate,
+standard_error}` (src/estimate.rs L106–113); WallTime values are
+  nanoseconds (`Measurement::to_f64` is `Duration::as_nanos`,
+  src/measurement.rs L256–258); the output directory is
+  `target/criterion` (src/lib.rs L137–160). The five budget ids and
+  three diagnostic ids are known ahead from the crate's bench files,
+  so a missing id is a loud "missing" row, never a silent gap.
+- **The verdict basis is the whole confidence interval** (D-135's
+  landing format, "12.19 ms [12.06, 12.35] — inside the budget"): a
+  bench row is within budget only when the mean's CI upper bound is
+  under the row's budget. On a shared runner a wide CI honestly reads
+  "unconfirmed" — red, not a pass.
+- **The runner is not the reference machine.** §12.2 pins the
+  reference machine at 4 cores / 16 GB RAM / SSD; a GitHub-hosted
+  `ubuntu-latest` runner is the same nominal class but not that
+  machine. Rows measured in CI are marked indicative (runner-class);
+  the report header states the machine facts captured at run time
+  (CPU count, total memory, platform, runner name/image) and the
+  caveat; the §15.5 confirmation stays the reference-machine run
+  (D-135's standing reading, unchanged — this workflow is a
+  pre-release sanity check that catches regressions early, not a
+  replacement for the checklist's verdict).
+- **Gate semantics: red is the attention signal.** The run reddens
+  when a runner-measured row is over budget, the fps spec failed, or
+  evidence is missing (a bench id absent from the criterion data, the
+  fps log line absent, an artifact half absent). It never reddens on
+  the two manual rows — those are the manual verdict's business, not a
+  measurement failure. The report artifact is produced even from a
+  red run (`if: !cancelled()` on the report job): the honest record
+  outranks the color.
+- **The toggle row's p95 note** (the bench's own recorded reading,
+  D-135): criterion reports mean/median with confidence intervals,
+  not p95 — the row is measured as the whole distribution below the
+  budget; the p95 confirmation stays the reference-machine rerun. The
+  report row carries the note.
+- **The scan row's UI half is not covered by automation** (verified:
+  no e2e spec measures scan responsiveness; NFR-015's standing
+  evidence is the S2 manual walk's "window stayed responsive"): the
+  report records the 30 s walk half measured and the "≤ 100 ms UI
+  input response" half as not covered here, with the S2 pointer.
+- **Concurrency: queue, do not cancel.** One group per ref with
+  `cancel-in-progress: false` — the deliberate difference from
+  ci.yml/release.yml, whose cancel-in-progress protects shared
+  mutable state (the release draft); this workflow has none, and a
+  cancelled ~20-minute measurement is pure waste, so a second
+  dispatch waits.
+- **Least privilege, no secrets.** `permissions: contents: read` for
+  the whole workflow (checkout and artifact upload need nothing more —
+  the release.yml precedent, which uploads artifacts under the same
+  workflow-level grant); no secret is read anywhere.
+- **The stale-estimates hazard.** rust-cache can restore a previous
+  run's `target/criterion`, so a bench target that crashed before
+  writing fresh data would read STALE evidence as this run's. The
+  bench step removes `target/criterion` before running, so only this
+  run's outputs exist.
+- **The report artifact carries both halves**: a
+  `performance-report.md` (the human summary — the eight-row table
+  with values, verdicts and evidence pointers) and a
+  `performance-report.json` (the same rows, machine-readable), while
+  the raw bench and e2e console logs ride in the two measurement
+  jobs' evidence artifacts (`perf-benches`, `perf-fps`).
+
+**Solution.** `.github/workflows/perf.yml` (manual dispatch): a
+`benches` job (Rust toolchain, rust-cache, `rm -rf target/criterion`,
+`cargo bench -p eunomia-load`, then the extraction and the evidence
+upload — the last two `if: !cancelled()` so a failed run still
+delivers its partial evidence), an `e2e-fps` job (the ci.yml e2e
+shape, running only `matrix-scroll-perf.spec.ts` with
+`--reporter=list` through `tee`, gating on the real exit status via
+`PIPESTATUS[0]`, then the fps-line extraction and upload), and a
+`report` job (`if: !cancelled()`, needs both) that runs the script
+unit tests, downloads both evidence artifacts, assembles the report
+over the §12.2 row table, gates on the verdicts and uploads the
+`performance-report` artifact.
+
+`.github/scripts/perf/` — `targets.mjs` (the eight-row §12.2 table:
+ids, targets, budgets in ns, bench ids, kinds, notes — pinned against
+the spec's own table by tests), `machine.mjs` (the runner facts),
+`benches.mjs` (the criterion estimates extraction), `e2e-fps.mjs` (the
+spec's `[matrix-scroll-perf]` report line + its exit code), `report.mjs`
+(assembly + gate) — each with a `node --test` battery whose oracles
+are the spec's literals, criterion's verified output shape and the
+spec file's own log-line template (boundary cases: a missing target,
+an unparsable estimates.json, an empty or line-less log, a failed
+spec exit, an absent artifact half, a CI upper bound exactly at and
+just over the budget, a wide CI with the point estimate inside).
+ci.yml's lint job runs the three suites (the T-234
+release-scripts precedent), and the report job re-runs them before
+assembling (a dispatch whose scripts are broken reddens instead of
+reporting garbage). `docs/release-checklist.md`'s §12.2 box gains the
+workflow pointer: the dispatch is indicative runner-class evidence,
+not the box's reference-machine confirmation.
+
+**Checks (all exit 0 unless stated).** `pnpm lint:workflows` over the
+new perf.yml and the ci.yml edit — actionlint caught one real API
+mismatch before it could reach a dispatch: `if-no-files-found` is an
+upload-artifact input, not a download one (v7's input list per the
+actionlint action data); the fixed download step uses `pattern` +
+`merge-multiple` over facts verified from the download-artifact v7
+sources (src/download-artifact.ts): a pattern matching nothing
+succeeds having downloaded nothing (the empty artifact list skips
+the download loop), and without `merge-multiple` a single matching
+artifact extracts to the path ROOT rather than a per-artifact
+directory — the flat merge keeps the report's input paths identical
+whether one half or both uploaded. `node --test` over the three
+suites (the exact ci.yml spelling): 38 tests green. The mutation
+battery (each mutation reverted, green restored after): the budget
+comparison `<=`→`<`, a moved ms unit threshold, the criterion
+`new`→`base` estimates directory, the fps regex's rate group dropped,
+and the gate ignoring a failed spec — every one reddened its suite.
+`pnpm lint` (its one catch: the ANSI strip regex's literal `\x1b` is
+a no-control-regex violation — the pattern is now built from
+`String.fromCharCode(27)`), `pnpm format:check`, `pnpm typecheck`,
+`pnpm test` (114 files, 3014 tests). `CARGO_BUILD_JOBS=2 cargo bench
+--no-run -p eunomia-load`: the bench profile builds in 4m 01s and
+produces all five bench-target executables (plus the lib's). The e2e
+suite was NOT run: the diff touches no e2e/src/playwright-config
+file, and the workflow invokes the existing spec unchanged — the
+first dispatch is its real proof (the header's verified/not-exercised
+split).
+
+Follow-ups out of this task's zone, reported to the orchestrator: the
+`benches/eunomia-load` crate description still says CI "never" runs
+the benchmarks — true for ci.yml (which the sentence's own citations
+name), but a manual dispatch now does run them in GitHub Actions; the
+crate's files sit outside this task's zone, so the wording tweak
+("the automatic CI") is left to the board.
+
+**Review addendum (D-527, same task; report
+`/tmp/opencode/review-t-237/r1-report.md`, deepseek-v4.1-flash —
+VERDICT: APPROVE WITH FIXES, 0×P0, 0×P1, 1×P2, 9×P3).** The fixes
+taken into the amended commit:
+
+- P2: the e2e step's shell chain was unreachable on a failed spec —
+  GitHub's implicit run shell is `bash -e` (errexit), and the step's
+  own `set -o pipefail` made the failing playwright pipeline abort
+  the script AT the pipeline, before `PIPESTATUS[0]` and the
+  extraction ever ran (reproduced mechanically: `bash -e -c 'set
+-uo pipefail; (exit 3) | tee …; echo after'` prints nothing). A
+  failed spec would have left the report's row "unmeasured" instead
+  of "failed" with its logged rate. Fixed with `set +e` before
+  `set -uo pipefail` (the capture then works; verified the same way).
+- P3: the non-finite halves of the guards gained their missing tests
+  (a 1e999 point estimate — JSON.parse yields Infinity — and a string
+  fps sample), plus an unwritable `--out` CLI arm; the machineFacts
+  test's `platform === 'linux'` became portable (the contract is a
+  non-empty string, not an OS); `describeMachine` gained direct
+  pinned tests (16 GiB → 16.0 GB, sub-10 GiB two-digit form, the
+  optional runner parenthetical); the report's closing paragraph is
+  now DERIVED from the halves that actually reported (an absent half
+  is never claimed to have run — "This dispatch produced NO
+  measurement evidence"); the checklist's D-135 citation says "the
+  automated CI never runs them" (no self-contradiction in one
+  bullet); the verdict wording says "at or under the target" (the
+  boundary is inside, per the pinned test); `parseFpsLog` gained a
+  multi-megabyte line-and-noise test (rule 6); and the two
+  part-covered rows (toggle, scan) carry a † marker in the table with
+  a legend line pointing at the Notes, so a skimming reader cannot
+  read them as fully confirmed.
+
+**Checks after the round-1 fixes (all exit 0).** `pnpm lint:workflows`
+(its one new catch during the fix round: ESLint's no-loss-of-precision
+rejects a 1e999 JS literal — the Infinity fixture is now the raw JSON
+text a drifted criterion output would be), the three `node --test`
+suites (40 tests), `pnpm lint`, `pnpm format:check`, `pnpm typecheck`,
+`pnpm test` (114 files, 3014 tests — one run held a single failed
+test with two subsequent fully green runs of the same suite; the diff
+reaches no frontend file, so it is recorded as a flake, the D-526
+pager-flake precedent), and `CARGO_BUILD_JOBS=2 cargo bench --no-run
+-p eunomia-load` (all five bench targets again).
+
+**Review addendum, round 2 (D-527, same task; report
+`/tmp/opencode/review-t-237/r2-report.md`, hy4-flash — VERDICT:
+APPROVE WITH FIXES, 0×P0, 0×P1, 1×P2, 4×P3).** The fixes taken into
+the amended commit:
+
+- P2: "never claim a run that did not happen" had a hole the round-1
+  fix left — both statements ("the measurements ran", "the benches
+  ran") were derived from the presence of the machine facts, which
+  both producers ALWAYS write, so a benches run that died before any
+  target measured (file present, every entry 'missing') still
+  produced a header and closing claiming the benches ran. Fixed by
+  deriving `report.ran` from measured evidence itself (any bench
+  entry 'measured'; the fps spec's report line printed), rendering
+  the header's runner sentence and the closing from that, and
+  pinning the present-but-nothing-measured combination (plus a
+  spec-ran-and-failed case: a failed spec still ran). The fix is
+  mutation-verified: reverting the derivation to file presence
+  reddens the new battery.
+- P3s, all taken: the fps-only mirror of the closing-derivation
+  test; `validateHalves` now checks the machine-facts shape both
+  producers always write (a half without them dies as InputError
+  exit 2, not as a raw TypeError outside the documented posture) with
+  a CLI pin; the unwritable-output CLI arms added for the e2e-fps and
+  report CLIs (symmetric with the benches one); and the over-budget
+  cell now states the bound AND the target ("CI upper bound 26.0 ms
+  exceeds the 20.0 ms target") instead of the ambiguous "26.0 ms
+  over the target".
+
+**Checks after the round-2 fixes (all exit 0).** `pnpm
+lint:workflows`, the three `node --test` suites (44 tests), `pnpm
+lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test` (114
+files, 3014 tests), `CARGO_BUILD_JOBS=2 cargo bench --no-run -p
+eunomia-load` (all five bench targets), and the round-2-fix mutation
+receipt (M6, the ran-derivation) recorded above.

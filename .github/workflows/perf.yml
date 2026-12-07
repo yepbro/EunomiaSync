@@ -1,0 +1,241 @@
+name: Pre-release performance metrics
+
+# The manual §12.2 pre-release measurement (T-237, D-527, spec §12.2/
+# §15.5): a workflow_dispatch-only run of the section's measurements
+# on data set L — the five `cargo bench -p eunomia-load` targets of
+# D-135's crate plus the `matrix-scroll-perf` e2e spec of T-223 — and
+# one report artifact covering all eight rows.
+#
+# The dispatch is the owner's pre-release timing (docs/
+# release-checklist.md's §12.2 box, "Before the tag"); there is no
+# push or tag trigger on purpose — a measurement run is not a build
+# gate.
+#
+# THE HONESTY SHAPE (rule 11, the card's proof boundary):
+# - The GitHub runner is NOT the §12.2 reference machine (4 cores,
+#   16 GB RAM, SSD): the report states the runner's machine facts and
+#   marks every runner-measured row as indicative (runner-class)
+#   evidence. The §15.5 gate's confirmation stays the reference-machine
+#   run (D-135's standing reading); this workflow catches regressions
+#   early, it does not replace the checklist's verdict.
+# - The two manual rows (startup ≤ 2 s, memory ≤ 400 MB) CANNOT be
+#   measured in a runner the spec's way — the whole-app
+#   release-profile verdict is the reference machine's manual run
+#   (docs/manual-smoke.md item 7). The report states them as
+#   unconfirmed-pending-manual-verdict with that pointer, never
+#   fabricated numbers.
+# - Red is the attention signal: the run reddens when a measured row
+#   is over budget (the mean's CI upper bound above the target,
+#   D-135's landing format), the fps spec failed, or evidence is
+#   missing. The report artifact is still produced (the report job
+#   runs `if: !cancelled()`): the honest record outranks the color.
+#
+# What is verified locally (before this file landed) and what is not
+# — the same split release.yml records:
+#   - verified locally: the workflow passes actionlint
+#     (lint:workflows), and the .github/scripts/perf/*.mjs scripts —
+#     the criterion estimates extraction, the fps log-line parsing,
+#     the §12.2 row table and the report assembly/gate — carry unit
+#     tests that run in CI's lint job (node --test) and again in this
+#     workflow's report job before assembly; `cargo bench --no-run -p
+#     eunomia-load` compiles the bench targets locally;
+#   - NOT exercised locally (no full bench run and no browser run
+#     here): the real five-target criterion measurement and its
+#     estimates.json output on a runner, the full L-world e2e pass in
+#     the browser, and the artifact round-trip. Those are proven by
+#     the FIRST MANUAL DISPATCH in CI — the owner's action item from
+#     this task; the numbers it reports are the record that decides
+#     whether the pipeline needs a follow-up.
+#
+# No secrets: everything below reads the repository and writes
+# workflow artifacts only.
+on:
+  workflow_dispatch:
+
+concurrency:
+  # One measurement run per ref at a time, QUEUED not cancelled — the
+  # deliberate difference from ci.yml/release.yml, whose
+  # cancel-in-progress protects shared mutable state (the release
+  # draft). This workflow has no shared state, and a cancelled
+  # ~20-minute measurement is pure waste; a second dispatch waits for
+  # the first to finish.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# Least privilege: checkout and artifact upload need nothing beyond
+# contents: read (the release.yml precedent uploads its build
+# artifacts under the same workflow-level grant).
+permissions:
+  contents: read
+
+jobs:
+  benches:
+    name: benches (cargo bench, set L)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+      # Node runs the extraction script; the pinned major matches the
+      # repo's other jobs (no pnpm here — the scripts have no
+      # dependencies).
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Run the eunomia-load benchmarks
+        # The plain full run: every bench target sets its own sample
+        # size / warm-up / measurement time programmatically (the
+        # crate's own "the programmatic settings override criterion's
+        # CLI flags" posture), so no per-target flags. The bench graph
+        # (eunomia-core/-fs/-store + rusqlite + criterion) needs no
+        # Tauri system dependencies. target/criterion is REMOVED
+        # first: rust-cache can restore a previous run's criterion
+        # data, and a target that crashed before writing fresh
+        # estimates would otherwise read STALE evidence as this run's
+        # (D-527's stale-estimates hazard).
+        run: |
+          set -euo pipefail
+          rm -rf target/criterion
+          cargo bench -p eunomia-load 2>&1 | tee bench-console.log
+      - name: Extract the criterion estimates
+        # Runs even after a failed bench run: whatever estimates did
+        # land is honest partial evidence (the report's gate judges
+        # the missing rows). The extractor itself never fails on
+        # missing data — missing is data.
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/perf/benches.mjs --criterion-dir target/criterion --out benches-results.json
+      - name: Upload the bench evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-benches
+          path: |
+            benches-results.json
+            bench-console.log
+          if-no-files-found: error
+
+  e2e-fps:
+    name: matrix scroll fps (e2e, set L)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run the matrix scroll-performance spec
+        # Only the §12.2 matrix row's spec (T-223), over the same
+        # playwright.config.ts the CI e2e job uses: workers pinned to
+        # 1 by the config itself (the measurement's no-contention
+        # rule), the set-L world served on port 1422. The spec's own
+        # asserts ARE the row's gate (>= 50 fps, <= 3000 matrix DOM
+        # nodes). The step gates on the REAL exit status —
+        # PIPESTATUS[0], not tee's — then extracts the fps evidence
+        # and re-exits with the spec's status so a failed gate
+        # reddens the job while the evidence still lands. `set +e`
+        # FIRST: GitHub's implicit run shell is `bash -e` (errexit),
+        # and with pipefail on, the failing playwright pipeline would
+        # abort the script AT the pipeline — before the PIPESTATUS
+        # capture and the extraction ever run, leaving the report's
+        # row "unmeasured" instead of "failed" with its logged rate
+        # (the round-1 review's P2).
+        run: |
+          set +e
+          set -uo pipefail
+          pnpm exec playwright test e2e/matrix-scroll-perf.spec.ts --reporter=list 2>&1 | tee e2e-console.log
+          status="${PIPESTATUS[0]}"
+          if ! node .github/scripts/perf/e2e-fps.mjs e2e-console.log --exit "$status" --out fps-results.json; then
+            echo "perf: the fps evidence extraction failed - the run's evidence is not trustworthy" >&2
+            exit 2
+          fi
+          exit "$status"
+      - name: Upload the fps evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-fps
+          path: |
+            fps-results.json
+            e2e-console.log
+          if-no-files-found: error
+
+  report:
+    name: report (the §12.2 artifact)
+    needs: [benches, e2e-fps]
+    # Runs even when a measurement job failed: the report of a red run
+    # is exactly the honest record the artifact exists for (rows
+    # unmeasured or over budget, stated as such — never silently
+    # dropped). The overall run stays red through the failed
+    # measurement job and, redundantly, the gate step below.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Script unit tests (self-check before assembly)
+        # A dispatch whose report scripts are broken must redden here
+        # instead of assembling a garbage report. The same suites run
+        # in CI's lint job on every push; this is the dispatch-side
+        # re-check.
+        run: >-
+          node --test .github/scripts/perf/benches.test.mjs
+          .github/scripts/perf/e2e-fps.test.mjs
+          .github/scripts/perf/report.test.mjs
+      - name: Download the measurement evidence
+        # Both halves land flat in one directory (merge-multiple, the
+        # release.yml precedent): the four file names do not collide,
+        # and the flat layout is identical whether one half or both
+        # uploaded — a half whose measurement job died before
+        # uploading is simply absent, and a pattern that matches
+        # nothing succeeds having downloaded nothing (verified from
+        # the download-artifact v7 sources: an empty artifact list
+        # skips the download loop and finishes successfully, and
+        # without merge-multiple a single match would extract to the
+        # path root rather than a per-artifact directory). The report
+        # marks an absent half's rows unmeasured and the gate reddens.
+        uses: actions/download-artifact@v7
+        with:
+          pattern: perf-*
+          merge-multiple: true
+          path: evidence
+      - name: Assemble the report and gate on the verdicts
+        # Writes performance-report.md + .json, then (with --gate)
+        # exits 1 when any runner-measured row is over budget, the
+        # spec failed, or evidence is missing. The manual rows never
+        # gate. The run stamp comes from the dispatch environment.
+        run: |
+          set -euo pipefail
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          node .github/scripts/perf/report.mjs \
+            --benches evidence/benches-results.json \
+            --fps evidence/fps-results.json \
+            --out-dir report \
+            --gate \
+            --run-url "$run_url" \
+            --ref "${GITHUB_REF_NAME}" \
+            --run-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      - name: Upload the report artifact
+        # Also after a failed gate: the deliverable is the report, and
+        # a red gate's report is the one the owner needs to read.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-report
+          path: report
+          if-no-files-found: error

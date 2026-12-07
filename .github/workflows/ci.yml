@@ -108,6 +108,17 @@ jobs:
           node --test .github/scripts/release/version.test.mjs
           .github/scripts/release/notes.test.mjs
           .github/scripts/release/manifest.test.mjs
+      # The pre-release performance workflow's scripts (T-237, D-527):
+      # the criterion estimates extraction, the fps log-line parsing,
+      # the §12.2 row table and the report assembly/gate — the same
+      # node --test family; the perf workflow itself is linted by the
+      # actionlint step above, and its report job re-runs these suites
+      # before assembling a dispatch's report.
+      - name: Performance scripts — unit tests
+        run: >-
+          node --test .github/scripts/perf/benches.test.mjs
+          .github/scripts/perf/e2e-fps.test.mjs
+          .github/scripts/perf/report.test.mjs
 
   test-matrix:
     name: test-matrix (${{ matrix.os }})

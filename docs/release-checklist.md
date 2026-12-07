@@ -54,11 +54,18 @@ non-prerelease release (CONTRIBUTING.md, "Making a release").
       fps with ≤ 3000 DOM nodes, 100-project sync ≤ 10 s, 100k-folder scan
       ≤ 30 s with UI response ≤ 100 ms, and memory (RSS) ≤ 400 MB.
       Evidence: `cargo bench -p eunomia-load` for the five bench targets
-      (toggle, build, dirty, sync, scan — D-135 records that CI never runs
-      them), `e2e/matrix-scroll-perf.spec.ts` for the matrix row (D-487's
+      (toggle, build, dirty, sync, scan — D-135 records that the
+      automated CI never runs them), `e2e/matrix-scroll-perf.spec.ts` for
+      the matrix row (D-487's
       concentration caveat stays on record), and `docs/manual-smoke.md`
       item 7 for the whole-app startup/memory verdict. Record each number;
-      an unmeasured row is unconfirmed, not a pass.
+      an unmeasured row is unconfirmed, not a pass. The `perf` workflow's
+      manual dispatch (T-237/D-527) runs the same bench targets and the
+      scroll spec on a GitHub runner and saves the report artifact —
+      indicative runner-class evidence that catches regressions before
+      this gate, not its confirmation: the runner is not the reference
+      machine, and that report leaves the two manual rows
+      unconfirmed-pending-manual-verdict by design.
 - [ ] **No known data-loss or partial-write defect is open** (§15.5).
       Expected: the open-defect list checked on the release date, with no
       defect in either class; record the date of that check.
