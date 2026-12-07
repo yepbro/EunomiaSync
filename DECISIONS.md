@@ -83067,3 +83067,160 @@ run for a Markdown-only diff (owner ruling 2026-11-22); one review round
 on the first available model, findings amended into the single task
 commit. The known staleness of `release.yml`'s "pending T-236" header
 comment is left as a follow-up (non-Markdown file, md-only discipline).
+
+### D-517 — T-224: the e2e S1/S2 suites land over three recorded seams — the pick stands in at the facade, the mock's no-filesystem arms are synthesized at the same seam, the scan entry rides the DEV showcase — and the fps gate pins the suite to one worker — 2026-12-06
+
+Task: the frontend e2e scenarios S1 (adding a project by hand) and S2
+(scan, with cancel/rescan/exclusions) of §8, the §15.1 E2E row and
+§15.4's DoD 1–2, on the D-007 mocked-IPC posture (Playwright against
+the Vite dev server). New files: `e2e/s1-add-project.spec.ts` (7
+tests), `e2e/s2-scan.spec.ts` (4 tests), the shared seam
+`e2e/project-flow-seam.ts`.
+
+**The three seams (all applying already-recorded readings, no new
+mock behavior):**
+
+1. **The pick is a seam, not a mock answer.** The native folder dialog
+   cannot run in a browser, so every scenario needing a deterministic
+   folder replaces `ipc.commands.dialogPickFolder` after the page has
+   loaded, via a dynamic import of the same `/src/ipc/index.ts` module
+   instance the app loaded (Vite's dev registry serves one instance per
+   URL, so the patch mutates the exact object the flows call through).
+   This is the e2e twin of the recorded reading on the AddProject
+   showcase ("the duplicate arm … the spec pins it by stubbing the
+   pick") — at the page level instead of the Vitest level. The stubs
+   are installed AFTER the first navigation: before it the document is
+   `about:blank` and the module URL does not resolve.
+2. **The mock's no-filesystem arms are synthesized at the same seam.**
+   `repo_root_offered`, the `E_NOT_A_REPO` rejection and the §6.9
+   write-access probe need a filesystem the mock does not model (its
+   documented limits; `toAddedProject` answers `null`, "writable",
+   unconditionally). The specs synthesize exactly those answers with
+   the real wire shapes, and let the CONFIRMED retry fall through to
+   the real mock command so the add, the refresh and the settings tail
+   stay real behavior. The duplicate and archived arms need no
+   synthesis: the pick is aimed at real fixture paths and the mock's
+   own path-key classification runs.
+3. **The scan entry rides the DEV showcase (`#screen=projects-scan`).**
+   The shell's only "Scan folder" control is the UI-012 empty state,
+   gated on a zero-column world no fixture profile serves; the
+   showcase's button plays that entry with the same `useScanFlow`
+   composable, the same window and the same region contract (its own
+   recorded posture). The showcase page IS the shell (one Pinia), so
+   the S2 success criterion — the matrix column, no duplicates — is
+   asserted on the shell's own toolbar filter and grid columns.
+
+**The mock walk's timing shape, and what it makes untestable:** the six
+walk steps are microtask work — a scan settles inside the click's one
+task, before the browser can dispatch another input event — so the
+Cancel button cannot land mid-scan, and the live counters never paint
+intermediate values. The cancellation is driven through the app's own
+event seam (the first `scan://progress` tick latches `scan_cancel` —
+the mock walk's documented cancel seam) and the counters are recorded
+with a pre-installed MutationObserver, the smoke spec's recorded idiom;
+the app-side half of the cancellation — the dialog's close watcher that
+SENDS `scan_cancel` — is bypassed by that seam and stays the unit
+suite's (useScanFlow.spec.ts). The walker-reason vocabulary beyond the
+mock's one stand-in row (`noAccess` with the OS code, submodule,
+non-UTF-8) stays mock-unreachable and remains the unit suite's: the
+`noAccess`/`submodule` row rendering is pinned in ScanDialog.spec.ts,
+the `not_utf8 → nonUtf8` mapping in scan-mappers.spec.ts (the
+non-UTF-8 fix hint exists only as catalog copy). Two further boundary
+facts are unobservable at this level and stay the unit suite's: the
+mock always offers exactly one synthetic New row, so committing a
+checked SUBSET of several offers ("Add selected" sends exactly the
+checked rows, unchecked stay uncommitted) cannot be exercised — only
+the 0 and 1 extremes; and the action row's announced commit disable
+(the `aria-disabled` rest while the commit is in flight) cannot be
+observed because the mock `scan_commit` settles in microtasks — the
+structural empty-selection disable IS pinned (the S2 rescan test).
+
+**Mutation verification (rule 4, eleven mutants, one behavior each):**
+M1 the add flow's settings tail removed (3 S1 tests red), M2 the
+duplicate notice never shown, M3 the restore offer never shown, M4 the
+root offer never shown, M5 the write warning never set, M6 the rejection
+marks nothing, M7 the commit's columns refresh removed, M8 the
+cancelled arm leaves the window standing, M9 the `excluded` repository
+class mapped to the wrong reason, M10 the completed pass stops
+re-checking the New rows (2 S2 tests red — the checked-by-default pin
+serves both the first fold and a rescan), M11 the walk never emits
+progress. Each mutant reddens the test(s) asserting the broken
+behavior; the mutants were restored — `git diff` clean on `src/**`.
+
+**The one config change — `workers: 1` in playwright.config.ts, with
+the measured evidence:** the scroll-performance gate
+(`matrix-scroll-perf.spec.ts`) certifies a rAF-driven ≥ 50 fps budget.
+Reproduced on a quiet machine (port 1420 free, no foreign run): the
+baseline suite (8 specs) holds 60.3 fps green; the suite with the
+eleven new S1/S2 tests runs Playwright's default parallel workers
+beside it and drops the same gate to 42.2–43.4 fps — red; the gate in
+isolation holds 60.4 fps. The fps number is only a fact on a quiet
+machine, so the suite runs strictly sequentially; the total stays in
+the same tens of seconds (32.9 s measured with the eleventh test) and
+every future CPU-sensitive gate inherits the determinism. This is
+distinct from D-487's concentration caveat (a fixture-data-
+distribution record, not a scheduler one).
+
+**Checks.** `pnpm lint`, `pnpm format:check`, `pnpm typecheck` exit 0;
+`pnpm test` 2955 passed; `pnpm e2e` 19 passed (8 baseline + 11 new).
+Docs: §15.1's E2E row is the truth this lands — no documentation text
+changed; no doc enumerates the e2e spec files.
+
+**Review addendum (D-517, round 1 on
+`opencode-go/deepseek-v4.1-flash` — VERDICT: APPROVE WITH FIXES,
+0×P0, 0×P1, 2×P2, 6×P3+1; report
+`/tmp/opencode/review-t-224/r1-report.md`).** The fixes taken into the
+amended commit:
+
+- P2-1: S1's "no read rights" is covered on BOTH surfaces now — the
+  new pick-time refusal test (`E_PROJECT_UNAVAILABLE` with the OS
+  facts, synthesized at the seam; commands.rs's "a probe the OS refused"
+  reading, D-090) and the kept §6.9 write-warning test as the
+  write-side surface; both comments name the split.
+- P2-2: the root-offer test asserts the interpolated
+  `at "{root}"` clause instead of a prefix-implied substring.
+- P3-1: the progress comment now says "recorded, not painted" (the
+  walk settles inside one task; the observer reads DOM between steps).
+- P3-2: the mutation record's "exactly its own test" clause is
+  corrected: M1 reddens 3 tests, M10 reddens 2 (the checked-by-default
+  pin serves both the first fold and a rescan); the remaining nine
+  mutants were each verified against their primary test (M11's run
+  scoped to the progress test — its window-stays-open consequence for
+  the cancel test follows from the same fold and was not separately
+  run).
+- P3-3: recorded — the seam-driven cancel exercises the cancelled
+  ANSWER arm; the app-side close watcher that SENDS `scan_cancel`
+  (useScanFlow.ts's close watcher) is bypassed by the seam and stays
+  the unit suite's (useScanFlow.spec.ts).
+- P3-4: the root-offer stub now throws on any flag but `null`/`true`
+  — a mutant re-sending `false` fails the suite instead of passing.
+- P3-5: the S2 window locator renamed off the `window` global.
+- P3-6: the limits list gains two entries — the mock's single
+  synthetic New row makes the subset-commit unobservable at e2e, and
+  the announced commit disable is unobservable (the commit settles in
+  microtasks); both stay the unit suite's.
+- P3-7: the not-a-repo stub echoes the RECEIVED path (the Where pin is
+  the app's fact, not the staged literal); the vacuous
+  `.add-flow-region` assertion dropped from the cancel test (the
+  showcase's region is `.showcase-region`, asserted beside).
+- The seam header records the locally-reused-server HMR caveat (a
+  hot-updated facade module serves under `?t=`, patching a stale
+  instance — re-start the server).
+
+**Review addendum (D-517, round 2 on `opencode-go/hy4-flash` —
+VERDICT: APPROVE WITH FIXES, 0×P0, 0×P1, 2×P2, 2×P3; report
+`/tmp/opencode/review-t-224/r2-report.md`).** The fixes taken into the
+amended commit:
+
+- P2-1: the two P3-6 limits claimed in round 1 (the single synthetic
+  New row making the subset-commit unobservable; the announced commit
+  disable unobservable) are now actually IN the limits paragraph above
+  (round 1 had recorded them only in its own addendum text).
+- P2-2: the stale counts corrected in place — 7 S1 tests, eleven new
+  tests total, `pnpm e2e` 19 passed (8 baseline + 11 new).
+- P3-1: the OS-facts pin now asserts BOTH supplied facts (the OS code
+  and the PermissionDenied kind).
+- P3-2: the walker-reason unit record names its precise split —
+  noAccess/submodule rendering in ScanDialog.spec.ts, the non-UTF-8
+  mapping in scan-mappers.spec.ts (the non-UTF-8 hint is catalog copy
+  only).

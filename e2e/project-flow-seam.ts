@@ -1,0 +1,240 @@
+/**
+ * The page-side seam helpers for the S1/S2 project-flow specs (T-224).
+ *
+ * The native folder dialog cannot run in a browser, so every scenario
+ * that needs a DETERMINISTIC pick stands the picker in at the facade
+ * seam: `ipc.commands.dialogPickFolder` is replaced after the page has
+ * loaded, through a dynamic import of the same `/src/ipc/index.ts`
+ * module instance the running app loaded (same dev-server URL, same
+ * module registry entry — the object the flows read at call time is
+ * the one this patch mutates). The assumption holds for the suite's
+ * shape (a fresh dev server per run, CI included); a LOCALLY REUSED
+ * dev server that hot-updated the facade module would serve it under
+ * a `?t=`-suffixed URL and the plain import would patch a stale
+ * instance — re-start the server rather than reason around it. The same seam synthesizes the arms the
+ * mock backend cannot answer for its documented no-filesystem limits —
+ * `repo_root_offered`, the `E_NOT_A_REPO` rejection and the §6.9
+ * write-access probe all need a real filesystem (`src/ipc/mock/
+ * commands.ts`'s own header records the limits, and the AddProject
+ * showcase's comment records the reading: "the filesystem arms … are
+ * the spec tests', synthesized at the facade seam"). Everything else
+ * in the specs is real: the mock's own `project_add_manual`,
+ * `scan_start`/`scan_cancel`/`scan_commit`, the stores, the windows.
+ *
+ * The scan specs drive the flow through the DEV showcase screen
+ * (`#screen=projects-scan`): the shell's ONLY "Scan folder" entry is
+ * the UI-012 empty state, which renders only when the served world has
+ * no active projects — unreachable over set S — and the showcase's
+ * button is its recorded stand-in ("the click plays the empty state's
+ * 'Scan folder'", src/dev/showcases/ScanShowcase.vue and dev.json). The
+ * showcase runs the SAME `useScanFlow` composable, the same ScanDialog
+ * window and the same region contract as App.vue, and its commit tail
+ * refreshes the shell's own projects store (one app, one Pinia), so
+ * the S2 success criterion — the matrix column, no duplicates — is
+ * asserted on the shell itself.
+ */
+import type { Page } from '@playwright/test'
+
+/**
+ * The facade's dev-server URL. A variable, not an import specifier:
+ * the URL form is what the browser resolves against the served origin,
+ * and the dynamic import then returns the ALREADY-LOADED module
+ * instance (Vite serves one registry entry per URL), so the stubs
+ * below patch the exact object the app's flows call through.
+ */
+const FACADE_URL = '/src/ipc/index.ts'
+
+/** The page-side shape of the facade the helpers rely on. */
+type FacadeOnPage = {
+  ipc: {
+    commands: Record<string, unknown>
+    events: Record<string, { on: (listener: (payload: unknown) => void) => () => void }>
+  }
+}
+
+/**
+ * Stands the native folder picker in: the next (and every) "pick" the
+ * flows make answers `pickedPath`. The mock's own deterministic pick
+ * (`/home/dev/repos/picked-project-<store size>`) stays untouched when
+ * a spec needs no specific folder (the S1 main test).
+ */
+export async function stubPickedFolder(page: Page, pickedPath: string): Promise<void> {
+  await page.evaluate(
+    ({ url, path }) =>
+      import(url).then((mod) => {
+        const { ipc } = mod as FacadeOnPage
+        ipc.commands.dialogPickFolder = async () => path
+      }),
+    { url: FACADE_URL, path: pickedPath },
+  )
+}
+
+/**
+ * Synthesizes the PRJ-003 repository-root offer on EVERY
+ * `accept_repo_root`-less add attempt: the answer reports the picked
+ * folder's parent as the repository root, exactly the wire shape the
+ * real backend answers for a folder inside a repo but not at its root.
+ * The confirmed retry (any flagged call) falls through to the REAL
+ * mock command, so the confirmed arm's add runs the actual duplicate
+ * check and registers the row the columns refresh will serve.
+ */
+export async function stubAddManualRootOffer(page: Page): Promise<void> {
+  await page.evaluate(
+    async ({ url }) => {
+      const mod = (await import(url)) as FacadeOnPage
+      const { ipc } = mod
+      const real = ipc.commands.projectAddManual as (
+        path: string,
+        acceptRepoRoot: boolean | null,
+      ) => Promise<unknown>
+      ipc.commands.projectAddManual = (path: string, acceptRepoRoot: boolean | null) => {
+        // The D-100 flag vocabulary is two members: the unflagged
+        // attempt offers, the CONFIRMED retry carries `true` and falls
+        // through to the real command. Any other flag (`false`) is a
+        // contract breach this suite refuses to answer — a mutant
+        // re-sending `false` fails here instead of passing green.
+        if (acceptRepoRoot === null) {
+          const root = path.replace(/\/[^/]+$/, '') || '/'
+          return Promise.resolve({
+            outcome: 'repo_root_offered',
+            project: null,
+            offered_root: root,
+            existing: null,
+          })
+        }
+        if (acceptRepoRoot === true) return real(path, acceptRepoRoot)
+        throw new Error(`unexpected accept_repo_root flag: ${String(acceptRepoRoot)}`)
+      }
+    },
+    { url: FACADE_URL },
+  )
+}
+
+/**
+ * Synthesizes the `.git` check's outright failure: the add command
+ * rejects with the §7.10 envelope the real backend answers for a
+ * folder that is not inside a Git repository (`E_NOT_A_REPO`, the
+ * catalog key `errors.not_a_repo`), echoing the path the command
+ * RECEIVED in `params` — the bounded Where fact the region alert
+ * renders, so the assertion pins the received path, not a staged
+ * literal.
+ */
+export async function stubAddManualNotARepo(page: Page): Promise<void> {
+  await page.evaluate(
+    async ({ url }) => {
+      const mod = (await import(url)) as FacadeOnPage
+      const { ipc } = mod
+      ipc.commands.projectAddManual = (path: string) =>
+        Promise.reject({
+          code: 'E_NOT_A_REPO',
+          message_key: 'errors.not_a_repo',
+          params: { path },
+          details: null,
+        })
+    },
+    { url: FACADE_URL },
+  )
+}
+
+/**
+ * Synthesizes the pick-time read refusal ("no read rights" on the add
+ * path): the real command refuses an unreadable picked folder with
+ * `E_PROJECT_UNAVAILABLE` carrying the OS facts (commands.rs — "a
+ * probe the OS refused is E_PROJECT_UNAVAILABLE with the OS facts";
+ * D-090's "could not check" is not "not a repo"), BEFORE anything is
+ * added. This is a distinct surface from the §6.9 write-access
+ * warning (that one adds the project and warns about the future
+ * target file — see stubAddManualWriteWarning).
+ */
+export async function stubPickUnreadable(page: Page): Promise<void> {
+  await page.evaluate(
+    async ({ url }) => {
+      const mod = (await import(url)) as FacadeOnPage
+      const { ipc } = mod
+      ipc.commands.projectAddManual = (path: string) =>
+        Promise.reject({
+          code: 'E_PROJECT_UNAVAILABLE',
+          message_key: 'errors.project_unavailable',
+          params: { path },
+          details: { os_code: 13, os_kind: 'PermissionDenied' },
+        })
+    },
+    { url: FACADE_URL },
+  )
+}
+
+/**
+ * Synthesizes the §6.9 write-access probe's refusal: the add SUCCEEDS
+ * (the real mock command runs and registers the row) but the added
+ * project's answer carries `folder_not_writable` — the folder exists
+ * and is tracked, its write rights are broken. The real probe is
+ * filesystem work the mock does not model (its `toAddedProject`
+ * answers `null`, "writable", unconditionally).
+ */
+export async function stubAddManualWriteWarning(page: Page): Promise<void> {
+  await page.evaluate(
+    async ({ url }) => {
+      const mod = (await import(url)) as FacadeOnPage
+      const { ipc } = mod
+      const real = ipc.commands.projectAddManual as (
+        path: string,
+        acceptRepoRoot: boolean | null,
+      ) => Promise<unknown>
+      ipc.commands.projectAddManual = async (path: string, acceptRepoRoot: boolean | null) => {
+        const answer = (await real(path, acceptRepoRoot)) as {
+          outcome: string
+          project: Record<string, unknown> | null
+        }
+        if (answer.outcome === 'added' && answer.project !== null) {
+          answer.project.write_access_warning = 'folder_not_writable'
+        }
+        return answer
+      }
+    },
+    { url: FACADE_URL },
+  )
+}
+
+/**
+ * Arms the S2 cancellation through the app's own event seam: the first
+ * `scan://progress` tick latches `scan_cancel` — the mock walk's
+ * documented cancel seam ("the inter-step yield is the seam
+ * `scanCancel` lands through"). The plain UI cannot click Cancel
+ * mid-scan, because the mock walk's six steps are microtask work: the
+ * whole walk settles inside the click's one task, before the browser
+ * can dispatch another input event — the same "resolves inside
+ * microtasks" fact the smoke spec records for the sync run. The
+ * latched walk answers the payload-less `cancelled` outcome, the
+ * flow's cancelled arm closes the window quietly and nothing is
+ * published to the commit's discovered set.
+ */
+export async function armCancelOnFirstProgressTick(page: Page): Promise<void> {
+  await page.evaluate(
+    async ({ url }) => {
+      const mod = (await import(url)) as FacadeOnPage
+      const { ipc } = mod
+      ipc.events.scanProgress.on(() => {
+        void (ipc.commands.scanCancel as () => Promise<unknown>)()
+      })
+    },
+    { url: FACADE_URL },
+  )
+}
+
+/**
+ * Reads the tracked-projects truth through the app's own command
+ * (`projects_list` over the active set) — the mock world's fact the
+ * showcase tests use beside the shell's rendered columns (the showcase
+ * page IS the shell, so the filter select and the matrix are the
+ * rendered truth; this read is the belt for the window-level tests).
+ */
+export async function trackedProjectCount(page: Page): Promise<number> {
+  return page.evaluate(
+    async ({ url }) => {
+      const mod = (await import(url)) as FacadeOnPage
+      const rows = (await mod.ipc.commands.projectsList(false)) as unknown[]
+      return rows.length
+    },
+    { url: FACADE_URL },
+  )
+}
