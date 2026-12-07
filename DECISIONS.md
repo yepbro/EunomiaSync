@@ -83895,3 +83895,153 @@ the code element; the ancestor recursion still reds a span-level
 hide); P3-4 SyncSummaryTable lacked the origin comment — TAKEN (the
 comment added). The flash single-round discipline applies (the second
 round waived).
+
+### D-524 — CI 47822982839: serde_json RUSTSEC-2026-0649/0650 (RawValue-from-Map validation skip; Value stack overflow) redden the cargo audit gate — a lockfile-only refresh to 1.0.157, the pushed batch itself blameless — 2026-12-07
+
+**Context.** The `deny` job of CI run 47822982839 (the push
+860b24d..ab1445d — 13 commits: the ten task commits of the window
+T-233, T-234, T-236, T-222, T-224, T-225, T-581, T-226, T-582, T-583,
+plus the T-less fb09885 toolbar fix, 095aed2 icons, c276456 gallery
+lift) failed at its `cargo audit` step: "error: 2 vulnerabilities
+found!" — the run's only independent failure. Every other leg was
+green except test-matrix (macos-15), which was CANCELLED (infra
+noise, below). Fixed in the emergency CI-fix lane (a service commit on its
+own branch, outside the task window, no task card); merging into
+main, pushing and re-watching CI stay with the orchestrator.
+
+**The advisories.** Both in serde_json, both fetched from rustsec.org
+(2026-12-07): RUSTSEC-2026-0649 "Deserializing RawValue from Map
+skips JSON validation" — reported 2026-12-06, issued 2026-12-07,
+patched >=1.0.157, unaffected <1.0.131 (serde-rs/json#1382): a
+Map holding untrusted data, deserialized into RawValue, could yield
+content that is not a single valid JSON value. RUSTSEC-2026-0650
+"Parsing Value from untrusted input can overflow stack" (DoS) —
+reported 2026-12-06, issued 2026-12-07, patched >=1.0.157,
+unaffected <1.0.29 (serde-rs/json#1383): a crafted
+"$serde_json::private::RawValue" payload bypassed the 128-level
+nesting-depth guard. The tree resolved serde_json 1.0.154 — inside
+both affected ranges — as a DIRECT dependency (`serde_json = "1"`:
+src-tauri/Cargo.toml:77, crates/eunomia-core/Cargo.toml:52,
+crates/eunomia-store/Cargo.toml:39), so the patch rides the
+already-declared requirement (rule 9: no new dependency).
+
+**Attribution — an external event, not a batch regression.** The push
+range 860b24d..ab1445d touches no manifest and no lockfile at all
+(`git diff 860b24d..ab1445d --stat -- Cargo.lock '**/Cargo.toml'` is
+empty), so the 1.0.154 resolution predates the batch. The previous
+push on main (47532754325, tip 860b24d — the D-512 minimatch service
+commit, 2026-12-05) ran fully green, deny included. Both advisories
+were reported 2026-12-06 and issued 2026-12-07, the morning of the
+failed run (12:43Z): this run was simply the first audit whose
+advisory-db fetch contained the new entries. The same blameless-batch
+class as D-512 (minimatch) and D-378 (cross-spawn).
+
+**The fix — lockfile-level only, the pre-authorized CI-fix class of
+rule 9.** `cargo update -p serde_json`: "Locking 1 package to highest
+compatible version", serde_json 1.0.154 -> 1.0.157 — no --precise
+needed, the plain update moved exactly one package (cargo's own note:
+75 other dependencies have newer versions and were left untouched).
+The diff is three files: Cargo.lock — exactly 2 changed lines (the
+version and the checksum of the one package);
+src/components/about/dependency-licenses.json — its one serde_json
+row regenerated to 1.0.157 (the D-481 drift gate: CI's lint job
+byte-compares the committed resource against a fresh generation
+over the bumped lockfile, so the regen is part of the bump, not an
+extra; review r1 P0, reproduced locally — the --check exited 1 on
+the two-file tree, 0 after the regen); and DECISIONS.md (this
+entry). No manifest change, no deny.toml ignore, no new version
+pair. Both advisories close at >=1.0.157.
+
+**The macos-15 cancelled leg — infra noise, not a second failure.**
+test-matrix (macos-15) concluded "cancelled" with zero steps — no
+step carries a failure conclusion; its logs are unavailable ("log
+not found"), while the macos-15-intel twin and every other leg went
+green, and
+the matrix runs with `strategy.fail-fast: false` — no cross-leg
+cancellation. The `test` roll-up gate's 4 s failure ("Gate on every
+test-matrix leg") is the derived consequence of the cancelled leg,
+not an independent red. The ci-rerun auto-heal (T-242) fired on the
+completed run (47825915265) and correctly DECLINED to heal: a real
+failure (deny) was present, and red belongs to a human — its "Rerun
+the cancelled legs" step is "skipped". The cancelled leg is therefore
+verified by the next green run (the fix's run), not silently ignored.
+
+**Verification receipts (synchronous, real exit codes, worktree
+root, CARGO_BUILD_JOBS=2 per the resource policy; free -h checked
+before the heavy runs — 10-13 Gi available):** `cargo check
+--workspace` — exit 0 (4m08s); `cargo test --doc --workspace` (the
+D-195 chain) — exit 0, 100 doc-tests passed (eunomia_core 88,
+eunomia_fs 12), 0 failed; the D-481 regeneration — `cargo metadata
+--format-version 1 --locked` + `pnpm licenses list --prod --json` +
+generate.mjs --write, exit 0 (629 rows), and the post-regen --check
+exit 0 ("policy green, the committed resource matches"). cargo
+audit itself was NOT run locally — cargo-audit is not installed on
+this machine (`command -v cargo-audit` and `ls ~/.cargo/bin/
+cargo-audit` both empty) — but cargo-deny IS installed, and its
+advisories pass over the same Cargo.lock closed both IDs locally:
+`cargo deny check advisories` — exit 0 ("advisories ok") against
+the advisory-db clone under ~/.cargo/advisory-dbs (commit c3bc49d,
+2026-12-07 09:10 UTC, containing RUSTSEC-2026-0649.md and
+RUSTSEC-2026-0650.md, both `patched = [">= 1.0.157"]`). CI's deny
+job remains the end-to-end verifier (rule 11: what was not run is
+stated). The 8 warnings the failed audit printed are cargo audit's
+own default classes — 6 unmaintained (RUSTSEC-2026-0543, -2024-0436,
+-2024-0370, -2026-0370, -2026-0371, -2026-0372), 1 unsound
+(RUSTSEC-2024-0429), 1 yanked ("warning: 8 allowed warnings
+found"); the cargo-deny pass tolerates them via deny.toml
+(`unmaintained = "workspace"`, `yanked = "warn"`). They stay as
+they are — no ignore was added or changed.
+
+**Service commit:** `build: bump serde_json past
+RUSTSEC-2026-0649/0650 (CI 47822982839)` on branch
+ci-fix-47822982839 — no `(T-NNN)` trailer (a service commit, not a
+task). Review: one round on opencode-go/deepseek-v4.1-flash, the
+CI-fix single-round discipline (the second round waived), run
+synchronously after the commit existed; the findings and their
+dispositions are recorded below.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-07;
+report /tmp/opencode/review-cifix/report.md): REJECT — 1×P0, 1×P1,
+1×P2, 4×P3.** The reviewer independently re-verified the whole
+chain: the diff's minimality and the checksum's authenticity
+(sha256 of the cached crate equals the lockfile line), the patched
+floor reached on both rustsec pages and in the local advisory-db,
+the single resolution (cargo tree -i), the empty manifest/lockfile
+diff of the pushed 13 commits, the previous push's green deny job,
+the healer's decline reason ("real failure(s) present: deny"), and
+re-ran cargo check, the doc-tests, cargo deny check advisories and
+the license regeneration chain — finding the one thing this fix
+had missed. Dispositions, all TAKEN in the amended commit:
+
+- _P0-1 TAKEN_ — the commit omitted the regenerated
+  src/components/about/dependency-licenses.json (still listing
+  1.0.154): the D-481 drift gate (the lint job's "Dependency
+  licenses — resource regeneration check" step) would have
+  reddened the lint job of the very run this fix exists to make
+  green — reproduced, exit 1, exactly one stale row. The resource
+  regenerated (one row), the --check receipt added, the commit
+  amended to three files.
+- _P1-2 TAKEN_ — the commit message and this entry described an
+  "exactly 2 changed lines" two-file diff, wrong once P0-1 landed:
+  both reworded to the three-file form, the regen stated as part
+  of the bump.
+- _P2-3 TAKEN_ — the receipts understated the local proof:
+  cargo-deny is installed and `cargo deny check advisories` exits
+  0 against an advisory-db containing both IDs — the receipt
+  added; cargo-audit itself stays unrun locally, CI the
+  end-to-end verifier.
+- _P3-4 TAKEN_ — the 8 audit warnings were misattributed to
+  deny.toml (cargo audit does not read it): reworded to cargo
+  audit's own default classes (6 unmaintained, 1 unsound, 1
+  yanked), tolerated by the cargo-deny pass via deny.toml.
+- _P3-5 TAKEN_ — "zero steps with conclusion 'failure'" was
+  self-contradictory (zero steps means no conclusions at all):
+  reworded to "cancelled with zero steps — no step carries a
+  failure conclusion".
+- _P3-6 TAKEN_ — "the run's only real failure" was imprecise (the
+  derived `test` gate also concluded failure): reworded to "the
+  run's only independent failure".
+- _P3-7 NOTED_ — the D-522 -> D-524 numbering gap: D-523 is the
+  unmerged t-584 worktree's entry (T-584, 2026-12-07), not reused;
+  the gap closes when that task merges. No counter action (the
+  numbers come from task-id-mcp next_id on demand).
