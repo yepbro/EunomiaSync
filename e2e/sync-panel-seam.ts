@@ -170,7 +170,13 @@ export async function stageUnavailable(
   await page.evaluate(
     async ({ facadeUrl, stateUrl, name, reason }) => {
       const facade = (await import(facadeUrl)) as FacadeOnPage
-      const rows = (await facade.ipc.commands.projectsList(false)) as Array<{
+      // Cast to the command's real signature (bindings.ts `projects_list`)
+      // before the call — the seam's `(...args: never[])` record value
+      // forbids untyped calls by design (every call names its signature).
+      const projectsList = facade.ipc.commands.projectsList as (
+        includeArchived: boolean | null,
+      ) => Promise<unknown>
+      const rows = (await projectsList(false)) as Array<{
         id: string
         name: string
       }>

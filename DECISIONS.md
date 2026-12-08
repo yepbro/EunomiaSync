@@ -84812,3 +84812,129 @@ as z-2 + isolation). P3-1 the config comment said "the two S5 tests" — TAKEN
 D-526 echo above). Stated unverified by the reviewer: the button-removal
 mutation (tracked-file mutation, out of a read-only scope — this record's own
 M-C covers it) and the CI-cost numbers (estimates, marked as such).
+
+### D-529 — T-588: the typecheck chain covers the e2e suites — a second tsconfig project (`tsconfig.e2e.json`), four pre-existing spec type errors fixed, and the chain's falsifiability proven by a planted error — 2026-12-07
+
+**Problem (the T-225 round-1 follow-up).** `pnpm typecheck` ran
+`vue-tsc --noEmit` against `tsconfig.json`, whose include covers
+`src/**` only — the Playwright suites under `e2e/` were compiled by
+nobody, and the two type bugs T-225's review caught in the new specs
+(`rowByName` as `string | RegExp`; a duplicate import) were invisible
+to the compiler.
+
+**Inventory (step 1, a temporary project config, not committed).**
+Four errors in three files over the whole `e2e/` tree (4,619 LoC, 20
+files), two error classes beyond the two known `matrix-grid` ones:
+
+- `e2e/matrix-grid.spec.ts:71` and `:96` — TS2339, `offsetParent` on
+  `SVGElement | HTMLElement` (the field is `HTMLElement`'s; Playwright
+  types `Locator.evaluate`'s callback param as the union,
+  `playwright-core/types/types.d.ts:14369` — verified in the installed
+  1.65.1 sources);
+- `e2e/project-flow-seam.ts:241` — TS18046, calling
+  `mod.ipc.commands.projectsList` typed `unknown` (the file's
+  `FacadeOnPage` declares `commands: Record<string, unknown>`);
+- `e2e/sync-panel-seam.ts:173` — TS2345, passing `false` where the
+  parameter is `never` (that file's `FacadeOnPage` declares
+  `commands: Record<string, (...args: never[]) => Promise<unknown>>`
+  — a deliberate no-blind-calls posture: every call must name its
+  signature, as the file's `scanCancel`/`projectAddManual` casts
+  already did).
+
+**Project shape (the reading chosen before code).** The ТЗ names
+`tsconfig.node.json` as the second-project reference, so the e2e
+suites are a SECOND tsconfig project, not an include-line extension of
+the app project: `tsconfig.e2e.json` (`skipLibCheck`, `noEmit: true`,
+`target`/`lib`/`module`/`moduleResolution` as the app project's, the
+same strict block — `strict`, `noUnusedLocals`, `noUnusedParameters`,
+`noFallthroughCasesInSwitch`), `include: ["e2e/**/*.ts"]`, and NOT
+referenced from the root `tsconfig.json`: plain `--noEmit` runs ignore
+references (the chain wires the project explicitly with `-p`), and a
+referenced project may not disable emit — with the reference in place
+the hardened config failed TS6310 at `tsconfig.json(24,54)`
+(compile-verified), so the emit-proofing wins and the reference stays
+off; editors still pick `tsconfig.e2e.json` up for e2e files as the
+nearest matching config. App-build-specific options
+without a use in a pure-`.ts` noEmit project (`jsx`, `allowImportingTsExtensions`,
+`useDefineForClassFields`) stay out. Keeping e2e OUT of the app project
+also keeps `pnpm build` (release builds) decoupled from test-file
+typing. The shape matured over the task's review rounds (all
+compile-verified on the installed TypeScript 6.0.3): the first commit
+carried `composite: true` per the `tsconfig.node.json` precedent;
+review round 1 (P2) exposed composite's live emit path (`composite`
+implies declaration + incremental — a bare `tsc -p tsconfig.e2e.json`
+would drop `e2e/*.js` + `.d.ts` beside the specs, and Playwright's
+default `testMatch` collects the emitted `*.spec.js` as a second copy
+of every suite), fixed by `noEmit: true` in the config; and review
+round 2 (P3) had `composite` dropped outright — with no referencing
+project and no emit it served nothing, re-triggered TS6310 if the
+root reference were ever re-added, and its implied `incremental`
+littered a gitignored `.tsbuildinfo`. The bare `tsc -p
+tsconfig.e2e.json` invocation now exits 0 leaving zero files behind.
+Each seam's fix follows its own file's precedent:
+`matrix-grid` annotates the `evaluate` callback param `(el: HTMLElement)`
+(the annotated callback makes `Locator.evaluate`'s element type
+parameter `E` infer as `HTMLElement` — zero runtime delta), and both
+`projectsList` call sites cast to the command's real
+signature first (`(includeArchived: boolean | null) => Promise<unknown>`,
+per `src/bindings.ts:797`), exactly like the existing
+`scanCancel`/`projectAddManual` casts — the `(...args: never[])`
+declaration stays untouched as the no-blind-calls gate it is. The
+inference mechanism was verified by probe, independently in this
+session and by review round 1: a fixed-union callback param fails
+TS2345 under `strict` in both the method and the property spelling —
+only the generic signature accepts the annotation
+(`playwright-core/types/types.d.ts:14369`); the pre-amend commit's
+"method bivariance" claim was wrong and is corrected here.
+
+**Chain wiring.** `pnpm typecheck` now runs the app project and the
+e2e project: `vue-tsc --noEmit && vue-tsc --noEmit -p tsconfig.e2e.json`
+— one command locally and in CI, so the two never drift. In
+`ci.yml` the lint job's existing `TypeScript` step (the only step that
+runs the script) thereby covers both projects; the step's comment
+records the coverage. The ТЗ's "шаг тайпчека e2e рядом с существующим
+TypeScript-шагом" was read as "CI must redden on an e2e type error",
+not as a mandate for a second step: a separate step would either run
+the same script twice in one job or require splitting the script into
+per-project scripts and bypassing it locally. `pnpm build`
+(`vue-tsc --noEmit && vite build`) intentionally keeps checking src
+only — a release build should not gate on test-file typing.
+
+**Falsifiability (the probe).** A planted `const planted: string = 42`
+in `e2e/unavailable-project.spec.ts`: the OLD chain
+(`vue-tsc --noEmit`, src only) exits 0 — the planted spec bug is
+invisible, the T-225 miss reproduced; the NEW chain exits 2 with
+`TS2322` naming the planted line. Plant removed, chain green again
+(spec file byte-identical, empty diff). The type fixes change no
+runtime behavior — the full e2e suite passes unchanged after them.
+
+**Checks (all exit 0).** `pnpm typecheck` (extended), `pnpm lint`,
+`pnpm format:check` (after a prettier pass over `tsconfig.json`),
+`pnpm test` (114 files, 3014 tests), `pnpm e2e` (150 passed, 4.1 m,
+ports 1420/1421/1422/1423 checked free before the run), and
+`pnpm lint:workflows` (ci.yml touched).
+
+**Review addendum, round 1 (report
+`/tmp/opencode/review-t-588/r1-report.md`, deepseek-v4.1-flash —
+VERDICT: APPROVE WITH FIXES, 0×P0, 0×P1, 1×P2, 4×P3).** The fixes
+taken into the amended commit: the `noEmit: true` hardening, the
+root-reference removal it forced (TS6310, recorded above), and the
+bivariance-wording correction, all recorded above. Follow-ups
+reported to the orchestrator (not fixes): `playwright.config.ts`
+sits in NO tsconfig project — the same compiler-invisible class of
+hole this task closes for the specs (review P3-3); the new gate has
+no red oracle of its own (nothing pins `tsconfig.e2e.json`'s include
+or strict block against later shrinkage — the eslint-config.spec.ts
+precedent; review P3-4). P3-5 is a merge-time check for the
+orchestrator: the parallel session's in-flight D-528 must land
+before this entry or the file order regresses.
+
+**Review addendum, round 2 (report
+`/tmp/opencode/review-t-588/r2-report.md`, hy4-flash — VERDICT:
+APPROVE, 0×P0, 0×P1, 0×P2, 3×P3; the round independently re-verified
+the gate's file list, the planted-error red, the no-suppression
+audit, the closed emit path, and the CI-step reading).** Its P3-2 is
+taken into the amended commit — `composite` dropped (recorded
+above); P3-1 (`playwright.config.ts` in no tsconfig project) and
+P3-3 (no persistent red oracle for the gate's own config) repeat
+round 1's follow-ups and stay reported, not fixed.

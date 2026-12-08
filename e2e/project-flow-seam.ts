@@ -238,7 +238,13 @@ export async function trackedProjectCount(page: Page): Promise<number> {
   return page.evaluate(
     async ({ url }) => {
       const mod = (await import(url)) as FacadeOnPage
-      const rows = (await mod.ipc.commands.projectsList(false)) as unknown[]
+      // Cast to the command's real signature (bindings.ts `projects_list`)
+      // before the call — `commands` is `Record<string, unknown>` here, so
+      // only a typed cast keeps the call compiler-checked.
+      const projectsList = mod.ipc.commands.projectsList as (
+        includeArchived: boolean | null,
+      ) => Promise<unknown>
+      const rows = (await projectsList(false)) as unknown[]
       return rows.length
     },
     { url: FACADE_URL },

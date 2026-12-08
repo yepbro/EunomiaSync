@@ -13,7 +13,7 @@
     "lint:workflows": "node .github/scripts/actionlint/lint.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "vue-tsc --noEmit",
+    "typecheck": "vue-tsc --noEmit && vue-tsc --noEmit -p tsconfig.e2e.json",
     "test": "vitest run",
     "e2e": "playwright test",
     "prepare": "git config core.hooksPath .githooks"

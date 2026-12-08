@@ -64,7 +64,7 @@ test('the matrix grid lays out: rows scroll inside the grid under a sticky, opaq
   // unstyled layout). Gate on the styled state itself.
   await expect
     .poll(() =>
-      firstRow.evaluate((el) => {
+      firstRow.evaluate((el: HTMLElement) => {
         const gridEl = el.closest('[role="grid"]') as HTMLElement | null
         return (
           getComputedStyle(el).position === 'absolute' &&
@@ -93,7 +93,9 @@ test('the matrix grid lays out: rows scroll inside the grid under a sticky, opaq
   // (b) a one-row scroll moves a still-rendered row's viewport top by
   //     the scroll delta (a wrong containing block pins the rows to
   //     the page while only the empty spacer scrolls).
-  const offsetParentClass = await firstRow.evaluate((el) => el.offsetParent?.className ?? '(null)')
+  const offsetParentClass = await firstRow.evaluate(
+    (el: HTMLElement) => el.offsetParent?.className ?? '(null)',
+  )
   expect(offsetParentClass).toContain('grid-body')
 
   // T-541 (D-479), the covering fact the pins above never measured —
