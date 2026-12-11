@@ -91,7 +91,7 @@
 //! `max_revisions` arrives as a plain `i64` parameter on purpose —
 //! the `crate::action_log::cleanup` `LogLimits` precedent: the
 //! §6.5 range (10–1000) has exactly one owner, the settings
-//! repository ([`crate::settings::get`] with
+//! repository ([`crate::settings::get_int`] with
 //! [`crate::settings::SettingKey::HistoryMaxRevisions`]), and
 //! re-validating it here would duplicate that canon. The caller —
 //! the command layer — reads the key in the *same transaction* as

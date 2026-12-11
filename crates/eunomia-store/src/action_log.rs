@@ -1212,7 +1212,7 @@ pub const SYNC_RUNS_KEPT: i64 = 500;
 /// re-validating here would duplicate that canon. The precondition is
 /// therefore part of the contract: a caller passes §6.5-validated
 /// values (the app-layer seam reads both keys through
-/// [`crate::settings::get`] in the same transaction as the prune).
+/// [`crate::settings::get_int`] in the same transaction as the prune).
 /// Out-of-range values are the caller's bug and behave as SQLite
 /// decides, which is **not** uniform: a *negative* `max_entries`
 /// keeps everything on the count criterion (SQLite treats a negative

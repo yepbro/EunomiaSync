@@ -86122,3 +86122,104 @@ cargo-deny 0; prettier 0 — plus the frontend half the regenerated
 `bindings.ts` obliges (the orchestrator's ruling): `pnpm run lint` 0,
 `pnpm run typecheck` (vue-tsc ×2) 0, `pnpm run test` (vitest) exit 0,
 114 files / 3014 tests passed.
+
+### D-537 — T-600: the settings read gains typed per-kind accessors — the eight hand-downcast consumer sites, both `kind_name`s and the duplicate `max_revisions` read deleted; the four readings taken before the code — 2026-12-11
+
+Problem: the store's only single-key read is the generic `settings::get` over the
+untyped 7-variant `SettingValue`, so the key→kind pairing rule ("each key answers
+exactly its §6.5 variant") is re-proved by hand at eight consumer sites through six
+different refusal shapes (`settings_cell_to_app_error` re-wraps twice,
+`startup_gate_unreadable`, `setting_shape_refusal`, phase 4's silent `None`,
+`unclassified_storage_shape(format!(..kind_name..))` twice, `scan_settings_shape`
+plus its range guard), `kind_name` is spelled twice with different labels
+(retention "a boolean" vs scan "boolean"), and `history.max_revisions` is read
+twice with two different synthesized `found` texts (audit part-6 P2-3, row 9).
+
+Readings:
+
+1. **The accessor set is six, not the three the brief names.** The brief's
+   `get_int/get_bool/get_str_list` covers the integer, boolean and string-list
+   keys, but one of the eight sites reads the three enum-kind keys
+   (`WriteDefaults::load`: `default.scheme`, `default.base_name`,
+   `default.extra_local`, `default.extra_project`) — with three accessors those
+   four match arms would stand, defeating the task's own acceptance check ("every
+   site answers the one typed error"). Chosen: one accessor per kind a single-key
+   reader consumes today — `get_int`, `get_bool`, `get_str_list`, `get_scheme`,
+   `get_base_name`, `get_extra_file` — each with at least one production caller.
+   No `get_str`: `ui.language` has no single-key reader (the settings screen
+   reads it through `get_all`), and a pub accessor with zero callers recreates
+   the same audit's P3-1 dead-surface smell.
+
+2. **`get` is deleted, not kept.** A kept pub `get` leaves the old hole: the next
+   consumer can again `get` + downcast and re-derive the refusal arms — the exact
+   pattern the task removes. After the migration its only remaining callers were
+   two test helpers (the store suite's read helper and `variants_tests`' seed
+   helper), so the generic single-key read is deleted; the read surface
+   becomes the typed accessors (single keys) plus `get_all` (the settings
+   screen's bulk read). Forced deviations from the deletion (rule 10, doc-only,
+   files outside this task's grant but claimed by no parallel task): the store's
+   `library_versions.rs` and `action_log.rs` module docs carry
+   `[`crate::settings::get`]` intra-doc links (re-pointed at the typed
+   accessors), and `sync_pipeline_tests.rs`'s seed-helper comment names
+   `settings::get` (re-pointed at `get_int`) — rule 11, docs must not lie.
+
+3. **The accessor's runtime check pairs the VALUE's variant against the
+   accessor's kind, not the key's declared kind.** One check covers both failure
+   classes: a caller bug (`get_int` on a boolean key — the default or parsed
+   value is `Bool` → `Type { expected: "integer", found: "boolean" }`) and a
+   broken pairing rule (a mutated `default_value`/`from_json` answering a wrong
+   variant — the same typed refusal, where a key-kind check would pass and
+   re-create an extraction fallback arm, the exact shape the task removes). Check
+   and extraction are one match per accessor whose `else` builds the one typed
+   `SettingsError::Type` — no "unreachable" arm exists in the new code. The
+   brief's `SettingKey::kind()` naming (the audit's alternative, `kind()` +
+   `as_int()`) was not taken; the private `value_kind()` stays as the `set`-side
+   pairing table.
+
+4. **Consumer mapping is unchanged; the accessors are single-read, so D-535 is
+   untouched.** Each site keeps its existing single mapper of `StorageError` —
+   `settings_cell_to_app_error` (commands, variants via commands, updater,
+   sync_phase1, scan), `storage_to_app_error` (retention), phase 4's report-line
+   swallow (`get_int(..).ok()` → the same fixed failure sentence, class-only per
+   SEC-008) — so a broken pairing rule surfaces as one typed
+   `SettingsError::Type` through one mapper per site. Each accessor runs the same
+   one SELECT `get` ran (a single read is not torn in SQLite); D-535's fifteen
+   covered writers and three multi-read snapshots keep their assertions and the
+   accessors add none. The six refusal builders (`unpaired_setting`,
+   `startup_gate_unreadable`, `setting_shape_refusal`, the scan kind-arms, the
+   retention kind-arms) and both `kind_name`s are deleted with their direct
+   builder pins — their class is re-pinned at the new boundary: the store suite
+   pins every accessor's typed refusal (wrong-kind key, wrong-variant cell,
+   wrong-variant default), and the consumers' corrupt-cell envelopes were already
+   pinned at the wire level (`ipc_tests` `SettingsCorrupt`). `history_max_
+revisions` stays in `commands.rs`; `variants.rs`'s duplicate `max_revisions`
+   is deleted and its caller uses the commands one.
+
+Verification: the pins are falsifiable — mutation A (the production
+`default_value` of `backup.retention` answering a `Bool`) reddened
+`a_fresh_database_reads_back_the_spec_defaults` and
+`a_typed_read_refuses_a_key_of_another_kind_with_the_typed_error`;
+mutation B (`get_int`'s kind check replaced by a silent answer)
+reddened the accessor-refusal pin; both runs reverted byte-identical
+(`cargo fmt --check` after restore). The "every site answers the one
+typed error" half is structural: grep over the workspace finds no
+`settings::get` call and no hand downcast of `SettingValue` left in
+the shell's settings reads, and each site's single mapper is the
+pre-existing pinned one.
+
+Review round 1 (deepseek-v4.1-flash, approve, 0×P0/P1): the P2 doc
+correction taken — `SettingsError::Type`'s variant and field docs
+re-worded to cover both construction paths (the JSON-kind parse
+vocabulary and the value-kind accessor vocabulary; `expected` is the
+ACCESSOR's kind on a caller bug, deliberately not the key's type).
+P3s taken: D-537's caller count corrected (two test helpers, not
+one); the corrupt-contract test's `get_all` arm names
+`SettingKey::UiLanguage` explicitly (a future key fails to compile
+instead of silently riding the bulk read); `scan_options`' conversion
+guard gained direct pins (0/−1/21 refuse with the rendered sentence,
+6 builds the walker options — the guard's falsifiability was
+mutation-checked separately); the `variants_tests` seed helper fails
+loudly on a refused read instead of silently seeding 200. Docs-only
+edits (this entry, the Type docs) cannot redden a pin — their
+falsifiability rides the chain and this record (the D-535 round
+precedent); the scan pins were mutation-verified below.

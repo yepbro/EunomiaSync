@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eunomia_store::settings::{
-    BaseName, ExtraFile, Position, Scheme, SettingKey, SettingValue, SettingsError, get, get_all,
-    set,
+    BaseName, ExtraFile, Position, Scheme, SettingKey, SettingValue, SettingsError, get_all,
+    get_base_name, get_bool, get_extra_file, get_int, get_scheme, get_str_list, set,
 };
 use eunomia_store::storage::{StorageError, open_db, run_migrations};
 use rusqlite::Connection;
@@ -77,11 +77,57 @@ fn stored_value(conn: &Connection, key: &str) -> String {
     .expect("the row should exist")
 }
 
-/// Asserts the read succeeds and returns the value (`StorageError`
-/// cannot be compared wholesale, so failures render through the
-/// panic).
-fn read(conn: &Connection, key: SettingKey) -> SettingValue {
-    get(conn, key).unwrap_or_else(|err| panic!("{}: read should succeed, got {err}", key.as_str()))
+/// Asserts the integer read succeeds and returns the value
+/// (`StorageError` cannot be compared wholesale, so failures render
+/// through the panic).
+fn read_int(conn: &Connection, key: SettingKey) -> i64 {
+    get_int(conn, key)
+        .unwrap_or_else(|err| panic!("{}: read should succeed, got {err}", key.as_str()))
+}
+
+/// Reads one key through its typed accessor — the production
+/// single-key read API — re-wrapped as the value. The match is
+/// exhaustive over [`SettingKey`], so a new key fails to compile here
+/// until its accessor wiring is chosen. `ui.language` has no
+/// single-key accessor today (no production consumer — D-537); it
+/// rides `get_all`, which parses through the same path.
+fn read_value(conn: &Connection, key: SettingKey) -> SettingValue {
+    match key {
+        SettingKey::DefaultScheme => SettingValue::Scheme(
+            get_scheme(conn, key).unwrap_or_else(|err| read_value_fail(key, err)),
+        ),
+        SettingKey::DefaultBaseName => SettingValue::BaseName(
+            get_base_name(conn, key).unwrap_or_else(|err| read_value_fail(key, err)),
+        ),
+        SettingKey::DefaultExtraLocal | SettingKey::DefaultExtraProject => SettingValue::ExtraFile(
+            get_extra_file(conn, key).unwrap_or_else(|err| read_value_fail(key, err)),
+        ),
+        SettingKey::BackupRetention
+        | SettingKey::ScanMaxDepth
+        | SettingKey::HistoryMaxRevisions
+        | SettingKey::LogMaxEntries
+        | SettingKey::LogMaxDays => {
+            SettingValue::Int(get_int(conn, key).unwrap_or_else(|err| read_value_fail(key, err)))
+        }
+        SettingKey::SyncSkipIdentical | SettingKey::UpdateCheckOnStart => {
+            SettingValue::Bool(get_bool(conn, key).unwrap_or_else(|err| read_value_fail(key, err)))
+        }
+        SettingKey::ScanExcludeNames | SettingKey::UiTreeCollapse => SettingValue::StrList(
+            get_str_list(conn, key).unwrap_or_else(|err| read_value_fail(key, err)),
+        ),
+        SettingKey::UiLanguage => get_all(conn)
+            .unwrap_or_else(|err| read_value_fail(key, err))
+            .into_iter()
+            .find(|(found, _)| *found == key)
+            .map(|(_, value)| value)
+            .expect("get_all answers every known key"),
+    }
+}
+
+/// The read-back panic of [`read_value`] — diverges, so one helper
+/// serves every accessor's `Ok` type.
+fn read_value_fail(key: SettingKey, err: StorageError) -> ! {
+    panic!("{}: read should succeed, got {err}", key.as_str())
 }
 
 #[test]
@@ -158,7 +204,7 @@ fn a_fresh_database_reads_back_the_spec_defaults() {
     ];
     for ((key, value), want) in all.iter().zip(expected) {
         assert_eq!(value, &want, "value of {}", key.as_str());
-        assert_eq!(read(&conn, *key), want, "get of {}", key.as_str());
+        assert_eq!(read_value(&conn, *key), want, "get of {}", key.as_str());
     }
 
     let rows: i64 = conn
@@ -246,7 +292,7 @@ fn set_then_get_round_trips_and_stores_canonical_json() {
     for (key, value, json) in &cases {
         set(&conn, *key, value.clone()).expect("a valid value should be storable");
         assert_eq!(
-            read(&conn, *key),
+            read_value(&conn, *key),
             value.clone(),
             "read-back of {}",
             key.as_str()
@@ -295,11 +341,10 @@ fn collapse_state_survives_a_reopen() {
     let mut reopened = open_db(&path).expect("the reopen should succeed over the existing file");
     run_migrations(&mut reopened, Path::new("unused-backup-dir"))
         .expect("migrations should be a no-op over the migrated database");
-    let stored = get(&reopened, SettingKey::UiTreeCollapse)
+    let stored = get_str_list(&reopened, SettingKey::UiTreeCollapse)
         .expect("the collapse read should succeed after the reopen");
     assert_eq!(
-        stored,
-        SettingValue::StrList(tokens),
+        stored, tokens,
         "the collapse set must survive the reopen verbatim"
     );
 
@@ -326,8 +371,8 @@ fn set_replaces_the_value_and_bumps_updated_at() {
     set(&conn, SettingKey::BackupRetention, SettingValue::Int(20)).unwrap();
 
     assert_eq!(
-        read(&conn, SettingKey::BackupRetention),
-        SettingValue::Int(20),
+        read_int(&conn, SettingKey::BackupRetention),
+        20,
         "the second value wins"
     );
     let second: String = conn
@@ -373,8 +418,8 @@ fn out_of_range_writes_are_rejected_and_leave_the_stored_state_intact() {
             }
         }
         assert_eq!(
-            read(&conn, key),
-            SettingValue::Int(min),
+            read_int(&conn, key),
+            min,
             "a rejected write must leave the stored value untouched ({})",
             key.as_str()
         );
@@ -408,9 +453,9 @@ fn a_stored_value_that_is_not_json_fails_the_read_explicitly() {
     )
     .unwrap();
 
-    for label in ["get", "get_all"] {
+    for label in ["get_int", "get_all"] {
         let err = match label {
-            "get" => get(&conn, SettingKey::ScanMaxDepth)
+            "get_int" => get_int(&conn, SettingKey::ScanMaxDepth)
                 .expect_err("a non-JSON cell must fail the read"),
             _ => get_all(&conn).expect_err("get_all must fail on the same cell"),
         };
@@ -489,8 +534,29 @@ fn a_stored_value_outside_the_contract_fails_the_read_explicitly() {
         )
         .unwrap();
         let setting_key = SettingKey::from_key(&key).expect("the test keys are known");
-        let err = get(&conn, setting_key)
-            .expect_err("a stored value outside the contract must fail the read");
+        // Every known key reads through its typed accessor (the
+        // single-key read API); `ui.language` is the one exception —
+        // it has no single-key reader (no production consumer,
+        // D-537), so its cases ride `get_all`, which parses through
+        // the same path. The arm names the key instead of a catch-all,
+        // so a case for a new key fails to compile until its accessor
+        // routing is chosen (the `read_value` rule).
+        let err = match setting_key {
+            SettingKey::ScanExcludeNames | SettingKey::UiTreeCollapse => {
+                get_str_list(&conn, setting_key)
+                    .expect_err("a stored value outside the contract must fail the read")
+            }
+            SettingKey::BackupRetention => get_int(&conn, setting_key)
+                .expect_err("a stored value outside the contract must fail the read"),
+            SettingKey::SyncSkipIdentical => get_bool(&conn, setting_key)
+                .expect_err("a stored value outside the contract must fail the read"),
+            SettingKey::DefaultExtraLocal => get_extra_file(&conn, setting_key)
+                .expect_err("a stored value outside the contract must fail the read"),
+            SettingKey::UiLanguage => {
+                get_all(&conn).expect_err("a stored value outside the contract must fail the read")
+            }
+            other => panic!("a case routes every key, {other:?} slipped to no accessor"),
+        };
         match &err {
             StorageError::Settings {
                 key: errored,
@@ -501,6 +567,14 @@ fn a_stored_value_outside_the_contract_fails_the_read_explicitly() {
             }
             other => panic!("expected StorageError::Settings, got {other:?}"),
         }
+        // The plant leaves: the next case must read against a table
+        // holding only its own cell (the `ui.language` cases answer
+        // through `get_all`, which fails on ANY corrupt cell).
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            rusqlite::params![key],
+        )
+        .unwrap();
     }
 
     drop(conn);
@@ -551,8 +625,8 @@ fn set_rejects_over_cap_values_without_writing_a_row() {
     )
     .expect("1,000 names is inside the cap");
     assert_eq!(
-        get(&conn, SettingKey::ScanExcludeNames).expect("the boundary row must read back"),
-        SettingValue::StrList(at_limit),
+        get_str_list(&conn, SettingKey::ScanExcludeNames).expect("the boundary row must read back"),
+        at_limit,
         "the stored boundary value reads back unchanged"
     );
 
@@ -761,4 +835,160 @@ fn temp_dir_name_carries_the_per_process_counter() {
     drop(conn_b);
     std::fs::remove_dir_all(&dir_a).expect("first scratch directory removes");
     std::fs::remove_dir_all(&dir_b).expect("second scratch directory removes");
+}
+
+#[test]
+fn a_typed_read_refuses_a_key_of_another_kind_with_the_typed_error() {
+    // The store's pairing rule made structural (D-537): each accessor
+    // answers the one typed `SettingsError::Type` when the value's
+    // variant does not match its kind — here the mismatch is the
+    // §6.5 DEFAULT of a key of another kind, so the test pins both the
+    // accessor's refusal and the default table's pairing at once (a
+    // mutated `default_value` or a removed kind check reddens here;
+    // an unwrap-style accessor panics instead of answering).
+    let (conn, dir) = settings_db("typed-refusals");
+    let refusals: [(SettingKey, StorageError, &str, &str); 6] = [
+        (
+            SettingKey::SyncSkipIdentical,
+            get_int(&conn, SettingKey::SyncSkipIdentical)
+                .expect_err("a boolean default must refuse get_int"),
+            "integer",
+            "boolean",
+        ),
+        (
+            SettingKey::BackupRetention,
+            get_bool(&conn, SettingKey::BackupRetention)
+                .expect_err("an integer default must refuse get_bool"),
+            "boolean",
+            "integer",
+        ),
+        (
+            SettingKey::ScanMaxDepth,
+            get_str_list(&conn, SettingKey::ScanMaxDepth)
+                .expect_err("an integer default must refuse get_str_list"),
+            "string list",
+            "integer",
+        ),
+        (
+            SettingKey::DefaultBaseName,
+            get_scheme(&conn, SettingKey::DefaultBaseName)
+                .expect_err("a base-name default must refuse get_scheme"),
+            "scheme",
+            "base name",
+        ),
+        (
+            SettingKey::DefaultScheme,
+            get_base_name(&conn, SettingKey::DefaultScheme)
+                .expect_err("a scheme default must refuse get_base_name"),
+            "base name",
+            "scheme",
+        ),
+        (
+            SettingKey::DefaultScheme,
+            get_extra_file(&conn, SettingKey::DefaultScheme)
+                .expect_err("a scheme default must refuse get_extra_file"),
+            "extra file",
+            "scheme",
+        ),
+    ];
+    for (key, error, expected, found) in refusals {
+        match error {
+            StorageError::Settings {
+                key: errored,
+                source:
+                    SettingsError::Type {
+                        expected: want,
+                        found: got,
+                    },
+            } => {
+                assert_eq!(errored, key.as_str(), "the error names the refused key");
+                assert_eq!(
+                    (want, got),
+                    (expected, found),
+                    "{}: the kind words name both sides",
+                    key.as_str()
+                );
+            }
+            other => panic!(
+                "{}: expected the typed Settings error, got {other:?}",
+                key.as_str()
+            ),
+        }
+    }
+
+    drop(conn);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_typed_read_refuses_a_stored_cell_of_the_wrong_variant_with_the_typed_error() {
+    // The corrupt-cell class of the same pairing rule (D-537): a
+    // planted cell whose JSON is of another type fails its typed read
+    // with the SAME typed `SettingsError::Type` the consumers map —
+    // the parse path and the accessor's kind check funnel into one
+    // refusal, never a silent default and never a panic.
+    let (conn, dir) = settings_db("typed-cell-refusals");
+    let planted: [(SettingKey, &str, &str, &str); 3] = [
+        (SettingKey::BackupRetention, "true", "integer", "boolean"),
+        (SettingKey::SyncSkipIdentical, "7", "boolean", "integer"),
+        // A bare string where the array belongs: the parse path's
+        // `expected` word is the JSON shape (`from_json`'s own
+        // vocabulary, "array of strings"), while the accessor's
+        // kind-check word is the §6.5 kind ("string list") — both are
+        // the one `SettingsError::Type` variant the consumers map.
+        (
+            SettingKey::ScanExcludeNames,
+            "\"node_modules\"",
+            "array of strings",
+            "string",
+        ),
+    ];
+    for (key, json, expected, found) in planted {
+        // The plant happens through raw SQL: `set` refuses a
+        // wrong-variant value up front — the tampered cell is the
+        // only way the read path can meet one.
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at)
+             VALUES (?1, ?2, '2026-11-18T10:00:00.000Z')",
+            rusqlite::params![key.as_str(), json],
+        )
+        .unwrap();
+        let error = match key {
+            SettingKey::BackupRetention => {
+                get_int(&conn, key).expect_err("a boolean cell must refuse get_int")
+            }
+            SettingKey::SyncSkipIdentical => {
+                get_bool(&conn, key).expect_err("an integer cell must refuse get_bool")
+            }
+            SettingKey::ScanExcludeNames => {
+                get_str_list(&conn, key).expect_err("a bare-string cell must refuse get_str_list")
+            }
+            other => panic!("the table holds only typed-accessor keys, got {other:?}"),
+        };
+        match error {
+            StorageError::Settings {
+                key: errored,
+                source:
+                    SettingsError::Type {
+                        expected: want,
+                        found: got,
+                    },
+            } => {
+                assert_eq!(errored, key.as_str(), "the error names the planted key");
+                assert_eq!(
+                    (want, got),
+                    (expected, found),
+                    "{}: the kind words name both sides",
+                    key.as_str()
+                );
+            }
+            other => panic!(
+                "{}: expected the typed Settings error, got {other:?}",
+                key.as_str()
+            ),
+        }
+    }
+
+    drop(conn);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

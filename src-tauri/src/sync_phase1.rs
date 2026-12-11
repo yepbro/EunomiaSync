@@ -162,7 +162,7 @@ use eunomia_fs::paths::{
 };
 use eunomia_fs::temp_files::remove_stale_tmp_files;
 use eunomia_fs::write_access::{WriteAccessError, check_write_access};
-use eunomia_store::settings::{SettingKey, SettingValue};
+use eunomia_store::settings::SettingKey;
 use eunomia_store::sync_runs::{abort_run, mark_project_skipped, mark_project_unchanged};
 use eunomia_store::{projects, settings};
 
@@ -368,16 +368,11 @@ where
         .collect::<Vec<_>>();
     let (skip_identical, schemes) = database
         .run(move |transaction| {
-            let value = settings::get(transaction, SettingKey::SyncSkipIdentical)
+            // The typed read (D-537): the key→kind pairing is the
+            // store's own rule, refused by the accessor — no caller
+            // arm re-derives it.
+            let skip_identical = settings::get_bool(transaction, SettingKey::SyncSkipIdentical)
                 .map_err(settings_cell_to_app_error)?;
-            let skip_identical = match value {
-                SettingValue::Bool(enabled) => enabled,
-                // `get` applies the key's own default and validates
-                // stored cells against the key's contract, so any
-                // other variant names a broken invariant of that
-                // chain — the class-only refusal, never a guess.
-                _ => return Err(setting_shape_refusal()),
-            };
             let mut schemes = Vec::with_capacity(project_ids.len());
             for id in &project_ids {
                 let project = projects::get(transaction, id)
@@ -865,15 +860,6 @@ fn count_breaks(bytes: &[u8]) -> (usize, usize) {
     (crlf, lf)
 }
 
-/// The class-only refusal for a `sync.skip_identical` cell the
-/// settings read cannot shape (the D-037 fallback family).
-fn setting_shape_refusal() -> AppError {
-    d037_fallback(
-        "PreflightSettingShape",
-        "the sync.skip_identical setting did not read back as a boolean",
-    )
-}
-
 /// The class-only refusal for a project row phase 0 recorded that the
 /// projects table no longer backs (structurally unreachable through
 /// the FK; the reasoned-posture spelling as an error).
@@ -1030,26 +1016,21 @@ mod tests {
     /// The class-only refusals carry their family labels and fixed
     /// sentences, never user content (SEC-008's shape check): each
     /// label and sentence is an independent literal oracle (the
-    /// phase-4 twin's table shape, with the sentences pinned too).
+    /// phase-4 twin's shape, with the sentences pinned too). The
+    /// `sync.skip_identical` shape refusal left with the typed
+    /// settings read (D-537) — its class now rides the store's typed
+    /// `SettingsError::Type` and the shared `SettingsCorrupt` mapper,
+    /// pinned at the wire level (`ipc_tests`).
     #[test]
     fn the_invariant_refusals_are_class_only() {
-        for (error, kind, message) in [
-            (
-                setting_shape_refusal(),
-                "PreflightSettingShape",
-                "the sync.skip_identical setting did not read back as a boolean",
-            ),
-            (
-                project_missing_refusal(),
-                "PreflightProjectMissing",
-                "a project recorded by the run is missing from the projects table",
-            ),
-        ] {
-            assert_eq!(error.code, ErrorCode::DbLocked);
-            let details = error.details.expect("the refusal carries details");
-            assert_eq!(details.os_code, None);
-            assert_eq!(details.os_kind.as_deref(), Some(kind));
-            assert_eq!(details.os_message.as_deref(), Some(message));
-        }
+        let error = project_missing_refusal();
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        let details = error.details.expect("the refusal carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("PreflightProjectMissing"));
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("a project recorded by the run is missing from the projects table")
+        );
     }
 }

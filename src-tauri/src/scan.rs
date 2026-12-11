@@ -1451,12 +1451,17 @@ async fn load_scan_inputs<R: Runtime>(
     let database = managed_db(app)?;
     database
         .run(|transaction| {
-            let depth = eunomia_store::settings::get(
+            // The typed reads (D-537): the store's accessors own the
+            // key→kind pairing and the §6.5 ranges, so this seam
+            // receives an in-range integer and a string list by
+            // construction; a corrupt cell answers the settings
+            // corrupt fallback.
+            let depth = eunomia_store::settings::get_int(
                 transaction,
                 eunomia_store::settings::SettingKey::ScanMaxDepth,
             )
             .map_err(settings_cell_to_app_error)?;
-            let names = eunomia_store::settings::get(
+            let names = eunomia_store::settings::get_str_list(
                 transaction,
                 eunomia_store::settings::SettingKey::ScanExcludeNames,
             )
@@ -1494,49 +1499,26 @@ async fn load_scan_inputs<R: Runtime>(
 }
 
 /// Builds the walker's [`eunomia_fs::scan::ScanOptions`] from the
-/// stored settings values — the boundary where the §6.5 shapes
-/// become the walker's parameters. The store's own validation pins
-/// `scan.max_depth` to 1–20 and `scan.exclude_names` to a string
-/// list, and the guarantees are ENFORCED here, not assumed (the
-/// `session_paths::contains` rule): a value that somehow defies its
-/// key's contract answers the recorded fallback rather than a panic.
-fn scan_options(
-    depth: eunomia_store::settings::SettingValue,
-    names: eunomia_store::settings::SettingValue,
-) -> Result<eunomia_fs::scan::ScanOptions, AppError> {
-    use eunomia_store::settings::SettingValue;
-    let max_depth = match depth {
-        SettingValue::Int(value) => {
-            let as_usize = usize::try_from(value).ok().and_then(NonZeroUsize::new);
-            match as_usize {
-                Some(depth) if (1..=20).contains(&depth.get()) => depth,
-                other => {
-                    return Err(scan_settings_shape(format!(
-                        "scan.max_depth answered {} (outside 1..=20)",
-                        other.map_or_else(|| "non-positive".to_owned(), |d| d.get().to_string())
-                    )));
-                }
-            }
-        }
-        other => {
-            return Err(scan_settings_shape(format!(
-                "scan.max_depth answered the wrong value kind: {}",
-                kind_name(&other)
-            )));
-        }
-    };
-    let exclude_names = match names {
-        SettingValue::StrList(names) => names,
-        other => {
-            return Err(scan_settings_shape(format!(
-                "scan.exclude_names answered the wrong value kind: {}",
-                kind_name(&other)
-            )));
-        }
+/// stored settings values — the boundary where the §6.5 shapes become
+/// the walker's parameters. The store's typed accessor (D-537) pins
+/// `scan.max_depth` to an integer within 1–20 and `scan.exclude_names`
+/// to a string list; the integer's conversion to the walker's
+/// non-zero depth stays enforced here, not assumed (the
+/// `session_paths::contains` rule): a value that defies the conversion
+/// answers the recorded fallback rather than a panic.
+fn scan_options(depth: i64, names: Vec<String>) -> Result<eunomia_fs::scan::ScanOptions, AppError> {
+    let max_depth = usize::try_from(depth)
+        .ok()
+        .and_then(NonZeroUsize::new)
+        .filter(|depth| (1..=20).contains(&depth.get()));
+    let Some(max_depth) = max_depth else {
+        return Err(scan_settings_shape(format!(
+            "scan.max_depth answered {depth}, outside 1..=20"
+        )));
     };
     Ok(eunomia_fs::scan::ScanOptions {
         max_depth,
-        exclude_names,
+        exclude_names: names,
     })
 }
 
@@ -1544,24 +1526,10 @@ fn scan_options(
 /// class-only diagnostic (a value that defies its key's contract is
 /// a stored-data anomaly, not caller input — the
 /// `settings_cell_to_app_error` corruption posture; the rendered
-/// message carries the kind and range, never a stored path or name).
+/// message carries the number and the range, never a stored path or
+/// name).
 fn scan_settings_shape(message: String) -> AppError {
     d037_fallback("ScanSettingsShape", &message)
-}
-
-/// The value-kind name for the [`scan_options`] diagnostic — the
-/// §6.5 "Type" column's own words, class-only.
-fn kind_name(value: &eunomia_store::settings::SettingValue) -> &'static str {
-    use eunomia_store::settings::SettingValue;
-    match value {
-        SettingValue::Scheme(_) => "scheme",
-        SettingValue::BaseName(_) => "base name",
-        SettingValue::ExtraFile(_) => "extra-file hint",
-        SettingValue::Bool(_) => "boolean",
-        SettingValue::Int(_) => "integer",
-        SettingValue::Str(_) => "string",
-        SettingValue::StrList(_) => "string list",
-    }
 }
 
 #[cfg(test)]
@@ -1943,21 +1911,57 @@ mod tests {
     /// The settings-shape refusal: the D-037 envelope with the
     /// `ScanSettingsShape` label — the independent oracle — and the
     /// caller's class-only diagnostic carried verbatim (the rendered
-    /// kind and range, never a stored path or name — the arm's own
+    /// number and range, never a stored path or name — the arm's own
     /// doc). The message half is a pass-through contract: the site
     /// forwards what `scan_options` rendered, so the pin feeds a
     /// realistic sentence and asserts it survives untouched.
     #[test]
     fn the_settings_shape_refusal_carries_its_label_and_the_diagnostic_verbatim() {
-        let error =
-            scan_settings_shape("scan.max_depth answered the wrong value kind: number".to_owned());
+        let error = scan_settings_shape("scan.max_depth answered 0, outside 1..=20".to_owned());
         assert_eq!(error.code, ErrorCode::DbLocked);
         let details = error.details.expect("the refusal carries details");
         assert_eq!(details.os_code, None);
         assert_eq!(details.os_kind.as_deref(), Some("ScanSettingsShape"));
         assert_eq!(
             details.os_message.as_deref(),
-            Some("scan.max_depth answered the wrong value kind: number")
+            Some("scan.max_depth answered 0, outside 1..=20")
         );
+    }
+
+    /// The conversion guard of `scan_options` itself (review round 1,
+    /// P3-4): the store's typed read answers an in-range integer by
+    /// construction, so the `1..=20`/`NonZeroUsize` filter is the only
+    /// shape check left in this seam — pinned here directly, over the
+    /// pure `(i64, Vec<String>)` inputs, with the rendered sentence an
+    /// independent literal (removing the filter or the range arm
+    /// reddens the refusal cases; widening the depth answer reddens
+    /// the happy case).
+    #[test]
+    fn scan_options_refuses_a_depth_outside_the_walker_range_and_carries_it() {
+        for (depth, rendered) in [
+            (0, "scan.max_depth answered 0, outside 1..=20"),
+            (-1, "scan.max_depth answered -1, outside 1..=20"),
+            (21, "scan.max_depth answered 21, outside 1..=20"),
+        ] {
+            let error = scan_options(depth, Vec::new())
+                .expect_err("a depth outside 1..=20 must refuse the conversion");
+            assert_eq!(error.code, ErrorCode::DbLocked);
+            let details = error.details.expect("the refusal carries details");
+            assert_eq!(details.os_kind.as_deref(), Some("ScanSettingsShape"));
+            assert_eq!(
+                details.os_message.as_deref(),
+                Some(rendered),
+                "depth={depth}"
+            );
+        }
+    }
+
+    #[test]
+    fn scan_options_builds_the_walker_options_from_the_typed_read() {
+        let names = vec!["node_modules".to_owned(), ".git".to_owned()];
+        let options =
+            scan_options(6, names.clone()).expect("an in-range depth must build the options");
+        assert_eq!(options.max_depth.get(), 6);
+        assert_eq!(options.exclude_names, names);
     }
 }

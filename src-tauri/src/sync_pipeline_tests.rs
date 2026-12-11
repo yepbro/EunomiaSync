@@ -950,7 +950,7 @@ fn run_project_statuses(world: &World, run_id: &str) -> Vec<&'static str> {
 
 /// Stores one §6.5 setting through the store's own writer — the same
 /// cell the production path reads back (phase 4's transaction reads
-/// `backup.retention` with `settings::get`).
+/// `backup.retention` with `settings::get_int`).
 fn set_setting(world: &World, key: SettingKey, value: SettingValue) {
     let database = database_of(world);
     tauri::async_runtime::block_on(database.run(move |tx| {

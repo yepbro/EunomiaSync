@@ -6,11 +6,21 @@
 //! JSON text in the `value` column; this module owns the canonical key
 //! list, the default values and the ranges of the §6.5 table.
 //!
-//! Reading ([`get`], [`get_all`]) applies the §6.5 default when a key
-//! has no row; a read never writes. Writing ([`set`]) first checks
-//! that the value's variant belongs to the key, then validates the
-//! value against the key's type and range through the same parse
-//! ([`SettingValue::from_json`]) that the read path and the future IPC
+//! Reading applies the §6.5 default when a key has no row; a read
+//! never writes. The single-key reads are the typed accessors
+//! ([`get_int`], [`get_bool`], [`get_str_list`], [`get_scheme`],
+//! [`get_base_name`], [`get_extra_file`]) — one per kind a single-key
+//! reader consumes, each pairing the value's variant against its kind
+//! and refusing a mismatch with the one typed
+//! [`SettingsError::Type`]: the key→kind pairing rule is the store's
+//! own, proved here once instead of re-proved (and re-refused) at
+//! every consumer (D-537; audit part-6 P2-3). There is no generic
+//! single-key read to downcast by hand. The bulk read ([`get_all`])
+//! serves the settings screen, which needs every key's value as
+//! stored. Writing ([`set`]) first checks that the value's variant
+//! belongs to the key, then validates the value against the key's
+//! type and range through the same parse
+//! ([`SettingValue::from_json`]) that the read path and the IPC
 //! commands (T-030) use, so whatever is stored can always be read
 //! back. `set` runs inside the caller's transaction (it is a single
 //! statement); a settings-save screen that must apply atomically wraps
@@ -564,13 +574,19 @@ impl SettingValue {
 /// Why a setting value failed validation or decoding.
 #[derive(Debug)]
 pub enum SettingsError {
-    /// The JSON value is not of the key's type (§6.5 "Type" column):
-    /// a string where a boolean belongs, a fractional number where an
-    /// integer belongs, an object where an array belongs.
+    /// The value is not of the type the path requires: a wrong JSON
+    /// type for a key (the parse path and [`set`]'s pairing check), or
+    /// a wrong-kind key/value for a typed accessor (the single-key
+    /// read path, D-537). Both funnel into this one variant so the
+    /// consumers map one error.
     Type {
-        /// The type the key stores.
+        /// The kind the path required — the key's §6.5 type for a
+        /// parse or `set`, the accessor's kind for a single-key read
+        /// (on a caller bug it is deliberately *not* what the key
+        /// stores, D-537's reading 3).
         expected: &'static str,
-        /// What the JSON value actually is.
+        /// The kind the value carries — the JSON kind on the parse
+        /// path, the §6.5 value kind on the accessor and `set` paths.
         found: &'static str,
     },
     /// A bounded quantity outside its inclusive bounds: an integer
@@ -782,15 +798,9 @@ fn parse_stored(key: SettingKey, text: &str) -> Result<SettingValue, StorageErro
     SettingValue::from_json(key, &json).map_err(|source| invalid(key, source))
 }
 
-/// Reads one setting, applying its §6.5 default when no row exists.
-///
-/// # Errors
-///
-/// Returns [`StorageError::Settings`] when a row exists but its value
-/// is not valid JSON or outside the key's contract (an explicit error,
-/// never a silent default), and [`StorageError::Sql`] when the query
-/// fails.
-pub fn get(conn: &Connection, key: SettingKey) -> Result<SettingValue, StorageError> {
+/// Reads one setting, applying its §6.5 default when no row exists —
+/// the single read path the typed accessors share.
+fn read_one(conn: &Connection, key: SettingKey) -> Result<SettingValue, StorageError> {
     let stored: Option<String> = conn
         .query_row(
             "SELECT value FROM settings WHERE key = ?1",
@@ -801,6 +811,154 @@ pub fn get(conn: &Connection, key: SettingKey) -> Result<SettingValue, StorageEr
     match stored {
         Some(text) => parse_stored(key, &text),
         None => Ok(key.default_value()),
+    }
+}
+
+/// Reads an integer setting — the five ranged keys' kind (§6.5
+/// "Type": integer), the value already inside the key's range (the
+/// parse validates it).
+///
+/// The typed single-key read of the settings repository: the key→kind
+/// pairing rule is the store's own, so the accessor refuses a value of
+/// another variant with the one typed [`SettingsError::Type`] and the
+/// caller maps one store error (D-537; audit part-6 P2-3) — no hand
+/// downcast, no "unreachable" arm at the consumer. A missing row
+/// answers the §6.5 default.
+///
+/// # Errors
+///
+/// Returns [`StorageError::Settings`] whose source is the one typed
+/// [`SettingsError::Type`] when the value's variant is not
+/// [`SettingValue::Int`] — a corrupt stored cell and a caller bug
+/// (this accessor on a non-integer key) surface identically — or any
+/// other parse failure of the corrupt-cells policy, and
+/// [`StorageError::Sql`] when the query fails.
+pub fn get_int(conn: &Connection, key: SettingKey) -> Result<i64, StorageError> {
+    match read_one(conn, key)? {
+        SettingValue::Int(value) => Ok(value),
+        found => Err(invalid(
+            key,
+            SettingsError::Type {
+                expected: ValueKind::Integer.as_str(),
+                found: found.kind().as_str(),
+            },
+        )),
+    }
+}
+
+/// Reads a boolean setting — the two switches' kind (§6.5 "Type":
+/// boolean). The pairing refusal story is [`get_int`]'s.
+///
+/// # Errors
+///
+/// Returns [`StorageError::Settings`] whose source is the one typed
+/// [`SettingsError::Type`] when the value's variant is not
+/// [`SettingValue::Bool`], any other parse failure of the
+/// corrupt-cells policy, and [`StorageError::Sql`] when the query
+/// fails.
+pub fn get_bool(conn: &Connection, key: SettingKey) -> Result<bool, StorageError> {
+    match read_one(conn, key)? {
+        SettingValue::Bool(value) => Ok(value),
+        found => Err(invalid(
+            key,
+            SettingsError::Type {
+                expected: ValueKind::Boolean.as_str(),
+                found: found.kind().as_str(),
+            },
+        )),
+    }
+}
+
+/// Reads a string-list setting — the two bounded lists' kind (§6.5
+/// "Type": string list, D-531's stated bounds). The pairing refusal
+/// story is [`get_int`]'s.
+///
+/// # Errors
+///
+/// Returns [`StorageError::Settings`] whose source is the one typed
+/// [`SettingsError::Type`] when the value's variant is not
+/// [`SettingValue::StrList`], any other parse failure of the
+/// corrupt-cells policy, and [`StorageError::Sql`] when the query
+/// fails.
+pub fn get_str_list(conn: &Connection, key: SettingKey) -> Result<Vec<String>, StorageError> {
+    match read_one(conn, key)? {
+        SettingValue::StrList(value) => Ok(value),
+        found => Err(invalid(
+            key,
+            SettingsError::Type {
+                expected: ValueKind::StrList.as_str(),
+                found: found.kind().as_str(),
+            },
+        )),
+    }
+}
+
+/// Reads a scheme setting (§6.5 `default.scheme`, one of A/B/C). The
+/// pairing refusal story is [`get_int`]'s.
+///
+/// # Errors
+///
+/// Returns [`StorageError::Settings`] whose source is the one typed
+/// [`SettingsError::Type`] when the value's variant is not
+/// [`SettingValue::Scheme`], any other parse failure of the
+/// corrupt-cells policy, and [`StorageError::Sql`] when the query
+/// fails.
+pub fn get_scheme(conn: &Connection, key: SettingKey) -> Result<Scheme, StorageError> {
+    match read_one(conn, key)? {
+        SettingValue::Scheme(value) => Ok(value),
+        found => Err(invalid(
+            key,
+            SettingsError::Type {
+                expected: ValueKind::Scheme.as_str(),
+                found: found.kind().as_str(),
+            },
+        )),
+    }
+}
+
+/// Reads a base-name setting (§6.5 `default.base_name`). The pairing
+/// refusal story is [`get_int`]'s.
+///
+/// # Errors
+///
+/// Returns [`StorageError::Settings`] whose source is the one typed
+/// [`SettingsError::Type`] when the value's variant is not
+/// [`SettingValue::BaseName`], any other parse failure of the
+/// corrupt-cells policy, and [`StorageError::Sql`] when the query
+/// fails.
+pub fn get_base_name(conn: &Connection, key: SettingKey) -> Result<BaseName, StorageError> {
+    match read_one(conn, key)? {
+        SettingValue::BaseName(value) => Ok(value),
+        found => Err(invalid(
+            key,
+            SettingsError::Type {
+                expected: ValueKind::BaseName.as_str(),
+                found: found.kind().as_str(),
+            },
+        )),
+    }
+}
+
+/// Reads an extra-file setting (§6.5 `default.extra_*`). The pairing
+/// refusal story is [`get_int`]'s.
+///
+/// # Errors
+///
+/// Returns [`StorageError::Settings`] whose source is the one typed
+/// [`SettingsError::Type`] when the value's variant is not
+/// [`SettingValue::ExtraFile`], any other parse failure of the
+/// corrupt-cells policy, and [`StorageError::Sql`] when the query
+/// fails.
+pub fn get_extra_file(conn: &Connection, key: SettingKey) -> Result<ExtraFile, StorageError> {
+    match read_one(conn, key)? {
+        SettingValue::ExtraFile(value) => Ok(value),
+        found => Err(invalid(
+            key,
+            SettingsError::Type {
+                expected: ValueKind::ExtraFile.as_str(),
+                found: found.kind().as_str(),
+            },
+        )),
     }
 }
 

@@ -125,7 +125,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
-use eunomia_store::settings::{self, SettingKey, SettingValue};
+use eunomia_store::settings::{self, SettingKey};
 
 use crate::commands::{managed_db, reject_during_sync, settings_cell_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
@@ -910,35 +910,22 @@ pub(crate) async fn run_startup_check<R: Runtime>(
     updater: &Updater,
 ) -> Result<Option<UpdateCheckResult>, AppError> {
     let database = managed_db(app)?;
-    let stored = database
+    // The gate read through the store's typed accessor (D-537): the
+    // key→kind pairing is the store's own rule, refused by the
+    // accessor with the one typed `SettingsError::Type` — the corrupt
+    // cell and the caller bug surface identically through the shared
+    // settings mapper (class-only diagnostic), never a panic, and the
+    // startup failure degrades like any logged read failure.
+    let enabled = database
         .run(|transaction| {
-            settings::get(transaction, SettingKey::UpdateCheckOnStart)
+            settings::get_bool(transaction, SettingKey::UpdateCheckOnStart)
                 .map_err(settings_cell_to_app_error)
         })
         .await?;
-    // The only variant the store's parse accepts for a boolean key;
-    // the arm is exhaustive over the rest so a future kind change is
-    // a conscious edit (the retention `read_limits` shape — kept an
-    // error, not a panic, so it degrades into the logged startup
-    // failure).
-    let SettingValue::Bool(enabled) = stored else {
-        return Err(startup_gate_unreadable());
-    };
     if !enabled {
         return Ok(None);
     }
     check_release(app, updater).await.map(Some)
-}
-
-/// The unreachable-shape diagnostic of the gate read (see the `else`
-/// arm above): the recorded fallback code with a class-only label,
-/// never the stored value.
-fn startup_gate_unreadable() -> AppError {
-    d037_fallback(
-        "SettingsShape",
-        "update.check_on_start did not answer a boolean (unreachable through the \
-         validated settings path)",
-    )
 }
 
 /// The session tail's UPD-001 step (§7.9: "Update check at startup (if
@@ -1057,29 +1044,4 @@ where
     });
     token.attach(&handle);
     handle
-}
-
-#[cfg(test)]
-mod tests {
-    //! The unreachable-arm pin (the D-274 `variants.rs` precedent):
-    //! the gate read's diagnostic refusal, driven directly because no
-    //! runtime can stage it (the validated settings path answers a
-    //! boolean). Every oracle a literal, never derived from the code.
-    use super::*;
-
-    #[test]
-    fn the_startup_gate_refusal_is_the_d037_envelope_with_its_own_label() {
-        let error = startup_gate_unreadable();
-        assert_eq!(error.code, ErrorCode::DbLocked);
-        let details = error.details.expect("the refusal carries details");
-        assert_eq!(details.os_code, None);
-        assert_eq!(details.os_kind.as_deref(), Some("SettingsShape"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some(
-                "update.check_on_start did not answer a boolean (unreachable through the \
-                 validated settings path)"
-            )
-        );
-    }
 }

@@ -85,7 +85,7 @@ use crate::db::Db;
 use crate::errors::{AppError, ErrorCode, ErrorDetails};
 use crate::logging;
 use eunomia_store::action_log::{self, CleanupCounts, LogLimits};
-use eunomia_store::settings::{self, SettingKey, SettingValue};
+use eunomia_store::settings::{self, SettingKey};
 use eunomia_store::storage::StorageError;
 
 /// How long the retention task sleeps between cleanups (LOG-006:
@@ -477,50 +477,21 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Reads the two LOG-006 limits from the settings repository — the
-/// single validation owner of their ranges (D-039): whatever `get`
-/// returns is §6.5-valid, so the cleanup receives in-range values by
-/// construction, and a corrupt cell fails the operation explicitly
-/// (the settings corrupt-cells policy) instead of defaulting.
+/// Reads the two LOG-006 limits from the settings repository through
+/// the store's typed accessor (D-537) — the single validation owner
+/// of their ranges (D-039): whatever `get_int` returns is §6.5-valid
+/// and in range by construction, and a corrupt cell fails the
+/// operation explicitly (the settings corrupt-cells policy) instead
+/// of defaulting. The key→kind pairing is refused by the accessor
+/// itself, so no arm here re-derives it.
 fn read_limits(tx: &Transaction<'_>) -> Result<LogLimits, AppError> {
-    let max_entries = settings::get(tx, SettingKey::LogMaxEntries).map_err(storage_to_app_error)?;
-    let max_days = settings::get(tx, SettingKey::LogMaxDays).map_err(storage_to_app_error)?;
-    match (max_entries, max_days) {
-        // The only variant `from_json` accepts for these keys (the
-        // kind check, D-039); the arm is exhaustive over the rest so
-        // a future kind change is a conscious edit here.
-        (SettingValue::Int(max_entries), SettingValue::Int(max_days)) => Ok(LogLimits {
-            max_entries,
-            max_days,
-        }),
-        (other_entries, other_days) => {
-            // Unreachable through the validated settings path: `get`
-            // itself rejects a stored value of the wrong kind. Kept
-            // as an error, not a panic, so a future repository change
-            // degrades into a logged cleanup failure, not a crashed
-            // startup task.
-            Err(unclassified_storage_shape(&format!(
-                "log.max_entries = {}, log.max_days = {}",
-                kind_name(&other_entries),
-                kind_name(&other_days)
-            )))
-        }
-    }
-}
-
-/// The name of a setting value's variant, for the unreachable-kind
-/// error message (diagnostics only — the values themselves never
-/// enter the message).
-fn kind_name(value: &SettingValue) -> &'static str {
-    match value {
-        SettingValue::Scheme(_) => "a scheme",
-        SettingValue::BaseName(_) => "a base name",
-        SettingValue::ExtraFile(_) => "an extra file",
-        SettingValue::Bool(_) => "a boolean",
-        SettingValue::Int(_) => "an integer",
-        SettingValue::Str(_) => "a string",
-        SettingValue::StrList(_) => "a string list",
-    }
+    let max_entries =
+        settings::get_int(tx, SettingKey::LogMaxEntries).map_err(storage_to_app_error)?;
+    let max_days = settings::get_int(tx, SettingKey::LogMaxDays).map_err(storage_to_app_error)?;
+    Ok(LogLimits {
+        max_entries,
+        max_days,
+    })
 }
 
 /// Maps a storage failure of the retention pass onto the §7.10 wire
@@ -595,6 +566,7 @@ mod tests {
     //! carries the storage reason.
 
     use super::*;
+    use eunomia_store::settings::SettingValue;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 

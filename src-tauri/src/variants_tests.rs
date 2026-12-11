@@ -249,13 +249,15 @@ fn seed_error(error: eunomia_store::library::LibraryError) -> crate::errors::App
 /// command under test finds a versioned entity (§9.8) exactly as in
 /// production.
 fn record_create_version(tx: &rusqlite::Transaction<'_>, variant: &Variant) -> Result<(), ()> {
-    let max_revisions = match eunomia_store::settings::get(
+    let max_revisions = eunomia_store::settings::get_int(
         tx,
         eunomia_store::settings::SettingKey::HistoryMaxRevisions,
-    ) {
-        Ok(eunomia_store::settings::SettingValue::Int(value)) => value,
-        _ => 200,
-    };
+    )
+    // A missing row answers the §6.5 default; a REFUSED read (a
+    // corrupt or mispaired cell) fails the seed loudly instead of
+    // silently seeding 200 — the swallow the production reads no
+    // longer have (D-537).
+    .map_err(|_| ())?;
     eunomia_store::library_versions::record_variant(
         tx,
         &variant.id,

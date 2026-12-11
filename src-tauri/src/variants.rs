@@ -79,12 +79,14 @@ use eunomia_store::library::{
     restore_variant, set_main_variant, update_variant,
 };
 use eunomia_store::library_versions::{Recorded, RevisionError, VariantOp, record_variant};
-use eunomia_store::settings::{SettingKey, SettingValue};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{activity_log_to_app_error, journal_and_record, managed_db, rejected_field};
+use crate::commands::{
+    activity_log_to_app_error, history_max_revisions, journal_and_record, managed_db,
+    rejected_field,
+};
 use crate::db;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 
@@ -435,31 +437,6 @@ fn with_number(error: AppError, key: &str, value: usize) -> AppError {
 // The shared internals
 // ---------------------------------------------------------------------------
 
-/// Reads the §6.5 `history.max_revisions` limit through the store's
-/// single read path (D-039) inside the caller's transaction — so the
-/// prune is atomic with the write it follows. A missing row answers
-/// the §6.5 default; a corrupt cell answers the settings corrupt
-/// fallback (never `E_VALIDATION` — corruption is not the caller's
-/// input, the T-027 round-2 rule).
-fn max_revisions(transaction: &rusqlite::Transaction<'_>) -> Result<i64, AppError> {
-    match eunomia_store::settings::get(transaction, SettingKey::HistoryMaxRevisions) {
-        Ok(SettingValue::Int(value)) => Ok(value),
-        // Unreachable: `get` re-parses every stored cell through the
-        // key's §6.5 contract (the `WriteDefaults` rule), typed
-        // honestly instead of `unwrap`ped.
-        Ok(_) => Err(crate::commands::settings_cell_to_app_error(
-            eunomia_store::storage::StorageError::Settings {
-                key: SettingKey::HistoryMaxRevisions.as_str().to_owned(),
-                source: eunomia_store::settings::SettingsError::Type {
-                    expected: "int",
-                    found: "another variant",
-                },
-            },
-        )),
-        Err(error) => Err(crate::commands::settings_cell_to_app_error(error)),
-    }
-}
-
 /// Records one version of the variant (§9.8, inside the caller's
 /// transaction) with the snapshot pair of the row as it stands — the
 /// ALG-070 gate decides whether a row is written.
@@ -476,7 +453,7 @@ fn record_version(
         op,
         &snapshot,
         &hash,
-        max_revisions(transaction)?,
+        history_max_revisions(transaction)?,
     )
     .map_err(revision_store_to_app_error)
 }

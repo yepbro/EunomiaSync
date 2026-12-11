@@ -4129,36 +4129,33 @@ pub(crate) struct WriteDefaults {
 }
 
 impl WriteDefaults {
-    /// Reads the four keys through the store's single read path
-    /// (D-039) inside the caller's transaction — so the copy is atomic
+    /// Reads the four keys through the store's typed accessors (D-537,
+    /// D-039) inside the caller's transaction — so the copy is atomic
     /// with the create that consumes it (a concurrent `settings_set`
     /// cannot split them). A missing row answers the §6.5 default; a
     /// corrupt cell answers the settings corrupt fallback
     /// ([`settings_cell_to_app_error`], never `E_VALIDATION` — the
-    /// T-027 round-2 rule: corruption is not the caller's input).
+    /// T-027 round-2 rule: corruption is not the caller's input). The
+    /// key→kind pairing is the store's own rule now: the accessors
+    /// refuse a wrong-variant value with the one typed
+    /// [`SettingsError::Type`], so this seam has no "unreachable"
+    /// arm of its own.
     ///
     /// # Errors
     ///
-    /// The settings corrupt fallback for a cell that cannot be read,
-    /// and the recorded D-037 fallback for a value of the wrong variant
-    /// (unreachable: `get` re-parses through the key's §6.5 contract).
+    /// The settings corrupt fallback for a cell that cannot be read.
     pub(crate) fn load(transaction: &rusqlite::Transaction<'_>) -> Result<Self, AppError> {
-        let scheme = match stored_default(transaction, SettingKey::DefaultScheme)? {
-            SettingValue::Scheme(scheme) => scheme,
-            _ => return Err(unpaired_setting(SettingKey::DefaultScheme)),
-        };
-        let base_name = match stored_default(transaction, SettingKey::DefaultBaseName)? {
-            SettingValue::BaseName(base_name) => base_name,
-            _ => return Err(unpaired_setting(SettingKey::DefaultBaseName)),
-        };
-        let extra_local = match stored_default(transaction, SettingKey::DefaultExtraLocal)? {
-            SettingValue::ExtraFile(extra) => extra,
-            _ => return Err(unpaired_setting(SettingKey::DefaultExtraLocal)),
-        };
-        let extra_project = match stored_default(transaction, SettingKey::DefaultExtraProject)? {
-            SettingValue::ExtraFile(extra) => extra,
-            _ => return Err(unpaired_setting(SettingKey::DefaultExtraProject)),
-        };
+        let scheme = eunomia_store::settings::get_scheme(transaction, SettingKey::DefaultScheme)
+            .map_err(settings_cell_to_app_error)?;
+        let base_name =
+            eunomia_store::settings::get_base_name(transaction, SettingKey::DefaultBaseName)
+                .map_err(settings_cell_to_app_error)?;
+        let extra_local =
+            eunomia_store::settings::get_extra_file(transaction, SettingKey::DefaultExtraLocal)
+                .map_err(settings_cell_to_app_error)?;
+        let extra_project =
+            eunomia_store::settings::get_extra_file(transaction, SettingKey::DefaultExtraProject)
+                .map_err(settings_cell_to_app_error)?;
         Ok(Self {
             scheme,
             base_name,
@@ -4446,35 +4443,6 @@ fn derived_name(root: &Path) -> Result<String, AppError> {
         .unwrap_or_default();
     eunomia_core::project_validators::validate_name(&raw)
         .map_err(|source| rejected_field("name", &raw, &source.to_string()))
-}
-
-/// Reads one §6.5 setting the new project copies, through the store's
-/// single read path (D-039): a missing row answers the §6.5 default, a
-/// corrupt cell answers the settings corrupt fallback
-/// ([`settings_cell_to_app_error`], never `E_VALIDATION` — the T-027
-/// round-2 rule: corruption is not the caller's input).
-fn stored_default(
-    transaction: &rusqlite::Transaction<'_>,
-    key: SettingKey,
-) -> Result<SettingValue, AppError> {
-    eunomia_store::settings::get(transaction, key).map_err(settings_cell_to_app_error)
-}
-
-/// The wrong-variant arm of a default-setting read: `get` re-parses
-/// every stored cell through the key's §6.5 contract, so a value of
-/// the wrong variant reaching the destructure means the read's own
-/// validation was bypassed — unreachable, but typed honestly instead
-/// of `unwrap`ped. The synthesized `SettingsError::Type` rides the
-/// shared mapper, whose diagnostic is class-only (the fields never
-/// reach the wire or the log).
-fn unpaired_setting(key: SettingKey) -> AppError {
-    settings_cell_to_app_error(StorageError::Settings {
-        key: key.as_str().to_owned(),
-        source: SettingsError::Type {
-            expected: "the key's §6.5 type",
-            found: "another variant",
-        },
-    })
 }
 
 /// The D-29 input: the colors held by ACTIVE projects, one entry per
@@ -6565,27 +6533,17 @@ fn instruction_of(
 }
 
 /// `history.max_revisions` read in the operation's own transaction
-/// (ALG-072's caller contract, D-188): the §6.5-validated value the
-/// prune runs on — the settings store owns the range (10–1000), this
-/// seam only hands the number on. A corrupt stored cell surfaces
+/// (ALG-072's caller contract, D-188) through the store's typed
+/// accessor (D-537): the §6.5-validated value the prune runs on — the
+/// settings store owns the range (10–1000) and the key→kind pairing,
+/// this seam only hands the number on. A corrupt stored cell surfaces
 /// through the settings read mapper (class-only diagnostic, never
 /// the stored value).
-fn history_max_revisions(transaction: &rusqlite::Transaction<'_>) -> Result<i64, AppError> {
-    match eunomia_store::settings::get(transaction, SettingKey::HistoryMaxRevisions)
-        .map_err(settings_cell_to_app_error)?
-    {
-        SettingValue::Int(limit) => Ok(limit),
-        // Unreachable: `get` answers the key's default or a §6.5-parsed
-        // value, and the key's value kind is Int (the store's own
-        // pairing rule) — the recorded fallback, never a guess.
-        _ => Err(settings_cell_to_app_error(StorageError::Settings {
-            key: SettingKey::HistoryMaxRevisions.as_str().to_owned(),
-            source: SettingsError::Type {
-                expected: "int",
-                found: "the value the key's own reader produced",
-            },
-        })),
-    }
+pub(crate) fn history_max_revisions(
+    transaction: &rusqlite::Transaction<'_>,
+) -> Result<i64, AppError> {
+    eunomia_store::settings::get_int(transaction, SettingKey::HistoryMaxRevisions)
+        .map_err(settings_cell_to_app_error)
 }
 
 /// Records the instruction's version (§9.8 ALG-070/071) for the row's

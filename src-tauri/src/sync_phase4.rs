@@ -149,7 +149,7 @@ use eunomia_store::action_log::{
 use eunomia_store::backup_retention;
 use eunomia_store::projects;
 use eunomia_store::settings;
-use eunomia_store::settings::{SettingKey, SettingValue};
+use eunomia_store::settings::SettingKey;
 use eunomia_store::sync_runs::{SyncRun, SyncRunProjectStatus, finish_run};
 
 use crate::commands::{managed_db, projects_store_to_app_error};
@@ -377,16 +377,14 @@ where
             // docs' ruling): the files the sweep already removed stay
             // removed, the records still `ok` retry next run.
             let mut retention = RetentionReport::default();
-            let keep = settings::get(tx, SettingKey::BackupRetention)
-                .ok()
-                .and_then(|value| match value {
-                    SettingValue::Int(keep) => Some(keep),
-                    // `get` validates the cell against the key's own
-                    // contract, so another variant is a broken
-                    // invariant of that chain — class-only, never the
-                    // stored value (SEC-008).
-                    _ => None,
-                });
+            // The typed read (D-537): the store's accessor owns the
+            // key→kind pairing, so a wrong-variant value cannot reach
+            // this seam as a variant to match. A refused read (a
+            // corrupt cell, a SQL failure) is swallowed into the
+            // failure line below — REPORTED, never raised (the module
+            // docs' ruling), and class-only (SEC-008): the sentence is
+            // fixed, the stored value never travels.
+            let keep = settings::get_int(tx, SettingKey::BackupRetention).ok();
             match keep {
                 Some(keep) => match backup_retention::apply(tx, &data_dir, keep) {
                     Ok(outcome) => {
