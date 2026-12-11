@@ -56,6 +56,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eunomia_core::backup_name::{BackupTime, backup_relative_path};
+use eunomia_core::marker::MarkerTime;
 use eunomia_core::project::{BaseName as CoreBaseName, ProjectId, Scheme as CoreScheme};
 use eunomia_store::backup_records::{
     BackupRecordPage, BackupRecordStatus, BackupRecordsError, CheckedCopy, NewBackupRecord,
@@ -296,12 +297,14 @@ fn sample_record<'a>(
 /// created_at/id ordering fixtures have a real timeline.
 fn stamp_time(n: usize) -> BackupTime {
     BackupTime {
-        year: 2026,
-        month: 11,
-        day: 21,
-        hour: 12,
-        minute: 0,
-        second: 1,
+        time: MarkerTime {
+            year: 2026,
+            month: 11,
+            day: 21,
+            hour: 12,
+            minute: 0,
+            second: 1,
+        },
         millisecond: u16::try_from(100 + n).expect("a small millisecond field"),
     }
 }

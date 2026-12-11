@@ -89,15 +89,19 @@
 //! form gives lexically.
 //!
 //! The time is a PARAMETER, never a clock: [`BackupTime`] is the
-//! seven decomposed civil fields (year…millisecond) of D-061's
-//! posture — core has no time library (jiff is the store layer's
-//! dependency, D-035, and core's allow-list is serde/thiserror/
-//! sha2, D-017), so the caller resolves the run's instant into UTC
-//! civil fields once and passes them down; the field domains are
-//! asserted with the crate's broken-invariant panic posture
-//! (D-061: the fields arrive from a time library's civil
-//! accessors, which never produce out-of-range values; month
-//! lengths stay the calendar's truth, not the stamp's).
+//! stamp's decomposed civil fields — the six [`MarkerTime`] fields
+//! the creation marker shares, plus BKP-001's millisecond (D-542's
+//! composition). `jiff` has been this crate's dependency since D-104
+//! (the marker clock's allow-list edge on top of D-017's), so the
+//! caller holding a run instant converts it through
+//! [`BackupTime::from_timestamp`] in `marker_clock` — next to the
+//! marker's own capture, the crate's one place an instant decomposes
+//! into civil fields; this module formats the fields it is handed
+//! and touches no time-library types itself. The field domains are
+//! asserted through the one shared civil-domain check (the crate's
+//! broken-invariant panic posture, D-061: the fields arrive from a
+//! time library's civil accessors, which never produce out-of-range
+//! values; month lengths stay the calendar's truth, not the stamp's).
 //!
 //! # `hash8`: the first 8 of the SHA-256 hex
 //!
@@ -132,6 +136,7 @@
 //! use eunomia_core::backup_name::{
 //!     BackupTime, backup_relative_path, project_slug,
 //! };
+//! use eunomia_core::marker::MarkerTime;
 //! use eunomia_core::project::{BaseName, ProjectId, Scheme};
 //!
 //! // The slug: cleaned, kebab-cased, at most 40 characters.
@@ -146,8 +151,11 @@
 //!     Scheme::A,
 //!     BaseName::AgentsMd,
 //!     BackupTime {
-//!         year: 2026, month: 11, day: 19,
-//!         hour: 10, minute: 30, second: 0, millisecond: 123,
+//!         time: MarkerTime {
+//!             year: 2026, month: 11, day: 19,
+//!             hour: 10, minute: 30, second: 0,
+//!         },
+//!         millisecond: 123,
 //!     },
 //!     "d2a2446b2437df4c64a4db2b3a49a45e519fddf98e8718ac0fb9f682f9b83d27",
 //! )
@@ -163,6 +171,7 @@ use std::path::{Component, Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::marker::{MarkerTime, assert_civil_domain};
 use crate::project::{BaseName, ProjectId, Scheme};
 
 /// The longest slug BKP-001 allows: "the cleaned project name, up
@@ -177,45 +186,52 @@ const SLUG_FALLBACK: &str = "project";
 /// The UTC time a backup name stamps (spec §7.6 BKP-001:
 /// `<UTC YYYYMMDDTHHMMSSmmmZ>`).
 ///
-/// The seven civil fields of the stamp, decomposed — the shape a
-/// time library's civil accessors hand out. `eunomia-core` has no
-/// time library (D-017's allow-list; `jiff` is the store layer's
-/// dependency, D-035), so the caller resolves the run's instant
-/// into UTC civil fields once and passes them in; this crate never
-/// touches a clock. The fields are UTC by construction: the `Z` the
-/// stamp prints is a claim about them, and the caller makes it.
+/// The stamp's civil fields, decomposed: the six shared fields of
+/// [`MarkerTime`] — the same record the creation marker stamps —
+/// plus the millisecond BKP-001's `mmm` adds. The composition
+/// (D-542) shares the domain check and the jiff decomposition with
+/// the marker's: one civil-domain assert serves both stamps, and
+/// one conversion ([`BackupTime::from_timestamp`], in `marker_clock`
+/// next to the marker's own capture) resolves an
+/// instant into these fields — this module reads no clock and
+/// touches no time-library types; hand-built fixtures (tests, the
+/// bench) construct the record directly.
 ///
-/// The field domains are checked when the stamp is formatted; month
-/// lengths are not (D-061's posture: a day of 31 is accepted in any
-/// month — the fields arrive from a time library's civil
+/// The fields are UTC by construction: the `Z` the stamp prints is
+/// a claim about them, and the caller makes it — `from_timestamp`
+/// renders the instant in UTC, a hand-built fixture owns its own
+/// values.
+///
+/// The field domains are checked when the stamp is formatted — the
+/// shared civil-domain check plus the millisecond's own assert;
+/// month lengths are not (D-061's posture: a day of 31 is accepted
+/// in any month — the fields arrive from a time library's civil
 /// accessors, which never produce impossible dates).
 ///
 /// # Examples
 ///
 /// ```
 /// use eunomia_core::backup_name::BackupTime;
+/// use eunomia_core::marker::MarkerTime;
 ///
 /// let time = BackupTime {
-///     year: 2026, month: 11, day: 19,
-///     hour: 10, minute: 30, second: 0, millisecond: 123,
+///     time: MarkerTime {
+///         year: 2026, month: 11, day: 19,
+///         hour: 10, minute: 30, second: 0,
+///     },
+///     millisecond: 123,
 /// };
-/// assert_eq!((time.year, time.millisecond), (2026, 123));
+/// assert_eq!((time.time.year, time.millisecond), (2026, 123));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BackupTime {
-    /// The year, `1..=9999`, printed as four digits (`YYYY`).
-    pub year: i16,
-    /// The month, `1..=12`, printed as two digits (`MM`).
-    pub month: u8,
-    /// The day of the month, `1..=31`, printed as two digits (`DD`).
-    pub day: u8,
-    /// The hour, `0..=23`, printed as two digits (`HH`).
-    pub hour: u8,
-    /// The minute, `0..=59`, printed as two digits (`MM`).
-    pub minute: u8,
-    /// The second, `0..=59`, printed as two digits (`SS`) — a time
-    /// library's civil second never reaches 60.
-    pub second: u8,
+    /// The shared civil fields — year `1..=9999` printed as four
+    /// digits (`YYYY`), month `1..=12` (`MM`), day of month `1..=31`
+    /// (`DD`), hour `0..=23` (`HH`), minute `0..=59` (`MM`), second
+    /// `0..=59` (`SS`, a time library's civil second never reaches
+    /// 60) — the same record and the same domain check as the
+    /// creation marker's stamp.
+    pub time: MarkerTime,
     /// The millisecond, `0..=999`, printed as three digits (`mmm`).
     pub millisecond: u16,
 }
@@ -438,14 +454,18 @@ pub fn backup_dir_name(
 ///
 /// ```
 /// use eunomia_core::backup_name::{BackupTime, backup_file_name};
+/// use eunomia_core::marker::MarkerTime;
 /// use eunomia_core::project::{BaseName, Scheme};
 ///
 /// let name = backup_file_name(
 ///     Scheme::A,
 ///     BaseName::AgentsMd,
 ///     BackupTime {
-///         year: 2026, month: 11, day: 19,
-///         hour: 10, minute: 30, second: 0, millisecond: 123,
+///         time: MarkerTime {
+///             year: 2026, month: 11, day: 19,
+///             hour: 10, minute: 30, second: 0,
+///         },
+///         millisecond: 123,
 ///     },
 ///     "d2a2446b2437df4c64a4db2b3a49a45e519fddf98e8718ac0fb9f682f9b83d27",
 /// )
@@ -488,6 +508,7 @@ pub fn backup_file_name(
 ///
 /// ```
 /// use eunomia_core::backup_name::{BackupTime, backup_relative_path};
+/// use eunomia_core::marker::MarkerTime;
 /// use eunomia_core::project::{BaseName, ProjectId, Scheme};
 ///
 /// let path = backup_relative_path(
@@ -496,8 +517,11 @@ pub fn backup_file_name(
 ///     Scheme::C,
 ///     BaseName::ClaudeMd,
 ///     BackupTime {
-///         year: 2026, month: 5, day: 3,
-///         hour: 7, minute: 8, second: 9, millisecond: 42,
+///         time: MarkerTime {
+///             year: 2026, month: 5, day: 3,
+///             hour: 7, minute: 8, second: 9,
+///         },
+///         millisecond: 42,
 ///     },
 ///     "d2a2446b2437df4c64a4db2b3a49a45e519fddf98e8718ac0fb9f682f9b83d27",
 /// )
@@ -885,33 +909,26 @@ fn validate_project_id(id: &str) -> Result<(), BackupNameError> {
 ///
 /// # Panics
 ///
-/// Panics if a [`BackupTime`] field left its documented domain —
-/// the crate's broken-invariant posture (D-061): the fields arrive
-/// from a time library's civil accessors, which never produce
-/// out-of-range values.
+/// Panics if a field left its documented domain — the shared
+/// civil-domain check over the six [`MarkerTime`] fields (D-542),
+/// plus the millisecond's own assert. The crate's broken-invariant
+/// posture (D-061): the fields arrive from a time library's civil
+/// accessors, which never produce out-of-range values.
 fn utc_stamp(time: BackupTime) -> String {
-    let BackupTime {
+    let BackupTime { time, millisecond } = time;
+    assert_civil_domain(time);
+    assert!(
+        (0..=999).contains(&millisecond),
+        "the millisecond must be 0..=999"
+    );
+    let MarkerTime {
         year,
         month,
         day,
         hour,
         minute,
         second,
-        millisecond,
     } = time;
-    assert!(
-        (1..=9999).contains(&year),
-        "the year must be 1..=9999, printed as four digits"
-    );
-    assert!((1..=12).contains(&month), "the month must be 1..=12");
-    assert!((1..=31).contains(&day), "the day must be 1..=31");
-    assert!((0..=23).contains(&hour), "the hour must be 0..=23");
-    assert!((0..=59).contains(&minute), "the minute must be 0..=59");
-    assert!((0..=59).contains(&second), "the second must be 0..=59");
-    assert!(
-        (0..=999).contains(&millisecond),
-        "the millisecond must be 0..=999"
-    );
 
     format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}{millisecond:03}Z")
 }
@@ -945,12 +962,14 @@ mod tests {
 
     fn time_2026_11_19() -> BackupTime {
         BackupTime {
-            year: 2026,
-            month: 11,
-            day: 19,
-            hour: 10,
-            minute: 30,
-            second: 0,
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 19,
+                hour: 10,
+                minute: 30,
+                second: 0,
+            },
             millisecond: 123,
         }
     }
@@ -1323,12 +1342,14 @@ mod tests {
     fn every_field_is_zero_padded_to_its_width() {
         // Single-digit fields pad: YYYY=4, MM/DD/HH/MM/SS=2, mmm=3.
         let time = BackupTime {
-            year: 26,
-            month: 5,
-            day: 3,
-            hour: 7,
-            minute: 8,
-            second: 9,
+            time: MarkerTime {
+                year: 26,
+                month: 5,
+                day: 3,
+                hour: 7,
+                minute: 8,
+                second: 9,
+            },
             millisecond: 42,
         };
         let name = backup_file_name(Scheme::C, BaseName::ClaudeMd, time, SHA256).unwrap();
@@ -1336,12 +1357,14 @@ mod tests {
 
         // The domain's floors and ceilings, all fixed-width:
         let floor = BackupTime {
-            year: 1,
-            month: 1,
-            day: 1,
-            hour: 0,
-            minute: 0,
-            second: 0,
+            time: MarkerTime {
+                year: 1,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0,
+            },
             millisecond: 0,
         };
         assert_eq!(
@@ -1349,12 +1372,14 @@ mod tests {
             "00010101T000000000Z"
         );
         let ceiling = BackupTime {
-            year: 9999,
-            month: 12,
-            day: 31,
-            hour: 23,
-            minute: 59,
-            second: 59,
+            time: MarkerTime {
+                year: 9999,
+                month: 12,
+                day: 31,
+                hour: 23,
+                minute: 59,
+                second: 59,
+            },
             millisecond: 999,
         };
         assert_eq!(
@@ -1364,94 +1389,111 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "the year must be 1..=9999")]
+    #[should_panic(expected = "civil year 0 is outside 1..=9999")]
     fn year_zero_panics() {
         let _ = utc_stamp(BackupTime {
-            year: 0,
-            month: 1,
-            day: 1,
-            hour: 0,
-            minute: 0,
-            second: 0,
-            millisecond: 0,
+            time: MarkerTime {
+                year: 0,
+                ..time_2026_11_19().time
+            },
+            ..time_2026_11_19()
         });
     }
 
     #[test]
-    #[should_panic(expected = "the year must be 1..=9999")]
+    #[should_panic(expected = "civil year 10000 is outside 1..=9999")]
     fn year_ten_thousand_panics() {
         let _ = utc_stamp(BackupTime {
-            year: 10000,
-            month: 1,
-            day: 1,
-            hour: 0,
-            minute: 0,
-            second: 0,
-            millisecond: 0,
+            time: MarkerTime {
+                year: 10000,
+                ..time_2026_11_19().time
+            },
+            ..time_2026_11_19()
         });
     }
 
     #[test]
-    #[should_panic(expected = "the month must be 1..=12")]
+    #[should_panic(expected = "civil month 0 is outside 1..=12")]
     fn month_zero_panics() {
         let _ = utc_stamp(BackupTime {
-            month: 0,
+            time: MarkerTime {
+                month: 0,
+                ..time_2026_11_19().time
+            },
             ..time_2026_11_19()
         });
     }
 
     #[test]
-    #[should_panic(expected = "the month must be 1..=12")]
+    #[should_panic(expected = "civil month 13 is outside 1..=12")]
     fn month_thirteen_panics() {
         let _ = utc_stamp(BackupTime {
-            month: 13,
+            time: MarkerTime {
+                month: 13,
+                ..time_2026_11_19().time
+            },
             ..time_2026_11_19()
         });
     }
 
     #[test]
-    #[should_panic(expected = "the day must be 1..=31")]
+    #[should_panic(expected = "civil day 0 is outside 1..=31")]
     fn day_zero_panics() {
         let _ = utc_stamp(BackupTime {
-            day: 0,
+            time: MarkerTime {
+                day: 0,
+                ..time_2026_11_19().time
+            },
             ..time_2026_11_19()
         });
     }
 
     #[test]
-    #[should_panic(expected = "the day must be 1..=31")]
+    #[should_panic(expected = "civil day 32 is outside 1..=31")]
     fn day_thirty_two_panics() {
         let _ = utc_stamp(BackupTime {
-            day: 32,
+            time: MarkerTime {
+                day: 32,
+                ..time_2026_11_19().time
+            },
             ..time_2026_11_19()
         });
     }
 
     #[test]
-    #[should_panic(expected = "the hour must be 0..=23")]
+    #[should_panic(expected = "civil hour 24 is outside 0..=23")]
     fn hour_twenty_four_panics() {
         let _ = utc_stamp(BackupTime {
-            hour: 24,
+            time: MarkerTime {
+                hour: 24,
+                ..time_2026_11_19().time
+            },
             ..time_2026_11_19()
         });
     }
 
     #[test]
-    #[should_panic(expected = "the minute must be 0..=59")]
+    #[should_panic(expected = "civil minute 60 is outside 0..=59")]
     fn minute_sixty_panics() {
         let _ = utc_stamp(BackupTime {
-            minute: 60,
+            time: MarkerTime {
+                minute: 60,
+                ..time_2026_11_19().time
+            },
             ..time_2026_11_19()
         });
     }
 
     #[test]
-    #[should_panic(expected = "the second must be 0..=59")]
+    #[should_panic(expected = "civil second 60 is outside 0..=59")]
     fn second_sixty_panics() {
         // A time library's civil second never reaches a leap
         // second's 60 (D-061's posture); synthetic values stop here.
         let _ = utc_stamp(BackupTime {
-            second: 60,
+            time: MarkerTime {
+                second: 60,
+                ..time_2026_11_19().time
+            },
             ..time_2026_11_19()
         });
     }

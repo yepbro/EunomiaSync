@@ -10,6 +10,12 @@
 //! a type property, not a discipline of every caller: capture one
 //! [`MarkerClock`], ask it for a line per file, get identical lines.
 //!
+//! The module also owns the backup stamp's instant→fields conversion
+//! ([`BackupTime::from_timestamp`], D-542): `BackupTime` shares
+//! [`MarkerTime`]'s six civil fields, so their decompositions live here
+//! together — one conversion spelling for both records. That half is a
+//! pure UTC rendering, no clock read.
+//!
 //! # Where the zone comes from
 //!
 //! [`now_marker_clock`] asks `jiff` for the system time zone: the `TZ`
@@ -51,6 +57,8 @@
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+use crate::backup_name::BackupTime;
+use crate::marker::MAX_OFFSET_MINUTES;
 use crate::marker::MarkerTime;
 use crate::marker::creation_marker_line;
 
@@ -98,6 +106,69 @@ pub struct MarkerClock {
     offset_minutes: i32,
 }
 
+/// The one spelling of the jiff→civil-fields decomposition (D-542):
+/// a time library's civil accessors' values (`i16` year; `i8` month
+/// through second) into [`MarkerTime`]'s field types. Both
+/// constructors of this module — [`MarkerClock::from_instant`] and
+/// [`BackupTime::from_timestamp`] — decompose through it, so the
+/// conversion cannot fork into two spellings with two strictness
+/// regimes (the audit's P3-7: `expect` beside bare `as` casts).
+///
+/// # Panics
+///
+/// The `try_into` guards are the D-061 broken-invariant posture:
+/// jiff's civil accessors return values that always fit
+/// [`MarkerTime`]'s field types for any valid instant, so a value
+/// that cannot fit (`i8` is signed; `u8` is not) is a bug, and each
+/// `expect` message names the invariant. The fields' `1..=12`
+/// / `0..=23` … domains are a different layer — checked at format
+/// time by [`crate::marker::assert_civil_domain`] — these guards
+/// only refuse what cannot fit the target type. Direct
+/// `#[should_panic]` pins exercise each guard with an unfittable
+/// value (impossible for jiff, constructible for the function),
+/// which keeps the strictness from eroding back into bare casts —
+/// a bare cast is value-identical on every input the accessors can
+/// produce, so no test over valid instants could catch the revert.
+fn civil_fields(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> MarkerTime {
+    MarkerTime {
+        year,
+        month: month
+            .try_into()
+            .expect("jiff months are 1..=12, inside MarkerTime's domain"),
+        day: day
+            .try_into()
+            .expect("jiff days are 1..=31, inside MarkerTime's domain"),
+        hour: hour
+            .try_into()
+            .expect("jiff hours are 0..=23, inside MarkerTime's domain"),
+        minute: minute
+            .try_into()
+            .expect("jiff minutes are 0..=59, inside MarkerTime's domain"),
+        second: second
+            .try_into()
+            .expect("jiff seconds are 0..=59, inside MarkerTime's domain"),
+    }
+}
+
+/// The backup stamp's millisecond guard: a time library's subsecond
+/// accessor value (`i16`, `0..=999` from jiff) into the stamp's
+/// `u16` field. Same posture as [`civil_fields`], kept beside it
+/// rather than inside it because the marker's capture has no
+/// sub-second half — the guard belongs to [`BackupTime`]'s own
+/// field (D-542's one-conversion family, every cast named and
+/// pinned).
+///
+/// # Panics
+///
+/// A negative value cannot fit `u16`; the guard refuses it instead
+/// of wrapping — the bare-cast revert would spell `65535`. Jiff's
+/// subsecond accessor never produces one.
+fn backup_millisecond(millisecond: i16) -> u16 {
+    millisecond
+        .try_into()
+        .expect("jiff milliseconds are 0..=999, inside BackupTime's domain")
+}
+
 impl MarkerClock {
     /// Resolves one instant against one zone into the marker's fields.
     ///
@@ -122,29 +193,14 @@ impl MarkerClock {
     #[must_use]
     pub fn from_instant(instant: Timestamp, zone: TimeZone) -> Self {
         let local = instant.to_zoned_datetime(zone.clone());
-        let time = MarkerTime {
-            year: local.year(),
-            month: local
-                .month()
-                .try_into()
-                .expect("jiff months are 1..=12, inside MarkerTime's domain"),
-            day: local
-                .day()
-                .try_into()
-                .expect("jiff days are 1..=31, inside MarkerTime's domain"),
-            hour: local
-                .hour()
-                .try_into()
-                .expect("jiff hours are 0..=23, inside MarkerTime's domain"),
-            minute: local
-                .minute()
-                .try_into()
-                .expect("jiff minutes are 0..=59, inside MarkerTime's domain"),
-            second: local
-                .second()
-                .try_into()
-                .expect("jiff seconds are 0..=59, inside MarkerTime's domain"),
-        };
+        let time = civil_fields(
+            local.year(),
+            local.month(),
+            local.day(),
+            local.hour(),
+            local.minute(),
+            local.second(),
+        );
         let iana_zone = zone.iana_name().map(str::to_owned);
         // Truncating division: i32 division in Rust cuts toward zero,
         // which is the documented truncation, sign included.
@@ -202,6 +258,49 @@ impl MarkerClock {
     }
 }
 
+impl BackupTime {
+    /// Resolves one instant into the backup stamp's UTC civil fields
+    /// (BKP-001's `<UTC YYYYMMDDTHHMMSSmmmZ>`) — the backup-side twin
+    /// of [`MarkerClock::from_instant`], sitting next to it for the
+    /// same reason: this module is the crate's one place a jiff
+    /// instant decomposes into civil fields, and [`BackupTime`] now
+    /// shares [`MarkerTime`]'s six, so one conversion (D-542's
+    /// `civil_fields`) serves both records — the shell's former
+    /// `backup_time_of` with its bare casts is this function's
+    /// replacement.
+    ///
+    /// The rendering zone is UTC by definition: the stamp's `Z` is a
+    /// claim about the fields, and the caller makes it by handing
+    /// over the run instant — rendered here in [`TimeZone::UTC`].
+    /// Unlike the marker's capture, the sub-second part survives:
+    /// BKP-001's template has the `mmm` millisecond field, and
+    /// fractional digits beyond it are truncated, never rounded.
+    ///
+    /// # Panics
+    ///
+    /// This constructor is total — it cannot panic. The decomposition
+    /// guards are unreachable for jiff's accessor values (see
+    /// `civil_fields`'s and `backup_millisecond`'s posture), and
+    /// the year, like the marker's, stays `i16` untouched: a stamp
+    /// outside `1..=9999` is refused later, by the stamp formatter's
+    /// own domain check.
+    #[must_use]
+    pub fn from_timestamp(instant: Timestamp) -> Self {
+        let utc = instant.to_zoned_datetime(TimeZone::UTC);
+        Self {
+            time: civil_fields(
+                utc.year(),
+                utc.month(),
+                utc.day(),
+                utc.hour(),
+                utc.minute(),
+                utc.second(),
+            ),
+            millisecond: backup_millisecond(utc.millisecond()),
+        }
+    }
+}
+
 /// Captures the marker clock for one run: the current instant in the
 /// system time zone (ALG-032's "taken once per run, at the start of
 /// the write phase"). That start is §9.4's phase 3, the write — not
@@ -250,9 +349,12 @@ pub fn now_marker_clock() -> MarkerClock {
 /// *same* instant (the clock is read once, never twice) against
 /// jiff's nameless `Etc/Unknown`, degrading the stamp to the honest
 /// `UTC+00:00` form with a wall clock that agrees with its offset.
+/// The guard reads the marker's own [`MAX_OFFSET_MINUTES`] — one
+/// spelling of the bound (D-542), the same constant
+/// [`creation_marker_line`] asserts, so the two can never disagree.
 fn capture_run_clock(instant: Timestamp, zone: TimeZone) -> MarkerClock {
     let clock = MarkerClock::from_instant(instant, zone);
-    if clock.offset_minutes.unsigned_abs() <= 24 * 60 {
+    if clock.offset_minutes.unsigned_abs() <= MAX_OFFSET_MINUTES {
         clock
     } else {
         MarkerClock::from_instant(instant, TimeZone::unknown())
@@ -615,6 +717,107 @@ mod tests {
             Offset::constant(25).to_time_zone(),
         );
         let _ = clock.marker_line();
+    }
+
+    // ---- the backup stamp: BackupTime::from_timestamp -----------------------
+
+    #[test]
+    fn the_backup_stamp_resolves_a_timestamp_into_utc_civil_fields() {
+        // The BKP-001 fields for 2026-11-21T10:30:00.123Z, hardcoded
+        // as an independent oracle — the UTC rendering read by hand,
+        // not derived from the implementation.
+        let stamp = BackupTime::from_timestamp(instant("2026-11-21T10:30:00.123Z"));
+        assert_eq!(
+            stamp,
+            BackupTime {
+                time: MarkerTime {
+                    year: 2026,
+                    month: 11,
+                    day: 21,
+                    hour: 10,
+                    minute: 30,
+                    second: 0,
+                },
+                millisecond: 123,
+            }
+        );
+        // Sub-millisecond precision is truncated, not rounded — the
+        // stamp's template has no rounding rule (the DB-002 spelling
+        // truncates the same way).
+        let extra = BackupTime::from_timestamp(instant("2026-11-21T10:30:00.1239Z"));
+        assert_eq!(extra.millisecond, 123);
+    }
+
+    #[test]
+    fn the_backup_stamp_and_the_marker_clock_agree_on_the_civil_fields() {
+        // One conversion, one spelling: the backup stamp's shared six
+        // fields must equal the marker clock's for the same instant
+        // in the same (UTC) zone — if the two decompositions ever
+        // forked again, backups and markers would stamp different
+        // wall clocks from one instant. Both sides render UTC, so
+        // the property here is the agreement itself, not boundary
+        // behavior — the instants only vary the input (a DST-adjacent
+        // timestamp, a far-east wall time, the epoch); the DST and
+        // day-rollover crossings are the marker-clock suite's own
+        // pins above.
+        for rfc3339 in [
+            "2026-11-17T13:03:22Z",
+            "2026-10-25T00:30:00Z",
+            "2026-11-17T23:30:00Z",
+            "1970-01-01T00:00:00Z",
+        ] {
+            let at = instant(rfc3339);
+            assert_eq!(
+                BackupTime::from_timestamp(at).time,
+                MarkerClock::from_instant(at, TimeZone::UTC).time(),
+                "the two decompositions diverged at {rfc3339}"
+            );
+        }
+    }
+
+    // ---- the conversion guards' strictness pins ------------------------------
+
+    // One pin per guard: each trips on a value the target type cannot
+    // fit (`i8`/`i16` are signed, `u8`/`u16` are not — jiff's
+    // accessors never produce one, which is the broken-invariant
+    // posture). Reverting any guard to a bare `as` cast passes the
+    // value through wrapped and reddens exactly its own pin — the
+    // mutation no test over valid instants can catch.
+
+    #[test]
+    #[should_panic(expected = "jiff months are 1..=12")]
+    fn the_month_guard_refuses_a_value_that_cannot_fit() {
+        let _ = civil_fields(2026, -1, 1, 0, 0, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "jiff days are 1..=31")]
+    fn the_day_guard_refuses_a_value_that_cannot_fit() {
+        let _ = civil_fields(2026, 11, -1, 0, 0, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "jiff hours are 0..=23")]
+    fn the_hour_guard_refuses_a_value_that_cannot_fit() {
+        let _ = civil_fields(2026, 11, 19, -1, 0, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "jiff minutes are 0..=59")]
+    fn the_minute_guard_refuses_a_value_that_cannot_fit() {
+        let _ = civil_fields(2026, 11, 19, 10, -1, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "jiff seconds are 0..=59")]
+    fn the_second_guard_refuses_a_value_that_cannot_fit() {
+        let _ = civil_fields(2026, 11, 19, 10, 30, -1);
+    }
+
+    #[test]
+    #[should_panic(expected = "jiff milliseconds are 0..=999")]
+    fn the_millisecond_guard_refuses_a_value_that_cannot_fit() {
+        let _ = backup_millisecond(-1);
     }
 
     // ---- day rollover: the date belongs to the zone --------------------------

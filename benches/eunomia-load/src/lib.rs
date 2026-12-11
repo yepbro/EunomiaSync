@@ -1184,12 +1184,14 @@ impl SyncFixture {
         self.pass_no += 1;
         let n = u32::from(self.pass_no);
         BackupTime {
-            year: 2026,
-            month: 11,
-            day: 22,
-            hour: ((n / 3600) % 24) as u8,
-            minute: ((n / 60) % 60) as u8,
-            second: (n % 60) as u8,
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 22,
+                hour: ((n / 3600) % 24) as u8,
+                minute: ((n / 60) % 60) as u8,
+                second: (n % 60) as u8,
+            },
             millisecond: 0,
         }
     }

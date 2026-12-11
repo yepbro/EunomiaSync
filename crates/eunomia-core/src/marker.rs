@@ -46,6 +46,23 @@
 //! and the ALG-033 scanner that later finds the line again. None of
 //! that changes the line itself, which is why it lives here alone.
 
+/// The marker offset's domain: whole minutes east of UTC, within
+/// ±24:00 inclusive. One spelling of the bound (D-542):
+/// [`creation_marker_line`] asserts it, and `capture_run_clock`'s
+/// run guard in [`marker_clock`] reads the same constant, so the
+/// two can never drift apart — a wider guard than the assert would
+/// abort at the line (`panic = "abort"`), a narrower one would
+/// silently degrade a legitimate ±24:00 capture to the `UTC+00:00`
+/// form, and neither drift would be a compile error. `u32` because
+/// both readers compare it against `offset_minutes.unsigned_abs()`
+/// — the magnitude of an `i32` offset. No real zone exceeds ±14:00
+/// — the bound only guards against synthetic values (`jiff`'s own
+/// `Offset` domain reaches `±25:59:59`, so an offset handed through
+/// unchecked could cross it). Tests keep literal `24 * 60` oracles
+/// and never name this constant: a bound mutation must redden the
+/// tests, which a const-derived test cannot.
+pub(crate) const MAX_OFFSET_MINUTES: u32 = 24 * 60;
+
 /// The local wall-clock time a marker line stamps (spec §9.3, ALG-032).
 ///
 /// The six fields of `YYYY-MM-DD HH:MM:SS`, decomposed — the shape a
@@ -54,10 +71,12 @@
 /// (D-104's edge on top of D-017's allow-list); this type itself is a
 /// plain record with no clock of its own.
 ///
-/// The field domains are checked by [`creation_marker_line`]; month
-/// lengths are not. A day of 31 is accepted in any month — whether
-/// April has a 31st is the time library's calendar, not the marker's;
-/// the fields arrive from one, so the question never occurs in practice.
+/// The field domains are checked at format time — the marker line
+/// and the backup stamp's formatter share one civil-domain check
+/// (`assert_civil_domain`, D-542); month lengths are not. A day
+/// of 31 is accepted in any month — whether April has a 31st is the
+/// time library's calendar, not the marker's; the fields arrive
+/// from one, so the question never occurs in practice.
 ///
 /// # Examples
 ///
@@ -91,6 +110,50 @@ pub struct MarkerTime {
     pub second: u8,
 }
 
+/// Validates the six civil-field domains of a [`MarkerTime`] — the
+/// one spelling of the check (D-542): [`creation_marker_line`] and
+/// the backup stamp's formatter (`backup_name::utc_stamp`) both call
+/// it, so the two stamps cannot drift into two domain rules.
+///
+/// # Panics
+///
+/// The crate's broken-invariant posture (D-061): the fields arrive
+/// from a time library's civil accessors, which never produce
+/// out-of-range values, so an out-of-domain field is a bug, not a
+/// data condition — each assert names the field and its domain.
+/// Month lengths are deliberately not checked (see [`MarkerTime`]).
+pub(crate) fn assert_civil_domain(time: MarkerTime) {
+    let MarkerTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    } = time;
+    assert!(
+        (1..=9999).contains(&year),
+        "civil year {year} is outside 1..=9999"
+    );
+    assert!(
+        (1..=12).contains(&month),
+        "civil month {month} is outside 1..=12"
+    );
+    assert!((1..=31).contains(&day), "civil day {day} is outside 1..=31");
+    assert!(
+        (0..=23).contains(&hour),
+        "civil hour {hour} is outside 0..=23"
+    );
+    assert!(
+        (0..=59).contains(&minute),
+        "civil minute {minute} is outside 0..=59"
+    );
+    assert!(
+        (0..=59).contains(&second),
+        "civil second {second} is outside 0..=59"
+    );
+}
+
 /// Formats one creation-marker line (spec §9.3, ALG-032; D-23).
 ///
 /// With an IANA name the line carries the name and the offset as two
@@ -109,13 +172,17 @@ pub struct MarkerTime {
 ///
 /// Panics if a field leaves its documented domain (a [`MarkerTime`]
 /// field or an empty IANA name), or if the offset lies outside
-/// `±24:00` in minutes. These are broken-invariant panics in the
-/// crate's usual posture, not data conditions: the fields come from
-/// a time library's civil accessors, which never produce out-of-range
-/// values, and every real zone sits inside `±14:00` — the bound only
-/// guards against synthetic values (`jiff`'s own `Offset` domain
-/// reaches `±25:59:59`, so an offset handed through unchecked could
-/// cross it).
+/// `MAX_OFFSET_MINUTES` — ±24:00 in minutes. These are
+/// broken-invariant panics in the crate's usual posture, not data
+/// conditions: the fields come from a time library's civil
+/// accessors, which never produce out-of-range values, and every
+/// real zone sits inside `±14:00` — the bound only guards against
+/// synthetic values (`jiff`'s own `Offset` domain reaches
+/// `±25:59:59`, so an offset handed through unchecked could cross
+/// it). The field domains are the shared `assert_civil_domain`
+/// check; the offset bound is the one `MAX_OFFSET_MINUTES`
+/// spelling, the same constant `capture_run_clock`'s run guard
+/// reads.
 ///
 /// # Examples
 ///
@@ -149,6 +216,21 @@ pub fn creation_marker_line(
     iana_zone: Option<&str>,
     offset_minutes: i32,
 ) -> String {
+    assert_civil_domain(time);
+    if let Some(name) = iana_zone {
+        assert!(
+            !name.is_empty(),
+            "an IANA time zone name must not be empty — pass None when the zone is unknown"
+        );
+    }
+    assert!(
+        offset_minutes.unsigned_abs() <= MAX_OFFSET_MINUTES,
+        // The message's ±24:00 names this constant's value: a bound
+        // change updates both together (the `#[should_panic]` pins
+        // hold the message's text).
+        "marker offset {offset_minutes} minutes lies outside ±24:00"
+    );
+
     let MarkerTime {
         year,
         month,
@@ -157,41 +239,6 @@ pub fn creation_marker_line(
         minute,
         second,
     } = time;
-
-    assert!(
-        (1..=9999).contains(&year),
-        "marker year {year} is outside 1..=9999"
-    );
-    assert!(
-        (1..=12).contains(&month),
-        "marker month {month} is outside 1..=12"
-    );
-    assert!(
-        (1..=31).contains(&day),
-        "marker day {day} is outside 1..=31"
-    );
-    assert!(
-        (0..=23).contains(&hour),
-        "marker hour {hour} is outside 0..=23"
-    );
-    assert!(
-        (0..=59).contains(&minute),
-        "marker minute {minute} is outside 0..=59"
-    );
-    assert!(
-        (0..=59).contains(&second),
-        "marker second {second} is outside 0..=59"
-    );
-    if let Some(name) = iana_zone {
-        assert!(
-            !name.is_empty(),
-            "an IANA time zone name must not be empty — pass None when the zone is unknown"
-        );
-    }
-    assert!(
-        offset_minutes.unsigned_abs() <= 24 * 60,
-        "marker offset {offset_minutes} minutes lies outside ±24:00"
-    );
 
     let offset = format_offset(offset_minutes);
     let zone = match iana_zone {
@@ -366,7 +413,7 @@ mod tests {
     // ---- broken invariants panic -------------------------------------------
 
     #[test]
-    #[should_panic(expected = "marker year 10000 is outside 1..=9999")]
+    #[should_panic(expected = "civil year 10000 is outside 1..=9999")]
     fn a_year_out_of_domain_panics() {
         let _ = creation_marker_line(
             MarkerTime {
@@ -379,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "marker minute 60 is outside 0..=59")]
+    #[should_panic(expected = "civil minute 60 is outside 0..=59")]
     fn a_minute_out_of_domain_panics() {
         let _ = creation_marker_line(
             MarkerTime {
@@ -392,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "marker month 13 is outside 1..=12")]
+    #[should_panic(expected = "civil month 13 is outside 1..=12")]
     fn a_month_out_of_domain_panics() {
         let _ = creation_marker_line(
             MarkerTime {
@@ -405,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "marker hour 24 is outside 0..=23")]
+    #[should_panic(expected = "civil hour 24 is outside 0..=23")]
     fn an_hour_out_of_domain_panics() {
         let _ = creation_marker_line(
             MarkerTime {
@@ -418,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "marker second 60 is outside 0..=59")]
+    #[should_panic(expected = "civil second 60 is outside 0..=59")]
     fn a_sixty_first_second_panics() {
         let _ = creation_marker_line(
             MarkerTime {
@@ -431,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "marker day 0 is outside 1..=31")]
+    #[should_panic(expected = "civil day 0 is outside 1..=31")]
     fn a_day_zero_panics() {
         let _ = creation_marker_line(
             MarkerTime {

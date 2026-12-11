@@ -62,6 +62,7 @@ use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use eunomia_core::backup_name::{BackupTime, backup_dir_name, backup_relative_path};
+use eunomia_core::marker::MarkerTime;
 use eunomia_core::project::{BaseName as CoreBaseName, ProjectId, Scheme as CoreScheme};
 use eunomia_fs::backup::{
     BackupError, BackupOutcome, BackupTarget, VerifyFailed, VerifyMismatch, backup_target_file,
@@ -717,12 +718,14 @@ fn a_source_matching_the_last_copy_dedups_into_the_existing_record() {
         .id
     };
     let earlier_time = BackupTime {
-        year: 2026,
-        month: 11,
-        day: 20,
-        hour: 9,
-        minute: 0,
-        second: 0,
+        time: MarkerTime {
+            year: 2026,
+            month: 11,
+            day: 20,
+            hour: 9,
+            minute: 0,
+            second: 0,
+        },
         millisecond: 0,
     };
     let earlier_path = backup_relative_path(
@@ -1967,12 +1970,14 @@ fn a_vanished_recorded_copy_does_not_dedup() {
         CoreScheme::A,
         CoreBaseName::AgentsMd,
         BackupTime {
-            year: 2026,
-            month: 11,
-            day: 20,
-            hour: 9,
-            minute: 0,
-            second: 0,
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 20,
+                hour: 9,
+                minute: 0,
+                second: 0,
+            },
             millisecond: 0,
         },
         ABC_DIGEST,
@@ -2104,12 +2109,14 @@ fn a_record_transaction_failure_cleans_the_copies_and_leaves_the_run_running() {
         CoreScheme::A,
         CoreBaseName::AgentsMd,
         BackupTime {
-            year: 2026,
-            month: 11,
-            day: 21,
-            hour: 10,
-            minute: 30,
-            second: 0,
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 21,
+                hour: 10,
+                minute: 30,
+                second: 0,
+            },
             millisecond: 123,
         },
         ABC_DIGEST,
@@ -2187,12 +2194,14 @@ fn a_copy_vanishing_inside_the_hash_window_is_made_fresh() {
         CoreScheme::A,
         CoreBaseName::AgentsMd,
         BackupTime {
-            year: 2026,
-            month: 11,
-            day: 20,
-            hour: 9,
-            minute: 0,
-            second: 0,
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 20,
+                hour: 9,
+                minute: 0,
+                second: 0,
+            },
             millisecond: 0,
         },
         ABC_DIGEST,

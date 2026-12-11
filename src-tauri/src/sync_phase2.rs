@@ -361,9 +361,11 @@ where
     }
 
     // The run's one backup instant (D-061): the copy names' stamp and
-    // the records' `created_at` both derive from it.
+    // the records' `created_at` both derive from it. The stamp's civil
+    // fields come from the core conversion (`BackupTime::from_timestamp`,
+    // D-542) — the shell no longer decomposes the instant itself.
     let created_at = db002_stamp(now);
-    let backup_time = backup_time_of(now);
+    let backup_time = BackupTime::from_timestamp(now);
 
     // Step B — ONE read transaction: the project facts (the D-131
     // second-home ruling) and the dedup digests. The inputs are owned
@@ -911,23 +913,6 @@ pub(crate) fn db002_stamp(now: Timestamp) -> String {
     now.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-/// The BKP-001 name stamp of a run instant: the UTC civil fields the
-/// core builders format (`<UTC YYYYMMDDTHHMMSSmmmZ>`). The casts are
-/// the D-061 posture — the fields arrive from a time library's civil
-/// accessors, which never produce out-of-range values.
-fn backup_time_of(now: Timestamp) -> BackupTime {
-    let utc = now.to_zoned_datetime(jiff::tz::TimeZone::UTC);
-    BackupTime {
-        year: utc.year(),
-        month: utc.month() as u8,
-        day: utc.day() as u8,
-        hour: utc.hour() as u8,
-        minute: utc.minute() as u8,
-        second: utc.second() as u8,
-        millisecond: utc.millisecond() as u16,
-    }
-}
-
 /// The resolved path's text (D-122's one stable spelling), or the
 /// class-only refusal for a path that is not UTF-8 — the phase-0
 /// `target_path_text` family: the stored root is canonical and the
@@ -1044,6 +1029,7 @@ mod tests {
     //! its mock app harness.
 
     use super::*;
+    use eunomia_core::marker::MarkerTime;
 
     /// A fixed run instant — 2026-11-21T10:30:00.123Z.
     fn fixed_now() -> Timestamp {
@@ -1066,18 +1052,23 @@ mod tests {
     }
 
     /// The BKP-001 stamp: the UTC civil fields the core builders
-    /// format, with the millisecond from the timestamp's subsecond.
+    /// format, with the millisecond from the timestamp's subsecond —
+    /// the core conversion's (`BackupTime::from_timestamp`) own
+    /// oracle, the same values pinned there against the same
+    /// instant.
     #[test]
     fn the_backup_time_is_the_utc_civil_fields() {
         assert_eq!(
-            backup_time_of(fixed_now()),
+            BackupTime::from_timestamp(fixed_now()),
             BackupTime {
-                year: 2026,
-                month: 11,
-                day: 21,
-                hour: 10,
-                minute: 30,
-                second: 0,
+                time: MarkerTime {
+                    year: 2026,
+                    month: 11,
+                    day: 21,
+                    hour: 10,
+                    minute: 30,
+                    second: 0,
+                },
                 millisecond: 123,
             }
         );

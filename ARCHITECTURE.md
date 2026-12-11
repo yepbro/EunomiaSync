@@ -35,7 +35,7 @@ crates/
     src/library.rs             #   Library items: instructions, headings, variants (working)
     src/library_validators.rs  #   §6.9 library field validators: names, variant text (working)
     src/marker.rs              #   Creation-marker line format (ALG-032, D-061) (working)
-    src/marker_clock.rs        #   Once-per-run marker clock: instant + zone capture (D-104) (working)
+    src/marker_clock.rs        #   Once-per-run marker clock: instant + zone capture (D-104); the backup stamp's UTC decomposition (D-542) (working)
     src/markers.rs             #   Scheme-B marker parser: exactly one D-19 pair (working)
     src/normalize.rs           #   ALG-002 variant text normalization (working)
     src/project.rs             #   Project write vocabulary: scheme, base name, extra files, palette color (working)

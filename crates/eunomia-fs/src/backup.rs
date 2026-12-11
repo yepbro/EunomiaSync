@@ -916,6 +916,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use eunomia_core::marker::MarkerTime;
 
     /// A canonical UUIDv7-shaped project id (BKP-001's ids).
     fn fixture_id() -> ProjectId {
@@ -925,12 +926,14 @@ mod tests {
     /// The injected run time (D-061: time is a parameter).
     fn fixture_time() -> BackupTime {
         BackupTime {
-            year: 2026,
-            month: 11,
-            day: 19,
-            hour: 10,
-            minute: 30,
-            second: 0,
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 19,
+                hour: 10,
+                minute: 30,
+                second: 0,
+            },
             millisecond: 123,
         }
     }

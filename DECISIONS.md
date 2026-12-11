@@ -87259,3 +87259,174 @@ and dispositions:
   the contract's shape: the sweep's log contract has no info-level
   member, so a future info line would be a new contract needing its
   own decision, not an evasion of this pin.
+
+### D-542 — T-613: BackupTime composes MarkerTime — the six civil fields, their domain check and the ±24:00 offset bound are each spelled once, and `BackupTime::from_timestamp` replaces the shell's bare-cast conversion — 2026-12-11
+
+Problem: the 2026-12-10 backend audit, part-1 P3-7. `MarkerTime`
+(`marker.rs:79-92`) and `BackupTime` (`backup_name.rs:205-221`) hold
+the same six civil fields (the backup stamp adds the millisecond); the
+six domain asserts are written twice (`creation_marker_line` vs
+`utc_stamp`, in two message spellings); the ±24:00 offset bound is
+spelled twice in production (`marker.rs:192` and `marker_clock.rs:255`'s
+`capture_run_clock` run guard), so a mismatch between the two is an
+abort (`panic = "abort"`), not a compile error; and the jiff→civil-fields
+conversion exists twice with different strictness — `try_into().expect`
+in `MarkerClock::from_instant` against bare `as u8` casts in
+`sync_phase2.rs`'s `backup_time_of`. `BackupTime`'s stated rationale
+("core has no time library") has been false since D-104 (the audit's
+P2-5, item 1).
+
+Readings, fixed before any code (rule 1):
+
+1. **The union shape is the brief's verbatim
+   `BackupTime { time: MarkerTime, millisecond: u16 }` with pub
+   fields** — no trait, no shared "civil time" abstraction around the
+   two records: the crate defines no traits (the part-1 audit's
+   abstraction census), composition states the relationship exactly,
+   and every construction site updates mechanically. `MarkerTime`
+   keeps its own pub fields; `BackupTime`'s two fields stay pub the
+   same way (hand-built fixtures — the tests and the bench —
+   construct the record directly).
+2. **`MAX_OFFSET_MINUTES` lives in `marker.rs`** — the module that
+   owns the marker line's offset domain and prints the offset — as
+   `pub(crate)`, consumed by `capture_run_clock`'s run guard in
+   `marker_clock.rs`. Not `pub`: nothing outside the crate needs it
+   (grep-verified), and a caller-less public item is the audit's P3-1
+   smell. The bound's value and inclusivity are unchanged (±24:00
+   inclusive, `<=` — the pinned semantics). Tests keep their literal
+   `24 * 60`-shaped oracles and never name the constant: a bound
+   mutation must redden the tests (rule 4), which a const-derived
+   test cannot. Production keeps exactly one spelling — the
+   acceptance grep over `24 * 60` as an offset bound finds one, the
+   const.
+3. **The six domain asserts collapse into one shared check**:
+   `pub(crate) fn assert_civil_domain(time: MarkerTime)` in
+   `marker.rs`, called by `creation_marker_line` and by `utc_stamp`
+   (which keeps only its millisecond assert). The panic messages
+   unify on the neutral `civil year {year} is outside 1..=9999`
+   family — the old per-module spellings ("marker year …" / "the
+   year must be …") described one domain in two voices, the same
+   drift this task removes; both modules' `#[should_panic]` pins
+   re-pin to the unified strings, so a re-split of the checks with
+   divergent messages reddens them.
+4. **The jiff→fields conversion is one function**: a private
+   `civil_fields(year: i16, month: i8, day: i8, hour: i8, minute: i8,
+second: i8) -> MarkerTime` in `marker_clock.rs`, used by BOTH
+   `MarkerClock::from_instant` and the new
+   `BackupTime::from_timestamp`. The strictness settles once, as
+   `try_into().expect` (the D-061 broken-invariant posture: jiff's
+   civil accessors cannot produce out-of-domain values, so a failure
+   is a bug, not a data condition; a typed refusal would push an
+   unreachable branch onto both constructors' callers). The
+   strictness pin is direct: `#[should_panic]` tests on the helper
+   with accessor-shaped out-of-domain values (impossible for jiff,
+   constructible for the function) — the "revert to bare `as u8`"
+   mutation reddens them, which no value-level test could (bare
+   casts are value-identical on valid inputs).
+5. **`BackupTime::from_timestamp(Timestamp)` is an `impl BackupTime`
+   block placed in `marker_clock.rs`** — literally next to
+   `MarkerClock::from_instant`, per the brief — not in
+   `backup_name.rs`: the backup-name module's boundary sentence ("the
+   time is a PARAMETER, never a clock") stays true in the narrowed
+   sense — no clock read and no time-library types there; the
+   instant→fields rendering is the clock module's job, exactly like
+   the marker's own capture. The rendering zone is UTC by definition
+   (BKP-001's `Z` is a claim about the fields; the function renders
+   the instant in `TimeZone::UTC`). The constructor is total (cannot
+   panic), parity with `from_instant`'s own contract. The false
+   "core has no time library" rationale sentences in `backup_name.rs`'s
+   module docs and `BackupTime`'s docs are rewritten to the D-104
+   truth (rule 11).
+6. **The fan-out is recorded, not hidden (rule 10)**: the struct
+   shape forces the nested-literal update at every
+   `BackupTime { … }` construction site — `sync_phase2.rs` and its
+   in-file test (the grant), `sync_phase2_tests.rs` (the phase's test
+   module, the grant's "its tests"), and the ownerless forced
+   deviations `sync_phase4_tests.rs`, `backups_tests.rs`, the store's
+   `backup_records.rs`/`backup_retention.rs` test fixtures, the fs
+   crate's `fault_injection.rs` fixture, `benches/eunomia-load`'s
+   `next_backup_time`, and the fs crate's `backup.rs` test fixture —
+   each a mechanical re-nesting, zero semantic change.
+
+Coordination note: the `backup.rs` fixture is the frozen zone of the
+parallel T-598 (SEC-007 modes). The task was parked by the
+orchestrator (variant B, 2026-12-11) after the readings were formed
+but before any code, resumed once T-598 merged into **main**
+(`e9bbee0`) — this branch keeps its own base (`e48abfd`) and carries
+the recorded forced deviation against the pre-T-598 fixture file
+(T-598's backup.rs edits — the import block and
+`create_backups_root` — and this fixture touch are disjoint regions,
+verified against the diff); the orchestrator's merge-time rebase
+reconciles the two. The D-number was issued at entry-writing time
+per the numbering policy.
+
+Verification (all exit-code gated): `cargo fmt --all -- --check` 0;
+`cargo clippy --workspace --all-targets -- -D warnings` 0;
+`cargo nextest run --no-fail-fast --test-threads=4` exit 0 (2360
+passed — the marker/backup-name families and the slug/stamp property
+suites among them); `cargo test --doc --workspace` 0 (88 core
+doc-tests, the four rewritten `BackupTime` doc examples included);
+`cargo deny check` 0 (no new ignores); `pnpm run format:check` 0
+(after prettier on DECISIONS.md). The acceptance grep over
+production code finds exactly one `24 * 60` spelling **as an offset
+bound** — the [`MAX_OFFSET_MINUTES`] definition (marker.rs) — with
+both readers (the line assert and the run guard) naming the
+constant; production also carries `24 * 60 * 60` literals in
+`src-tauri/src/retention.rs` (seconds-per-day durations, a different
+quantity, not the offset bound). The six remaining `24 * 60`
+literals sit in the two modules' test oracles and deliberately never
+name the constant (reading 2's rule-4 requirement: a bound mutation
+must redden the tests, which a const-derived test cannot).
+
+Mutation record (each run: apply, scoped run red, revert
+byte-identical, `cargo fmt --check` clean after restore):
+
+- **M1 — bound widened** (`MAX_OFFSET_MINUTES` 24:00 → 25:00):
+  `an_offset_beyond_twenty_four_hours_panics`,
+  `a_hugely_negative_offset_panics` and
+  `a_posix_rule_beyond_the_marker_domain_degrades_to_the_utc_form`
+  all red (exit 100, 3 failed) — the line's assert and the run
+  guard moved together, which is the reading-2 claim made
+  falsifiable.
+- **M2 — bound narrowed** (24:00 → 23:00):
+  `the_extreme_allowed_offsets_format` and
+  `the_run_guard_passes_exactly_twenty_four_hours_through` red
+  (exit 100, 2 failed) — the ±24:00-inclusive boundary is pinned
+  from both sides.
+- **M3 — the month guard reverted to a bare cast** (`month as u8`):
+  `the_month_guard_refuses_a_value_that_cannot_fit` red (exit 100) —
+  the strictness pin detects what no test over valid instants
+  could.
+- **M4 — the millisecond guard reverted to a bare cast** (`as u16`):
+  `the_millisecond_guard_refuses_a_value_that_cannot_fit` red
+  (exit 100).
+- **M5 — the backup stamp's rendering forked** (from_timestamp
+  rendering in Europe/Prague instead of UTC):
+  `the_backup_stamp_resolves_a_timestamp_into_utc_civil_fields` and
+  `the_backup_stamp_and_the_marker_clock_agree_on_the_civil_fields`
+  red (exit 100, 2 failed) — the one-conversion property and the
+  UTC claim are both enforced.
+
+Round-1 review addendum (deepseek-v4.1-flash, approve, 0×P0/P1;
+report `.opencode`-external, `/tmp/opencode/review-t613-r1.md`
+archived by the session): P2-1 taken — the commit's public docs
+linked the private `assert_civil_domain` / `MAX_OFFSET_MINUTES` /
+`civil_fields` / `backup_millisecond` and the bare sibling
+`marker_clock` (8 new rustdoc warnings, verified by a
+`cargo doc -p eunomia-core` before/after: 8 gone, the crate's
+pre-existing 24 untouched — they predate this task and are follow-up
+material). P3s taken: D-542's verification sentence re-qualified
+("as an offset bound"; the production `24 * 60 * 60` duration
+literals in `retention.rs` named); the const doc's abort claim
+corrected (a wider guard aborts, a narrower one silently degrades —
+both drifts are non-compile-error); the `marker_clock` module docs
+and the `ARCHITECTURE.md` module row now name the backup stamp's UTC
+decomposition; the agreement test's comment no longer claims DST /
+day-rollover coverage (both sides render UTC — the property is the
+agreement itself); the D-542 coordination note states the branch
+carries the fixture deviation on its own base (`e48abfd`), reconciled
+by the merge-time rebase; the offset assert carries a comment tying
+its message's `±24:00` text to the constant. All round-1 fixes are
+docs/comment/record edits — no behavior — so no unit pin can redden;
+their falsifiability rides the doc-warning gate (P2-1's before/after)
+and this record (the D-537 docs-only precedent).

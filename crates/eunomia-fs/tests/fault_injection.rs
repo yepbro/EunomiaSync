@@ -70,6 +70,7 @@ use std::thread;
 use std::time::Duration;
 
 use eunomia_core::backup_name::BackupTime;
+use eunomia_core::marker::MarkerTime;
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
 use eunomia_fs::atomic::{
     AtomicWriteError, VerifyMismatch, WriteStep, write_target_file, write_target_file_anchored,
@@ -128,12 +129,14 @@ fn fixture_id() -> ProjectId {
 /// The injected run time (D-061: time is a parameter).
 fn fixture_time() -> BackupTime {
     BackupTime {
-        year: 2026,
-        month: 11,
-        day: 20,
-        hour: 11,
-        minute: 0,
-        second: 0,
+        time: MarkerTime {
+            year: 2026,
+            month: 11,
+            day: 20,
+            hour: 11,
+            minute: 0,
+            second: 0,
+        },
         millisecond: 0,
     }
 }

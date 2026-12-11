@@ -62,6 +62,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eunomia_core::backup_name::{BackupTime, backup_relative_path};
+use eunomia_core::marker::MarkerTime;
 use eunomia_core::project::{BaseName as CoreBaseName, ProjectId, Scheme as CoreScheme};
 use eunomia_store::backup_retention::{self, PruneFailure};
 use eunomia_store::projects::{AddedVia, NewProject, create as create_project};
@@ -163,12 +164,14 @@ fn stamp(n: usize) -> String {
 /// renders as a cell, in the builder's civil-field form.
 fn fixture_time(n: usize) -> BackupTime {
     BackupTime {
-        year: 2026,
-        month: 11,
-        day: 21,
-        hour: 10,
-        minute: 0,
-        second: n as u8,
+        time: MarkerTime {
+            year: 2026,
+            month: 11,
+            day: 21,
+            hour: 10,
+            minute: 0,
+            second: n as u8,
+        },
         millisecond: 0,
     }
 }

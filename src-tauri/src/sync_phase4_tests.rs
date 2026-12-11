@@ -45,6 +45,7 @@ use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use eunomia_core::backup_name::{BackupTime, backup_relative_path};
+use eunomia_core::marker::MarkerTime;
 use eunomia_core::project::{BaseName as CoreBaseName, ProjectId, Scheme as CoreScheme};
 use eunomia_store::action_log::{Action, Level, LogRecord, Outcome};
 use eunomia_store::backup_records::{BackupRecordStatus, NewBackupRecord};
@@ -655,12 +656,14 @@ fn retention_applies_the_settings_limit_inside_the_finish() {
             CoreScheme::A,
             CoreBaseName::AgentsMd,
             BackupTime {
-                year: 2026,
-                month: 11,
-                day: 20,
-                hour: u8::try_from(digit).expect("a small hour"),
-                minute: 0,
-                second: 0,
+                time: MarkerTime {
+                    year: 2026,
+                    month: 11,
+                    day: 20,
+                    hour: u8::try_from(digit).expect("a small hour"),
+                    minute: 0,
+                    second: 0,
+                },
                 millisecond: 0,
             },
             &digest,
@@ -784,12 +787,14 @@ fn a_retention_refusal_is_reported_and_never_changes_the_verdict() {
         CoreScheme::A,
         CoreBaseName::AgentsMd,
         BackupTime {
-            year: 2026,
-            month: 11,
-            day: 20,
-            hour: 7,
-            minute: 0,
-            second: 0,
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 20,
+                hour: 7,
+                minute: 0,
+                second: 0,
+            },
             millisecond: 0,
         },
         &digest,
@@ -1361,12 +1366,14 @@ fn a_retention_service_refusal_is_swallowed_into_the_report() {
         CoreScheme::A,
         CoreBaseName::AgentsMd,
         BackupTime {
-            year: 2026,
-            month: 11,
-            day: 20,
-            hour: 6,
-            minute: 0,
-            second: 0,
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 20,
+                hour: 6,
+                minute: 0,
+                second: 0,
+            },
             millisecond: 0,
         },
         &digest,

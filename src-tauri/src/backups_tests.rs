@@ -8,6 +8,7 @@
 
 use eunomia_core::backup_name::{BackupTime, backup_relative_path};
 use eunomia_core::hash::Sha256Hex;
+use eunomia_core::marker::MarkerTime;
 use eunomia_core::project::{BaseName as CoreBaseName, ProjectId, Scheme as CoreScheme};
 use eunomia_store::backup_records::{
     BackupRecordStatus, NewBackupRecord, get, insert, list_for_project,
@@ -97,12 +98,14 @@ fn seed_verifiable_copy(
     assert_eq!(sha256, ABC_SHA256, "the FIPS 180-2 'abc' vector must hold");
 
     let time = BackupTime {
-        year: 2026,
-        month: 11,
-        day: 21,
-        hour: 12,
-        minute: 0,
-        second: 1,
+        time: MarkerTime {
+            year: 2026,
+            month: 11,
+            day: 21,
+            hour: 12,
+            minute: 0,
+            second: 1,
+        },
         millisecond: 0,
     };
     let backup_path = backup_relative_path(
@@ -288,12 +291,14 @@ fn seed_record(
     // instant: the name's time component and `created_at` say the
     // same second.
     let time = BackupTime {
-        year: 2026,
-        month: 11,
-        day: 21,
-        hour: 12,
-        minute: 0,
-        second: u8::try_from(n).expect("a small second field"),
+        time: MarkerTime {
+            year: 2026,
+            month: 11,
+            day: 21,
+            hour: 12,
+            minute: 0,
+            second: u8::try_from(n).expect("a small second field"),
+        },
         millisecond: 0,
     };
     let backup_path = backup_relative_path(
