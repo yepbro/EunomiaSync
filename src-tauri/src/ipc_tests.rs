@@ -14173,9 +14173,7 @@ fn the_summary_carries_the_skip_and_failure_codes_by_name() {
             Err::<eunomia_fs::atomic::WrittenFile, _>(
                 eunomia_fs::atomic::AtomicWriteError::FileLocked(
                     eunomia_fs::atomic::FileLockedFailure {
-                        step: eunomia_fs::atomic::WriteStep::Replace,
                         path: target.to_path_buf(),
-                        retries: 3,
                         source: std::io::Error::from_raw_os_error(32),
                         cleanup: None,
                     },
@@ -14321,9 +14319,7 @@ fn a_run_with_one_error_journals_every_project_and_the_error_facts() {
                 Err::<eunomia_fs::atomic::WrittenFile, _>(
                     eunomia_fs::atomic::AtomicWriteError::FileLocked(
                         eunomia_fs::atomic::FileLockedFailure {
-                            step: eunomia_fs::atomic::WriteStep::Replace,
                             path: target.to_path_buf(),
-                            retries: 3,
                             source: std::io::Error::from_raw_os_error(32),
                             cleanup: None,
                         },

@@ -49,7 +49,10 @@
 //! 7. The stale-tmp sweep ([`remove_stale_tmp_files`], D-088) in the
 //!    resolved target's folder, keyed on the resolved name — the one
 //!    housekeeping deletion, best-effort: a refused listing never
-//!    skips a project that already earned its write.
+//!    skips a project that already earned its write, and its
+//!    refusals warn class-only through the facade (T-619/D-541 —
+//!    the OS facts of a refused listing, the counts of refused
+//!    removals; a healthy sweep logs nothing).
 //!
 //! A `skipped` project stops at its own step — steps after the
 //! refusal (the sweep included) do not run for it — and never stops
@@ -169,6 +172,7 @@ use eunomia_store::{projects, settings};
 use crate::commands::{managed_db, projects_store_to_app_error, settings_cell_to_app_error};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
+use crate::logging;
 use crate::sync_phase0::{Phase0Outcome, PreparedProject};
 
 /// The phase's product for one project: what §9.4 phase 1 decided and
@@ -677,7 +681,7 @@ fn preflight_one(
         && let Some(bytes) = existing.as_deref()
         && contents_match(bytes, &markerless)
     {
-        sweep_stale(&target, now);
+        sweep_stale(&target, &project.project_id, now);
         return PreflightVerdict::Unchanged;
     }
 
@@ -688,7 +692,7 @@ fn preflight_one(
 
     // Step 7 — the stale-tmp sweep (D-088) in the resolved folder,
     // best-effort; then the ready product.
-    sweep_stale(&target, now);
+    sweep_stale(&target, &project.project_id, now);
     PreflightVerdict::Ready(ReadyProject {
         resolved_path: target.path().to_owned(),
         resolved_name: target.file_name().to_owned(),
@@ -703,13 +707,30 @@ fn preflight_one(
 /// staging files (older than an hour) keyed on the resolved name.
 /// Best-effort by §9.4's own shape — the sweep is hygiene, not a
 /// precondition — so neither a refused listing nor per-file failures
-/// change the project's verdict. The report and its per-file
-/// failures are not reported by this phase: the next sync's sweep
-/// simply re-attempts whatever is left (the D-088 convergence rule);
-/// a diagnostic line for them belongs to the run's logging task.
-fn sweep_stale(target: &TargetPath, now: SystemTime) {
+/// change the project's verdict. The refusals are not silent since
+/// T-619 (D-541, §10's every-error rule): a refused listing warns
+/// with the project id, the swept folder and the OS facts, per-file
+/// refusals warn with the same attribution and the counts — machine
+/// identity and filesystem paths only, never stored text (rule 8) —
+/// `warn` because the sweep is hygiene and the next sync's sweep
+/// retries whatever is left (the D-088 convergence rule). The report
+/// the sweep used to return is the two counts the warn carries;
+/// per-entry path and error detail would be diagnostics nobody
+/// reads.
+fn sweep_stale(target: &TargetPath, project_id: &str, now: SystemTime) {
     if let Some(folder) = target.path().parent() {
-        let _ = remove_stale_tmp_files(folder, target.file_name(), now);
+        match remove_stale_tmp_files(folder, target.file_name(), now) {
+            Ok(report) if report.failed == 0 => {}
+            Ok(report) => logging::sync_tmp_sweep_files_refused(
+                project_id,
+                folder,
+                report.deleted,
+                report.failed,
+            ),
+            Err(error) => {
+                logging::sync_tmp_sweep_listing_failed(project_id, folder, error.io_error())
+            }
+        }
     }
 }
 
@@ -880,8 +901,12 @@ mod tests {
 
     use eunomia_core::assembly_b::splice;
     use eunomia_core::markers;
+    use tempfile::TempDir;
 
     use super::*;
+    use crate::ipc_tests::{WarnCapture, warn_capture_subscriber};
+    use std::fs;
+    use std::path::Path;
 
     /// The D-130 pin, scheme-B edition: for every fixture, splicing
     /// the real marker line and deleting that line's span must equal
@@ -1031,6 +1056,185 @@ mod tests {
         assert_eq!(
             details.os_message.as_deref(),
             Some("a project recorded by the run is missing from the projects table")
+        );
+    }
+
+    // ---- the step-7 sweep's log wiring (T-619, D-541) ------------------
+
+    /// Writes a staging-shaped file and backdates its modification
+    /// time past the spec's one-hour window (hardcoded from spec 9.4,
+    /// not derived from the crate's constant — the independent-oracle
+    /// posture of the `temp_files` battery), making it a deletion
+    /// candidate for a sweep whose `now` is the test's clock.
+    fn stale_staging_file(folder: &Path, token: &str, now: SystemTime) -> PathBuf {
+        use std::time::Duration;
+
+        let path = folder.join(format!(".AGENTS.md.eunomia-{token}.tmp"));
+        fs::write(&path, b"stale").expect("writing the fixture staging file must work");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("opening the fixture for set_times must work");
+        file.set_times(
+            std::fs::FileTimes::new().set_modified(now - Duration::from_secs(60 * 60 + 1)),
+        )
+        .expect("backdating the fixture's modification time must work");
+        path
+    }
+
+    /// The fixture's owner uid is this process's effective uid: uid 0
+    /// means the tests run as root, where mode bits are not enforced
+    /// and an unwritable folder stays writable — the precondition of
+    /// a permission test cannot be set up. The caller skips loudly
+    /// instead of passing vacuously (the `temp_files` battery's
+    /// helper, same shape).
+    #[cfg(unix)]
+    fn running_as_root_is_untestable(folder: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+
+        fs::metadata(folder)
+            .expect("the fixture folder must be statable")
+            .uid()
+            == 0
+    }
+
+    #[test]
+    fn a_sweep_over_a_refused_folder_warns_the_refusal_class() {
+        // T-619's acceptance: the sweep's refusal reaches the log
+        // (§10's every-error rule, the audit's stale-tmp-sweep
+        // finding). The refusal mechanism is real and root-proof on
+        // every platform: the resolved target's parent folder — what
+        // production's step 2 established — is swapped to a plain
+        // file between the resolve and the sweep (the folder-died
+        // mid-run shape), so `read_dir` refuses with the OS's
+        // not-a-directory class. An implementation that discards the
+        // sweep's result again reddens this test on the empty
+        // capture (the mutation check).
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        fs::write(temp.path().join("AGENTS.md"), b"managed")
+            .expect("writing the fixture target must work");
+        let target =
+            resolve_target_path(temp.path(), "AGENTS.md").expect("a real file must resolve");
+
+        // The swap: the folder becomes a file at the same path. The
+        // fixture is unlinked explicitly after the capture (below):
+        // the guard's `remove_dir_all` cannot remove a file (review
+        // round 1's P3-4).
+        fs::remove_dir_all(temp.path()).expect("removing the fixture folder must work");
+        fs::write(temp.path(), b"not a folder")
+            .expect("creating the file that stands where the folder was must work");
+
+        let capture = WarnCapture::new();
+        let subscriber = warn_capture_subscriber(&capture);
+        tracing::subscriber::with_default(subscriber, || {
+            sweep_stale(&target, "0198a1b2-sweep-test", SystemTime::now());
+        });
+
+        let log = capture.text();
+        assert!(
+            log.contains(" WARN ")
+                && log.contains("project=\"0198a1b2-sweep-test\"")
+                && log.contains("folder=")
+                && log.contains("os_kind=NotADirectory")
+                && log.contains("the stale-tmp sweep could not list the target folder"),
+            "the refused listing must warn with the project, the folder and \
+             the OS kind class, got: {log}"
+        );
+        // The fixture is unlinked explicitly: the swap left a FILE at
+        // the TempDir's own root path, and the guard's `remove_dir_all`
+        // cannot remove a non-directory (std answers ENOTDIR, and
+        // `tempfile`'s Drop ignores it — review round 1's P3-4), so
+        // the explicit unlink is the teardown.
+        fs::remove_file(temp.path()).expect("removing the swapped-out fixture must work");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[allow(clippy::print_stderr)] // the root-gated skip notice, test-only
+    fn a_sweep_with_refused_deletions_warns_the_counts() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // The per-file arm's wiring: an r-x folder lists fine, but
+        // every unlink inside fails — TWO stale files are the point,
+        // an implementation that aborted at the first failure would
+        // count one. Dropping the counted warn (or counting less)
+        // reddens this on the capture (the mutation check).
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let now = SystemTime::now();
+        fs::write(temp.path().join("AGENTS.md"), b"managed")
+            .expect("writing the fixture target must work");
+        let first = stale_staging_file(temp.path(), "00000001", now);
+        let second = stale_staging_file(temp.path(), "00000002", now);
+        let target =
+            resolve_target_path(temp.path(), "AGENTS.md").expect("a real file must resolve");
+        if running_as_root_is_untestable(temp.path()) {
+            eprintln!(
+                "skipping a_sweep_with_refused_deletions_warns_the_counts: \
+                 running as root — mode bits are not enforced, the \
+                 unwritable-folder precondition cannot be set up"
+            );
+            return;
+        }
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o500))
+            .expect("removing the write bits must work");
+
+        let capture = WarnCapture::new();
+        let subscriber = warn_capture_subscriber(&capture);
+        tracing::subscriber::with_default(subscriber, || {
+            sweep_stale(&target, "0198a1b2-sweep-test", now);
+        });
+
+        // Restore even when the assertions below panic, so TempDir's
+        // teardown can remove the folder.
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o755))
+            .expect("restoring the mode bits must work");
+
+        let log = capture.text();
+        assert!(
+            log.contains(" WARN ")
+                && log.contains("project=\"0198a1b2-sweep-test\"")
+                && log.contains("deleted=0")
+                && log.contains("failed=2")
+                && log.contains("could not remove every stale staging file"),
+            "the refused deletions must warn with the project and the counts, got: {log}"
+        );
+        assert!(
+            first.exists() && second.exists(),
+            "the refused files must stay on disk"
+        );
+    }
+
+    #[test]
+    fn a_healthy_sweep_logs_nothing_and_deletes_its_debris() {
+        // The no-line policy's other half: a sweep that converged —
+        // everything matched removed, nothing refused — stays silent,
+        // so the warn stays an episode's fact, not a per-run noise
+        // floor. The deletion itself is pinned by the file system
+        // state (the D-088 scenario: the debris of a killed process
+        // is gone on the next sync's sweep).
+        let temp = TempDir::new().expect("a temporary directory must be creatable");
+        let now = SystemTime::now();
+        fs::write(temp.path().join("AGENTS.md"), b"managed")
+            .expect("writing the fixture target must work");
+        let stale = stale_staging_file(temp.path(), "abcd1234", now);
+        let target =
+            resolve_target_path(temp.path(), "AGENTS.md").expect("a real file must resolve");
+
+        let capture = WarnCapture::new();
+        let subscriber = warn_capture_subscriber(&capture);
+        tracing::subscriber::with_default(subscriber, || {
+            sweep_stale(&target, "0198a1b2-sweep-test", now);
+        });
+
+        assert!(
+            !stale.exists(),
+            "the stale staging file must be deleted by the sweep"
+        );
+        assert_eq!(
+            capture.text(),
+            "",
+            "a healthy sweep must log nothing, got: {}",
+            capture.text()
         );
     }
 }

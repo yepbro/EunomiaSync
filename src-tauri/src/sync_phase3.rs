@@ -615,9 +615,7 @@ mod tests {
             ),
             (
                 AtomicWriteError::FileLocked(eunomia_fs::atomic::FileLockedFailure {
-                    step: eunomia_fs::atomic::WriteStep::Replace,
                     path: std::path::PathBuf::from("/r/AGENTS.md"),
-                    retries: 3,
                     source: io(),
                     cleanup: None,
                 }),

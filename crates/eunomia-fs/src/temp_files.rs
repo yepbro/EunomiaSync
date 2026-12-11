@@ -87,7 +87,7 @@
 //!
 //! # Failure semantics
 //!
-//! - A missing folder is a successful no-op (an empty report): phase 1
+//! - A missing folder is a successful no-op (a zero-count report): phase 1
 //!   step 7 is housekeeping between the availability check (step 1)
 //!   and the write (phase 3), so the sweep must never fail a sync run
 //!   for it, and "no stale tmp files in a folder that does not exist"
@@ -95,16 +95,18 @@
 //!   more precisely than this step could.
 //! - A folder that cannot be listed at all is
 //!   [`TmpSweepError::ListingFailed`] with the OS error; the caller
-//!   logs it and continues the run.
+//!   logs the OS facts (code and kind, the class-only warn of D-541)
+//!   and continues the run.
 //! - A per-file failure (the entry cannot be statted, or deletion is
-//!   refused — e.g. the folder is not writable) is recorded in
-//!   [`TmpSweepReport::failed`] and the sweep continues with the rest:
-//!   phase 1's spirit is that one project's trouble does not stop the
-//!   run, and one unremovable file must not stop the cleanup either.
+//!   refused — e.g. the folder is not writable) is counted in
+//!   [`TmpSweepReport::failed`] and the sweep continues with the rest;
+//!   the caller logs the counts the same way. Phase 1's spirit is that
+//!   one project's trouble does not stop the run, and one unremovable
+//!   file must not stop the cleanup either.
 //! - An entry that vanishes between the listing and its own removal
 //!   (another cleanup, the writer's error path) is convergence, not a
 //!   failure: the goal state "the stale file is gone" already holds,
-//!   so it is silently skipped and never invented into the report.
+//!   so it is silently skipped and never counted into the report.
 //!
 //! # Races are honest (TOCTOU)
 //!
@@ -138,7 +140,7 @@
 //! (with stale mtimes too), the exact one-hour boundary, multiple stale
 //! files, a missing folder, a subfolder not swept, a future mtime, and
 //! — Unix-gated where mode bits or symlinks are involved — a permission
-//! failure collected without aborting the sweep (skipped loudly on
+//! failure counted without aborting the sweep (skipped loudly on
 //! root, where mode bits are not enforced), a symlink and a directory
 //! with a tmp-shaped name left alone, and a non-UTF-8 entry name never
 //! deleted.
@@ -146,7 +148,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use eunomia_core::hash::Sha256Hex;
@@ -336,31 +338,20 @@ pub fn is_app_tmp_file(name: &str, target_name: &str) -> bool {
     is_valid_tmp_token(token)
 }
 
-/// What one sweep pass did.
-///
-/// `deleted` carries the full paths of the staging files this pass
-/// removed (paths are log-safe: SEC-008 keeps file content out of logs,
-/// paths are the log vocabulary); `failed` carries the entries the
-/// sweep wanted to delete but could not, each with its OS error —
-/// the caller logs them and the next sync's sweep retries.
+/// What one sweep pass did — the counts the caller's class-only warn
+/// carries (D-541): `deleted` staging files removed by this pass,
+/// `failed` matched stale files that could not be removed (or
+/// statted) and stayed on disk for the next sweep's retry. The
+/// caller logs the counts; per-entry path and error detail would be
+/// diagnostics nobody reads, so the sweep keeps none.
 #[derive(Debug, Default)]
 pub struct TmpSweepReport {
-    /// Staging files removed by this pass.
-    pub deleted: Vec<PathBuf>,
-    /// Staging files that matched and were stale, but could not be
-    /// removed (or statted); each kept on disk, each with its OS error.
-    pub failed: Vec<TmpDeleteFailure>,
-}
-
-/// One entry the sweep could not delete, with the OS error that
-/// refused it.
-#[derive(Debug)]
-pub struct TmpDeleteFailure {
-    /// The entry's full path (still on disk).
-    pub path: PathBuf,
-    /// The OS failure: `raw_os_error` and `ErrorKind` are the §10 log
-    /// facts, the same shape `ErrorDetails::from_io_error` consumes.
-    pub source: io::Error,
+    /// How many staging files this pass removed.
+    pub deleted: usize,
+    /// How many matched stale files could not be removed (or
+    /// statted): each stayed on disk, and the next sync's sweep
+    /// retries.
+    pub failed: usize,
 }
 
 /// Why a sweep could not run at all.
@@ -463,7 +454,7 @@ impl std::error::Error for TmpNameError {}
 /// folder as the target). Foreign entries and fresh staging files are
 /// never touched; symlinks and directories with a tmp-shaped name are
 /// skipped (the writer creates regular files only); per-file failures
-/// are collected in the report and the sweep continues. A missing
+/// are counted in the report and the sweep continues. A missing
 /// folder is a successful no-op; a folder that cannot be listed is
 /// [`TmpSweepError::ListingFailed`]. See the module docs for the full
 /// failure, race and staleness semantics.
@@ -473,9 +464,9 @@ impl std::error::Error for TmpNameError {}
 /// [`TmpSweepError::ListingFailed`] when the folder itself cannot be
 /// read — including a mid-run break of the directory stream, in which
 /// case the deletions already performed are deliberately not reported
-/// (the next sync's sweep retries whatever is left). Per-file trouble
-/// never fails the call — it lands in [`TmpSweepReport::failed`]
-/// instead.
+/// (the next sync's sweep retries whatever is left; the caller's warn
+/// carries the OS facts, D-541). Per-file trouble never fails the
+/// call — it lands in [`TmpSweepReport::failed`] as a count instead.
 pub fn remove_stale_tmp_files(
     folder: &Path,
     target_name: &str,
@@ -522,8 +513,10 @@ pub fn remove_stale_tmp_files(
                 // the goal state holds.
                 continue;
             }
-            Err(source) => {
-                report.failed.push(TmpDeleteFailure { path, source });
+            Err(_refused) => {
+                // The count is the fact the caller's warn carries
+                // (D-541); the entry stays on disk for the next sweep.
+                report.failed += 1;
                 continue;
             }
         };
@@ -532,15 +525,17 @@ pub fn remove_stale_tmp_files(
             // created by the writer; foreign, left alone.
             continue;
         }
-        let Ok(modified) = metadata.modified() else {
-            report.failed.push(TmpDeleteFailure {
-                path,
-                source: io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "the platform cannot report the file's modification time",
-                ),
-            });
-            continue;
+        let modified = match metadata.modified() {
+            Ok(modified) => modified,
+            Err(_unsupported) => {
+                // The platform cannot report the file's modification
+                // time, so "older than one hour" cannot be judged:
+                // ambiguity resolves toward not deleting, but the
+                // sweep could not converge either — a counted refusal,
+                // retried by the next sweep (D-541).
+                report.failed += 1;
+                continue;
+            }
         };
         // Strictly older than one hour; a future mtime (clock skew)
         // makes `duration_since` fail and stays.
@@ -551,10 +546,14 @@ pub fn remove_stale_tmp_files(
             continue;
         }
         match fs::remove_file(&path) {
-            Ok(()) => report.deleted.push(path),
+            Ok(()) => report.deleted += 1,
             // Raced away between stat and unlink: converged.
             Err(source) if source.kind() == io::ErrorKind::NotFound => {}
-            Err(source) => report.failed.push(TmpDeleteFailure { path, source }),
+            Err(_refused) => {
+                // Counted (D-541): the entry stays, the next sweep
+                // retries it.
+                report.failed += 1;
+            }
         }
     }
     Ok(report)
@@ -566,6 +565,7 @@ mod tests {
 
     use super::*;
     use std::error::Error as _;
+    use std::path::PathBuf;
     use std::time::Duration;
     use tempfile::TempDir;
 
@@ -949,16 +949,8 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert_eq!(
-            report.deleted,
-            vec![stale.clone()],
-            "the stale file must be deleted"
-        );
-        assert!(
-            report.failed.is_empty(),
-            "no failures expected, got: {:?}",
-            report.failed
-        );
+        assert_eq!(report.deleted, 1, "the stale file must be deleted");
+        assert_eq!(report.failed, 0, "no failures expected, got: {report:?}");
         assert!(
             !stale.exists(),
             "the stale file must be gone from the folder"
@@ -981,11 +973,8 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(
-            report.deleted.is_empty(),
-            "a fresh file must not be deleted"
-        );
-        assert!(report.failed.is_empty());
+        assert_eq!(report.deleted, 0, "a fresh file must not be deleted");
+        assert_eq!(report.failed, 0);
         assert!(fresh.exists(), "the fresh staging file must stay");
     }
 
@@ -1037,15 +1026,11 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(
-            report.deleted.is_empty(),
-            "no foreign file may be deleted, got: {:?}",
-            report.deleted
+        assert_eq!(
+            report.deleted, 0,
+            "no foreign file may be deleted, got: {report:?}"
         );
-        assert!(
-            report.failed.is_empty(),
-            "foreign files are skips, not failures"
-        );
+        assert_eq!(report.failed, 0, "foreign files are skips, not failures");
         for path in foreign {
             assert!(path.exists(), "{} must stay", path.display());
         }
@@ -1069,7 +1054,7 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(report.deleted.is_empty(), "the boundary file must be kept");
+        assert_eq!(report.deleted, 0, "the boundary file must be kept");
         assert!(boundary.exists(), "a file exactly one hour old must stay");
     }
 
@@ -1087,7 +1072,7 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert_eq!(report.deleted, vec![past.clone()]);
+        assert_eq!(report.deleted, 1);
         assert!(!past.exists());
     }
 
@@ -1107,11 +1092,8 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(
-            report.deleted.is_empty(),
-            "a future-mtime file must be kept"
-        );
-        assert!(report.failed.is_empty());
+        assert_eq!(report.deleted, 0, "a future-mtime file must be kept");
+        assert_eq!(report.failed, 0);
         assert!(skewed.exists());
     }
 
@@ -1147,12 +1129,11 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        let mut deleted = report.deleted.clone();
-        deleted.sort();
-        let mut expected = vec![first, second, third];
-        expected.sort();
-        assert_eq!(deleted, expected, "every stale file must be deleted");
-        assert!(report.failed.is_empty());
+        assert_eq!(report.deleted, 3, "every stale file must be deleted");
+        assert_eq!(report.failed, 0);
+        assert!(!first.exists(), "the first stale file must be gone");
+        assert!(!second.exists(), "the second stale file must be gone");
+        assert!(!third.exists(), "the third stale file must be gone");
         assert!(fresh.exists(), "the one fresh file must stay");
     }
 
@@ -1168,8 +1149,8 @@ mod tests {
         let report = remove_stale_tmp_files(&gone, "AGENTS.md", now)
             .expect("a missing folder must not fail the sweep");
 
-        assert!(report.deleted.is_empty());
-        assert!(report.failed.is_empty());
+        assert_eq!(report.deleted, 0);
+        assert_eq!(report.failed, 0);
     }
 
     #[test]
@@ -1191,12 +1172,11 @@ mod tests {
         for degenerate in ["", ".", "..", "sub/AGENTS.md"] {
             let report = remove_stale_tmp_files(dir.path(), degenerate, now)
                 .expect("a degenerate target sweeps nothing, it does not fail");
-            assert!(
-                report.deleted.is_empty(),
-                "target {degenerate:?} must delete nothing, deleted: {:?}",
-                report.deleted
+            assert_eq!(
+                report.deleted, 0,
+                "target {degenerate:?} must delete nothing, deleted: {report:?}"
             );
-            assert!(report.failed.is_empty());
+            assert_eq!(report.failed, 0);
         }
 
         assert!(contrived.exists(), "the contrived file must stay");
@@ -1214,8 +1194,8 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(report.deleted.is_empty());
-        assert!(report.failed.is_empty());
+        assert_eq!(report.deleted, 0);
+        assert_eq!(report.failed, 0);
     }
 
     #[test]
@@ -1232,7 +1212,7 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(report.deleted.is_empty());
+        assert_eq!(report.deleted, 0);
         assert!(deep.exists(), "a subfolder entry must never be swept");
     }
 
@@ -1278,12 +1258,12 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_permission_failure_is_collected_and_the_sweep_continues() {
+    fn a_permission_failure_is_counted_and_the_sweep_continues() {
         use std::os::unix::fs::PermissionsExt;
 
         // r-x on the folder: listable, but every unlink inside fails.
         // TWO stale files are the point: an implementation that
-        // aborted at the first failure would report one — collecting
+        // aborted at the first failure would count one — counting
         // both proves the sweep continued past it.
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let now = SystemTime::now();
@@ -1295,7 +1275,7 @@ mod tests {
         let foreign = stale_file(&folder, "notes.txt", now, HOUR_PLUS);
         if running_as_root_is_untestable(&folder) {
             eprintln!(
-                "skipping a_permission_failure_is_collected_and_the_sweep_continues: \
+                "skipping a_permission_failure_is_counted_and_the_sweep_continues: \
                  running as root — mode bits are not enforced, the \
                  unwritable-folder precondition cannot be set up"
             );
@@ -1310,26 +1290,12 @@ mod tests {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))
             .expect("restoring mode bits must work");
 
-        let report = result.expect("per-file failures are collected, not fatal");
-        assert!(
-            report.deleted.is_empty(),
-            "nothing can be deleted in an r-x folder"
-        );
-        let mut failed_paths: Vec<PathBuf> = report.failed.iter().map(|f| f.path.clone()).collect();
-        failed_paths.sort();
-        let mut expected = vec![first.clone(), second.clone()];
-        expected.sort();
+        let report = result.expect("per-file failures are counted, not fatal");
+        assert_eq!(report.deleted, 0, "nothing can be deleted in an r-x folder");
         assert_eq!(
-            failed_paths, expected,
+            report.failed, 2,
             "BOTH stale files must be attempted: the failure must not abort the sweep"
         );
-        for failure in &report.failed {
-            assert_eq!(
-                failure.source.raw_os_error(),
-                Some(13),
-                "EACCES is the OS code each collected failure carries"
-            );
-        }
         assert!(
             first.exists() && second.exists(),
             "the refused files must stay"
@@ -1359,11 +1325,8 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(
-            report.deleted.is_empty(),
-            "symlinks are never deletion candidates"
-        );
-        assert!(report.failed.is_empty());
+        assert_eq!(report.deleted, 0, "symlinks are never deletion candidates");
+        assert_eq!(report.failed, 0);
         assert!(link.is_symlink(), "the tmp-shaped link must stay");
         assert!(target.exists(), "the link's target must stay");
         assert!(
@@ -1390,8 +1353,8 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(report.deleted.is_empty());
-        assert!(report.failed.is_empty());
+        assert_eq!(report.deleted, 0);
+        assert_eq!(report.failed, 0);
         assert!(shaped.is_dir(), "a tmp-shaped directory must stay");
         assert!(
             shaped.join("payload.txt").exists(),
@@ -1426,17 +1389,18 @@ mod tests {
         let report = remove_stale_tmp_files(dir.path(), "AGENTS.md", now)
             .expect("an existing folder must sweep");
 
-        assert!(report.deleted.is_empty());
-        assert!(report.failed.is_empty());
+        assert_eq!(report.deleted, 0);
+        assert_eq!(report.failed, 0);
         assert!(weird.exists(), "a non-UTF-8 name must stay");
     }
 
     #[test]
     fn the_sweep_error_display_and_source_chain_follow_the_contract() {
-        // The command layer logs the Display text; these assertions pin
-        // the wording (lowercase, no trailing punctuation — the house
-        // style) and the source() chain without pinning std's strerror
-        // table.
+        // The command layer's warn carries the OS code and kind read
+        // through `io_error()` (D-541); these assertions pin the
+        // Display's wording (lowercase, no trailing punctuation — the
+        // house style) and the source() chain without pinning std's
+        // strerror table.
         let err = TmpSweepError::ListingFailed {
             source: io::Error::from_raw_os_error(13),
         };

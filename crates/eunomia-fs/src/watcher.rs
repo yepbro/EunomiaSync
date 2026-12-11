@@ -86,10 +86,10 @@
 //! reads the gap from [`TargetWatcher::unwatched_files`] instead
 //! (turning a refusal into an event would loop: `Backend` →
 //! re-check → `set_files` → `Backend`, with nothing new to say).
-//! [`TargetWatcher::unwatched_kinds`] answers the same gap WITH the
-//! refusal's evidence class per file — the form the SYS-010 warning
-//! line and non-blocking notice consume (D-155). The classification
-//! is advisory — honest state comes from
+//! [`TargetWatcher::set_files`]'s own answer carries the same gap
+//! WITH the refusal's evidence class per file — the form the SYS-010
+//! warning line and non-blocking notice consume (D-155). The
+//! classification is advisory — honest state comes from
 //! re-reading the file — but it is tested as delivered.
 //!
 //! # The backend seam
@@ -247,8 +247,8 @@ impl fmt::Display for WatcherInitError {
 impl std::error::Error for WatcherInitError {}
 
 /// The class of a [`WatchRefused`]: what the refusal SAYS happened —
-/// the phrasing axis the seam's [`TargetWatcher::unwatched_kinds`]
-/// answers. The liveness axis [`TargetWatcher::set_files`] reads is
+/// the phrasing axis `set_files`'s answer reports. The liveness axis
+/// [`TargetWatcher::set_files`] reads is
 /// [`WatchRefused::proves_dead`] (the class rule OR the backend's
 /// disarm marking, D-371): a converged entry whose re-arm is refused
 /// must stop counting as watched when — and only when — the refusal
@@ -298,36 +298,36 @@ pub enum WatchRefusalKind {
 /// unwatchable or vanished root. (The separate INSTANCES limit
 /// `EMFILE` never gets this far: `inotify_init` fails at watcher
 /// CONSTRUCTION, which is [`WatcherInitError`]'s no-watch-at-all
-/// degrade — adding a watch allocates no descriptor.) Carries the
+/// degrade — adding a watch allocates no descriptor.) It is the
+/// refusal's EVIDENCE envelope, not a diagnostic: it carries the
 /// refusal's [`WatchRefusalKind`] — the phrasing class the seam
-/// reports — and a class-only diagnostic string, never file
-/// content. The watcher's response never branches on the
-/// reason text: a refusal is a persistent fact about the directory,
-/// answered by the converged set and
-/// [`TargetWatcher::unwatched_files`], not an error and not an
-/// event (module docs).
+/// reports through `set_files`'s answer — and the liveness marking,
+/// and no text, because nothing ever read one (the audit's
+/// diagnostics-nobody-reads finding, D-541: the class is the log
+/// fact, the app layer warns counts per class). The watcher's
+/// response never branches on any per-refusal detail: a refusal is a
+/// persistent fact about the directory, answered by the converged
+/// set and `set_files`'s answer, not an error and not an event
+/// (module docs).
 ///
 /// The evidence has TWO axes, kept deliberately separate: the CLASS
-/// (what happened — the seam's [`TargetWatcher::unwatched_kinds`]
-/// phrasing axis, honest for the UI) and whether the refusal PROVES
-/// the watch cannot exist (the liveness axis
-/// [`TargetWatcher::set_files`] reads). They coincide for a backend
-/// that arms over a live watch — a `Gone`/`Limit` class proves the
-/// watch dead, an `Other` class proves nothing and the entry's
-/// carried liveness stands — but they DIVERGE for the production
-/// arm's disarm-then-arm (D-371): a refusal that arrives after the
-/// backend disarmed the directory answers a watch that no longer
-/// exists, whatever the class says. Such refusals are built with
-/// [`WatchRefused::disarmed`] and read with [`WatchRefused::
-/// proves_dead`], which is conclusive for them regardless of class.
+/// (what happened — `set_files`'s answer's phrasing axis, honest for
+/// the UI) and whether the refusal PROVES the watch cannot exist
+/// (the liveness axis [`TargetWatcher::set_files`] reads). They
+/// coincide for a backend that arms over a live watch — a
+/// `Gone`/`Limit` class proves the watch dead, an `Other` class
+/// proves nothing and the entry's carried liveness stands — but they
+/// DIVERGE for the production arm's disarm-then-arm (D-371): a
+/// refusal that arrives after the backend disarmed the directory
+/// answers a watch that no longer exists, whatever the class says.
+/// Such refusals are built with [`WatchRefused::disarmed`] and read
+/// with [`WatchRefused::proves_dead`], which is conclusive for them
+/// regardless of class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchRefused {
     /// What the refusal proves about the watch (see
     /// [`WatchRefusalKind`]).
     kind: WatchRefusalKind,
-    /// The class-only diagnostic (an OS error's kind or code name),
-    /// never file content.
-    reason: String,
     /// Whether the refusing arm ran over a backend that had just
     /// DISARMED the directory — the refusal then answers a watch
     /// that no longer exists (see [`WatchRefused::disarmed`]).
@@ -335,15 +335,12 @@ pub struct WatchRefused {
 }
 
 impl WatchRefused {
-    /// Wraps the refusal's class and the backend's reason — its class
-    /// text (an OS error's kind or code name), never file content.
     /// The refusal of an arm that did NOT disarm first: its class
     /// alone is the evidence ([`WatchRefusalKind::Gone`] and
     /// [`Limit`] prove the watch dead, [`Other`] proves nothing).
-    pub fn new(kind: WatchRefusalKind, reason: String) -> Self {
+    pub fn new(kind: WatchRefusalKind) -> Self {
         Self {
             kind,
-            reason,
             disarmed: false,
         }
     }
@@ -358,10 +355,9 @@ impl WatchRefused {
     /// D-256 exists to remove, reachable through the disarm's own
     /// door). The class stays what it is: the seam's phrasing axis
     /// is untouched, only the evidence is conclusive.
-    pub fn disarmed(kind: WatchRefusalKind, reason: String) -> Self {
+    pub fn disarmed(kind: WatchRefusalKind) -> Self {
         Self {
             kind,
-            reason,
             disarmed: true,
         }
     }
@@ -383,18 +379,6 @@ impl WatchRefused {
         self.disarmed || self.kind != WatchRefusalKind::Other
     }
 }
-
-impl fmt::Display for WatchRefused {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the file watcher backend refused the directory: {}",
-            self.reason
-        )
-    }
-}
-
-impl std::error::Error for WatchRefused {}
 
 /// The watching backend [`TargetWatcher`] drives: the two calls
 /// `set_files` makes — arm one non-recursive directory watch, disarm
@@ -506,16 +490,10 @@ impl WatchBackend for NotifyBackend {
         match std::fs::metadata(dir) {
             Ok(metadata) if metadata.is_dir() => {}
             Ok(_not_a_directory) => {
-                return Err(WatchRefused::new(
-                    WatchRefusalKind::Gone,
-                    "the path is not a directory".to_owned(),
-                ));
+                return Err(WatchRefused::new(WatchRefusalKind::Gone));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(WatchRefused::new(
-                    WatchRefusalKind::Gone,
-                    "the directory does not exist".to_owned(),
-                ));
+                return Err(WatchRefused::new(WatchRefusalKind::Gone));
             }
             // An unproven stat (permissions, a dying mount) says
             // nothing: let the backend's arming decide.
@@ -640,10 +618,14 @@ fn refusal_kind(error: &notify_debouncer_full::notify::Error) -> WatchRefusalKin
 /// remove anything, so an `Other` refusal still proves nothing
 /// about a watch that may keep delivering.
 fn arm_refusal(error: &notify_debouncer_full::notify::Error) -> WatchRefused {
+    // The backend's own error text is deliberately not carried
+    // (D-541): nothing ever read it — the class is the log fact, the
+    // app layer warns counts per class — and notify's Display
+    // renders the full directory paths, a payload no consumer wanted.
     #[cfg(target_os = "linux")]
-    let refused = WatchRefused::disarmed(refusal_kind(error), error.to_string());
+    let refused = WatchRefused::disarmed(refusal_kind(error));
     #[cfg(not(target_os = "linux"))]
-    let refused = WatchRefused::new(refusal_kind(error), error.to_string());
+    let refused = WatchRefused::new(refusal_kind(error));
     refused
 }
 
@@ -692,10 +674,10 @@ pub struct TargetWatcher<B: WatchBackend = NotifyBackend> {
     /// The refusal-evidence half: the CLASS of the last refusal each
     /// wanted directory's re-arm answered, cleared by a successful
     /// arm and dropped when the directory leaves the wanted set —
-    /// the phrasing class the seam reports, kept so
-    /// [`TargetWatcher::unwatched_kinds`] can explain every
-    /// wanted-but-unwatched file with its parent directory's class —
-    /// the SYS-010 notice and warning line's data (D-155). The
+    /// the phrasing class the seam reports, kept so `set_files`'s
+    /// answer can explain every wanted-but-unwatched file with its
+    /// parent directory's class — the SYS-010 notice and warning
+    /// line's data (D-155). The
     /// liveness half of that evidence lives in the refusal itself
     /// ([`WatchRefused::proves_dead`], read at arm time — this map
     /// keeps only the class). A file
@@ -770,10 +752,10 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// watched are left OUT of the converged set, silently by design:
     /// "no watch" is the honest answer for an unavailable root, not
     /// an error (SYS-007's removal rule; the retry is the next call) —
-    /// and the gap stays OBSERVABLE through
-    /// [`TargetWatcher::unwatched_kinds`] (the class-carrying form
-    /// the SYS-010 notice and warn line read, D-155) and its path-set
-    /// twin [`TargetWatcher::unwatched_files`] (the form this crate's
+    /// and the gap stays OBSERVABLE through this call's own answer
+    /// (the class-carrying form the SYS-010 notice and warn line
+    /// read, D-155) and its path-set twin
+    /// [`TargetWatcher::unwatched_files`] (the form this crate's
     /// own battery asserts on).
     ///
     /// The re-arm's outcome is EVIDENCE about the watch's life, read
@@ -797,7 +779,40 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// liveness stands. The unconditional re-arm is therefore also
     /// the whole recovery: a directory that comes back arms `Ok` on
     /// the very next pass, with no flag to clear.
-    pub fn set_files(&mut self, files: &[PathBuf]) {
+    ///
+    /// Returns the wanted-but-unwatched files WITH the refusal class
+    /// that explains each — the class-carrying answer of THIS pass
+    /// (D-541: the former `unwatched_kinds` query, whose only
+    /// production reader called it immediately after `set_files`
+    /// under the same lock, merged into the call it was always asked
+    /// with). Every unwatched file answers the class its parent
+    /// directory's last re-arm refusal carried — `Gone` (the
+    /// directory is not there), `Limit` (the watch budget refused
+    /// the arm), `Other` (a refusal whose reason the vocabulary does
+    /// not name — a plain non-evidential refusal from a backend that
+    /// arms over a live watch, or an arm-time refusal the production
+    /// arm's disarm proved conclusive, or a file whose parent holds
+    /// no recorded class — the honest catch-all, never a guess). The
+    /// classes are the PASS's own record: a directory armed `Ok`
+    /// clears its record, so the answer always describes the last
+    /// `set_files`, never stale history. A non-empty answer means the
+    /// backend refused a root (an unwatchable folder, the inotify
+    /// watch limit) or proved a converged watch dead by refusing its
+    /// re-arm — the phantom shapes D-139 recorded, honestly reported
+    /// since the liveness fix — and those files' external edits are
+    /// invisible until the backend arms them again (the next
+    /// `set_files` retries unconditionally). Deliberately NOT a
+    /// [`WatchEvent::Backend`] emission: a refused watch is a
+    /// persistent fact the next `set_files` re-evaluates, and turning
+    /// it into an event would loop (`Backend` → full re-check →
+    /// `set_files` → `Backend`) with nothing new to say. The SYS-010
+    /// seam consumes the answer (the notice and warning line's data,
+    /// D-155); a caller that ignores it mints the unlogged-refusal
+    /// gap this answer exists to close (review round 1's P3-5: the
+    /// type system enforces what this doc demands — the deliberate
+    /// ignores spell `let _ =`).
+    #[must_use = "ignoring the class map re-opens the unlogged-refusal gap (D-541)"]
+    pub fn set_files(&mut self, files: &[PathBuf]) -> BTreeMap<PathBuf, WatchRefusalKind> {
         self.wanted = files.iter().cloned().collect();
         let wanted = wanted_dirs(files);
         // The refusal evidence of directories no longer wanted goes
@@ -863,8 +878,8 @@ impl<B: WatchBackend> TargetWatcher<B> {
                     // says nothing about a watch that may keep
                     // delivering, and the carried liveness stands.
                     // Either way the class is the last fact known
-                    // about the directory — the evidence
-                    // unwatched_kinds explains the gap with (D-155).
+                    // about the directory — the evidence the pass's
+                    // own answer explains the gap with (D-155).
                     self.refused.insert(dir.clone(), refused.kind());
                     if refused.proves_dead() {
                         self.live.remove(dir);
@@ -884,6 +899,21 @@ impl<B: WatchBackend> TargetWatcher<B> {
                 .cloned()
                 .collect()
         };
+        // The class-carrying answer of THIS pass: every wanted file
+        // with no live watch, explained by its parent directory's
+        // last refusal's class (the honest `Other` catch-all where
+        // no class was recorded).
+        self.wanted
+            .iter()
+            .filter(|file| !self.files.contains(*file))
+            .map(|file| {
+                let kind = file
+                    .parent()
+                    .and_then(|parent| self.refused.get(parent).copied())
+                    .unwrap_or(WatchRefusalKind::Other);
+                (file.clone(), kind)
+            })
+            .collect()
     }
 
     /// The converged set: exactly the files of the last
@@ -902,13 +932,13 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// [`TargetWatcher::set_files`] that have NO live watch right
     /// now — the path-set half of the SYS-010 seam (this crate's own
     /// battery asserts on it; the app layer reads the class-carrying
-    /// [`TargetWatcher::unwatched_kinds`]). A non-empty answer means
-    /// the backend refused a root (an unwatchable folder, the inotify
-    /// watch limit) or proved a converged watch dead by refusing its
-    /// re-arm (the directory gone for good, the watch lost to a
-    /// delete-recreate with the limit blocking the re-add) — the
-    /// phantom shapes D-139 recorded, honestly reported here since
-    /// the liveness fix — and those files' external edits are
+    /// form as `set_files`'s return value, D-541). A non-empty answer
+    /// means the backend refused a root (an unwatchable folder, the
+    /// inotify watch limit) or proved a converged watch dead by
+    /// refusing its re-arm (the directory gone for good, the watch
+    /// lost to a delete-recreate with the limit blocking the re-add)
+    /// — the phantom shapes D-139 recorded, honestly reported here
+    /// since the liveness fix — and those files' external edits are
     /// invisible until the backend arms them again (the next
     /// `set_files` retries unconditionally). Deliberately NOT a
     /// [`WatchEvent::Backend`] emission: a refused watch is a
@@ -921,39 +951,6 @@ impl<B: WatchBackend> TargetWatcher<B> {
             .iter()
             .filter(|file| !self.files.contains(*file))
             .cloned()
-            .collect()
-    }
-
-    /// The wanted-but-unwatched files WITH the refusal class that
-    /// explains each — the class-carrying form of
-    /// [`TargetWatcher::unwatched_files`], added when the SYS-010
-    /// notice and warning line became its consumers (D-155, the
-    /// change D-139's round-1 P3-1 and D-148 both deferred until a
-    /// consumer existed): every unwatched file answers the class its
-    /// parent directory's last re-arm refusal carried — `Gone` (the
-    /// directory is not there), `Limit` (the watch budget refused the
-    /// arm), `Other` (a refusal whose reason the vocabulary does not
-    /// name — a plain non-evidential refusal from a backend that
-    /// arms over a live watch, or an arm-time refusal the
-    /// production arm's disarm proved conclusive, or a file whose
-    /// parent holds no recorded class — the honest catch-all, never
-    /// a guess). The classes are the PASS's own record: a directory
-    /// armed `Ok` clears its record, so the answer always describes
-    /// the last `set_files`, never stale history. Same refusal-set
-    /// discipline as [`TargetWatcher::unwatched_files`]: a persistent
-    /// polled fact, not an event.
-    #[must_use]
-    pub fn unwatched_kinds(&self) -> BTreeMap<PathBuf, WatchRefusalKind> {
-        self.wanted
-            .iter()
-            .filter(|file| !self.files.contains(*file))
-            .map(|file| {
-                let kind = file
-                    .parent()
-                    .and_then(|parent| self.refused.get(parent).copied())
-                    .unwrap_or(WatchRefusalKind::Other);
-                (file.clone(), kind)
-            })
             .collect()
     }
 }
@@ -1200,10 +1197,7 @@ mod tests {
         struct AlwaysRefusing;
         impl WatchBackend for AlwaysRefusing {
             fn watch(&mut self, _dir: &Path) -> Result<(), WatchRefused> {
-                Err(WatchRefused::new(
-                    WatchRefusalKind::Limit,
-                    "always refused".to_owned(),
-                ))
+                Err(WatchRefused::new(WatchRefusalKind::Limit))
             }
             fn unwatch(&mut self, _dir: &Path) {}
         }
@@ -1211,14 +1205,14 @@ mod tests {
             .join("eunomia-sync-watch-unwanted")
             .join("AGENTS.md");
         let mut watcher = TargetWatcher::with_backend(AlwaysRefusing);
-        watcher.set_files(std::slice::from_ref(&file));
-        assert_eq!(watcher.unwatched_kinds().len(), 1);
+        let unwatched = watcher.set_files(std::slice::from_ref(&file));
+        assert_eq!(unwatched.len(), 1);
         assert_eq!(
             watcher.refused.len(),
             1,
             "the never-armed refusal recorded its class"
         );
-        watcher.set_files(&[]);
+        let _ = watcher.set_files(&[]);
         assert!(
             watcher.refused.is_empty(),
             "a directory that left the wanted set leaves no evidence behind"

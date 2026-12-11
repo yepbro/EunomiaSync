@@ -1167,11 +1167,13 @@ enum ReplaceRefusal {
     Os(io::Error),
     /// Windows: the target stayed locked (sharing violation or access
     /// denied) through all of §9.5 step 4's retries. `source` is the
-    /// last OS refusal, `retries` how many retries the schedule made.
-    /// Test builds compile the variant on Unix too — the simulated
-    /// locked replace drives the real loop there (see `faults`).
+    /// last OS refusal; the retry count is the schedule's own length
+    /// and is not carried (D-541 — a constant member would repeat
+    /// the type cannot vary). Test builds compile the variant on
+    /// Unix too — the simulated locked replace drives the real loop
+    /// there (see `faults`).
     #[cfg(any(windows, test, feature = "fault-injection"))]
-    Locked { source: io::Error, retries: usize },
+    Locked { source: io::Error },
 }
 
 /// Step 4, the Unix arm: one `renameat(2)` under the anchored parent
@@ -1317,10 +1319,7 @@ fn replace_with_lock_retries(
     }
     match outcome {
         Ok(()) => Ok(()),
-        Err(source) if is_lock_refusal(&source) => Err(ReplaceRefusal::Locked {
-            source,
-            retries: LOCK_RETRY_PAUSES_MS.len(),
-        }),
+        Err(source) if is_lock_refusal(&source) => Err(ReplaceRefusal::Locked { source }),
         Err(source) => Err(ReplaceRefusal::Os(source)),
     }
 }
@@ -1611,12 +1610,10 @@ fn abort_replace(
             required,
         ),
         #[cfg(any(windows, test, feature = "fault-injection"))]
-        ReplaceRefusal::Locked { source, retries } => {
+        ReplaceRefusal::Locked { source } => {
             let cleanup = remove_staging(staging);
             AtomicWriteError::FileLocked(FileLockedFailure {
-                step: WriteStep::Replace,
                 path: target.to_owned(),
-                retries,
                 source,
                 cleanup,
             })
@@ -1689,17 +1686,17 @@ pub struct WriteFailed {
 
 /// The failure data of §10's `E_FILE_LOCKED`: a Windows target that
 /// stayed locked through all of §9.5 step 4's retries.
+///
+/// The refusal's step and retry count are the module's own
+/// constants, not fields (D-541): the lock is a REPLACE-step fact —
+/// the field was always [`WriteStep::Replace`] — and the schedule's
+/// three retries ([`LOCK_RETRY_PAUSES_MS`]) always ran before this
+/// failure exists, so carrying them as fields repeated constants the
+/// type cannot vary. The `Display` spells both from the same facts.
 #[derive(Debug)]
 pub struct FileLockedFailure {
-    /// The pipeline step that refused — always [`WriteStep::Replace`]:
-    /// the lock is a replace-step fact, and the field keeps the
-    /// module's step/path contract uniform.
-    pub step: WriteStep,
     /// The locked target path the replace was retried on.
     pub path: PathBuf,
-    /// How many §9.5 retries were made before giving up — the
-    /// schedule's three (after 100, 300 and 900 ms).
-    pub retries: usize,
     /// The last OS refusal (`ERROR_SHARING_VIOLATION` or
     /// `ERROR_ACCESS_DENIED`), carrying the raw code for the §10 log
     /// line.
@@ -1893,13 +1890,16 @@ impl fmt::Display for AtomicWriteError {
                 Ok(())
             }
             AtomicWriteError::FileLocked(failed) => {
+                // The step and the retry count are the module's own
+                // constants (D-541 — the struct carries no such
+                // fields): the lock is a replace-step fact, and the
+                // schedule's length is the retries that always ran.
                 write!(
                     f,
-                    "the atomic write failed while {} {}: the file is locked by another \
-                     process, {} retries failed: {}",
-                    failed.step,
+                    "the atomic write failed while replacing the target {}: the file is \
+                     locked by another process, {} retries failed: {}",
                     failed.path.display(),
-                    failed.retries,
+                    LOCK_RETRY_PAUSES_MS.len(),
                     failed.source
                 )?;
                 if let Some(cleanup) = &failed.cleanup {
@@ -2286,10 +2286,9 @@ mod tests {
             ],
             "the §9.5 pauses, in order and no more"
         );
-        let ReplaceRefusal::Locked { source, retries } = refusal else {
+        let ReplaceRefusal::Locked { source } = refusal else {
             panic!("exhausted locks are the typed refusal, got: {refusal:?}");
         };
-        assert_eq!(retries, 3);
         assert_eq!(
             source.raw_os_error(),
             Some(32),
@@ -2467,9 +2466,13 @@ mod tests {
         let AtomicWriteError::FileLocked(failed) = &err else {
             panic!("exhausted lock retries are E_FILE_LOCKED, got: {err:?}");
         };
-        assert_eq!(failed.step, WriteStep::Replace);
         assert_eq!(failed.path, target);
-        assert_eq!(failed.retries, 3, "the whole §9.5 schedule ran");
+        assert!(
+            err.to_string().contains("replacing the target")
+                && err.to_string().contains("3 retries failed"),
+            "the §10 text pins the replace step and the whole schedule (D-541's \
+             doc-sentence shape): {err}"
+        );
         assert_eq!(
             err.os_code(),
             Some(32),
@@ -2612,9 +2615,9 @@ mod tests {
             err.to_string().contains("could not be removed"),
             "the Display must say the leftover exists: {err}"
         );
-        assert_eq!(
-            failed.retries, 3,
-            "the whole schedule ran before the verdict"
+        assert!(
+            err.to_string().contains("3 retries failed"),
+            "the §10 text pins the whole schedule ran before the verdict: {err}"
         );
         // The leftover is exactly one staging file under the sweep's
         // grammar — T-F2's debris contract, unchanged by the retries.
@@ -3199,9 +3202,11 @@ mod tests {
             let AtomicWriteError::FileLocked(failed) = &err else {
                 panic!("the exhausted retries must be E_FILE_LOCKED, got: {err:?}");
             };
-            assert_eq!(failed.step, WriteStep::Replace);
             assert_eq!(failed.path, target);
-            assert_eq!(failed.retries, 3);
+            assert!(
+                err.to_string().contains("3 retries failed"),
+                "the §10 text pins the whole schedule ran: {err}"
+            );
             assert!(
                 matches!(err.os_code(), Some(32) | Some(5)),
                 "a real §9.5 lock refusal rides for the log line: {:?}",
@@ -3255,11 +3260,11 @@ mod tests {
 
         // The exhausted Windows lock: the step, the path, the retry
         // count and the OS error in the text; the io error in the
-        // source chain.
+        // source chain. The step and the retry count are the
+        // Display's own constants now (D-541 — the struct carries no
+        // such fields), so the text pins them.
         let file_locked = AtomicWriteError::FileLocked(FileLockedFailure {
-            step: WriteStep::Replace,
             path: PathBuf::from("/repo/AGENTS.md"),
-            retries: 3,
             source: io::Error::from_raw_os_error(32),
             cleanup: None,
         });

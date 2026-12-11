@@ -3291,9 +3291,7 @@ fn a_locked_target_fails_its_project_with_e_file_locked_and_the_backup_stays() {
         move |target: &Path, contents: &[u8]| -> Result<WrittenFile, AtomicWriteError> {
             if target == locked_target {
                 Err(AtomicWriteError::FileLocked(FileLockedFailure {
-                    step: WriteStep::Replace,
                     path: target.to_path_buf(),
-                    retries: 3,
                     // Code 32 is ERROR_SHARING_VIOLATION on Windows —
                     // the number atomic.rs spells the simulated lock
                     // channel with. On the Unix legs the same literal

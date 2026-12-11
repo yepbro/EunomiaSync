@@ -414,9 +414,12 @@ fn a_locked_replace_exhausts_into_file_locked() {
     let AtomicWriteError::FileLocked(failed) = &err else {
         panic!("exhausted lock retries are E_FILE_LOCKED, got: {err:?}");
     };
-    assert_eq!(failed.step, WriteStep::Replace);
     assert_eq!(failed.path, target);
-    assert_eq!(failed.retries, 3, "the whole §9.5 schedule ran");
+    assert!(
+        err.to_string().contains("3 retries failed"),
+        "the §10 text pins the whole §9.5 schedule ran (the retry count is the \
+         Display's own constant since D-541): {err}"
+    );
     assert_eq!(err.os_code(), Some(32));
     assert!(failed.cleanup.is_none(), "the staging file was removed");
     assert_eq!(

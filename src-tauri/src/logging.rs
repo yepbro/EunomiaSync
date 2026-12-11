@@ -2390,6 +2390,66 @@ pub(crate) fn sync_run_degraded(retention: &[String], journal: &[String], dirty:
     );
 }
 
+/// The step-7 stale-tmp sweep could not list the target folder
+/// (T-619, D-541): the §9.4 phase 1 housekeeping deletion's
+/// folder-level refusal, the sweep did nothing this pass. `warn`,
+/// not `error`: the sweep is hygiene, the project's verdict stands,
+/// and the next sync's sweep retries the whole folder (the D-088
+/// convergence rule). The payload is §10's own fact set for the
+/// fields the sweep has: the project id (a machine identity — rule
+/// 8 does not keep it off the line, the `project_relink` envelope
+/// precedent), the swept folder's path (the log vocabulary SEC-008
+/// permits; never file content), and the OS pair — the raw code and
+/// the `ErrorKind` class — read through [`TmpSweepError::io_error`];
+/// no strerror text rides the message. No §10 code names the sweep
+/// (it is not a §9.4 verdict step), so the OS facts alone are the
+/// every-error record (D-541's reading, review round 1's P2-1 adding
+/// the project and path fields the general rule names). A healthy
+/// sweep logs nothing (the no-line policy); a missing folder never
+/// reaches here (the sweep's own no-op).
+pub(crate) fn sync_tmp_sweep_listing_failed(project: &str, folder: &Path, error: &std::io::Error) {
+    tracing::warn!(
+        target: "eunomia::sync",
+        project,
+        folder = %folder.display(),
+        os_code = ?error.raw_os_error(),
+        os_kind = ?error.kind(),
+        "the stale-tmp sweep could not list the target folder; \
+         nothing was swept and the next sync's sweep retries"
+    );
+}
+
+/// The step-7 stale-tmp sweep could not remove every stale staging
+/// file it matched (T-619, D-541): the per-file refusals of the
+/// §9.4 phase 1 housekeeping deletion, counted. `warn`, not
+/// `error`: the sweep is hygiene, the project's verdict stands, the
+/// refused files stay on disk and the next sync's sweep retries
+/// them. The payload is §10's project and path fields (the machine
+/// id and the swept folder — the same vocabulary the listing arm
+/// carries) plus the two counts — how many stale files the pass
+/// removed and how many resisted. Per-entry paths and OS errors
+/// would be detail nobody reads (the report the audit flagged); the
+/// sweep's own convergence rule owns the retry. A healthy sweep —
+/// everything matched removed, nothing refused — logs nothing (the
+/// no-line policy), so the line fires only for the counted shape.
+pub(crate) fn sync_tmp_sweep_files_refused(
+    project: &str,
+    folder: &Path,
+    deleted: usize,
+    failed: usize,
+) {
+    tracing::warn!(
+        target: "eunomia::sync",
+        project,
+        folder = %folder.display(),
+        deleted,
+        failed,
+        "the stale-tmp sweep could not remove every stale staging file \
+         it matched; the rest stay on disk and the next sync's sweep \
+         retries"
+    );
+}
+
 /// The `scan_start` command's ONE failure edge (T-076, the D-096
 /// law): every `Err` path of the command — the `E_SYNC_RUNNING`
 /// second-start refusal, the SEC-003 refusal of a path off the
@@ -4652,6 +4712,60 @@ mod tests {
                 .count(),
             3,
             "the consequence names itself on every class's line, got: {log}"
+        );
+    }
+
+    #[test]
+    fn the_stale_tmp_sweep_lines_carry_os_facts_and_counts() {
+        // T-619 (D-541, review round 1's P2-1): the step-7 sweep's two
+        // refusal shapes, each driven the way its producer calls it —
+        // the folder-level listing refusal warns with §10's project
+        // and path fields plus the OS pair read off the io error
+        // (code + kind class, no strerror in the message), and the
+        // per-file refusals warn with the same attribution and the
+        // two counts. Both warn (hygiene: the verdict stands, the
+        // next sweep retries); a healthy sweep's silence is pinned by
+        // the sync_phase1 suite. The synthetic id and path pin the
+        // field set; the producer-side rule 8 shape (machine id and
+        // filesystem path only, never stored text) is structural —
+        // the signatures take &str id and &Path, so user text has no
+        // channel onto the line.
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
+            .expect("building the subscriber must work");
+
+        tracing::subscriber::with_default(subscriber, || {
+            sync_tmp_sweep_listing_failed(
+                "0198a1b2-project",
+                Path::new("/repos/alpha"),
+                &std::io::Error::from_raw_os_error(13),
+            );
+            sync_tmp_sweep_files_refused("0198a1b2-project", Path::new("/repos/alpha"), 2, 3);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert_eq!(
+            log.matches(" WARN ").count(),
+            2,
+            "one warn per troubled sweep shape, got: {log}"
+        );
+        assert!(
+            log.contains("project=\"0198a1b2-project\"")
+                && log.matches("folder=/repos/alpha").count() == 2,
+            "both lines must carry §10's project and path fields, got: {log}"
+        );
+        assert!(
+            log.contains("os_code=Some(13)")
+                && log.contains("os_kind=PermissionDenied")
+                && log.contains("the stale-tmp sweep could not list the target folder"),
+            "the listing refusal must carry the OS code and the kind class, got: {log}"
+        );
+        assert!(
+            log.contains("deleted=2")
+                && log.contains("failed=3")
+                && log.contains("the next sync's sweep retries"),
+            "the counted refusal must carry both counts, got: {log}"
         );
     }
 

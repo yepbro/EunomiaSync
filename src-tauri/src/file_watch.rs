@@ -1004,17 +1004,17 @@ fn blocking_half<B: WatchBackend>(
         let mut watcher = watcher
             .lock()
             .expect("the watcher is locked only inside short synchronous sections");
-        watcher.set_files(&files);
         // SYS-010's observable: the wanted files the backend refused
         // (an unwatchable root, the inotify limit), WITH the refusal
         // class that explains each — re-keyed by project id here, the
         // one seam where both the watcher's path-keyed answer and the
         // path→id routing table live (a total mapping: every
         // unwatched file came from the wanted table `set_files` was
-        // handed).
+        // handed). The answer is `set_files`'s own return value since
+        // T-619/D-541 — the pass asks its one question once.
         unwatched = Some(
             watcher
-                .unwatched_kinds()
+                .set_files(&files)
                 .into_iter()
                 .map(|(path, kind)| {
                     (
@@ -2309,10 +2309,7 @@ mod tests {
                 .expect("only the watcher calls this backend")
                 .contains(dir)
             {
-                Err(eunomia_fs::watcher::WatchRefused::new(
-                    self.kind,
-                    "the synthetic refusal (SYS-010 composite proof)".to_owned(),
-                ))
+                Err(eunomia_fs::watcher::WatchRefused::new(self.kind))
             } else {
                 Ok(())
             }

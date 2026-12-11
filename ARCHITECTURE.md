@@ -1473,8 +1473,9 @@ unwatchable root, the watch limit itself, or a refused re-arm the
 backend's refusal class proves fatal to the watch — D-148's liveness
 attribute) leaves the file unwatched — silently for events, but
 recorded per full pass as the wanted-but-unwatched set WITH the
-refusal class that explains each entry (`unwatched_kinds`, D-155):
-a non-empty changed recording warns once through the facade
+refusal class that explains each entry (`set_files`'s own return
+value, D-155, D-541): a non-empty changed recording warns once
+through the facade
 (`logging::file_watch_refused`, one line per degradation episode
 with the per-class counts), and the SYS-010 non-blocking notice is
 a poll — the `unwatched_reason` field on the `projects_list`

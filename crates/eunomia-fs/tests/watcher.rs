@@ -25,8 +25,8 @@
 //! watched and reports the gap, while a non-evidential refusal
 //! (`Other`) keeps a converged watch counted — no phantom entry,
 //! and no phantom gap either. The class-carrying form of the seam
-//! (`unwatched_kinds`, D-155) is pinned beside it: every gap
-//! answers the refusal class that explains it — the data the
+//! (`set_files`'s own answer, D-155/D-541) is pinned beside it: every
+//! gap answers the refusal class that explains it — the data the
 //! SYS-010 warning line and non-blocking notice consume.
 //!
 //! The re-arm hardening battery (T-401, D-371) sits beside the
@@ -192,7 +192,7 @@ fn an_external_edit_of_a_watched_file_delivers_changed() {
     let target = temp.path().join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
 
     write(&target, "an external edit");
@@ -216,7 +216,7 @@ fn an_atomic_rename_over_the_target_delivers_changed() {
     let target = temp.path().join("AGENTS.md");
     write(&target, "old");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
 
     let staged = temp.path().join(".AGENTS.md.eunomiasync-new");
     write(&staged, "the new bytes");
@@ -258,7 +258,7 @@ fn deleting_a_watched_file_delivers_removed() {
     // filter never checks the file itself), so the set converges
     // before the file exists — the create below is an event of the
     // watched window, not a fixture the watch missed.
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
 
     write(&target, "created inside the watched window");
@@ -283,7 +283,7 @@ fn renaming_a_watched_file_away_delivers_removed() {
     let target = temp.path().join("AGENTS.md");
     write(&target, "moving");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
 
     std::fs::rename(&target, temp.path().join("elsewhere.md")).expect("the rename must work");
     expect_event(&receiver, DELIVERY_DEADLINE, |event| {
@@ -305,7 +305,7 @@ fn a_sibling_file_in_a_watched_directory_is_not_reported() {
     write(&target, "watched");
     write(&sibling, "not watched");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
 
     write(&sibling, "a sibling edit");
     write(&target, "and a real edit to flush the window");
@@ -331,9 +331,9 @@ fn dropping_a_file_from_the_set_stops_its_events_and_readding_restores_them() {
     let target = temp.path().join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
 
-    watcher.set_files(&[]);
+    let _ = watcher.set_files(&[]);
     assert!(
         watcher.watched_files().is_empty(),
         "an empty set converges to no files"
@@ -341,7 +341,7 @@ fn dropping_a_file_from_the_set_stops_its_events_and_readding_restores_them() {
     write(&target, "unwatched now");
     assert_quiet(&receiver);
 
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
     write(&target, "watched again");
     expect_event(&receiver, DELIVERY_DEADLINE, |event| {
@@ -360,12 +360,12 @@ fn a_repeated_identical_set_is_idempotent() {
     let target = temp.path().join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     // The first set may race real filesystem noise from the fixture
     // write; flush it so the pin below starts from a quiet channel.
     let _ = events_within(&receiver, QUIET_WINDOW);
 
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
     assert_quiet(&receiver);
 
@@ -397,7 +397,7 @@ fn a_file_under_a_missing_directory_converges_to_unwatched_without_an_error() {
     let target = temp.path().join("unborn").join("AGENTS.md");
     let (mut watcher, receiver) = watcher();
 
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert!(
         watcher.watched_files().is_empty(),
         "a file under a missing directory cannot be watched: {:#?}",
@@ -406,7 +406,7 @@ fn a_file_under_a_missing_directory_converges_to_unwatched_without_an_error() {
     assert_quiet(&receiver);
 
     write(&target, "the directory exists now");
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(
         watcher.watched_files(),
         set_of(&one_file(&target)),
@@ -432,7 +432,7 @@ fn two_files_in_one_directory_are_both_served() {
     write(&stem, "stem");
     let both = vec![agents.clone(), stem.clone()];
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&both);
+    let _ = watcher.set_files(&both);
     assert_eq!(watcher.watched_files(), set_of(&both));
 
     write(&stem, "the stem file is edited");
@@ -472,11 +472,11 @@ fn a_wanted_directory_deleted_for_good_leaves_watched_files_and_reports_the_gap(
     let target = dir.join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, _receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
 
     std::fs::remove_dir_all(&dir).expect("removing the directory must work");
-    watcher.set_files(&one_file(&target)); // the refused re-arm
+    let _ = watcher.set_files(&one_file(&target)); // the refused re-arm
     assert!(
         watcher.watched_files().is_empty(),
         "a wanted directory deleted for good keeps no phantom watch: {:#?}",
@@ -490,7 +490,7 @@ fn a_wanted_directory_deleted_for_good_leaves_watched_files_and_reports_the_gap(
     );
 
     write(&target, "the directory exists again");
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(
         watcher.watched_files(),
         set_of(&one_file(&target)),
@@ -515,7 +515,7 @@ fn a_refused_watch_is_reported_through_the_unwatched_seam() {
     let target = temp.path().join("unborn").join("AGENTS.md");
     let (mut watcher, _receiver) = watcher();
 
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert!(
         watcher.watched_files().is_empty(),
         "a file under a missing directory cannot be watched"
@@ -528,7 +528,7 @@ fn a_refused_watch_is_reported_through_the_unwatched_seam() {
     );
 
     write(&target, "the directory exists now");
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
     assert!(
         watcher.unwatched_files().is_empty(),
@@ -550,12 +550,12 @@ fn a_recreated_directory_is_re_armed_by_the_next_set() {
     let target = dir.join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
 
     std::fs::remove_dir_all(&dir).expect("removing the directory must work");
     write(&target, "recreated"); // the parent is created again — a NEW inode
-    watcher.set_files(&one_file(&target)); // the re-arm the test pins
+    let _ = watcher.set_files(&one_file(&target)); // the re-arm the test pins
     write(&target, "an edit the healed watch must see");
     expect_event(&receiver, DELIVERY_DEADLINE, |event| {
         *event == WatchEvent::Changed(target.clone())
@@ -584,12 +584,12 @@ fn a_sibling_directory_keeps_delivering_through_the_hardened_re_arm() {
     write(&beta, "one");
     let both = vec![alpha.clone(), beta.clone()];
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&both);
+    let _ = watcher.set_files(&both);
     assert_eq!(watcher.watched_files(), set_of(&both));
 
     std::fs::remove_dir_all(&alpha_dir).expect("removing the directory must work");
     write(&alpha, "recreated"); // a NEW inode for the alpha root
-    watcher.set_files(&both); // the hardened re-arm: disarm+arm BOTH
+    let _ = watcher.set_files(&both); // the hardened re-arm: disarm+arm BOTH
     assert_eq!(
         watcher.watched_files(),
         set_of(&both),
@@ -621,12 +621,12 @@ fn a_recreated_directory_is_healed_by_every_consecutive_pass() {
     let target = dir.join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
 
     std::fs::remove_dir_all(&dir).expect("removing the directory must work");
     write(&target, "recreated once");
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     write(&target, "an edit the first healed watch must see");
     expect_event(&receiver, DELIVERY_DEADLINE, |event| {
         *event == WatchEvent::Changed(target.clone())
@@ -634,7 +634,7 @@ fn a_recreated_directory_is_healed_by_every_consecutive_pass() {
 
     std::fs::remove_dir_all(&dir).expect("removing the directory again must work");
     write(&target, "recreated twice");
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     write(&target, "an edit the second healed watch must see");
     expect_event(&receiver, DELIVERY_DEADLINE, |event| {
         *event == WatchEvent::Changed(target.clone())
@@ -670,13 +670,13 @@ fn the_hardened_re_arm_is_silent_at_the_seam() {
     let target = dir.join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
 
     std::fs::remove_dir_all(&dir).expect("removing the directory must work");
     let _ = events_within(&receiver, QUIET_WINDOW); // the belt (comment above)
     write(&target, "recreated"); // no kernel watch is live: no event
-    watcher.set_files(&one_file(&target)); // the hardened re-arm
+    let _ = watcher.set_files(&one_file(&target)); // the hardened re-arm
     assert_quiet(&receiver);
     write(&target, "an edit the healed watch must see");
     expect_event(&receiver, DELIVERY_DEADLINE, |event| {
@@ -704,19 +704,14 @@ impl WatchBackend for OtherRefusingBackend {
     fn watch(&mut self, _dir: &Path) -> Result<(), WatchRefused> {
         self.calls += 1;
         if self.calls >= self.refuse_from {
-            // The reason names the class, never a raw OS errno: the
-            // production arm-time refusal arrives as notify's plain
-            // io error, and the convergence under test never
-            // branches on the reason text (D-111).
-            let reason = if self.disarmed {
-                "an arm-time refusal after the disarm"
-            } else {
-                "a plain non-evidential refusal"
-            };
+            // The refusal carries its class alone (D-541: the former
+            // reason string had no reader — the convergence under
+            // test never branched on the text, and the app layer
+            // warns counts per class).
             let refusal = if self.disarmed {
-                WatchRefused::disarmed(WatchRefusalKind::Other, reason.to_owned())
+                WatchRefused::disarmed(WatchRefusalKind::Other)
             } else {
-                WatchRefused::new(WatchRefusalKind::Other, reason.to_owned())
+                WatchRefused::new(WatchRefusalKind::Other)
             };
             Err(refusal)
         } else {
@@ -752,9 +747,9 @@ fn a_disarmed_other_refusal_is_conclusive_where_a_plain_one_carries_liveness() {
         refuse_from: 2,
         calls: 0,
     });
-    plain.set_files(&one_file(&target)); // arm call 1: armed
+    let _ = plain.set_files(&one_file(&target)); // arm call 1: armed
     assert_eq!(plain.watched_files(), set_of(&one_file(&target)));
-    plain.set_files(&one_file(&target)); // arm call 2: the plain refusal
+    let _ = plain.set_files(&one_file(&target)); // arm call 2: the plain refusal
     assert_eq!(
         plain.watched_files(),
         set_of(&one_file(&target)),
@@ -771,9 +766,9 @@ fn a_disarmed_other_refusal_is_conclusive_where_a_plain_one_carries_liveness() {
         refuse_from: 2,
         calls: 0,
     });
-    disarmed.set_files(&one_file(&target)); // arm call 1: armed
+    let _ = disarmed.set_files(&one_file(&target)); // arm call 1: armed
     assert_eq!(disarmed.watched_files(), set_of(&one_file(&target)));
-    disarmed.set_files(&one_file(&target)); // arm call 2: the disarmed refusal
+    let _ = disarmed.set_files(&one_file(&target)); // arm call 2: the disarmed refusal
     assert!(
         disarmed.watched_files().is_empty(),
         "a disarmed backend's `Other` arm refusal answers a watch that \
@@ -786,10 +781,11 @@ fn a_disarmed_other_refusal_is_conclusive_where_a_plain_one_carries_liveness() {
         "the lost watch is reported through the seam, not swallowed"
     );
     assert_eq!(
-        disarmed.unwatched_kinds(),
+        disarmed.set_files(&one_file(&target)),
         kinds_of(&[(target.clone(), WatchRefusalKind::Other)]),
         "the gap explains itself with the honest class — the phrasing \
-         axis is untouched by the evidence rule"
+         axis is untouched by the evidence rule (the class map is \
+         `set_files`'s own answer since D-541)"
     );
 }
 
@@ -813,12 +809,12 @@ fn an_arm_permission_failure_after_the_disarm_reports_the_gap_not_a_phantom() {
     let target = dir.join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, _receiver) = watcher();
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
 
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o111))
         .expect("withdrawing the read permission must work");
-    watcher.set_files(&one_file(&target)); // the disarm, then the refused arm
+    let _ = watcher.set_files(&one_file(&target)); // the disarm, then the refused arm
     assert!(
         watcher.watched_files().is_empty(),
         "the disarmed watch the arm could not re-create stops counting: {:#?}",
@@ -831,14 +827,16 @@ fn an_arm_permission_failure_after_the_disarm_reports_the_gap_not_a_phantom() {
          not swallowed"
     );
     assert_eq!(
-        watcher.unwatched_kinds(),
+        watcher.set_files(&one_file(&target)),
         kinds_of(&[(target.clone(), WatchRefusalKind::Other)]),
-        "the honest class of an arm-time permission refusal is Other"
+        "the honest class of an arm-time permission refusal is Other \
+         (the class map is `set_files`'s own answer since D-541; the \
+         re-run is the idempotent re-query)"
     );
 
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
         .expect("restoring the permission must work");
-    watcher.set_files(&one_file(&target));
+    let _ = watcher.set_files(&one_file(&target));
     assert_eq!(
         watcher.watched_files(),
         set_of(&one_file(&target)),
@@ -925,20 +923,11 @@ impl WatchBackend for LimitBackend {
             .lock()
             .expect("only the watcher calls this backend");
         if limit.is_some_and(|from| call_number >= from) {
-            // The reason names the class, never a raw OS errno: the
-            // production refusal arrives as notify's MaxFilesWatch
-            // (Linux maps the watches limit's ENOSPC to it; the
-            // instances limit's EMFILE stays a plain I/O error), and
-            // the convergence under test never branches on the
-            // reason text — a platform-neutral test states no errno
-            // (D-111).
-            let reason = match self.kind {
-                WatchRefusalKind::Limit => "the synthetic inotify watch limit (SYS-010)",
-                WatchRefusalKind::Gone | WatchRefusalKind::Other => {
-                    "a synthetic non-limit refusal (SYS-010)"
-                }
-            };
-            Err(WatchRefused::new(self.kind, reason.to_owned()))
+            // The refusal carries its class alone (D-541: the former
+            // reason string had no reader — the convergence under
+            // test never branched on the text, and the app layer
+            // warns counts per class).
+            Err(WatchRefused::new(self.kind))
         } else {
             Ok(())
         }
@@ -984,7 +973,7 @@ fn a_watch_limit_hit_mid_set_leaves_the_later_directories_unwatched() {
     let (backend, _limit_from, _watch_calls) = LimitBackend::refusing_from(2);
     let mut watcher = TargetWatcher::with_backend(backend);
 
-    watcher.set_files(&all);
+    let _ = watcher.set_files(&all);
     assert_eq!(
         watcher.watched_files(),
         set_of(std::slice::from_ref(&alpha)),
@@ -996,7 +985,7 @@ fn a_watch_limit_hit_mid_set_leaves_the_later_directories_unwatched() {
         "the seam answers exactly the refused directories' files"
     );
 
-    watcher.set_files(&all);
+    let _ = watcher.set_files(&all);
     assert!(
         watcher.watched_files().is_empty(),
         "the converged directory's refused re-arm is a lost watch, not a \
@@ -1009,7 +998,7 @@ fn a_watch_limit_hit_mid_set_leaves_the_later_directories_unwatched() {
         "the whole set is honestly unwatched under the standing limit"
     );
 
-    watcher.set_files(&all);
+    let _ = watcher.set_files(&all);
     assert!(
         watcher.watched_files().is_empty(),
         "a repeated pass under the limit answers identically"
@@ -1045,14 +1034,14 @@ fn a_limit_refused_re_arm_of_a_converged_directory_leaves_watched_files_and_repo
     let (backend, limit_from, _watch_calls) = LimitBackend::refusing_from(2);
     let mut watcher = TargetWatcher::with_backend(backend);
 
-    watcher.set_files(&one_file(&target)); // arm call 1: armed
+    let _ = watcher.set_files(&one_file(&target)); // arm call 1: armed
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
     assert!(
         watcher.unwatched_files().is_empty(),
         "a converged set has no gap to report"
     );
 
-    watcher.set_files(&one_file(&target)); // arm call 2: the refused re-arm
+    let _ = watcher.set_files(&one_file(&target)); // arm call 2: the refused re-arm
     assert!(
         watcher.watched_files().is_empty(),
         "a limit-refused re-arm of a converged directory is a lost watch, \
@@ -1065,7 +1054,7 @@ fn a_limit_refused_re_arm_of_a_converged_directory_leaves_watched_files_and_repo
         "the lost watch is reported through the seam, not swallowed"
     );
 
-    watcher.set_files(&one_file(&target)); // arm call 3: still under the limit
+    let _ = watcher.set_files(&one_file(&target)); // arm call 3: still under the limit
     assert!(
         watcher.watched_files().is_empty(),
         "the refusal persists; so does the honest answer"
@@ -1075,7 +1064,7 @@ fn a_limit_refused_re_arm_of_a_converged_directory_leaves_watched_files_and_repo
     *limit_from
         .lock()
         .expect("the plan handle is the test's own") = None;
-    watcher.set_files(&one_file(&target)); // arm call 4: the lift converges
+    let _ = watcher.set_files(&one_file(&target)); // arm call 4: the lift converges
     assert_eq!(
         watcher.watched_files(),
         set_of(&one_file(&target)),
@@ -1107,14 +1096,14 @@ fn a_non_evidential_refused_re_arm_keeps_the_converged_watch_counted() {
         LimitBackend::refusing_from_with(WatchRefusalKind::Other, 2);
     let mut watcher = TargetWatcher::with_backend(backend);
 
-    watcher.set_files(&one_file(&target)); // arm call 1: armed
+    let _ = watcher.set_files(&one_file(&target)); // arm call 1: armed
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
     assert!(
         watcher.unwatched_files().is_empty(),
         "a converged set has no gap to report"
     );
 
-    watcher.set_files(&one_file(&target)); // arm call 2: the `Other` refusal
+    let _ = watcher.set_files(&one_file(&target)); // arm call 2: the `Other` refusal
     assert_eq!(
         watcher.watched_files(),
         set_of(&one_file(&target)),
@@ -1126,7 +1115,7 @@ fn a_non_evidential_refused_re_arm_keeps_the_converged_watch_counted() {
         "the seam reports nothing the watcher has no evidence for"
     );
 
-    watcher.set_files(&one_file(&target)); // arm call 3: the refusal persists
+    let _ = watcher.set_files(&one_file(&target)); // arm call 3: the refusal persists
     assert_eq!(
         watcher.watched_files(),
         set_of(&one_file(&target)),
@@ -1135,7 +1124,7 @@ fn a_non_evidential_refused_re_arm_keeps_the_converged_watch_counted() {
     assert!(watcher.unwatched_files().is_empty());
 
     *plan.lock().expect("the plan handle is the test's own") = None;
-    watcher.set_files(&one_file(&target)); // arm call 4: ordinary convergence
+    let _ = watcher.set_files(&one_file(&target)); // arm call 4: ordinary convergence
     assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
     assert!(watcher.unwatched_files().is_empty());
 }
@@ -1154,7 +1143,7 @@ fn lifting_the_watch_limit_converges_the_refused_directories_on_the_next_set() {
     let (backend, limit_from, _watch_calls) = LimitBackend::refusing_from(2);
     let mut watcher = TargetWatcher::with_backend(backend);
 
-    watcher.set_files(&all);
+    let _ = watcher.set_files(&all);
     assert_eq!(
         watcher.unwatched_files(),
         set_of(&[beta.clone(), gamma.clone()])
@@ -1163,7 +1152,7 @@ fn lifting_the_watch_limit_converges_the_refused_directories_on_the_next_set() {
     *limit_from
         .lock()
         .expect("the plan handle is the test's own") = None;
-    watcher.set_files(&all);
+    let _ = watcher.set_files(&all);
     assert_eq!(watcher.watched_files(), set_of(&all));
     assert!(
         watcher.unwatched_files().is_empty(),
@@ -1189,8 +1178,8 @@ fn every_pass_re_arms_every_wanted_directory_refused_or_not() {
     let (backend, _limit_from, watch_calls) = LimitBackend::refusing_from(2);
     let mut watcher = TargetWatcher::with_backend(backend);
 
-    watcher.set_files(&all);
-    watcher.set_files(&all);
+    let _ = watcher.set_files(&all);
+    let _ = watcher.set_files(&all);
     let logged = watch_calls
         .lock()
         .expect("the log handle is the test's own")
@@ -1249,9 +1238,8 @@ fn the_unwatched_seam_answers_the_refusal_class_of_each_gap() {
     let (backend, _limit_from, _watch_calls) = LimitBackend::refusing_from(2);
     let mut watcher = TargetWatcher::with_backend(backend);
 
-    watcher.set_files(&all);
     assert_eq!(
-        watcher.unwatched_kinds(),
+        watcher.set_files(&all),
         kinds_of(&[
             (beta.clone(), WatchRefusalKind::Limit),
             (gamma.clone(), WatchRefusalKind::Limit),
@@ -1262,9 +1250,8 @@ fn the_unwatched_seam_answers_the_refusal_class_of_each_gap() {
 
     let (other_backend, _plan, _log) = LimitBackend::refusing_from_with(WatchRefusalKind::Other, 1);
     let mut other_watcher = TargetWatcher::with_backend(other_backend);
-    other_watcher.set_files(&one_file(&alpha));
     assert_eq!(
-        other_watcher.unwatched_kinds(),
+        other_watcher.set_files(&one_file(&alpha)),
         kinds_of(&[(alpha.clone(), WatchRefusalKind::Other)]),
         "a never-armed directory refused without evidence answers Other — \
          the honest catch-all, never a guess"
@@ -1284,24 +1271,21 @@ fn a_gone_directory_answers_the_gone_class_through_the_seam() {
     let target = dir.join("AGENTS.md");
     write(&target, "one");
     let (mut watcher, _receiver) = watcher();
-    watcher.set_files(&one_file(&target));
     assert!(
-        watcher.unwatched_kinds().is_empty(),
+        watcher.set_files(&one_file(&target)).is_empty(),
         "a converged set has no gap to explain"
     );
 
     std::fs::remove_dir_all(&dir).expect("removing the directory must work");
-    watcher.set_files(&one_file(&target));
     assert_eq!(
-        watcher.unwatched_kinds(),
+        watcher.set_files(&one_file(&target)),
         kinds_of(&[(target.clone(), WatchRefusalKind::Gone)]),
         "the deleted-for-good directory's file is explained as Gone"
     );
 
     write(&target, "the directory exists again");
-    watcher.set_files(&one_file(&target));
     assert!(
-        watcher.unwatched_kinds().is_empty(),
+        watcher.set_files(&one_file(&target)).is_empty(),
         "the healed convergence clears the explanation with the gap"
     );
 }
@@ -1318,9 +1302,8 @@ fn a_file_with_no_classifiable_parent_answers_other_not_a_guess() {
     let (backend, _plan, _log) = LimitBackend::refusing_from(usize::MAX);
     let mut watcher = TargetWatcher::with_backend(backend);
     let bare = PathBuf::from("bare.md");
-    watcher.set_files(std::slice::from_ref(&bare));
     assert_eq!(
-        watcher.unwatched_kinds(),
+        watcher.set_files(std::slice::from_ref(&bare)),
         kinds_of(&[(bare, WatchRefusalKind::Other)]),
         "an unclassifiable gap answers Other — the catch-all"
     );

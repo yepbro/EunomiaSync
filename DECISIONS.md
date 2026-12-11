@@ -87060,3 +87060,202 @@ Follow-ups for the board (the orchestrator cards them):
   (review round 1 P3-13 — pre-existing coverage debt, unchanged by
   this task): `DataLayoutError`'s chmod arm and `RecoveryError::Io`
   op "secure" are exercised only through the mode pins' happy paths.
+
+### D-541 — T-619: the stale-tmp sweep's refusals reach the log as class-only warns and the unread diagnostics lose their unread halves — the five readings taken before the code — 2026-12-11
+
+Problem: the 2026-12-10 audit (part-5 P3 stale-tmp-sweep, part-2 P3-6
+and the P2-3 item 4/7 doc lies). The app's only recurring deletion
+inside a user's repository — the step-7 stale-tmp sweep — discards its
+entire result (`src-tauri/src/sync_phase1.rs`, `sweep_stale`'s
+`let _ = remove_stale_tmp_files(..)`): a refused listing or a failed
+removal is never logged, while §10's general rule says every error is
+written to the log with its code and OS facts. Around that hole sit
+three pieces of diagnostics with no reader: `TmpSweepReport`/
+`TmpDeleteFailure`/`TmpSweepError` (both production callers discard the
+report; the bench discards too), `WatchRefused.reason` (a String built
+per refused directory per pass, no getter, its `Display` never called
+in production, and its doc's "class-only diagnostic" claim false —
+`arm_refusal` stores notify's `error.to_string()`, which renders the
+full directory paths), and `FileLockedFailure.step`/`.retries` (fields
+set to exactly the constants their own docs name: always
+`WriteStep::Replace`, always the §9.5 schedule's three).
+
+Verified facts (rule 2, workspace grep):
+
+- `remove_stale_tmp_files` has two production callers, both `let _ =`:
+  the sweep site (`sync_phase1.rs`) and the load bench
+  (`benches/eunomia-load/src/lib.rs`); `TmpSweepReport.deleted`'s
+  per-path detail is read by nobody anywhere, tests included after the
+  fs battery's own assertions (they re-check the file system state,
+  which survives the report shape).
+- `WatchRefused::reason` has no getter; the class map the app layer
+  actually consumes is `unwatched_kinds()`, whose ONE production
+  reader (`file_watch.rs`'s full pass) calls it immediately after
+  `set_files` under the same outer lock — the two calls are one
+  question asked twice.
+- `FileLockedFailure.step`/`.retries` are read by the `Display` impl
+  and by three test pins; both always carry their constants
+  (`LOCK_RETRY_PAUSES_MS.len()` is the only value `retries` ever
+  receives), so the fields repeat facts the type cannot vary — and
+  the spec's own `E_FILE_LOCKED` row pins the fact in words ("3
+  retries failed"), which the Display can spell from the schedule
+  constant instead of a field.
+
+Forks, decided before code (rule 1):
+
+1. **Sweep reporting = a class-only count warn through the facade, at
+   the sweep site.** `sweep_stale` matches the sweep's result: the
+   listing refused → `logging::sync_tmp_sweep_listing_failed(&io::Error)`
+   (the OS code and the `ErrorKind` class are the line's facts, the
+   §10 first-class pair; no strerror interpolation), per-file
+   refusals counted → `logging::sync_tmp_sweep_files_refused(deleted,
+failed)` (numbers only). Both `warn`, target `eunomia::sync`: the
+   sweep is hygiene, the project's verdict stands, the next sync's
+   sweep retries everything left (the D-088 convergence rule) — the
+   `file_watch_refused` count-warn precedent, one line per troubled
+   sweep, a healthy sweep logs nothing (the no-line policy). §10
+   reading recorded: the sweep has no `E_*` code of its own (it is
+   not a §9.4 verdict step), so the count warn is the accepted
+   every-error form for hygiene refusals — the audit's own fix
+   proposal, now the ruling. **Correction (review round 1, P2-1):**
+   §10's general rule also names PROJECT and PATH, and both are
+   rule-8-legal structured facts — a machine-generated id (the
+   `project_relink.rs` envelope precedent) and a filesystem path (the
+   log vocabulary) — so the final lines carry `project` and `folder`
+   fields on both shapes; the message stays class-only. The retired
+   "no path, no strerror" spelling above was the pre-review state of
+   this reading; only the strerror ban survives it.
+2. **Sweep types shrink to the counts the caller reads.**
+   `TmpSweepReport` becomes `{ deleted: usize, failed: usize }` (the
+   counter-instead-of-report arm of the ТЗ's fork — the consumer the
+   fork demands is the warn itself); `TmpDeleteFailure` is deleted;
+   `TmpSweepError` stays (`ListingFailed` is the Err arm the caller
+   matches, and its `io_error()` accessor is the warn's OS-fact
+   source); its `Display`/`Error` impls stay — the crate's uniform
+   error-type convention (D-017's no-thiserror shape), and the
+   fs-level battery pins the Display wording.
+3. **`WatchRefused.reason` is dropped, not logged.** The primary
+   fork arm: `set_files` returns the pass's own class map (the
+   former `unwatched_kinds` body — its only production reader merges
+   into the call, closing the ask-twice seam), and `unwatched_kinds`
+   is deleted with it — leaving it would mint a fresh test-only
+   public method, the exact dead-surface shape the audit files under
+   P3-1. The `reason` field and its `Display`/`Error` impls go with
+   it: with the string gone the Display would print a hollow
+   "refused: <class>" line nobody ever called, and the false
+   "class-only diagnostic" doc sentence (P2-3 item 7) leaves the
+   file with the field. `WatcherInitError` keeps its reason — its
+   `Display` IS read (the init warn logs it).
+4. **`FileLockedFailure`'s constant fields become the doc
+   sentence.** `step` and `retries` leave the struct; the struct doc
+   carries the contract ("the lock is a replace-step fact, the
+   schedule's three retries always ran"); the `Display` spells the
+   step literally ("replacing the target", `WriteStep::Replace`'s own
+   wording) and takes the retry count from
+   `LOCK_RETRY_PAUSES_MS.len()` — the spec row's "3 retries failed"
+   stays code-true if the schedule ever grows. The internal
+   `ReplaceRefusal::Locked` loses its constant `retries` member (it
+   fed only the deleted field).
+5. **The `temp_files.rs` doc edit (audit P2-3 item 4, the ТЗ's
+   T-608 pointer) lands in THIS diff.** The passages the audit flags
+   — the failure-semantics claims "the caller logs it" — describe
+   the very caller and types this task changes, so rule 11 puts
+   their truing in the same change; the remaining ~33 stale-doc
+   sites of T-608's mass sync are untouched and stay with T-608.
+
+File-ownership note (rule 10): the granted zone is
+`src-tauri/src/{sync_phase1.rs, logging.rs}`,
+`crates/eunomia-fs/src/{temp_files.rs, watcher.rs}` + their tests,
+DECISIONS.md, docs. **Corrected (review round 1, P3-2):** reading 3
+compile-forces six files outside that grant — `src-tauri/src/
+file_watch.rs` (the `set_files` consumer; the API change breaks its
+call site and its test backend) and the five test files that
+construct the changed types or call the changed APIs
+(`sync_phase3.rs`'s test module, `ipc_tests.rs`,
+`sync_pipeline_tests.rs`, `tests/fault_injection.rs`,
+`tests/watcher.rs`); `crates/eunomia-fs/src/atomic.rs` is NOT
+compile-forced — removing its constant fields is the card's own
+P3-6 third item, and only its constructor and Display migrations
+were compile-forced by that removal. None of the seven is owned by
+the cycle's parallel tasks (t-590: store library/headings; t-598:
+backup/storage/data_dirs/recovery), so the rule's prohibition does
+not reach any of them; the touches are the minimal compile-driven
+shape, no behavior edit rides along.
+
+Mutation plan (rule 4): M1 — the sweep's `Err` arm drops its facade
+call → the refused-folder pin reddens; M2 — the `Ok` arm's
+failure-count call dropped → the counted-refusals pin reddens; M3 —
+a facade body emptied → the logging.rs line test reddens. The type
+and field deletions are compiler-oracled (grep before/after in this
+entry; the dead types have no reader to mutate). **Observed results
+(review round 1, P3-3):** M1+M2 — both facade calls replaced by
+empty arms: `a_sweep_over_a_refused_folder_warns_the_refusal_class`
+and `a_sweep_with_refused_deletions_warns_the_counts` FAILED with
+the empty capture ("the refused deletions must warn with the counts,
+got: " / the listing twin's same shape), `a_healthy_sweep_logs_
+nothing_and_deletes_its_debris` stayed green (untouched by the
+mutation), nextest exit 100; restored green. M3 —
+`sync_tmp_sweep_listing_failed`'s body emptied: the line test AND
+the refused-folder wiring test both failed (2 failed, nextest exit
+100); restored green. M4 (the P2-1 amendment) — see the amendment
+below.
+
+KNOWN OPEN (the D-538 posture): atomic.rs:1262-1267's false
+"Foundation is not enabled" premise (D-538's follow-up) is inside a
+file this task touches but outside its card — left for the carded
+follow-up, not fixed in passing. (The sweep line's project/path gap
+recorded here before review round 1 is CLOSED by the P2-1 amendment
+below; the part-5 P3 per-project-attribution finding for the SKIP
+rows — its fix touches Part 4's files — remains its own finding.)
+The bench's remaining `let _ =` on `remove_stale_tmp_files`
+(`benches/eunomia-load`) is deliberate and recorded (review round 1,
+P3-7): the bench is fixture tooling exercising the sweep's code, not
+the app's recurring deletion in a user's repository — §10 addresses
+product runs, so the bench's discard needs no diagnostics.
+
+Review round 1 (deepseek-v4.1-flash, approve-with-fixes) — findings
+and dispositions:
+
+- **P2-1, accepted in full.** The two sweep warns now carry `project`
+  (the machine id threaded into `sweep_stale` from `preflight_one`'s
+  `PreparedProject`) and `folder` (the swept folder's path) on both
+  shapes — §10's project and path fields restored; rule 8 holds (the
+  id is machine-generated, the path is filesystem vocabulary, the
+  message stays a class). The facade line test pins the field set
+  with synthetic values, and the sync_phase1 pins assert
+  `project=`/`folder=` presence. Mutation M4: dropping the `project`
+  field from the line reddens both app-layer pins and the facade
+  line test (observed: 2 failed in the filtered run, nextest exit
+  100; restored green). The logging line test's former "no path rides the
+  line" pin (`!log.contains("/")`) was THIS task's own design pin for
+  the retired reading — replaced by the field pins, not loosened (the
+  shape it guarded against, user text on the line, remains
+  structurally impossible: the facade's parameters are `&str` id and
+  `&Path`).
+- **P3-1, accepted.** The two stale module-doc sentences
+  ("an empty report", "collected in the report") now say what the
+  counter shape does. Doc-only — no test pin exists for doc wording;
+  the reviewer verified the claims against the code.
+- **P3-2, accepted.** The file-ownership note above is rewritten:
+  reading 3 compile-forces six files, atomic.rs is the card's own
+  P3-6 item, none of the seven belongs to t-590/t-598.
+- **P3-3, accepted.** The observed mutation results (test names,
+  failure shape, exit codes) are recorded under the mutation plan.
+- **P3-4, accepted.** The refused-folder fixture unlinks the swapped
+  file explicitly after the capture (std's `remove_dir_all` answers
+  ENOTDIR for a non-directory root and `tempfile` 3.27's Drop ignores
+  it — the reviewer's verified fact); the comment says why.
+- **P3-5, accepted.** `set_files` is `#[must_use]` now (the deleted
+  `unwatched_kinds` carried the attribute; the replacement must too),
+  and the 48 intentional-ignoring test sites spell `let _ =`. The
+  compiler is the oracle: dropping the attribute reddens the build
+  under `-D warnings` at every dropped site.
+- **P3-6, accepted.** `TmpSweepReport`'s unused `PartialEq, Eq`
+  derives are dropped — a task about deleting unread surface does
+  not add more.
+- **P3-7, accepted.** The bench clause recorded in KNOWN OPEN above.
+- **Rejected: none.** The review's one noted coverage limit (the
+  healthy-sweep silence is pinned at WARN level only) is accepted as
+  the contract's shape: the sweep's log contract has no info-level
+  member, so a future info line would be a new contract needing its
+  own decision, not an evasion of this pin.
